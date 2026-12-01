@@ -544,7 +544,6 @@ pub(crate) fn declare(
             declaration: id,
             callable: Ok(saved.callable),
             package,
-            source_target: None,
             product_eligible: true,
             // The declaration has been read, not accepted yet. The accepted
             // closure marks only its exact discharged body as accepted.

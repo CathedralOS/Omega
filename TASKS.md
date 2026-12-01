@@ -45,7 +45,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - Suspension leases, pause-protocol/per-step progress contracts, `Split` storage plan, and rebuilding `TaskRuntime` on owned activations.
 
 - **BUILD-OWNED-TARGET-SELECTION.** Retire target-prefixed machines for target-keyed Build rows ([provider_selection.md](wiki/spec/build/provider_selection.md#build-owned-target-selection)).
-  - Delete source target modifiers and their declaration/proof-graph family metadata; migrate remaining target-prefixed probes and target fixtures.
   - Transport requirement/implementation identities, lifetimes, const/evidence telescopes, callbacks, and `invokes` ceilings.
   - Wire the returning UEFI adapter's scoped firmware calls and grant issuance into its published `reaches` and `invokes` ceilings, including the call to [`UefiApplicationEntry::enter`](wiki/spec/build/uefi_entry.md#returning-application-versus-os-handoff) with the live console output borrow. Bind the selected `ProgramImageNativeProvider` address to the actual image mapping and establish custody of the separate initial storage. Check bounds, disjointness and live stack exclusions before forwarding both grants. Check and retain both `Extent in Granted` parameter requirements when publishing the `ProgramStorageEntryNativeProvider` conformance. [UEFI entry authority](wiki/spec/build/uefi_entry.md#firmware-api-authority-and-storage-grants)
 

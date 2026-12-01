@@ -8,18 +8,8 @@ pub struct ProofApplicationMachine<Declaration: 'static> {
     pub machine: Declaration,
     pub states: HandleSpan<Declaration>,
     pub binders: HandleSpan<Declaration>,
-    pub authored_target: Option<String>,
-    pub source_target: Option<String>,
-    pub family_interface: bool,
-    pub family_members: HandleSpan<ProofApplicationTargetMember<Declaration>>,
     pub dynamic_realizations: HandleSpan<Declaration>,
     pub product_selected: bool,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
-pub struct ProofApplicationTargetMember<Declaration> {
-    pub target: String,
-    pub machine: Declaration,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
@@ -32,7 +22,6 @@ pub struct ProofDeclarationDependencies<Declaration: 'static> {
 #[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
 pub struct ProofApplicationPlan<Declaration: 'static> {
     pub machines: Arena<ProofApplicationMachine<Declaration>>,
-    pub target_members: Arena<ProofApplicationTargetMember<Declaration>>,
     pub symbols: Arena<Declaration>,
     pub declaration_dependencies: Arena<ProofDeclarationDependencies<Declaration>>,
     pub declarations: HandleSpan<Declaration>,
@@ -43,23 +32,8 @@ pub struct ProofApplicationPlan<Declaration: 'static> {
 }
 
 impl<Declaration: Copy + Eq + Default + 'static> ProofApplicationPlan<Declaration> {
-    pub fn callable_for_target<'scope>(
-        &self,
-        symbol: Declaration,
-        target: impl Into<Option<&'scope str>>,
-    ) -> Option<Declaration> {
-        self.target_machine(self.called_machine(symbol)?, target.into())
-            .map(|row| row.machine)
-    }
-
-    /// No target is selected. Only an untagged, non-family declaration may
-    /// supply code; this does not choose a host or a default family member.
-    pub fn callable_without_target(&self, symbol: Declaration) -> Option<Declaration> {
-        let machine = self.called_machine(symbol)?;
-        (machine.authored_target.is_none()
-            && machine.source_target.is_none()
-            && !machine.family_interface)
-            .then_some(machine.machine)
+    pub fn callable(&self, symbol: Declaration) -> Option<Declaration> {
+        self.called_machine(symbol).map(|row| row.machine)
     }
 
     /// The product-selected machine named by `symbol`, or else the one that
@@ -74,26 +48,6 @@ impl<Declaration: Copy + Eq + Default + 'static> ProofApplicationPlan<Declaratio
         selected().find(|row| row.machine == symbol).or_else(|| {
             selected().find(|row| self.symbols.span_or_empty(row.states).contains(&symbol))
         })
-    }
-
-    fn target_machine<'a>(
-        &'a self,
-        machine: &'a ProofApplicationMachine<Declaration>,
-        target: Option<&str>,
-    ) -> Option<&'a ProofApplicationMachine<Declaration>> {
-        if machine.family_interface {
-            let member = self
-                .target_members
-                .span_or_empty(machine.family_members)
-                .iter()
-                .find(|member| Some(member.target.as_str()) == target)?;
-            return self.called_machine(member.machine);
-        }
-        machine
-            .authored_target
-            .as_deref()
-            .is_none_or(|declared| Some(declared) == target)
-            .then_some(machine)
     }
 
     pub fn declaration_closure(&self, declarations: &[Declaration]) -> Vec<Declaration> {
@@ -256,94 +210,18 @@ impl<'a, Declaration: Copy + Eq + Default + 'static, Calls: ProofApplicationCall
         self.matching_machine(symbol, |row| row.product_selected)
     }
 
-    fn target_machine(
-        &self,
-        machine: &'a ProofApplicationMachine<Declaration>,
-        target: Option<&str>,
-    ) -> Option<&'a ProofApplicationMachine<Declaration>> {
-        if target.is_none() && machine.source_target.is_some() {
-            return None;
-        }
-        if machine.family_interface {
-            let target = target?;
-            let member = self
-                .plan
-                .target_members
-                .span_or_empty(machine.family_members)
-                .iter()
-                .find(|member| member.target == target)?;
-            return self.matching_machine(member.machine, |row| row.product_selected);
-        }
-        machine
-            .authored_target
-            .as_deref()
-            .is_none_or(|declared| Some(declared) == target)
-            .then_some(machine)
-    }
-
-    pub fn scopes<'request>(&'request self, primary: &'request str) -> Vec<&'request str> {
-        let mut scopes = vec![primary];
-        if self.plan.has_obligations {
-            for (_, machine) in self.plan.machines.iter() {
-                if machine.product_selected
-                    && let Some(scope) = machine.authored_target.as_deref()
-                    && !scopes.contains(&scope)
-                {
-                    scopes.push(scope);
-                }
-            }
-        }
-        scopes
-    }
-
     pub fn declarations(&self) -> &[Declaration] {
         self.plan.symbols.span_or_empty(self.plan.declarations)
     }
 
-    pub fn required_scopes<'request>(
-        &'request self,
-        primary: Option<&'request str>,
-        owners: &[Declaration],
-        unscoped: bool,
-    ) -> Vec<Option<&'request str>> {
-        let mut scopes = vec![primary];
-        if owners.is_empty() && !unscoped {
-            return scopes;
-        }
-        for (_, machine) in self.plan.machines.iter() {
-            let Some(scope) = machine.authored_target.as_deref() else {
-                continue;
-            };
-            if !machine.product_selected || scopes.contains(&Some(scope)) {
-                continue;
-            }
-            let (machines, declarations) = self.membership(
-                scope,
-                false,
-                self.plan.provider_candidates.storage_slice(),
-                None,
-            );
-            if unscoped
-                || machines
-                    .iter()
-                    .chain(&declarations)
-                    .any(|owner| owners.contains(owner))
-            {
-                scopes.push(Some(scope));
-            }
-        }
-        scopes
-    }
-
-    pub fn membership<'scope>(
+    pub fn membership(
         &self,
-        scope: impl Into<Option<&'scope str>>,
         selected_product: bool,
         providers: &[(Declaration, Declaration)],
         roots: Option<&[Declaration]>,
     ) -> (Vec<Declaration>, Vec<Declaration>) {
         let machines = self
-            .reachability(scope.into(), selected_product, providers, roots)
+            .reachability(selected_product, providers, roots)
             .machines;
         let mut declarations = self.plan.declaration_membership(&machines);
         declarations.sort_unstable_by_key(|declaration| Calls::declaration_order(*declaration));
@@ -351,14 +229,12 @@ impl<'a, Declaration: Copy + Eq + Default + 'static, Calls: ProofApplicationCall
         (machines, declarations)
     }
 
-    pub fn reachability<'scope>(
+    pub fn reachability(
         &self,
-        target: impl Into<Option<&'scope str>>,
         selected_product: bool,
         provider_edges: &[(Declaration, Declaration)],
         roots: Option<&[Declaration]>,
     ) -> ProofApplicationReachability<Declaration> {
-        let target = target.into();
         let mut pending = roots
             .into_iter()
             .flatten()
@@ -367,29 +243,25 @@ impl<'a, Declaration: Copy + Eq + Default + 'static, Calls: ProofApplicationCall
                 bindings: Vec::new(),
             })
             .collect::<Vec<_>>();
-        for (_, machine) in self.plan.machines.iter() {
-            let authored = machine.source_target.as_deref();
-            if machine.product_selected
-                && (authored.is_some_and(|name| Some(name) == target)
-                    || (roots.is_none() && selected_product && authored.is_none()))
-            {
-                pending.push(Application {
-                    machine: machine.machine,
-                    bindings: Vec::new(),
-                });
+        if roots.is_none() && selected_product {
+            for (_, machine) in self.plan.machines.iter() {
+                if machine.product_selected {
+                    pending.push(Application {
+                        machine: machine.machine,
+                        bindings: Vec::new(),
+                    });
+                }
             }
         }
-        self.walk_applications(target, provider_edges, pending, &mut Default::default())
+        self.walk_applications(provider_edges, pending, &mut Default::default())
     }
 
-    pub fn invocation_reachability<'scope>(
+    pub fn invocation_reachability(
         &self,
-        target: impl Into<Option<&'scope str>>,
         provider_edges: &[(Declaration, Declaration)],
         roots: &[Declaration],
     ) -> ProofApplicationReachability<Declaration> {
         self.walk_applications(
-            target.into(),
             provider_edges,
             invocation_roots(roots),
             &mut Default::default(),
@@ -397,27 +269,20 @@ impl<'a, Declaration: Copy + Eq + Default + 'static, Calls: ProofApplicationCall
     }
 
     /// Reuses the same proof invocation walk as new roots become known.
-    /// The selected target and provider edges stay fixed for the walk.
+    /// The selected provider edges stay fixed for the walk.
     pub fn invocation_machines_walk<'walk>(
         &'walk self,
-        target: Option<&'walk str>,
         provider_edges: &'walk [(Declaration, Declaration)],
     ) -> impl FnMut(&[Declaration]) -> Vec<Declaration> + 'walk {
         let mut visited = Default::default();
         move |roots| {
-            self.walk_applications(
-                target,
-                provider_edges,
-                invocation_roots(roots),
-                &mut visited,
-            )
-            .machines
+            self.walk_applications(provider_edges, invocation_roots(roots), &mut visited)
+                .machines
         }
     }
 
     fn walk_applications(
         &self,
-        target: Option<&str>,
         provider_edges: &[(Declaration, Declaration)],
         mut pending: Vec<Application<Declaration>>,
         visited: &mut std::collections::BTreeMap<Calls::Order, Vec<Application<Declaration>>>,
@@ -433,26 +298,9 @@ impl<'a, Declaration: Copy + Eq + Default + 'static, Calls: ProofApplicationCall
             {
                 calls.push(application.machine);
             }
-            let Some(declaration) = self.called_machine(application.machine) else {
+            let Some(machine) = self.called_machine(application.machine) else {
                 continue;
             };
-            let Some(machine) = self.target_machine(declaration, target) else {
-                continue;
-            };
-            if declaration.machine != machine.machine {
-                for binding in &mut application.bindings {
-                    if let Some((_, selected)) = self
-                        .plan
-                        .symbols
-                        .span_or_empty(declaration.binders)
-                        .iter()
-                        .zip(self.plan.symbols.span_or_empty(machine.binders))
-                        .find(|(declared, _)| **declared == binding.parameter)
-                    {
-                        binding.parameter = *selected;
-                    }
-                }
-            }
             application.machine = machine.machine;
             let same_machine = visited
                 .entry(Calls::declaration_order(application.machine))
@@ -568,23 +416,7 @@ impl<'a, Declaration: Copy + Eq + Default + 'static, Calls: ProofApplicationCall
             );
         }
         for edge in &mut invocations {
-            if let Some(declaration) = self.called_machine(edge.target.machine)
-                && let Some(machine) = self.target_machine(declaration, target)
-            {
-                if declaration.machine != machine.machine {
-                    for binding in &mut edge.target.bindings {
-                        if let Some((_, selected)) = self
-                            .plan
-                            .symbols
-                            .span_or_empty(declaration.binders)
-                            .iter()
-                            .zip(self.plan.symbols.span_or_empty(machine.binders))
-                            .find(|(declared, _)| **declared == binding.parameter)
-                        {
-                            binding.parameter = *selected;
-                        }
-                    }
-                }
+            if let Some(machine) = self.called_machine(edge.target.machine) {
                 edge.target.machine = machine.machine;
             }
         }
@@ -815,27 +647,11 @@ impl<Declaration: Copy + Eq + Default + 'static> ProofApplicationPlan<Declaratio
                 &mut result.symbols,
                 &mut map,
             )?;
-            let members = self
-                .target_members
-                .span_or_empty(machine.family_members)
-                .iter()
-                .map(|member| {
-                    Ok(ProofApplicationTargetMember {
-                        target: member.target.clone(),
-                        machine: map(member.machine)?,
-                    })
-                })
-                .collect::<Result<Vec<_>, Error>>()?;
-            let family_members = result.target_members.insert_many(members);
             result.machines.insert(ProofApplicationMachine {
                 machine: map(machine.machine)?,
                 states,
                 binders,
                 dynamic_realizations,
-                family_members,
-                authored_target: machine.authored_target.clone(),
-                source_target: machine.source_target.clone(),
-                family_interface: machine.family_interface,
                 product_selected: machine.product_selected,
             });
         }
@@ -962,107 +778,47 @@ impl<Declaration: Copy + Eq + Default + 'static> ProofCallGraph<Declaration> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn an_untargeted_invocation_retains_but_does_not_select_a_tagged_callee() {
-        let mut plan = ProofApplicationPlan::<u32>::default();
-        machine(&mut plan, 1, None);
-        machine(&mut plan, 2, Some("linux_x86_64"));
-        machine(&mut plan, 3, None);
-        let mut graph = ProofCallGraph::<u32>::default();
-        let calls = graph.calls.insert_many([
-            ProofApplicationCall {
-                callee: 2,
-                ..Default::default()
-            },
-            ProofApplicationCall {
-                callee: 3,
-                ..Default::default()
-            },
-        ]);
-        graph.insert_machine(ProofCallMachine {
-            machine: 1,
-            calls,
-            ..Default::default()
-        });
-        graph.insert_machine(ProofCallMachine {
-            machine: 2,
-            ..Default::default()
-        });
-        graph.insert_machine(ProofCallMachine {
-            machine: 3,
-            ..Default::default()
-        });
-        let applications = ProofApplications::new(&plan, &graph);
-        let absent = applications.invocation_reachability(None, &[], &[1]);
-        assert!(
-            absent.calls.contains(&2),
-            "admission must still see the demanded tagged call"
-        );
-        assert!(!absent.machines.contains(&2));
-        assert!(absent.machines.contains(&1) && absent.machines.contains(&3));
-        let named = applications.invocation_reachability("linux_x86_64", &[], &[1]);
-        assert!(named.machines.contains(&2));
-        assert_eq!(plan.callable_without_target(2), None);
-        assert_eq!(plan.callable_without_target(1), Some(1));
+    fn symbol(ordinal: u32) -> u32 {
+        ordinal
     }
 
-    #[test]
-    fn declared_target_membership_is_not_product_membership() {
-        let mut plan = ProofApplicationPlan::<u32>::default();
-        let members = plan
-            .target_members
-            .insert_many([ProofApplicationTargetMember {
-                target: "macos_arm64".into(),
-                machine: 2,
-            }]);
-        let head = plan.machines.insert(ProofApplicationMachine {
-            machine: 1,
-            family_interface: true,
-            family_members: members,
-            ..Default::default()
-        });
-        let body = plan.machines.insert(ProofApplicationMachine {
-            machine: 2,
-            authored_target: Some("macos_arm64".into()),
-            ..Default::default()
-        });
-        assert_eq!(plan.callable_for_target(1, "macos_arm64"), None);
-        plan.machines.get_mut(head).product_selected = true;
-        assert_eq!(plan.callable_for_target(1, "macos_arm64"), None);
-        plan.machines.get_mut(body).product_selected = true;
-        assert_eq!(plan.callable_for_target(1, "macos_arm64"), Some(2));
-        assert_eq!(plan.callable_for_target(1, "linux_arm64"), None);
-    }
-
-    #[test]
-    fn family_binder_rebasing_keeps_distinct_static_applications() {
-        let mut plan = ProofApplicationPlan::<u32>::default();
-        machine(&mut plan, 1, Some("macos_arm64"));
-        let interface_binders = plan.symbols.insert_many([10]);
-        let member_binders = plan.symbols.insert_many([11]);
-        let members = plan
-            .target_members
-            .insert_many([ProofApplicationTargetMember {
-                target: "macos_arm64".into(),
-                machine: 3,
-            }]);
+    fn machine(plan: &mut ProofApplicationPlan<u32>, ordinal: u32) {
         plan.machines.insert(ProofApplicationMachine {
-            machine: 2,
-            binders: interface_binders,
-            family_interface: true,
-            family_members: members,
+            machine: symbol(ordinal),
             product_selected: true,
             ..Default::default()
         });
+    }
+
+    #[test]
+    fn product_selection_gates_callable_and_state_resolution() {
+        let mut plan = ProofApplicationPlan::<u32>::default();
+        let states = plan.symbols.insert_many([2]);
+        let handle = plan.machines.insert(ProofApplicationMachine {
+            machine: 1,
+            states,
+            ..Default::default()
+        });
+        assert_eq!(plan.callable(1), None);
+        assert_eq!(plan.callable(2), None);
+        plan.machines.get_mut(handle).product_selected = true;
+        assert_eq!(plan.callable(1), Some(1));
+        assert_eq!(plan.callable(2), Some(1));
+    }
+
+    #[test]
+    fn static_binder_applications_reach_distinct_selected_targets() {
+        let mut plan = ProofApplicationPlan::<u32>::default();
+        machine(&mut plan, 1);
+        let binders = plan.symbols.insert_many([10]);
         plan.machines.insert(ProofApplicationMachine {
-            machine: 3,
-            binders: member_binders,
-            authored_target: Some("macos_arm64".into()),
+            machine: 2,
+            binders,
             product_selected: true,
             ..Default::default()
         });
-        machine(&mut plan, 4, None);
-        machine(&mut plan, 5, None);
+        machine(&mut plan, 4);
+        machine(&mut plan, 5);
         let mut graph = ProofCallGraph::<u32>::default();
         let first = graph.bindings.insert_many([ProofStaticBinding {
             parameter: 10,
@@ -1092,80 +848,19 @@ mod tests {
             ..Default::default()
         });
         let calls = graph.calls.insert_many([ProofApplicationCall {
-            binder: 11,
+            binder: 10,
             ..Default::default()
         }]);
         graph.insert_machine(ProofCallMachine {
-            machine: 3,
+            machine: 2,
             calls,
             ..Default::default()
         });
         let mut reached = ProofApplications::new(&plan, &graph)
-            .membership("macos_arm64", false, &[], None)
+            .membership(false, &[], Some(&[1]))
             .0;
         reached.sort_unstable();
-        assert_eq!(reached, [1, 3, 4, 5]);
-        assert!(
-            ProofApplications::new(&plan, &graph)
-                .membership("windows_x86_64", false, &[], None)
-                .0
-                .is_empty()
-        );
-    }
-
-    fn symbol(ordinal: u32) -> u32 {
-        ordinal
-    }
-
-    fn machine(plan: &mut ProofApplicationPlan<u32>, ordinal: u32, scope: Option<&str>) {
-        plan.machines.insert(ProofApplicationMachine {
-            machine: symbol(ordinal),
-            authored_target: scope.map(str::to_owned),
-            source_target: scope.map(str::to_owned),
-            product_selected: true,
-            ..Default::default()
-        });
-    }
-
-    #[test]
-    fn family_lookup_keeps_exact_members_and_missing_targets() {
-        let mut plan = ProofApplicationPlan::default();
-        let members = plan.target_members.insert_many([
-            ProofApplicationTargetMember {
-                target: "macos_arm64".into(),
-                machine: symbol(2),
-            },
-            ProofApplicationTargetMember {
-                target: "windows_x86_64".into(),
-                machine: symbol(3),
-            },
-        ]);
-        plan.machines.insert(ProofApplicationMachine {
-            machine: symbol(1),
-            family_interface: true,
-            family_members: members,
-            product_selected: true,
-            ..Default::default()
-        });
-        machine(&mut plan, 2, Some("macos_arm64"));
-        machine(&mut plan, 3, Some("windows_x86_64"));
-        let head = plan.called_machine(symbol(1)).expect("family head");
-        let member = plan.called_machine(symbol(2)).expect("exact member");
-        assert_eq!(
-            plan.target_machine(head, Some("windows_x86_64"))
-                .map(|body| body.machine),
-            Some(symbol(3))
-        );
-        assert!(plan.target_machine(head, Some("linux_arm64")).is_none());
-        assert!(
-            plan.target_machine(member, Some("windows_x86_64"))
-                .is_none()
-        );
-        assert_eq!(
-            plan.target_machine(member, Some("macos_arm64"))
-                .map(|body| body.machine),
-            Some(symbol(2))
-        );
+        assert_eq!(reached, [1, 2, 4, 5]);
     }
 
     #[test]
@@ -1189,12 +884,11 @@ mod tests {
     }
 
     #[test]
-    fn invocation_roots_do_not_seed_uninvoked_scoped_branches() {
+    fn invocation_roots_only_reach_demanded_and_selected_providers() {
         let mut plan = ProofApplicationPlan::<u32>::default();
-        machine(&mut plan, 1, None);
-        machine(&mut plan, 2, Some("macos_arm64"));
-        machine(&mut plan, 3, Some("macos_arm64"));
-        machine(&mut plan, 4, Some("windows_x86_64"));
+        machine(&mut plan, 1);
+        machine(&mut plan, 2);
+        machine(&mut plan, 3);
         let mut graph = ProofCallGraph::<u32>::default();
         let calls = graph.calls.insert_many([ProofApplicationCall {
             callee: 10,
@@ -1206,11 +900,10 @@ mod tests {
             ..Default::default()
         });
         let applications = ProofApplications::new(&plan, &graph);
-        let reached = applications.invocation_reachability("macos_arm64", &[(10, 2)], &[1]);
+        let reached = applications.invocation_reachability(&[(10, 2)], &[1]);
         assert_eq!(reached.machines, [1, 2]);
         assert!(reached.calls.contains(&10));
-        let language = applications.reachability("macos_arm64", false, &[(10, 2)], Some(&[1]));
-        assert!(language.machines.contains(&3));
-        assert!(!language.machines.contains(&4));
+        let product = applications.reachability(true, &[(10, 2)], None);
+        assert!(product.machines.contains(&3));
     }
 }

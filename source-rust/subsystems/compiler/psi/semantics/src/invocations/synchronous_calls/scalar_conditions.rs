@@ -143,7 +143,6 @@ mod tests {
         for ordinal in 1..=3 {
             scope.plan.machines.insert(ProofApplicationMachine {
                 machine: ProofDeclarationId(ordinal),
-                source_target: (ordinal == 1).then(|| "macos_arm64".into()),
                 product_selected: true,
                 ..Default::default()
             });
@@ -287,7 +286,7 @@ mod tests {
 
         let proof = scope.applications();
         let providers = [(ProofDeclarationId(6), ProofDeclarationId(2))];
-        let mut walk = proof.invocation_machines_walk(Some("macos_arm64"), &providers);
+        let mut walk = proof.invocation_machines_walk(&providers);
         let mut demand = ScalarConditionDemand::new(&conditions).unwrap();
         let mut roots = vec![ProofDeclarationId(1)];
         let machines = walk(&roots);

@@ -21,16 +21,15 @@ pub fn compiler_invocation_scope<'target>(
     >,
     root: ProofDeclarationId,
 ) -> Result<CompilerInvocationScope, String> {
-    let target = target.into();
-    let root = match target {
-        Some(target) => scope.plan.callable_for_target(root, target),
-        None => scope.plan.callable_without_target(root),
-    }
-    .ok_or("compiler-evaluation declaration has no body in the requested target scope")?;
+    let _ = target.into();
+    let root = scope
+        .plan
+        .callable(root)
+        .ok_or("compiler-evaluation declaration has no body in the requested target scope")?;
     let selected = crate::scalar_conditions::proof_provider_edges(scope, providers)?;
     let closure = scope
         .applications()
-        .invocation_reachability(target, &selected, &[root]);
+        .invocation_reachability(&selected, &[root]);
     let mut dependencies = closure.machines.clone();
     dependencies.extend(closure.calls.iter().copied());
     for (_, machine) in scope.plan.machines.iter() {
@@ -47,29 +46,6 @@ pub fn compiler_invocation_scope<'target>(
     }
     let retained = scope.plan.declaration_closure(&dependencies);
     dependencies.extend(retained);
-    if target.is_none() {
-        // A tagged callee can occur below an untagged root. Traversal leaves
-        // it in the demanded call roster rather than silently selecting it.
-        let demanded = dependencies
-            .iter()
-            .copied()
-            .collect::<std::collections::BTreeSet<_>>();
-        for (_, machine) in scope.plan.machines.iter() {
-            if (demanded.contains(&machine.machine)
-                || scope
-                    .plan
-                    .symbols
-                    .span_or_empty(machine.states)
-                    .iter()
-                    .any(|state| demanded.contains(state)))
-                && (machine.authored_target.is_some()
-                    || machine.source_target.is_some()
-                    || machine.family_interface)
-            {
-                return Err("target-independent evaluation demands a target-selected body".into());
-            }
-        }
-    }
     Ok(CompilerInvocationScope {
         selected,
         closure,
