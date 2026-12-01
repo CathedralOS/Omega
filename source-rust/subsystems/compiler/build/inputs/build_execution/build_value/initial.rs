@@ -9,9 +9,7 @@
 // `$OmegaBuildOutputRoot`).
 
 use super::BuildValueAdmission;
-use crate::build_execution::{BUILD_OUTPUT_ROOT_IDENTITY, BUILD_SOURCE_ROOT_IDENTITY};
 use build_model::values::BuildTimeValue;
-use filesystem_authority::FilesystemGrantRootIdentity;
 
 pub(super) fn initial_value(admission: &BuildValueAdmission) -> BuildTimeValue {
     // Source cannot construct the issued seal in the Build borrowed from the host.
@@ -118,26 +116,6 @@ pub(super) fn initial_value(admission: &BuildValueAdmission) -> BuildTimeValue {
                 )],
             },
         ));
-    }
-    if admission.filesystem_roots {
-        let root_facet =
-            |type_name: &str, root: FilesystemGrantRootIdentity| BuildTimeValue::Struct {
-                type_name: type_name.to_owned(),
-                fields: vec![(
-                    "root".to_owned(),
-                    BuildTimeValue::Int(i64::from(root.get())),
-                )],
-            };
-        build_fields.extend([
-            (
-                "source".to_owned(),
-                root_facet("$OmegaBuildSourceRoot", BUILD_SOURCE_ROOT_IDENTITY),
-            ),
-            (
-                "output".to_owned(),
-                root_facet("$OmegaBuildOutputRoot", BUILD_OUTPUT_ROOT_IDENTITY),
-            ),
-        ]);
     }
     BuildTimeValue::Struct {
         type_name: build_declarations::BUILD_TYPE_NAME.to_owned(),

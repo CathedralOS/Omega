@@ -22,6 +22,7 @@ Provenance:
 */
 
 use platform_custody::bound_directory;
+pub mod delegated;
 pub mod preparation;
 pub mod runtime;
 pub(super) mod runtime_directory;
@@ -93,6 +94,7 @@ pub struct BuildMachineFilesystemScope {
     pub(super) product_source_directory: Option<Vec<u8>>,
     required_outputs: BTreeSet<Vec<u8>>, // Declared required sealed output paths in canonical order.
     directories: runtime_directory::BuildDirectoryMappings,
+    delegated_filesystem: Option<delegated::DelegatedFilesystem>,
 }
 
 const REQUIRED_BUILD_OUTPUT_LIMIT: usize = 4_096;
@@ -187,6 +189,7 @@ impl BuildMachineFilesystemScope {
             required_outputs: BTreeSet::new(),
             product_source_directory: None,
             directories: Default::default(),
+            delegated_filesystem: None,
         }
     }
 
@@ -213,6 +216,7 @@ impl BuildMachineFilesystemScope {
             required_outputs: BTreeSet::new(),
             product_source_directory: None,
             directories: Default::default(),
+            delegated_filesystem: None,
         }
     }
 
@@ -328,6 +332,10 @@ impl BuildMachineFilesystemScope {
 
     pub fn directories(&self) -> &super::BuildDirectoryMappings {
         &self.directories
+    }
+
+    pub fn delegated_filesystem(&self) -> Option<&delegated::DelegatedFilesystem> {
+        self.delegated_filesystem.as_ref()
     }
 
     /// Before Build entry, resolve the program's file grants against the same

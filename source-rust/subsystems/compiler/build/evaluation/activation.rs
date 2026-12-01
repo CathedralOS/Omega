@@ -52,7 +52,7 @@ use source_compiler::representations::declaration_selection::ProductEntryBinding
 use std::sync::Arc;
 use terminal_interpreter::{
     TerminalExecutionResult, TerminalExecutionStatus, TerminalInstance, TerminalInstantiation,
-    TerminalProgram, TerminalProjectedHostAtom, TerminalStructuralInputs, TerminalStructuralValue,
+    TerminalProgram, TerminalStructuralInputs, TerminalStructuralValue,
 };
 
 use crate::host::bindings::TerminalBuildBindingHost;
@@ -275,63 +275,6 @@ impl ReturnedBuild {
     }
 }
 
-// Empty Output values are ordinary assignable data. Only the host-supplied
-// payload, retained separately from their stable storage home, authorizes use.
-struct OriginalOutput {
-    path: Vec<terminal_psi::StructuralPathSegment>,
-    value: TerminalStructuralValue,
-}
-
-impl OriginalOutput {
-    fn new(
-        artifact: terminal_codec::TerminalExecutionView<'_>,
-        original: &TerminalStructuralValue,
-    ) -> Result<Self, String> {
-        let home = crate::host::requests::build_facet(artifact, original, "output")?;
-        let declaration = artifact
-            .module()
-            .types
-            .structural_types
-            .iter()
-            .find(|declaration| declaration.id == home.structural_type)
-            .ok_or("Build output facet lost its declaration")?;
-        if !matches!(&declaration.shape, terminal_psi::StructuralTypeShape::Record { fields, .. } if fields.is_empty())
-        {
-            return Err("Build output facet requires an empty record declaration".into());
-        }
-        let relative = home
-            .path
-            .strip_prefix(original.path.as_slice())
-            .ok_or("Build output facet lost its original receiver path")?;
-        let (qualifications, projected_qualifications) =
-            terminal_psi::StructuralPathQualification::select(
-                &original.qualifications,
-                &original.projected_qualifications,
-                relative,
-            );
-        // This is the expected token for this stage's checked declaration.
-        // Only the initial invocation places this token in guest storage.
-        let mut value = TerminalStructuralValue::minted(
-            crate::host::ORIGINAL_OUTPUT_IDENTITY,
-            home.structural_type,
-            qualifications,
-        );
-        value.projected_qualifications = projected_qualifications;
-        Ok(Self {
-            path: relative.to_vec(),
-            value,
-        })
-    }
-
-    fn binding(&self) -> TerminalProjectedHostAtom {
-        TerminalProjectedHostAtom {
-            argument_index: 0,
-            path: self.path.clone(),
-            value: self.value.clone(),
-        }
-    }
-}
-
 pub struct TerminalBuildHost {
     original_sources: Option<Arc<OriginalBuildSources>>,
     execution_purpose: artifacts::compile_timings::counters::BuildExecutionPurpose,
@@ -340,7 +283,6 @@ pub struct TerminalBuildHost {
     providers: Arc<crate::admission::provider_execution::BuildProviderInstallation>,
     account: EvaluationInvocationAccount,
     original: TerminalStructuralValue,
-    output: OriginalOutput,
     requests: Arc<TerminalBuildRequestHost>,
     bindings: Arc<TerminalBuildBindingHost>,
     filesystem: Arc<crate::host::filesystem::TerminalBuildFilesystemHost>,
@@ -400,11 +342,9 @@ impl TerminalBuildHost {
             parameter.qualifications.clone(),
         );
         original.projected_qualifications = parameter.projected_qualifications.clone();
-        let output = OriginalOutput::new(artifact, &original)?;
         let filesystem = crate::host::filesystem::TerminalBuildFilesystemHost::new(
             &produced,
             &original,
-            &output.value,
             &providers.imports,
             account,
             filesystem_scope,
@@ -448,7 +388,6 @@ impl TerminalBuildHost {
             providers,
             account: account.clone(),
             original,
-            output,
             requests,
             bindings,
             filesystem,
@@ -506,7 +445,6 @@ impl TerminalBuildHost {
         let artifact = self.produced.view();
         let program = TerminalProgram::retain(self.produced.retain_code())
             .map_err(|error| error.to_string())?;
-        let output = self.output.binding();
         let proof_override =
             default_proof_policy_override(&program, self.original.structural_type)?;
         let mut instance = program
@@ -515,7 +453,6 @@ impl TerminalBuildHost {
                     terminal_interpreter::float_result_policy::FloatEvaluation::CompileTime,
                 structural_inputs: TerminalStructuralInputs {
                     arguments: std::slice::from_ref(&self.original),
-                    projected_host_atoms: std::slice::from_ref(&output),
                     zero_initialized_arguments: &[0],
                     zero_initialized_scalar_overrides: proof_override.as_slice(),
                     ..Default::default()

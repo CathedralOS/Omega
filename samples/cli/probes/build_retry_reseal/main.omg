@@ -7,5 +7,5 @@ machine entry() -> i32 {
 public machine main() crashes? Trap {
     transition entry() == 7 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

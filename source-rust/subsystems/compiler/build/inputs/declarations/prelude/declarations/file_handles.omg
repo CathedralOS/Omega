@@ -1,11 +1,8 @@
 // Compiler-owned package-build path carrier. The evaluator replaces values
-// produced by `resolve` with activation-local rooted authority; an authored
-// `BuildPath {}` has the right static shape but no usable runtime root.
+// produced by `Build::source_path` / `Build::output_path` with activation-local
+// rooted authority; an authored `BuildPath {}` has the right static shape but
+// no usable runtime root.
 public data BuildPath [copy] {
-}
-public data BuildSource {
-}
-public data BuildOutput {
 }
 public data BuildLog {
 }

@@ -101,8 +101,6 @@ public data BuildPlan<'storage> {
     elf_interpreter: ElfInterpreterSelection<'storage>;
     optimizations: Optimizations;
     proof: ProofWorkPolicy;
-    source: BuildSource;
-    output: BuildOutput;
     log: BuildLog;
     declarations: BuildDeclarations;
     tests: BuildTests;

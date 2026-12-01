@@ -35,10 +35,17 @@ impl SourceHost<'_, '_> {
         loop {
             let child_snapshot = match (snapshot.take(), dependency) {
                 (Some(request), _) => Some(request),
-                (None, Some((_, backing))) if !backing.directories.is_empty() => Some(
-                    BuildSnapshotRequest::for_activation(true)
-                        .with_successor_directories(backing.directories.clone()),
-                ),
+                (None, Some((_, backing)))
+                    if !backing.directories.is_empty()
+                        || backing.delegated_filesystem.is_some() =>
+                {
+                    let mut request = BuildSnapshotRequest::for_activation(true)
+                        .with_successor_directories(backing.directories.clone());
+                    if let Some(filesystem) = &backing.delegated_filesystem {
+                        request = request.with_delegated_filesystem(filesystem.clone());
+                    }
+                    Some(request)
+                }
                 (None, _) => None,
             };
             let mut execution = self.session.source_build_inputs(
