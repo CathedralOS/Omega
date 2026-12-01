@@ -54,3 +54,44 @@ fn parses_the_whole_file_without_loading_imports_and_reports_byte_locations() {
         assert_eq!(run(invalid).status.code(), Some(2), "{invalid:?}");
     }
 }
+
+#[test]
+fn parses_deeply_nested_types_and_expressions_on_the_default_main_stack() {
+    let dir = TemporaryDirectory::create("source-parse-deep", false).unwrap();
+    let run = |path: &std::path::Path| {
+        Command::new(env!("CARGO_BIN_EXE_omega"))
+            .args(["source", "parse"])
+            .arg(path)
+            .output()
+            .unwrap()
+    };
+
+    let accepted = dir.path().join("accepted.omg");
+    let accepted_type = format!("{}u8{}", "[".repeat(1000), "]".repeat(1000));
+    let accepted_expr = format!("{}1{}", "(".repeat(1000), ")".repeat(1000));
+    fs::write(
+        &accepted,
+        format!("data Deep {{ value: {accepted_type} }}\nconst X: u64 = {accepted_expr};\n"),
+    )
+    .unwrap();
+    let output = run(&accepted);
+    assert!(
+        output.status.success(),
+        "1,000-level nested source must parse on the default main stack: {output:?}"
+    );
+
+    let rejected = dir.path().join("rejected.omg");
+    let rejected_type = format!("{}u8{}", "[".repeat(1030), "]".repeat(1030));
+    fs::write(
+        &rejected,
+        format!("data TooDeep {{ value: {rejected_type} }}\n"),
+    )
+    .unwrap();
+    let output = run(&rejected);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains("nesting is too deep"),
+        "expected depth diagnostic on default main stack, got: {stderr}"
+    );
+}
