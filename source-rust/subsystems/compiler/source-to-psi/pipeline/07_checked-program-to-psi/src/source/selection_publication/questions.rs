@@ -929,10 +929,32 @@ impl<'source> Questions<'source> {
                             }
                         };
                         let node = crate::source_state::SourceNode::Expression(expression);
-                        if !matches!(
-                            self.source.source().expression_table.expression(expression),
-                            crate::source_state::expression::ExpressionNode::MachineValue(_)
-                        ) {
+                        let is_machine_value = match self
+                            .source
+                            .source()
+                            .expression_table
+                            .expression(expression)
+                        {
+                            crate::source_state::expression::ExpressionNode::MachineValue(_) => {
+                                true
+                            }
+                            crate::source_state::expression::ExpressionNode::Name(path) => self
+                                .source
+                                .source()
+                                .named_const_declaration(path)
+                                .is_some_and(|constant| {
+                                    constant.materialized_initializer.is_valid()
+                                        && matches!(
+                                            self.source
+                                                .source()
+                                                .expression_table
+                                                .expression(constant.materialized_initializer),
+                                            crate::source_state::expression::ExpressionNode::MachineValue(_)
+                                        )
+                                }),
+                            _ => false,
+                        };
+                        if !is_machine_value {
                             return Err(refused(
                                 "descriptor constructor differs from its source expression",
                             ));

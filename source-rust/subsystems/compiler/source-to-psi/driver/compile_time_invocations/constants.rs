@@ -580,6 +580,10 @@ fn decode_snapshot(
                 .runtime_callable_contract(*contract)
                 .signature
                 .symbol;
+            let declaration =
+                application_identity::type_identity::encoding::callable_declaration_path(
+                    owner, callable,
+                );
             let canonical_requirement = if let Some((owner_trait, signature)) =
                 program.trait_machine_signature(expected_symbol)
             {
@@ -601,14 +605,30 @@ fn decode_snapshot(
                     );
                 }
                 Some(program.trait_requirement_callable_identity_text(owner_trait, signature))
+            } else if let Some(actual_requirement) = requirement.as_deref() {
+                if let Some(machine_symbol) = program.resolve_static_callable_machine(&declaration)
+                    && let Some((_, row)) = program.owned_conformance_realization(machine_symbol)
+                    && let Some((owner_trait, signature)) =
+                        program.trait_machine_signature(row.requirement)
+                    && program
+                        .runtime_callable_index_identity(
+                            *contract,
+                            crate::source_state::type_identity::IndexIdentityArgument::Subject(
+                                row.requirement,
+                            ),
+                            &[],
+                        )
+                        .is_ok_and(|origin| origin == actual_requirement)
+                {
+                    Some(program.trait_requirement_callable_identity_text(owner_trait, signature))
+                } else {
+                    requirement.clone()
+                }
             } else {
-                requirement.clone()
+                None
             };
             return Ok(DecodedCanonicalConstValue::StaticCallable {
-                declaration:
-                    application_identity::type_identity::encoding::callable_declaration_path(
-                        owner, callable,
-                    ),
+                declaration,
                 application: None,
                 requirement: canonical_requirement,
             });

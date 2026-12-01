@@ -224,6 +224,7 @@ pub(super) fn prepare_registrar(
             StatementNode::Call(call) => call.installed_interrupt_operation.as_mut(),
             _ => None,
         },
+        Site::MachineValue(_) => None,
     }
     .ok_or(unserved("interrupt registration lost its source call"))?;
     request.prepared = Some(Box::new(PreparedInterruptRegistration {

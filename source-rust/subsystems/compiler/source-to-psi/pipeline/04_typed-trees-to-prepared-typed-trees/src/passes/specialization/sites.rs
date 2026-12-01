@@ -11,12 +11,14 @@ use crate::source_state::{StaticRequirementDispatch, SubtreeEdges, TypedTrees};
 use source_text::SourceSpan;
 use symbols::{SymbolHandle, SymbolKind};
 
-/// A call as the trees hold one: an expression, or a statement that
-/// discards the result.
+/// A call or applied machine value as the trees hold one: an expression, a
+/// statement that discards the result, or a runtime machine value applying a
+/// generic machine.
 #[derive(Clone, Copy)]
 pub(super) enum Site {
     Expression(ExpressionHandle),
     Statement(StatementHandle),
+    MachineValue(ExpressionHandle),
 }
 
 /// What a call applies: its target, its static application, and whether the
@@ -44,10 +46,22 @@ impl Site {
             Self::Statement(handle) => Some(StaticArgumentCall::Statement(
                 program.statement_table.statement(handle).as_call()?,
             )),
+            Self::MachineValue(_) => None,
         }
     }
 
     pub(super) fn applied(self, program: &TypedTrees) -> Option<Applied> {
+        if let Self::MachineValue(handle) = self {
+            let ExpressionNode::MachineValue(value) = program.expression_table.expression(handle)
+            else {
+                return None;
+            };
+            return Some(Applied {
+                target: value.selected.symbol,
+                application: value.application,
+                selected_otherwise: false,
+            });
+        }
         let call = self.call(program)?;
         let elsewhere = |dispatch: &Option<StaticRequirementDispatch>, target| {
             dispatch
@@ -73,7 +87,9 @@ impl Site {
 
     pub(super) fn source_span(self, program: &TypedTrees) -> SourceSpan {
         match self {
-            Self::Expression(handle) => program.expression_table.source_span(handle),
+            Self::Expression(handle) | Self::MachineValue(handle) => {
+                program.expression_table.source_span(handle)
+            }
             Self::Statement(handle) => program
                 .statement_table
                 .statement(handle)
@@ -120,11 +136,20 @@ impl Site {
                     application: call.authored_machine_application,
                 })
             }
+            Self::MachineValue(_) => None,
         }
     }
 
     /// A generated machine consumes the static arguments of the call that enters it.
     pub(super) fn enter(self, program: &mut TypedTrees, target: SymbolHandle) {
+        if let Self::MachineValue(handle) = self {
+            if let ExpressionNode::MachineValue(value) =
+                program.expression_table.expression_mut(handle)
+            {
+                value.selected.symbol = target;
+            }
+            return;
+        }
         if let Some(call) = self.static_fields_mut(program) {
             *call.target = target;
             *call.arguments = Box::new([]);
@@ -163,11 +188,23 @@ pub(super) fn call_sites(program: &TypedTrees, position: usize) -> Vec<Site> {
                 if !root.is_valid() {
                     continue;
                 }
-                program.subtree_for_each(root, SubtreeEdges::default(), |handle, node| {
-                    if matches!(node, ExpressionNode::Call(_)) {
-                        sites.push(Site::Expression(handle));
-                    }
-                });
+                program.subtree_for_each(
+                    root,
+                    SubtreeEdges::default(),
+                    |handle, node| match node {
+                        ExpressionNode::Call(_) => sites.push(Site::Expression(handle)),
+                        ExpressionNode::MachineValue(value)
+                            if value.application.is_valid()
+                                && !program
+                                    .expression_table
+                                    .static_machine_application_arguments(value.application)
+                                    .is_empty() =>
+                        {
+                            sites.push(Site::MachineValue(handle));
+                        }
+                        _ => {}
+                    },
+                );
             }
         }
         // A clause names the closed application of a machine generic over

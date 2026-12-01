@@ -432,6 +432,7 @@ pub(super) fn prepare_native_code_layout(
                 }
             }
         }
+        Site::MachineValue(_) => {}
     }
     Ok(())
 }

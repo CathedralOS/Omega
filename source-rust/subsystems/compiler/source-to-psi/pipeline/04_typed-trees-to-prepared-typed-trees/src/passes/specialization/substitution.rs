@@ -468,6 +468,7 @@ pub(super) fn substitute_record_receivers(
                 call.receiver_root_symbol = selected;
                 call.receiver_symbol = selected;
             }
+            Site::MachineValue(_) => {}
         }
     }
     Ok(())
@@ -597,6 +598,7 @@ pub(super) fn substitute_arguments(
                 StatementNode::Call(call) => call.installed_interrupt_operation.clone(),
                 _ => None,
             },
+            Site::MachineValue(_) => None,
         };
         if let Some(request) = &mut interrupt {
             request.prepared = None;
@@ -655,6 +657,7 @@ pub(super) fn substitute_arguments(
                         call.installed_interrupt_operation = Some(request);
                     }
                 }
+                Site::MachineValue(_) => {}
             }
         }
         Ok(())
