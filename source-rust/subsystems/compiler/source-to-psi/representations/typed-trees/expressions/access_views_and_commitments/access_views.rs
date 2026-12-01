@@ -2,7 +2,7 @@ pub(crate) mod lifecycle_execution {
     use super::AccessLifecycleOperation;
     use crate::source_state::TypedTrees;
 
-    use diagnostics::Diagnostic;
+    use diagnostics::{Diagnostic, TypingRefusalKind};
     use source_declarations::MachineSupplyMode;
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,7 +55,8 @@ pub(crate) mod lifecycle_execution {
                 (AccessContentShape::Run, AccessLifecycleOperation::Relocate) => Ok(4),
                 _ => Err(Diagnostic::error(
                     "placement operation has no declared content/type-argument correspondence",
-                )),
+                )
+                .with_refusal_kind(TypingRefusalKind::AccessViewInvalid)),
             }
         }
 
@@ -105,6 +106,7 @@ pub(crate) mod lifecycle_execution {
                     "sealed placement execution `{}` {reason}",
                     machine.name
                 ))
+                .with_refusal_kind(TypingRefusalKind::AccessViewInvalid)
             };
             if machine.body_is_present
                 || machine.supply_mode != MachineSupplyMode::Boundary
@@ -155,7 +157,7 @@ pub(crate) mod lifecycle_execution {
     }
 }
 pub(crate) mod primitive_selection {
-    use diagnostics::Diagnostic;
+    use diagnostics::{Diagnostic, TypingRefusalKind};
     use language_core::ReferenceAccess;
     use source_declarations::MachineSupplyMode;
     use symbols::SymbolHandle;
@@ -210,6 +212,7 @@ pub(crate) mod primitive_selection {
                     "sealed placed {} primitive has an invalid declaration contract",
                     operation.operation(),
                 ))
+                .with_refusal_kind(TypingRefusalKind::AccessViewInvalid)
             };
             let Some([accessor, value]) = program.machine_type_parameters(machine).as_array()
             else {
@@ -335,6 +338,7 @@ pub(crate) mod primitive_selection {
                     program.display_type_reference(accessor),
                     program.display_type_reference(value),
                 ))
+                .with_refusal_kind(TypingRefusalKind::AccessViewInvalid)
             };
             let accessor_symbol = program.type_reference_table.type_symbol(accessor);
             let mut fields = program.access_view_plans.iter().flat_map(|view| {
@@ -381,7 +385,7 @@ pub(crate) mod primitive_selection {
 }
 pub(crate) mod sealed_accessors {
     use crate::source_state::types::TypeReferenceNode;
-    use diagnostics::Diagnostic;
+    use diagnostics::{Diagnostic, TypingRefusalKind};
     use symbols::SymbolHandle;
 
     #[derive(Debug, Clone, PartialEq, Eq)]
@@ -460,6 +464,7 @@ pub(crate) mod sealed_accessors {
                     "sealed accessor declaration {:?}: {reason}",
                     symbol,
                 ))
+                .with_refusal_kind(TypingRefusalKind::AccessViewInvalid)
             };
             if matches.next().is_some() {
                 return Err(invalid("target is not unique"));
@@ -791,7 +796,8 @@ impl AccessFieldPlan {
                     return Err(diagnostics::Diagnostic::error(format!(
                         "access field `{}` requires corresponding fixed-array dimensions with one exact scalar accessor leaf",
                         self.field_name,
-                    )));
+                    ))
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::AccessViewInvalid));
                 }
             }
         }

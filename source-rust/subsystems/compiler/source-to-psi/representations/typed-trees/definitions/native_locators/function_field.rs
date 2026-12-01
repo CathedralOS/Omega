@@ -7,7 +7,7 @@ use crate::source_state::reflection::construction::{
     field_description_for_application, parameter_description_identity,
 };
 use crate::source_state::types::{PrimitiveType, TypeReferenceNode};
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, TypingRefusalKind};
 use symbols::SymbolHandle;
 
 pub fn is_function_field_binding(
@@ -44,9 +44,12 @@ pub fn is_function_field_binding(
             })
         })
     {
-        return Err(vec![Diagnostic::error(
-            "FunctionFieldBinding requires the checked ParameterInfo table and FieldInfo field",
-        )]);
+        return Err(vec![
+            Diagnostic::error(
+                "FunctionFieldBinding requires the checked ParameterInfo table and FieldInfo field",
+            )
+            .with_refusal_kind(TypingRefusalKind::NativeLocatorInvalid),
+        ]);
     }
     Ok(true)
 }

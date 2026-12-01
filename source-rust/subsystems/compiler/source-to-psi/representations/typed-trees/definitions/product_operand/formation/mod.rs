@@ -16,7 +16,7 @@ use crate::declaration_selection::product_operands::ProductStaticEnvironment;
 use crate::source_state::TypedTrees;
 use crate::source_state::product_operand::{ProductApplicationDemand, ProductOperandApplication};
 use arena::Handle;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, TypingRefusalKind};
 use symbols::SymbolHandle;
 
 mod applications;
@@ -80,9 +80,10 @@ pub fn prepare_retained_product_application(
         ProductApplicationDemand::Selected,
     );
     served(operand, formed)?.ok_or_else(|| {
-        vec![Diagnostic::error(
-            "a retained provider choice lost its closed application",
-        )]
+        vec![
+            Diagnostic::error("a retained provider choice lost its closed application")
+                .with_refusal_kind(TypingRefusalKind::BuildSelectionInvalid),
+        ]
     })
 }
 
@@ -90,20 +91,30 @@ fn served(
     operand: &ProductDeclarationOperand,
     formed: Result<Option<Handle<ProductOperandApplication>>, applications::Stop>,
 ) -> Result<Option<Handle<ProductOperandApplication>>, Vec<Diagnostic>> {
-    let message = match formed {
+    let (message, kind) = match formed {
         Ok(application) => return Ok(application),
-        Err(applications::Stop::Open) => format!(
-            "no product route yet: provider choice `{}` applied to static arguments: a helper parameter the selection gives no value",
-            operand.path
+        Err(applications::Stop::Open) => (
+            format!(
+                "no product route yet: provider choice `{}` applied to static arguments: a helper parameter the selection gives no value",
+                operand.path
+            ),
+            TypingRefusalKind::NoProductRoute,
         ),
-        Err(applications::Stop::Unserved(what)) => format!(
-            "no product route yet: provider choice `{}` applied to static arguments: {what}",
-            operand.path
+        Err(applications::Stop::Unserved(what)) => (
+            format!(
+                "no product route yet: provider choice `{}` applied to static arguments: {what}",
+                operand.path
+            ),
+            TypingRefusalKind::NoProductRoute,
         ),
-        Err(applications::Stop::Rejected(message)) => message,
+        Err(applications::Stop::Rejected(message)) => {
+            (message, TypingRefusalKind::BuildSelectionInvalid)
+        }
     };
     Err(vec![
-        Diagnostic::error(message).with_source_span(operand.source_span),
+        Diagnostic::error(message)
+            .with_refusal_kind(kind)
+            .with_source_span(operand.source_span),
     ])
 }
 
@@ -129,7 +140,11 @@ pub fn prepare_product_requirement_operand(
         let closed = program
             .product_requirement_application(handle)
             .map_err(|reason| {
-                vec![Diagnostic::error(reason).with_source_span(operand.source_span)]
+                vec![
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(TypingRefusalKind::BuildSelectionInvalid)
+                        .with_source_span(operand.source_span),
+                ]
             })?;
         return Ok(PreparedProductRequirement {
             application: Some(handle),
@@ -157,13 +172,18 @@ pub fn prepare_product_requirement_operand(
                     "Product requirement `{}` does not name one visible declaration",
                     operand.path
                 ))
+                .with_refusal_kind(TypingRefusalKind::BuildSelectionInvalid)
                 .with_source_span(operand.source_span),
             ]
         })
 }
 
 fn product_error(operand: &ProductDeclarationOperand) -> Vec<Diagnostic> {
-    vec![Diagnostic::error(INCOMPLETE_REQUIREMENT).with_source_span(operand.source_span)]
+    vec![
+        Diagnostic::error(INCOMPLETE_REQUIREMENT)
+            .with_refusal_kind(TypingRefusalKind::BuildSelectionInvalid)
+            .with_source_span(operand.source_span),
+    ]
 }
 
 #[cfg(test)]
@@ -182,27 +202,40 @@ mod tests {
             application: Some(Default::default()),
             ..Default::default()
         };
-        assert!(
-            prepare_product_operand_application(
-                &mut program,
-                &source,
-                &operand,
-                ProductOperandRole::Provider,
-                SymbolHandle::invalid(),
-                None,
-                ProductApplicationDemand::FormationOnly,
-            )
-            .is_err()
+        let provider_refusal = prepare_product_operand_application(
+            &mut program,
+            &source,
+            &operand,
+            ProductOperandRole::Provider,
+            SymbolHandle::invalid(),
+            None,
+            ProductApplicationDemand::FormationOnly,
+        )
+        .unwrap_err();
+        assert_eq!(
+            provider_refusal[0].refusal_kind,
+            Some(diagnostics::RefusalKind::Typing(
+                TypingRefusalKind::NoProductRoute
+            ))
         );
-        assert!(
-            prepare_product_requirement_operand(
-                &mut program,
-                &source,
-                &operand,
-                SymbolHandle::invalid(),
-                None
-            )
-            .is_err()
+        assert_eq!(provider_refusal[0].source_span, Some(operand.source_span));
+        let requirement_refusal = prepare_product_requirement_operand(
+            &mut program,
+            &source,
+            &operand,
+            SymbolHandle::invalid(),
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(
+            requirement_refusal[0].refusal_kind,
+            Some(diagnostics::RefusalKind::Typing(
+                TypingRefusalKind::NoProductRoute
+            ))
+        );
+        assert_eq!(
+            requirement_refusal[0].source_span,
+            Some(operand.source_span)
         );
     }
 
@@ -228,15 +261,23 @@ mod tests {
             ),
             Ok(None)
         );
-        assert!(
-            prepare_product_requirement_operand(
-                &mut program,
-                &source,
-                &operand,
-                SymbolHandle::invalid(),
-                None
-            )
-            .is_err()
+        let requirement_refusal = prepare_product_requirement_operand(
+            &mut program,
+            &source,
+            &operand,
+            SymbolHandle::invalid(),
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(
+            requirement_refusal[0].refusal_kind,
+            Some(diagnostics::RefusalKind::Typing(
+                TypingRefusalKind::BuildSelectionInvalid
+            ))
+        );
+        assert_eq!(
+            requirement_refusal[0].source_span,
+            Some(operand.source_span)
         );
     }
 }

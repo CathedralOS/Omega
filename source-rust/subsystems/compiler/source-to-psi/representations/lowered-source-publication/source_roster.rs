@@ -1,7 +1,7 @@
 //! Scoped source roots and normalization selected by Build. The source owner
 //! prepares and judges this roster before a product can publish its code.
 
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, PublicationRefusalKind};
 use std::sync::Arc;
 
 /// The source choices bound after preparation to its actual returned owner.
@@ -125,9 +125,12 @@ impl SourceCompilationRoster {
     /// Borrow the full roster for source preparation and judgment alike.
     pub fn preparation_compilation(&self) -> Result<crate::Compilation<'_>, Vec<Diagnostic>> {
         if !self.normalization.is_empty() {
-            return Err(vec![Diagnostic::error(
-                "source choices must bind to the actual prepared owner before judgment",
-            )]);
+            return Err(vec![
+                Diagnostic::error(
+                    "source choices must bind to the actual prepared owner before judgment",
+                )
+                .with_refusal_kind(PublicationRefusalKind::PublicationLifecycleViolation),
+            ]);
         }
         Ok(crate::Compilation {
             declaration_metadata: &self.declaration_metadata,
@@ -140,5 +143,36 @@ impl SourceCompilationRoster {
             calling: None,
             providers: None,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preparation_compilation_refuses_unbound_normalization_choices() {
+        let trait_definition = Default::default();
+        let mut normalization = SourceNormalizationInputs::default();
+        normalization.calling.entries.push(SourceProgramEntryInput {
+            target: "linux_x86_64".to_owned(),
+            application: crate::source_state::trait_definition::AppliedTraitScope::abstract_scope(
+                &trait_definition,
+            )
+            .environment(),
+            physical_source_digest: [0; 32],
+            implementation: symbols::SymbolHandle::invalid(),
+        });
+        let roster = SourceCompilationRoster {
+            normalization: Arc::new(normalization),
+            ..Default::default()
+        };
+        let refusal = roster.preparation_compilation().err().unwrap();
+        assert_eq!(
+            refusal[0].refusal_kind,
+            Some(diagnostics::RefusalKind::Publication(
+                PublicationRefusalKind::PublicationLifecycleViolation
+            ))
+        );
     }
 }

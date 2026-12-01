@@ -83,16 +83,19 @@ impl TypedTrees {
     ) -> Result<semantic_vocabulary::SemanticDomainId, diagnostics::Diagnostic> {
         let definition = self.domain_definition(declaration).ok_or_else(|| {
             diagnostics::Diagnostic::error("domain application lost its declaration")
+                .with_refusal_kind(diagnostics::TypingRefusalKind::DomainMembershipInvalid)
         })?;
         if arguments.len() != domain::index_parameters(self, definition).len() {
             return Err(diagnostics::Diagnostic::error(
                 "domain application has an incomplete index telescope",
-            ));
+            )
+            .with_refusal_kind(diagnostics::TypingRefusalKind::DomainIndexArityMismatch));
         }
         if !self.contains_type_reference(carrier) {
             return Err(diagnostics::Diagnostic::error(
                 "domain application lost its exact carrier",
-            ));
+            )
+            .with_refusal_kind(diagnostics::TypingRefusalKind::DomainCarrierIncompatible));
         }
         let mut complete = Vec::with_capacity(self.domain_type_parameters(definition).len());
         let definition_clone = definition.clone();
@@ -111,6 +114,7 @@ impl TypedTrees {
     ) -> Result<semantic_vocabulary::SemanticDomainId, diagnostics::Diagnostic> {
         let definition = self.domain_definition(declaration).ok_or_else(|| {
             diagnostics::Diagnostic::error("domain application lost its declaration")
+                .with_refusal_kind(diagnostics::TypingRefusalKind::DomainMembershipInvalid)
         })?;
         let parameters = self.domain_type_parameters(definition);
         let identity =
