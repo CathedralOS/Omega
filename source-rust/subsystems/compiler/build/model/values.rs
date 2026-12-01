@@ -43,12 +43,14 @@ pub enum BuildTimeValue {
         payload: Vec<(String, BuildTimeValue)>,
     },
     Array(Vec<BuildTimeValue>),
-    /// An exact static machine selection: the selected declaration's owner
-    /// and callable identities. It grants no execution authority; the
-    /// receiving source owner resolves it to the one declaration it names.
+    /// An exact static machine selection: the selected declaration's owner,
+    /// callable, and optional bound-requirement identities. It grants no
+    /// execution authority; the receiving source owner resolves it to the one
+    /// declaration it names.
     StaticCallable {
         owner: String,
         callable: String,
+        requirement: Option<String>,
     },
 }
 
@@ -79,9 +81,17 @@ impl BuildTimeValue {
     pub fn retained_text_byte_count(&self) -> Option<u64> {
         match self {
             Self::Text(bytes) => u64::try_from(bytes.len()).ok(),
-            Self::StaticCallable { owner, callable } => {
-                u64::try_from(owner.len().checked_add(callable.len())?).ok()
-            }
+            Self::StaticCallable {
+                owner,
+                callable,
+                requirement,
+            } => u64::try_from(
+                owner
+                    .len()
+                    .checked_add(callable.len())?
+                    .checked_add(requirement.as_deref().map_or(0, str::len))?,
+            )
+            .ok(),
             Self::LayoutTarget(facts) => u64::try_from(facts.profile.len()).ok(),
             Self::Struct { fields, .. }
             | Self::Case {

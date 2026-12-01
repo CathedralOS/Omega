@@ -344,6 +344,12 @@ pub(crate) fn evaluate_demanded_values_with_timings(
     )?;
     let mut inputs = arguments.into_inputs();
     let (constants, constant_reaches) = initializers.into_inputs();
+    accounting.record_constant_reaches(
+        constant_reaches
+            .rows()
+            .iter()
+            .map(|(symbol, reached)| (*symbol, reached.clone())),
+    );
     inputs.extend(constants);
     Ok(EvaluatedValues {
         inputs,

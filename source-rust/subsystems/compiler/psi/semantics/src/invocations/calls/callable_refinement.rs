@@ -744,7 +744,6 @@ pub fn descriptor_refinement_goals(
         .requirement;
     if let Some(requirement) = expected
         && (descriptor.origin.requirement != Some(requirement)
-            || descriptor.origin.conformance.is_none()
             || module
                 .identities
                 .text(requirement)

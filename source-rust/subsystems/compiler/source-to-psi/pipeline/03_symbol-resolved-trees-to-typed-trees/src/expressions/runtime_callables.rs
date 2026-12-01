@@ -517,11 +517,18 @@ pub(crate) fn prepare_named_value(
         .with_source_span(program.expression_table.source_span(value)));
     }
     let (conformance, requirement) = if !conformance.is_valid() {
-        program
-            .owned_conformance_realization(machine.symbol)
-            .map_or((conformance, requirement), |(origin, row)| {
-                (origin.symbol, row.requirement)
-            })
+        if let Some((origin, row)) = program.owned_conformance_realization(machine.symbol) {
+            (origin.symbol, row.requirement)
+        } else if let Some(edge) = program
+            .machine_trait_conformances
+            .span_or_empty(machine.satisfies)
+            .iter()
+            .find(|edge| edge.requirement_symbol.is_valid())
+        {
+            (conformance, edge.requirement_symbol)
+        } else {
+            (conformance, requirement)
+        }
     } else {
         (conformance, requirement)
     };

@@ -253,8 +253,8 @@ fn scalar_value(
     })
 }
 
-/// A returned callable is the exact declaration its descriptor selected.
-/// A selection of a conformance member or of a static application has no
+/// A returned callable is the exact declaration its descriptor selected,
+/// retaining any bound requirement identity. A static application has no
 /// plain declaration identity, so it is refused rather than renamed.
 fn static_callable(
     program: &TerminalProgram<'_>,
@@ -268,12 +268,11 @@ fn static_callable(
         .descriptor(descriptor)
         .filter(|selected| selected.contract == contract)
         .ok_or("Terminal callable result has no descriptor for its contract")?;
-    if descriptor.origin.conformance.is_some() || descriptor.origin.requirement.is_some() {
-        return Err(
-            "Terminal callable result selects a conformance member; a result keeps only a named machine selection"
-                .into(),
-        );
-    }
+    let requirement = descriptor
+        .origin
+        .requirement
+        .map(|id| label(program, id).map(str::to_owned))
+        .transpose()?;
     let declaration = module
         .machine(descriptor.machine)
         .and_then(|machine| machine.declaration.as_ref())
@@ -287,6 +286,7 @@ fn static_callable(
     Ok(BuildTimeValue::StaticCallable {
         owner: label(program, declaration.machine.identity())?.to_owned(),
         callable: label(program, declaration.callable)?.to_owned(),
+        requirement,
     })
 }
 

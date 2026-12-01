@@ -279,6 +279,7 @@ pub struct SourceCompletionAccounting {
     // Materializing a named constant must also check the original expressions.
     // Keep those inputs only until the source preparation finishes.
     constant_inputs: Arc<BTreeMap<usize, Arc<source_state::TypedTrees>>>,
+    constant_reaches: Arc<BTreeMap<(u32, u32), Vec<symbols::SymbolHandle>>>,
 }
 
 impl SourceCompletionAccounting {
@@ -297,10 +298,35 @@ impl SourceCompletionAccounting {
             .ok_or_else(|| "constant validation requires its original source input".into())
     }
 
+    pub fn record_constant_reaches(
+        &mut self,
+        rows: impl IntoIterator<Item = (symbols::SymbolHandle, Vec<symbols::SymbolHandle>)>,
+    ) {
+        let mut iter = rows.into_iter().peekable();
+        if iter.peek().is_some() {
+            let reaches = Arc::make_mut(&mut self.constant_reaches);
+            for (symbol, reached) in iter {
+                reaches.insert((symbol.arena_index(), symbol.generation()), reached);
+            }
+        }
+    }
+
+    pub fn constant_reach(
+        &self,
+        symbol: symbols::SymbolHandle,
+    ) -> Option<&[symbols::SymbolHandle]> {
+        self.constant_reaches
+            .get(&(symbol.arena_index(), symbol.generation()))
+            .map(Vec::as_slice)
+    }
+
     /// Once preparation returns its result or diagnostics, only the charges travel on.
     pub fn release_constant_inputs(&mut self) {
         if !self.constant_inputs.is_empty() {
             self.constant_inputs = Arc::default();
+        }
+        if !self.constant_reaches.is_empty() {
+            self.constant_reaches = Arc::default();
         }
     }
 
@@ -345,6 +371,18 @@ impl SourceCompletionAccounting {
                     .constant_inputs
                     .iter()
                     .map(|(key, source)| (*key, Arc::clone(source))),
+            );
+        }
+        if self.constant_reaches.is_empty() {
+            self.constant_reaches = other.constant_reaches;
+        } else if !other.constant_reaches.is_empty()
+            && !Arc::ptr_eq(&self.constant_reaches, &other.constant_reaches)
+        {
+            Arc::make_mut(&mut self.constant_reaches).extend(
+                other
+                    .constant_reaches
+                    .iter()
+                    .map(|(key, reached)| (*key, reached.clone())),
             );
         }
         if self.receipts.is_empty() {

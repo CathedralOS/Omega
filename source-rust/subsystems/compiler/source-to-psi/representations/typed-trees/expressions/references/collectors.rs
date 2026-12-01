@@ -145,11 +145,14 @@ pub(super) fn visit_machine_value_dependencies(
     retained: &mut impl TypedReferences,
     value: &crate::source_state::callable_values::MachineValue,
 ) {
-    // A direct machine value has no conformance row. When either coordinate
-    // is supplied, emit both so capture still rejects a missing or stale mate.
-    if (value.conformance, value.requirement) != (SymbolHandle::invalid(), SymbolHandle::invalid())
-    {
-        retained.extend([value.conformance, value.requirement]);
+    // A direct machine value has no conformance row; an exact requirement edge
+    // (`machine ... satisfies Trait::member`) supplies `requirement` without a
+    // whole-trait conformance. A conformance without a requirement still emits
+    // both so capture rejects the missing mate.
+    match (value.conformance.is_valid(), value.requirement.is_valid()) {
+        (true, _) => retained.extend([value.conformance, value.requirement]),
+        (false, true) => retained.extend([value.requirement]),
+        (false, false) => {}
     }
     visit_type_reference(program, retained, value.type_reference);
     visit_static_argument(program, retained, &value.selected);

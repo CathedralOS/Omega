@@ -543,3 +543,189 @@ fn a_build_registration_cannot_replace_a_providers_required_proof() {
         "{report}"
     );
 }
+
+#[test]
+fn computed_build_provider_record_runs_in_psi_and_native_and_rejects_invalid_twins() {
+    let Some(host) = target::TargetProfile::host_if_supported() else {
+        return;
+    };
+    let target = host.target_name();
+    let entry = "\
+machine entry() crashes? Trap {
+    transition Service::go(3) == 4 { true -> done(), _ -> bad() }
+    machine done() {}
+    machine bad() crashes? Trap { crash Trap; }
+}
+";
+    let build_for = |provider: &str| {
+        format!(
+            r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {{
+    builder.product = BuildProduct::Application {{ name: "computed_provider" }};
+    Build::select_provider::<|app|::Service, |app|::{provider}>(builder, {target});
+    Build::bind(builder, {target}::ProgramEntry, |app|::entry);
+}}"#
+        )
+    };
+
+    // 1. Direct operation-record literal constant (no `satisfies Service` naming wrapper).
+    let direct_source = format!(
+        "{REQUIREMENT}\
+machine standalone_go(value: u32) -> u32 satisfies Service::go {CONTRACT} {{ value + 1 }}
+const Direct: Service = Service {{ go: standalone_go }};
+{entry}"
+    );
+    let direct_build = build_for("Direct");
+    for invocation in [Invocation::Interpret, Invocation::BuildAndRun] {
+        assert_normal_return(
+            invocation,
+            run_fixture(
+                invocation,
+                "computed-direct-record",
+                &direct_source,
+                &direct_build,
+            ),
+        );
+    }
+
+    // 2. Compile-time machine computing the provider record, forwarded through a second constant.
+    let computed_source = |use_fast: bool| {
+        format!(
+            "{REQUIREMENT}\
+machine fast_go(value: u32) -> u32 satisfies Service::go {CONTRACT} {{ value + 1 }}
+machine slow_go(value: u32) -> u32 satisfies Service::go {CONTRACT} {{ value }}
+machine choose_provider(fast: bool) -> Service reaches none {{
+    transition fast {{
+        true -> Service {{ go: fast_go }},
+        false -> Service {{ go: slow_go }},
+    }}
+}}
+const Computed: Service = choose_provider({use_fast});
+const Forward: Service = Computed;
+{entry}"
+        )
+    };
+    let forward_build = build_for("Forward");
+    for invocation in [Invocation::Interpret, Invocation::BuildAndRun] {
+        assert_normal_return(
+            invocation,
+            run_fixture(
+                invocation,
+                "computed-forwarded-provider-fast",
+                &computed_source(true),
+                &forward_build,
+            ),
+        );
+        // Behavioral twin: choosing `slow_go` returns 3 != 4 and traps in both Psi and native.
+        let (status, report) = run_fixture(
+            invocation,
+            "computed-forwarded-provider-slow",
+            &computed_source(false),
+            &forward_build,
+        );
+        assert!(!status.success(), "{report}");
+    }
+
+    // 3. Multi-member computed provider combining an exact requirement edge and a named implementation member.
+    let pair_source = "\
+boundary trait PairService {
+    machine left(value: u32) -> u32 requires value <= 10 ensures result <= 11 reaches none;
+    machine right(value: u32) -> u32 requires value <= 10 ensures result <= 20 reaches none;
+}
+machine exact_left(value: u32) -> u32 satisfies PairService::left requires value <= 10 ensures result <= 11 reaches none {
+    value + 1
+}
+RightOnly satisfies PairService {
+    machine left(value: u32) -> u32 requires value <= 10 ensures result <= 11 reaches none { value }
+    machine right(value: u32) -> u32 requires value <= 10 ensures result <= 20 reaches none { value + 10 }
+}
+machine assemble_pair() -> PairService reaches none {
+    PairService {
+        left: exact_left,
+        right: RightOnly::right,
+    }
+}
+const Assembled: PairService = assemble_pair();
+machine entry() crashes? Trap {
+    transition PairService::left(3) == 4 && PairService::right(3) == 13 {
+        true -> done(),
+        _ -> bad(),
+    }
+    machine done() {}
+    machine bad() crashes? Trap { crash Trap; }
+}
+";
+    let pair_build = format!(
+        r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {{
+    builder.product = BuildProduct::Application {{ name: "computed_pair_provider" }};
+    Build::select_provider::<|app|::PairService, |app|::Assembled>(builder, {target});
+    Build::bind(builder, {target}::ProgramEntry, |app|::entry);
+}}"#
+    );
+    for invocation in [Invocation::Interpret, Invocation::BuildAndRun] {
+        assert_normal_return(
+            invocation,
+            run_fixture(
+                invocation,
+                "computed-pair-provider",
+                pair_source,
+                &pair_build,
+            ),
+        );
+    }
+
+    // Negative twin 1: selected machine violates the requirement's ensures contract.
+    let bad_ensures = format!(
+        "{REQUIREMENT}\
+machine bad_go(value: u32) -> u32 satisfies Service::go {CONTRACT} {{ 12u32 }}
+const Bad: Service = Service {{ go: bad_go }};
+{entry}"
+    );
+    let (status, report) = run_fixture(
+        Invocation::Interpret,
+        "computed-bad-ensures",
+        &bad_ensures,
+        &build_for("Bad"),
+    );
+    assert!(
+        !status.success()
+            && report.contains("cannot prove ensures")
+            && report.contains("result <= 11"),
+        "{report}"
+    );
+
+    // Negative twin 2: unbound machine (no `satisfies Service::go`) cannot populate a requirement field.
+    let unbound = format!(
+        "{REQUIREMENT}\
+machine plain_go(value: u32) -> u32 {CONTRACT} {{ value + 1 }}
+const Unbound: Service = Service {{ go: plain_go }};
+{entry}"
+    );
+    let (status, report) = run_fixture(
+        Invocation::Interpret,
+        "computed-unbound-machine",
+        &unbound,
+        &build_for("Unbound"),
+    );
+    assert!(
+        !status.success() && report.contains("bound to that exact requirement"),
+        "{report}"
+    );
+
+    // Negative twin 3: computed constant of a different schema rejects for `Service`.
+    let wrong_schema = format!(
+        "{REQUIREMENT}\
+boundary trait Other {{ machine go(value: u32) -> u32 reaches none; }}
+machine other_go(value: u32) -> u32 satisfies Other::go reaches none {{ value }}
+const Wrong: Other = Other {{ go: other_go }};
+{entry}"
+    );
+    let (status, report) = run_fixture(
+        Invocation::Interpret,
+        "computed-wrong-schema",
+        &wrong_schema,
+        &build_for("Wrong"),
+    );
+    assert!(!status.success(), "{report}");
+}
