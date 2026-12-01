@@ -206,6 +206,38 @@ machine build(plan: @mutable BuildPlan) blocks? {
     .unwrap();
     fs::write(child.join("main.omg"), "public machine ok() -> u32 { 1u32 }").unwrap();
 
+    // Positive twin: a parent creates `tree` in `build` and borrows it for a
+    // child whose use completes at the parent's return, with no conflicting write.
+    let valid_borrow = root.join("valid_borrow");
+    fs::create_dir_all(&valid_borrow).unwrap();
+    fs::write(
+        valid_borrow.join("build.omg"),
+        r#"use {omega}/build/dependency.omg;
+use {omega}/build/filesystem.omg as fs;
+machine build(plan: @mutable BuildPlan) {
+    let mutable tree: |fs|::MemoryFilesystem = |fs|::create_memory(plan);
+    _ = |fs|::write_memory(@mutable tree, "token.txt", "B");
+    let view: ChildFilesystem = |fs|::borrow_read_only_view(@tree);
+    let dep: DependencyDescription = |dependency|::with_filesystem(
+        |dependency|::from_source(Source::Path { location: "../child" }),
+        view
+    );
+    _ = Build::dependency(plan, dep);
+    plan.product = BuildProduct::Package { name: "valid_borrow" };
+}"#,
+    )
+    .unwrap();
+    fs::write(
+        valid_borrow.join("main.omg"),
+        "public machine ok() -> u32 { 0u32 }",
+    )
+    .unwrap();
+    let (ok, report) = run_check(&valid_borrow, &[]);
+    assert!(
+        ok,
+        "valid parent borrow held through child completion must succeed: {report}"
+    );
+
     // Negative twin 1: a helper creates a local MemoryFilesystem and tries to lend it.
     let bad_helper = root.join("bad_helper");
     fs::create_dir_all(&bad_helper).unwrap();
@@ -361,9 +393,26 @@ machine build(plan: @mutable BuildPlan) blocks? {
 }"#,
     )
     .unwrap();
-    let mount = format!("{}:/out", out.display());
-    let (ok, report) = run_check(&app, &["--build-dir-rw", &mount]);
-    assert!(!ok, "missing binding must be rejected: {report}");
+    let library = std::env::var_os("OMEGA_LIBRARY_ROOT")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| support::repository_root().join("source/library"));
+    let mount = format!("{}::/out", out.display());
+    let output = Command::new(env!("CARGO_BIN_EXE_omega"))
+        .env("OMEGA_LIBRARY_ROOT", &library)
+        .args(["build", "--build-directories-readwrite", &mount, "build.omg"])
+        .current_dir(&app)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let report = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        !output.status.success(),
+        "missing binding must be rejected: {report}"
+    );
     assert!(
         report.contains("before entry; no interpreter provider or host binding was supplied"),
         "{report}"

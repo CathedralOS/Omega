@@ -195,7 +195,10 @@ impl TerminalBuildFilesystemHost {
         &self,
         value: &TerminalStructuralValue,
     ) -> Result<Option<DelegatedFilesystem>, String> {
-        if value.opaque_identity == 0 {
+        // Guest-constructed `ChildFilesystem {}` carries a guest allocation
+        // identity below the host marker bands (`1 << 59` and above) and
+        // selects the child's default filesystem view.
+        if value.opaque_identity < (1 << 59) {
             return Ok(None);
         }
         let guard = self
