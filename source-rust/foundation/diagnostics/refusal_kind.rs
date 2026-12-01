@@ -281,6 +281,48 @@ pub enum TypingRefusalKind {
     InvalidConstArgument,
     /// A width-indexed integer type used a runtime value instead of a static width.
     NonStaticIntegerWidth,
+    /// A package field had a witness-dependent inline layout, unsized element, or calling convention.
+    PackageFieldLayoutDependent,
+    /// A package field owned hidden state without declaring the package `[linear]`.
+    PackageFieldRequiresLinearity,
+    /// A package literal lacked its declaration, public arguments, valid field ownership, or substitution.
+    PackageConstructionInvalid,
+    /// A package literal did not determine one of its hidden `some` type witnesses.
+    PackageWitnessUndetermined,
+    /// A package literal selected an unsized witness type.
+    PackageWitnessUnsized,
+    /// Constructor or call operands inferred conflicting generic or witness arguments.
+    ConflictingGenericArguments,
+    /// Constructor or borrow type inference encountered a cyclic expression or invalid lifetime/callable contract.
+    ConstructorInferenceInvalid,
+    /// Complete argument types selected more than one declared machine overload.
+    CallOverloadAmbiguous,
+    /// Opening or projecting a package value encountered conflicting openings, invalid receiver/field, or a cycle.
+    PackageOpeningInvalid,
+    /// A package witness escaped through a return type, returned value, block result, local erasure, or external assignment.
+    PackageWitnessEscape,
+    /// A dependent package field update did not preserve the package's current witness.
+    PackageDependentFieldMismatch,
+    /// Replacing a whole package invalidated a live dependent projection.
+    PackageOpeningInvalidated,
+    /// An `==` or `!=` comparison received operands of different data types.
+    EqualityOperandTypeMismatch,
+    /// A compared data type or structural field lacked a visible `Equatable` implementation.
+    EqualityNotImplemented,
+    /// A compared data type had multiple visible `Equatable` implementations.
+    EqualityAmbiguous,
+    /// Synthesizing structural equality or its law failed (float field, recursion, erased fields, or lost metadata).
+    EqualitySynthesisInvalid,
+    /// Quotient equality required a named lifted operation with its checked equivalence decision law.
+    QuotientEqualityRequiresLiftedLaw,
+    /// A payload-carrying case name was used bare in equality instead of `in` or a constructed value.
+    PayloadCaseUsedAsValue,
+    /// A proposition application had no declaration, wrong binder/value arity, or invalid binder argument.
+    PropositionApplicationInvalid,
+    /// An atomic operation used an unrecognized or illegal memory ordering.
+    AtomicOrderingInvalid,
+    /// An atomic cell operation had invalid operands, arity, result usage, or conflicting selection.
+    AtomicOperationInvalid,
 }
 
 impl TypingRefusalKind {
@@ -306,6 +348,29 @@ impl TypingRefusalKind {
             Self::InvalidInstalledInterrupt => "typing:invalid_installed_interrupt",
             Self::InvalidConstArgument => "typing:invalid_const_argument",
             Self::NonStaticIntegerWidth => "typing:non_static_integer_width",
+            Self::PackageFieldLayoutDependent => "typing:package_field_layout_dependent",
+            Self::PackageFieldRequiresLinearity => "typing:package_field_requires_linearity",
+            Self::PackageConstructionInvalid => "typing:package_construction_invalid",
+            Self::PackageWitnessUndetermined => "typing:package_witness_undetermined",
+            Self::PackageWitnessUnsized => "typing:package_witness_unsized",
+            Self::ConflictingGenericArguments => "typing:conflicting_generic_arguments",
+            Self::ConstructorInferenceInvalid => "typing:constructor_inference_invalid",
+            Self::CallOverloadAmbiguous => "typing:call_overload_ambiguous",
+            Self::PackageOpeningInvalid => "typing:package_opening_invalid",
+            Self::PackageWitnessEscape => "typing:package_witness_escape",
+            Self::PackageDependentFieldMismatch => "typing:package_dependent_field_mismatch",
+            Self::PackageOpeningInvalidated => "typing:package_opening_invalidated",
+            Self::EqualityOperandTypeMismatch => "typing:equality_operand_type_mismatch",
+            Self::EqualityNotImplemented => "typing:equality_not_implemented",
+            Self::EqualityAmbiguous => "typing:equality_ambiguous",
+            Self::EqualitySynthesisInvalid => "typing:equality_synthesis_invalid",
+            Self::QuotientEqualityRequiresLiftedLaw => {
+                "typing:quotient_equality_requires_lifted_law"
+            }
+            Self::PayloadCaseUsedAsValue => "typing:payload_case_used_as_value",
+            Self::PropositionApplicationInvalid => "typing:proposition_application_invalid",
+            Self::AtomicOrderingInvalid => "typing:atomic_ordering_invalid",
+            Self::AtomicOperationInvalid => "typing:atomic_operation_invalid",
         }
     }
 }

@@ -107,7 +107,11 @@ pub(crate) fn prepare_in_cohort(
             program
                 .type_reference_table
                 .retain_operand_lifetime_owner(reference, caller)
-                .map_err(Diagnostic::error)?;
+                .map_err(|reason| {
+                    Diagnostic::error(reason).with_refusal_kind(
+                        diagnostics::TypingRefusalKind::ConstructorInferenceInvalid,
+                    )
+                })?;
             program
                 .expression_table
                 .set_constructed_value_type_reference(expression, reference);
@@ -379,7 +383,10 @@ fn retain_borrow_type(
         program
             .type_reference_table
             .retain_operand_lifetime_owner(reference, caller)
-            .map_err(Diagnostic::error)?;
+            .map_err(|reason| {
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::ConstructorInferenceInvalid)
+            })?;
         program
             .expression_table
             .set_constructed_value_type_reference(expression, reference);
@@ -486,7 +493,10 @@ fn retain_builtin_range_type(
     program
         .type_reference_table
         .retain_operand_lifetime_owner(view, caller)
-        .map_err(Diagnostic::error)?;
+        .map_err(|reason| {
+            Diagnostic::error(reason)
+                .with_refusal_kind(diagnostics::TypingRefusalKind::ConstructorInferenceInvalid)
+        })?;
     program
         .expression_table
         .set_constructed_value_type_reference(expression, view);
