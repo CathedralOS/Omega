@@ -13,10 +13,10 @@
 
 use {omega}/language/core/drop.omg;
 data Receipt [linear] dropped by drop_receipt { code: i32; }
-machine drop_receipt(receipt: @mutable Receipt) {}
+machine drop_receipt(receipt: Receipt) { let Receipt { code as _ } = move receipt; }
 
 data Note dropped by drop_note { tally: i32; }
-machine drop_note(note: @mutable Note) {}
+machine drop_note(note: Note) { let Note { tally as _ } = move note; }
 
 data Bundle { receipt: Receipt; note: Note; }
 

@@ -28,7 +28,7 @@ data Ticket { value: i32 in Wrapping; }
 data Wrap { inner: Ticket; }
 
 data Note<'view> dropped by drop_note { log: @'view mutable i32; value: i32 in Wrapping; }
-machine drop_note(note: @mutable Note) { advance(note.log); }
+machine drop_note(note: Note) { let Note { log, value as _ } = move note; advance(log); }
 
 machine enter(log: @mutable i32) { $log = 1; }
 machine advance(log: @mutable i32) {
@@ -41,7 +41,7 @@ machine advance(log: @mutable i32) {
 }
 
 data Receipt [linear] dropped by drop_receipt { code: i32 in Wrapping; }
-machine drop_receipt(receipt: @mutable Receipt) {}
+machine drop_receipt(receipt: Receipt) { let Receipt { code as _ } = move receipt; }
 
 data Shape {
     case Dot;

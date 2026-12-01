@@ -5,8 +5,8 @@
 use super::nominal_cleanup::decomposition_authorized;
 use semantic_vocabulary::MachineId;
 use terminal_psi::{
-    CheckedMachineDeclaration, NominalCleanupSelection, NominalDeclarationIdentity,
-    TerminalIdentityTableBuilder,
+    CheckedMachineDeclaration, CheckedMachineSpecialization, NominalCleanupSelection,
+    NominalDeclarationIdentity, TerminalIdentityTableBuilder,
 };
 
 const OWNER: &str = "4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d";
@@ -63,6 +63,57 @@ fn a_machine_of_the_carriers_own_package_may_take_it_apart() {
 fn a_machine_of_another_package_may_not_take_it_apart() {
     assert_eq!(
         release_may_decompose(FOREIGN),
+        Err("only the carrier's declaring package or selected cleanup may decompose it")
+    );
+}
+
+#[test]
+fn a_foreign_generic_helper_instantiated_in_the_owner_package_may_not_take_it_apart() {
+    let mut identities = TerminalIdentityTableBuilder::default();
+    let carrier = identities.intern(&format!(
+        "named(name(nominal\\(package-owner\\(32:{OWNER}\\)\\,path\\(Lease\\)\\)))"
+    ));
+    let instantiated = identities.intern(&format!(
+        "nominal(package-owner(32:{OWNER}),path(helper_inst))"
+    ));
+    let template = identities.intern(&format!(
+        "nominal(package-owner(32:{FOREIGN}),path(helper))"
+    ));
+    let template_entry = identities.intern(&format!(
+        "nominal(package-owner(32:{FOREIGN}),path(helper::entry))"
+    ));
+    let semantic = identities.intern(&format!(
+        "package:{FOREIGN}::declaration(path(helper),named-callable())"
+    ));
+    let state = identities.intern(&format!(
+        "nominal(package-owner(32:{OWNER}),path(helper_inst::entry))"
+    ));
+    let declaration = CheckedMachineDeclaration {
+        machine: NominalDeclarationIdentity::new(instantiated),
+        state: NominalDeclarationIdentity::new(state),
+        semantic_declaration: semantic,
+        parameter_types: vec![carrier],
+        callable: semantic,
+        result_type: carrier,
+        contract: [1; 32],
+        published_may_suspend: false,
+        published_may_block: false,
+        specialization: Some(CheckedMachineSpecialization {
+            capture: None,
+            template: NominalDeclarationIdentity::new(template),
+            template_entry: NominalDeclarationIdentity::new(template_entry),
+            template_callable: semantic,
+            template_semantic_declaration: semantic,
+            commitment: [2; 32],
+        }),
+    };
+    let selection = NominalCleanupSelection {
+        declaration: NominalDeclarationIdentity::new(carrier),
+        cleanup_machine: machine(1),
+    };
+    let identities = identities.build();
+    assert_eq!(
+        decomposition_authorized(&identities, &selection, machine(2), Some(&declaration)),
         Err("only the carrier's declaring package or selected cleanup may decompose it")
     );
 }

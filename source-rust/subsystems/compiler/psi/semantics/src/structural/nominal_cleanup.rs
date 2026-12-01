@@ -135,16 +135,46 @@ pub fn validate_normal_returns(module: &terminal_psi::TerminalModule) -> Result<
                             .ok_or("cleanup callee body is absent")?,
                     );
                 }
-                if block.operations.iter().any(|operation| {
-                    matches!(
-                        operation.kind,
+                for operation in &block.operations {
+                    match &operation.kind {
                         terminal_psi::OperationKind::CallDynamic { .. }
-                            | terminal_psi::OperationKind::BoundaryCall { .. }
-                    )
-                }) {
-                    return Err(
-                        "automatic cleanup through a dynamic or boundary callable is not served",
-                    );
+                        | terminal_psi::OperationKind::BoundaryCall { .. } => {
+                            return Err(
+                                "automatic cleanup through a dynamic or boundary callable is not served",
+                            );
+                        }
+                        terminal_psi::OperationKind::CallMachine { contract, .. } => {
+                            let callable = module
+                                .execution
+                                .callables
+                                .contract(*contract)
+                                .ok_or("cleanup callable contract is absent")?;
+                            safe_header(&callable.proof)?;
+                            if callable.envelope.blocks
+                                || callable.envelope.suspends
+                                || !callable.envelope.service_reach.is_empty()
+                                || !callable.envelope.invocations.is_empty()
+                            {
+                                return Err(
+                                    "automatic cleanup callable permits waiting or service authority",
+                                );
+                            }
+                            if callable.proof.termination
+                                != semantic_vocabulary::Termination::Terminates
+                                || !matches!(
+                                    &callable.envelope.termination,
+                                    terminal_psi::TerminalCallableTermination::Terminates {
+                                        premises
+                                    } if premises.is_empty()
+                                )
+                            {
+                                return Err(
+                                    "automatic cleanup callable promises no unconditional termination",
+                                );
+                            }
+                        }
+                        _ => {}
+                    }
                 }
             }
             visited[slot] = 1;
@@ -222,8 +252,16 @@ pub(crate) fn decomposition_authorized(
     // The machine's nominal identity names its owning package in the same
     // grammar as the carrier's. Its semantic declaration is the hermetic
     // `package:<digest>::declaration(...)` form, which that grammar refuses.
+    // Authority follows where a generic helper was declared, never where it
+    // was instantiated.
+    let declaring_machine = declaration
+        .specialization
+        .as_ref()
+        .map_or(declaration.machine.identity(), |specialization| {
+            specialization.template.identity()
+        });
     let machine_owner =
-        crate::closed_conformances::identity_package(identities, declaration.machine.identity())?;
+        crate::closed_conformances::identity_package(identities, declaring_machine)?;
     if carrier_owner.is_some() && carrier_owner == machine_owner {
         Ok(())
     } else {

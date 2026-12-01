@@ -2,8 +2,9 @@
 // Expected exit: 0
 data Tally { total: u64; }
 data Mark<'view> dropped by drop_mark { slot: @'view mutable Tally; code: u64; }
-machine drop_mark(mark: @mutable Mark) requires mark.code == 7 {
-    mark.slot.total = mark.code;
+machine drop_mark(mark: Mark) requires mark.code == 7 {
+    let Mark { slot, code } = move mark;
+    slot.total = code;
 }
 machine settle(mark: @Mark) {}
 machine start() crashes Trap {

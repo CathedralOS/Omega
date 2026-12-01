@@ -19,7 +19,7 @@ public data Receipt [linear] dropped by drop_receipt {
     first: u64;
 }
 
-machine drop_receipt(receipt: @mutable Receipt) {}
+machine drop_receipt(receipt: Receipt) { let Receipt { code as _, first as _ } = move receipt; }
 
 public domain Receipt::Issued;
 

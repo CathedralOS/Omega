@@ -2,7 +2,7 @@
 // A consuming recoverable result restores its exact borrowed place and preserves disjoint storage.
 use {omega}/language/core/drop.omg;
 data Token [linear] dropped by drop_token { value: u64; }
-machine drop_token(token: @mutable Token) {}
+machine drop_token(token: Token) { let Token { value as _ } = move token; }
 data Outcome { case Success(token: Token); case Failure(token: Token); }
 data Holder { token: Token; sibling: u64; }
 machine attempt(token: Token, succeed: bool, observed: u64) -> Outcome {

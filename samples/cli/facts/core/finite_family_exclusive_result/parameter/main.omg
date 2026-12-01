@@ -2,8 +2,9 @@
 // Expected exit: 0
 // Place: parameter.
 data Token<'counter> [linear] dropped by drop_token { drops: @'counter mutable [u64; 1]; }
-machine drop_token<'counter>(token: @mutable Token<'counter>) {
-    token.drops[0] = ((token.drops[0] as u64 +Wrapping) + 1) as u64;
+machine drop_token<'counter>(token: Token<'counter>) {
+    let Token { drops } = move token;
+    drops[0] = ((drops[0] as u64 +Wrapping) + 1) as u64;
 }
 data Ticket<'counter> { token: Token<'counter>; marker: u32; }
 data Delivery<'counter> { case Narrow(ticket: Ticket<'counter>); case Wide(ticket: Ticket<'counter>); }
