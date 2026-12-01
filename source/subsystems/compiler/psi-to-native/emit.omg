@@ -2186,10 +2186,39 @@ machine emit_io_call(out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst, abi:
     };
     transition vb <= 8192 && tgt_rva > 0 && ins.arg0 <= 512 && ins.arg1 <= 512 && ins.dst <= 512 {
         true -> match is_con {
-            true -> do_con_io(out, vb, ins, tgt_rva),
+            true -> match abi == ABI_SYSV64 {
+                true -> do_con_io_sysv(out, vb, ins),
+                _ -> do_con_io(out, vb, ins, tgt_rva)
+            },
             _ -> do_io(out, vb, ins, abi, tgt_rva)
         },
         _ -> false
+    }
+    machine do_con_io_sysv(out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst) -> bool
+    requires vb <= 8192, ins.arg0 <= 512, ins.dst <= 512 terminates? {
+        let nl: u8 = match ins.imm == |fir|::IO_CONSOLE_WRITE_LINE { true -> 1, _ -> 0 };
+        // Inline Linux x86-64 SYS_write(1, ptr, len):
+        // mov rsi, [rbp - off]; mov rdx, [rsi+8]; mov rsi, [rsi]; mov edi, 1; mov eax, 1; syscall
+        let ok0: bool = ins.arg0 > 0
+            && emit_rbp_rex_byte(out, 72, 139, 181, val_off(vb, ins.arg0))
+            && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 86) && push_u8(out, 8)
+            && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 54)
+            && push_u8(out, 191) && push_u8(out, 1) && push_u8(out, 0) && push_u8(out, 0) && push_u8(out, 0)
+            && push_u8(out, 184) && push_u8(out, 1) && push_u8(out, 0) && push_u8(out, 0) && push_u8(out, 0)
+            && push_u8(out, 15) && push_u8(out, 5);
+        ok0 && match nl == 1 {
+            true -> (
+                // push 10; mov rsi, rsp; mov edi, 1; mov edx, 1; mov eax, 1; syscall; add rsp, 8
+                push_u8(out, 106) && push_u8(out, 10)
+                && push_u8(out, 72) && push_u8(out, 137) && push_u8(out, 230)
+                && push_u8(out, 191) && push_u8(out, 1) && push_u8(out, 0) && push_u8(out, 0) && push_u8(out, 0)
+                && push_u8(out, 186) && push_u8(out, 1) && push_u8(out, 0) && push_u8(out, 0) && push_u8(out, 0)
+                && push_u8(out, 184) && push_u8(out, 1) && push_u8(out, 0) && push_u8(out, 0) && push_u8(out, 0)
+                && push_u8(out, 15) && push_u8(out, 5)
+                && push_u8(out, 72) && push_u8(out, 131) && push_u8(out, 196) && push_u8(out, 8)
+            ),
+            _ -> true
+        }
     }
     machine do_con_io(out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst, tgt_rva: u64) -> bool
     requires vb <= 8192, ins.arg0 <= 512, ins.dst <= 512, tgt_rva <= 70000 terminates? {

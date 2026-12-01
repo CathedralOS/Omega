@@ -36,8 +36,9 @@ use unwind_debug.omg as ud;
 
 // --- ABI & Fixup Constants ---
 
-public const ABI_AAPCS64: u8   = 3;
-public const ABI_WIN_ARM64: u8 = 4;
+public const ABI_AAPCS64: u8     = 3;
+public const ABI_WIN_ARM64: u8   = 4;
+public const ABI_MACOS_ARM64: u8 = 5;
 
 public const FIXUP_A64_B26: u8  = 4; // Intra-machine `b` to BlockId (simm26 bits 0..26)
 public const FIXUP_A64_BL26: u8 = 5; // Inter-machine `bl` to DeclId (simm26 bits 0..26)
@@ -303,6 +304,12 @@ public machine enc_brk(imm16: u32) -> u32 terminates? {
     let base: u32 in Wrapping = 3558866944u32 as +Wrapping; // 0xD4200000
     let w: u32 in Wrapping = base | (((imm16 & 65535) << 5) as +Wrapping);
     w as -Wrapping
+}
+
+public machine enc_csel(rd: u32, rn: u32, rm: u32, cond: u32) -> u32 terminates? {
+    let base: u32 in Wrapping = 2592079872u32 as +Wrapping; // 0x9A800000
+    let w: u32 in Wrapping = base | (((rm & 31) << 16) as +Wrapping) | (((cond & 15) << 12) as +Wrapping) | (((rn & 31) << 5) as +Wrapping) | ((rd & 31) as +Wrapping);
+    w as u32
 }
 
 // --- M15 Exact 32-bit AArch64 Scalar FP & NEON Encoders (strictly v0..v2, never x18 / v8..v15) ---
@@ -855,18 +862,18 @@ machine emit_self_tail_loop_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, p
 
 // --- Per-instruction AArch64 lowering (register-aware + peephole!) ---
 
-machine emit_a64_inst(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, cur_blk: u64, cs_base: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, cur_blk: u64, cs_base: u64, abi: u8, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
     let pc: u64 = ir.place_count;
     transition inst.op {
         0  -> true,                                   // OP_NOP (psi_opt eliminated)
         1  -> emit_const(plan, pc, inst, out),        // OP_CONST_INT
         2  -> emit_read(plan, pc, inst, out),         // OP_READ
         3  -> emit_store(ir, plan, pc, inst, out),    // OP_STORE
-        4  -> emit_bin(ir, plan, pc, inst, 1, out),   // OP_ADD_TRAP
-        5  -> emit_bin(ir, plan, pc, inst, 2, out),   // OP_SUB_TRAP
+        4  -> match inst.imm == 0 { true -> emit_bin(ir, plan, pc, inst, 1, out), _ -> emit_policy_arith_a64(prog, ir, plan, pc, inst, 1, out) }, // OP_ADD_TRAP
+        5  -> match inst.imm == 0 { true -> emit_bin(ir, plan, pc, inst, 2, out), _ -> emit_policy_arith_a64(prog, ir, plan, pc, inst, 2, out) }, // OP_SUB_TRAP
         33 -> emit_bin(ir, plan, pc, inst, 1, out),   // OP_ADD_WRAP
         34 -> emit_bin(ir, plan, pc, inst, 2, out),   // OP_SUB_WRAP
-        19 -> emit_bin(ir, plan, pc, inst, 3, out),   // OP_MUL_TRAP
+        19 -> match inst.imm == 0 { true -> emit_bin(ir, plan, pc, inst, 3, out), _ -> emit_policy_arith_a64(prog, ir, plan, pc, inst, 3, out) }, // OP_MUL_TRAP
         20 -> emit_bin(ir, plan, pc, inst, 4, out),   // OP_DIV_TRAP
         21 -> emit_mod(ir, plan, pc, inst, out),      // OP_MOD_TRAP
         22 -> emit_bin(ir, plan, pc, inst, 5, out),   // OP_BIT_AND
@@ -878,6 +885,9 @@ machine emit_a64_inst(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, cur_blk: u6
         40 -> emit_un(ir, plan, pc, inst, 2, out),    // OP_BIT_NOT
         30 -> emit_log_not(ir, plan, pc, inst, out),  // OP_LOG_NOT
         24 -> emit_cast(ir, plan, pc, inst, out),     // OP_CAST
+        59 -> emit_cast(ir, plan, pc, inst, out),     // OP_ADMIT_DOMAIN
+        60 -> emit_cast(ir, plan, pc, inst, out),     // OP_STRIP_DOMAIN
+        58 -> emit_process_exit_a64(ir, plan, pc, abi, inst, out), // OP_PROCESS_EXIT
         7  -> emit_cmp(ir, plan, pc, inst, match |fir|::is_signed_type(inst.type_id) { true -> COND_LT, _ -> COND_LO }, out),
         8  -> emit_cmp(ir, plan, pc, inst, match |fir|::is_signed_type(inst.type_id) { true -> COND_LE, _ -> COND_LS }, out),
         9  -> emit_cmp(ir, plan, pc, inst, COND_EQ, out),
@@ -1104,6 +1114,93 @@ machine emit_a64_inst(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, cur_blk: u6
         transition dr != |ra|::REG_NONE {
             true -> a64_load_val_gpr(ir, plan, pc, inst.arg0, dr as u32, out),
             _ -> (a64_load_val_gpr(ir, plan, pc, inst.arg0, REG_X16, out) && emit_word(out, enc_str_uimm(REG_X16, REG_SP, val_off(pc, inst.dst))))
+        }
+    }
+    machine emit_process_exit_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, abi: u8, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        let ok0: bool = a64_load_val_gpr(ir, plan, pc, inst.arg0, REG_X0, out);
+        ok0 && match abi == ABI_MACOS_ARM64 {
+            true -> (emit_word(out, enc_movz(REG_X16, 1, 0)) && emit_word(out, enc_svc(128)) && emit_word(out, enc_brk(0))),
+            _ -> match abi == ABI_AAPCS64 {
+                true -> (emit_word(out, enc_movz(REG_X8, 94, 0)) && emit_word(out, enc_svc(0)) && emit_word(out, enc_brk(0))),
+                _ -> emit_word(out, enc_brk(0))
+            }
+        }
+    }
+    machine emit_policy_arith_a64(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, kind: u8, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        let dr: u8 = |ra|::get_val_reg(plan, inst.dst);
+        let bty: u16 = match inst.type_id > |fir|::TY_QUAL_BASE || inst.type_id == |fir|::TY_U32_WRAP || inst.type_id == |fir|::TY_U64_WRAP {
+            true -> |fir|::strip_domains(prog, inst.type_id),
+            _ -> inst.type_id
+        };
+        let w: u64 = |fir|::int_bit_width(bty);
+        let sig: bool = |fir|::is_signed_type(bty);
+        let ok0: bool = a64_load_val_gpr(ir, plan, pc, inst.arg0, REG_X16, out)
+            && a64_load_val_gpr(ir, plan, pc, inst.arg1, REG_X17, out);
+        let alu: u32 = match kind {
+            1 -> enc_add_reg(REG_X9, REG_X16, REG_X17),
+            2 -> enc_sub_reg(REG_X9, REG_X16, REG_X17),
+            _ -> enc_mul(REG_X9, REG_X16, REG_X17)
+        };
+        let ok_alu: bool = ok0 && emit_word(out, alu);
+        let ok_pol: bool = ok_alu && match inst.imm == |fir|::ARITH_WRAP {
+            true -> norm_wrap_a64(w, sig, out),
+            _ -> match inst.imm == |fir|::ARITH_SAT {
+                true -> clamp_sat_a64(w, sig, out),
+                _ -> true
+            }
+        };
+        ok_pol && match dr != |ra|::REG_NONE {
+            true -> a64_mov_rr(out, dr as u32, REG_X9),
+            _ -> a64_store_gpr_val(plan, pc, REG_X9, inst.dst, out)
+        }
+        machine norm_wrap_a64(w: u64, sig: bool, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+            transition w < 64 {
+                true -> (
+                    emit_mov_imm64(out, REG_X17, 64 - w)
+                    && emit_word(out, enc_lsl(REG_X9, REG_X9, REG_X17))
+                    && emit_word(out, match sig { true -> enc_asr(REG_X9, REG_X9, REG_X17), _ -> enc_lsr(REG_X9, REG_X9, REG_X17) })
+                ),
+                _ -> true
+            }
+        }
+        machine clamp_sat_a64(w: u64, sig: bool, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+            let max_u: u64 = match w {
+                8 -> 255,
+                16 -> 65535,
+                32 -> 4294967295,
+                _ -> 18446744073709551615
+            };
+            let max_s: u64 = match w {
+                8 -> 127,
+                16 -> 32767,
+                32 -> 2147483647,
+                _ -> 9223372036854775807
+            };
+            let min_s: u64 = match w {
+                8 -> 18446744073709551488,  // -128
+                16 -> 18446744073709518848, // -32768
+                32 -> 18446744071562067968, // -2147483648
+                _ -> 9223372036854775808
+            };
+            transition {
+                !sig && w < 64 -> (
+                    // Clamp < 0 to 0, then > max_u to max_u:
+                    emit_word(out, enc_cmp_imm(REG_X9, 0))
+                    && emit_word(out, enc_csel(REG_X9, REG_SP, REG_X9, COND_LT))
+                    && emit_mov_imm64(out, REG_X17, max_u)
+                    && emit_word(out, enc_cmp(REG_X9, REG_X17))
+                    && emit_word(out, enc_csel(REG_X9, REG_X17, REG_X9, COND_GT))
+                ),
+                sig && w < 64 -> (
+                    emit_mov_imm64(out, REG_X17, min_s)
+                    && emit_word(out, enc_cmp(REG_X9, REG_X17))
+                    && emit_word(out, enc_csel(REG_X9, REG_X17, REG_X9, COND_LT))
+                    && emit_mov_imm64(out, REG_X17, max_s)
+                    && emit_word(out, enc_cmp(REG_X9, REG_X17))
+                    && emit_word(out, enc_csel(REG_X9, REG_X17, REG_X9, COND_GT))
+                ),
+                _ -> true
+            }
         }
     }
     machine emit_cmp_pair_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, a0: u64, a1: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
@@ -1607,17 +1704,17 @@ public machine emit_arm64_append(
     abi: u8,
     out: @mutable |emit|::OutputBuffer
 ) -> bool terminates? {
-    transition ir.ok && cs.ok && (abi == ABI_AAPCS64 || abi == ABI_WIN_ARM64) {
-        true -> begin_fn(prog, ir, out),
+    transition ir.ok && cs.ok && (abi == ABI_AAPCS64 || abi == ABI_WIN_ARM64 || abi == ABI_MACOS_ARM64) {
+        true -> begin_fn(prog, ir, abi, out),
         _ -> fail_e(out)
     }
-    machine begin_fn(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine begin_fn(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, abi: u8, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
         transition ir.place_count < 128 && ir.val_count < 512 {
-            true -> do_begin(prog, ir, out),
+            true -> do_begin(prog, ir, abi, out),
             _ -> fail_e(out)
         }
     }
-    machine do_begin(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, out: @mutable |emit|::OutputBuffer) -> bool
+    machine do_begin(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, abi: u8, out: @mutable |emit|::OutputBuffer) -> bool
     requires ir.place_count < 128, ir.val_count < 512 terminates? {
         let start_off: u64 = out.len;
         let did: u64 = ir.decl_id;
@@ -1636,7 +1733,7 @@ public machine emit_arm64_append(
                 && setup_params(ir, @plan, out))
         };
         transition ok_pro {
-            true -> walk_blocks(prog, ir, @plan, cs_base, 1, out),
+            true -> walk_blocks(prog, ir, @plan, cs_base, abi, 1, out),
             _ -> fail_e(out)
         }
     }
@@ -1713,31 +1810,31 @@ public machine emit_arm64_append(
                 && emit_word(out, enc_str_uimm(REG_X16, REG_SP, place_off(pid)))
         }
     }
-    machine walk_blocks(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, cs_base: u64, bi: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine walk_blocks(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, cs_base: u64, abi: u8, bi: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
         transition bi <= ir.block_count && bi < 32 {
-            true -> step_blk(prog, ir, plan, cs_base, bi, out),
+            true -> step_blk(prog, ir, plan, cs_base, abi, bi, out),
             _ -> finish_fn(out)
         }
     }
-    machine step_blk(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, cs_base: u64, bi: u64, out: @mutable |emit|::OutputBuffer) -> bool
+    machine step_blk(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, cs_base: u64, abi: u8, bi: u64, out: @mutable |emit|::OutputBuffer) -> bool
     requires bi < 32 terminates? {
         out.block_offsets[bi] = out.len;
         let b: |fir|::Block = ir.blocks[bi];
         let fi: u64 = match b.first_inst <= 512 { true -> b.first_inst, _ -> 512 };
         let ic: u64 = match b.inst_count <= 512 { true -> b.inst_count, _ -> 0 };
         let end_i: u64 = match fi + ic <= 512 { true -> (fi + ic), _ -> 512 };
-        transition walk_insts(prog, ir, plan, cs_base, bi, fi, end_i, out) {
-            true -> walk_blocks(prog, ir, plan, cs_base, bi + 1, out),
+        transition walk_insts(prog, ir, plan, cs_base, abi, bi, fi, end_i, out) {
+            true -> walk_blocks(prog, ir, plan, cs_base, abi, bi + 1, out),
             _ -> fail_e(out)
         }
     }
-    machine walk_insts(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, cs_base: u64, bi: u64, idx: u64, end_i: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine walk_insts(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, cs_base: u64, abi: u8, bi: u64, idx: u64, end_i: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
         transition idx < end_i && idx < 512 {
-            true -> step_i(prog, ir, plan, cs_base, bi, idx, end_i, out),
+            true -> step_i(prog, ir, plan, cs_base, abi, bi, idx, end_i, out),
             _ -> true
         }
     }
-    machine step_i(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, cs_base: u64, bi: u64, idx: u64, end_i: u64, out: @mutable |emit|::OutputBuffer) -> bool
+    machine step_i(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, cs_base: u64, abi: u8, bi: u64, idx: u64, end_i: u64, out: @mutable |emit|::OutputBuffer) -> bool
     requires idx < 512 terminates? {
         let erased: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
         let is_st: bool = !erased && |ra|::is_self_tail_at(prog, ir, idx, end_i, |ra|::ARCH_A64, false);
@@ -1745,12 +1842,12 @@ public machine emit_arm64_append(
             true -> true,
             _ -> match is_st {
                 true -> emit_self_tail_loop_a64(ir, plan, ir.place_count, ir.insts[idx], out),
-                _ -> emit_a64_inst(ir, plan, bi, cs_base, ir.insts[idx], out)
+                _ -> emit_a64_inst(prog, ir, plan, bi, cs_base, abi, ir.insts[idx], out)
             }
         };
         let step_n: u64 = match is_st { true -> 2, _ -> 1 };
         transition ok {
-            true -> walk_insts(prog, ir, plan, cs_base, bi, idx + step_n, end_i, out),
+            true -> walk_insts(prog, ir, plan, cs_base, abi, bi, idx + step_n, end_i, out),
             _ -> false
         }
     }

@@ -906,7 +906,7 @@ public machine cli_build_loaded_prog_emit_opt(
             1 -> |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_SYSV64, out),
             4 -> |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out),
             2 -> |a64|::emit_arm64_append(prog, ir, cs, |a64|::ABI_AAPCS64, out),
-            3 -> |a64|::emit_arm64_append(prog, ir, cs, |a64|::ABI_AAPCS64, out),
+            3 -> |a64|::emit_arm64_append(prog, ir, cs, |a64|::ABI_MACOS_ARM64, out),
             5 -> |a64|::emit_arm64_append(prog, ir, cs, |a64|::ABI_WIN_ARM64, out),
             _ -> false
         }
@@ -1086,7 +1086,7 @@ public machine cli_build_emit_code(
             1 -> |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_SYSV64, out),
             4 -> |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out),
             2 -> |a64|::emit_arm64_append(prog, ir, cs, |a64|::ABI_AAPCS64, out),
-            3 -> |a64|::emit_arm64_append(prog, ir, cs, |a64|::ABI_AAPCS64, out),
+            3 -> |a64|::emit_arm64_append(prog, ir, cs, |a64|::ABI_MACOS_ARM64, out),
             5 -> |a64|::emit_arm64_append(prog, ir, cs, |a64|::ABI_WIN_ARM64, out),
             _ -> false
         }

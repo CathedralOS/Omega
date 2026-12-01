@@ -20,7 +20,11 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_source_to_psi}/check.omg as chk;
 use {compiler_psi_to_native}/emit.omg as emit;
+use {compiler_psi_to_native}/elf64.omg as elf64;
+use {compiler_psi_to_native}/elf64_arm64.omg as elf64_arm64;
+use {compiler_psi_to_native}/macho64_arm64.omg as macho64_arm64;
 use {compiler_psi_to_native}/pe64.omg as pe64;
+use {compiler_psi_to_native}/pe64_arm64.omg as pe64_arm64;
 use {omega_interpreter}/psi_wire.omg as psi;
 use {omega_package_manager}/package_key.omg as pkey;
 use {omega_package_manager}/lockfile.omg as plock;
@@ -1385,6 +1389,7 @@ machine os_handle_build_loaded(
     entry_fid: u64,
     entry_name_s: u64,
     entry_name_l: u64,
+    target: u8,
     disable_opt: bool,
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena
@@ -1395,10 +1400,13 @@ reaches |process_authority|::StandardError
       + |fsauth|::FilesystemContentWrite
       + |fsauth|::FilesystemMetadataMutation
       + |fsauth|::FilesystemNamespaceMutation terminates? {
+    let eff_target: u8 = match target == |cli|::TGT_NONE {
+        true -> |cli|::TGT_WINDOWS_X86_64,
+        _ -> target
+    };
     let mutable ir: |fir|::FlatIR;
     let mutable cs: |chk|::CheckState;
     let mutable out: |emit|::OutputBuffer;
-    let mutable img: |pe64|::Pe64Image;
     ir.ok = true;
     ir.err_kind = 0;
     ir.err_pos = 0;
@@ -1407,21 +1415,21 @@ reaches |process_authority|::StandardError
     cs.err_pos = 0;
     let main_id: u64 = |cli|::cli_build_loaded_prog_emit_opt(
         src, entry_fid, entry_name_s, entry_name_l,
-        |cli|::TGT_WINDOWS_X86_64, disable_opt, ts, prog, @mutable ir, @mutable cs, @mutable out
+        eff_target, disable_opt, ts, prog, @mutable ir, @mutable cs, @mutable out
     );
     transition main_id > 0 {
-        true -> blocks? emit_img(path, out_path, main_id, @out, @mutable img),
+        true -> blocks? dispatch_img(eff_target, path, out_path, main_id, @out),
         _ -> {
             report_err_compiler_fail("build", path, "emit", ts, prog, @ir, @cs);
             1
         }
     }
-    machine emit_img(
+    machine dispatch_img(
+        eff_target: u8,
         path: @[u8],
         out_path: @[u8],
         main_id: u64,
-        out: @|emit|::OutputBuffer,
-        img: @mutable |pe64|::Pe64Image
+        out: @|emit|::OutputBuffer
     ) -> i32
     blocks?
     reaches |process_authority|::StandardError
@@ -1429,11 +1437,124 @@ reaches |process_authority|::StandardError
           + |fsauth|::FilesystemContentWrite
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
-        let pe_ok: bool = |pe64|::emit_pe64(out, main_id, img);
+        transition eff_target {
+            1 -> blocks? emit_elf64_leaf(path, out_path, main_id, out),
+            2 -> blocks? emit_elf64_arm64_leaf(path, out_path, main_id, out),
+            3 -> blocks? emit_macho64_arm64_leaf(path, out_path, main_id, out),
+            4 -> blocks? emit_pe64_leaf(path, out_path, main_id, out),
+            5 -> blocks? emit_pe64_arm64_leaf(path, out_path, main_id, out),
+            _ -> {
+                report_err_simple("build", path, "unsupported target");
+                1
+            }
+        }
+    }
+    machine emit_elf64_leaf(
+        path: @[u8],
+        out_path: @[u8],
+        main_id: u64,
+        out: @|emit|::OutputBuffer
+    ) -> i32
+    blocks?
+    reaches |process_authority|::StandardError
+          + |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        let mutable img: |elf64|::Elf64Image;
+        let ok: bool = |elf64|::emit_elf64(out, main_id, @mutable img);
+        transition ok && img.ok && img.len <= 65792 {
+            true -> blocks? check_out_path(path, out_path, @img.bytes[0..img.len]),
+            _ -> {
+                report_err_simple("build", path, "elf64 emission failed");
+                1
+            }
+        }
+    }
+    machine emit_elf64_arm64_leaf(
+        path: @[u8],
+        out_path: @[u8],
+        main_id: u64,
+        out: @|emit|::OutputBuffer
+    ) -> i32
+    blocks?
+    reaches |process_authority|::StandardError
+          + |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        let mutable img: |elf64_arm64|::Elf64Arm64Image;
+        let ok: bool = |elf64_arm64|::emit_elf64_arm64(out, main_id, @mutable img);
+        transition ok && img.ok && img.len <= 65792 {
+            true -> blocks? check_out_path(path, out_path, @img.bytes[0..img.len]),
+            _ -> {
+                report_err_simple("build", path, "elf64_arm64 emission failed");
+                1
+            }
+        }
+    }
+    machine emit_macho64_arm64_leaf(
+        path: @[u8],
+        out_path: @[u8],
+        main_id: u64,
+        out: @|emit|::OutputBuffer
+    ) -> i32
+    blocks?
+    reaches |process_authority|::StandardError
+          + |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        let mutable img: |macho64_arm64|::MachO64Arm64Image;
+        let ok: bool = |macho64_arm64|::emit_macho64_arm64(out, main_id, @mutable img);
+        transition ok && img.ok && img.len <= 81920 {
+            true -> blocks? check_out_path(path, out_path, @img.bytes[0..img.len]),
+            _ -> {
+                report_err_simple("build", path, "macho64_arm64 emission failed");
+                1
+            }
+        }
+    }
+    machine emit_pe64_leaf(
+        path: @[u8],
+        out_path: @[u8],
+        main_id: u64,
+        out: @|emit|::OutputBuffer
+    ) -> i32
+    blocks?
+    reaches |process_authority|::StandardError
+          + |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        let mutable img: |pe64|::Pe64Image;
+        let pe_ok: bool = |pe64|::emit_pe64(out, main_id, @mutable img);
         transition pe_ok && img.ok && img.len <= 66560 {
-            true -> blocks? check_out_path(path, out_path, img),
+            true -> blocks? check_out_path(path, out_path, @img.bytes[0..img.len]),
             _ -> {
                 report_err_simple("build", path, "pe64 emission failed");
+                1
+            }
+        }
+    }
+    machine emit_pe64_arm64_leaf(
+        path: @[u8],
+        out_path: @[u8],
+        main_id: u64,
+        out: @|emit|::OutputBuffer
+    ) -> i32
+    blocks?
+    reaches |process_authority|::StandardError
+          + |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        let mutable img: |pe64_arm64|::Pe64Arm64Image;
+        let pe_ok: bool = |pe64_arm64|::emit_pe64_arm64(out, main_id, @mutable img);
+        transition pe_ok && img.ok && img.len <= 66560 {
+            true -> blocks? check_out_path(path, out_path, @img.bytes[0..img.len]),
+            _ -> {
+                report_err_simple("build", path, "pe64_arm64 emission failed");
                 1
             }
         }
@@ -1441,9 +1562,8 @@ reaches |process_authority|::StandardError
     machine check_out_path(
         path: @[u8],
         out_path: @[u8],
-        img: @|pe64|::Pe64Image
+        data: @[u8]
     ) -> i32
-    requires img.len <= 66560
     blocks?
     reaches |process_authority|::StandardError
           + |fsauth|::FilesystemContentRead
@@ -1451,7 +1571,7 @@ reaches |process_authority|::StandardError
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         transition |bytes|::no_nul(out_path) {
-            true -> blocks? write_out(path, out_path, img),
+            true -> blocks? write_out(path, out_path, data),
             _ -> {
                 report_err_simple("build", path, "output path contains NUL");
                 1
@@ -1461,16 +1581,16 @@ reaches |process_authority|::StandardError
     machine write_out(
         path: @[u8],
         out_path: @[u8],
-        img: @|pe64|::Pe64Image
+        data: @[u8]
     ) -> i32
-    requires img.len <= 66560 && |bytes|::no_nul(out_path)
+    requires |bytes|::no_nul(out_path)
     blocks?
     reaches |process_authority|::StandardError
           + |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
-        let wr: |fs|::UnitResult = blocks? |cli|::cli_host_write_file(out_path as + |fshost|::Path, @img.bytes[0..img.len]);
+        let wr: |fs|::UnitResult = blocks? |cli|::cli_host_write_file(out_path as + |fshost|::Path, data);
         transition wr {
             |fs|::UnitResult::Ok -> 0,
             _ -> {
@@ -1488,6 +1608,7 @@ machine os_handle_build_compare_tests(
     entry_fid: u64,
     entry_name_s: u64,
     entry_name_l: u64,
+    target: u8,
     disable_opt: bool,
     budget: u64,
     ts: @mutable |lex|::TokenStream,
@@ -1500,9 +1621,9 @@ reaches |process_authority|::StandardOutput
       + |fsauth|::FilesystemContentWrite
       + |fsauth|::FilesystemMetadataMutation
       + |fsauth|::FilesystemNamespaceMutation terminates? {
-    // Leaf 1: compile & emit native PE64 executable.
+    // Leaf 1: compile & emit native executable.
     let native_rc: i32 = blocks? os_handle_build_loaded(
-        path, out_path, src, entry_fid, entry_name_s, entry_name_l, disable_opt, ts, prog
+        path, out_path, src, entry_fid, entry_name_s, entry_name_l, target, disable_opt, ts, prog
     );
     transition native_rc == 0 {
         true -> run_psi_and_compare(path, src, entry_fid, entry_name_s, entry_name_l, disable_opt, budget, ts, prog),
@@ -2314,11 +2435,11 @@ reaches |process_authority|::StandardOutput
             plan.cmd == |cli_spec|::SCMD_RUN -> os_handle_run_loaded(path, src, pool.entry_fid, pool.entry_name_start, pool.entry_name_len, budget, ts, prog),
             plan.cmd == |cli_spec|::SCMD_BUILD && plan.compare_tests -> blocks? os_handle_build_compare_tests(
                 path, out_path, src, pool.entry_fid, pool.entry_name_start, pool.entry_name_len,
-                plan.disable_optimization, budget, ts, prog
+                plan.target, plan.disable_optimization, budget, ts, prog
             ),
             plan.cmd == |cli_spec|::SCMD_BUILD -> blocks? os_handle_build_loaded(
                 path, out_path, src, pool.entry_fid, pool.entry_name_start, pool.entry_name_len,
-                plan.disable_optimization, ts, prog
+                plan.target, plan.disable_optimization, ts, prog
             ),
             plan.cmd == |cli_spec|::SCMD_PSI_INSPECT && ml > 0 && ms <= me && me <= 2048 ->
                 os_handle_psi_inspect_machine_loaded(path, src, @av.buf[ms..me], ts, prog),
