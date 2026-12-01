@@ -39,7 +39,7 @@ machine compile_all_diag(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState,
     pm: @mutable |psi|::PsiModule
-) -> u8 {
+) -> u8 terminates? {
     |psi|::reset_psi_module(pm);
     |mono|::reset_mono(mono);
     transition |index|::resolve_layouts(src, prog) {
@@ -55,7 +55,7 @@ machine compile_all_diag(
         cs: @mutable |chk|::CheckState,
         pm: @mutable |psi|::PsiModule,
         did: u64
-    ) -> u8 {
+    ) -> u8 terminates? {
         transition did <= prog.decl_count && did < 512 {
             true -> step(src, ts, prog, mono, ir, cs, pm, did),
             _ -> 0
@@ -71,7 +71,7 @@ machine compile_all_diag(
         pm: @mutable |psi|::PsiModule,
         did: u64
     ) -> u8
-    requires did < 512 {
+    requires did < 512 terminates? {
         let is_m: bool = prog.decls[did].kind == |arena|::DECL_MACHINE;
         transition is_m {
             true -> compile_one(src, ts, prog, mono, ir, cs, pm, did),
@@ -87,7 +87,7 @@ machine compile_all_diag(
         cs: @mutable |chk|::CheckState,
         pm: @mutable |psi|::PsiModule,
         did: u64
-    ) -> u8 {
+    ) -> u8 terminates? {
         let sub: |mono|::TypeSubst = |mono|::empty_subst();
         let ok_l: bool = |lower|::lower_machine_mono(src, prog, mono, did, @sub, 0, ts, ir);
         let ok_c: bool = ok_l && |chk|::check_machine(prog, ir, cs);
@@ -109,24 +109,24 @@ machine compile_all_machines_to_psi(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState,
     pm: @mutable |psi|::PsiModule
-) -> bool {
+) -> bool terminates? {
     compile_all_diag(src, ts, prog, mono, ir, cs, pm) == 0
 }
 
-machine span_eq_lit(src: @[u8], s: u64, l: u64, lit: @[u8]) -> bool {
+machine span_eq_lit(src: @[u8], s: u64, l: u64, lit: @[u8]) -> bool terminates? {
     transition l == lit.length && s <= src.length && l <= src.length - s {
         true -> walk(src, s, lit, 0),
         _ -> false
     }
     machine walk(src: @[u8], s: u64, lit: @[u8], i: u64) -> bool
-    requires s <= src.length, lit.length <= src.length - s {
+    requires s <= src.length, lit.length <= src.length - s terminates? {
         transition i < lit.length {
             true -> step(src, s, lit, i),
             _ -> true
         }
     }
     machine step(src: @[u8], s: u64, lit: @[u8], i: u64) -> bool
-    requires s <= src.length, lit.length <= src.length - s, i < lit.length {
+    requires s <= src.length, lit.length <= src.length - s, i < lit.length terminates? {
         transition src[s + i] == lit[i] {
             true -> walk(src, s, lit, i + 1),
             _ -> false
@@ -134,16 +134,16 @@ machine span_eq_lit(src: @[u8], s: u64, l: u64, lit: @[u8]) -> bool {
     }
 }
 
-machine find_machine_lit(src: @[u8], prog: @|arena|::ProgramArena, fid: u64, lit: @[u8]) -> u64 {
+machine find_machine_lit(src: @[u8], prog: @|arena|::ProgramArena, fid: u64, lit: @[u8]) -> u64 terminates? {
     walk(src, prog, fid, lit, 1)
-    machine walk(src: @[u8], prog: @|arena|::ProgramArena, fid: u64, lit: @[u8], i: u64) -> u64 {
+    machine walk(src: @[u8], prog: @|arena|::ProgramArena, fid: u64, lit: @[u8], i: u64) -> u64 terminates? {
         transition i <= prog.decl_count && i < 512 {
             true -> step(src, prog, fid, lit, i),
             _ -> 0
         }
     }
     machine step(src: @[u8], prog: @|arena|::ProgramArena, fid: u64, lit: @[u8], i: u64) -> u64
-    requires i < 512 {
+    requires i < 512 terminates? {
         let d: |arena|::Decl = prog.decls[i];
         transition d.kind == |arena|::DECL_MACHINE
             && d.file_id == fid
@@ -163,7 +163,7 @@ machine g1_direct_file_imports(
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
-) -> u8 {
+) -> u8 terminates? {
     let mutable pm: |psi|::PsiModule;
     let mutable buf: |psi|::PsiBuffer;
     let mutable st: |psi|::PsiExecState;
@@ -249,7 +249,7 @@ machine g2_visibility_and_direct_deps(
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
-) -> bool {
+) -> bool terminates? {
     let mutable pm: |psi|::PsiModule;
     let mutable buf: |psi|::PsiBuffer;
     let mutable st: |psi|::PsiExecState;
@@ -302,7 +302,7 @@ machine g3_public_addresses_across_moves(
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
-) -> bool {
+) -> bool terminates? {
     let mutable pm: |psi|::PsiModule;
     let mutable buf: |psi|::PsiBuffer;
     let mutable st: |psi|::PsiExecState;
@@ -369,7 +369,7 @@ machine g4_generated_file_imports(
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
-) -> bool {
+) -> bool terminates? {
     let mutable pm: |psi|::PsiModule;
     let mutable buf: |psi|::PsiBuffer;
     let mutable st: |psi|::PsiExecState;
@@ -423,7 +423,7 @@ public machine run_all_diag(
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
-) -> u8 {
+) -> u8 terminates? {
     transition {
         g1_direct_file_imports(ts, prog, mono, ir, cs) != 0 -> 1,
         !g2_visibility_and_direct_deps(ts, prog, mono, ir, cs) -> 2,

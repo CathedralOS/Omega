@@ -48,7 +48,7 @@ public data ReviewTxn {
     ok: bool;
 }
 
-public machine begin_review_txn(txn: @mutable ReviewTxn, custom_audit_mask: u64) {
+public machine begin_review_txn(txn: @mutable ReviewTxn, custom_audit_mask: u64) terminates? {
     txn.dirty = 1;
     txn.state = REV_PENDING;
     txn.policy_mask = CRIT_CORE_CATALOG_MASK | custom_audit_mask;
@@ -60,51 +60,51 @@ public machine begin_review_txn(txn: @mutable ReviewTxn, custom_audit_mask: u64)
     txn.ok = true;
 }
 
-public machine audit_add_custom_service(txn: @mutable ReviewTxn, custom_bit: u64) {
+public machine audit_add_custom_service(txn: @mutable ReviewTxn, custom_bit: u64) terminates? {
     txn.dirty = 1;
     txn.policy_mask = txn.policy_mask | custom_bit;
     txn.critical_findings_mask = txn.observed_reach_mask & txn.policy_mask;
 }
 
-public machine project_audit_findings(txn: @mutable ReviewTxn, reach_mask: u64, restricted_reqs: u64) {
+public machine project_audit_findings(txn: @mutable ReviewTxn, reach_mask: u64, restricted_reqs: u64) terminates? {
     txn.dirty = 1;
     txn.observed_reach_mask = reach_mask;
     txn.critical_findings_mask = reach_mask & txn.policy_mask;
     txn.restricted_req_mask = restricted_reqs;
 }
 
-public machine review_accept(txn: @mutable ReviewTxn) -> u8 {
+public machine review_accept(txn: @mutable ReviewTxn) -> u8 terminates? {
     transition txn.state == REV_PENDING {
         true -> do_accept(txn),
         _ -> fail_rev(txn)
     }
-    machine do_accept(txn: @mutable ReviewTxn) -> u8 {
+    machine do_accept(txn: @mutable ReviewTxn) -> u8 terminates? {
         txn.state = REV_ACCEPTED;
         txn.accepted_req_mask = txn.restricted_req_mask;
         txn.err_code = 0;
         txn.ok = true;
         0
     }
-    machine fail_rev(txn: @mutable ReviewTxn) -> u8 {
+    machine fail_rev(txn: @mutable ReviewTxn) -> u8 terminates? {
         txn.err_code = CHK_REVIEW_PRE_EXEC;
         txn.ok = false;
         CHK_REVIEW_PRE_EXEC
     }
 }
 
-public machine review_reject(txn: @mutable ReviewTxn) -> u8 {
+public machine review_reject(txn: @mutable ReviewTxn) -> u8 terminates? {
     transition txn.state == REV_PENDING {
         true -> do_reject(txn),
         _ -> fail_rev(txn)
     }
-    machine do_reject(txn: @mutable ReviewTxn) -> u8 {
+    machine do_reject(txn: @mutable ReviewTxn) -> u8 terminates? {
         txn.state = REV_REJECTED;
         txn.accepted_req_mask = 0;
         txn.err_code = 0;
         txn.ok = true;
         0
     }
-    machine fail_rev(txn: @mutable ReviewTxn) -> u8 {
+    machine fail_rev(txn: @mutable ReviewTxn) -> u8 terminates? {
         txn.err_code = CHK_REVIEW_PRE_EXEC;
         txn.ok = false;
         CHK_REVIEW_PRE_EXEC
@@ -113,7 +113,7 @@ public machine review_reject(txn: @mutable ReviewTxn) -> u8 {
 
 // Pre-execution gate: refuses any restricted build action unless transaction is REV_ACCEPTED
 // and the requested action bit is covered by `accepted_req_mask`.
-public machine can_execute_build_action(txn: @ReviewTxn, action_mask: u64) -> u8 {
+public machine can_execute_build_action(txn: @ReviewTxn, action_mask: u64) -> u8 terminates? {
     let ok: bool = txn.state == REV_ACCEPTED && ((action_mask & (~txn.accepted_req_mask)) == 0);
     transition ok {
         true -> 0,

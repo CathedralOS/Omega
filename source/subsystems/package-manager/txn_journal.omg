@@ -42,7 +42,7 @@ public data JournalRecord {
     after_lock_len: u64;
 }
 
-public machine reset_journal_record(rec: @mutable JournalRecord) {
+public machine reset_journal_record(rec: @mutable JournalRecord) terminates? {
     rec.cmd_kind = 0;
     rec.before_build_len = 0;
     rec.after_build_len = 0;
@@ -50,17 +50,17 @@ public machine reset_journal_record(rec: @mutable JournalRecord) {
     rec.before_lock_len = 0;
     rec.after_lock_len = 0;
     clr_d(rec, 0);
-    machine clr_d(rec: @mutable JournalRecord, i: u64) {
+    machine clr_d(rec: @mutable JournalRecord, i: u64) terminates? {
         transition i < 32 { true -> step(rec, i), _ -> {} }
     }
     machine step(rec: @mutable JournalRecord, i: u64)
-    requires i < 32 {
+    requires i < 32 terminates? {
         rec.proposal_digest.bytes[i] = 0;
         transition { _ -> clr_d(rec, i + 1) }
     }
 }
 
-machine j_append_bytes(dst: @mutable [u8; 2560], pos: @mutable u64, lim: u64, src: @[u8], s_len: u64) -> bool {
+machine j_append_bytes(dst: @mutable [u8; 2560], pos: @mutable u64, lim: u64, src: @[u8], s_len: u64) -> bool terminates? {
     let p: u64 = $pos;
     transition s_len <= src.length && lim <= 2560 && p <= lim && s_len <= lim - p && s_len <= 2560 - p {
         true -> {
@@ -71,17 +71,17 @@ machine j_append_bytes(dst: @mutable [u8; 2560], pos: @mutable u64, lim: u64, sr
         _ -> false
     }
     machine walk(dst: @mutable [u8; 2560], p: u64, src: @[u8], i: u64, n: u64)
-    requires p <= 2560, n <= 2560 - p, n <= src.length, i <= n {
+    requires p <= 2560, n <= 2560 - p, n <= src.length, i <= n terminates? {
         transition i < n { true -> step(dst, p, src, i, n), _ -> {} }
     }
     machine step(dst: @mutable [u8; 2560], p: u64, src: @[u8], i: u64, n: u64)
-    requires p <= 2560, n <= 2560 - p, n <= src.length, i < n {
+    requires p <= 2560, n <= 2560 - p, n <= src.length, i < n terminates? {
         dst[p + i] = src[i];
         transition { _ -> walk(dst, p, src, i + 1, n) }
     }
 }
 
-machine j_append_byte(dst: @mutable [u8; 2560], pos: @mutable u64, lim: u64, b: u8) -> bool {
+machine j_append_byte(dst: @mutable [u8; 2560], pos: @mutable u64, lim: u64, b: u8) -> bool terminates? {
     let p: u64 = $pos;
     transition lim <= 2560 && p < lim {
         true -> {
@@ -93,20 +93,20 @@ machine j_append_byte(dst: @mutable [u8; 2560], pos: @mutable u64, lim: u64, b: 
     }
 }
 
-machine j_append_dec(dst: @mutable [u8; 2560], pos: @mutable u64, lim: u64, val: u64) -> bool {
+machine j_append_dec(dst: @mutable [u8; 2560], pos: @mutable u64, lim: u64, val: u64) -> bool terminates? {
     let mutable tmp: [u8; 20] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     let cnt: u64 = fill_rev(@mutable tmp, val, 0);
     emit_rev(dst, pos, lim, @tmp, cnt)
 
     machine fill_rev(tmp: @mutable [u8; 20], v: u64, k: u64) -> u64
-    requires k <= 20 {
+    requires k <= 20 terminates? {
         transition k == 0 && v == 0 {
             true -> { tmp[0] = 48; 1 },
             _ -> loop_d(tmp, v, k)
         }
     }
     machine loop_d(tmp: @mutable [u8; 20], v: u64, k: u64) -> u64
-    requires k <= 20 {
+    requires k <= 20 terminates? {
         transition v > 0 && k < 20 {
             true -> {
                 tmp[k] = (48 + (v % 10)) as u8;
@@ -116,14 +116,14 @@ machine j_append_dec(dst: @mutable [u8; 2560], pos: @mutable u64, lim: u64, val:
         }
     }
     machine emit_rev(dst: @mutable [u8; 2560], pos: @mutable u64, lim: u64, tmp: @[u8; 20], k: u64) -> bool
-    requires k <= 20 {
+    requires k <= 20 terminates? {
         transition k == 0 {
             true -> true,
             _ -> step_e(dst, pos, lim, tmp, k - 1)
         }
     }
     machine step_e(dst: @mutable [u8; 2560], pos: @mutable u64, lim: u64, tmp: @[u8; 20], idx: u64) -> bool
-    requires idx < 20 {
+    requires idx < 20 terminates? {
         let ok: bool = j_append_byte(dst, pos, lim, tmp[idx]);
         transition ok {
             true -> emit_rev(dst, pos, lim, tmp, idx),
@@ -132,17 +132,17 @@ machine j_append_dec(dst: @mutable [u8; 2560], pos: @mutable u64, lim: u64, val:
     }
 }
 
-machine j_append_hex64(dst: @mutable [u8; 2560], pos: @mutable u64, lim: u64, d: |pkey|::Digest32) -> bool {
+machine j_append_hex64(dst: @mutable [u8; 2560], pos: @mutable u64, lim: u64, d: |pkey|::Digest32) -> bool terminates? {
     walk(dst, pos, lim, d, 0)
     machine hx(n: u8) -> u8
-    requires n < 16 {
+    requires n < 16 terminates? {
         transition n < 10 { true -> (48 + n), _ -> (87 + n) }
     }
-    machine walk(dst: @mutable [u8; 2560], pos: @mutable u64, lim: u64, d: |pkey|::Digest32, i: u64) -> bool {
+    machine walk(dst: @mutable [u8; 2560], pos: @mutable u64, lim: u64, d: |pkey|::Digest32, i: u64) -> bool terminates? {
         transition i < 32 { true -> step(dst, pos, lim, d, i), _ -> true }
     }
     machine step(dst: @mutable [u8; 2560], pos: @mutable u64, lim: u64, d: |pkey|::Digest32, i: u64) -> bool
-    requires i < 32 {
+    requires i < 32 terminates? {
         let b: u8 = d.bytes[i];
         let ok1: bool = j_append_byte(dst, pos, lim, hx((b >> 4) & 15));
         let ok2: bool = ok1 && j_append_byte(dst, pos, lim, hx(b & 15));
@@ -150,7 +150,7 @@ machine j_append_hex64(dst: @mutable [u8; 2560], pos: @mutable u64, lim: u64, d:
     }
 }
 
-machine j_append_row(dst: @mutable [u8; 2560], pos: @mutable u64, lim: u64, max_file: u64, label: @[u8], data: @[u8], d_len: u64) -> bool {
+machine j_append_row(dst: @mutable [u8; 2560], pos: @mutable u64, lim: u64, max_file: u64, label: @[u8], data: @[u8], d_len: u64) -> bool terminates? {
     transition d_len <= max_file && d_len <= data.length {
         true -> {
             let ok1: bool = j_append_bytes(dst, pos, lim, label, label.length);
@@ -169,7 +169,7 @@ public machine txn_journal_encode(
     max_journal_bytes: u64,
     out_buf: @mutable [u8; 2560],
     out_len: @mutable u64
-) -> u8 {
+) -> u8 terminates? {
     $out_len = 0;
     let lim: u64 = match max_journal_bytes <= 2560 { true -> max_journal_bytes, _ -> 2560 };
     let mutable p: u64 = 0;
@@ -195,21 +195,21 @@ public machine txn_journal_encode(
 
 // --- Byte-exact v2 journal decoder ---
 
-machine j_consume(buf: @[u8], lim: u64, pos: @mutable u64, lit: @[u8]) -> bool {
+machine j_consume(buf: @[u8], lim: u64, pos: @mutable u64, lit: @[u8]) -> bool terminates? {
     let p: u64 = $pos;
     transition lim <= buf.length && p <= lim && lit.length <= lim - p && lit.length <= buf.length - p {
         true -> check(buf, p, pos, lit, 0),
         _ -> false
     }
     machine check(buf: @[u8], p: u64, pos: @mutable u64, lit: @[u8], i: u64) -> bool
-    requires p <= buf.length, lit.length <= buf.length - p {
+    requires p <= buf.length, lit.length <= buf.length - p terminates? {
         transition i < lit.length {
             true -> step(buf, p, pos, lit, i),
             _ -> { $pos = p + lit.length; true }
         }
     }
     machine step(buf: @[u8], p: u64, pos: @mutable u64, lit: @[u8], i: u64) -> bool
-    requires p <= buf.length, lit.length <= buf.length - p, i < lit.length {
+    requires p <= buf.length, lit.length <= buf.length - p, i < lit.length terminates? {
         transition buf[p + i] == lit[i] {
             true -> check(buf, p, pos, lit, i + 1),
             _ -> false
@@ -217,7 +217,7 @@ machine j_consume(buf: @[u8], lim: u64, pos: @mutable u64, lit: @[u8]) -> bool {
     }
 }
 
-machine j_hex_nibble(b: u8) -> u8 {
+machine j_hex_nibble(b: u8) -> u8 terminates? {
     transition b >= 48 && b <= 57 {
         true -> (b - 48),
         _ -> {
@@ -229,21 +229,21 @@ machine j_hex_nibble(b: u8) -> u8 {
     }
 }
 
-machine j_read_hex64(buf: @[u8], lim: u64, pos: @mutable u64, out_d: @mutable |pkey|::Digest32) -> bool {
+machine j_read_hex64(buf: @[u8], lim: u64, pos: @mutable u64, out_d: @mutable |pkey|::Digest32) -> bool terminates? {
     let p: u64 = $pos;
     transition lim <= buf.length && p <= lim && p <= 2560 && 64 <= lim - p && 64 <= buf.length - p {
         true -> walk(buf, p, pos, out_d, 0),
         _ -> false
     }
     machine walk(buf: @[u8], p: u64, pos: @mutable u64, out_d: @mutable |pkey|::Digest32, i: u64) -> bool
-    requires p <= buf.length, p <= 2560, 64 <= buf.length - p {
+    requires p <= buf.length, p <= 2560, 64 <= buf.length - p terminates? {
         transition i < 32 {
             true -> step(buf, p, pos, out_d, i),
             _ -> { $pos = p + 64; true }
         }
     }
     machine step(buf: @[u8], p: u64, pos: @mutable u64, out_d: @mutable |pkey|::Digest32, i: u64) -> bool
-    requires p <= buf.length, p <= 2560, 64 <= buf.length - p, i < 32 {
+    requires p <= buf.length, p <= 2560, 64 <= buf.length - p, i < 32 terminates? {
         let off: u64 = p + i * 2;
         transition off + 1 < buf.length {
             true -> rd_pair(buf, p, off, pos, out_d, i),
@@ -251,7 +251,7 @@ machine j_read_hex64(buf: @[u8], lim: u64, pos: @mutable u64, out_d: @mutable |p
         }
     }
     machine rd_pair(buf: @[u8], p: u64, off: u64, pos: @mutable u64, out_d: @mutable |pkey|::Digest32, i: u64) -> bool
-    requires p <= buf.length, p <= 2560, 64 <= buf.length - p, i < 32, off <= 2624, off + 1 < buf.length {
+    requires p <= buf.length, p <= 2560, 64 <= buf.length - p, i < 32, off <= 2624, off + 1 < buf.length terminates? {
         let hi: u8 = j_hex_nibble(buf[off]);
         let lo: u8 = j_hex_nibble(buf[off + 1]);
         transition hi < 16 && lo < 16 {
@@ -271,14 +271,14 @@ machine j_read_payload(
     max_file: u64,
     dst: @mutable [u8; 512],
     dst_len: @mutable u64
-) -> bool {
+) -> bool terminates? {
     let p: u64 = $pos;
     transition lim <= buf.length && p < lim {
         true -> parse_len(buf, lim, p, pos, max_file, dst, dst_len),
         _ -> false
     }
     machine parse_len(buf: @[u8], lim: u64, p: u64, pos: @mutable u64, max_file: u64, dst: @mutable [u8; 512], dst_len: @mutable u64) -> bool
-    requires lim <= buf.length, p < lim {
+    requires lim <= buf.length, p < lim terminates? {
         let first: u8 = buf[p];
         transition first < 48 || first > 57 {
             true -> false,
@@ -286,14 +286,14 @@ machine j_read_payload(
         }
     }
     machine scan_digits(buf: @[u8], lim: u64, p0: u64, cur: u64, acc: u64, lead_zero: bool, pos: @mutable u64, max_file: u64, dst: @mutable [u8; 512], dst_len: @mutable u64) -> bool
-    requires lim <= buf.length, p0 <= cur, cur <= lim {
+    requires lim <= buf.length, p0 <= cur, cur <= lim terminates? {
         transition cur >= lim {
             true -> false,
             _ -> step_d(buf, lim, p0, cur, acc, lead_zero, pos, max_file, dst, dst_len)
         }
     }
     machine step_d(buf: @[u8], lim: u64, p0: u64, cur: u64, acc: u64, lead_zero: bool, pos: @mutable u64, max_file: u64, dst: @mutable [u8; 512], dst_len: @mutable u64) -> bool
-    requires lim <= buf.length, p0 <= cur, cur < lim {
+    requires lim <= buf.length, p0 <= cur, cur < lim terminates? {
         let b: u8 = buf[cur];
         transition b == 10 {
             true -> finish_len(buf, lim, p0, cur, acc, lead_zero, pos, max_file, dst, dst_len),
@@ -307,7 +307,7 @@ machine j_read_payload(
         }
     }
     machine finish_len(buf: @[u8], lim: u64, p0: u64, nl_pos: u64, plen: u64, lead_zero: bool, pos: @mutable u64, max_file: u64, dst: @mutable [u8; 512], dst_len: @mutable u64) -> bool
-    requires lim <= buf.length, p0 <= nl_pos, nl_pos < lim {
+    requires lim <= buf.length, p0 <= nl_pos, nl_pos < lim terminates? {
         let d_start: u64 = nl_pos + 1;
         let ok_bounds: bool = plen <= max_file && plen <= 512 && d_start <= lim && plen < lim - d_start && plen < buf.length - d_start;
         transition ok_bounds {
@@ -316,7 +316,7 @@ machine j_read_payload(
         }
     }
     machine copy_p(buf: @[u8], lim: u64, d_start: u64, plen: u64, pos: @mutable u64, dst: @mutable [u8; 512], dst_len: @mutable u64) -> bool
-    requires lim <= buf.length, d_start <= lim, plen <= 512, plen < lim - d_start, plen < buf.length - d_start {
+    requires lim <= buf.length, d_start <= lim, plen <= 512, plen < lim - d_start, plen < buf.length - d_start terminates? {
         transition buf[d_start + plen] == 10 {
             true -> {
                 copy_loop(buf, d_start, 0, plen, dst);
@@ -328,11 +328,11 @@ machine j_read_payload(
         }
     }
     machine copy_loop(buf: @[u8], d_start: u64, i: u64, plen: u64, dst: @mutable [u8; 512])
-    requires d_start <= buf.length, plen <= buf.length - d_start, plen <= 512, i <= plen {
+    requires d_start <= buf.length, plen <= buf.length - d_start, plen <= 512, i <= plen terminates? {
         transition i < plen { true -> cstep(buf, d_start, i, plen, dst), _ -> {} }
     }
     machine cstep(buf: @[u8], d_start: u64, i: u64, plen: u64, dst: @mutable [u8; 512])
-    requires d_start <= buf.length, plen <= buf.length - d_start, plen <= 512, i < plen {
+    requires d_start <= buf.length, plen <= buf.length - d_start, plen <= 512, i < plen terminates? {
         dst[i] = buf[d_start + i];
         transition { _ -> copy_loop(buf, d_start, i + 1, plen, dst) }
     }
@@ -344,13 +344,13 @@ public machine txn_journal_decode(
     max_file_bytes: u64,
     max_journal_bytes: u64,
     out_rec: @mutable JournalRecord
-) -> u8 {
+) -> u8 terminates? {
     reset_journal_record(out_rec);
     transition bytes_len > max_journal_bytes || bytes_len > bytes.length {
         true -> CHK_TXN_JOURNAL_INVALID,
         _ -> parse(bytes, bytes_len, max_file_bytes, out_rec)
     }
-    machine parse(bytes: @[u8], lim: u64, max_file: u64, rec: @mutable JournalRecord) -> u8 {
+    machine parse(bytes: @[u8], lim: u64, max_file: u64, rec: @mutable JournalRecord) -> u8 terminates? {
         let mutable pos: u64 = 0;
         let ok_hdr: bool = j_consume(bytes, lim, @mutable pos, "omega-package-transaction 2\n");
         let is_inst: bool = ok_hdr && j_consume(bytes, lim, @mutable pos, "install ");
@@ -380,17 +380,17 @@ public machine txn_journal_decode(
 
 // --- Forward-completing `--resume` & `--discard-review` ---
 
-machine bytes_eq_len(a: @[u8], alen: u64, b: @[u8], blen: u64) -> bool {
+machine bytes_eq_len(a: @[u8], alen: u64, b: @[u8], blen: u64) -> bool terminates? {
     transition alen == blen && alen <= a.length && blen <= b.length {
         true -> walk(a, b, 0, alen),
         _ -> false
     }
     machine walk(a: @[u8], b: @[u8], i: u64, n: u64) -> bool
-    requires n <= a.length, n <= b.length, i <= n {
+    requires n <= a.length, n <= b.length, i <= n terminates? {
         transition i < n { true -> step(a, b, i, n), _ -> true }
     }
     machine step(a: @[u8], b: @[u8], i: u64, n: u64) -> bool
-    requires n <= a.length, n <= b.length, i < n {
+    requires n <= a.length, n <= b.length, i < n terminates? {
         transition a[i] == b[i] { true -> walk(a, b, i + 1, n), _ -> false }
     }
 }
@@ -403,7 +403,7 @@ public machine txn_resume_forward(
     live_lock: @[u8],
     live_lock_len: u64,
     out_action: @mutable u8
-) -> u8 {
+) -> u8 terminates? {
     let b_is_before: bool = bytes_eq_len(live_build, live_build_len, @rec.before_build[..], rec.before_build_len);
     let b_is_after: bool  = bytes_eq_len(live_build, live_build_len, @rec.after_build[..], rec.after_build_len);
     let l_is_before: bool = match rec.has_before_lock {
@@ -430,7 +430,7 @@ public machine txn_discard_review(
     live_has_lock: bool,
     live_lock: @[u8],
     live_lock_len: u64
-) -> u8 {
+) -> u8 terminates? {
     let b_is_before: bool = bytes_eq_len(live_build, live_build_len, @rec.before_build[..], rec.before_build_len);
     let l_is_before: bool = match rec.has_before_lock {
         true -> live_has_lock && bytes_eq_len(live_lock, live_lock_len, @rec.before_lock[..], rec.before_lock_len),

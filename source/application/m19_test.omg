@@ -40,7 +40,7 @@ use cli.omg as cli;
 
 // --- Compact IR helper for Pass 3 M19 opcode twins ---
 
-machine begin_m19_ir(ir: @mutable |fir|::FlatIR) -> bool {
+machine begin_m19_ir(ir: @mutable |fir|::FlatIR) -> bool terminates? {
     |fir|::reset_flat_ir(ir);
     ir.decl_id = 1;
     ir.ret_type = |fir|::TY_UNIT;
@@ -48,14 +48,14 @@ machine begin_m19_ir(ir: @mutable |fir|::FlatIR) -> bool {
     |fir|::open_block(ir, 0) > 0
 }
 
-machine finish_m19_ir(ir: @mutable |fir|::FlatIR) -> bool {
+machine finish_m19_ir(ir: @mutable |fir|::FlatIR) -> bool terminates? {
     let r: u64 = |fir|::push_inst(ir, |fir|::Inst {
         op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0
     }, 0);
     r > 0 && |fir|::close_block(ir, r, 0)
 }
 
-machine push_m19_op(ir: @mutable |fir|::FlatIR, op: u8, arg0: u64, arg1: u64, imm: u64) -> bool {
+machine push_m19_op(ir: @mutable |fir|::FlatIR, op: u8, arg0: u64, arg1: u64, imm: u64) -> bool terminates? {
     |fir|::push_inst(ir, |fir|::Inst {
         op: op, type_id: |fir|::TY_UNIT, dst: 0, arg0: arg0, arg1: arg1, imm: imm, src_tok: 0
     }, 0) > 0
@@ -63,7 +63,7 @@ machine push_m19_op(ir: @mutable |fir|::FlatIR, op: u8, arg0: u64, arg1: u64, im
 
 // --- Group 1: `PackageKeyIdentity` SHA-256 vectors (`compiler_request.md`) & 6 lineage families ---
 
-machine g1_package_key() -> bool {
+machine g1_package_key() -> bool terminates? {
     let name: [u8; 7] = "program";
     let gh_owner: [u8; 7] = "example";
     let gh_repo: [u8; 3] = "pkg";
@@ -103,7 +103,7 @@ machine g1_package_key() -> bool {
 
 // --- Group 2: v4 LF lockfile, stale-input check, control-state exclusion, assumed-binding reject ---
 
-machine g2_lockfile() -> bool {
+machine g2_lockfile() -> bool terminates? {
     let mutable ls: |lock|::LockState;
     let good_v4: [u8; 25] = "version = 4\nroot = \"app\"\n";
     let bad_v3: [u8; 25]  = "version = 3\nroot = \"app\"\n";
@@ -137,7 +137,7 @@ machine g2_lockfile() -> bool {
 
 // --- Group 3: Dep graph, diamond dedup, conflict/cycle reject, staged reach & carried-type boundaries ---
 
-machine g3_dep_graph() -> bool {
+machine g3_dep_graph() -> bool terminates? {
     let mutable g: |graph|::DepGraph;
     |graph|::reset_dep_graph(@mutable g);
     // Positive diamond: 0 -> 1, 0 -> 2, 1 -> 3, 2 -> 3 (same key+res deduplicates to node 3):
@@ -184,7 +184,7 @@ machine g3_dep_graph() -> bool {
 
 // --- Group 4: Resolver security & 14-service critical review transaction ---
 
-machine g4_security_and_review() -> bool {
+machine g4_security_and_review() -> bool terminates? {
     let u_https: [u8; 30] = "https://github.com/example/pkg";
     let u_ssh: [u8; 34]   = "ssh://git@git.example:2222/org/pkg";
     let u_scp: [u8; 26]   = "git@github.com:example/pkg";
@@ -230,7 +230,7 @@ machine g4_security_and_review() -> bool {
 
 // --- Group 5: Requirement-based test groups & `omega build --compare-tests` ---
 
-machine g5_test_groups_and_compare() -> bool {
+machine g5_test_groups_and_compare() -> bool terminates? {
     let mutable tg: |cli|::TestGroupTable;
     |cli|::reset_test_groups(@mutable tg);
     let ok_reg: bool = |cli|::register_test_group(@mutable tg, 1001, true) == 0
@@ -253,7 +253,7 @@ machine g5_test_groups_and_compare() -> bool {
 
 // --- Group 6: Component attenuation, linear W^X placement state machine & macOS GUI bundle ---
 
-machine g6_component_wx_macos() -> bool {
+machine g6_component_wx_macos() -> bool terminates? {
     let ok_att: bool = |cli|::attenuate_component_ceiling(7, 15) == 7
         && |cli|::attenuate_component_ceiling(7, 3) == 3;
 
@@ -289,7 +289,7 @@ machine g6_component_wx_macos() -> bool {
 
 // --- Group 7: Program launch delegation, two-axis 16-bit PhysicalAuthorityClass, Network + 5 children ---
 
-machine g7_launch_phys_network(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
+machine g7_launch_phys_network(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
     let g_ok: |cli|::LaunchGrant  = |cli|::LaunchGrant { explicitly_delegated: true, allowed_exe_hash: 5555 };
     let g_def: |cli|::LaunchGrant = |cli|::LaunchGrant { explicitly_delegated: false, allowed_exe_hash: 5555 };
     let ok_launch: bool = |cli|::check_program_launch(g_ok, 5555) == 0
@@ -324,7 +324,7 @@ machine g7_launch_phys_network(prog: @mutable |arena|::ProgramArena, ir: @mutabl
 
 // --- Group 8: Scoped execution, configuration (`index_expansion_terms`, 64 KiB ELF), OCREQ v1 / OCOUT ---
 
-machine g8_scoped_config_ocreq() -> bool {
+machine g8_scoped_config_ocreq() -> bool terminates? {
     let sc_ok: |cli|::ScopedExecConfig  = |cli|::ScopedExecConfig { required_output: true, artifact_only: true, live_host_requested: false };
     let sc_bad: |cli|::ScopedExecConfig = |cli|::ScopedExecConfig { required_output: true, artifact_only: true, live_host_requested: true };
     let ok_sc: bool = |cli|::validate_scoped_exec(sc_ok) == 0
@@ -359,7 +359,7 @@ machine g8_scoped_config_ocreq() -> bool {
 
 // --- Group 9: Pre-opt behavior exclusions, opt rollback & boundary shapes ---
 
-machine g9_exclusions_opt_shapes(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
+machine g9_exclusions_opt_shapes(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
     |arena|::reset_program(prog);
     // Slot 1: clean pre-opt summary (no Trap, no Console, history retained).
     // Slot 2: pre-opt had Trap (even if post-opt pruned it), history retained.
@@ -413,7 +413,7 @@ machine g9_exclusions_opt_shapes(prog: @mutable |arena|::ProgramArena, ir: @muta
 
 // --- Group 10: Quotients (`MereEquivalence`/`IsMere`, opacity, `lift`/`define`, `DecidesEquivalence`) ---
 
-machine g10_quotients(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
+machine g10_quotients(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
     |arena|::reset_program(prog);
     let fl_full: u8 = |arena|::QUOTF_MERE_EQ | |arena|::QUOTF_IS_MERE | |arena|::QUOTF_OPAQUE | |arena|::QUOTF_DECIDES_EQ;
     let fl_nomere: u8 = |arena|::QUOTF_MERE_EQ | |arena|::QUOTF_OPAQUE;
@@ -462,7 +462,7 @@ machine g10_quotients(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::
 
 // --- Group 11: Classicality audit (zero Classical rules), scoped contradiction elim & kernel metatheory ---
 
-machine g11_classicality_and_kernel(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
+machine g11_classicality_and_kernel(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
     |arena|::reset_program(prog);
     // Exhaustive audit of all 32 certificate rules:
     let ok_audit: bool = |chk|::audit_all_proof_rules_constructive()
@@ -521,7 +521,7 @@ machine g11_classicality_and_kernel(prog: @mutable |arena|::ProgramArena, ir: @m
 
 // --- Group 12: `psi-execution-admission`, pre-opt history retention & `structural_predicates` ---
 
-machine g12_psi_admission_and_struct_pred(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
+machine g12_psi_admission_and_struct_pred(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
     |arena|::reset_program(prog);
     // `psi-execution-admission` matrix:
     let ok_admit: bool = |psi|::admit_psi_execution(|psi|::PSI_ADMIT_TRUSTED, |psi|::PSI_USE_NATIVE, true, true)
@@ -570,7 +570,7 @@ public machine run_all_diag(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
-) -> u64 {
+) -> u64 terminates? {
     transition {
         !g1_package_key()                              -> 1,
         !g2_lockfile()                                 -> 2,

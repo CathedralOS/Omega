@@ -20,7 +20,7 @@ public data WhnfScratch [copy] {
 }
 
 // Focus slot for weak-head reduction; 255 means no subterm focus.
-machine whnf_focus_slot(t: u8) -> u8 {
+machine whnf_focus_slot(t: u8) -> u8 terminates? {
     match t {
         5  -> 0, // T_APPLY
         8  -> 0, // T_FST
@@ -34,13 +34,13 @@ machine whnf_focus_slot(t: u8) -> u8 {
     }
 }
 
-machine replace_head_focus(ta: @mutable |tm|::TermArena, parent: u32, slot: u8, head: u32) -> u32 {
+machine replace_head_focus(ta: @mutable |tm|::TermArena, parent: u32, slot: u8, head: u32) -> u32 terminates? {
     transition parent < |tm|::MAX_TERMS {
         true -> do_rep(ta, parent, slot, head),
         _ -> parent
     }
     machine do_rep(ta: @mutable |tm|::TermArena, parent: u32, slot: u8, head: u32) -> u32
-    requires parent < 16384 {
+    requires parent < 16384 terminates? {
         let t: u8 = ta.tag[parent];
         let o0: u32 = ta.c0[parent];
         let o1: u32 = ta.c1[parent];
@@ -63,43 +63,43 @@ public data UnwindRes [copy] {
     argc: u32;
 }
 
-public machine unwind_app(ta: @|tm|::TermArena, root: u32, out_args: @mutable [u32; 32]) -> UnwindRes {
+public machine unwind_app(ta: @|tm|::TermArena, root: u32, out_args: @mutable [u32; 32]) -> UnwindRes terminates? {
     let mutable tmp: [u32; 32];
     let r: UnwindRes = collect(ta, root, @mutable tmp, 0);
     rev_copy(@tmp, out_args, 0, r.argc);
     r
 
-    machine collect(ta: @|tm|::TermArena, cur: u32, tmp: @mutable [u32; 32], n: u32) -> UnwindRes {
+    machine collect(ta: @|tm|::TermArena, cur: u32, tmp: @mutable [u32; 32], n: u32) -> UnwindRes terminates? {
         transition cur < |tm|::MAX_TERMS && n < 32 {
             true -> step(ta, cur, tmp, n),
             _ -> UnwindRes { head: cur, argc: n }
         }
     }
     machine step(ta: @|tm|::TermArena, cur: u32, tmp: @mutable [u32; 32], n: u32) -> UnwindRes
-    requires cur < 16384, n < 32 {
+    requires cur < 16384, n < 32 terminates? {
         transition ta.tag[cur] == |tm|::T_APPLY {
             true -> push_a(ta, cur, tmp, n),
             _ -> UnwindRes { head: cur, argc: n }
         }
     }
     machine push_a(ta: @|tm|::TermArena, cur: u32, tmp: @mutable [u32; 32], n: u32) -> UnwindRes
-    requires cur < 16384, n < 32 {
+    requires cur < 16384, n < 32 terminates? {
         tmp[n] = ta.c1[cur];
         collect(ta, ta.c0[cur], tmp, n + 1)
     }
-    machine rev_copy(tmp: @[u32; 32], dst: @mutable [u32; 32], i: u32, n: u32) {
+    machine rev_copy(tmp: @[u32; 32], dst: @mutable [u32; 32], i: u32, n: u32) terminates? {
         transition i < n && n <= 32 {
             true -> rc_one(tmp, dst, i, n),
             _ -> done()
         }
     }
     machine rc_one(tmp: @[u32; 32], dst: @mutable [u32; 32], i: u32, n: u32)
-    requires i < n, n <= 32 {
+    requires i < n, n <= 32 terminates? {
         let src_i: u32 = (n - 1) - i;
         dst[i] = tmp[src_i];
         rev_copy(tmp, dst, i + 1, n)
     }
-    machine done() {}
+    machine done() terminates? {}
 }
 
 data MatchCtorRes [copy] {
@@ -115,13 +115,13 @@ machine match_constructor(
     rec_decl: u32,
     major_whnf: u32,
     out_fields: @mutable [u32; 16]
-) -> MatchCtorRes {
+) -> MatchCtorRes terminates? {
     transition rec_decl < sa.count && rec_decl < 64 {
         true -> run(ta, sa, rec_decl, major_whnf, out_fields),
         _ -> MatchCtorRes { matched: false, ctor_index: 0, num_fields: 0 }
     }
     machine run(ta: @|tm|::TermArena, sa: @|tm|::SignatureArena, rec_decl: u32, major_whnf: u32, out_fields: @mutable [u32; 16]) -> MatchCtorRes
-    requires rec_decl < 64 {
+    requires rec_decl < 64 terminates? {
         let mutable args: [u32; 32];
         let uw: UnwindRes = unwind_app(ta, major_whnf, @mutable args);
         let head: u32 = uw.head;
@@ -131,21 +131,21 @@ machine match_constructor(
         }
     }
     machine chk_head(ta: @|tm|::TermArena, sa: @|tm|::SignatureArena, rec_decl: u32, head: u32, argc: u32, args: @[u32; 32], out_fields: @mutable [u32; 16]) -> MatchCtorRes
-    requires rec_decl < 64, head < 16384 {
+    requires rec_decl < 64, head < 16384 terminates? {
         transition ta.tag[head] == |tm|::T_CONST {
             true -> chk_ctor(sa, rec_decl, ta.c0[head], argc, args, out_fields),
             _ -> MatchCtorRes { matched: false, ctor_index: 0, num_fields: 0 }
         }
     }
     machine chk_ctor(sa: @|tm|::SignatureArena, rec_decl: u32, cdecl: u32, argc: u32, args: @[u32; 32], out_fields: @mutable [u32; 16]) -> MatchCtorRes
-    requires rec_decl < 64 {
+    requires rec_decl < 64 terminates? {
         transition cdecl < sa.count && cdecl < 64 {
             true -> chk_meta(sa, rec_decl, cdecl, argc, args, out_fields),
             _ -> MatchCtorRes { matched: false, ctor_index: 0, num_fields: 0 }
         }
     }
     machine chk_meta(sa: @|tm|::SignatureArena, rec_decl: u32, cdecl: u32, argc: u32, args: @[u32; 32], out_fields: @mutable [u32; 16]) -> MatchCtorRes
-    requires rec_decl < 64, cdecl < 64 {
+    requires rec_decl < 64, cdecl < 64 terminates? {
         let np: u32 = sa.ctor_nparams[cdecl] as u32;
         let nf: u32 = sa.ctor_nfields[cdecl] as u32;
         let isc: u8 = sa.is_ctor[cdecl];
@@ -157,14 +157,14 @@ machine match_constructor(
         }
     }
     machine copy_f(args: @[u32; 32], out_fields: @mutable [u32; 16], np: u32, i: u32, nf: u32, cidx: u32) -> MatchCtorRes
-    requires np <= 32, nf <= 16, np + nf <= 32 {
+    requires np <= 32, nf <= 16, np + nf <= 32 terminates? {
         transition i < nf {
             true -> copy_one(args, out_fields, np, i, nf, cidx),
             _ -> MatchCtorRes { matched: true, ctor_index: cidx, num_fields: nf }
         }
     }
     machine copy_one(args: @[u32; 32], out_fields: @mutable [u32; 16], np: u32, i: u32, nf: u32, cidx: u32) -> MatchCtorRes
-    requires np <= 32, nf <= 16, np + nf <= 32, i < nf {
+    requires np <= 32, nf <= 16, np + nf <= 32, i < nf terminates? {
         let si: u32 = np + i;
         transition si < 32 {
             true -> do_c(args, out_fields, np, i, nf, cidx, si),
@@ -172,7 +172,7 @@ machine match_constructor(
         }
     }
     machine do_c(args: @[u32; 32], out_fields: @mutable [u32; 16], np: u32, i: u32, nf: u32, cidx: u32, si: u32) -> MatchCtorRes
-    requires np <= 32, nf <= 16, np + nf <= 32, i < nf, si < 32 {
+    requires np <= 32, nf <= 16, np + nf <= 32, i < nf, si < 32 terminates? {
         out_fields[i] = args[si];
         copy_f(args, out_fields, np, i + 1, nf, cidx)
     }
@@ -191,7 +191,7 @@ machine reduce_recursor(
     ctor_index: u32,
     ctor_fields: @[u32; 16],
     nf: u32
-) -> |sub|::TermRes {
+) -> |sub|::TermRes terminates? {
     transition rec_decl < sa.count && rec_decl < 64 && nf <= 16 && rec_llen <= 8 && ctor_index < 32 {
         true -> run(la, ta, sa, rs, rec_decl, rec_lstart, rec_llen, rec_args, ctor_index, ctor_fields, nf),
         _ -> |sub|::TermRes { handle: |tm|::TERM_DUMMY, err: |lvl|::ERR_INVALID_INDUCTIVE }
@@ -209,7 +209,7 @@ machine reduce_recursor(
         ctor_fields: @[u32; 16],
         nf: u32
     ) -> |sub|::TermRes
-    requires rec_decl < 64, nf <= 16, rec_llen <= 8, ctor_index < 32 {
+    requires rec_decl < 64, nf <= 16, rec_llen <= 8, ctor_index < 32 terminates? {
         let np: u32 = sa.rec_nparams[rec_decl] as u32;
         let nm: u32 = sa.rec_nmutual[rec_decl] as u32;
         let nc: u32 = sa.rec_nminors[rec_decl] as u32;
@@ -239,7 +239,7 @@ machine reduce_recursor(
         minor_pos: u32,
         rule_idx: u32
     ) -> |sub|::TermRes
-    requires rec_decl < 64, nf <= 16, rec_llen <= 8, minor_pos < 32, prefix_len <= 32, rule_idx < 32 {
+    requires rec_decl < 64, nf <= 16, rec_llen <= 8, minor_pos < 32, prefix_len <= 32, rule_idx < 32 terminates? {
         // Apply minor_k to all constructor fields.
         let res0: u32 = |tm|::term_apply_args(ta, rec_args[minor_pos], @ctor_fields[0..(nf as u64)]);
         // Extract rec_levels[0..rec_llen] into local buffer for inductive_levels & target recursor constants.
@@ -251,14 +251,14 @@ machine reduce_recursor(
         let base: u32 = sa.rec_base[rec_decl] as u32;
         apply_ihs(la, ta, sa, rs, res0, rec_args, ctor_fields, @rlvls, rec_llen, ind_larity, base, np, nm, nc, prefix_len, rf_start, 0, rf_len)
     }
-    machine copy_lvls(ta: @|tm|::TermArena, start: u32, n: u32, dst: @mutable [u16; 8], i: u32) {
+    machine copy_lvls(ta: @|tm|::TermArena, start: u32, n: u32, dst: @mutable [u16; 8], i: u32) terminates? {
         transition i < n && i < 8 && start < 4096 {
             true -> cl_one(ta, start, n, dst, i),
             _ -> done()
         }
     }
     machine cl_one(ta: @|tm|::TermArena, start: u32, n: u32, dst: @mutable [u16; 8], i: u32)
-    requires i < 8, start < 4096 {
+    requires i < 8, start < 4096 terminates? {
         let pos: u32 = start + i;
         transition pos < 4096 {
             true -> do_cl(ta, start, n, dst, i, pos),
@@ -266,11 +266,11 @@ machine reduce_recursor(
         }
     }
     machine do_cl(ta: @|tm|::TermArena, start: u32, n: u32, dst: @mutable [u16; 8], i: u32, pos: u32)
-    requires i < 8, pos < 4096 {
+    requires i < 8, pos < 4096 terminates? {
         dst[i] = ta.const_levels[pos];
         copy_lvls(ta, start, n, dst, i + 1)
     }
-    machine done() {}
+    machine done() terminates? {}
 
     machine apply_ihs(
         la: @mutable |lvl|::LevelArena,
@@ -292,7 +292,7 @@ machine reduce_recursor(
         q: u32,
         rf_len: u32
     ) -> |sub|::TermRes
-    requires rec_llen <= 8, prefix_len <= 32 {
+    requires rec_llen <= 8, prefix_len <= 32 terminates? {
         transition q < rf_len {
             true -> one_ih(la, ta, sa, rs, cur, rec_args, ctor_fields, rlvls, rec_llen, ind_larity, base, np, nm, nc, prefix_len, rf_start, q, rf_len),
             _ -> |sub|::TermRes { handle: cur, err: |lvl|::ERR_OK }
@@ -318,7 +318,7 @@ machine reduce_recursor(
         q: u32,
         rf_len: u32
     ) -> |sub|::TermRes
-    requires rec_llen <= 8, prefix_len <= 32 {
+    requires rec_llen <= 8, prefix_len <= 32 terminates? {
         transition rf_start < 32 && q < 32 {
             true -> one_ih_chk(la, ta, sa, rs, cur, rec_args, ctor_fields, rlvls, rec_llen, ind_larity, base, np, nm, nc, prefix_len, rf_start, q, rf_len),
             _ -> |sub|::TermRes { handle: |tm|::TERM_DUMMY, err: |lvl|::ERR_INVALID_INDUCTIVE }
@@ -344,7 +344,7 @@ machine reduce_recursor(
         q: u32,
         rf_len: u32
     ) -> |sub|::TermRes
-    requires rec_llen <= 8, prefix_len <= 32, rf_start < 32, q < 32 {
+    requires rec_llen <= 8, prefix_len <= 32, rf_start < 32, q < 32 terminates? {
         let rfi: u32 = rf_start + q;
         transition rfi < 32 && ind_larity <= 8 {
             true -> do_ih(la, ta, sa, rs, cur, rec_args, ctor_fields, rlvls, rec_llen, ind_larity, base, np, nm, nc, prefix_len, rf_start, q, rf_len, rfi),
@@ -372,7 +372,7 @@ machine reduce_recursor(
         rf_len: u32,
         rfi: u32
     ) -> |sub|::TermRes
-    requires rec_llen <= 8, prefix_len <= 32, rfi < 32, ind_larity <= 8 {
+    requires rec_llen <= 8, prefix_len <= 32, rfi < 32, ind_larity <= 8 terminates? {
         let j: u32 = sa.rf_field_idx[rfi] as u32;
         let target_m: u32 = sa.rf_target_m[rfi] as u32;
         let bstart: u32 = sa.rf_bind_start[rfi] as u32;
@@ -410,7 +410,7 @@ machine reduce_recursor(
         istart: u32,
         ilen: u32
     ) -> |sub|::TermRes
-    requires rec_llen <= 8, prefix_len <= 32, ind_larity <= 8, j < 16, np <= 16, np + j <= 32, base <= 64, nm <= 16, nc <= 32, target_m <= 16 {
+    requires rec_llen <= 8, prefix_len <= 32, ind_larity <= 8, j < 16, np <= 16, np + j <= 32, base <= 64, nm <= 16, nc <= 32, target_m <= 16 terminates? {
         let target_rec: u32 = base + nm + nc + target_m;
         let rec_c: u32 = |tm|::term_const(la, ta, target_rec, @rlvls[0..(rec_llen as u64)]);
         let base_prefix: u32 = |tm|::term_apply_args(ta, rec_c, @rec_args[0..(prefix_len as u64)]);
@@ -426,24 +426,24 @@ machine reduce_recursor(
             _ -> ih1_res
         }
     }
-    machine copy_u32(src: @[u32; 32], dst: @mutable [u32; 32], si: u32, di: u32, n: u32) {
+    machine copy_u32(src: @[u32; 32], dst: @mutable [u32; 32], si: u32, di: u32, n: u32) terminates? {
         transition si < n && si < 32 && di < 32 {
             true -> do_cp(src, dst, si, di, n),
             _ -> done()
         }
         machine do_cp(src: @[u32; 32], dst: @mutable [u32; 32], si: u32, di: u32, n: u32)
-        requires si < 32, di < 32 {
+        requires si < 32, di < 32 terminates? {
             dst[di] = src[si];
             copy_u32(src, dst, si + 1, di + 1, n)
         }
     }
-    machine copy_u32_16(src: @[u32; 16], dst: @mutable [u32; 32], si: u32, di: u32, n: u32) {
+    machine copy_u32_16(src: @[u32; 16], dst: @mutable [u32; 32], si: u32, di: u32, n: u32) terminates? {
         transition si < n && si < 16 && di < 32 {
             true -> do_cp(src, dst, si, di, n),
             _ -> done()
         }
         machine do_cp(src: @[u32; 16], dst: @mutable [u32; 32], si: u32, di: u32, n: u32)
-        requires si < 16, di < 32 {
+        requires si < 16, di < 32 terminates? {
             dst[di] = src[si];
             copy_u32_16(src, dst, si + 1, di + 1, n)
         }
@@ -463,7 +463,7 @@ machine reduce_recursor(
         sargs: @[u32; 32],
         slen: u32
     ) -> |sub|::TermRes
-    requires ind_larity <= 8, slen <= 32 {
+    requires ind_larity <= 8, slen <= 32 terminates? {
         transition i < ilen && istart < 64 && i < 64 {
             true -> chk_pos(la, ta, sa, rs, ih, istart, i, ilen, rlvls, ind_larity, r, sargs, slen),
             _ -> |sub|::TermRes { handle: ih, err: |lvl|::ERR_OK }
@@ -484,7 +484,7 @@ machine reduce_recursor(
         sargs: @[u32; 32],
         slen: u32
     ) -> |sub|::TermRes
-    requires ind_larity <= 8, slen <= 32, istart < 64, i < 64 {
+    requires ind_larity <= 8, slen <= 32, istart < 64, i < 64 terminates? {
         let pos: u32 = istart + i;
         transition pos < 64 {
             true -> do_idx(la, ta, sa, rs, ih, istart, i, ilen, rlvls, ind_larity, r, sargs, slen, pos),
@@ -507,7 +507,7 @@ machine reduce_recursor(
         slen: u32,
         pos: u32
     ) -> |sub|::TermRes
-    requires ind_larity <= 8, slen <= 32, pos < 64, i < 64 {
+    requires ind_larity <= 8, slen <= 32, pos < 64, i < 64 terminates? {
         let tmpl: u32 = sa.rf_indices[pos];
         let lr: |sub|::TermRes = |sub|::instantiate_levels(la, ta, rs, tmpl, @rlvls[0..(ind_larity as u64)]);
         transition lr.err == |lvl|::ERR_OK {
@@ -531,7 +531,7 @@ machine reduce_recursor(
         slen: u32,
         leveled: u32
     ) -> |sub|::TermRes
-    requires ind_larity <= 8, slen <= 32, i < 64 {
+    requires ind_larity <= 8, slen <= 32, i < 64 terminates? {
         let inst_idx: u32 = |sub|::instantiate_under(la, ta, rs, leveled, r, @sargs[0..(slen as u64)]);
         let nih: u32 = |tm|::term_app(ta, ih, inst_idx);
         apply_idx_args(la, ta, sa, rs, nih, istart, i + 1, ilen, rlvls, ind_larity, r, sargs, slen)
@@ -562,7 +562,7 @@ machine reduce_recursor(
         slen: u32,
         ih1: u32
     ) -> |sub|::TermRes
-    requires rec_llen <= 8, prefix_len <= 32, ind_larity <= 8, j < 16, slen <= 32 {
+    requires rec_llen <= 8, prefix_len <= 32, ind_larity <= 8, j < 16, slen <= 32 terminates? {
         let fval: u32 = ctor_fields[j];
         let child0: u32 = |sub|::shift(la, ta, rs, fval, 0, r);
         let child: u32 = apply_xvars(ta, child0, 0, r);
@@ -573,14 +573,14 @@ machine reduce_recursor(
             _ -> ih3_res
         }
     }
-    machine apply_xvars(ta: @mutable |tm|::TermArena, cur: u32, m: u32, r: u32) -> u32 {
+    machine apply_xvars(ta: @mutable |tm|::TermArena, cur: u32, m: u32, r: u32) -> u32 terminates? {
         transition m < r {
             true -> step_xv(ta, cur, m, r),
             _ -> cur
         }
     }
     machine step_xv(ta: @mutable |tm|::TermArena, cur: u32, m: u32, r: u32) -> u32
-    requires m < r {
+    requires m < r terminates? {
         let xv: u32 = |tm|::term_var(ta, (r - 1) - m);
         let nxt: u32 = |tm|::term_app(ta, cur, xv);
         apply_xvars(ta, nxt, m + 1, r)
@@ -598,7 +598,7 @@ machine reduce_recursor(
         sargs: @[u32; 32],
         slen: u32
     ) -> |sub|::TermRes
-    requires ind_larity <= 8, slen <= 32 {
+    requires ind_larity <= 8, slen <= 32 terminates? {
         transition rem > 0 && rem <= 64 && bstart < 64 {
             true -> wb_chk(la, ta, sa, rs, ih, bstart, rem - 1, rlvls, ind_larity, sargs, slen),
             _ -> |sub|::TermRes { handle: ih, err: |lvl|::ERR_OK }
@@ -617,7 +617,7 @@ machine reduce_recursor(
         sargs: @[u32; 32],
         slen: u32
     ) -> |sub|::TermRes
-    requires ind_larity <= 8, slen <= 32, bstart < 64, m < 64 {
+    requires ind_larity <= 8, slen <= 32, bstart < 64, m < 64 terminates? {
         let pos: u32 = bstart + m;
         transition pos < 64 {
             true -> wb_do(la, ta, sa, rs, ih, bstart, m, rlvls, ind_larity, sargs, slen, pos),
@@ -638,7 +638,7 @@ machine reduce_recursor(
         slen: u32,
         pos: u32
     ) -> |sub|::TermRes
-    requires ind_larity <= 8, slen <= 32, pos < 64 {
+    requires ind_larity <= 8, slen <= 32, pos < 64 terminates? {
         let adom: u32 = sa.rf_binders[pos];
         let lr: |sub|::TermRes = |sub|::instantiate_levels(la, ta, rs, adom, @rlvls[0..(ind_larity as u64)]);
         transition lr.err == |lvl|::ERR_OK {
@@ -660,7 +660,7 @@ machine reduce_recursor(
         slen: u32,
         leveled: u32
     ) -> |sub|::TermRes
-    requires ind_larity <= 8, slen <= 32 {
+    requires ind_larity <= 8, slen <= 32 terminates? {
         let dom: u32 = |sub|::instantiate_under(la, ta, rs, leveled, m, @sargs[0..(slen as u64)]);
         let nih: u32 = |tm|::term_lam(ta, dom, ih);
         wrap_binders(la, ta, sa, rs, nih, bstart, m, rlvls, ind_larity, sargs, slen)
@@ -686,7 +686,7 @@ machine reduce_recursor(
         rf_len: u32,
         ih: u32
     ) -> |sub|::TermRes
-    requires rec_llen <= 8, prefix_len <= 32 {
+    requires rec_llen <= 8, prefix_len <= 32 terminates? {
         transition q < 32 {
             true -> go_next(la, ta, sa, rs, cur, rec_args, ctor_fields, rlvls, rec_llen, ind_larity, base, np, nm, nc, prefix_len, rf_start, q, rf_len, ih),
             _ -> |sub|::TermRes { handle: |tm|::TERM_DUMMY, err: |lvl|::ERR_INVALID_INDUCTIVE }
@@ -713,19 +713,19 @@ machine reduce_recursor(
         rf_len: u32,
         ih: u32
     ) -> |sub|::TermRes
-    requires rec_llen <= 8, prefix_len <= 32, q < 32 {
+    requires rec_llen <= 8, prefix_len <= 32, q < 32 terminates? {
         let ncur: u32 = |tm|::term_app(ta, cur, ih);
         apply_ihs(la, ta, sa, rs, ncur, rec_args, ctor_fields, rlvls, rec_llen, ind_larity, base, np, nm, nc, prefix_len, rf_start, q + 1, rf_len)
     }
 }
 
-machine is_retained(mask: u64, decl: u32) -> bool {
+machine is_retained(mask: u64, decl: u32) -> bool terminates? {
     transition decl < 64 {
         true -> chk(mask, decl),
         _ -> false
     }
     machine chk(mask: u64, decl: u32) -> bool
-    requires decl < 64 {
+    requires decl < 64 terminates? {
         let bit: u64 = (1 as u64) << (decl as u64);
         (mask & bit) != 0
     }
@@ -743,7 +743,7 @@ machine whnf_from(
     budget: @mutable |lvl|::Budget,
     retained_mask: u64,
     fbase: u32
-) -> |sub|::TermRes {
+) -> |sub|::TermRes terminates? {
     transition term < |tm|::MAX_TERMS && fbase <= 256 {
         true -> fast_check(la, ta, sa, rs, ws, term, budget, retained_mask, fbase),
         _ -> |sub|::TermRes { handle: |tm|::TERM_DUMMY, err: |lvl|::ERR_DUMMY_TERM }
@@ -759,7 +759,7 @@ machine whnf_from(
         retained_mask: u64,
         fbase: u32
     ) -> |sub|::TermRes
-    requires term < 16384, fbase <= 256 {
+    requires term < 16384, fbase <= 256 terminates? {
         let t: u8 = ta.tag[term];
         ws.rec_depth = 0;
         transition t != |tm|::T_CONST && whnf_focus_slot(t) == 255 {
@@ -779,7 +779,7 @@ machine whnf_from(
         fbase: u32,
         fp: u32
     ) -> |sub|::TermRes
-    requires fbase <= 256 {
+    requires fbase <= 256 terminates? {
         transition cur < |tm|::MAX_TERMS && fp >= fbase && fp <= 256 {
             true -> inspect(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp),
             _ -> |sub|::TermRes { handle: |tm|::TERM_DUMMY, err: |lvl|::ERR_DUMMY_TERM }
@@ -797,7 +797,7 @@ machine whnf_from(
         fbase: u32,
         fp: u32
     ) -> |sub|::TermRes
-    requires cur < 16384, fbase <= 256, fp >= fbase, fp <= 256 {
+    requires cur < 16384, fbase <= 256, fp >= fbase, fp <= 256 terminates? {
         let t: u8 = ta.tag[cur];
         transition t == |tm|::T_CONST {
             true -> do_const(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp),
@@ -816,7 +816,7 @@ machine whnf_from(
         fbase: u32,
         fp: u32
     ) -> |sub|::TermRes
-    requires cur < 16384, fbase <= 256, fp >= fbase, fp <= 256 {
+    requires cur < 16384, fbase <= 256, fp >= fbase, fp <= 256 terminates? {
         let decl: u32 = ta.c0[cur];
         let lstart: u32 = ta.c1[cur];
         let llen: u32 = ta.c2[cur];
@@ -840,7 +840,7 @@ machine whnf_from(
         lstart: u32,
         llen: u32
     ) -> |sub|::TermRes
-    requires fbase <= 256, fp >= fbase, fp <= 256, decl < 64 {
+    requires fbase <= 256, fp >= fbase, fp <= 256, decl < 64 terminates? {
         transition is_retained(retained_mask, decl) {
             true -> unwind(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp),
             _ -> check_body_or_rec(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp, decl, lstart, llen)
@@ -861,7 +861,7 @@ machine whnf_from(
         lstart: u32,
         llen: u32
     ) -> |sub|::TermRes
-    requires fbase <= 256, fp >= fbase, fp <= 256, decl < 64 {
+    requires fbase <= 256, fp >= fbase, fp <= 256, decl < 64 terminates? {
         let body: u32 = sa.body[decl];
         transition body != 0 {
             true -> unfold_delta(la, ta, sa, rs, ws, budget, retained_mask, fbase, fp, body, lstart, llen),
@@ -882,7 +882,7 @@ machine whnf_from(
         lstart: u32,
         llen: u32
     ) -> |sub|::TermRes
-    requires fbase <= 256, fp >= fbase, fp <= 256 {
+    requires fbase <= 256, fp >= fbase, fp <= 256 terminates? {
         let berr: u8 = |lvl|::budget_consume(budget);
         transition berr == |lvl|::ERR_OK {
             true -> do_delta(la, ta, sa, rs, ws, budget, retained_mask, fbase, fp, body, lstart, llen),
@@ -903,7 +903,7 @@ machine whnf_from(
         lstart: u32,
         llen: u32
     ) -> |sub|::TermRes
-    requires fbase <= 256, fp >= fbase, fp <= 256 {
+    requires fbase <= 256, fp >= fbase, fp <= 256 terminates? {
         transition body < |tm|::MAX_TERMS {
             true -> do_delta_inst(la, ta, sa, rs, ws, budget, retained_mask, fbase, fp, body, lstart, llen),
             _ -> |sub|::TermRes { handle: |tm|::TERM_DUMMY, err: |lvl|::ERR_DUMMY_TERM }
@@ -923,7 +923,7 @@ machine whnf_from(
         lstart: u32,
         llen: u32
     ) -> |sub|::TermRes
-    requires fbase <= 256, fp >= fbase, fp <= 256, body < 16384 {
+    requires fbase <= 256, fp >= fbase, fp <= 256, body < 16384 terminates? {
         let hlp: u8 = ta.has_lparam[body];
         transition llen == 0 || hlp == 0 {
             true -> descend(la, ta, sa, rs, ws, body, budget, retained_mask, fbase, fp),
@@ -944,7 +944,7 @@ machine whnf_from(
         lstart: u32,
         llen: u32
     ) -> |sub|::TermRes
-    requires fbase <= 256, fp >= fbase, fp <= 256 {
+    requires fbase <= 256, fp >= fbase, fp <= 256 terminates? {
         transition llen <= 8 {
             true -> run_inst(la, ta, sa, rs, ws, budget, retained_mask, fbase, fp, body, lstart, llen),
             _ -> |sub|::TermRes { handle: |tm|::TERM_DUMMY, err: |lvl|::ERR_ARENA_OVERFLOW }
@@ -964,7 +964,7 @@ machine whnf_from(
         lstart: u32,
         llen: u32
     ) -> |sub|::TermRes
-    requires fbase <= 256, fp >= fbase, fp <= 256, llen <= 8 {
+    requires fbase <= 256, fp >= fbase, fp <= 256, llen <= 8 terminates? {
         let mutable buf: [u16; 8];
         cp_lvls(ta, lstart, llen, @mutable buf, 0);
         let ir: |sub|::TermRes = |sub|::instantiate_levels(la, ta, rs, body, @buf[0..(llen as u64)]);
@@ -973,14 +973,14 @@ machine whnf_from(
             _ -> ir
         }
     }
-    machine cp_lvls(ta: @|tm|::TermArena, start: u32, n: u32, dst: @mutable [u16; 8], i: u32) {
+    machine cp_lvls(ta: @|tm|::TermArena, start: u32, n: u32, dst: @mutable [u16; 8], i: u32) terminates? {
         transition i < n && i < 8 && start < 4096 {
             true -> cp_one(ta, start, n, dst, i),
             _ -> done()
         }
     }
     machine cp_one(ta: @|tm|::TermArena, start: u32, n: u32, dst: @mutable [u16; 8], i: u32)
-    requires i < 8, start < 4096 {
+    requires i < 8, start < 4096 terminates? {
         let pos: u32 = start + i;
         transition pos < 4096 {
             true -> do_cp(ta, start, n, dst, i, pos),
@@ -988,11 +988,11 @@ machine whnf_from(
         }
     }
     machine do_cp(ta: @|tm|::TermArena, start: u32, n: u32, dst: @mutable [u16; 8], i: u32, pos: u32)
-    requires i < 8, pos < 4096 {
+    requires i < 8, pos < 4096 terminates? {
         dst[i] = ta.const_levels[pos];
         cp_lvls(ta, start, n, dst, i + 1)
     }
-    machine done() {}
+    machine done() terminates? {}
 
     machine check_rec(
         la: @mutable |lvl|::LevelArena,
@@ -1009,7 +1009,7 @@ machine whnf_from(
         lstart: u32,
         llen: u32
     ) -> |sub|::TermRes
-    requires fbase <= 256, fp >= fbase, fp <= 256, decl < 64 {
+    requires fbase <= 256, fp >= fbase, fp <= 256, decl < 64 terminates? {
         let needed: u32 = |tm|::sig_rec_total_args(sa, decl);
         let avail: u32 = fp - fbase;
         let expected_llen: u32 = (sa.rec_larity[decl] as u32) + 1;
@@ -1034,21 +1034,21 @@ machine whnf_from(
         llen: u32,
         needed: u32
     ) -> |sub|::TermRes
-    requires fbase <= 256, fp >= fbase, fp <= 256, needed > 0, needed <= 32, fp - fbase >= needed {
+    requires fbase <= 256, fp >= fbase, fp <= 256, needed > 0, needed <= 32, fp - fbase >= needed terminates? {
         let start_f: u32 = fp - needed;
         transition all_apply_slot0(ta, ws, start_f, fp) {
             true -> try_iota(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp, decl, lstart, llen, needed, start_f),
             _ -> unwind(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp)
         }
     }
-    machine all_apply_slot0(ta: @|tm|::TermArena, ws: @WhnfScratch, i: u32, end: u32) -> bool {
+    machine all_apply_slot0(ta: @|tm|::TermArena, ws: @WhnfScratch, i: u32, end: u32) -> bool terminates? {
         transition i < end && i < 256 {
             true -> chk_one_f(ta, ws, i, end),
             _ -> true
         }
     }
     machine chk_one_f(ta: @|tm|::TermArena, ws: @WhnfScratch, i: u32, end: u32) -> bool
-    requires i < 256 {
+    requires i < 256 terminates? {
         let p: u32 = ws.parent[i];
         transition ws.slot[i] == 0 && p < |tm|::MAX_TERMS {
             true -> chk_one_tag(ta, ws, i, end, p),
@@ -1056,7 +1056,7 @@ machine whnf_from(
         }
     }
     machine chk_one_tag(ta: @|tm|::TermArena, ws: @WhnfScratch, i: u32, end: u32, p: u32) -> bool
-    requires i < 256, p < 16384 {
+    requires i < 256, p < 16384 terminates? {
         transition ta.tag[p] == |tm|::T_APPLY {
             true -> all_apply_slot0(ta, ws, i + 1, end),
             _ -> false
@@ -1079,7 +1079,7 @@ machine whnf_from(
         needed: u32,
         start_f: u32
     ) -> |sub|::TermRes
-    requires fbase <= 256, fp >= fbase, fp <= 256, needed > 0, needed <= 32, start_f < 256, start_f + needed == fp {
+    requires fbase <= 256, fp >= fbase, fp <= 256, needed > 0, needed <= 32, start_f < 256, start_f + needed == fp terminates? {
         let major_app: u32 = ws.parent[start_f];
         transition major_app < |tm|::MAX_TERMS {
             true -> norm_major(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp, decl, lstart, llen, needed, start_f, major_app),
@@ -1104,7 +1104,7 @@ machine whnf_from(
         start_f: u32,
         major_app: u32
     ) -> |sub|::TermRes
-    requires fbase <= 256, fp >= fbase, fp <= 256, needed > 0, needed <= 32, start_f < 256, start_f + needed == fp, major_app < 16384 {
+    requires fbase <= 256, fp >= fbase, fp <= 256, needed > 0, needed <= 32, start_f < 256, start_f + needed == fp, major_app < 16384 terminates? {
         let major: u32 = ta.c1[major_app];
         let rd: u32 = ws.rec_depth;
         transition fp < 256 && rd < 16 {
@@ -1131,7 +1131,7 @@ machine whnf_from(
         major: u32,
         rd: u32
     ) -> |sub|::TermRes
-    requires fbase <= 256, fp >= fbase, fp < 256, rd < 16 {
+    requires fbase <= 256, fp >= fbase, fp < 256, rd < 16 terminates? {
         ws.rec_cur[rd] = cur;
         ws.rec_decl[rd] = decl;
         ws.rec_lstart[rd] = lstart;
@@ -1156,7 +1156,7 @@ machine whnf_from(
         nfp: u32,
         rd: u32
     ) -> |sub|::TermRes
-    requires fbase <= 256, nfp >= fbase, nfp < 256 {
+    requires fbase <= 256, nfp >= fbase, nfp < 256 terminates? {
         transition rd < 16 {
             true -> load_major(la, ta, sa, rs, ws, major_whnf, budget, retained_mask, fbase, nfp, rd),
             _ -> |sub|::TermRes { handle: |tm|::TERM_DUMMY, err: |lvl|::ERR_ARENA_OVERFLOW }
@@ -1175,7 +1175,7 @@ machine whnf_from(
         nfp: u32,
         rd: u32
     ) -> |sub|::TermRes
-    requires fbase <= 256, nfp >= fbase, nfp < 256, rd < 16 {
+    requires fbase <= 256, nfp >= fbase, nfp < 256, rd < 16 terminates? {
         ws.rec_depth = rd;
         let orig_cur: u32 = ws.rec_cur[rd];
         let decl: u32 = ws.rec_decl[rd];
@@ -1206,7 +1206,7 @@ machine whnf_from(
         start_f: u32,
         major_whnf: u32
     ) -> |sub|::TermRes
-    requires fbase <= 256, fp >= fbase, fp <= 256, needed > 0, needed <= 32, start_f < 256, start_f + needed == fp {
+    requires fbase <= 256, fp >= fbase, fp <= 256, needed > 0, needed <= 32, start_f < 256, start_f + needed == fp terminates? {
         let mutable cfields: [u32; 16];
         let mc: MatchCtorRes = match_constructor(ta, sa, decl, major_whnf, @mutable cfields);
         transition mc.matched {
@@ -1233,7 +1233,7 @@ machine whnf_from(
         cfields: [u32; 16],
         nf: u32
     ) -> |sub|::TermRes
-    requires fbase <= 256, fp >= fbase, fp <= 256, needed > 0, needed <= 32, start_f < 256, start_f + needed == fp {
+    requires fbase <= 256, fp >= fbase, fp <= 256, needed > 0, needed <= 32, start_f < 256, start_f + needed == fp terminates? {
         let berr: u8 = |lvl|::budget_consume(budget);
         transition berr == |lvl|::ERR_OK {
             true -> pop_and_reduce(la, ta, sa, rs, ws, budget, retained_mask, fbase, fp, decl, lstart, llen, needed, start_f, ctor_index, cfields, nf),
@@ -1259,7 +1259,7 @@ machine whnf_from(
         cfields: [u32; 16],
         nf: u32
     ) -> |sub|::TermRes
-    requires fbase <= 256, fp >= fbase, fp <= 256, needed > 0, needed <= 32, start_f < 256, start_f + needed == fp {
+    requires fbase <= 256, fp >= fbase, fp <= 256, needed > 0, needed <= 32, start_f < 256, start_f + needed == fp terminates? {
         // Collect rec_args: frames[fp - 1] is first arg (param 0), ..., frames[start_f] is major.
         let mutable rargs: [u32; 32];
         collect_rargs(ta, ws, fp, 0, needed, @mutable rargs);
@@ -1270,14 +1270,14 @@ machine whnf_from(
         }
     }
     machine collect_rargs(ta: @|tm|::TermArena, ws: @WhnfScratch, fp: u32, i: u32, needed: u32, dst: @mutable [u32; 32])
-    requires fp <= 256, needed <= 32, fp >= needed {
+    requires fp <= 256, needed <= 32, fp >= needed terminates? {
         transition i < needed {
             true -> cr_one(ta, ws, fp, i, needed, dst),
             _ -> done()
         }
     }
     machine cr_one(ta: @|tm|::TermArena, ws: @WhnfScratch, fp: u32, i: u32, needed: u32, dst: @mutable [u32; 32])
-    requires fp <= 256, needed <= 32, fp >= needed, i < needed {
+    requires fp <= 256, needed <= 32, fp >= needed, i < needed terminates? {
         let fi: u32 = (fp - 1) - i;
         let p: u32 = ws.parent[fi];
         transition p < |tm|::MAX_TERMS {
@@ -1286,7 +1286,7 @@ machine whnf_from(
         }
     }
     machine cr_set(ta: @|tm|::TermArena, ws: @WhnfScratch, fp: u32, i: u32, needed: u32, dst: @mutable [u32; 32], p: u32)
-    requires fp <= 256, needed <= 32, fp >= needed, i < needed, p < 16384 {
+    requires fp <= 256, needed <= 32, fp >= needed, i < needed, p < 16384 terminates? {
         dst[i] = ta.c1[p];
         collect_rargs(ta, ws, fp, i + 1, needed, dst)
     }
@@ -1304,7 +1304,7 @@ machine whnf_from(
         fp: u32,
         t: u8
     ) -> |sub|::TermRes
-    requires fbase <= 256, fp >= fbase, fp <= 256 {
+    requires fbase <= 256, fp >= fbase, fp <= 256 terminates? {
         let fslot: u8 = whnf_focus_slot(t);
         transition fslot != 255 && fp < 256 {
             true -> push_focus(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp, fslot),
@@ -1324,7 +1324,7 @@ machine whnf_from(
         fp: u32,
         fslot: u8
     ) -> |sub|::TermRes
-    requires fbase <= 256, fp >= fbase, fp < 256 {
+    requires fbase <= 256, fp >= fbase, fp < 256 terminates? {
         let child: u32 = |tm|::term_get_child(ta, cur, fslot as u32);
         ws.parent[fp] = cur;
         ws.slot[fp] = fslot;
@@ -1343,7 +1343,7 @@ machine whnf_from(
         fbase: u32,
         fp: u32
     ) -> |sub|::TermRes
-    requires fbase <= 256, fp >= fbase, fp <= 256 {
+    requires fbase <= 256, fp >= fbase, fp <= 256 terminates? {
         transition fp > fbase {
             true -> pop_frame(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp - 1),
             _ -> |sub|::TermRes { handle: cur, err: |lvl|::ERR_OK }
@@ -1361,7 +1361,7 @@ machine whnf_from(
         fbase: u32,
         nfp: u32
     ) -> |sub|::TermRes
-    requires fbase <= 256, nfp >= fbase, nfp < 256 {
+    requires fbase <= 256, nfp >= fbase, nfp < 256 terminates? {
         let parent: u32 = ws.parent[nfp];
         let slot: u8 = ws.slot[nfp];
         transition slot == 254 {
@@ -1383,7 +1383,7 @@ machine whnf_from(
         parent: u32,
         slot: u8
     ) -> |sub|::TermRes
-    requires fbase <= 256, nfp >= fbase, nfp < 256 {
+    requires fbase <= 256, nfp >= fbase, nfp < 256 terminates? {
         transition parent < |tm|::MAX_TERMS && cur < |tm|::MAX_TERMS {
             true -> try_beta(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, nfp, parent, slot),
             _ -> |sub|::TermRes { handle: |tm|::TERM_DUMMY, err: |lvl|::ERR_DUMMY_TERM }
@@ -1403,7 +1403,7 @@ machine whnf_from(
         parent: u32,
         slot: u8
     ) -> |sub|::TermRes
-    requires fbase <= 256, nfp >= fbase, nfp < 256, parent < 16384, cur < 16384 {
+    requires fbase <= 256, nfp >= fbase, nfp < 256, parent < 16384, cur < 16384 terminates? {
         let pt: u8 = ta.tag[parent];
         let ct: u8 = ta.tag[cur];
         let lam_body: u32 = ta.c1[cur];
@@ -1427,7 +1427,7 @@ machine whnf_from(
         body: u32,
         arg: u32
     ) -> |sub|::TermRes
-    requires fbase <= 256, nfp >= fbase, nfp < 256 {
+    requires fbase <= 256, nfp >= fbase, nfp < 256 terminates? {
         let berr: u8 = |lvl|::budget_consume(budget);
         transition berr == |lvl|::ERR_OK {
             true -> do_beta_app(la, ta, sa, rs, ws, budget, retained_mask, fbase, nfp, body, arg),
@@ -1447,7 +1447,7 @@ machine whnf_from(
         body: u32,
         arg: u32
     ) -> |sub|::TermRes
-    requires fbase <= 256, nfp >= fbase, nfp < 256 {
+    requires fbase <= 256, nfp >= fbase, nfp < 256 terminates? {
         let next: u32 = |sub|::substitute(la, ta, rs, body, arg);
         descend(la, ta, sa, rs, ws, next, budget, retained_mask, fbase, nfp)
     }
@@ -1467,7 +1467,7 @@ machine whnf_from(
         pt: u8,
         ct: u8
     ) -> |sub|::TermRes
-    requires fbase <= 256, nfp >= fbase, nfp < 256, parent < 16384, cur < 16384 {
+    requires fbase <= 256, nfp >= fbase, nfp < 256, parent < 16384, cur < 16384 terminates? {
         let fst_v: u32 = ta.c0[cur];
         let snd_v: u32 = ta.c1[cur];
         transition pt == |tm|::T_FST && ct == |tm|::T_PAIR {
@@ -1492,7 +1492,7 @@ machine whnf_from(
         ct: u8,
         snd_v: u32
     ) -> |sub|::TermRes
-    requires fbase <= 256, nfp >= fbase, nfp < 256, parent < 16384, cur < 16384 {
+    requires fbase <= 256, nfp >= fbase, nfp < 256, parent < 16384, cur < 16384 terminates? {
         transition pt == |tm|::T_SND && ct == |tm|::T_PAIR {
             true -> beta_step(la, ta, sa, rs, ws, budget, retained_mask, fbase, nfp, snd_v),
             _ -> chk_case(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, nfp, parent, slot, pt, ct)
@@ -1514,7 +1514,7 @@ machine whnf_from(
         pt: u8,
         ct: u8
     ) -> |sub|::TermRes
-    requires fbase <= 256, nfp >= fbase, nfp < 256, parent < 16384, cur < 16384 {
+    requires fbase <= 256, nfp >= fbase, nfp < 256, parent < 16384, cur < 16384 terminates? {
         let zb: u32 = ta.c1[parent];
         let ob: u32 = ta.c2[parent];
         transition pt == |tm|::T_CASE_TWO && ct == |tm|::T_TWO_ZERO {
@@ -1539,7 +1539,7 @@ machine whnf_from(
         ct: u8,
         ob: u32
     ) -> |sub|::TermRes
-    requires fbase <= 256, nfp >= fbase, nfp < 256, parent < 16384, cur < 16384 {
+    requires fbase <= 256, nfp >= fbase, nfp < 256, parent < 16384, cur < 16384 terminates? {
         transition pt == |tm|::T_CASE_TWO && ct == |tm|::T_TWO_ONE {
             true -> beta_step(la, ta, sa, rs, ws, budget, retained_mask, fbase, nfp, ob),
             _ -> chk_id_elim(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, nfp, parent, slot, pt, ct)
@@ -1561,7 +1561,7 @@ machine whnf_from(
         pt: u8,
         ct: u8
     ) -> |sub|::TermRes
-    requires fbase <= 256, nfp >= fbase, nfp < 256, parent < 16384, cur < 16384 {
+    requires fbase <= 256, nfp >= fbase, nfp < 256, parent < 16384, cur < 16384 terminates? {
         let base_b: u32 = ta.c1[parent];
         transition pt == |tm|::T_ID_ELIM && ct == |tm|::T_REFL {
             true -> beta_step(la, ta, sa, rs, ws, budget, retained_mask, fbase, nfp, base_b),
@@ -1584,7 +1584,7 @@ machine whnf_from(
         pt: u8,
         ct: u8
     ) -> |sub|::TermRes
-    requires fbase <= 256, nfp >= fbase, nfp < 256, parent < 16384, cur < 16384 {
+    requires fbase <= 256, nfp >= fbase, nfp < 256, parent < 16384, cur < 16384 terminates? {
         let fn_v: u32 = ta.c1[parent];
         let val_v: u32 = ta.c1[cur];
         transition (pt == |tm|::T_SQUASH_ELIM && ct == |tm|::T_SQUASH_INTRO) || (pt == |tm|::T_BOX_ELIM && ct == |tm|::T_BOX_INTRO) {
@@ -1604,7 +1604,7 @@ machine whnf_from(
         nfp: u32,
         target: u32
     ) -> |sub|::TermRes
-    requires fbase <= 256, nfp >= fbase, nfp < 256 {
+    requires fbase <= 256, nfp >= fbase, nfp < 256 terminates? {
         let berr: u8 = |lvl|::budget_consume(budget);
         transition berr == |lvl|::ERR_OK {
             true -> descend(la, ta, sa, rs, ws, target, budget, retained_mask, fbase, nfp),
@@ -1624,7 +1624,7 @@ machine whnf_from(
         fn_v: u32,
         val_v: u32
     ) -> |sub|::TermRes
-    requires fbase <= 256, nfp >= fbase, nfp < 256 {
+    requires fbase <= 256, nfp >= fbase, nfp < 256 terminates? {
         let berr: u8 = |lvl|::budget_consume(budget);
         transition berr == |lvl|::ERR_OK {
             true -> do_ba(la, ta, sa, rs, ws, budget, retained_mask, fbase, nfp, fn_v, val_v),
@@ -1644,7 +1644,7 @@ machine whnf_from(
         fn_v: u32,
         val_v: u32
     ) -> |sub|::TermRes
-    requires fbase <= 256, nfp >= fbase, nfp < 256 {
+    requires fbase <= 256, nfp >= fbase, nfp < 256 terminates? {
         let app_t: u32 = |tm|::term_app(ta, fn_v, val_v);
         descend(la, ta, sa, rs, ws, app_t, budget, retained_mask, fbase, nfp)
     }
@@ -1662,7 +1662,7 @@ machine whnf_from(
         parent: u32,
         slot: u8
     ) -> |sub|::TermRes
-    requires fbase <= 256, nfp >= fbase, nfp < 256 {
+    requires fbase <= 256, nfp >= fbase, nfp < 256 terminates? {
         let next: u32 = replace_head_focus(ta, parent, slot, cur);
         unwind(la, ta, sa, rs, ws, next, budget, retained_mask, fbase, nfp)
     }
@@ -1676,7 +1676,7 @@ public machine weak_head_normalize(
     ws: @mutable WhnfScratch,
     term: u32,
     budget: @mutable |lvl|::Budget
-) -> |sub|::TermRes {
+) -> |sub|::TermRes terminates? {
     whnf_from(la, ta, sa, rs, ws, term, budget, 0, 0)
 }
 
@@ -1689,6 +1689,6 @@ public machine weak_head_normalize_retaining(
     term: u32,
     budget: @mutable |lvl|::Budget,
     retained_mask: u64
-) -> |sub|::TermRes {
+) -> |sub|::TermRes terminates? {
     whnf_from(la, ta, sa, rs, ws, term, budget, retained_mask, 0)
 }

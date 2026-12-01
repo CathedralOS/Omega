@@ -36,20 +36,20 @@ public data EditableBuildView {
     err_code: u8;
 }
 
-machine eb_match_at(buf: @[u8], lim: u64, pos: u64, lit: @[u8]) -> bool {
+machine eb_match_at(buf: @[u8], lim: u64, pos: u64, lit: @[u8]) -> bool terminates? {
     transition lim <= buf.length && pos <= lim && lit.length <= lim - pos && lit.length <= buf.length - pos {
         true -> walk(buf, pos, lit, 0),
         _ -> false
     }
     machine walk(buf: @[u8], pos: u64, lit: @[u8], i: u64) -> bool
-    requires pos <= buf.length, lit.length <= buf.length - pos {
+    requires pos <= buf.length, lit.length <= buf.length - pos terminates? {
         transition i < lit.length {
             true -> step(buf, pos, lit, i),
             _ -> true
         }
     }
     machine step(buf: @[u8], pos: u64, lit: @[u8], i: u64) -> bool
-    requires pos <= buf.length, lit.length <= buf.length - pos, i < lit.length {
+    requires pos <= buf.length, lit.length <= buf.length - pos, i < lit.length terminates? {
         transition buf[pos + i] == lit[i] {
             true -> walk(buf, pos, lit, i + 1),
             _ -> false
@@ -57,13 +57,13 @@ machine eb_match_at(buf: @[u8], lim: u64, pos: u64, lit: @[u8]) -> bool {
     }
 }
 
-machine eb_find_from(buf: @[u8], lim: u64, start: u64, lit: @[u8]) -> u64 {
+machine eb_find_from(buf: @[u8], lim: u64, start: u64, lit: @[u8]) -> u64 terminates? {
     transition lim <= buf.length && lit.length > 0 && start <= lim && lit.length <= lim - start {
         true -> walk(buf, lim, start, lit),
         _ -> lim
     }
     machine walk(buf: @[u8], lim: u64, pos: u64, lit: @[u8]) -> u64
-    requires lim <= buf.length, lit.length > 0, lit.length <= lim {
+    requires lim <= buf.length, lit.length > 0, lit.length <= lim terminates? {
         transition pos <= lim - lit.length {
             true -> {
                 match eb_match_at(buf, lim, pos, lit) {
@@ -76,13 +76,13 @@ machine eb_find_from(buf: @[u8], lim: u64, start: u64, lit: @[u8]) -> u64 {
     }
 }
 
-machine eb_find_last_rbrace(buf: @[u8], lim: u64) -> u64 {
+machine eb_find_last_rbrace(buf: @[u8], lim: u64) -> u64 terminates? {
     transition lim <= buf.length && lim > 0 {
         true -> walk(buf, lim, lim - 1),
         _ -> lim
     }
     machine walk(buf: @[u8], lim: u64, pos: u64) -> u64
-    requires lim <= buf.length, pos < lim {
+    requires lim <= buf.length, pos < lim terminates? {
         transition buf[pos] == 125 { // '}'
             true -> pos,
             _ -> {
@@ -95,25 +95,25 @@ machine eb_find_last_rbrace(buf: @[u8], lim: u64) -> u64 {
     }
 }
 
-machine eb_eq_span(buf: @[u8], lim: u64, start: u64, len: u64, target: @[u8]) -> bool {
+machine eb_eq_span(buf: @[u8], lim: u64, start: u64, len: u64, target: @[u8]) -> bool terminates? {
     transition lim <= buf.length && start <= lim && len <= lim - start && len == target.length {
         true -> eb_match_at(buf, lim, start, target),
         _ -> false
     }
 }
 
-machine eb_is_ident_char(b: u8) -> bool {
+machine eb_is_ident_char(b: u8) -> bool terminates? {
     (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || (b >= 48 && b <= 57) || b == 95
 }
 
 machine eb_scan_ident_end(buf: @[u8], lim: u64, pos: u64) -> u64
-requires lim <= buf.length, pos <= lim {
+requires lim <= buf.length, pos <= lim terminates? {
     transition pos < lim {
         true -> step(buf, lim, pos),
         _ -> pos
     }
     machine step(buf: @[u8], lim: u64, pos: u64) -> u64
-    requires lim <= buf.length, pos < lim {
+    requires lim <= buf.length, pos < lim terminates? {
         transition eb_is_ident_char(buf[pos]) {
             true -> eb_scan_ident_end(buf, lim, pos + 1),
             _ -> pos
@@ -123,13 +123,13 @@ requires lim <= buf.length, pos <= lim {
 
 // Find matching ')' starting from the character right after '(' (depth = 1).
 machine eb_find_matching_rparen(buf: @[u8], lim: u64, pos: u64, depth: u64) -> u64
-requires lim <= buf.length, pos <= lim {
+requires lim <= buf.length, pos <= lim terminates? {
     transition pos < lim {
         true -> step(buf, lim, pos, depth),
         _ -> lim
     }
     machine step(buf: @[u8], lim: u64, pos: u64, depth: u64) -> u64
-    requires lim <= buf.length, pos < lim {
+    requires lim <= buf.length, pos < lim terminates? {
         let ch: u8 = buf[pos];
         transition ch == 40 && depth < 64 { // '('
             true -> eb_find_matching_rparen(buf, lim, pos + 1, depth + 1),
@@ -137,7 +137,7 @@ requires lim <= buf.length, pos <= lim {
         }
     }
     machine chk_close(buf: @[u8], lim: u64, pos: u64, depth: u64, ch: u8) -> u64
-    requires lim <= buf.length, pos < lim {
+    requires lim <= buf.length, pos < lim terminates? {
         transition ch == 41 { // ')'
             true -> {
                 match depth <= 1 {
@@ -150,17 +150,17 @@ requires lim <= buf.length, pos <= lim {
     }
 }
 
-public machine reset_editable_view(v: @mutable EditableBuildView) {
+public machine reset_editable_view(v: @mutable EditableBuildView) terminates? {
     v.dep_count = 0;
     v.insert_pos = 0;
     v.ok = false;
     v.err_code = 0;
     clr(v, 0);
-    machine clr(v: @mutable EditableBuildView, i: u64) {
+    machine clr(v: @mutable EditableBuildView, i: u64) terminates? {
         transition i < 8 { true -> step(v, i), _ -> {} }
     }
     machine step(v: @mutable EditableBuildView, i: u64)
-    requires i < 8 {
+    requires i < 8 terminates? {
         v.dep_form[i] = 0;
         v.name_start[i] = 0;
         v.name_len[i] = 0;
@@ -170,19 +170,19 @@ public machine reset_editable_view(v: @mutable EditableBuildView) {
     }
 }
 
-public machine editable_build_project(buf: @[u8], lim: u64, v: @mutable EditableBuildView) -> u8 {
+public machine editable_build_project(buf: @[u8], lim: u64, v: @mutable EditableBuildView) -> u8 terminates? {
     reset_editable_view(v);
     transition lim <= buf.length && lim <= 4096 && lim >= 20 {
         true -> check_hdr(buf, lim, v),
         _ -> fail(v)
     }
-    machine fail(v: @mutable EditableBuildView) -> u8 {
+    machine fail(v: @mutable EditableBuildView) -> u8 terminates? {
         v.ok = false;
         v.err_code = CHK_BUILD_EDIT_UNSUPPORTED;
         CHK_BUILD_EDIT_UNSUPPORTED
     }
     machine check_hdr(buf: @[u8], lim: u64, v: @mutable EditableBuildView) -> u8
-    requires lim <= buf.length, lim <= 4096 {
+    requires lim <= buf.length, lim <= 4096 terminates? {
         let mpos: u64 = eb_find_from(buf, lim, 0, "machine build(");
         let rbrace: u64 = eb_find_last_rbrace(buf, lim);
         transition mpos < lim && rbrace < lim && rbrace > mpos {
@@ -194,7 +194,7 @@ public machine editable_build_project(buf: @[u8], lim: u64, v: @mutable Editable
         }
     }
     machine scan_deps(buf: @[u8], lim: u64, pos: u64, v: @mutable EditableBuildView) -> u8
-    requires lim <= buf.length, lim <= 4096, pos <= lim {
+    requires lim <= buf.length, lim <= 4096, pos <= lim terminates? {
         let lp: u64 = eb_find_from(buf, lim, pos, "let ");
         transition lp >= lim {
             true -> {
@@ -206,7 +206,7 @@ public machine editable_build_project(buf: @[u8], lim: u64, v: @mutable Editable
         }
     }
     machine parse_let(buf: @[u8], lim: u64, lp: u64, v: @mutable EditableBuildView) -> u8
-    requires lim <= buf.length, lim <= 4096, lp < lim {
+    requires lim <= buf.length, lim <= 4096, lp < lim terminates? {
         let ns: u64 = lp + 4;
         transition ns >= lim {
             true -> scan_deps(buf, lim, lim, v),
@@ -214,7 +214,7 @@ public machine editable_build_project(buf: @[u8], lim: u64, v: @mutable Editable
         }
     }
     machine parse_ident(buf: @[u8], lim: u64, ns: u64, v: @mutable EditableBuildView) -> u8
-    requires lim <= buf.length, lim <= 4096, ns < lim {
+    requires lim <= buf.length, lim <= 4096, ns < lim terminates? {
         let ne0: u64 = eb_scan_ident_end(buf, lim, ns);
         let ne: u64 = match ne0 <= lim { true -> ne0, _ -> lim };
         let nlen: u64 = match ne >= ns { true -> ne - ns, _ -> 0 };
@@ -231,7 +231,7 @@ public machine editable_build_project(buf: @[u8], lim: u64, v: @mutable Editable
         }
     }
     machine record_dep(buf: @[u8], lim: u64, ns: u64, nlen: u64, src_s: u64, form: u8, v: @mutable EditableBuildView) -> u8
-    requires lim <= buf.length, lim <= 4096, ns <= lim, nlen <= lim {
+    requires lim <= buf.length, lim <= 4096, ns <= lim, nlen <= lim terminates? {
         let idx: u64 = v.dep_count as u64;
         transition src_s < lim && idx < 8 {
             true -> finish_dep(buf, lim, ns, nlen, src_s, form, idx, v),
@@ -239,7 +239,7 @@ public machine editable_build_project(buf: @[u8], lim: u64, v: @mutable Editable
         }
     }
     machine finish_dep(buf: @[u8], lim: u64, ns: u64, nlen: u64, src_s: u64, form: u8, idx: u64, v: @mutable EditableBuildView) -> u8
-    requires lim <= buf.length, lim <= 4096, ns <= lim, nlen <= lim, src_s < lim, idx < 8 {
+    requires lim <= buf.length, lim <= 4096, ns <= lim, nlen <= lim, src_s < lim, idx < 8 terminates? {
         let rp: u64 = eb_find_matching_rparen(buf, lim, src_s, 1);
         transition rp < lim && rp > src_s {
             true -> {
@@ -266,7 +266,7 @@ public machine editable_build_project(buf: @[u8], lim: u64, v: @mutable Editable
     }
 }
 
-machine eb_append_slice(dst: @mutable [u8; 2048], pos: @mutable u64, src: @[u8], s_start: u64, s_len: u64) -> bool {
+machine eb_append_slice(dst: @mutable [u8; 2048], pos: @mutable u64, src: @[u8], s_start: u64, s_len: u64) -> bool terminates? {
     let p: u64 = $pos;
     transition s_start <= src.length && s_len <= src.length - s_start && p <= 2048 && s_len <= 2048 - p {
         true -> {
@@ -277,34 +277,34 @@ machine eb_append_slice(dst: @mutable [u8; 2048], pos: @mutable u64, src: @[u8],
         _ -> false
     }
     machine walk(dst: @mutable [u8; 2048], p: u64, src: @[u8], s_start: u64, i: u64, s_len: u64)
-    requires p <= 2048, s_len <= 2048 - p, s_start <= src.length, s_len <= src.length - s_start, i <= s_len {
+    requires p <= 2048, s_len <= 2048 - p, s_start <= src.length, s_len <= src.length - s_start, i <= s_len terminates? {
         transition i < s_len {
             true -> step(dst, p, src, s_start, i, s_len),
             _ -> {}
         }
     }
     machine step(dst: @mutable [u8; 2048], p: u64, src: @[u8], s_start: u64, i: u64, s_len: u64)
-    requires p <= 2048, s_len <= 2048 - p, s_start <= src.length, s_len <= src.length - s_start, i < s_len {
+    requires p <= 2048, s_len <= 2048 - p, s_start <= src.length, s_len <= src.length - s_start, i < s_len terminates? {
         dst[p + i] = src[s_start + i];
         transition { _ -> walk(dst, p, src, s_start, i + 1, s_len) }
     }
 }
 
-machine eb_find_dep_idx(buf: @[u8], lim: u64, v: @EditableBuildView, name: @[u8]) -> u64 {
+machine eb_find_dep_idx(buf: @[u8], lim: u64, v: @EditableBuildView, name: @[u8]) -> u64 terminates? {
     let cnt: u64 = v.dep_count as u64;
     transition cnt <= 8 {
         true -> walk(buf, lim, v, name, 0, cnt),
         _ -> 8
     }
     machine walk(buf: @[u8], lim: u64, v: @EditableBuildView, name: @[u8], i: u64, cnt: u64) -> u64
-    requires cnt <= 8, i <= cnt {
+    requires cnt <= 8, i <= cnt terminates? {
         transition i < cnt {
             true -> step(buf, lim, v, name, i, cnt),
             _ -> 8
         }
     }
     machine step(buf: @[u8], lim: u64, v: @EditableBuildView, name: @[u8], i: u64, cnt: u64) -> u64
-    requires cnt <= 8, i < cnt {
+    requires cnt <= 8, i < cnt terminates? {
         let hit: bool = eb_eq_span(buf, lim, v.name_start[i] as u64, v.name_len[i] as u64, name);
         transition hit {
             true -> i,
@@ -321,7 +321,7 @@ public machine editable_build_install(
     new_src_expr: @[u8],
     out_buf: @mutable [u8; 2048],
     out_len: @mutable u64
-) -> u8 {
+) -> u8 terminates? {
     let mutable v: EditableBuildView;
     let rc: u8 = editable_build_project(src, src_len, @mutable v);
     $out_len = 0;
@@ -329,7 +329,7 @@ public machine editable_build_install(
         true -> CHK_BUILD_EDIT_UNSUPPORTED,
         _ -> check_dup(src, src_len, @v, dep_name, new_src_expr, out_buf, out_len)
     }
-    machine check_dup(src: @[u8], src_len: u64, v: @EditableBuildView, dep_name: @[u8], new_src_expr: @[u8], out_buf: @mutable [u8; 2048], out_len: @mutable u64) -> u8 {
+    machine check_dup(src: @[u8], src_len: u64, v: @EditableBuildView, dep_name: @[u8], new_src_expr: @[u8], out_buf: @mutable [u8; 2048], out_len: @mutable u64) -> u8 terminates? {
         let existing: u64 = eb_find_dep_idx(src, src_len, v, dep_name);
         let ipos: u64 = v.insert_pos as u64;
         transition existing < 8 || ipos > src_len || src_len > src.length {
@@ -338,7 +338,7 @@ public machine editable_build_install(
         }
     }
     machine emit(src: @[u8], src_len: u64, ipos: u64, dep_name: @[u8], new_src_expr: @[u8], out_buf: @mutable [u8; 2048], out_len: @mutable u64) -> u8
-    requires ipos <= src_len, src_len <= src.length {
+    requires ipos <= src_len, src_len <= src.length terminates? {
         let mutable p: u64 = 0;
         let ok1: bool = eb_append_slice(out_buf, @mutable p, src, 0, ipos);
         let ok2: bool = ok1 && eb_append_slice(out_buf, @mutable p, "    let ", 0, 8);
@@ -362,7 +362,7 @@ public machine editable_build_update(
     new_src_expr: @[u8],
     out_buf: @mutable [u8; 2048],
     out_len: @mutable u64
-) -> u8 {
+) -> u8 terminates? {
     let mutable v: EditableBuildView;
     let rc: u8 = editable_build_project(src, src_len, @mutable v);
     $out_len = 0;
@@ -370,7 +370,7 @@ public machine editable_build_update(
         true -> CHK_BUILD_EDIT_UNSUPPORTED,
         _ -> locate(src, src_len, @v, dep_name, new_src_expr, out_buf, out_len)
     }
-    machine locate(src: @[u8], src_len: u64, v: @EditableBuildView, dep_name: @[u8], new_src_expr: @[u8], out_buf: @mutable [u8; 2048], out_len: @mutable u64) -> u8 {
+    machine locate(src: @[u8], src_len: u64, v: @EditableBuildView, dep_name: @[u8], new_src_expr: @[u8], out_buf: @mutable [u8; 2048], out_len: @mutable u64) -> u8 terminates? {
         let idx: u64 = eb_find_dep_idx(src, src_len, v, dep_name);
         transition idx < 8 {
             true -> do_splice(src, src_len, v, idx, new_src_expr, out_buf, out_len),
@@ -378,7 +378,7 @@ public machine editable_build_update(
         }
     }
     machine do_splice(src: @[u8], src_len: u64, v: @EditableBuildView, idx: u64, new_src_expr: @[u8], out_buf: @mutable [u8; 2048], out_len: @mutable u64) -> u8
-    requires idx < 8 {
+    requires idx < 8 terminates? {
         let s0: u64 = v.src_start[idx] as u64;
         let sl: u64 = v.src_len[idx] as u64;
         transition src_len <= src.length && s0 <= src_len && sl <= src_len - s0 {
@@ -387,7 +387,7 @@ public machine editable_build_update(
         }
     }
     machine splice_ok(src: @[u8], src_len: u64, s0: u64, sl: u64, new_src_expr: @[u8], out_buf: @mutable [u8; 2048], out_len: @mutable u64) -> u8
-    requires src_len <= src.length, s0 <= src_len, sl <= src_len - s0 {
+    requires src_len <= src.length, s0 <= src_len, sl <= src_len - s0 terminates? {
         let s1: u64 = s0 + sl;
         let mutable p: u64 = 0;
         let ok1: bool = eb_append_slice(out_buf, @mutable p, src, 0, s0);

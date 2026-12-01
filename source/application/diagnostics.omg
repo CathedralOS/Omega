@@ -49,19 +49,19 @@ public data DiagBuffer {
 
 // --- Zero-Allocation Byte-Offset -> Line/Col Resolver (LF & CRLF) ---
 
-public machine resolve_line_col(src: @[u8], byte_pos: u64) -> LineSpan {
+public machine resolve_line_col(src: @[u8], byte_pos: u64) -> LineSpan terminates? {
     let tgt: u64 = match byte_pos <= src.length { true -> byte_pos, _ -> src.length };
     walk(src, 0, 1, 1, 0, tgt)
 
     machine walk(src: @[u8], p: u64, ln: u32, cl: u16, lstart: u64, tgt: u64) -> LineSpan
-    requires tgt <= src.length {
+    requires tgt <= src.length terminates? {
         transition p < tgt {
             true -> step(src, p, ln, cl, lstart, tgt),
             _ -> find_end(src, p, ln, cl, lstart)
         }
     }
     machine step(src: @[u8], p: u64, ln: u32, cl: u16, lstart: u64, tgt: u64) -> LineSpan
-    requires tgt <= src.length, p < tgt {
+    requires tgt <= src.length, p < tgt terminates? {
         let b: u8 = src[p];
         let next_ln: u32 = match ln < 4294967295 { true -> ln + 1, _ -> ln };
         let next_cl: u16 = match cl < 65535 { true -> cl + 1, _ -> cl };
@@ -72,24 +72,24 @@ public machine resolve_line_col(src: @[u8], byte_pos: u64) -> LineSpan {
             _ -> walk(src, p + 1, ln, next_cl, lstart, tgt)
         }
     }
-    machine find_end(src: @[u8], p: u64, ln: u32, cl: u16, lstart: u64) -> LineSpan {
+    machine find_end(src: @[u8], p: u64, ln: u32, cl: u16, lstart: u64) -> LineSpan terminates? {
         scan_eol(src, p, ln, cl, lstart)
     }
-    machine scan_eol(src: @[u8], p: u64, ln: u32, cl: u16, lstart: u64) -> LineSpan {
+    machine scan_eol(src: @[u8], p: u64, ln: u32, cl: u16, lstart: u64) -> LineSpan terminates? {
         transition p < src.length {
             true -> chk_eol(src, p, ln, cl, lstart),
             _ -> make_span(ln, cl, lstart, p)
         }
     }
     machine chk_eol(src: @[u8], p: u64, ln: u32, cl: u16, lstart: u64) -> LineSpan
-    requires p < src.length {
+    requires p < src.length terminates? {
         let b: u8 = src[p];
         transition b == 10 || b == 13 {
             true -> make_span(ln, cl, lstart, p),
             _ -> scan_eol(src, p + 1, ln, cl, lstart)
         }
     }
-    machine make_span(ln: u32, cl: u16, lstart: u64, lend: u64) -> LineSpan {
+    machine make_span(ln: u32, cl: u16, lstart: u64, lend: u64) -> LineSpan terminates? {
         let llen: u64 = match lend >= lstart { true -> (lend - lstart), _ -> 0 };
         LineSpan { line: ln, col: cl, line_start: lstart, line_len: llen }
     }
@@ -97,7 +97,7 @@ public machine resolve_line_col(src: @[u8], byte_pos: u64) -> LineSpan {
 
 // --- Complete `CHK_*` Diagnostic Message Table (0..=181) ---
 
-public machine chk_message(code: u8) -> @[u8] {
+public machine chk_message(code: u8) -> @[u8] terminates? {
     transition code {
         0   -> "no error",
         1   -> "read of uninitialized place",
@@ -308,29 +308,29 @@ public machine chk_message(code: u8) -> @[u8] {
 
 // --- Diagnostic Formatter (`file.omg:line:col: error[E<num>]: <msg>` + line + `^^^`) ---
 
-machine diag_push_u8(buf: @mutable DiagBuffer, b: u8) -> bool {
+machine diag_push_u8(buf: @mutable DiagBuffer, b: u8) -> bool terminates? {
     transition buf.len < 1024 {
         true -> wr(buf, b),
         _ -> false
     }
     machine wr(buf: @mutable DiagBuffer, b: u8) -> bool
-    requires buf.len < 1024 {
+    requires buf.len < 1024 terminates? {
         buf.bytes[buf.len] = b;
         buf.len = buf.len + 1;
         true
     }
 }
 
-machine diag_push_slice(buf: @mutable DiagBuffer, s: @[u8]) -> bool {
+machine diag_push_slice(buf: @mutable DiagBuffer, s: @[u8]) -> bool terminates? {
     walk(buf, s, 0)
-    machine walk(buf: @mutable DiagBuffer, s: @[u8], i: u64) -> bool {
+    machine walk(buf: @mutable DiagBuffer, s: @[u8], i: u64) -> bool terminates? {
         transition i < s.length {
             true -> step(buf, s, i),
             _ -> true
         }
     }
     machine step(buf: @mutable DiagBuffer, s: @[u8], i: u64) -> bool
-    requires i < s.length {
+    requires i < s.length terminates? {
         transition diag_push_u8(buf, s[i]) {
             true -> walk(buf, s, i + 1),
             _ -> false
@@ -338,16 +338,16 @@ machine diag_push_slice(buf: @mutable DiagBuffer, s: @[u8]) -> bool {
     }
 }
 
-machine diag_push_subslice(buf: @mutable DiagBuffer, s: @[u8], start: u64, len: u64) -> bool {
+machine diag_push_subslice(buf: @mutable DiagBuffer, s: @[u8], start: u64, len: u64) -> bool terminates? {
     walk(buf, s, start, len, 0)
-    machine walk(buf: @mutable DiagBuffer, s: @[u8], start: u64, len: u64, i: u64) -> bool {
+    machine walk(buf: @mutable DiagBuffer, s: @[u8], start: u64, len: u64, i: u64) -> bool terminates? {
         transition i < len && start <= s.length && i < s.length - start {
             true -> step(buf, s, start, len, i),
             _ -> true
         }
     }
     machine step(buf: @mutable DiagBuffer, s: @[u8], start: u64, len: u64, i: u64) -> bool
-    requires start <= s.length, i < s.length - start {
+    requires start <= s.length, i < s.length - start terminates? {
         transition diag_push_u8(buf, s[start + i]) {
             true -> walk(buf, s, start, len, i + 1),
             _ -> false
@@ -355,19 +355,19 @@ machine diag_push_subslice(buf: @mutable DiagBuffer, s: @[u8], start: u64, len: 
     }
 }
 
-machine diag_push_u64(buf: @mutable DiagBuffer, v: u64) -> bool {
+machine diag_push_u64(buf: @mutable DiagBuffer, v: u64) -> bool terminates? {
     let mutable digits: [u8; 20];
     let n: u64 = extract(v, @mutable digits, 0);
     emit_rev(buf, @digits, n)
 
-    machine extract(rem: u64, d: @mutable [u8; 20], n: u64) -> u64 {
+    machine extract(rem: u64, d: @mutable [u8; 20], n: u64) -> u64 terminates? {
         transition n < 20 {
             true -> step_e(rem, d, n),
             _ -> n
         }
     }
     machine step_e(rem: u64, d: @mutable [u8; 20], n: u64) -> u64
-    requires n < 20 {
+    requires n < 20 terminates? {
         d[n] = (48 + (rem % 10)) as u8;
         let q: u64 = rem / 10;
         transition q > 0 {
@@ -375,14 +375,14 @@ machine diag_push_u64(buf: @mutable DiagBuffer, v: u64) -> bool {
             _ -> (n + 1)
         }
     }
-    machine emit_rev(buf: @mutable DiagBuffer, d: @[u8; 20], rem: u64) -> bool {
+    machine emit_rev(buf: @mutable DiagBuffer, d: @[u8; 20], rem: u64) -> bool terminates? {
         transition rem > 0 && rem <= 20 {
             true -> step_r(buf, d, rem - 1),
             _ -> true
         }
     }
     machine step_r(buf: @mutable DiagBuffer, d: @[u8; 20], idx: u64) -> bool
-    requires idx < 20 {
+    requires idx < 20 terminates? {
         transition diag_push_u8(buf, d[idx]) {
             true -> emit_rev(buf, d, idx),
             _ -> false
@@ -390,16 +390,16 @@ machine diag_push_u64(buf: @mutable DiagBuffer, v: u64) -> bool {
     }
 }
 
-machine diag_push_repeat(buf: @mutable DiagBuffer, b: u8, count: u64) -> bool {
+machine diag_push_repeat(buf: @mutable DiagBuffer, b: u8, count: u64) -> bool terminates? {
     walk(buf, b, count)
-    machine walk(buf: @mutable DiagBuffer, b: u8, left: u64) -> bool {
+    machine walk(buf: @mutable DiagBuffer, b: u8, left: u64) -> bool terminates? {
         transition left > 0 {
             true -> step(buf, b, left),
             _ -> true
         }
     }
     machine step(buf: @mutable DiagBuffer, b: u8, left: u64) -> bool
-    requires left > 0 {
+    requires left > 0 terminates? {
         transition diag_push_u8(buf, b) {
             true -> walk(buf, b, left - 1),
             _ -> false
@@ -414,7 +414,7 @@ public machine format_diagnostic(
     span_len: u64,
     err_code: u8,
     out: @mutable DiagBuffer
-) -> bool {
+) -> bool terminates? {
     out.len = 0;
     out.ok = false;
     let sp: LineSpan = resolve_line_col(src, byte_pos);
@@ -452,7 +452,7 @@ public machine print_diagnostic(
     byte_pos: u64,
     span_len: u64,
     err_code: u8
-) reaches |process_authority|::StandardOutput {
+) reaches |process_authority|::StandardOutput terminates? {
     let mutable buf: DiagBuffer;
     let ok: bool = format_diagnostic(file_name, src, byte_pos, span_len, err_code, @mutable buf);
     match ok && buf.len <= 1024 {
@@ -461,7 +461,7 @@ public machine print_diagnostic(
     };
     machine emit_line(b: @DiagBuffer)
     requires b.len <= 1024
-    reaches |process_authority|::StandardOutput {
+    reaches |process_authority|::StandardOutput terminates? {
         |console|::Console::write_line(@b.bytes[0..b.len]);
     }
 }
