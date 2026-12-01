@@ -719,6 +719,8 @@ public const OP_SIMD_BINOP: u8 = 101;      // dst = ValId, arg0 = lhs, arg1 = rh
 public const OP_SIMD_UNOP: u8 = 102;       // dst = ValId, arg0 = src, imm = (SIMD_UN_* << 8) | param
 public const OP_SIMD_SHUFFLE: u8 = 103;    // dst = ValId, arg0 = lhs, arg1 = rhs, imm = packed 8x u8 lane indices in u64
 public const OP_SIMD_LANE: u8 = 104;       // dst = ValId, arg0 = vec, arg1 = scalar ValId (for insert) or 0, imm = (is_insert<<8)|lane_idx
+public const OP_SIMD_PACKED: u8 = 105;     // dst = ValId (4B/8B/16B vector), arg0 = lhs ValId, arg1 = rhs ValId|0, imm = (aux<<8)|SIMD_PK_*
+public const OP_SIMD_PACKED_MEM: u8 = 106; // dst = dst PlaceId (>16B kernel), arg0 = src0 ValId/PlaceId, arg1 = src1|0, imm = SIMD_PK_*
 // M16 Machine values, some packages, dispatch, eval, reflection, dependent values & addresses (110..=120):
 public const OP_SELECT_MACHINE: u8 = 110;  // dst = ValId(TY_CALLABLE_BASE + alias_decl), arg0 = target machine DeclId, imm = alias_decl
 public const OP_CALL_INDIRECT: u8 = 111;   // dst = ValId (or 0), arg0 = callee ValId, arg1 = first_call_arg, imm = (alias_decl << 8) | arg_count
@@ -932,6 +934,75 @@ public const SIMD_UN_WIDEN_U8_I16: u64     = 1;
 public const SIMD_UN_NARROW_SAT_I16_U8: u64 = 2;
 public const SIMD_UN_ABS_WRAP_I16: u64     = 3;
 public const SIMD_UN_REDUCE_ADD: u64       = 4;
+
+// OP_SIMD_PACKED (1..=45) and OP_SIMD_PACKED_MEM (46..=52) sub-op codes (imm & 255):
+public const SIMD_PK_VPADDW: u64                    = 1;
+public const SIMD_PK_VPSUBW: u64                    = 2;
+public const SIMD_PK_VPADDB: u64                    = 3;
+public const SIMD_PK_VPMINSW: u64                   = 4;
+public const SIMD_PK_VPCMPGTW: u64                  = 5;
+public const SIMD_PK_VPAND: u64                     = 6;
+public const SIMD_PK_VPANDN: u64                    = 7;
+public const SIMD_PK_VPABSW: u64                    = 8;
+public const SIMD_PK_VPABSDIFFW: u64                = 9;
+public const SIMD_PK_VPMULLW: u64                   = 10;
+public const SIMD_PK_VPSHUFB: u64                   = 11;
+public const SIMD_PK_VPOR: u64                      = 12;
+public const SIMD_PK_VPADDD_I32: u64                = 13;
+public const SIMD_PK_VPMULLD: u64                   = 14;
+public const SIMD_PK_VPSRAD: u64                    = 15;
+public const SIMD_PK_VPMOVSXWD_LOW4: u64            = 16;
+public const SIMD_PK_VPACKSSDW_LOW4: u64            = 17;
+public const SIMD_PK_VPSUBD_I32: u64                = 18;
+public const SIMD_PK_VPACKSSDW_I16X8: u64           = 19;
+public const SIMD_PK_VCONCAT_U8X8: u64              = 20;
+public const SIMD_PK_VPSRAW: u64                    = 21;
+public const SIMD_PK_VPUNPCKLWD: u64                = 22;
+public const SIMD_PK_VPUNPCKHWD: u64                = 23;
+public const SIMD_PK_VPUNPCKLDQ: u64                = 24;
+public const SIMD_PK_VPUNPCKHDQ: u64                = 25;
+public const SIMD_PK_VPUNPCKLQDQ: u64               = 26;
+public const SIMD_PK_VPUNPCKHQDQ: u64               = 27;
+public const SIMD_PK_VPMOVZXBW: u64                 = 28;
+public const SIMD_PK_VPACKUSWB: u64                 = 29;
+public const SIMD_PK_VPMOVZXBW_LOW4: u64            = 30;
+public const SIMD_PK_VPACKUSWB_LOW4: u64            = 31;
+public const SIMD_PK_VMOVQ: u64                     = 32;
+public const SIMD_PK_VPADDD: u64                    = 33;
+public const SIMD_PK_VUDOT: u64                     = 34;
+public const SIMD_PK_VPXOR: u64                     = 35;
+public const SIMD_PK_VCLMUL_STEP: u64               = 36;
+public const SIMD_PK_VADDPS: u64                    = 37;
+public const SIMD_PK_VSUBPS: u64                    = 38;
+public const SIMD_PK_VMULPS: u64                    = 39;
+public const SIMD_PK_VFMADDPS: u64                  = 40;
+public const SIMD_PK_VPACKUSWB_U8X16: u64           = 41;
+public const SIMD_PK_VWIDEN_DUP_U8X4_I16X8: u64     = 42;
+public const SIMD_PK_VSRSHRD: u64                   = 43;
+public const SIMD_PK_VWIDEN_LOW_I16X8: u64          = 44;
+public const SIMD_PK_VWIDEN_HIGH_I16X8: u64         = 45;
+public const SIMD_PK_VRGB24_TO_RGBA16: u64          = 46;
+public const SIMD_PK_VRGBA_TO_RGB24_16: u64         = 47;
+public const SIMD_PK_VINTERLEAVE_RG_B_RGBA32: u64   = 48;
+public const SIMD_PK_VRGB24_TO_RGBA64: u64          = 49;
+public const SIMD_PK_VRGBA_TO_RGB24_64: u64         = 50;
+public const SIMD_PK_VYUV420_BT601_CHROMA32: u64    = 51;
+public const SIMD_PK_VYUV420_BT601_ROW64_TO_RGBA: u64 = 52;
+
+// Packed SIMD operand shape: 1 = unary, 2 = binary, 3 = shift-imm, 4 = ternary (vfmaddps), 0 = invalid.
+public machine simd_pk_shape(pk: u64) -> u64 terminates? {
+    transition pk {
+        8 -> 1, 16 -> 1, 17 -> 1, 28 -> 1, 29 -> 1, 30 -> 1, 31 -> 1, 32 -> 1, 42 -> 1, 44 -> 1, 45 -> 1,
+        46 -> 1, 47 -> 1, 49 -> 1, 50 -> 1,
+        15 -> 3, 21 -> 3, 43 -> 3,
+        40 -> 4,
+        _ -> match pk >= 1 && pk <= 52 { true -> 2, _ -> 0 }
+    }
+}
+
+public machine simd_pk_is_mem(pk: u64) -> bool terminates? {
+    pk >= 46 && pk <= 52
+}
 
 // OP_RECAST imm flags (imm >> 8):
 public const RECAST_FLAG_DEFERRED: u64     = 1; // Exclusive deferred-establishment window

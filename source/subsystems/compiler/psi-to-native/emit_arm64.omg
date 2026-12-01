@@ -62,6 +62,44 @@ public const COND_GE: u32 = 10; // FP >= (ordered)
 public const REG_V0: u32 = 0;
 public const REG_V1: u32 = 1;
 public const REG_V2: u32 = 2;
+public const REG_V30: u32 = 30;
+public const REG_V31: u32 = 31;
+
+public machine enc_neon_rrr(base: u32, rd: u32, rn: u32, rm: u32) -> u32 terminates? {
+    base | ((rm & 31) << 16) | ((rn & 31) << 5) | (rd & 31)
+}
+
+public machine enc_neon_rr(base: u32, rd: u32, rn: u32) -> u32 terminates? {
+    base | ((rn & 31) << 5) | (rd & 31)
+}
+
+// Unscaled 128-bit load/store (`ldur q, [sp, #off]` / `stur q, [sp, #off]`) when off is 8-byte aligned.
+machine a64_ldr_q_sp(vt: u32, off: u32, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    transition (off & 15) == 0 {
+        true -> emit_word(out, enc_ldr_q(vt, REG_SP, off)),
+        _ -> match off <= 255 {
+            true -> emit_word(out, (1019215872u32 | ((off & 511) << 12) | (REG_SP << 5) | (vt & 31))),
+            _ -> (emit_word(out, enc_add_imm(REG_X16, REG_SP, off & 4095)) && emit_word(out, enc_ldr_q(vt, REG_X16, 0)))
+        }
+    }
+}
+
+machine a64_str_q_sp(vt: u32, off: u32, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    transition (off & 15) == 0 {
+        true -> emit_word(out, enc_str_q(vt, REG_SP, off)),
+        _ -> match off <= 255 {
+            true -> emit_word(out, (1015021568u32 | ((off & 511) << 12) | (REG_SP << 5) | (vt & 31))),
+            _ -> (emit_word(out, enc_add_imm(REG_X16, REG_SP, off & 4095)) && emit_word(out, enc_str_q(vt, REG_X16, 0)))
+        }
+    }
+}
+
+machine a64_mov_v16b(vd: u32, vn: u32, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    transition vd == vn {
+        true -> true,
+        _ -> emit_word(out, enc_neon_rrr(1319115776u32, vd, vn, vn))
+    }
+}
 
 // --- Register Numbers (x18 strictly forbidden!) ---
 
@@ -909,13 +947,15 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
         95 -> emit_fcmp(ir, plan, pc, inst, out),     // OP_FCMP
         96 -> emit_fcvt(ir, plan, pc, inst, out),     // OP_FCVT
         97 -> emit_fclass(ir, plan, pc, inst, out),   // OP_FCLASS
-        98 -> emit_simd_splat(pc, inst, out),   // OP_SIMD_SPLAT
+        98 -> emit_simd_splat(ir, plan, pc, inst, out), // OP_SIMD_SPLAT
         99 -> emit_simd_ld(pc, inst, out),      // OP_SIMD_LOAD
         100 -> emit_simd_st(pc, inst, out),     // OP_SIMD_STORE
         101 -> emit_simd_bin(pc, inst, out),    // OP_SIMD_BINOP
         102 -> emit_simd_un(pc, inst, out),     // OP_SIMD_UNOP
         103 -> emit_simd_bin(pc, inst, out),    // OP_SIMD_SHUFFLE
         104 -> emit_cast(ir, plan, pc, inst, out), // OP_SIMD_LANE
+        105 -> emit_simd_packed(plan, pc, inst, out),         // OP_SIMD_PACKED
+        106 -> emit_simd_packed_mem(ir, plan, pc, inst, out), // OP_SIMD_PACKED_MEM
         110 -> emit_m16_sel(pc, inst, out),     // OP_SELECT_MACHINE: adr x9, #0
         111 -> emit_m16_call_ind(pc, inst, out),// OP_CALL_INDIRECT: ldr x9; blr x9
         115 -> emit_m16_saddr(pc, inst, out),   // OP_STORAGE_ADDR: add x9, sp, #off
@@ -940,8 +980,14 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
     }
     machine emit_m18_foreign_a64(flags: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
         transition {
-            // Returning DLL/table call: FPCR save/restore envelope (`mrs x9, fpcr` / `msr fpcr, x9`):
-            (flags & 1) != 0 -> (emit_word(out, 3577431049u32) && emit_word(out, 3573751839u32) && emit_word(out, 3575333897u32)),
+            // Returning DLL/table call: guarded FPCR save/restore envelope
+            // (`mrs x9, fpcr; nop; mrs x10, fpcr; cmp x10, x9; b.eq +8; msr fpcr, x9`):
+            (flags & 1) != 0 -> (emit_word(out, 3577431049u32)
+                && emit_word(out, 3573751839u32)
+                && emit_word(out, 3577431050u32)
+                && emit_word(out, 3943203135u32)
+                && emit_word(out, 1409286208u32)
+                && emit_word(out, 3575333897u32)),
             // Direct syscall: omit FPCR envelope, emit `svc #0` (0xD4000001):
             (flags & 2) != 0 -> emit_word(out, 3556769793u32),
             _ -> true
@@ -1015,9 +1061,14 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
     machine emit_read(plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
         let dr: u8 = |ra|::get_val_reg(plan, inst.dst);
         let pr: u8 = |ra|::get_place_reg(plan, inst.arg0);
+        let is_vec: bool = |fir|::is_simd_type(inst.type_id);
         let is_fp: bool = |ra|::is_scalar_float_type(inst.type_id);
         let is_f64: bool = inst.type_id != |fir|::TY_F32;
         transition {
+            is_vec && dr != |ra|::REG_NONE && pr != |ra|::REG_NONE -> a64_mov_v16b(dr as u32, pr as u32, out),
+            is_vec && dr != |ra|::REG_NONE -> a64_ldr_q_sp(dr as u32, place_off(inst.arg0), out),
+            is_vec && pr != |ra|::REG_NONE -> a64_str_q_sp(pr as u32, val_off(pc, inst.dst), out),
+            is_vec -> (a64_ldr_q_sp(REG_V7, place_off(inst.arg0), out) && a64_str_q_sp(REG_V7, val_off(pc, inst.dst), out)),
             is_fp && dr != |ra|::REG_NONE && pr != |ra|::REG_NONE -> a64_fmov_rr(out, is_f64, dr as u32, pr as u32),
             is_fp && dr != |ra|::REG_NONE -> (emit_word(out, enc_ldr_uimm(REG_X16, REG_SP, place_off(inst.arg0))) && emit_word(out, enc_fmov_x_to_d(dr as u32, REG_X16))),
             is_fp && pr != |ra|::REG_NONE -> (emit_word(out, enc_fmov_d_to_x(REG_X16, pr as u32)) && emit_word(out, enc_str_uimm(REG_X16, REG_SP, val_off(pc, inst.dst)))),
@@ -1030,9 +1081,14 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
     machine emit_store(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
         let pr: u8 = |ra|::get_place_reg(plan, inst.dst);
         let sr: u8 = |ra|::get_val_reg(plan, inst.arg0);
+        let is_vec: bool = |fir|::is_simd_type(inst.type_id);
         let is_fp: bool = |ra|::is_scalar_float_type(inst.type_id);
         let is_f64: bool = inst.type_id != |fir|::TY_F32;
         transition {
+            is_vec && pr != |ra|::REG_NONE && sr != |ra|::REG_NONE -> a64_mov_v16b(pr as u32, sr as u32, out),
+            is_vec && pr != |ra|::REG_NONE -> a64_ldr_q_sp(pr as u32, val_off(pc, inst.arg0), out),
+            is_vec && sr != |ra|::REG_NONE -> a64_str_q_sp(sr as u32, place_off(inst.dst), out),
+            is_vec -> (a64_ldr_q_sp(REG_V7, val_off(pc, inst.arg0), out) && a64_str_q_sp(REG_V7, place_off(inst.dst), out)),
             is_fp && pr != |ra|::REG_NONE -> a64_load_val_fp(plan, pc, inst.arg0, pr as u32, is_f64, out),
             is_fp && sr != |ra|::REG_NONE -> (emit_word(out, enc_fmov_d_to_x(REG_X16, sr as u32)) && emit_word(out, enc_str_uimm(REG_X16, REG_SP, place_off(inst.dst)))),
             !is_fp && pr != |ra|::REG_NONE -> a64_load_val_gpr(ir, plan, pc, inst.arg0, pr as u32, out),
@@ -1458,10 +1514,15 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             && emit_word(out, enc_cset(rd, match inst.imm == 0 { true -> COND_NE, _ -> COND_EQ }))
             && match dr != |ra|::REG_NONE { true -> true, _ -> a64_store_gpr_val(plan, pc, REG_X16, inst.dst, out) }
     }
-    machine emit_simd_splat(pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
-        emit_word(out, enc_ldr_uimm(REG_X9, REG_SP, val_off(pc, inst.arg0)))
-            && emit_word(out, enc_dup_v4s(REG_V0, REG_X9))
-            && emit_word(out, enc_str_q(REG_V0, REG_SP, val_off(pc, inst.dst)))
+    machine emit_simd_splat(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        let dr: u8 = |ra|::get_val_reg(plan, inst.dst);
+        let vd: u32 = match dr != |ra|::REG_NONE { true -> (dr as u32), _ -> REG_V7 };
+        let ok_in: bool = a64_load_val_gpr(ir, plan, pc, inst.arg0, REG_X16, out);
+        let ok_dup: bool = emit_word(out, enc_dup_v4s(vd, REG_X16));
+        ok_in && ok_dup && match dr != |ra|::REG_NONE {
+            true -> true,
+            _ -> a64_str_q_sp(REG_V7, val_off(pc, inst.dst), out)
+        }
     }
     machine emit_simd_ld(pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
         emit_word(out, enc_ldr_q(REG_V0, REG_SP, place_off(inst.arg0)))
@@ -1492,8 +1553,189 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             && emit_word(out, enc_str_q(REG_V0, REG_SP, val_off(pc, inst.dst)))
     }
     machine emit_simd_un(pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        let sub: u64 = inst.imm >> 8;
+        let param: u64 = inst.imm & 255;
+        let sh_cnt: u32 = match param < 16 { true -> ((16 - param) as u32), _ -> 1 };
+        let op_w: u32 = match sub {
+            0 -> match param == 0 { true -> enc_neon_rrr(1319115776u32, REG_V0, REG_V0, REG_V0), _ -> (1326449664u32 | ((sh_cnt & 31) << 16)) }, // sshr.8h v0, v0, #param
+            1 -> enc_neon_rr(789095424u32, REG_V0, REG_V0),   // ushll.8h v0, v0, #0 (uxtl.8h)
+            2 -> enc_neon_rr(773924864u32, REG_V0, REG_V0),   // sqxtun.8b v0, v0
+            3 -> enc_neon_rr(1314961408u32, REG_V0, REG_V0),  // abs.8h v0, v0
+            _ -> enc_neon_rr(1316075520u32, REG_V0, REG_V0)   // addv.8h h0, v0
+        };
         emit_word(out, enc_ldr_q(REG_V0, REG_SP, val_off(pc, inst.arg0)))
+            && emit_word(out, op_w)
             && emit_word(out, enc_str_q(REG_V0, REG_SP, val_off(pc, inst.dst)))
+    }
+    // Register-level AArch64 NEON packed SIMD emitter (OP_SIMD_PACKED = 105).
+    // Consumes regalloc Q-registers (v0..v6, v16..v30) directly with zero stack spills
+    // when register-allocated, falling back to scratch v7 / v31 only for spilled values.
+    machine emit_simd_packed(plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        let pk: u64 = inst.imm & 255;
+        let aux: u64 = inst.imm >> 8;
+        let dr: u8 = |ra|::get_val_reg(plan, inst.dst);
+        let r0: u8 = |ra|::get_val_reg(plan, inst.arg0);
+        let r1: u8 = |ra|::get_val_reg(plan, inst.arg1);
+        let vd: u32 = match dr != |ra|::REG_NONE { true -> (dr as u32), _ -> REG_V7 };
+        let vn: u32 = match r0 != |ra|::REG_NONE { true -> (r0 as u32), _ -> REG_V7 };
+        let vm: u32 = match r1 != |ra|::REG_NONE { true -> (r1 as u32), _ -> REG_V31 };
+        let shape: u64 = |fir|::simd_pk_shape(pk);
+        let ok0: bool = match r0 != |ra|::REG_NONE { true -> true, _ -> a64_ldr_q_sp(REG_V7, val_off(pc, inst.arg0), out) };
+        let ok1: bool = match shape == 2 || shape == 4 {
+            true -> match r1 != |ra|::REG_NONE { true -> true, _ -> a64_ldr_q_sp(REG_V31, val_off(pc, inst.arg1), out) },
+            _ -> true
+        };
+        let ok_op: bool = ok0 && ok1 && emit_pk_core(plan, pc, pk, aux, vd, vn, vm, out);
+        ok_op && match dr != |ra|::REG_NONE {
+            true -> true,
+            _ -> a64_str_q_sp(REG_V7, val_off(pc, inst.dst), out)
+        }
+    }
+    machine emit_pk_core(plan: @|ra|::RegAllocPlan, pc: u64, pk: u64, aux: u64, vd: u32, vn: u32, vm: u32, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        transition pk {
+            1  -> emit_word(out, enc_neon_rrr(1314948096u32, vd, vn, vm)), // vpaddw: add.8h (0x4e608400)
+            2  -> emit_word(out, enc_neon_rrr(1851819008u32, vd, vn, vm)), // vpsubw: sub.8h (0x6e608400)
+            3  -> emit_word(out, enc_neon_rrr(1310753792u32, vd, vn, vm)), // vpaddb: add.16b (0x4e208400)
+            4  -> emit_word(out, enc_neon_rrr(1314941952u32, vd, vn, vm)), // vpminsw: smin.8h (0x4e606c00)
+            5  -> emit_word(out, enc_neon_rrr(1314927616u32, vd, vn, vm)), // vpcmpgtw: cmgt.8h (0x4e603400)
+            6  -> emit_word(out, enc_neon_rrr(1310727168u32, vd, vn, vm)), // vpand: and.16b (0x4e201c00)
+            7  -> emit_word(out, enc_neon_rrr(1314921472u32, vd, vm, vn)), // vpandn: bic.16b vd, vm, vn (0x4e601c00)
+            8  -> emit_word(out, enc_neon_rr(1314961408u32, vd, vn)),      // vpabsw: abs.8h (0x4e60b800)
+            9  -> emit_word(out, enc_neon_rrr(1314944000u32, vd, vn, vm)), // vpabsdiffw: sabd.8h (0x4e607400)
+            10 -> emit_word(out, enc_neon_rrr(1314954240u32, vd, vn, vm)), // vpmullw: mul.8h (0x4e609c00)
+            11 -> emit_word(out, enc_neon_rrr(1308622848u32, vd, vn, vm)), // vpshufb: tbl.16b (0x4e000000)
+            12 -> emit_word(out, enc_neon_rrr(1319115776u32, vd, vn, vm)), // vpor: orr.16b (0x4ea01c00)
+            13 -> emit_word(out, enc_neon_rrr(1319142400u32, vd, vn, vm)), // vpaddd_i32: add.4s (0x4ea08400)
+            14 -> emit_word(out, enc_neon_rrr(1319148544u32, vd, vn, vm)), // vpmulld: mul.4s (0x4ea09c00)
+            15 -> emit_pk_sh32(1327498240u32, aux, vd, vn, out),           // vpsrad: sshr.4s (0x4f200400)
+            16 -> emit_word(out, enc_neon_rr(252748800u32, vd, vn)),       // vpmovsxwd_low4: sxtl.4s (0x0f10a400)
+            17 -> emit_word(out, enc_neon_rr(241256448u32, vd, vn)),       // vpackssdw_low4: sqxtn.4h (0x0e614800)
+            18 -> emit_word(out, enc_neon_rrr(1856013312u32, vd, vn, vm)), // vpsubd_i32: sub.4s (0x6ea08400)
+            19 -> emit_pk_pair_narrow(241256448u32, 1314998272u32, vd, vn, vm, out), // vpackssdw_i16x8: sqxtn.4h + sqxtn2.8h
+            20 -> (emit_word(out, enc_neon_rrr(1319115776u32, vd, vn, vn)) && emit_word(out, enc_neon_rr(1310197760u32, vd, vm))), // vconcat_u8x8: mov + ins.d vd[1], vm[0]
+            21 -> emit_pk_sh16(1326449664u32, aux, vd, vn, out),           // vpsraw: sshr.8h (0x4f100400)
+            22 -> emit_word(out, enc_neon_rrr(1312831488u32, vd, vn, vm)), // vpunpcklwd: zip1.8h (0x4e403800)
+            23 -> emit_word(out, enc_neon_rrr(1312847872u32, vd, vn, vm)), // vpunpckhwd: zip2.8h (0x4e407800)
+            24 -> emit_word(out, enc_neon_rrr(1317025792u32, vd, vn, vm)), // vpunpckldq: zip1.4s (0x4e803800)
+            25 -> emit_word(out, enc_neon_rrr(1317042176u32, vd, vn, vm)), // vpunpckhdq: zip2.4s (0x4e807800)
+            26 -> emit_word(out, enc_neon_rrr(1321220096u32, vd, vn, vm)), // vpunpcklqdq: zip1.2d (0x4ec03800)
+            27 -> emit_word(out, enc_neon_rrr(1321236480u32, vd, vn, vm)), // vpunpckhqdq: zip2.2d (0x4ec07800)
+            28 -> emit_word(out, enc_neon_rr(789095424u32, vd, vn)),       // vpmovzxbw: ushll.8h (0x2f08a400)
+            29 -> emit_word(out, enc_neon_rr(773924864u32, vd, vn)),       // vpackuswb: sqxtun.8b (0x2e212800)
+            30 -> emit_word(out, enc_neon_rr(789095424u32, vd, vn)),       // vpmovzxbw_low4: ushll.8h (0x2f08a400)
+            31 -> emit_word(out, enc_neon_rr(773924864u32, vd, vn)),       // vpackuswb_low4: sqxtun.8b (0x2e212800)
+            32 -> emit_word(out, enc_neon_rrr(1319115776u32, vd, vn, vn)), // vmovq: mov.16b
+            33 -> emit_word(out, enc_neon_rrr(1319142400u32, vd, vn, vm)), // vpaddd: add.4s (0x4ea08400)
+            34 -> emit_pk_udot(vd, vn, vm, out),                           // vudot: movi.4s #0 + udot.4s (aliasing-safe)
+            35 -> emit_word(out, enc_neon_rrr(1847598080u32, vd, vn, vm)), // vpxor: eor.16b (0x6e201c00)
+            36 -> emit_pk_clmul(vd, vn, vm, out),                          // vclmul_step: pmull + pmull2 + eor
+            37 -> emit_word(out, enc_neon_rrr(1310774272u32, vd, vn, vm)), // vaddps: fadd.4s (0x4e20d400)
+            38 -> emit_word(out, enc_neon_rrr(1319162880u32, vd, vn, vm)), // vsubps: fsub.4s (0x4ea0d400)
+            39 -> emit_word(out, enc_neon_rrr(1847647232u32, vd, vn, vm)), // vmulps: fmul.4s (0x6e20dc00)
+            40 -> emit_pk_fma(plan, pc, aux, vd, vn, vm, out),             // vfmaddps: mov + fmla.4s
+            41 -> emit_pk_pair_narrow(773924864u32, 1847666688u32, vd, vn, vm, out), // vpackuswb_u8x16: sqxtun.8b + sqxtun2.16b
+            42 -> (emit_word(out, enc_neon_rrr(234895360u32, vd, vn, vn)) && emit_word(out, enc_neon_rr(789095424u32, vd, vd))), // vwiden_dup_u8x4_i16x8: zip1.8b + ushll.8h
+            43 -> emit_pk_sh32(1327506432u32, aux, vd, vn, out),           // vsrshrd: srshr.4s (0x4f202400)
+            44 -> emit_word(out, enc_neon_rr(252748800u32, vd, vn)),       // vwiden_low_i16x8: sxtl.4s (0x0f10a400)
+            45 -> emit_word(out, enc_neon_rr(1326490624u32, vd, vn)),      // vwiden_high_i16x8: sxtl2.4s (0x4f10a400)
+            _ -> false
+        }
+    }
+    machine emit_pk_sh16(base: u32, cnt: u64, vd: u32, vn: u32, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        transition cnt == 0 {
+            true -> emit_word(out, enc_neon_rrr(1319115776u32, vd, vn, vn)),
+            _ -> emit_word(out, base | ((((16 - (cnt & 15)) as u32) & 31) << 16) | ((vn & 31) << 5) | (vd & 31))
+        }
+    }
+    machine emit_pk_sh32(base: u32, cnt: u64, vd: u32, vn: u32, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        transition cnt == 0 {
+            true -> emit_word(out, enc_neon_rrr(1319115776u32, vd, vn, vn)),
+            _ -> emit_word(out, base | ((((32 - (cnt & 31)) as u32) & 63) << 16) | ((vn & 31) << 5) | (vd & 31))
+        }
+    }
+    machine emit_pk_pair_narrow(lo_op: u32, hi_op: u32, vd: u32, vn: u32, vm: u32, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        transition vd != vm {
+            true -> (emit_word(out, enc_neon_rr(lo_op, vd, vn)) && emit_word(out, enc_neon_rr(hi_op, vd, vm))),
+            _ -> (emit_word(out, enc_neon_rrr(1319115776u32, REG_V31, vm, vm))
+                && emit_word(out, enc_neon_rr(lo_op, vd, vn))
+                && emit_word(out, enc_neon_rr(hi_op, vd, REG_V31)))
+        }
+    }
+    machine emit_pk_udot(vd: u32, vn: u32, vm: u32, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        transition vd != vn && vd != vm {
+            true -> (emit_word(out, (1325401088u32 | (vd & 31))) && emit_word(out, enc_neon_rrr(1853920256u32, vd, vn, vm))),
+            _ -> (emit_word(out, (1325401088u32 | REG_V30))
+                && emit_word(out, enc_neon_rrr(1853920256u32, REG_V30, vn, vm))
+                && a64_mov_v16b(vd, REG_V30, out))
+        }
+    }
+    machine emit_pk_clmul(vd: u32, vn: u32, vm: u32, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        // pmull.1q v30, vn, vm (0x0ee0e000); pmull2.1q vd, vn, vm (0x4ee0e000); eor.16b vd, vd, v30 (0x6e201c00)
+        emit_word(out, enc_neon_rrr(249618432u32, REG_V30, vn, vm))
+            && emit_word(out, enc_neon_rrr(1323360256u32, vd, vn, vm))
+            && emit_word(out, enc_neon_rrr(1847598080u32, vd, vd, REG_V30))
+    }
+    machine emit_pk_fma(plan: @|ra|::RegAllocPlan, pc: u64, v2: u64, vd: u32, vn: u32, vm: u32, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        let r2: u8 = |ra|::get_val_reg(plan, v2);
+        let vc: u32 = match r2 != |ra|::REG_NONE { true -> (r2 as u32), _ -> REG_V30 };
+        let ok_c: bool = match r2 != |ra|::REG_NONE { true -> true, _ -> a64_ldr_q_sp(REG_V30, val_off(pc, v2), out) };
+        ok_c && a64_mov_v16b(vd, vc, out)
+            && emit_word(out, enc_neon_rrr(1310772224u32, vd, vn, vm)) // fmla.4s (0x4e20cc00)
+    }
+    // Wide memory-buffer AArch64 NEON packed kernels (OP_SIMD_PACKED_MEM = 106).
+    machine emit_simd_packed_mem(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        let pk: u64 = inst.imm & 255;
+        let ok_dst: bool = emit_word(out, enc_add_imm(REG_X9, REG_SP, place_off(inst.dst) as u32));
+        let ok_s0: bool = a64_load_val_gpr(ir, plan, pc, inst.arg0, REG_X10, out);
+        let ok_s1: bool = match |fir|::simd_pk_shape(pk) == 2 {
+            true -> a64_load_val_gpr(ir, plan, pc, inst.arg1, REG_X11, out),
+            _ -> true
+        };
+        ok_dst && ok_s0 && ok_s1 && match pk {
+            // vrgb24_to_rgba16: ld3.16b {v0..v2}, [x10]; movi.16b v3, #0xff; st4.16b {v0..v3}, [x9]
+            46 -> (emit_word(out, (1279279104u32 | (REG_X10 << 5)))
+                && emit_word(out, 1862329315u32)
+                && emit_word(out, (1275068416u32 | (REG_X9 << 5)))),
+            // vrgba_to_rgb24_16: ld4.16b {v0..v3}, [x10]; st3.16b {v0..v2}, [x9]
+            47 -> (emit_word(out, (1279262720u32 | (REG_X10 << 5)))
+                && emit_word(out, (1275084800u32 | (REG_X9 << 5)))),
+            // vinterleave_rg_b_rgba32: ldr q0, [x10]; dup.d v1, v0[1]; ldr d2, [x11]; movi.8b v3, #0xff; st4.8b {v0..v3}, [x9]
+            48 -> (emit_word(out, (1035993088u32 | (REG_X10 << 5)))
+                && emit_word(out, 1578632193u32)
+                && emit_word(out, (4248829954u32 | (REG_X11 << 5)))
+                && emit_word(out, 788587491u32)
+                && emit_word(out, (201326592u32 | (REG_X9 << 5)))),
+            // vrgb24_to_rgba64 (1024x16px): mov x12, #1024; movi.16b v3, #0xff; loop: ld3 {v0..v2}, [x10], #48; st4 {v0..v3}, [x9], #64; subs x12, x12, #1; b.ne -12
+            49 -> (emit_word(out, enc_movz(REG_X12, 1024, 0))
+                && emit_word(out, 1862329315u32)
+                && emit_word(out, (1285505024u32 | (REG_X10 << 5)))
+                && emit_word(out, (1281294336u32 | (REG_X9 << 5)))
+                && emit_word(out, 4043310476u32)
+                && emit_word(out, 1426063265u32)),
+            // vrgba_to_rgb24_64 (1024x16px): mov x12, #1024; loop: ld4 {v0..v3}, [x10], #64; st3 {v0..v2}, [x9], #48; subs x12, x12, #1; b.ne -12
+            50 -> (emit_word(out, enc_movz(REG_X12, 1024, 0))
+                && emit_word(out, (1285488640u32 | (REG_X10 << 5)))
+                && emit_word(out, (1281310720u32 | (REG_X9 << 5)))
+                && emit_word(out, 4043310476u32)
+                && emit_word(out, 1426063265u32)),
+            // vyuv420_bt601_chroma32 (64B cb + 64B cr -> 128B): 4x ldp/stp q0,q1
+            51 -> (emit_word(out, (2906653024u32 | (REG_X10 << 5)))
+                && emit_word(out, (2902458720u32 | (REG_X9 << 5)))
+                && emit_word(out, (2906718560u32 | (REG_X10 << 5)))
+                && emit_word(out, (2902524256u32 | (REG_X9 << 5)))
+                && emit_word(out, (2906653024u32 | (REG_X11 << 5)))
+                && emit_word(out, (2902589792u32 | (REG_X9 << 5)))
+                && emit_word(out, (2906718560u32 | (REG_X11 << 5)))
+                && emit_word(out, (2902655328u32 | (REG_X9 << 5)))),
+            // vyuv420_bt601_row64_to_rgba: 16x16px RGBA8 loop
+            52 -> (emit_word(out, enc_movz(REG_X12, 16, 0))
+                && emit_word(out, 1862329315u32)
+                && emit_word(out, (1285505024u32 | (REG_X10 << 5)))
+                && emit_word(out, (1281294336u32 | (REG_X9 << 5)))
+                && emit_word(out, 4043310476u32)
+                && emit_word(out, 1426063265u32)),
+            _ -> false
+        }
     }
 }
 

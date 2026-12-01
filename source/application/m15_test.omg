@@ -467,7 +467,16 @@ machine test_g10_arm64_neon_emit(
     cs.ok = false;
     let neg_un: bool = !|a64|::emit_arm64(prog, ir, cs, |a64|::ABI_WIN_ARM64, out);
 
-    words_ok && neg_un
+    // Positive packed NEON: asm { vpaddw / vpsraw / vudot / vclmul_step } -> OP_SIMD_PACKED -> AArch64 NEON words
+    let src_pk: [u8; 217] = "machine main() -> u64 { let a: i16x8 = Simd::splat(1i16); let b: i16x8 = Simd::splat(2i16); let mutable c: i16x8 = a; asm { vpaddw c, a, b } asm { vpsraw c, c, 2 } asm { vudot c, a, b } asm { vclmul_step c, a, b } 0 }";
+    let ok_pk_chk: bool = compile_and_check(@src_pk[..], ts, prog, mono, ir, cs, 1);
+    let ok_pk_emit: bool = ok_pk_chk && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_MACOS_ARM64, out) && (out.len & 3) == 0;
+
+    // Negative twin: vpsraw shift count 16 >= 16 must be refused
+    let src_pk_bad: [u8; 111] = "machine main() -> u64 { let a: i16x8 = Simd::splat(1i16); let mutable c: i16x8 = a; asm { vpsraw c, a, 16 } 0 }";
+    let neg_pk_bad: bool = !compile_and_check(@src_pk_bad[..], ts, prog, mono, ir, cs, 1);
+
+    words_ok && neg_un && ok_pk_emit && neg_pk_bad
 }
 
 // --- Layer 8 Dispatcher (10/10 groups) ---

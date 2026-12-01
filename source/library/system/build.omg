@@ -41,6 +41,7 @@ use targets/linux_x86_64/filesystem_impl.omg as linux_x86_64_filesystem_impl;
 use targets/linux_x86_64/posix_filesystem_impl.omg as linux_x86_64_posix_filesystem_impl;
 use targets/linux_x86_64/time_host_impl.omg as linux_x86_64_time_read;
 
+use targets/macos_arm64/arguments_impl.omg as macos_arm64_arguments_impl;
 use targets/macos_arm64/clock_impl.omg as macos_arm64_wait;
 use targets/macos_arm64/filesystem_impl.omg as macos_arm64_filesystem_impl;
 use targets/macos_arm64/posix_filesystem_impl.omg as macos_arm64_posix_filesystem_impl;
@@ -1201,7 +1202,23 @@ machine configure_arguments(builder: @mutable BuildPlan) {
 
     Build::select_provider::<|arguments|::CommandLine, |arguments|::EmptyCommandLine>(builder, linux_x86_64);
     Build::select_provider::<|arguments|::CommandLine, |arguments|::EmptyCommandLine>(builder, linux_arm64);
-    Build::select_provider::<|arguments|::CommandLine, |arguments|::EmptyCommandLine>(builder, macos_arm64);
+    Build::bind_native::<|macos_arm64_arguments_impl|::MacosArm64CommandLineIo::ns_get_argc>(builder, macos_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol {
+            install_name: "/usr/lib/libSystem.B.dylib", symbol: "__NSGetArgc"
+        } });
+    Build::bind_native::<|macos_arm64_arguments_impl|::MacosArm64CommandLineIo::ns_get_argv>(builder, macos_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol {
+            install_name: "/usr/lib/libSystem.B.dylib", symbol: "__NSGetArgv"
+        } });
+    Build::bind_native::<|macos_arm64_arguments_impl|::MacosArm64CommandLineIo::copy_bytes_8>(builder, macos_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol {
+            install_name: "/usr/lib/libSystem.B.dylib", symbol: "_memcpy"
+        } });
+    Build::bind_native::<|macos_arm64_arguments_impl|::MacosArm64CommandLineIo::copy_cstr_512>(builder, macos_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol {
+            install_name: "/usr/lib/libSystem.B.dylib", symbol: "_strlcpy"
+        } });
+    Build::select_provider::<|arguments|::CommandLine, |macos_arm64_arguments_impl|::MacosArm64CommandLine>(builder, macos_arm64);
     Build::select_provider::<|arguments|::CommandLine, |arguments|::EmptyCommandLine>(builder, macos_x86_64);
     Build::select_provider::<|arguments|::CommandLine, |arguments|::EmptyCommandLine>(builder, alpha_bootstrap);
 }

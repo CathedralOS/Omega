@@ -1,0 +1,113 @@
+use arguments.omg;
+use {omega}/language/core/numeric_conversion.omg as numeric;
+use {omega}/language/core/process_authority.omg as process;
+
+// Darwin libSystem command-line queries for macOS ARM64 (`_NSGetArgc`, `_NSGetArgv`).
+boundary trait MacosArm64CommandLineIo {
+    machine ns_get_argc() -> u64
+    reaches |process|::ProcessArguments;
+
+    machine ns_get_argv() -> u64
+    reaches |process|::ProcessArguments;
+
+    machine copy_bytes_8(destination: @mutable [u8; 8], source: u64, count: u64) -> u64
+    requires count <= 8
+    reaches |process|::ProcessArguments;
+
+    machine copy_cstr_512(destination: @mutable [u8; 512], source: u64, max_length: u64) -> u64
+    requires max_length > 0 && max_length <= 512
+    reaches |process|::ProcessArguments;
+}
+
+machine read_u32_le(bytes: @[u8; 8]) -> u64 {
+    |numeric|::widen_u8_to_u64(bytes[0])
+        | (|numeric|::widen_u8_to_u64(bytes[1]) << 8)
+        | (|numeric|::widen_u8_to_u64(bytes[2]) << 16)
+        | (|numeric|::widen_u8_to_u64(bytes[3]) << 24)
+}
+
+machine read_u64_le(bytes: @[u8; 8]) -> u64 {
+    |numeric|::widen_u8_to_u64(bytes[0])
+        | (|numeric|::widen_u8_to_u64(bytes[1]) << 8)
+        | (|numeric|::widen_u8_to_u64(bytes[2]) << 16)
+        | (|numeric|::widen_u8_to_u64(bytes[3]) << 24)
+        | (|numeric|::widen_u8_to_u64(bytes[4]) << 32)
+        | (|numeric|::widen_u8_to_u64(bytes[5]) << 40)
+        | (|numeric|::widen_u8_to_u64(bytes[6]) << 48)
+        | (|numeric|::widen_u8_to_u64(bytes[7]) << 56)
+}
+
+machine copy_arg_bytes(out_line: @mutable [u8; 4096], src: @[u8; 512], i: u64, remaining: u64, pos: u64) -> u64
+requires i <= 512 && remaining <= 512 && pos <= 4096
+ensures result <= 4096
+terminates by remaining {
+    transition remaining > 0 && i < 512 && pos < 4096 {
+        true -> {
+            out_line[pos] = src[i];
+            copy_arg_bytes(out_line, src, i + 1, remaining - 1, pos + 1)
+        },
+        false -> pos
+    }
+}
+
+public MacosArm64CommandLine satisfies |arguments|::CommandLine {
+    machine read_command_line(out_line: @mutable [u8; 4096]) -> u64
+    ensures result <= 4096
+    reaches |process|::ProcessArguments {
+        let argc_ptr: u64 = MacosArm64CommandLineIo::ns_get_argc();
+        let argv_ptr_ptr: u64 = MacosArm64CommandLineIo::ns_get_argv();
+        transition argc_ptr != 0 && argv_ptr_ptr != 0 {
+            true -> load_header(out_line, argc_ptr, argv_ptr_ptr),
+            false -> 0
+        }
+
+        machine load_header(out_line: @mutable [u8; 4096], argc_ptr: u64, argv_ptr_ptr: u64) -> u64
+        ensures result <= 4096
+        reaches |process|::ProcessArguments {
+            let mutable tmp: [u8; 8];
+            let _a: u64 = MacosArm64CommandLineIo::copy_bytes_8(@mutable tmp, argc_ptr, 4);
+            let argc_raw: u64 = read_u32_le(@tmp);
+            let _b: u64 = MacosArm64CommandLineIo::copy_bytes_8(@mutable tmp, argv_ptr_ptr, 8);
+            let argv_ptr: u64 = read_u64_le(@tmp);
+            let argc: u64 = match argc_raw <= 128 { true -> argc_raw, false -> 128 };
+            transition argc > 0 && argv_ptr != 0 {
+                true -> walk_args(out_line, argv_ptr, 0, argc, 0),
+                false -> 0
+            }
+        }
+
+        machine walk_args(out_line: @mutable [u8; 4096], argv_ptr: u64, idx: u64, remaining: u64, pos: u64) -> u64
+        requires idx <= 128 && remaining <= 128 && pos <= 4096
+        ensures result <= 4096
+        terminates by remaining
+        reaches |process|::ProcessArguments {
+            transition remaining > 0 && idx < 128 {
+                true -> {
+                    let mutable ptr_buf: [u8; 8];
+                    let offset: u64 = idx * 8;
+                    let slot_addr: u64 = argv_ptr +% offset;
+                    let _p: u64 = MacosArm64CommandLineIo::copy_bytes_8(@mutable ptr_buf, slot_addr, 8);
+                    let arg_ptr: u64 = read_u64_le(@ptr_buf);
+                    let next_pos: u64 = match arg_ptr != 0 {
+                        true -> {
+                            let mutable arg_buf: [u8; 512];
+                            let raw_len: u64 = MacosArm64CommandLineIo::copy_cstr_512(@mutable arg_buf, arg_ptr, 512);
+                            let arg_len: u64 = match raw_len < 512 { true -> raw_len, false -> 511 };
+                            let pos1: u64 = match idx > 0 && pos < 4096 {
+                                true -> {
+                                    out_line[pos] = 32;
+                                    pos + 1
+                                },
+                                false -> pos
+                            };
+                            copy_arg_bytes(out_line, @arg_buf, 0, arg_len, pos1)
+                        },
+                        false -> pos
+                    };
+                    walk_args(out_line, argv_ptr, idx + 1, remaining - 1, next_pos)
+                },
+                false -> pos
+            }
+        }
+    }
+}
