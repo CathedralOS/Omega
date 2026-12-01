@@ -1,5 +1,7 @@
 // Dispatching a trait method through a dynamic trait carrier (dyn / trait conformance) whose contract establishes result <= 88u64 preserves the return bound across the selector and data lanes, discharging exact subtraction 88u64 - result.
 // Expected exit: 0
+data PayloadCompute = machine(base: u64) -> u64 ensures result <= 89u64 reaches none;
+
 trait PayloadEvaluator {
     machine compute(base: u64) -> u64
     ensures result <= 89u64;
@@ -25,17 +27,17 @@ AlternateEvaluator satisfies PayloadEvaluator {
     { alternate_value(base) }
 }
 
-machine forward_to_nested(selector: dyn PayloadEvaluator, base: u64) -> u64 {
+machine forward_to_nested(selector: PayloadCompute, base: u64) -> u64 invokes selector {
     transition { _ -> evaluate(selector, base) }
-    machine evaluate(selected: dyn PayloadEvaluator, input: u64) -> u64 {
-        let result: u64 = PayloadEvaluator::compute(selected, input);
+    machine evaluate(selected: PayloadCompute, input: u64) -> u64 invokes selected {
+        let result: u64 = selected(input);
         88u64 - result
     }
 }
 
 machine main() crashes? Trap {
-    let first: dyn PayloadEvaluator = ActualEvaluator as dyn PayloadEvaluator;
-    let second: dyn PayloadEvaluator = AlternateEvaluator as dyn PayloadEvaluator;
+    let first: PayloadCompute = ActualEvaluator::compute;
+    let second: PayloadCompute = AlternateEvaluator::compute;
     let first_at_ten: u64 = forward_to_nested(first, 10u64);
     let first_at_twenty: u64 = forward_to_nested(first, 20u64);
     let second_at_ten: u64 = forward_to_nested(second, 10u64);
@@ -46,5 +48,5 @@ machine main() crashes? Trap {
         _ -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

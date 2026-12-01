@@ -303,6 +303,27 @@ fn named_value_source<'a>(
         return Ok(Some(NamedValueSource::Implementation(conformance)));
     }
     let nodes = program.symbols.symbols().nodes();
+    if path.static_application.is_valid() {
+        let Some(applied) = program
+            .expression_table
+            .static_member(path.static_application)
+        else {
+            return Err("applied named machine value lost its static application");
+        };
+        if applied
+            .application
+            .as_deref()
+            .is_some_and(|app| app.member.is_valid())
+        {
+            return Ok(None);
+        }
+        return Ok((nodes.is_valid(applied.symbol)
+            && matches!(
+                program.symbols.get(applied.symbol).kind,
+                symbols::SymbolKind::Machine | symbols::SymbolKind::State
+            ))
+        .then_some(NamedValueSource::Machine(applied.symbol)));
+    }
     Ok((nodes.is_valid(path.symbol)
         && matches!(
             program.symbols.get(path.symbol).kind,
@@ -509,7 +530,23 @@ pub(crate) fn prepare_named_value(
             .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
             .with_source_span(program.expression_table.source_span(value)));
     }
-    if !program.machine_callable_parameters(machine).is_empty() {
+    let (static_arguments, lifetime_arguments) = if path.static_application.is_valid() {
+        let applied = program
+            .expression_table
+            .static_member(path.static_application)
+            .ok_or_else(|| {
+                Diagnostic::error("applied named machine value lost its static application")
+                    .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
+                    .with_source_span(program.expression_table.source_span(value))
+            })?;
+        match applied.application.as_deref() {
+            Some(app) => (app.arguments.to_vec(), app.lifetime_arguments.to_vec()),
+            None => (Vec::new(), Vec::new()),
+        }
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    if program.machine_callable_parameters(machine).len() != static_arguments.len() {
         return Err(Diagnostic::error(
             "runtime machine value requires every static argument closed before construction",
         )
@@ -547,15 +584,64 @@ pub(crate) fn prepare_named_value(
     };
     let target = machine.symbol;
     let target_name = machine.name.clone();
-    let application =
+    let lifetime_parameters = machine.lifetime_parameters.clone();
+    let application = program.expression_table.retain_static_machine_application(
+        target,
+        target_name,
+        &static_arguments,
+    );
+    if !lifetime_arguments.is_empty() {
+        let bindings = lifetime_parameters
+            .iter()
+            .zip(lifetime_arguments.iter())
+            .map(
+                |(parameter, argument)| typed::static_applications::StaticMachineLifetimeBinding {
+                    parameter: parameter.clone(),
+                    argument: argument.clone(),
+                },
+            )
+            .collect::<Vec<_>>();
         program
             .expression_table
-            .retain_static_machine_application(target, target_name, &[]);
+            .set_static_machine_application_lifetimes(application, target, &bindings);
+    }
     let row = program
         .expression_table
         .static_machine_application_mut(application);
     row.lexical_owner = lexical_owner;
     row.binding_declaration = target;
+    let late_segments = program
+        .expression_table
+        .authored_selection_occurrences(value)
+        .filter(|occurrence| {
+            program
+                .authored_declaration_selections()
+                .get(*occurrence)
+                .is_some_and(|selection| {
+                    selection.kind()
+                        == crate::declaration_selection::AuthoredDeclarationSelectionKind::StaticPathSegment
+                        && selection.target()
+                            == crate::declaration_selection::AuthoredDeclarationSelectionTarget::LateBound(
+                                crate::declaration_selection::AuthoredDeclarationSelectionLateBinding::CheckedStaticPathSegment,
+                            )
+                })
+        })
+        .collect::<Vec<_>>();
+    for occurrence in late_segments {
+        program
+            .finalize_late_bound_authored_declaration_selection(
+                occurrence,
+                crate::declaration_selection::AuthoredDeclarationSelectionLateBinding::CheckedStaticPathSegment,
+                target,
+            )
+            .map_err(|reason| {
+                Diagnostic::error(format!(
+                    "named machine value cannot retain its static path selection: {reason:?}"
+                ))
+                .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
+                .with_source_span(program.expression_table.source_span(value))
+            })?;
+    }
     *program.expression_table.expression_mut(value) =
         ExpressionNode::MachineValue(typed::callable_values::MachineValue {
             type_reference: destination,

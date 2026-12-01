@@ -132,11 +132,23 @@ fn prepare_inner(
                     }
                     continue;
                 }
+                let static_arguments = if call.authored_machine_application.is_valid() {
+                    let retained = program
+                        .expression_table
+                        .static_machine_application_arguments(call.authored_machine_application);
+                    if retained.len() >= call.machine_arguments.len() {
+                        retained
+                    } else {
+                        &call.machine_arguments
+                    }
+                } else {
+                    &call.machine_arguments
+                };
                 collect_call_destinations(
                     program,
                     call.target_symbol,
                     call.runtime_call.map(|binding| binding.contract),
-                    &call.machine_arguments,
+                    static_arguments,
                     arguments,
                     &mut calls,
                 );
@@ -207,14 +219,30 @@ fn prepare_inner(
                             }
                         }
                     }
-                    StatementNode::Call(call) => collect_call_destinations(
-                        program,
-                        call.target_symbol,
-                        call.runtime_call.map(|binding| binding.contract),
-                        &call.machine_arguments,
-                        program.statement_table.expression_handles(call.arguments),
-                        &mut calls,
-                    ),
+                    StatementNode::Call(call) => {
+                        let static_arguments = if call.authored_machine_application.is_valid() {
+                            let retained = program
+                                .expression_table
+                                .static_machine_application_arguments(
+                                    call.authored_machine_application,
+                                );
+                            if retained.len() >= call.machine_arguments.len() {
+                                retained
+                            } else {
+                                &call.machine_arguments
+                            }
+                        } else {
+                            &call.machine_arguments
+                        };
+                        collect_call_destinations(
+                            program,
+                            call.target_symbol,
+                            call.runtime_call.map(|binding| binding.contract),
+                            static_arguments,
+                            program.statement_table.expression_handles(call.arguments),
+                            &mut calls,
+                        );
+                    }
                     StatementNode::Expression(value)
                         if state.return_type.is_valid() && Some(statement) == state_result =>
                     {

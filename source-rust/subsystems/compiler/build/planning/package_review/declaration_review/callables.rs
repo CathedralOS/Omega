@@ -750,11 +750,24 @@ pub(in crate::planning::package_review) fn body_effects(
     body: &terminal_psi::TerminalMachine,
     original: &terminal_psi::UnoptimizedMachineBehavior,
 ) -> Result<([Vec<ServiceId>; 2], [bool; 2]), Vec<Diagnostic>> {
-    if body.callable_invocations().next().is_some() {
-        return Err(unavailable("the callable’s indirect call effects"));
-    }
     let mut rows = [Vec::new(), Vec::new()];
     let mut operational = [false; 2];
+    for call in body.callable_invocations() {
+        let envelope = &module
+            .execution
+            .callables
+            .contract(call.inputs.contract)
+            .ok_or_else(|| unavailable("the callable’s indirect call effects"))?
+            .envelope;
+        rows[0].extend_from_slice(&envelope.service_reach);
+        for invocation in &envelope.invocations {
+            if let Some(service) = invocation.service() {
+                rows[1].push(*service);
+            }
+        }
+        operational[0] |= envelope.suspends;
+        operational[1] |= envelope.blocks;
+    }
     let mut include = |callee, required| -> Result<(), Vec<Diagnostic>> {
         let ([reach, entries], [may_suspend, may_block]) = contribution(module, callee, required)?;
         rows[0].extend_from_slice(reach);

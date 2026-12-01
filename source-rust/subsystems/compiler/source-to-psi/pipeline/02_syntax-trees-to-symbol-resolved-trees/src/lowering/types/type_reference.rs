@@ -486,11 +486,16 @@ fn lower_type_reference_node(
                 .runtime_callable_contracts
                 .append(Default::default());
             lowerer.runtime_callable_scopes.retain(contract);
-            let lowered = crate::lowering::state::lower_state_signature_node(
-                lowerer,
-                syntax_trees,
-                syntax_trees.items.state_signature(*signature),
-            )?;
+            let exposure = lowerer.current_authored_expression_exposure.unwrap_or(
+                crate::declaration_selection::AuthoredDeclarationSelectionExposure::PrivateImplementation,
+            );
+            let lowered = lowerer.with_authored_expression_exposure(exposure, |lowerer| {
+                crate::lowering::state::lower_state_signature_node(
+                    lowerer,
+                    syntax_trees,
+                    syntax_trees.items.state_signature(*signature),
+                )
+            })?;
             lowerer.runtime_callable_scopes.bind(
                 lowered.callable_scope,
                 crate::names::runtime_callable_scopes::CallableScopeOwner::Signature(

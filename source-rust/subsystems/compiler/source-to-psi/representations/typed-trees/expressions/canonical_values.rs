@@ -179,19 +179,41 @@ fn materialize_static_callable(
                 .runtime_callable_contract(*contract)
                 .signature
                 .symbol;
-            let (owner, signature) = program.trait_machine_signature(expected)?;
-            if program.trait_requirement_callable_identity_text(owner, signature)
-                != expected_identity
+            if let Some((owner, signature)) = program.trait_machine_signature(expected) {
+                if program.trait_requirement_callable_identity_text(owner, signature)
+                    != expected_identity
+                {
+                    return None;
+                }
+                let conformance = program
+                    .owned_conformance_realization(machine_symbol)
+                    .filter(|(_, row)| row.requirement == expected)
+                    .map_or(symbols::SymbolHandle::invalid(), |(origin, _)| {
+                        origin.symbol
+                    });
+                (conformance, expected)
+            } else if let Some((origin, row)) =
+                program.owned_conformance_realization(machine_symbol)
+                && (program
+                    .trait_machine_signature(row.requirement)
+                    .is_some_and(|(owner, signature)| {
+                        program.trait_requirement_callable_identity_text(owner, signature)
+                            == expected_identity
+                    })
+                    || program
+                        .runtime_callable_index_identity(
+                            *contract,
+                            crate::source_state::type_identity::IndexIdentityArgument::Subject(
+                                row.requirement,
+                            ),
+                            &[],
+                        )
+                        .is_ok_and(|identity| identity == expected_identity))
             {
+                (origin.symbol, row.requirement)
+            } else {
                 return None;
             }
-            let conformance = program
-                .owned_conformance_realization(machine_symbol)
-                .filter(|(_, row)| row.requirement == expected)
-                .map_or(symbols::SymbolHandle::invalid(), |(origin, _)| {
-                    origin.symbol
-                });
-            (conformance, expected)
         }
         None => (
             symbols::SymbolHandle::invalid(),

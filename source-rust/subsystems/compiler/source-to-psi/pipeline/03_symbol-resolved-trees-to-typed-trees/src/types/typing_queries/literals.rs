@@ -149,6 +149,11 @@ pub(crate) fn scoped_expression_type_reference(
                         )
                 }) {
                     None
+                } else if let Some(constant) = program.named_const_declaration(path) {
+                    constant
+                        .declared_type
+                        .is_valid()
+                        .then_some(constant.declared_type)
                 } else {
                     program.first_named_value_declared_type(path.symbol, path.head_symbol)
                 }

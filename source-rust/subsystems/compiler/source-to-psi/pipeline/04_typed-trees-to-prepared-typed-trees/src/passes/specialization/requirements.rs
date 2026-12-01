@@ -220,6 +220,7 @@ pub(super) fn apply_requirement(
                     call.receiver_symbol = conformance_symbol;
                 }
             }
+            Site::MachineValue(_) => {}
         }
         program
             .expression_table

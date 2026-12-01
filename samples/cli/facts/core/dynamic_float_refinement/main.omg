@@ -1,4 +1,5 @@
 // Expected exit: 0.
+data FractionGet = machine() -> f64 ensures result >= 0.0 && result <= 0.5 reaches none;
 trait Fraction {
     machine get() -> f64 ensures result >= 0.0 && result <= 0.5;
 }
@@ -6,12 +7,12 @@ Quarter satisfies Fraction {
     machine get() -> f64 ensures result >= 0.25 && result <= 0.25 { 0.25 }
 }
 machine main() crashes? Trap {
-    let selected: dyn Fraction = Quarter as dyn Fraction;
-    let observed: f64 = Fraction::get(selected);
+    let selected: FractionGet = Quarter::get;
+    let observed: f64 = selected();
     transition observed == 0.25 {
         true -> done(),
         _ -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

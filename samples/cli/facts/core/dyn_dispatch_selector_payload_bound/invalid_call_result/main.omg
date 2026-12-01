@@ -1,5 +1,7 @@
 // Dispatching a trait method through a dynamic trait carrier (dyn / trait conformance) whose contract establishes result <= 88u64 preserves the return bound across the selector and data lanes, discharging exact subtraction 88u64 - result.
 // Expected exit: 0
+data PayloadCompute = machine(base: u64) -> u64 ensures result <= 89u64 reaches none;
+
 trait PayloadEvaluator {
     machine compute(base: u64) -> u64
     ensures result <= 89u64;
@@ -25,25 +27,25 @@ AlternateEvaluator satisfies PayloadEvaluator {
     { alternate_value(base) }
 }
 
-machine acquire(first: bool) -> dyn PayloadEvaluator {
+machine acquire(first: bool) -> PayloadCompute {
     match first {
-        true -> ActualEvaluator as dyn PayloadEvaluator,
-        _ -> AlternateEvaluator as dyn PayloadEvaluator,
+        true -> ActualEvaluator::compute,
+        _ -> AlternateEvaluator::compute,
     }
 }
 
 machine main() crashes? Trap {
-    let first: dyn PayloadEvaluator = acquire(true);
-    let second: dyn PayloadEvaluator = acquire(false);
-    let first_at_ten: u64 = 88u64 - PayloadEvaluator::compute(first, 10u64);
-    let first_at_twenty: u64 = 88u64 - PayloadEvaluator::compute(first, 20u64);
-    let second_at_ten: u64 = 88u64 - PayloadEvaluator::compute(second, 10u64);
-    let second_at_twenty: u64 = 88u64 - PayloadEvaluator::compute(second, 20u64);
+    let first: PayloadCompute = acquire(true);
+    let second: PayloadCompute = acquire(false);
+    let first_at_ten: u64 = 88u64 - first(10u64);
+    let first_at_twenty: u64 = 88u64 - first(20u64);
+    let second_at_ten: u64 = 88u64 - second(10u64);
+    let second_at_twenty: u64 = 88u64 - second(20u64);
     transition first_at_ten == 50u64 && first_at_twenty == 60u64
         && second_at_ten == 40u64 && second_at_twenty == 30u64 {
         true -> done(),
         _ -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

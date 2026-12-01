@@ -1,11 +1,9 @@
 # dyn_generic_requirement
 
-`dyn Shape<Item>` selector: `Primary as dyn
-Shape<Item>` erases a named implementation;
-`Shape::code<16>(selected, @item)` routes calls
-through it. A requirement `where Width == 16 || Width
-== 32` finite-disjunction materializes every roster
-tuple's realization on selection alone.
+Machine values for applied generic conformance members: `Primary::code::<16>`
+and `Primary::code::<32>` select closed specializations of a finite generic
+trait requirement (`requires Width == 16 || Width == 32`) into
+`ShapeCode<Item>` values and invoke them through the callable.
 
 Compile-checked only: no standard-library dependency and
 no `Main::exit` — run a check target, not native.
