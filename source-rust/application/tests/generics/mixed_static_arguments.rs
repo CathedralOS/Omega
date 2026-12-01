@@ -949,8 +949,8 @@ machine drive<'back, 'exec, 'slot>(
 }
 
 machine main() blocks? crashes? Trap crashes? Abort terminates? {
-    let mutable shared_slot: |reply|::ReplySlot = |reply|::new_slot();
-    let mutable mut_slot: |reply|::ReplySlot = |reply|::new_slot();
+    let mutable shared_slot: |reply|::ReplySlot = |reply|::ReplySlot { anchor: 0u8 };
+    let mutable mut_slot: |reply|::ReplySlot = |reply|::ReplySlot { anchor: 0u8 };
     let mutable retained: [u8; 512];
     let mutable exec: [u8; 4096];
     let total: u32 = blocks? drive(@mutable shared_slot, @mutable mut_slot, @mutable retained[..], @mutable exec[..]);
