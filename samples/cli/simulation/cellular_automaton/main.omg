@@ -55,7 +55,7 @@ ensures cells[selected] >= 0 && cells[selected] <= 1
 {}
 
 data Main
-requires cells_valid(@self.cells) == true && cells_valid(@self.next) == true
+requires cells_valid(@self.cells[..]) == true && cells_valid(@self.next[..]) == true
 requires self.gen >= 0 && self.gen <= 32
 requires self.rp >= 0 && self.rp <= 65
 requires self.window >= 0 && self.window <= 7
@@ -130,7 +130,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |clock|:
         transition { _ -> blocks? render_loop(main) }
     }
     machine emit(main: @mutable Main) blocks? {
-        |console|::Console::write_line(main.line);
+        |console|::Console::write_line(@main.line[..]);
         transition { _ -> blocks? scan_init(main) }
     }
 
