@@ -460,15 +460,15 @@ fn boundary_operator_family_projects_every_coordinate_and_rejects_partial_covera
     use semantic_vocabulary::source_selections::{CompositionMode, ProductTarget};
 
     let product = "public data Buffer {}
-public boundary operator [] Buffer::index(items: @Buffer, index: u32) -> u8;
-public boundary operator [] Buffer::index(items: @Buffer, index: u64) -> u8;
+public boundary machine [] BufferOps::index(items: @Buffer, index: u32) -> u8;
+public boundary machine [] BufferOps::index(items: @Buffer, index: u64) -> u8;
 public trait One { machine narrow(items: @Buffer, index: u32) -> u8; }
 public trait Two {
     machine narrow(items: @Buffer, index: u32) -> u8;
     machine wide(items: @Buffer, index: u64) -> u8;
 }
-machine narrow_impl(items: @Buffer, index: u32) -> u8 satisfies Buffer::index { 1u8 }
-machine wide_impl(items: @Buffer, index: u64) -> u8 satisfies Buffer::index { 2u8 }
+machine narrow_impl(items: @Buffer, index: u32) -> u8 satisfies BufferOps::index { 1u8 }
+machine wide_impl(items: @Buffer, index: u64) -> u8 satisfies BufferOps::index { 2u8 }
 public Narrow satisfies One { One::narrow = narrow_impl; }
 public Both satisfies Two { Two::wide = wide_impl; Two::narrow = narrow_impl; }
 public AltBoth satisfies Two { Two::wide = wide_impl; Two::narrow = narrow_impl; }";
@@ -476,6 +476,7 @@ public AltBoth satisfies Two { Two::wide = wide_impl; Two::narrow = narrow_impl;
     let typed_trees = fixture.source.trees();
     let mut coordinates: Vec<_> = typed_trees
         .all_operators()
+        .chain(typed_trees.machine_token_bindings())
         .filter(|operator| operator.is_boundary)
         .map(|operator| {
             let coordinate = typed_trees.boundary_operator_requirement_callable_identity(operator);

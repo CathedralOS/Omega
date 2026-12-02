@@ -587,54 +587,33 @@ fn parses_guarded_crash_buckets_on_machines_and_requirements() {
 }
 
 #[test]
-fn parses_guarded_crash_bucket_on_operator_contract() {
-    let source = r#"
-        operator / divide(numerator: i32, denominator: i32) -> i32
-        crashes Trap
-            denominator == 0;
-    "#;
-    let parsed = crate::tests::parse_source(source);
-    let operator = crate::tests::root_operator(&parsed, "operator item");
-    let [contract] = parsed.items.capability_contracts(operator.contracts) else {
-        panic!("operator should carry one crash bucket");
-    };
-    let CapabilityContractKind::Crashes { cause, .. } = &contract.kind else {
-        panic!("operator contract should be a crash bucket");
-    };
-    assert_eq!(*cause, CrashCause::Trap);
-    assert_eq!(parsed.items.proof_facts(contract.facts).len(), 1);
-    let keyword = contract
-        .keyword_source_span
-        .expect("operator crash keyword span");
-    assert_eq!(&source[keyword.span.start..keyword.span.end], "crashes");
-}
-
-#[test]
-fn parses_fixed_operator_tokens_in_declaration_heads() {
-    let source = r#"
-        public operator + add(left: i32, right: i32) -> i32;
-        boundary operator [] Slice::index(items: @[u8], index: u64) -> u8;
-        boundary operator [..] Slice::range(items: @[u8], start: u64, end: u64) -> @[u8];
-        operator named(left: i32, right: i32) -> i32;
-    "#;
-    let parsed = crate::tests::parse_source(source);
-    let operators = crate::tests::root_operators(&parsed);
-
-    assert_eq!(operators.len(), 4);
-    assert!(operators[0].is_public);
-    assert!(operators[1..].iter().all(|operator| !operator.is_public));
-    assert_eq!(operators[0].spelling, Some(OperatorSpelling::Add));
-    assert_eq!(operators[1].spelling, Some(OperatorSpelling::Index));
-    assert_eq!(operators[2].spelling, Some(OperatorSpelling::Range));
-    assert_eq!(operators[3].spelling, None);
-}
-
-#[test]
-fn rejects_retired_operator_spelling_clause() {
-    let source = "operator add(left: i32, right: i32) -> i32 spelling +;";
-    let error = crate::tests::parse_error(source);
-
-    crate::tests::expect_error(&error, "expected `;`");
+fn rejects_retired_root_operator_declarations() {
+    for (source, expected) in [
+        (
+            "public operator + add(left: i32, right: i32) -> i32;",
+            "standalone `operator` declarations are retired",
+        ),
+        (
+            "operator named(left: i32, right: i32) -> i32;",
+            "standalone `operator` declarations are retired",
+        ),
+        (
+            "boundary operator [] Slice::index(items: @[u8], index: u64) -> u8;",
+            "standalone `boundary operator` declarations are retired",
+        ),
+        (
+            "public boundary operator [..] Slice::range(items: @[u8], start: u64, end: u64) -> @[u8];",
+            "standalone `boundary operator` declarations are retired",
+        ),
+    ] {
+        let error = crate::tests::parse_error(source);
+        assert_eq!(
+            error.kind,
+            diagnostics::ParseRefusalKind::RetiredSyntax,
+            "{source}: {error:?}"
+        );
+        crate::tests::expect_error(&error, expected);
+    }
 }
 
 #[test]
@@ -680,7 +659,7 @@ fn rejects_malformed_operator_tokens_on_machine_declarations() {
         ),
         (
             "machine () add(left: i32) -> i32 { left }",
-            "unknown operator spelling `()`",
+            "unknown operator spelling",
         ),
         (
             "machine += add(left: i32, right: i32) -> i32 { left }",
@@ -692,7 +671,7 @@ fn rejects_malformed_operator_tokens_on_machine_declarations() {
         ),
         (
             "machine + + add(left: i32, right: i32) -> i32 { left }",
-            "expected identifier",
+            "unknown operator spelling `++`",
         ),
         (
             "machine + add(left: i32, right: i32) -> i32 satisfies Math::add { left }",
@@ -735,16 +714,16 @@ fn rejects_retired_provider_item_and_operator_clause() {
     crate::tests::expect_error(&error, "expected one of");
 
     let error = crate::tests::parse_error(
-        "boundary operator [] Slice::index(items: @[u8], index: u64) -> u8 provider Slice;",
+        "boundary machine [] Slice::index(items: @[u8], index: u64) -> u8 provider Slice;",
     );
-    crate::tests::expect_error(&error, "expected `;`");
+    crate::tests::expect_error(&error, "found identifier `provider`");
 }
 
 #[test]
 fn rejects_unknown_or_multiple_fixed_operator_tokens() {
     for source in [
-        "operator && both(left: bool, right: bool) -> bool;",
-        "operator + - ambiguous(left: i32, right: i32) -> i32;",
+        "boundary machine && both(left: bool, right: bool) -> bool;",
+        "boundary machine + - ambiguous(left: i32, right: i32) -> i32;",
     ] {
         let tokens = Lexer::new(source)
             .tokenize()

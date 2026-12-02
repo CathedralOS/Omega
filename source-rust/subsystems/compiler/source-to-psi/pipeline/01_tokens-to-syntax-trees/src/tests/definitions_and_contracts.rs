@@ -160,7 +160,6 @@ fn parses_domain_requires_and_access_policy_independently() {
     let policy = domain.access_policy.as_ref().expect("the access policy");
     let application = policy.application.as_ref().expect("static arguments");
     assert_eq!(application.arguments.len(), 2);
-    assert!(domain.operators.is_empty());
 }
 
 #[test]
@@ -373,7 +372,7 @@ fn rejects_nested_domain_operators_with_top_level_home_guidance() {
     assert!(
         error
             .message
-            .contains("`operator Type::Domain::operation ...`")
+            .contains("`machine <op> Type::Domain::operation ...`")
     );
 }
 
@@ -430,7 +429,6 @@ fn parses_transparent_domain_alias_as_an_independent_record() {
     assert_eq!(paths, ["Socket::Connected", "Socket::Authenticated"]);
     assert_eq!(domain.predicate_presence, DomainPredicatePresence::Absent);
     assert!(domain.facts.is_empty());
-    assert!(domain.operators.is_empty());
 }
 
 #[test]
@@ -1829,9 +1827,7 @@ fn declaration_lookahead_rewinds_private_rows_and_preserves_source_custody() {
         ("operator < limit;", false),
         ("domain[0] > 0;", false),
         ("operator + invoke::<Outer<Inner<i32>>>(limit) > 0;", false),
-        ("operator + add(left: i32, right: i32) -> i32;", true),
         ("public domain [u8; (1 + 2)]::Bytes requires true;", true),
-        ("operator + add(left: ) -> i32;", false),
         ("domain [u8; ]::Bytes;", false),
     ] {
         let tokens = Lexer::new(source).tokenize().expect("lookahead tokens");

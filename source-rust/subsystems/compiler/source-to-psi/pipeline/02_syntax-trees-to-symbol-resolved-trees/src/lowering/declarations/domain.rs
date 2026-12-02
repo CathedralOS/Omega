@@ -8,7 +8,6 @@ use crate::lowering::expression::lower_expression_into_table;
 use crate::lowering::expression::lower_static_machine_argument;
 use crate::lowering::lowerer::Lowerer;
 use crate::lowering::name::lower_name;
-use crate::lowering::operator::lower_operator_definition;
 use crate::lowering::type_reference::lower_child_type_references;
 use crate::lowering::type_reference::lower_type_reference_handle;
 use crate::source_resolved::domain::{
@@ -33,10 +32,7 @@ pub(crate) fn lower_domain_definition(
         .as_ref()
         .map(|alias| lower_domain_alias(lowerer, syntax_trees, alias));
     let facts = lower_proof_facts(lowerer, syntax_trees, domain.facts)?;
-    let operators = lowerer.with_authored_expression_exposure(
-        crate::declaration_selection::AuthoredDeclarationSelectionExposure::PrivateImplementation,
-        |lowerer| lower_domain_operators(lowerer, syntax_trees, domain.operators),
-    )?;
+    let operators = arena::HandleSpan::empty();
 
     let mut semantic_identity = lowerer
         .sources
@@ -159,26 +155,6 @@ fn lower_domain_alias(
         })
         .collect();
     DomainAliasDefinition { constituents }
-}
-
-fn lower_domain_operators(
-    lowerer: &mut Lowerer,
-    syntax_trees: &SyntaxTrees,
-    operators: arena::HandleSpan<syntax::item::OperatorDefinition>,
-) -> Result<arena::HandleSpan<crate::source_resolved::operator::OperatorDefinition>, Diagnostic> {
-    let mut span = arena::HandleSpan::empty();
-
-    for operator in syntax_trees.items.operators(operators) {
-        let operator = lower_operator_definition(lowerer, syntax_trees, operator)?;
-        lowerer
-            .symbol_resolved_trees
-            .tables
-            .declarations
-            .operator_definitions
-            .append_to_span(&mut span, operator);
-    }
-
-    Ok(span)
 }
 
 pub(crate) fn lower_proof_facts(

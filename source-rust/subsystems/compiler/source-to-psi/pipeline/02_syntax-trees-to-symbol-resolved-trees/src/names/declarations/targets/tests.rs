@@ -383,24 +383,25 @@ fn module_receiver_call_resolves_a_qualified_operator() {
     let call = resolved_call_in(
         "kit",
         r#"
-        operator kit::combine(left: i32, right: i32) -> i32;
-        machine caller() -> i32 { kit.combine() }
+        data Item {}
+        boundary machine + kit::combine(left: Item, right: Item) -> Item;
+        machine caller() -> Item { kit.combine() }
         "#,
         "combine",
     );
     assert!(call.target_symbol.is_valid());
-    assert_eq!(call.symbols_kind, SymbolKind::Operator);
-    assert_eq!(call.state_name, "kit::combine");
+    assert_eq!(call.symbols_kind, SymbolKind::State);
+    assert_eq!(call.state_name, "combine");
 }
 
 #[test]
 fn file_qualified_call_selects_its_operator() {
     let call = resolved_file_call(
-        "operator combine(left: i32, right: i32) -> i32;",
+        "data Item {}\nboundary machine + combine(left: Item, right: Item) -> Item;",
         "|kit|::combine",
     );
-    assert_eq!(call.symbols_kind, SymbolKind::Operator);
-    assert_eq!(call.state_name, "combine");
+    assert_eq!(call.symbols_kind, SymbolKind::State);
+    assert_eq!(call.state_name, "entry");
 }
 
 #[test]

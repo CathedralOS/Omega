@@ -308,6 +308,7 @@ pub fn product_candidates(
             .chain(
                 program
                     .all_operators()
+                    .chain(program.machine_token_bindings())
                     .filter(|operator| operator.is_boundary)
                     .map(|operator| (operator.symbol, operator.is_public)),
             )

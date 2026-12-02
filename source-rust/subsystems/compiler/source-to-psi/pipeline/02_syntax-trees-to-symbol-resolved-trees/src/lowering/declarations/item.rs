@@ -18,7 +18,6 @@ use crate::lowering::machine::lower_machine_into;
 use crate::lowering::measure::lower_measure_definition;
 use crate::lowering::name::lower_name;
 use crate::lowering::name::lower_names;
-use crate::lowering::operator::lower_operator_definition;
 use crate::lowering::proposition::lower_proposition_definition;
 use crate::lowering::trait_definition::lower_trait_definition;
 use crate::lowering::type_reference::lower_child_type_references;
@@ -52,9 +51,6 @@ pub(crate) fn lower_item(
         }
         Item::Trait(_) => CallableScopeOwner::Trait(trait_ordinal),
         Item::Conformance(_) => CallableScopeOwner::Conformance(conformance_ordinal),
-        Item::Operator(_) => {
-            CallableScopeOwner::Operator(lowerer.symbol_resolved_trees.operators.len())
-        }
         Item::Machine(machine)
             if crate::lowering::machine_supply::is_bare_bodyless_signature(machine) =>
         {
@@ -266,10 +262,6 @@ fn lower_item_with_exposure(
             let measure = lower_measure_definition(lowerer, syntax_trees, measure)?;
             lowerer.symbol_resolved_trees.measures.push(measure);
         }
-        Item::Operator(operator) => {
-            let operator = lower_operator_definition(lowerer, syntax_trees, operator)?;
-            lowerer.symbol_resolved_trees.operators.push(operator);
-        }
         Item::Proposition(proposition) => {
             let proposition = lower_proposition_definition(lowerer, syntax_trees, proposition)?;
             lowerer.symbol_resolved_trees.propositions.push(proposition);
@@ -423,7 +415,6 @@ fn item_expression_exposure(item: &Item) -> AuthoredDeclarationSelectionExposure
         syntax::item::Item::Machine(machine) => {
             crate::lowering::machine::machine_interface_exposure(machine)
         }
-        syntax::item::Item::Operator(operator) if operator.is_public => Exposure::PublicInterface,
         syntax::item::Item::Trait(definition) if definition.is_public => Exposure::PublicInterface,
         _ => Exposure::PrivateImplementation,
     }

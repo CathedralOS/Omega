@@ -213,3 +213,61 @@ machine main() {
         "false result predicate must reject independently of operator selection"
     );
 }
+
+#[test]
+fn f64_and_i32_domain_operators_lower_through_declared_machines() {
+    let scratch = TemporaryDirectory::create("f64-i32-domain-ops", false).unwrap();
+    let main_path = scratch.path().join("main.omg");
+    let positive = r#"
+domain f64::Scaled;
+public machine + f64::Scaled::add(left: f64 in f64::Scaled, right: f64 in f64::Scaled) -> f64 in f64::Scaled {
+    ((left as - f64::Scaled) + (right as - f64::Scaled)) as + f64::Scaled
+}
+
+domain i32::Meters requires self >= 0;
+public machine + i32::Meters::add(left: i32 in i32::Meters, right: i32 in i32::Meters) -> i32 in i32::Meters
+requires (left as - i32::Meters) <= 1000 && (right as - i32::Meters) <= 1000
+{
+    ((left as - i32::Meters) + (right as - i32::Meters)) as + i32::Meters
+}
+
+machine main() crashes? Trap {
+    let fa: f64 in f64::Scaled = 1.5f64 as + f64::Scaled;
+    let fb: f64 in f64::Scaled = 2.5f64 as + f64::Scaled;
+    let fc: f64 in f64::Scaled = fa + fb;
+    let ia: i32 in i32::Meters = 12i32 as + i32::Meters;
+    let ib: i32 in i32::Meters = 30i32 as + i32::Meters;
+    let ic: i32 in i32::Meters = ia + ib;
+    transition (fc as - f64::Scaled) == 4.0f64 && (ic as - i32::Meters) == 42i32 {
+        true -> done(),
+        false -> bad()
+    }
+    machine done() {}
+    machine bad() crashes? Trap { crash Trap; }
+}
+"#;
+    std::fs::write(&main_path, positive).unwrap();
+    let output = project::omega(scratch.path(), &["run", "main.omg"]);
+    assert!(
+        output.status.success(),
+        "expected f64 in D and i32 in D declared operators to succeed in Psi, got: {output:?}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    // Negative twin: without a declared operator for `f64 in f64::Scaled`,
+    // `fa + fb` must reject rather than falling back to bare `f64 +`.
+    let negative = r#"
+domain f64::Scaled;
+machine main() {
+    let fa: f64 in f64::Scaled = 1.5f64 as + f64::Scaled;
+    let fb: f64 in f64::Scaled = 2.5f64 as + f64::Scaled;
+    let _fc: f64 in f64::Scaled = fa + fb;
+}
+"#;
+    std::fs::write(&main_path, negative).unwrap();
+    let refused = project::omega(scratch.path(), &["run", "main.omg"]);
+    assert!(
+        !refused.status.success(),
+        "undeclared `f64 in f64::Scaled` addition must reject rather than falling back to bare f64 +"
+    );
+}

@@ -39,7 +39,6 @@ pub enum Item {
     Data(DataDefinition),
     Domain(DomainDefinition),
     Measure(MeasureDefinition),
-    Operator(OperatorDefinition),
     Package(PackageDeclaration),
     Proposition(PropositionDefinition),
     Use(UseItem),
@@ -198,7 +197,6 @@ paged_roster! {
         arena data_members: DataMember,
         arena data_payload_fields: DataField,
         arena trait_fields: DataField,
-        arena operators: OperatorDefinition,
         arena measures: MeasureDefinition,
         arena proof_facts: ProofFact,
         arena proof_fact_source_spans: Option<source_text::SourceSpan>,
@@ -390,10 +388,6 @@ impl ItemTable {
 
     pub fn trait_fields(&self, span: HandleSpan<DataField>) -> &[DataField] {
         self.declaration_storage.trait_fields.span_or_empty(span)
-    }
-
-    pub fn operators(&self, span: HandleSpan<OperatorDefinition>) -> &[OperatorDefinition] {
-        self.declaration_storage.operators.span_or_empty(span)
     }
 
     pub fn measures(&self, span: HandleSpan<MeasureDefinition>) -> &[MeasureDefinition] {
@@ -645,10 +639,6 @@ impl ItemTable {
 
     pub fn append_trait_field(&mut self, field: DataField) -> Handle<DataField> {
         self.declaration_storage.trait_fields.append(field)
-    }
-
-    pub fn append_operator(&mut self, operator: OperatorDefinition) -> Handle<OperatorDefinition> {
-        self.declaration_storage.operators.append(operator)
     }
 
     pub fn append_proof_fact(&mut self, fact: ProofFact) -> Handle<ProofFact> {

@@ -392,6 +392,7 @@ fn declaration<'a>(
                 if !typed.symbols.symbols().nodes().is_valid(coordinate.symbol)
                     || !typed
                         .operator_definition_by_symbol(coordinate.symbol)
+                        .or_else(|| typed.machine_token_binding_by_symbol(coordinate.symbol))
                         .is_some_and(|operator| operator.is_boundary)
                 {
                     return Err(diagnostic(

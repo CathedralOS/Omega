@@ -21,7 +21,6 @@ pub struct DomainDefinition {
     pub classification: Option<language_core::DomainClassification>,
     pub predicate_presence: language_core::DomainPredicatePresence,
     pub facts: HandleSpan<ProofFact>,
-    pub operators: HandleSpan<OperatorDefinition>,
 }
 
 #[derive(
@@ -52,7 +51,6 @@ impl Default for DomainDefinition {
             classification: None,
             predicate_presence: language_core::DomainPredicatePresence::Absent,
             facts: HandleSpan::empty(),
-            operators: HandleSpan::empty(),
         }
     }
 }

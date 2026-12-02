@@ -136,7 +136,7 @@ pub(crate) fn parse_domain_definition<'tokens, 'source>(
             .join("::"),
         domain_name.source_span(),
     );
-    let (alias, access_policy, predicate_presence, facts, operators, input) = if input
+    let (alias, access_policy, predicate_presence, facts, input) = if input
         .at_punctuation(PunctuationKind::Equal)
     {
         if refinement_parent.is_some() {
@@ -149,7 +149,6 @@ pub(crate) fn parse_domain_definition<'tokens, 'source>(
             Some(alias),
             None,
             DomainPredicatePresence::Absent,
-            HandleSpan::empty(),
             HandleSpan::empty(),
             input,
         )
@@ -174,14 +173,7 @@ pub(crate) fn parse_domain_definition<'tokens, 'source>(
         };
         let (access_policy, input) =
             parse_domain_access_policy(syntax_trees, input, predicate_presence.is_present())?;
-        (
-            None,
-            access_policy,
-            predicate_presence,
-            facts,
-            HandleSpan::empty(),
-            input,
-        )
+        (None, access_policy, predicate_presence, facts, input)
     };
 
     Ok((
@@ -197,7 +189,6 @@ pub(crate) fn parse_domain_definition<'tokens, 'source>(
             classification,
             predicate_presence,
             facts,
-            operators,
         },
         input,
     ))
@@ -381,7 +372,7 @@ fn parse_domain_access_policy<'tokens, 'source>(
         if body.at_contextual("operator") || body.at_contextual("boundary") {
             return Err(body.error_here(
                 "domain operators must be ordinary top-level declarations; write \
-                 `operator Type::Domain::operation ...` outside the domain declaration",
+                 `machine <op> Type::Domain::operation ...` outside the domain declaration",
             ));
         }
         return Err(body.error_here(

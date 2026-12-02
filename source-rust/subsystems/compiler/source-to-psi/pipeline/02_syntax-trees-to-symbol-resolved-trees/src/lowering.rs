@@ -17,8 +17,7 @@ pub(crate) mod types;
 
 pub(crate) use bodies::{expression, operand_owners, statement};
 pub(crate) use declarations::{
-    data, domain, item, mathematical, measure, operator, proposition, trait_definition,
-    type_aliases, wire,
+    data, domain, item, mathematical, measure, proposition, trait_definition, type_aliases, wire,
 };
 pub(crate) use machines::{machine, machine_supply, state};
 pub(crate) use types::{name, type_inputs, type_reference};

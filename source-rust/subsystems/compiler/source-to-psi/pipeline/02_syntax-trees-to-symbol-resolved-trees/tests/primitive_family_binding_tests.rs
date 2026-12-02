@@ -40,11 +40,11 @@ fn rejects_as_primitive_family(source_text: &str) -> bool {
 #[test]
 fn every_introducer_over_primitive_operands_joins_the_primitive_family() {
     for declaration in [
-        "boundary operator - Mine::replacement(left: u32, right: u32) -> u32;",
-        "boundary operator - u32::replacement(left: u32, right: u32) -> u32;",
+        "boundary machine - Mine::replacement(left: u32, right: u32) -> u32;",
+        "boundary machine - u32::replacement(left: u32, right: u32) -> u32;",
         "boundary machine == Comparison::equal(left: i32, right: i32) -> bool;",
         "boundary machine == Float::equal(left: f64, right: f64) -> bool;",
-        "operator + Mine::add(left: i32, right: i32) -> i32;",
+        "boundary machine + Mine::add(left: i32, right: i32) -> i32;",
         "machine + add(left: u8, right: u8) -> u8 { left }",
     ] {
         assert!(rejects_as_primitive_family(declaration), "{declaration}");
@@ -54,7 +54,7 @@ fn every_introducer_over_primitive_operands_joins_the_primitive_family() {
 #[test]
 fn a_compiler_policy_qualifier_is_not_a_declared_home() {
     assert!(rejects_as_primitive_family(
-        "boundary operator - Mine::replacement(left: u32 in Wrapping, right: u32 in Wrapping) -> u32 in Wrapping;"
+        "boundary machine - Mine::replacement(left: u32 in Wrapping, right: u32 in Wrapping) -> u32 in Wrapping;"
     ));
 }
 
