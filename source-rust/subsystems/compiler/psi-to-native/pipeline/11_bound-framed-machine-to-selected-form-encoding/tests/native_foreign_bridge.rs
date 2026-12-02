@@ -162,40 +162,37 @@ fn actual_c_retention_stack_float_and_record_calls() {
     if target.object_format == ObjectFormat::Elf {
         assembly.push_str(".section .note.GNU-stack,\"\",@progbits\n");
     }
-    let has_retained = target == NativeTarget::linux_x64() || target == NativeTarget::windows_x64();
-    if has_retained {
-        let bridge = entry_planning::test_support::retained_call::plan_returning_job_bridge(
-            &NativeForeignBridgeRequest {
-                target,
-                foreign: evaluate_ordinary_boundary_entry_plan(
-                    CallingPolicy::native_for_target(target),
-                    &CallSignature {
-                        parameters: vec![word],
-                        result: Some(word),
-                    },
-                )
-                .unwrap(),
-                scalar_parameters: vec![unsigned(64)],
-            },
-        )
-        .expect("ordinary private worker call");
-        let homes = bridge.homes();
-        assert_eq!(
-            (
-                homes.argument_offset(),
-                homes.result_offset(),
-                homes.byte_size()
-            ),
-            (8, 16, 24)
-        );
-        assert!(homes.fits(4096, 24));
-        assert!(!homes.fits(4096, 23));
-        assert!(!homes.fits(4097, 24));
-        let (bytes, call) =
-            native_encoding::test_support::encode_instructions(bridge.instructions()).unwrap();
-        assembly.push_str(".text\n");
-        append_encoded_call(&mut assembly, target, "return_owned_job", &bytes, call);
-    }
+    let bridge = entry_planning::test_support::retained_call::plan_returning_job_bridge(
+        &NativeForeignBridgeRequest {
+            target,
+            foreign: evaluate_ordinary_boundary_entry_plan(
+                CallingPolicy::native_for_target(target),
+                &CallSignature {
+                    parameters: vec![word],
+                    result: Some(word),
+                },
+            )
+            .unwrap(),
+            scalar_parameters: vec![unsigned(64)],
+        },
+    )
+    .expect("ordinary private worker call");
+    let homes = bridge.homes();
+    assert_eq!(
+        (
+            homes.argument_offset(),
+            homes.result_offset(),
+            homes.byte_size()
+        ),
+        (8, 16, 24)
+    );
+    assert!(homes.fits(4096, 24));
+    assert!(!homes.fits(4096, 23));
+    assert!(!homes.fits(4097, 24));
+    let (bytes, call) =
+        native_encoding::test_support::encode_instructions(bridge.instructions()).unwrap();
+    assembly.push_str(".text\n");
+    append_encoded_call(&mut assembly, target, "return_owned_job", &bytes, call);
     let nonce = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
@@ -224,11 +221,7 @@ fn actual_c_retention_stack_float_and_record_calls() {
         }
     }))
     .args(["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"])
-    .arg(if has_retained {
-        "-DTEST_RETAINED_JOB=1"
-    } else {
-        "-DTEST_RETAINED_JOB=0"
-    })
+    .arg("-DTEST_RETAINED_JOB=1")
     .arg(directory.join("driver.c"))
     .arg(directory.join("bridge.S"))
     .arg(provider)
@@ -257,27 +250,120 @@ fn actual_c_retention_stack_float_and_record_calls() {
 }
 
 #[test]
-fn an_inline_job_requires_a_supported_target_and_one_closed_scalar() {
+fn returning_job_bridge_plans_and_encodes_on_all_six_hosted_targets() {
     let scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
-    for (target, kinds, error) in [
+    let word = ValueShape::integer(8, 8);
+    for target in [
+        NativeTarget::linux_x64(),
+        NativeTarget::linux_arm64(),
+        NativeTarget::macos_arm64(),
+        NativeTarget::macos_x64(),
+        NativeTarget::windows_x64(),
+        NativeTarget::windows_arm64(),
+    ] {
+        let foreign = evaluate_ordinary_boundary_entry_plan(
+            CallingPolicy::native_for_target(target),
+            &CallSignature {
+                parameters: vec![word],
+                result: Some(word),
+            },
+        )
+        .unwrap();
+        let bridge = entry_planning::test_support::retained_call::plan_returning_job_bridge(
+            &NativeForeignBridgeRequest {
+                target,
+                foreign,
+                scalar_parameters: vec![Some(scalar)],
+            },
+        )
+        .unwrap_or_else(|error| panic!("returning job bridge failed for {target:?}: {error:?}"));
+        let homes = bridge.homes();
+        assert_eq!(
+            (
+                homes.argument_offset(),
+                homes.result_offset(),
+                homes.byte_size(),
+                homes.alignment()
+            ),
+            (8, 16, 24, 8)
+        );
+        let (bytes, call_field) =
+            native_encoding::test_support::encode_instructions(bridge.instructions())
+                .unwrap_or_else(|error| panic!("encode failed for {target:?}: {error:?}"));
+        match target.architecture {
+            Architecture::Aarch64 => {
+                assert_eq!(bytes.len() % 4, 0);
+                assert_eq!(call_field % 4, 0);
+                assert_eq!(
+                    &bytes[call_field..call_field + 4],
+                    &0x9400_0000u32.to_le_bytes()
+                );
+                assert_eq!(bridge.frame_bytes() % 16, 0);
+            }
+            Architecture::X86_64 => {
+                assert_eq!(bytes[call_field - 1], 0xe8);
+                assert_eq!(&bytes[call_field..call_field + 4], &[0, 0, 0, 0]);
+                assert_eq!(bridge.frame_bytes() % 16, 8);
+            }
+        }
+    }
+}
+
+#[test]
+fn an_inline_job_requires_a_matching_target_policy_and_one_closed_scalar() {
+    let scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let non_64_bit = NativeTarget {
+        architecture: Architecture::Aarch64,
+        object_format: ObjectFormat::Coff,
+        pointer_size: 4,
+        pointer_alignment: 4,
+    };
+    for (target, policy, kinds, error) in [
         (
-            NativeTarget::linux_arm64(),
+            non_64_bit,
+            CallingPolicy::Aapcs64,
             vec![Some(scalar)],
             NativeForeignBridgeError::IncompatiblePlan,
         ),
         (
-            NativeTarget::windows_x64(),
+            NativeTarget::windows_arm64(),
+            CallingPolicy::MicrosoftX64,
+            vec![Some(scalar)],
+            NativeForeignBridgeError::IncompatiblePlan,
+        ),
+        (
+            NativeTarget::windows_arm64(),
+            CallingPolicy::DarwinAapcs64,
+            vec![Some(scalar)],
+            NativeForeignBridgeError::IncompatiblePlan,
+        ),
+        (
+            NativeTarget::windows_arm64(),
+            CallingPolicy::Aapcs64,
             vec![None],
             NativeForeignBridgeError::UnsupportedValueTransport,
         ),
         (
+            NativeTarget::windows_x64(),
+            CallingPolicy::MicrosoftX64,
+            vec![None],
+            NativeForeignBridgeError::UnsupportedValueTransport,
+        ),
+        (
+            NativeTarget::windows_arm64(),
+            CallingPolicy::Aapcs64,
+            vec![Some(scalar); 2],
+            NativeForeignBridgeError::UnsupportedValueTransport,
+        ),
+        (
             NativeTarget::linux_x64(),
+            CallingPolicy::SystemVAMD64,
             vec![Some(scalar); 2],
             NativeForeignBridgeError::UnsupportedValueTransport,
         ),
     ] {
         let foreign = evaluate_ordinary_boundary_entry_plan(
-            CallingPolicy::native_for_target(target),
+            policy,
             &CallSignature {
                 parameters: vec![ValueShape::integer(8, 8); kinds.len()],
                 result: None,
@@ -303,8 +389,11 @@ fn a_call_without_arguments_does_not_read_an_argument_table() {
     use post_allocation_machine::adapters::AdapterOperation;
     for target in [
         NativeTarget::windows_x64(),
+        NativeTarget::windows_arm64(),
         NativeTarget::linux_x64(),
+        NativeTarget::linux_arm64(),
         NativeTarget::macos_arm64(),
+        NativeTarget::macos_x64(),
     ] {
         let plan = plan_native_foreign_bridge(NativeForeignBridgeRequest {
             target,
@@ -341,9 +430,11 @@ fn a_call_without_arguments_does_not_read_an_argument_table() {
 fn another_host_calling_policy_is_rejected() {
     for target in [
         NativeTarget::macos_arm64(),
+        NativeTarget::macos_x64(),
         NativeTarget::linux_arm64(),
         NativeTarget::linux_x64(),
         NativeTarget::windows_x64(),
+        NativeTarget::windows_arm64(),
     ] {
         let plan = evaluate_ordinary_boundary_entry_plan(
             if CallingPolicy::native_for_target(target) == CallingPolicy::MicrosoftX64 {
@@ -379,9 +470,11 @@ fn unresolved_scalar_widths_fail_at_parameter_admission() {
     ));
     for target in [
         NativeTarget::macos_arm64(),
+        NativeTarget::macos_x64(),
         NativeTarget::linux_arm64(),
         NativeTarget::linux_x64(),
         NativeTarget::windows_x64(),
+        NativeTarget::windows_arm64(),
     ] {
         let foreign = evaluate_ordinary_boundary_entry_plan(
             CallingPolicy::native_for_target(target),
@@ -406,9 +499,11 @@ fn unresolved_scalar_widths_fail_at_parameter_admission() {
 fn narrow_signed_register_arguments_extend_without_changing_request_tags() {
     for target in [
         NativeTarget::macos_arm64(),
+        NativeTarget::macos_x64(),
         NativeTarget::linux_arm64(),
         NativeTarget::linux_x64(),
         NativeTarget::windows_x64(),
+        NativeTarget::windows_arm64(),
     ] {
         for bits in [8, 16] {
             let signed = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, bits).unwrap());
