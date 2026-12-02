@@ -140,12 +140,11 @@ impl ExternalLocalLineage {
     ) -> Result<Self, IdentityError> {
         let path = Path::new(&canonical_path);
         let normalized = path.components().collect::<PathBuf>();
-        if canonical_path.is_empty()
+        if canonical_path.as_bytes().contains(&0)
             || !path.is_absolute()
             || path
                 .components()
                 .any(|component| matches!(component, Component::CurDir | Component::ParentDir))
-            || path.to_str() != Some(canonical_path.as_str())
             || normalized.as_os_str() != path.as_os_str()
         {
             return Err(IdentityError::CanonicalPath {
