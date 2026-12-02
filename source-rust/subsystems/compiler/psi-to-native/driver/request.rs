@@ -6,7 +6,7 @@ use target_bound_proposal::TerminalNativeRealizationProposal;
 
 /// Per-pass traversal and validation ceilings for the reference extent (2^16 units).
 pub(crate) fn native_optimization_budget() -> OptimizationWorkBudget {
-    OptimizationWorkBudget::new(1_000_000, 100_000, 4_000_000, 100_000, 1_000_000)
+    OptimizationWorkBudget::new(1_000_000, 100_000, 64_000_000, 100_000, 1_000_000)
         .expect("compiler baseline optimizer ceilings are nonzero")
 }
 

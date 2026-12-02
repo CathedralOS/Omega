@@ -1,6 +1,4 @@
-use crate::selected_rewrites::{
-    ValidatedAllocatorAvailability, ValidatedRecoveryClassifications, ValidatedSelectedAnalysis,
-};
+use crate::selected_rewrites::{ValidatedAllocatorAvailability, ValidatedSelectedAnalysis};
 use register_model::{
     PreparedRegisterConstraintCatalog, TargetRegisterEnvironmentConstraintKeys,
     TargetRegisterEnvironmentIdentity,
@@ -23,9 +21,9 @@ pub(crate) use register_homes::literal_fold::{
 use selected_instructions::{MachineEffectCatalogIdentity, SelectedInstructionPlan};
 use semantic_vocabulary::WorkScheduleIdentity;
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn fold_selected_incoming_literal<S: ValidatedSelectedAnalysis>(
     selected: &S,
-    recovery: &ValidatedRecoveryClassifications,
     availability: &ValidatedAllocatorAvailability,
     register_environment: TargetRegisterEnvironmentIdentity,
     constraints: &PreparedRegisterConstraintCatalog,
@@ -36,7 +34,6 @@ pub(crate) fn fold_selected_incoming_literal<S: ValidatedSelectedAnalysis>(
 ) -> Result<ValidatedLiteralFold, LiteralFoldError> {
     let (plan, transformed) = compute::compute_terminal_literal_fold(
         selected,
-        recovery,
         availability,
         register_environment,
         constraints,

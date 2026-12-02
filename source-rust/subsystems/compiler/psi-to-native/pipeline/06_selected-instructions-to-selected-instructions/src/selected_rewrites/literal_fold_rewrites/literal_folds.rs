@@ -4,17 +4,15 @@ use optimization_core::{
     Optimization, OptimizationSelectionIdentity, OptimizationSelections, OptimizationWorkBudget,
     OptimizationWorkUsage,
 };
-use register_homes::{RecoveryClassificationPolicy, SpillChoicePolicy};
 
 pub(crate) mod accounting;
 pub(crate) mod execution;
 
 use crate::selected_rewrites::{
     AllocationLegalityError, LiteralFoldError, LiteralFoldPolicy, LiveRangeError, LivenessError,
-    MachineEffectStageError, RecoveryClassificationError, SelectedLoweringRuleCatalogError,
-    SpillChoiceError, StagedOptimizedAllocationLegalityCustodyReceipt, ValidatedAllocationLegality,
-    ValidatedLiteralFold, ValidatedLiveRanges, ValidatedLiveness, ValidatedRecoveryClassifications,
-    ValidatedSpillChoices,
+    MachineEffectStageError, SelectedLoweringRuleCatalogError,
+    StagedOptimizedAllocationLegalityCustodyReceipt, ValidatedAllocationLegality,
+    ValidatedLiteralFold, ValidatedLiveRanges, ValidatedLiveness,
 };
 pub(crate) use execution::validate_selected_lowering_optimization_custody;
 
@@ -44,8 +42,6 @@ pub(crate) fn run_selected_lowering_optimizations(
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StagedOptimizedLiteralFoldStep {
-    choices: ValidatedSpillChoices,
-    recovery: ValidatedRecoveryClassifications,
     fold: ValidatedLiteralFold,
     liveness: ValidatedLiveness,
     ranges: ValidatedLiveRanges,
@@ -53,12 +49,6 @@ pub struct StagedOptimizedLiteralFoldStep {
 }
 
 impl StagedOptimizedLiteralFoldStep {
-    pub const fn choices(&self) -> &ValidatedSpillChoices {
-        &self.choices
-    }
-    pub const fn recovery(&self) -> &ValidatedRecoveryClassifications {
-        &self.recovery
-    }
     pub const fn fold(&self) -> &ValidatedLiteralFold {
         &self.fold
     }
@@ -67,18 +57,10 @@ impl StagedOptimizedLiteralFoldStep {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StagedOptimizedLiteralFoldAttempt {
-    choices: ValidatedSpillChoices,
-    recovery: ValidatedRecoveryClassifications,
     fold: ValidatedLiteralFold,
 }
 
 impl StagedOptimizedLiteralFoldAttempt {
-    pub const fn choices(&self) -> &ValidatedSpillChoices {
-        &self.choices
-    }
-    pub const fn recovery(&self) -> &ValidatedRecoveryClassifications {
-        &self.recovery
-    }
     pub const fn fold(&self) -> &ValidatedLiteralFold {
         &self.fold
     }
@@ -178,10 +160,6 @@ impl StagedSelectedLoweringOptimizationCustodyReceipt {
 copy_receipt! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub struct StagedOptimizedLiteralFoldAttemptReceipt {
-        choice_policy: SpillChoicePolicy,
-        choice_usage: OptimizationWorkUsage,
-        recovery_policy: RecoveryClassificationPolicy,
-        recovery_usage: OptimizationWorkUsage,
         fold_policy: LiteralFoldPolicy,
         fold_usage: OptimizationWorkUsage,
         applied_count: usize,
@@ -195,10 +173,6 @@ pub struct StagedOptimizedLiteralFoldIterationReceipt {
 
 impl StagedOptimizedLiteralFoldIterationReceipt {
     receipt_accessor_rows!(nested StagedOptimizedLiteralFoldIterationReceipt, evidence {
-        choice_policy: SpillChoicePolicy,
-        choice_usage: OptimizationWorkUsage,
-        recovery_policy: RecoveryClassificationPolicy,
-        recovery_usage: OptimizationWorkUsage,
         fold_policy: LiteralFoldPolicy,
         fold_usage: OptimizationWorkUsage,
         applied_count: usize,
@@ -207,8 +181,6 @@ impl StagedOptimizedLiteralFoldIterationReceipt {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OptimizedLiteralFoldCustodyError {
-    SpillChoice(SpillChoiceError),
-    RecoveryClassification(RecoveryClassificationError),
     MachineEffects(MachineEffectStageError),
     Fold(LiteralFoldError),
     NoAppliedFold,

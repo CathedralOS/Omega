@@ -95,15 +95,7 @@ pub fn optimize_selected_instructions(
     if executed.next().is_some() {
         return Err(SelectedInstructionOptimizationError::UnsupportedComposition);
     }
-    let availability = match phase {
-        OptimizationExecutionPhase::PreAllocation => {
-            AllocatorAvailabilityRequirement::AllEnvironmentAllocatableViews
-        }
-        OptimizationExecutionPhase::SelectedLowering => {
-            AllocatorAvailabilityRequirement::FramelessLeafCallerSavedViews
-        }
-        _ => return Err(SelectedInstructionOptimizationError::UnsupportedComposition),
-    };
+    let availability = availability_for_phase(phase)?;
     let legality = stage_optimized_allocation_legality(ranges, availability)
         .map_err(SelectedInstructionOptimizationError::Legality)?;
     let run = match phase {
@@ -205,6 +197,18 @@ fn has_executed_selections(selections: &OptimizationSelections) -> bool {
     executed_slice_phases().any(|phase| slice_selected(selections, phase))
 }
 
+fn availability_for_phase(
+    phase: OptimizationExecutionPhase,
+) -> Result<AllocatorAvailabilityRequirement, SelectedInstructionOptimizationError> {
+    match phase {
+        OptimizationExecutionPhase::PreAllocation
+        | OptimizationExecutionPhase::SelectedLowering => {
+            Ok(AllocatorAvailabilityRequirement::AllEnvironmentAllocatableViews)
+        }
+        _ => Err(SelectedInstructionOptimizationError::UnsupportedComposition),
+    }
+}
+
 fn unexecutable_catalog_composition(
     selections: &OptimizationSelections,
 ) -> Option<OptimizationExecutionPhase> {
@@ -216,4 +220,210 @@ fn unexecutable_catalog_composition(
         .filter(|slice| !slice_executes_at_stage(slice.rows()))
         .map(|slice| slice.phase())
         .find(|phase| !selections.for_phase(*phase).is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::selected_rewrites::call_inlining::tests::{CallerAndCallee, caller_and_callee};
+    use crate::selected_rewrites::rewrites::selected_operands::selected_operand;
+    use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
+    use optimization_core::{
+        AcceptedObligationFactIdentity, Optimization, OptimizationSelectionIdentity,
+        OptimizationWorkBudget,
+    };
+    use register_environment::baseline_target_register_environment;
+    use selected_instructions::{
+        SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
+        SelectedInstructionProvenance, StagedOptimizedCustodyCore, VirtualRegister,
+        VirtualRegisterId, VirtualRegisterOrigin,
+    };
+    use semantic_vocabulary::{IntegerValue, ObligationId, OperationId, ScalarType, ValueId};
+    use std::sync::Arc;
+    use target::NativeTarget;
+
+    /// A `SelectedIncoming*` fold must work on a non-leaf function that keeps a
+    /// virtual register live across a call (requiring callee-saved availability)
+    /// and must fold `MaterializeI64` + `ExactAddI64` on x86-64 even though
+    /// x86-64 `MaterializeI64` has a flags-clobbering zero alternative.
+    #[test]
+    fn selected_lowering_handles_call_crossing_live_register_and_folds_x86_immediate() {
+        let environment =
+            baseline_target_register_environment(NativeTarget::windows_x64()).unwrap();
+        let keys = environment.selected_keys();
+        let CallerAndCallee {
+            mut caller,
+            mut callee,
+            ..
+        } = caller_and_callee(&environment);
+        Arc::make_mut(&mut callee.contracts).virtual_registers[0].entry_fixed_view = None;
+
+        let lit_row = environment.constraint(keys.materialize_i64).unwrap();
+        let add_row = environment.constraint(keys.add_i64).unwrap();
+        let gp_class = add_row.operands[0].class;
+        let u64_type = ScalarType::Integer(
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+                .unwrap(),
+        );
+        let caller_arg = VirtualRegisterId(0);
+        let lit_reg = VirtualRegisterId(2);
+        let sum_reg = VirtualRegisterId(3);
+        let lit_id = SelectedInstructionId(3);
+        let add_id = SelectedInstructionId(4);
+        let lit_op = OperationId::new(30).unwrap();
+        let add_op = OperationId::new(31).unwrap();
+        let lit_val = ValueId::new(30).unwrap();
+        let sum_val = ValueId::new(31).unwrap();
+
+        let contracts = Arc::make_mut(&mut caller.contracts);
+        contracts.provenance.operations.extend([lit_op, add_op]);
+        contracts.virtual_registers.extend([
+            VirtualRegister {
+                id: lit_reg,
+                scalar_type: u64_type,
+                class: gp_class,
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction: lit_id,
+                    source_value: lit_val,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: sum_reg,
+                scalar_type: u64_type,
+                class: gp_class,
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction: add_id,
+                    source_value: sum_val,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+        ]);
+
+        // Place `MaterializeI64(5)` and `ExactAddI64(caller_arg, lit_reg)` in
+        // block 1 after the call in block 0, so `caller_arg` is live across the
+        // call and `sum_reg` is returned.
+        let lit_inst = SelectedInstruction {
+            id: lit_id,
+            kind: SelectedInstructionKind::MaterializeI64 {
+                value: IntegerValue::Unsigned(5),
+            },
+            constraint: lit_row.key,
+            operands: vec![selected_operand(&lit_row.operands[0], lit_reg)],
+            implicit_uses: lit_row.implicit_uses.clone(),
+            implicit_defs: lit_row.implicit_defs.clone(),
+            clobbers: lit_row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance {
+                operations: vec![lit_op],
+                values: vec![lit_val],
+                edges: Vec::new(),
+                obligations: Vec::new(),
+                work: vec![WorkSettlement {
+                    site: PsiProvenance::Operation(lit_op),
+                    units: 1,
+                }],
+            },
+        };
+        let add_inst = SelectedInstruction {
+            id: add_id,
+            kind: SelectedInstructionKind::ExactAddI64 {
+                obligation: ObligationId::new(1).unwrap(),
+                accepted_fact: AcceptedObligationFactIdentity::from_bytes([1; 32]),
+            },
+            constraint: add_row.key,
+            operands: vec![
+                selected_operand(&add_row.operands[0], caller_arg),
+                selected_operand(&add_row.operands[1], lit_reg),
+                selected_operand(&add_row.operands[2], sum_reg),
+            ],
+            implicit_uses: add_row.implicit_uses.clone(),
+            implicit_defs: add_row.implicit_defs.clone(),
+            clobbers: add_row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance {
+                operations: vec![add_op],
+                values: vec![sum_val],
+                edges: Vec::new(),
+                obligations: Vec::new(),
+                work: vec![WorkSettlement {
+                    site: PsiProvenance::Operation(add_op),
+                    units: 1,
+                }],
+            },
+        };
+        caller.blocks[1].instructions.extend([lit_inst, add_inst]);
+        // Renumber caller instructions densely: block 0 has call (0), branch (1);
+        // block 1 has lit (2), add (3), return (4).
+        caller.blocks[1].instructions[0].id = SelectedInstructionId(2);
+        caller.blocks[1].instructions[1].id = SelectedInstructionId(3);
+        if let selected_instructions::SelectedTerminator::Return { instruction, .. } =
+            &mut caller.blocks[1].terminator
+        {
+            instruction.operands[0].virtual_register = sum_reg;
+            instruction.id = SelectedInstructionId(4);
+        }
+        let contracts = Arc::make_mut(&mut caller.contracts);
+        contracts.virtual_registers[2].origin = VirtualRegisterOrigin::InstructionResult {
+            instruction: SelectedInstructionId(2),
+            source_value: lit_val,
+        };
+        contracts.virtual_registers[3].origin = VirtualRegisterOrigin::InstructionResult {
+            instruction: SelectedInstructionId(3),
+            source_value: sum_val,
+        };
+
+        let mut plan = (*selected_instructions::test_support::placeholder_plan(1)).clone();
+        plan.target = NativeTarget::windows_x64();
+        plan.entry = caller.machine;
+        plan.functions = vec![caller, callee].into();
+        let program = SelectedProgram {
+            work_schedule: plan.work_schedule,
+            plan: Arc::new(plan),
+            optimization_unit: optimization_core::OptimizationUnitIdentity::from_bytes([2; 32]),
+        };
+        let selections =
+            OptimizationSelections::new([Optimization::SelectedIncomingU12ExactAddImmediate])
+                .unwrap();
+        let budget = OptimizationWorkBudget::new(1000, 1000, 10000, 1000, 1000).unwrap();
+        let custody = StagedOptimizedCustodyCore {
+            psi: program.plan.psi,
+            target: program.plan.target,
+            entry: program.plan.entry,
+            selection: OptimizationSelectionIdentity::from_bytes([3; 32]),
+            budget_per_pass: budget,
+            optimization_unit: program.optimization_unit,
+            work_schedule: program.work_schedule,
+            register_environment: environment.identity(),
+        };
+        let input = SelectedOptimizationInput {
+            program,
+            custody,
+            register_environment: environment,
+            selections,
+            budget_per_pass: budget,
+            record: SelectedOptimizationRecord::default(),
+        };
+        let liveness = stage_optimized_liveness(input).unwrap();
+        let ranges = stage_optimized_live_ranges(liveness).unwrap();
+        let availability =
+            availability_for_phase(OptimizationExecutionPhase::SelectedLowering).unwrap();
+        let legality = stage_optimized_allocation_legality(ranges, availability).unwrap();
+        let run = run_selected_lowering_optimizations(legality).unwrap();
+        let current = run.current();
+        let rewritten_plan = current.selected.selected_plan();
+        assert!(
+            rewritten_plan.functions[0].blocks[1]
+                .instructions
+                .iter()
+                .any(|inst| matches!(
+                    inst.kind,
+                    SelectedInstructionKind::ExactAddI64Immediate {
+                        immediate: IntegerValue::Unsigned(5),
+                        ..
+                    }
+                )),
+            "expected MaterializeI64(5) + ExactAddI64 to fold into ExactAddI64Immediate(5)"
+        );
+    }
 }

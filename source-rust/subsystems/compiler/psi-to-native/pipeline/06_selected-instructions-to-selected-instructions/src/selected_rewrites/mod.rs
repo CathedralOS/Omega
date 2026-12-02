@@ -69,12 +69,9 @@ pub use selected_optimization::optimize_selected_instructions;
 
 pub use analyses::{
     AllocationLegalityError, LiveRangeError, LivenessError, MachineEffectStageError,
-    OptimizedAllocationLegalityCustodyError, RecoveryClassificationError, SelectedProgramRef,
-    SpillChoiceError, StagedOptimizedAllocationLegality,
+    OptimizedAllocationLegalityCustodyError, SelectedProgramRef, StagedOptimizedAllocationLegality,
     StagedOptimizedAllocationLegalityCustodyReceipt, ValidatedAllocationLegality,
     ValidatedAllocatorAvailability, ValidatedLiveRanges, ValidatedLiveness,
-    ValidatedRecoveryClassifications, ValidatedSpillChoices, choose_spill_victims,
-    classify_pressure_recovery,
 };
 pub(crate) use analyses::{
     OptimizedLiveRangeCustodyError, OptimizedLivenessCustodyError, stage_optimized_live_ranges,

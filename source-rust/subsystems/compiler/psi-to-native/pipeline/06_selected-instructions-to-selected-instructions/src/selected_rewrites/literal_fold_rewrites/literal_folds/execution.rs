@@ -1,9 +1,10 @@
 use super::{
     OptimizationSelections, OptimizationWorkBudget, OptimizationWorkUsage,
-    RecoveryClassificationPolicy, SpillChoicePolicy, ValidatedSelectedAnalysis,
+    ValidatedSelectedAnalysis,
 };
 use crate::selected_rewrites::analyses::prepared_machine_effect_catalog;
 use crate::selected_rewrites::analyses::{RecoveryReanalysisError, reanalyze_rewritten_functions};
+use crate::selected_rewrites::resolve_selected_lowering_rules;
 use crate::selected_rewrites::rewrites::fold_selected_incoming_literal;
 use crate::selected_rewrites::{
     LiteralFoldPolicy, OptimizedLiteralFoldCustodyError, SelectedProgramView,
@@ -11,9 +12,6 @@ use crate::selected_rewrites::{
     StagedOptimizedLiteralFoldStep, StagedSelectedLoweringOptimizationCustodyReceipt,
     StagedSelectedLoweringOptimizationRun, ValidatedAllocationLegality, ValidatedLiveRanges,
     ValidatedLiveness,
-};
-use crate::selected_rewrites::{
-    choose_spill_victims, classify_pressure_recovery, resolve_selected_lowering_rules,
 };
 
 use super::accounting::{
@@ -29,23 +27,12 @@ pub(crate) fn execute_selected_lowering_optimizations(
     let upstream = source.custody();
     let budget = source.budget_per_pass();
 
-    let choice_policy = SpillChoicePolicy::SingleBlockFarthestEndThenHighestVregV1;
-    let recovery_policy = RecoveryClassificationPolicy::SelectedVictimImmediateU64EligibilityV1;
     let iteration_bound = source.legality().receipt().virtual_register_count();
     let selected = source.selected();
-    let mut attempt = build_attempt(
-        selected,
-        source.ranges(),
-        source.legality(),
-        &source,
-        choice_policy,
-        recovery_policy,
-        fold_policy,
-        budget,
-    )?;
+    let mut attempt = build_attempt(selected, &source, fold_policy, budget)?;
     let mut previous_measure = iteration_bound;
     let mut steps: Vec<StagedOptimizedLiteralFoldStep> = Vec::new();
-    let mut usage = attempt_usage(&attempt)?;
+    let mut usage = attempt_usage(&attempt);
     ensure_selected_lowering_budget(usage, budget)?;
     loop {
         if attempt.fold.receipt().applied_count() == 0 {
@@ -79,17 +66,8 @@ pub(crate) fn execute_selected_lowering_optimizations(
         previous_measure = charge_step_measure(previous_measure, &step)?;
         steps.push(step);
         let previous = steps.last().expect("applied selected-lowering step exists");
-        attempt = build_attempt(
-            previous.fold(),
-            previous.ranges(),
-            previous.legality(),
-            &source,
-            choice_policy,
-            recovery_policy,
-            fold_policy,
-            budget,
-        )?;
-        usage = add_usage(usage, attempt_usage(&attempt)?)?;
+        attempt = build_attempt(previous.fold(), &source, fold_policy, budget)?;
+        usage = add_usage(usage, attempt_usage(&attempt))?;
         ensure_selected_lowering_budget(usage, budget)?;
     }
     if attempt.fold.plan().source_selected != attempt.fold.plan().transformed_selected {
@@ -136,21 +114,9 @@ pub(crate) fn validate_selected_lowering_optimization_custody(
         return Err(OptimizedLiteralFoldCustodyError::SelectionProjectionMismatch);
     }
     for step in &run.steps {
-        validate_selected_lowering_policies(
-            step.choices(),
-            step.recovery(),
-            step.fold(),
-            expected_budget,
-            fold_policy,
-        )?;
+        validate_selected_lowering_policies(step.fold(), expected_budget, fold_policy)?;
     }
-    validate_selected_lowering_policies(
-        run.attempt.choices(),
-        run.attempt.recovery(),
-        run.attempt.fold(),
-        expected_budget,
-        fold_policy,
-    )?;
+    validate_selected_lowering_policies(run.attempt.fold(), expected_budget, fold_policy)?;
     let selected = run.source.selected();
     let mut replayed = Vec::with_capacity(run.steps.len());
     if let Some(first) = run.steps.first() {
@@ -177,26 +143,10 @@ pub(crate) fn validate_selected_lowering_optimization_custody(
         }
     }
     let terminal = match replayed.last() {
-        Some(previous) => build_attempt(
-            previous.fold(),
-            previous.ranges(),
-            previous.legality(),
-            &run.source,
-            SpillChoicePolicy::SingleBlockFarthestEndThenHighestVregV1,
-            RecoveryClassificationPolicy::SelectedVictimImmediateU64EligibilityV1,
-            fold_policy,
-            expected_budget,
-        )?,
-        None => build_attempt(
-            selected,
-            run.source.ranges(),
-            run.source.legality(),
-            &run.source,
-            SpillChoicePolicy::SingleBlockFarthestEndThenHighestVregV1,
-            RecoveryClassificationPolicy::SelectedVictimImmediateU64EligibilityV1,
-            fold_policy,
-            expected_budget,
-        )?,
+        Some(previous) => {
+            build_attempt(previous.fold(), &run.source, fold_policy, expected_budget)?
+        }
+        None => build_attempt(selected, &run.source, fold_policy, expected_budget)?,
     };
     if terminal.fold.receipt().applied_count() != 0
         || terminal.fold.plan().source_selected != terminal.fold.plan().transformed_selected
@@ -209,9 +159,9 @@ pub(crate) fn validate_selected_lowering_optimization_custody(
     }
     let mut usage = OptimizationWorkUsage::default();
     for step in &replayed {
-        usage = add_usage(usage, step_usage(step)?)?;
+        usage = add_usage(usage, step_usage(step))?;
     }
-    usage = add_usage(usage, attempt_usage(&terminal)?)?;
+    usage = add_usage(usage, attempt_usage(&terminal))?;
     ensure_selected_lowering_budget(usage, expected_budget)?;
     let action_count = applied_action_count(&replayed)?;
     let receipt = selected_lowering_custody_receipt(
@@ -239,66 +189,28 @@ fn build_step<S: ValidatedSelectedAnalysis>(
     ranges: &ValidatedLiveRanges,
     legality: &ValidatedAllocationLegality,
     source: &StagedOptimizedAllocationLegality,
-    choice_policy: SpillChoicePolicy,
-    recovery_policy: RecoveryClassificationPolicy,
     fold_policy: LiteralFoldPolicy,
     budget: OptimizationWorkBudget,
 ) -> Result<StagedOptimizedLiteralFoldStep, OptimizedLiteralFoldCustodyError> {
-    let attempt = build_attempt(
-        selected,
-        ranges,
-        legality,
-        source,
-        choice_policy,
-        recovery_policy,
-        fold_policy,
-        budget,
-    )?;
+    let attempt = build_attempt(selected, source, fold_policy, budget)?;
     if attempt.fold.receipt().applied_count() == 0 {
         return Err(OptimizedLiteralFoldCustodyError::NoAppliedFold);
     }
     complete_attempt(attempt, selected, liveness, ranges, legality, source)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn build_attempt<S: ValidatedSelectedAnalysis>(
     selected: &S,
-    ranges: &ValidatedLiveRanges,
-    legality: &ValidatedAllocationLegality,
     source: &StagedOptimizedAllocationLegality,
-    choice_policy: SpillChoicePolicy,
-    recovery_policy: RecoveryClassificationPolicy,
     fold_policy: LiteralFoldPolicy,
     budget: OptimizationWorkBudget,
 ) -> Result<StagedOptimizedLiteralFoldAttempt, OptimizedLiteralFoldCustodyError> {
     let environment = source.register_environment();
-    let choices = choose_spill_victims(
-        legality,
-        ranges,
-        environment.identity(),
-        environment.physical(),
-        environment.constraints(),
-        environment.reservations(),
-        &environment.allocation_constraint_keys(),
-        choice_policy,
-        budget,
-    )
-    .map_err(OptimizedLiteralFoldCustodyError::SpillChoice)?;
-    let recovery = classify_pressure_recovery(
-        selected,
-        ranges,
-        legality,
-        &choices,
-        recovery_policy,
-        budget,
-    )
-    .map_err(OptimizedLiteralFoldCustodyError::RecoveryClassification)?;
     let effect_catalog =
         prepared_machine_effect_catalog(environment.target(), environment.constraints())
             .map_err(OptimizedLiteralFoldCustodyError::MachineEffects)?;
     let fold = fold_selected_incoming_literal(
         selected,
-        &recovery,
         source.allocator_availability(),
         environment.identity(),
         environment.constraints(),
@@ -308,11 +220,7 @@ fn build_attempt<S: ValidatedSelectedAnalysis>(
         budget,
     )
     .map_err(OptimizedLiteralFoldCustodyError::Fold)?;
-    Ok(StagedOptimizedLiteralFoldAttempt {
-        choices,
-        recovery,
-        fold,
-    })
+    Ok(StagedOptimizedLiteralFoldAttempt { fold })
 }
 
 /// Seals the fold `attempt` made to `previous`, whose validated
@@ -326,11 +234,7 @@ fn complete_attempt(
     legality: &ValidatedAllocationLegality,
     source: &StagedOptimizedAllocationLegality,
 ) -> Result<StagedOptimizedLiteralFoldStep, OptimizedLiteralFoldCustodyError> {
-    let StagedOptimizedLiteralFoldAttempt {
-        choices,
-        recovery,
-        fold,
-    } = attempt;
+    let StagedOptimizedLiteralFoldAttempt { fold } = attempt;
     let (liveness, ranges, legality) = reanalyze_rewritten_functions(
         previous,
         liveness,
@@ -358,8 +262,6 @@ fn complete_attempt(
         });
     }
     Ok(StagedOptimizedLiteralFoldStep {
-        choices,
-        recovery,
         fold,
         liveness,
         ranges,
@@ -382,8 +284,6 @@ fn replay_step<S: ValidatedSelectedAnalysis>(
         ranges,
         legality,
         source,
-        expected.choices.receipt().policy(),
-        expected.recovery.receipt().policy(),
         expected.fold.receipt().policy(),
         expected.fold.plan().budget,
     )?;

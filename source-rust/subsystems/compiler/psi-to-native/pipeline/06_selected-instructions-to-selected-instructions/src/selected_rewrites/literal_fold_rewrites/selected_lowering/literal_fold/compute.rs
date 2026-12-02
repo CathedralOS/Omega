@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use crate::selected_rewrites::{
     LiteralFoldError, LiteralFoldPlan, LiteralFoldPolicy, ValidatedAllocatorAvailability,
-    ValidatedRecoveryClassifications, ValidatedSelectedAnalysis,
+    ValidatedSelectedAnalysis,
 };
 
 use constraints::select_admitted_pairs;
@@ -24,7 +24,6 @@ use usage::{ensure_budget, fold_usage};
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn compute_terminal_literal_fold<S: ValidatedSelectedAnalysis>(
     selected: &S,
-    recovery: &ValidatedRecoveryClassifications,
     availability: &ValidatedAllocatorAvailability,
     register_environment: TargetRegisterEnvironmentIdentity,
     constraints: &PreparedRegisterConstraintCatalog,
@@ -34,7 +33,7 @@ pub(crate) fn compute_terminal_literal_fold<S: ValidatedSelectedAnalysis>(
     budget: OptimizationWorkBudget,
 ) -> Result<(LiteralFoldPlan, Arc<SelectedInstructionPlan>), LiteralFoldError> {
     let rows = select_admitted_pairs(constraints, selected_keys, policy, effect_catalog)?;
-    let (functions, transformed) = derive_function_folds(selected, recovery, &rows)?;
+    let (functions, transformed) = derive_function_folds(selected, &rows)?;
     let usage = fold_usage(selected, &functions, &rows)?;
     ensure_budget(usage, budget)?;
 
