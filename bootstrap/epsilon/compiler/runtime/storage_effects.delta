@@ -52,6 +52,17 @@
     ((EpsilonEvaluatorTrap kind output) (EpsilonStopEffect outcome))
     ((EpsilonEvaluatorInternal offset) (EpsilonStopEffect outcome))))
 
+(def epsilon_compiled_place_step ((outcome EpsilonEvaluatorOutcome) (offset Int)) EpsilonCompiledPlaceStep
+  (match outcome
+    ((EpsilonEvaluatorValue value place store output)
+      (match place
+        (NoEpsilonRuntimePlace (EpsilonStopPlace (EpsilonEvaluatorInternal offset)))
+        ((SomeEpsilonRuntimePlace actualPlace) (EpsilonContinuePlace actualPlace store output))))
+    ((EpsilonEvaluatorResultless store output) (EpsilonStopPlace (EpsilonEvaluatorInternal offset)))
+    ((EpsilonEvaluatorExit code output) (EpsilonStopPlace outcome))
+    ((EpsilonEvaluatorTrap kind output) (EpsilonStopPlace outcome))
+    ((EpsilonEvaluatorInternal coordinate) (EpsilonStopPlace outcome))))
+
 ; The resolved field and its projected place use the same checked type.
 (def epsilon_compiled_project_field
   ((value EpsilonRuntimeValue) (place EpsilonRuntimeOptionalPlace)

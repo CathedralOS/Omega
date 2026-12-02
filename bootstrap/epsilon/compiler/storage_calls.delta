@@ -128,6 +128,18 @@
         ((EpsilonDataDeclaration start end name members) (EpsilonDeltaInternal start))
         ((EpsilonBoundaryDeclaration start end name members) (EpsilonDeltaInternal start))))))
 
+(def epsilon_delta_stored_data_call_with_place ((context EpsilonDeltaContext)
+  (target EpsilonDeclaration) (place Bytes) (arguments EpsilonExpressionList)
+  (store Bytes) (output Bytes)) EpsilonDeltaCompilation
+  (match target
+    ((EpsilonMachineDeclaration targetStart targetEnd name inputs returnType body)
+      (epsilon_delta_stored_arguments context
+        (EpsilonDeltaStoredMachineCall
+          (epsilon_compiled_function_name (epsilon_delta_context_source context) name) place)
+        (epsilon_machine_input_parameters inputs) arguments "" store output))
+    ((EpsilonDataDeclaration targetStart targetEnd name members) (EpsilonDeltaInternal targetStart))
+    ((EpsilonBoundaryDeclaration targetStart targetEnd name members) (EpsilonDeltaInternal targetStart))))
+
 (def epsilon_delta_stored_data_call ((context EpsilonDeltaContext)
   (target EpsilonDeclaration) (base EpsilonExpression) (arguments EpsilonExpressionList)
   (store Bytes) (output Bytes)) EpsilonDeltaCompilation
@@ -135,15 +147,23 @@
     ((EpsilonFieldExpression start end receiver member)
       (match (epsilon_delta_stored_place context receiver)
         ((EpsilonDeltaPlaceCompiled typeValue place)
-          (match target
-            ((EpsilonMachineDeclaration targetStart targetEnd name inputs returnType body)
-              (epsilon_delta_stored_arguments context
-                (EpsilonDeltaStoredMachineCall
-                  (epsilon_compiled_function_name (epsilon_delta_context_source context) name) place)
-                (epsilon_machine_input_parameters inputs) arguments "" store output))
-            ((EpsilonDataDeclaration targetStart targetEnd name members) (EpsilonDeltaInternal targetStart))
-            ((EpsilonBoundaryDeclaration targetStart targetEnd name members) (EpsilonDeltaInternal targetStart))))
-        ((EpsilonDeltaPlaceUnsupported offset) (EpsilonDeltaUnsupported offset))
+          (epsilon_delta_stored_data_call_with_place context target place arguments store output))
+        ((EpsilonDeltaPlaceUnsupported outerOffset)
+          (let coordinate Int (epsilon_expression_start receiver)
+            (match (epsilon_delta_stored_expression context receiver store output)
+              ((EpsilonDeltaCompiled receiverText)
+                (match (epsilon_delta_stored_data_call_with_place context target
+                  (epsilon_emit_generated "recv_place" coordinate) arguments
+                  (epsilon_emit_generated "recv_store" coordinate)
+                  (epsilon_emit_generated "recv_output" coordinate))
+                  ((EpsilonDeltaCompiled callText)
+                    (EpsilonDeltaCompiled (epsilon_emit_stored_place_then coordinate receiverText callText)))
+                  ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
+                  ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
+                  ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))
+              ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
+              ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
+              ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset)))))
         ((EpsilonDeltaPlaceInternal offset) (EpsilonDeltaInternal offset))))
     ((EpsilonIntegerExpression start end literal) (EpsilonDeltaInternal start))
     ((EpsilonCharacterExpression start end literal) (EpsilonDeltaInternal start))
@@ -267,29 +287,48 @@
 
 ; The checker seals each Console signature. write_line passes the evaluated
 ; view and its post-argument store to the same byte reader as the interpreter.
+(def epsilon_delta_stored_boundary_target ((context EpsilonDeltaContext)
+  (member EpsilonBoundaryMachine) (arguments EpsilonExpressionList)
+  (store Bytes) (output Bytes)) EpsilonDeltaCompilation
+  (match member
+    ((EpsilonBoundaryMachineSyntax memberStart memberEnd memberName parameters returnType)
+      (let source EpsilonSourceView (epsilon_delta_context_source context)
+        (if (epsilon_name_is_read_byte source memberName)
+          (epsilon_delta_stored_arguments context EpsilonDeltaStoredReadByte parameters arguments "" store output)
+          (if (epsilon_name_is_write_byte source memberName)
+            (epsilon_delta_stored_arguments context EpsilonDeltaStoredWriteByte parameters arguments "" store output)
+            (if (epsilon_name_is_exit_process source memberName)
+              (epsilon_delta_stored_arguments context EpsilonDeltaStoredExit parameters arguments "" store output)
+              (if (epsilon_name_is_write_line source memberName)
+                (epsilon_delta_stored_arguments context
+                  (EpsilonDeltaStoredConsoleValue (epsilon_console_member_kind source memberName))
+                  parameters arguments "" store output)
+                (EpsilonDeltaUnsupported memberStart)))))))))
+
 (def epsilon_delta_stored_boundary_call ((context EpsilonDeltaContext)
   (member EpsilonBoundaryMachine) (base EpsilonExpression)
   (arguments EpsilonExpressionList) (store Bytes) (output Bytes)) EpsilonDeltaCompilation
   (match (epsilon_call_head_core base)
     ((EpsilonFieldExpression start end receiver name)
       (match (epsilon_delta_stored_place context receiver)
-        ((EpsilonDeltaPlaceUnsupported offset) (EpsilonDeltaUnsupported offset))
+        ((EpsilonDeltaPlaceUnsupported outerOffset)
+          (let coordinate Int (epsilon_expression_start receiver)
+            (match (epsilon_delta_stored_expression context receiver store output)
+              ((EpsilonDeltaCompiled receiverText)
+                (match (epsilon_delta_stored_boundary_target context member arguments
+                  (epsilon_emit_generated "recv_store" coordinate)
+                  (epsilon_emit_generated "recv_output" coordinate))
+                  ((EpsilonDeltaCompiled callText)
+                    (EpsilonDeltaCompiled (epsilon_emit_stored_place_then coordinate receiverText callText)))
+                  ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
+                  ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
+                  ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))
+              ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
+              ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
+              ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset)))))
         ((EpsilonDeltaPlaceInternal offset) (EpsilonDeltaInternal offset))
         ((EpsilonDeltaPlaceCompiled typeValue place)
-          (match member
-            ((EpsilonBoundaryMachineSyntax memberStart memberEnd memberName parameters returnType)
-              (let source EpsilonSourceView (epsilon_delta_context_source context)
-                (if (epsilon_name_is_read_byte source memberName)
-                  (epsilon_delta_stored_arguments context EpsilonDeltaStoredReadByte parameters arguments "" store output)
-                  (if (epsilon_name_is_write_byte source memberName)
-                    (epsilon_delta_stored_arguments context EpsilonDeltaStoredWriteByte parameters arguments "" store output)
-                    (if (epsilon_name_is_exit_process source memberName)
-                      (epsilon_delta_stored_arguments context EpsilonDeltaStoredExit parameters arguments "" store output)
-                      (if (epsilon_name_is_write_line source memberName)
-                        (epsilon_delta_stored_arguments context
-                          (EpsilonDeltaStoredConsoleValue (epsilon_console_member_kind source memberName))
-                          parameters arguments "" store output)
-                        (EpsilonDeltaUnsupported memberStart)))))))))))
+          (epsilon_delta_stored_boundary_target context member arguments store output))))
     ((EpsilonIntegerExpression start end literal) (EpsilonDeltaInternal start))
     ((EpsilonCharacterExpression start end literal) (EpsilonDeltaInternal start))
     ((EpsilonStringExpression start end literal) (EpsilonDeltaInternal start))

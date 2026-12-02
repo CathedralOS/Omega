@@ -67,3 +67,12 @@
     (bytes_concat (epsilon_emit_case (epsilon_emit_call "EpsilonContinueEffect"
       (epsilon_emit_stored_effect_names coordinate)) continuation)
       "((EpsilonStopEffect ep_terminal) ep_terminal)\n")))
+
+(def epsilon_emit_stored_place_then ((coordinate Int) (expression Bytes) (continuation Bytes)) Bytes
+  (let fields Bytes (epsilon_emit_spaced (epsilon_emit_generated "recv_place" coordinate)
+    (epsilon_emit_spaced (epsilon_emit_generated "recv_store" coordinate)
+      (epsilon_emit_generated "recv_output" coordinate)))
+    (epsilon_emit_match (epsilon_emit_call "epsilon_compiled_place_step"
+      (epsilon_emit_spaced expression (epsilon_emit_decimal coordinate)))
+      (bytes_concat (epsilon_emit_case (epsilon_emit_call "EpsilonContinuePlace" fields) continuation)
+        "((EpsilonStopPlace ep_terminal) ep_terminal)\n"))))
