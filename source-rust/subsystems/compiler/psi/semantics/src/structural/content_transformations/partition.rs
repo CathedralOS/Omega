@@ -40,7 +40,10 @@ pub(crate) fn require_decomposition_laws(
             .filter(|_| {
                 domain.carrier == formal.structural_type
                     && domain.byte_predicate.is_none()
-                    && domain.access_policy.is_none()
+                    && domain
+                        .access_policy
+                        .as_ref()
+                        .is_none_or(|policy| !policy.has_operation_rules())
             })
             .ok_or("qualified decomposition has a domain without a conserved content projection")?;
         let covered = machine.ensures.iter().any(|clause| {
@@ -304,4 +307,231 @@ pub(super) fn checked_return(
         domain: domain.id,
         arrivals,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use arena::NumericId;
+    use semantic_vocabulary::{
+        BlockId, ContentAlgebra, ContentAlgebraKind, ContentProjectionExpression,
+        ContentProjectionScalar, ContractId, StructuralTypeId,
+    };
+    use terminal_psi::{
+        Block, ContractClause, MachineContract, RegisterTargetApplicability,
+        StructuralContentProjection, StructuralDomainAccessPlan, StructuralDomainDeclaration,
+        StructuralMultiplicity, StructuralParameterDeclaration, StructuralResultDeclaration,
+        StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityIndex,
+        TerminalMachineResult, Terminator,
+    };
+
+    fn id<T: NumericId>(raw: u64) -> T {
+        T::new(raw).unwrap()
+    }
+
+    #[test]
+    fn issuance_only_access_policy_allows_conserved_decomposition_while_operation_rules_refuse() {
+        let carrier_id: StructuralTypeId = id(1);
+        let domain_id: StructuralDomainId = id(1);
+        let algebra = ContentAlgebra {
+            kind: ContentAlgebraKind::CountedQuantity,
+            parameter: "Bytes".into(),
+        };
+        let expression = ContentProjectionExpression::CountedQuantity(
+            ContentProjectionScalar::Natural("1".into()),
+        );
+        let projection = ContentProjectionIdentity {
+            domain: id(1),
+            projection_report_fingerprint: expression.report_fingerprint(&algebra),
+        };
+        let make_module = |access_policy: Option<StructuralDomainAccessPlan>| {
+            let mut module = TerminalModule::declarations();
+            module
+                .types
+                .structural_types
+                .push(StructuralTypeDeclaration {
+                    declaration_identity: Default::default(),
+                    identity: TerminalIdentityIndex(1),
+                    id: carrier_id,
+                    shape: StructuralTypeShape::Opaque,
+                    multiplicity: StructuralMultiplicity::Linear,
+                    owns_linear_claim: true,
+                    no_code_affine_cleanup: false,
+                    descriptor_cleanup: false,
+                    has_erased_lifetimes: false,
+                    nominal_cleanup: None,
+                    requires: Vec::new(),
+                    quotient_carrier: None,
+                    scalar_restriction: None,
+                });
+            module
+                .types
+                .structural_domains
+                .push(StructuralDomainDeclaration {
+                    required_memberships: None,
+                    complete_predicate_theory: false,
+                    predicate: None,
+                    id: domain_id,
+                    semantic_domain: id(1),
+                    identity: TerminalIdentityIndex(2),
+                    carrier: carrier_id,
+                    subject_identity: TerminalIdentityIndex(1),
+                    byte_predicate: None,
+                    establishment_routes: None,
+                    access_policy,
+                    content_projection: Some(StructuralContentProjection {
+                        identity: projection,
+                        algebra: algebra.clone(),
+                        expression: expression.clone(),
+                    }),
+                });
+            module
+        };
+
+        let block: BlockId = id(1);
+        let mut contract = MachineContract::empty(ContractId::new(1).unwrap());
+        contract
+            .structural_parameters
+            .push(StructuralParameterDeclaration {
+                place: id(1),
+                position: 0,
+                structural_type: carrier_id,
+                multiplicity: StructuralMultiplicity::Linear,
+                access: StructuralAccess::Owned,
+                qualifications: vec![domain_id],
+                projected_qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+            });
+        contract.result = TerminalMachineResult::Structural(StructuralResultDeclaration {
+            place: id(2),
+            structural_type: carrier_id,
+            multiplicity: StructuralMultiplicity::Linear,
+            qualifications: vec![domain_id],
+            projected_qualifications: Vec::new(),
+            reference_sources: Vec::new(),
+        });
+        let law = ContentConservation::new(
+            algebra.clone(),
+            ContentTerm::Projection {
+                projection,
+                subject: ContentStructuralPlace {
+                    root: id(1),
+                    version: ContentPlaceVersion::Entry,
+                    segments: Vec::new(),
+                },
+            },
+            ContentTerm::Separate(vec![
+                ContentTerm::Projection {
+                    projection,
+                    subject: ContentStructuralPlace {
+                        root: id(2),
+                        version: ContentPlaceVersion::Current,
+                        segments: vec![semantic_vocabulary::ContentPlaceSegment::Field(
+                            "taken".into(),
+                        )],
+                    },
+                },
+                ContentTerm::Projection {
+                    projection,
+                    subject: ContentStructuralPlace {
+                        root: id(2),
+                        version: ContentPlaceVersion::Current,
+                        segments: vec![semantic_vocabulary::ContentPlaceSegment::Field(
+                            "rest".into(),
+                        )],
+                    },
+                },
+            ]),
+        );
+        contract.ensures.push(ContractClause {
+            obligation: id(1),
+            proposition: Proposition::ContentConservation(law),
+        });
+        let machine = TerminalMachine {
+            assembly_target_requirement: RegisterTargetApplicability::Any,
+            id: id(1),
+            attachment: None,
+            ranked_scc: None,
+            structural_places: Vec::new(),
+            call_formations: Vec::new(),
+            block_entry_claims: Vec::new(),
+            loan_completions: Vec::new(),
+            content_identity_reshuffles: Vec::new(),
+            content_partition_compositions: Vec::new(),
+            entry: block,
+            blocks: vec![Block::plain(
+                block,
+                Vec::new(),
+                Terminator::ReturnUnit {
+                    edge: id(1),
+                    cleanup_actions: Vec::new(),
+                },
+            )],
+            contract,
+        };
+        let subject = StructuralArgument {
+            place: id(1),
+            path: Vec::new(),
+            access: StructuralAccess::Owned,
+        };
+
+        let root = schema_reflection::SchemaNodeHandle::from_index(1);
+        let schema = schema_reflection::SemanticSchemaGraph::from_nodes(
+            vec![
+                schema_reflection::SchemaNode::Invalid,
+                schema_reflection::SchemaNode::Declaration(
+                    schema_reflection::DeclarationDescription {
+                        owner_identity: "test::Extent".into(),
+                        identity_is_hermetic: true,
+                        name: "Extent".into(),
+                        shape: schema_reflection::SchemaShape::Empty,
+                        supply: "Ordinary".into(),
+                        multiplicity: "Linear".into(),
+                        type_parameters: Vec::new(),
+                        lifetime_parameters: Vec::new(),
+                        parameter_references: Vec::new(),
+                        application_identity: Some("test::Extent".into()),
+                        members: Vec::new(),
+                        retired_identities: Vec::new(),
+                    },
+                ),
+            ],
+            root,
+            schema_reflection::SchemaQueryAuthority::OwningScope {
+                requester_identity: "test::Extent".into(),
+            },
+            Vec::new(),
+        )
+        .unwrap();
+
+        // Issuance-only policy (no operation rules) permits conserved decomposition.
+        let issuance_only = StructuralDomainAccessPlan {
+            schema: schema.clone(),
+            issuance: Some(Vec::new()),
+            readers: Vec::new(),
+            writers: Vec::new(),
+            observations: Vec::new(),
+            reach: Default::default(),
+        };
+        assert!(!issuance_only.has_operation_rules());
+        assert_eq!(
+            require_decomposition_laws(&make_module(Some(issuance_only)), &machine, &subject),
+            Ok(())
+        );
+
+        // Operation-governing policy (e.g. reader rules) still refuses decomposition.
+        let with_readers = StructuralDomainAccessPlan {
+            schema,
+            issuance: None,
+            readers: vec![((root, Some(Vec::new())), Vec::new())],
+            writers: Vec::new(),
+            observations: Vec::new(),
+            reach: Default::default(),
+        };
+        assert!(with_readers.has_operation_rules());
+        assert_eq!(
+            require_decomposition_laws(&make_module(Some(with_readers)), &machine, &subject),
+            Err("qualified decomposition has a domain without a conserved content projection")
+        );
+    }
 }
