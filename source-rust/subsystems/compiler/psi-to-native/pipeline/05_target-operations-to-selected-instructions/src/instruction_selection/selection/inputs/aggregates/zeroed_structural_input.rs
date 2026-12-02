@@ -108,15 +108,16 @@ pub(crate) fn storage(
             }
             terminal_semantics::ZeroedStructuralLeaf::ByteArray { path, length } => {
                 let byte = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).ok()?);
-                for index in (0..*length).rev() {
-                    let mut element = path.clone();
-                    element.push(StructuralPathSegment::FixedIndex(index));
-                    let (offset, width, elements) =
-                        primitive_geometry(result.structural_type, &element, byte, declarations)?;
-                    if !elements.is_empty() {
-                        return None;
-                    }
-                    stores.push((offset, u8::try_from(width).ok()?));
+                let mut first = path.clone();
+                first.push(StructuralPathSegment::FixedIndex(0));
+                let (base, width, elements) =
+                    primitive_geometry(result.structural_type, &first, byte, declarations)?;
+                if width != 1 || !elements.is_empty() {
+                    return None;
+                }
+                let length = u32::try_from(*length).ok()?;
+                for (offset, width) in crate::instruction_selection::selection::extent_copy::chunks(length) {
+                    stores.push((base.checked_add(offset)?, width));
                 }
                 continue;
             }
