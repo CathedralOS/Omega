@@ -181,7 +181,11 @@ pub(crate) fn components<'a>(
         // own measure. The graph propagates missing witnesses once; lowering
         // and the control judgment still prove their actual edge comparisons.
         if signature.termination == Termination::Promised && table.reaches_unranked_cycle(this) {
-            return unserved(Unserved::Contract("termination promise over a call cycle"));
+            return Err(crate::reject(
+                machine,
+                crate::SourceOrigin::of(source_text::SourceSpan::default()),
+                "recursive machine-call cycle has no ordinary termination proof",
+            ));
         }
         if !members.is_empty() {
             let has_non_tail = calls

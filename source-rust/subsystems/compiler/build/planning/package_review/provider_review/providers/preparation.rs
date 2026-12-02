@@ -360,11 +360,16 @@ impl PolicySource<'_> {
                 .remove(&template)
                 .ok_or_else(|| unavailable("one exact authored service requirement"))?;
             let owner = declaring.declaration;
+            let expected_service = if owner.is_boundary {
+                self.effect_identity(declaring)?
+            } else {
+                receiver_identity.clone()
+            };
             if source.trait_requirement_callable_identity_text(owner, signature) != canonical
                 || source.trait_declaration_path(owner) != method.requirement_owner
                 || source.symbols.symbol_package_identity(owner.symbol)
                     != method.requirement_owner_package_identity
-                || declarations.service(service_id)?.identity != self.effect_identity(declaring)?
+                || declarations.service(service_id)?.identity != expected_service
             {
                 return Err(unavailable(
                     "the selected method's exact declaring receiver",
@@ -406,6 +411,7 @@ impl PolicySource<'_> {
                 &plan.schema,
                 requirement,
                 self.nominal(owner.symbol)?,
+                Some(&expected_service),
                 declarations,
             )?;
             projected_methods.push(projected);
