@@ -404,7 +404,15 @@ fn next_demand_batch_for_request(
         return Ok(initial);
     }
     if completed_roots.order.is_empty() {
-        // Seed from any already-completed machines in subject/entry sources.
+        // Seed from any already-completed machines in subject/entry sources
+        // (and for ProductDemand, every already-completed machine so operator
+        // selections inside previously materialized provider/sibling bodies
+        // demand their deferred callees).
+        if matches!(request, BodyDemandRequest::ProductDemand { .. }) {
+            for symbol in frontier.completed_machines() {
+                completed_roots.insert(symbol);
+            }
+        }
         let trees = frontier.trees();
         let symbols = &trees.symbols;
         for machine in trees.machines.iter() {

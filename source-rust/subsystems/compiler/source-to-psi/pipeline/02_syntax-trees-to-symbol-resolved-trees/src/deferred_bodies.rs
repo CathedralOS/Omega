@@ -360,6 +360,16 @@ impl DeferredResolvedFrontier {
             .map(|pending| self.trees.machines[pending.machine_ordinal].symbol)
     }
 
+    pub fn completed_machines(&self) -> impl Iterator<Item = SymbolHandle> + '_ {
+        self.trees
+            .machines
+            .iter()
+            .filter(|machine| {
+                machine.body_status == crate::source_resolved::machine::MachineBodyStatus::Complete
+            })
+            .map(|machine| machine.symbol)
+    }
+
     pub fn pending_machines_in(
         &self,
         scope: DeferredBodyScope,
