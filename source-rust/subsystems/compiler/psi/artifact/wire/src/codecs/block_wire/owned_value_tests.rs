@@ -108,6 +108,10 @@ fn packed_integer_immediates_round_trip_and_invalid_indices_are_refused() {
         binary(CmpEqU8x16),
         binary(CmpGtI8x16),
         binary(BitAndU8x16),
+        binary(BitAndU32x4),
+        binary(BitAndNotU32x4),
+        binary(BitXorU32x4),
+        binary(BitOrU32x4),
         unary(ShiftRightArithmeticI32x4 { count: 15 }),
         unary(RoundingShiftRightArithmeticI32x4 { count: 15 }),
         unary(WidenI16x4ToI32x4),
@@ -121,6 +125,8 @@ fn packed_integer_immediates_round_trip_and_invalid_indices_are_refused() {
         unary(Interleave4U8x8),
         unary(WidenDupU8x4ToI16x8),
         unary(MovemaskU8x16),
+        unary(ShiftLeftU32x4 { count: 31 }),
+        unary(ShiftRightLogicalU32x4 { count: 0 }),
     ] {
         let encoded = bytes(kind.clone());
         assert_eq!(
@@ -130,6 +136,8 @@ fn packed_integer_immediates_round_trip_and_invalid_indices_are_refused() {
     }
     for kind in [
         unary(ShiftRightArithmeticI16x8 { count: 16 }),
+        unary(ShiftLeftU32x4 { count: 32 }),
+        unary(ShiftRightLogicalU32x4 { count: 32 }),
         binary(ShuffleI16x8 { lanes: [16; 8] }),
     ] {
         assert!(super::decode_operation_kind(&mut Reader::new(&bytes(kind))).is_err());

@@ -251,6 +251,10 @@ fn declaration(
                 | MachineSemanticKind::PackedCmpEqU8x16
                 | MachineSemanticKind::PackedCmpGtI8x16
                 | MachineSemanticKind::PackedBitAndU8x16
+                | MachineSemanticKind::PackedBitAndU32x4
+                | MachineSemanticKind::PackedBitAndNotU32x4
+                | MachineSemanticKind::PackedBitXorU32x4
+                | MachineSemanticKind::PackedBitOrU32x4
         ) {
             MachineMemoryEffect::PackedBinary16BytesV1
         } else if semantic == MachineSemanticKind::PackedFmaF32x4 {
@@ -275,6 +279,8 @@ fn declaration(
                 | MachineSemanticKind::PackedShiftRightArithmeticI16x8
                 | MachineSemanticKind::PackedShiftRightArithmeticI32x4
                 | MachineSemanticKind::PackedRoundingShiftRightArithmeticI32x4
+                | MachineSemanticKind::PackedShiftLeftU32x4
+                | MachineSemanticKind::PackedShiftRightLogicalU32x4
                 | MachineSemanticKind::PackedWidenLowI16x8ToI32x4
                 | MachineSemanticKind::PackedWidenHighI16x8ToI32x4
                 | MachineSemanticKind::PackedDeinterleave3U8x16
@@ -371,10 +377,16 @@ fn declaration(
                 | MachineSemanticKind::PackedCmpGtI8x16
                 | MachineSemanticKind::PackedBitAndU8x16
                 | MachineSemanticKind::PackedMovemaskU8x16
+                | MachineSemanticKind::PackedBitAndU32x4
+                | MachineSemanticKind::PackedBitAndNotU32x4
+                | MachineSemanticKind::PackedBitXorU32x4
+                | MachineSemanticKind::PackedBitOrU32x4
                 | MachineSemanticKind::PackedAbsI16x8
                 | MachineSemanticKind::PackedShiftRightArithmeticI16x8
                 | MachineSemanticKind::PackedShiftRightArithmeticI32x4
                 | MachineSemanticKind::PackedRoundingShiftRightArithmeticI32x4
+                | MachineSemanticKind::PackedShiftLeftU32x4
+                | MachineSemanticKind::PackedShiftRightLogicalU32x4
                 | MachineSemanticKind::PackedWidenLowI16x8ToI32x4
                 | MachineSemanticKind::PackedWidenHighI16x8ToI32x4
                 | MachineSemanticKind::PackedDeinterleave3U8x16
@@ -730,6 +742,10 @@ fn encoded_effects(
         | S::PackedCmpEqU8x16
         | S::PackedCmpGtI8x16
         | S::PackedBitAndU8x16
+        | S::PackedBitAndU32x4
+        | S::PackedBitAndNotU32x4
+        | S::PackedBitXorU32x4
+        | S::PackedBitOrU32x4
         | S::PackedMulI32x4
         | S::PackedSubI32x4
         | S::PackedPackI32x4PairToI16x8Saturating
@@ -860,6 +876,8 @@ fn encoded_effects(
         | S::PackedAbsI16x8Reg
         | S::PackedShiftRightArithmeticI32x4Reg
         | S::PackedRoundingShiftRightArithmeticI32x4Reg
+        | S::PackedShiftLeftU32x4Reg
+        | S::PackedShiftRightLogicalU32x4Reg
         | S::PackedWidenLowI16x8ToI32x4Reg
         | S::PackedWidenHighI16x8ToI32x4Reg
         | S::PackedWidenI16x4ToI32x4Reg
@@ -888,6 +906,10 @@ fn encoded_effects(
         | S::PackedCmpEqU8x16Reg
         | S::PackedCmpGtI8x16Reg
         | S::PackedBitAndU8x16Reg
+        | S::PackedBitAndU32x4Reg
+        | S::PackedBitAndNotU32x4Reg
+        | S::PackedBitXorU32x4Reg
+        | S::PackedBitOrU32x4Reg
         | S::PackedMulI32x4Reg
         | S::PackedSubI32x4Reg => plain(vec![0, 1], vec![2]),
         S::PackedPackI32x4PairToI16x8SaturatingReg
@@ -951,6 +973,8 @@ fn encoded_effects(
         | S::PackedShiftRightArithmeticI16x8
         | S::PackedShiftRightArithmeticI32x4
         | S::PackedRoundingShiftRightArithmeticI32x4
+        | S::PackedShiftLeftU32x4
+        | S::PackedShiftRightLogicalU32x4
         | S::PackedWidenLowI16x8ToI32x4
         | S::PackedWidenHighI16x8ToI32x4 => {
             let mut effects = memory(
@@ -1091,6 +1115,10 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
         | MachineSemanticKind::PackedCmpEqU8x16
         | MachineSemanticKind::PackedCmpGtI8x16
         | MachineSemanticKind::PackedBitAndU8x16
+        | MachineSemanticKind::PackedBitAndU32x4
+        | MachineSemanticKind::PackedBitAndNotU32x4
+        | MachineSemanticKind::PackedBitXorU32x4
+        | MachineSemanticKind::PackedBitOrU32x4
         | MachineSemanticKind::PackedMulI32x4
         | MachineSemanticKind::PackedSubI32x4
         | MachineSemanticKind::PackedConcatU8x8
@@ -1132,6 +1160,8 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
         | MachineSemanticKind::PackedShiftRightArithmeticI16x8
         | MachineSemanticKind::PackedShiftRightArithmeticI32x4
         | MachineSemanticKind::PackedRoundingShiftRightArithmeticI32x4
+        | MachineSemanticKind::PackedShiftLeftU32x4
+        | MachineSemanticKind::PackedShiftRightLogicalU32x4
         | MachineSemanticKind::PackedWidenLowI16x8ToI32x4
         | MachineSemanticKind::PackedWidenHighI16x8ToI32x4
         | MachineSemanticKind::PackedWidenU8x8ToI16x8

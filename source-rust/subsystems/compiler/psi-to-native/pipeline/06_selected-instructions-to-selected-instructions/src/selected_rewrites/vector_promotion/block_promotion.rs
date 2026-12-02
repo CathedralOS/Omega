@@ -895,6 +895,34 @@ impl<'a> BlockCtx<'a> {
                 self.vec_high8_zero.insert(v, false);
                 (Some(id), v)
             }
+            SelectedInstructionKind::PackedShiftLeftU32x4 { count } => {
+                let (id, v) = self.emit_def_inst(
+                    out,
+                    SelectedInstructionKind::PackedShiftLeftU32x4Reg { count: *count },
+                    self.packed_keys
+                        .shift_left_u32x4_reg
+                        .ok_or_else(StructuralRewriteError::custody)?,
+                    &[inputs[0]],
+                    true,
+                    inst.provenance.clone(),
+                )?;
+                self.vec_high8_zero.insert(v, false);
+                (Some(id), v)
+            }
+            SelectedInstructionKind::PackedShiftRightLogicalU32x4 { count } => {
+                let (id, v) = self.emit_def_inst(
+                    out,
+                    SelectedInstructionKind::PackedShiftRightLogicalU32x4Reg { count: *count },
+                    self.packed_keys
+                        .shift_right_logical_u32x4_reg
+                        .ok_or_else(StructuralRewriteError::custody)?,
+                    &[inputs[0]],
+                    true,
+                    inst.provenance.clone(),
+                )?;
+                self.vec_high8_zero.insert(v, false);
+                (Some(id), v)
+            }
             SelectedInstructionKind::PackedRoundingShiftRightArithmeticI32x4 { count } => {
                 let (id, v) = self.emit_def_inst(
                     out,
@@ -1027,6 +1055,10 @@ impl<'a> BlockCtx<'a> {
             | SelectedInstructionKind::PackedCmpEqU8x16
             | SelectedInstructionKind::PackedCmpGtI8x16
             | SelectedInstructionKind::PackedBitAndU8x16
+            | SelectedInstructionKind::PackedBitAndU32x4
+            | SelectedInstructionKind::PackedBitAndNotU32x4
+            | SelectedInstructionKind::PackedBitXorU32x4
+            | SelectedInstructionKind::PackedBitOrU32x4
             | SelectedInstructionKind::PackedMulI32x4
             | SelectedInstructionKind::PackedSubI32x4
             | SelectedInstructionKind::PackedPackI32x4PairToI16x8Saturating
@@ -1134,6 +1166,30 @@ impl<'a> BlockCtx<'a> {
                         SelectedInstructionKind::PackedBitAndU8x16Reg,
                         self.packed_keys
                             .bit_and_u8x16_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedBitAndU32x4 => (
+                        SelectedInstructionKind::PackedBitAndU32x4Reg,
+                        self.packed_keys
+                            .bit_and_u32x4_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedBitAndNotU32x4 => (
+                        SelectedInstructionKind::PackedBitAndNotU32x4Reg,
+                        self.packed_keys
+                            .bit_andnot_u32x4_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedBitXorU32x4 => (
+                        SelectedInstructionKind::PackedBitXorU32x4Reg,
+                        self.packed_keys
+                            .bit_xor_u32x4_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedBitOrU32x4 => (
+                        SelectedInstructionKind::PackedBitOrU32x4Reg,
+                        self.packed_keys
+                            .bit_or_u32x4_reg
                             .ok_or_else(StructuralRewriteError::custody)?,
                     ),
                     SelectedInstructionKind::PackedMulI32x4 => (

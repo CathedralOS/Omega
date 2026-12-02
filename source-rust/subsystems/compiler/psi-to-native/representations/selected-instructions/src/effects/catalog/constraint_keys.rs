@@ -314,6 +314,14 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedCmpGtI8x16 => return self.rows.packed_cmpgt_i8x16,
             MachineSemanticKind::PackedBitAndU8x16 => return self.rows.packed_bit_and_u8x16,
             MachineSemanticKind::PackedMovemaskU8x16 => return self.rows.packed_movemask_u8x16,
+            MachineSemanticKind::PackedShiftLeftU32x4 => return self.rows.packed_shift_left_u32x4,
+            MachineSemanticKind::PackedShiftRightLogicalU32x4 => {
+                return self.rows.packed_shift_right_logical_u32x4;
+            }
+            MachineSemanticKind::PackedBitAndU32x4 => return self.rows.packed_bit_and_u32x4,
+            MachineSemanticKind::PackedBitAndNotU32x4 => return self.rows.packed_bit_andnot_u32x4,
+            MachineSemanticKind::PackedBitXorU32x4 => return self.rows.packed_bit_xor_u32x4,
+            MachineSemanticKind::PackedBitOrU32x4 => return self.rows.packed_bit_or_u32x4,
             MachineSemanticKind::PackedMulI32x4 => return self.rows.packed_mul_i32x4,
             MachineSemanticKind::PackedShiftRightArithmeticI32x4 => {
                 return self.rows.packed_shift_right_i32x4;
@@ -431,6 +439,18 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedCmpEqU8x16Reg => return self.rows.packed_cmpeq_u8x16_reg,
             MachineSemanticKind::PackedCmpGtI8x16Reg => return self.rows.packed_cmpgt_i8x16_reg,
             MachineSemanticKind::PackedBitAndU8x16Reg => return self.rows.packed_bit_and_u8x16_reg,
+            MachineSemanticKind::PackedShiftLeftU32x4Reg => {
+                return self.rows.packed_shift_left_u32x4_reg;
+            }
+            MachineSemanticKind::PackedShiftRightLogicalU32x4Reg => {
+                return self.rows.packed_shift_right_logical_u32x4_reg;
+            }
+            MachineSemanticKind::PackedBitAndU32x4Reg => return self.rows.packed_bit_and_u32x4_reg,
+            MachineSemanticKind::PackedBitAndNotU32x4Reg => {
+                return self.rows.packed_bit_andnot_u32x4_reg;
+            }
+            MachineSemanticKind::PackedBitXorU32x4Reg => return self.rows.packed_bit_xor_u32x4_reg,
+            MachineSemanticKind::PackedBitOrU32x4Reg => return self.rows.packed_bit_or_u32x4_reg,
             MachineSemanticKind::PackedMulI32x4Reg => return self.rows.packed_mul_i32x4_reg,
             MachineSemanticKind::PackedShiftRightArithmeticI32x4Reg => {
                 return self.rows.packed_shift_right_i32x4_reg;

@@ -192,10 +192,16 @@ pub enum PackedIntegerPrimitive {
     CmpGtI8x16,
     BitAndU8x16,
     MovemaskU8x16,
+    ShiftLeftU32x4,
+    ShiftRightLogicalU32x4,
+    BitAndU32x4,
+    BitAndNotU32x4,
+    BitXorU32x4,
+    BitOrU32x4,
 }
 
 impl PackedIntegerPrimitive {
-    pub const ALL: [Self; 54] = [
+    pub const ALL: [Self; 60] = [
         Self::WrappingAddI16x8,
         Self::WrappingSubI16x8,
         Self::UnpackLowWords,
@@ -250,6 +256,12 @@ impl PackedIntegerPrimitive {
         Self::CmpGtI8x16,
         Self::BitAndU8x16,
         Self::MovemaskU8x16,
+        Self::ShiftLeftU32x4,
+        Self::ShiftRightLogicalU32x4,
+        Self::BitAndU32x4,
+        Self::BitAndNotU32x4,
+        Self::BitXorU32x4,
+        Self::BitOrU32x4,
     ];
 
     /// The x86-64 mnemonic that spells this instruction in `asm`; it is also
@@ -313,6 +325,12 @@ impl PackedIntegerPrimitive {
             Self::CmpGtI8x16 => "vpcmpgtb",
             Self::BitAndU8x16 => "vpand_u8x16",
             Self::MovemaskU8x16 => "vpmovmskb",
+            Self::ShiftLeftU32x4 => "vpslld",
+            Self::ShiftRightLogicalU32x4 => "vpsrld",
+            Self::BitAndU32x4 => "vpand_u32x4",
+            Self::BitAndNotU32x4 => "vpandn_u32x4",
+            Self::BitXorU32x4 => "vpxor_u32x4",
+            Self::BitOrU32x4 => "vpor_u32x4",
         }
     }
 
@@ -356,7 +374,11 @@ impl PackedIntegerPrimitive {
             | Self::NarrowPairI16x8ToU8x16Saturating
             | Self::CmpEqU8x16
             | Self::CmpGtI8x16
-            | Self::BitAndU8x16 => 2,
+            | Self::BitAndU8x16
+            | Self::BitAndU32x4
+            | Self::BitAndNotU32x4
+            | Self::BitXorU32x4
+            | Self::BitOrU32x4 => 2,
             Self::FmaF32x4 => 3,
             Self::ShiftRightI16x8
             | Self::WidenU8x8ToI16x8
@@ -377,14 +399,20 @@ impl PackedIntegerPrimitive {
             | Self::RoundingShiftRightI32x4
             | Self::WidenLowI16x8ToI32x4
             | Self::WidenHighI16x8ToI32x4
-            | Self::MovemaskU8x16 => 1,
+            | Self::MovemaskU8x16
+            | Self::ShiftLeftU32x4
+            | Self::ShiftRightLogicalU32x4 => 1,
         }
     }
 
     /// Constant operands after the arrays, such as the shift count.
     pub fn immediates(self) -> usize {
         match self {
-            Self::ShiftRightI16x8 | Self::ShiftRightI32x4 | Self::RoundingShiftRightI32x4 => 1,
+            Self::ShiftRightI16x8
+            | Self::ShiftRightI32x4
+            | Self::RoundingShiftRightI32x4
+            | Self::ShiftLeftU32x4
+            | Self::ShiftRightLogicalU32x4 => 1,
             _ => 0,
         }
     }
@@ -1120,6 +1148,54 @@ const ROWS: &[SealedIntrinsicRow] = &[
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
             PackedIntegerPrimitive::MovemaskU8x16,
+        )),
+    ),
+    row(
+        "assembly_packed_integer.omg",
+        "vpslld",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::ShiftLeftU32x4,
+        )),
+    ),
+    row(
+        "assembly_packed_integer.omg",
+        "vpsrld",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::ShiftRightLogicalU32x4,
+        )),
+    ),
+    row(
+        "assembly_packed_integer.omg",
+        "vpand_u32x4",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::BitAndU32x4,
+        )),
+    ),
+    row(
+        "assembly_packed_integer.omg",
+        "vpandn_u32x4",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::BitAndNotU32x4,
+        )),
+    ),
+    row(
+        "assembly_packed_integer.omg",
+        "vpxor_u32x4",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::BitXorU32x4,
+        )),
+    ),
+    row(
+        "assembly_packed_integer.omg",
+        "vpor_u32x4",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::BitOrU32x4,
         )),
     ),
     row(

@@ -197,6 +197,38 @@ pub(crate) fn emit(
                         .packed_bit_and_u8x16
                         .ok_or_else(invalid)?,
                 ),
+                PackedIntegerBinaryOperation::BitAndU32x4 => (
+                    SelectedInstructionKind::PackedBitAndU32x4,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_bit_and_u32x4
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::BitAndNotU32x4 => (
+                    SelectedInstructionKind::PackedBitAndNotU32x4,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_bit_andnot_u32x4
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::BitXorU32x4 => (
+                    SelectedInstructionKind::PackedBitXorU32x4,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_bit_xor_u32x4
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::BitOrU32x4 => (
+                    SelectedInstructionKind::PackedBitOrU32x4,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_bit_or_u32x4
+                        .ok_or_else(invalid)?,
+                ),
                 PackedIntegerBinaryOperation::WrappingAddI32x4 => (
                     SelectedInstructionKind::PackedAddU32x4,
                     builder
@@ -340,6 +372,24 @@ pub(crate) fn emit(
                         .constraints
                         .keys
                         .packed_shift_right_i32x4
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerUnaryOperation::ShiftLeftU32x4 { count } => (
+                    16,
+                    SelectedInstructionKind::PackedShiftLeftU32x4 { count: *count },
+                    builder
+                        .constraints
+                        .keys
+                        .packed_shift_left_u32x4
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerUnaryOperation::ShiftRightLogicalU32x4 { count } => (
+                    16,
+                    SelectedInstructionKind::PackedShiftRightLogicalU32x4 { count: *count },
+                    builder
+                        .constraints
+                        .keys
+                        .packed_shift_right_logical_u32x4
                         .ok_or_else(invalid)?,
                 ),
                 PackedIntegerUnaryOperation::WidenI16x4ToI32x4 => (

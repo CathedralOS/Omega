@@ -1092,3 +1092,146 @@ fn u8x16_byte_compare_bit_and_movemask_neon_words_match_golden() {
         );
     }
 }
+
+#[test]
+fn u32x4_shift_and_bitwise_neon_words_match_golden() {
+    let p = phys();
+    let cases: &[(Kind, Fam, &[&str], &[u32])] = &[
+        (
+            Kind::PackedShiftLeftU32x4 { count: 0 },
+            Fam::PackedShiftLeftU32x4,
+            &["x0", "x1"],
+            &[0x3dc0_0000, 0xd503_201f, 0x3d80_0020],
+        ),
+        (
+            Kind::PackedShiftLeftU32x4 { count: 31 },
+            Fam::PackedShiftLeftU32x4,
+            &["x0", "x1"],
+            &[0x3dc0_0000, 0x4f3f_5400, 0x3d80_0020],
+        ),
+        (
+            Kind::PackedShiftRightLogicalU32x4 { count: 0 },
+            Fam::PackedShiftRightLogicalU32x4,
+            &["x0", "x1"],
+            &[0x3dc0_0000, 0xd503_201f, 0x3d80_0020],
+        ),
+        (
+            Kind::PackedShiftRightLogicalU32x4 { count: 31 },
+            Fam::PackedShiftRightLogicalU32x4,
+            &["x0", "x1"],
+            &[0x3dc0_0000, 0x6f21_0400, 0x3d80_0020],
+        ),
+        (
+            Kind::PackedBitAndU32x4,
+            Fam::PackedBitAndU32x4,
+            &["x0", "x1", "x2"],
+            &[0x3dc0_0000, 0x3dc0_0021, 0x4e21_1c00, 0x3d80_0040],
+        ),
+        // vpandn_u32x4(mask, value) = !mask & value = bic v0.16b, v1.16b, v0.16b (Rn=1, Rm=0)
+        (
+            Kind::PackedBitAndNotU32x4,
+            Fam::PackedBitAndNotU32x4,
+            &["x0", "x1", "x2"],
+            &[0x3dc0_0000, 0x3dc0_0021, 0x4e60_1c20, 0x3d80_0040],
+        ),
+        (
+            Kind::PackedBitXorU32x4,
+            Fam::PackedBitXorU32x4,
+            &["x0", "x1", "x2"],
+            &[0x3dc0_0000, 0x3dc0_0021, 0x6e21_1c00, 0x3d80_0040],
+        ),
+        (
+            Kind::PackedBitOrU32x4,
+            Fam::PackedBitOrU32x4,
+            &["x0", "x1", "x2"],
+            &[0x3dc0_0000, 0x3dc0_0021, 0x4ea1_1c00, 0x3d80_0040],
+        ),
+        (
+            Kind::PackedShiftLeftU32x4Reg { count: 0 },
+            Fam::PackedShiftLeftU32x4Reg,
+            &["q1", "q0"],
+            &[0x4ea1_1c20],
+        ),
+        (
+            Kind::PackedShiftLeftU32x4Reg { count: 31 },
+            Fam::PackedShiftLeftU32x4Reg,
+            &["q1", "q0"],
+            &[0x4f3f_5420],
+        ),
+        (
+            Kind::PackedShiftRightLogicalU32x4Reg { count: 0 },
+            Fam::PackedShiftRightLogicalU32x4Reg,
+            &["q1", "q0"],
+            &[0x4ea1_1c20],
+        ),
+        (
+            Kind::PackedShiftRightLogicalU32x4Reg { count: 31 },
+            Fam::PackedShiftRightLogicalU32x4Reg,
+            &["q1", "q0"],
+            &[0x6f21_0420],
+        ),
+        (
+            Kind::PackedBitAndU32x4Reg,
+            Fam::PackedBitAndU32x4Reg,
+            &["q1", "q2", "q0"],
+            &[0x4e22_1c20],
+        ),
+        // bic v0.16b, v2.16b, v1.16b (Rn=q2=value, Rm=q1=mask)
+        (
+            Kind::PackedBitAndNotU32x4Reg,
+            Fam::PackedBitAndNotU32x4Reg,
+            &["q1", "q2", "q0"],
+            &[0x4e61_1c40],
+        ),
+        (
+            Kind::PackedBitXorU32x4Reg,
+            Fam::PackedBitXorU32x4Reg,
+            &["q1", "q2", "q0"],
+            &[0x6e22_1c20],
+        ),
+        (
+            Kind::PackedBitOrU32x4Reg,
+            Fam::PackedBitOrU32x4Reg,
+            &["q1", "q2", "q0"],
+            &[0x4ea2_1c20],
+        ),
+    ];
+    for &(kind, family, names, expected_words) in cases {
+        let ops = vs(p, names);
+        let expected = enc::to_bytes(expected_words);
+        let encoded = encode_aarch64_selected_form(p, kind, key(family), &ops).unwrap();
+        assert_eq!(encoded.bytes(), expected.as_slice(), "{kind:?}");
+        assert_eq!(
+            validate_aarch64_selected_form_encoding(p, kind, key(family), &ops, &expected).unwrap(),
+            encoded
+        );
+    }
+    for (kind, family, names) in [
+        (
+            Kind::PackedShiftLeftU32x4 { count: 32 },
+            Fam::PackedShiftLeftU32x4,
+            &["x0", "x1"][..],
+        ),
+        (
+            Kind::PackedShiftRightLogicalU32x4 { count: 32 },
+            Fam::PackedShiftRightLogicalU32x4,
+            &["x0", "x1"][..],
+        ),
+        (
+            Kind::PackedShiftLeftU32x4Reg { count: 32 },
+            Fam::PackedShiftLeftU32x4Reg,
+            &["q1", "q0"][..],
+        ),
+        (
+            Kind::PackedShiftRightLogicalU32x4Reg { count: 32 },
+            Fam::PackedShiftRightLogicalU32x4Reg,
+            &["q1", "q0"][..],
+        ),
+    ] {
+        let ops = vs(p, names);
+        assert!(
+            encode_aarch64_selected_form(p, kind, key(family), &ops).is_err(),
+            "{kind:?}"
+        );
+    }
+}

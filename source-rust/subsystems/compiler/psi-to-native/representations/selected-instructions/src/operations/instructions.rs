@@ -249,6 +249,16 @@ pub enum SelectedInstructionKind {
     PackedCmpGtI8x16,
     PackedBitAndU8x16,
     PackedMovemaskU8x16,
+    PackedShiftLeftU32x4 {
+        count: u8,
+    },
+    PackedShiftRightLogicalU32x4 {
+        count: u8,
+    },
+    PackedBitAndU32x4,
+    PackedBitAndNotU32x4,
+    PackedBitXorU32x4,
+    PackedBitOrU32x4,
     PackedAbsI16x8,
     PackedLoad128 {
         byte_offset: u32,
@@ -318,6 +328,16 @@ pub enum SelectedInstructionKind {
     PackedCmpEqU8x16Reg,
     PackedCmpGtI8x16Reg,
     PackedBitAndU8x16Reg,
+    PackedShiftLeftU32x4Reg {
+        count: u8,
+    },
+    PackedShiftRightLogicalU32x4Reg {
+        count: u8,
+    },
+    PackedBitAndU32x4Reg,
+    PackedBitAndNotU32x4Reg,
+    PackedBitXorU32x4Reg,
+    PackedBitOrU32x4Reg,
     PackedAbsI16x8Reg,
     PackedMulAddI32x4Reg,
     PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg {
@@ -653,6 +673,12 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedCmpGtI8x16
             | $crate::SelectedInstructionKind::PackedBitAndU8x16
             | $crate::SelectedInstructionKind::PackedMovemaskU8x16
+            | $crate::SelectedInstructionKind::PackedShiftLeftU32x4 { .. }
+            | $crate::SelectedInstructionKind::PackedShiftRightLogicalU32x4 { .. }
+            | $crate::SelectedInstructionKind::PackedBitAndU32x4
+            | $crate::SelectedInstructionKind::PackedBitAndNotU32x4
+            | $crate::SelectedInstructionKind::PackedBitXorU32x4
+            | $crate::SelectedInstructionKind::PackedBitOrU32x4
             | $crate::SelectedInstructionKind::PackedMulI32x4
             | $crate::SelectedInstructionKind::PackedShiftRightArithmeticI32x4 { .. }
             | $crate::SelectedInstructionKind::PackedWidenI16x4ToI32x4
@@ -708,6 +734,12 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedCmpEqU8x16Reg
             | $crate::SelectedInstructionKind::PackedCmpGtI8x16Reg
             | $crate::SelectedInstructionKind::PackedBitAndU8x16Reg
+            | $crate::SelectedInstructionKind::PackedShiftLeftU32x4Reg { .. }
+            | $crate::SelectedInstructionKind::PackedShiftRightLogicalU32x4Reg { .. }
+            | $crate::SelectedInstructionKind::PackedBitAndU32x4Reg
+            | $crate::SelectedInstructionKind::PackedBitAndNotU32x4Reg
+            | $crate::SelectedInstructionKind::PackedBitXorU32x4Reg
+            | $crate::SelectedInstructionKind::PackedBitOrU32x4Reg
             | $crate::SelectedInstructionKind::PackedMulI32x4Reg
             | $crate::SelectedInstructionKind::PackedShiftRightArithmeticI32x4Reg { .. }
             | $crate::SelectedInstructionKind::PackedWidenI16x4ToI32x4Reg

@@ -115,6 +115,122 @@ fn packed_forms_match_golden_bytes_and_reject_corruptions() {
             &["xmm1", "xmm2", "xmm0"],
             &[0xc5, 0xf1, 0xdb, 0xc2],
         ),
+        (
+            Kind::PackedShiftLeftU32x4 { count: 0 },
+            Family::PackedShiftLeftU32x4,
+            &["rdi", "rsi"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0x66, 0x0f, 0x72, 0xf0, 0x00, 0xf3, 0x0f, 0x7f, 0x06,
+            ],
+        ),
+        (
+            Kind::PackedShiftLeftU32x4 { count: 31 },
+            Family::PackedShiftLeftU32x4,
+            &["rdi", "rsi"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0x66, 0x0f, 0x72, 0xf0, 0x1f, 0xf3, 0x0f, 0x7f, 0x06,
+            ],
+        ),
+        (
+            Kind::PackedShiftRightLogicalU32x4 { count: 0 },
+            Family::PackedShiftRightLogicalU32x4,
+            &["rdi", "rsi"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0x66, 0x0f, 0x72, 0xd0, 0x00, 0xf3, 0x0f, 0x7f, 0x06,
+            ],
+        ),
+        (
+            Kind::PackedShiftRightLogicalU32x4 { count: 31 },
+            Family::PackedShiftRightLogicalU32x4,
+            &["rdi", "rsi"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0x66, 0x0f, 0x72, 0xd0, 0x1f, 0xf3, 0x0f, 0x7f, 0x06,
+            ],
+        ),
+        (
+            Kind::PackedBitAndU32x4,
+            Family::PackedBitAndU32x4,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0x66, 0x0f, 0xdb, 0xc1, 0xf3, 0x0f,
+                0x7f, 0x02,
+            ],
+        ),
+        (
+            Kind::PackedBitAndNotU32x4,
+            Family::PackedBitAndNotU32x4,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0x66, 0x0f, 0xdf, 0xc1, 0xf3, 0x0f,
+                0x7f, 0x02,
+            ],
+        ),
+        (
+            Kind::PackedBitXorU32x4,
+            Family::PackedBitXorU32x4,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0x66, 0x0f, 0xef, 0xc1, 0xf3, 0x0f,
+                0x7f, 0x02,
+            ],
+        ),
+        (
+            Kind::PackedBitOrU32x4,
+            Family::PackedBitOrU32x4,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0x66, 0x0f, 0xeb, 0xc1, 0xf3, 0x0f,
+                0x7f, 0x02,
+            ],
+        ),
+        (
+            Kind::PackedShiftLeftU32x4Reg { count: 0 },
+            Family::PackedShiftLeftU32x4Reg,
+            &["xmm1", "xmm0"],
+            &[0xc5, 0xf9, 0x72, 0xf1, 0x00],
+        ),
+        (
+            Kind::PackedShiftLeftU32x4Reg { count: 31 },
+            Family::PackedShiftLeftU32x4Reg,
+            &["xmm1", "xmm0"],
+            &[0xc5, 0xf9, 0x72, 0xf1, 0x1f],
+        ),
+        (
+            Kind::PackedShiftRightLogicalU32x4Reg { count: 0 },
+            Family::PackedShiftRightLogicalU32x4Reg,
+            &["xmm1", "xmm0"],
+            &[0xc5, 0xf9, 0x72, 0xd1, 0x00],
+        ),
+        (
+            Kind::PackedShiftRightLogicalU32x4Reg { count: 31 },
+            Family::PackedShiftRightLogicalU32x4Reg,
+            &["xmm1", "xmm0"],
+            &[0xc5, 0xf9, 0x72, 0xd1, 0x1f],
+        ),
+        (
+            Kind::PackedBitAndU32x4Reg,
+            Family::PackedBitAndU32x4Reg,
+            &["xmm1", "xmm2", "xmm0"],
+            &[0xc5, 0xf1, 0xdb, 0xc2],
+        ),
+        (
+            Kind::PackedBitAndNotU32x4Reg,
+            Family::PackedBitAndNotU32x4Reg,
+            &["xmm1", "xmm2", "xmm0"],
+            &[0xc5, 0xf1, 0xdf, 0xc2],
+        ),
+        (
+            Kind::PackedBitXorU32x4Reg,
+            Family::PackedBitXorU32x4Reg,
+            &["xmm1", "xmm2", "xmm0"],
+            &[0xc5, 0xf1, 0xef, 0xc2],
+        ),
+        (
+            Kind::PackedBitOrU32x4Reg,
+            Family::PackedBitOrU32x4Reg,
+            &["xmm1", "xmm2", "xmm0"],
+            &[0xc5, 0xf1, 0xeb, 0xc2],
+        ),
     ];
     for &(kind, family, names, expected) in cases {
         let ops: Vec<_> = names.iter().map(|n| v(n)).collect();
@@ -144,6 +260,39 @@ fn packed_forms_match_golden_bytes_and_reject_corruptions() {
         )
         .is_err()
     );
+    for (kind, family, ops) in [
+        (
+            Kind::PackedShiftLeftU32x4 { count: 32 },
+            Family::PackedShiftLeftU32x4,
+            [v("rdi"), v("rsi")],
+        ),
+        (
+            Kind::PackedShiftRightLogicalU32x4 { count: 32 },
+            Family::PackedShiftRightLogicalU32x4,
+            [v("rdi"), v("rsi")],
+        ),
+        (
+            Kind::PackedShiftLeftU32x4Reg { count: 32 },
+            Family::PackedShiftLeftU32x4Reg,
+            [v("xmm1"), v("xmm0")],
+        ),
+        (
+            Kind::PackedShiftRightLogicalU32x4Reg { count: 32 },
+            Family::PackedShiftRightLogicalU32x4Reg,
+            [v("xmm1"), v("xmm0")],
+        ),
+    ] {
+        assert!(
+            encode_x86_64_selected_form(
+                physical,
+                kind,
+                MachineAlternativeKey { family, variant: 0 },
+                &ops,
+            )
+            .is_err(),
+            "{kind:?}"
+        );
+    }
     assert!(
         encode_x86_64_selected_form(
             physical,

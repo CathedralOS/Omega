@@ -118,6 +118,12 @@ struct PackedRegKeys {
     cmpeq_u8x16_reg: Option<RegisterConstraintKey>,
     cmpgt_i8x16_reg: Option<RegisterConstraintKey>,
     bit_and_u8x16_reg: Option<RegisterConstraintKey>,
+    shift_left_u32x4_reg: Option<RegisterConstraintKey>,
+    shift_right_logical_u32x4_reg: Option<RegisterConstraintKey>,
+    bit_and_u32x4_reg: Option<RegisterConstraintKey>,
+    bit_andnot_u32x4_reg: Option<RegisterConstraintKey>,
+    bit_xor_u32x4_reg: Option<RegisterConstraintKey>,
+    bit_or_u32x4_reg: Option<RegisterConstraintKey>,
     mul_i32x4_reg: Option<RegisterConstraintKey>,
     shift_right_i32x4_reg: Option<RegisterConstraintKey>,
     widen_i16x4_to_i32x4_reg: Option<RegisterConstraintKey>,
@@ -175,6 +181,12 @@ impl PackedRegKeys {
             cmpeq_u8x16_reg: keys.packed_cmpeq_u8x16_reg,
             cmpgt_i8x16_reg: keys.packed_cmpgt_i8x16_reg,
             bit_and_u8x16_reg: keys.packed_bit_and_u8x16_reg,
+            shift_left_u32x4_reg: keys.packed_shift_left_u32x4_reg,
+            shift_right_logical_u32x4_reg: keys.packed_shift_right_logical_u32x4_reg,
+            bit_and_u32x4_reg: keys.packed_bit_and_u32x4_reg,
+            bit_andnot_u32x4_reg: keys.packed_bit_andnot_u32x4_reg,
+            bit_xor_u32x4_reg: keys.packed_bit_xor_u32x4_reg,
+            bit_or_u32x4_reg: keys.packed_bit_or_u32x4_reg,
             mul_i32x4_reg: keys.packed_mul_i32x4_reg,
             shift_right_i32x4_reg: keys.packed_shift_right_i32x4_reg,
             widen_i16x4_to_i32x4_reg: keys.packed_widen_i16x4_to_i32x4_reg,
@@ -317,6 +329,10 @@ fn packed_op_spec(kind: &SelectedInstructionKind) -> Option<PackedOpSpec> {
         | SelectedInstructionKind::PackedCmpEqU8x16
         | SelectedInstructionKind::PackedCmpGtI8x16
         | SelectedInstructionKind::PackedBitAndU8x16
+        | SelectedInstructionKind::PackedBitAndU32x4
+        | SelectedInstructionKind::PackedBitAndNotU32x4
+        | SelectedInstructionKind::PackedBitXorU32x4
+        | SelectedInstructionKind::PackedBitOrU32x4
         | SelectedInstructionKind::PackedMulI32x4
         | SelectedInstructionKind::PackedSubI32x4
         | SelectedInstructionKind::PackedPackI32x4PairToI16x8Saturating
@@ -333,6 +349,8 @@ fn packed_op_spec(kind: &SelectedInstructionKind) -> Option<PackedOpSpec> {
         SelectedInstructionKind::PackedShiftRightArithmeticI16x8 { .. }
         | SelectedInstructionKind::PackedShiftRightArithmeticI32x4 { .. }
         | SelectedInstructionKind::PackedRoundingShiftRightArithmeticI32x4 { .. }
+        | SelectedInstructionKind::PackedShiftLeftU32x4 { .. }
+        | SelectedInstructionKind::PackedShiftRightLogicalU32x4 { .. }
         | SelectedInstructionKind::PackedWidenLowI16x8ToI32x4
         | SelectedInstructionKind::PackedWidenHighI16x8ToI32x4
         | SelectedInstructionKind::PackedAbsI16x8 => Some(PackedOpSpec {

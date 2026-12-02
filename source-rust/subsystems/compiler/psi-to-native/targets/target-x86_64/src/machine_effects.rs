@@ -457,6 +457,10 @@ fn encoded_effects(
         | Semantic::PackedCmpEqU8x16Reg
         | Semantic::PackedCmpGtI8x16Reg
         | Semantic::PackedBitAndU8x16Reg
+        | Semantic::PackedBitAndU32x4Reg
+        | Semantic::PackedBitAndNotU32x4Reg
+        | Semantic::PackedBitXorU32x4Reg
+        | Semantic::PackedBitOrU32x4Reg
         | Semantic::PackedSubF32x4Reg
         | Semantic::PackedMulF32x4Reg => plain(vec![0, 1], vec![2]),
         Semantic::PackedClmulXorU64x2Reg
@@ -474,6 +478,8 @@ fn encoded_effects(
         | Semantic::PackedNarrowPairI16x8ToU8x16SaturatingReg => plain(vec![0, 1], vec![2]),
         Semantic::PackedShiftRightArithmeticI32x4Reg
         | Semantic::PackedRoundingShiftRightArithmeticI32x4Reg
+        | Semantic::PackedShiftLeftU32x4Reg
+        | Semantic::PackedShiftRightLogicalU32x4Reg
         | Semantic::PackedWidenLowI16x8ToI32x4Reg
         | Semantic::PackedWidenHighI16x8ToI32x4Reg
         | Semantic::PackedWidenI16x4ToI32x4Reg
@@ -655,6 +661,10 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedCmpEqU8x16Reg
         | Semantic::PackedCmpGtI8x16Reg
         | Semantic::PackedBitAndU8x16Reg
+        | Semantic::PackedBitAndU32x4Reg
+        | Semantic::PackedBitAndNotU32x4Reg
+        | Semantic::PackedBitXorU32x4Reg
+        | Semantic::PackedBitOrU32x4Reg
         | Semantic::PackedSubF32x4Reg
         | Semantic::PackedMulF32x4Reg => crate::encoder_resolved(4, Some(5)),
         Semantic::PackedFmaF32x4Reg | Semantic::PackedMulAddI32x4Reg => {
@@ -681,7 +691,9 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedWidenU8x8ToI16x8Reg
         | Semantic::PackedAbsI16x8Reg => Size::ExactBytes(5),
         Semantic::PackedFromGpr64Pair => Size::ExactBytes(11),
-        Semantic::PackedShiftRightArithmeticI16x8Reg => crate::encoder_resolved(5, Some(6)),
+        Semantic::PackedShiftRightArithmeticI16x8Reg
+        | Semantic::PackedShiftLeftU32x4Reg
+        | Semantic::PackedShiftRightLogicalU32x4Reg => crate::encoder_resolved(5, Some(6)),
         Semantic::PackedShuffleI16x8Reg => crate::encoder_resolved(4, Some(10)),
         Semantic::ZeroExtendU8
         | Semantic::ZeroExtendU16

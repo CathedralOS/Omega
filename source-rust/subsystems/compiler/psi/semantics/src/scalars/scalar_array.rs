@@ -28,9 +28,8 @@ pub fn packed_integer_array_type<'types>(
         (ConcatU8x8, PackedArrayRole::Input | PackedArrayRole::RightInput) => {
             (IntegerSign::Unsigned, 8, 8)
         }
-        (WrappingAddU32x4, _) | (UdotU8x16ToU32x4, PackedArrayRole::Result) => {
-            (IntegerSign::Unsigned, 32, 4)
-        }
+        (WrappingAddU32x4 | BitAndU32x4 | BitAndNotU32x4 | BitXorU32x4 | BitOrU32x4, _)
+        | (UdotU8x16ToU32x4, PackedArrayRole::Result) => (IntegerSign::Unsigned, 32, 4),
         (WrappingAddI32x4 | WrappingMulI32x4 | WrappingSubI32x4, _)
         | (PackI32x4PairToI16x8Saturating, PackedArrayRole::Input | PackedArrayRole::RightInput) => {
             (IntegerSign::Signed, 32, 4)
@@ -103,9 +102,15 @@ pub fn packed_integer_unary_array_type<'types>(
         (MovemaskU8x16, PackedArrayRole::Input) => (IntegerSign::Unsigned, 8, 16),
         (MovemaskU8x16, PackedArrayRole::Result) => (IntegerSign::Unsigned, 32, 1),
         (
+            ShiftLeftU32x4 { count: 0..=31 } | ShiftRightLogicalU32x4 { count: 0..=31 },
+            PackedArrayRole::Input | PackedArrayRole::Result,
+        ) => (IntegerSign::Unsigned, 32, 4),
+        (
             ShiftRightArithmeticI16x8 { .. }
             | ShiftRightArithmeticI32x4 { .. }
-            | RoundingShiftRightArithmeticI32x4 { .. },
+            | RoundingShiftRightArithmeticI32x4 { .. }
+            | ShiftLeftU32x4 { .. }
+            | ShiftRightLogicalU32x4 { .. },
             _,
         )
         | (_, PackedArrayRole::RightInput) => return None,

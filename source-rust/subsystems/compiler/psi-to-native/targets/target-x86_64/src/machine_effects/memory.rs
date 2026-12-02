@@ -36,6 +36,12 @@ macro_rules! declared_semantics {
             | Semantic::PackedCmpGtI8x16
             | Semantic::PackedBitAndU8x16
             | Semantic::PackedMovemaskU8x16
+            | Semantic::PackedShiftLeftU32x4
+            | Semantic::PackedShiftRightLogicalU32x4
+            | Semantic::PackedBitAndU32x4
+            | Semantic::PackedBitAndNotU32x4
+            | Semantic::PackedBitXorU32x4
+            | Semantic::PackedBitOrU32x4
             | Semantic::PackedSubF32x4
             | Semantic::PackedMulF32x4
             | Semantic::PackedFmaF32x4
@@ -143,6 +149,10 @@ pub(super) fn declaration(
         | Semantic::PackedCmpEqU8x16
         | Semantic::PackedCmpGtI8x16
         | Semantic::PackedBitAndU8x16
+        | Semantic::PackedBitAndU32x4
+        | Semantic::PackedBitAndNotU32x4
+        | Semantic::PackedBitXorU32x4
+        | Semantic::PackedBitOrU32x4
         | Semantic::PackedSubF32x4
         | Semantic::PackedMulF32x4
         | Semantic::PackedAbsDiffI16x8
@@ -205,6 +215,8 @@ pub(super) fn declaration(
         Semantic::PackedShiftRightArithmeticI16x8
         | Semantic::PackedShiftRightArithmeticI32x4
         | Semantic::PackedRoundingShiftRightArithmeticI32x4
+        | Semantic::PackedShiftLeftU32x4
+        | Semantic::PackedShiftRightLogicalU32x4
         | Semantic::PackedWidenLowI16x8ToI32x4
         | Semantic::PackedWidenHighI16x8ToI32x4
         | Semantic::PackedAbsI16x8

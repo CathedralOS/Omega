@@ -272,7 +272,11 @@ fn spec(
         | Kind::PackedMulF32x4
         | Kind::PackedCmpEqU8x16
         | Kind::PackedCmpGtI8x16
-        | Kind::PackedBitAndU8x16 => {
+        | Kind::PackedBitAndU8x16
+        | Kind::PackedBitAndU32x4
+        | Kind::PackedBitAndNotU32x4
+        | Kind::PackedBitXorU32x4
+        | Kind::PackedBitOrU32x4 => {
             let (family, op) = match kind {
                 Kind::PackedAddI16x8 => (
                     Family::PackedAddI16x8,
@@ -333,6 +337,34 @@ fn spec(
                 Kind::PackedBitAndU8x16 => (
                     Family::PackedBitAndU8x16,
                     Insn::BitwiseAndPacked {
+                        destination_xmm: 0,
+                        source_xmm: 1,
+                    },
+                ),
+                Kind::PackedBitAndU32x4 => (
+                    Family::PackedBitAndU32x4,
+                    Insn::BitwiseAndPacked {
+                        destination_xmm: 0,
+                        source_xmm: 1,
+                    },
+                ),
+                Kind::PackedBitAndNotU32x4 => (
+                    Family::PackedBitAndNotU32x4,
+                    Insn::BitwiseAndNotPacked {
+                        destination_xmm: 0,
+                        source_xmm: 1,
+                    },
+                ),
+                Kind::PackedBitXorU32x4 => (
+                    Family::PackedBitXorU32x4,
+                    Insn::XorPacked {
+                        destination_xmm: 0,
+                        source_xmm: 1,
+                    },
+                ),
+                Kind::PackedBitOrU32x4 => (
+                    Family::PackedBitOrU32x4,
+                    Insn::BitwiseOrPacked {
                         destination_xmm: 0,
                         source_xmm: 1,
                     },
@@ -556,6 +588,38 @@ fn spec(
                         base: src,
                     },
                     Insn::ShiftRightArithmeticWords { xmm: 0, count },
+                    Insn::StoreUnaligned {
+                        base: dst,
+                        source_xmm: 0,
+                    },
+                ],
+                operands,
+                XMM0,
+                UNARY_16_16,
+            ))
+        }
+        Kind::PackedShiftLeftU32x4 { count } | Kind::PackedShiftRightLogicalU32x4 { count } => {
+            if count >= 32 {
+                return Err(Error::EncodedFormMismatch);
+            }
+            let (family, shift_insn) = match kind {
+                Kind::PackedShiftLeftU32x4 { .. } => (
+                    Family::PackedShiftLeftU32x4,
+                    Insn::ShiftLeftDoublewords { xmm: 0, count },
+                ),
+                _ => (
+                    Family::PackedShiftRightLogicalU32x4,
+                    Insn::ShiftRightLogicalDoublewords { xmm: 0, count },
+                ),
+            };
+            let [src, dst] = loop_regs::<2>(physical, alternative, family, operands, 2)?;
+            Ok(mem_spec(
+                vec![
+                    Insn::LoadUnaligned {
+                        destination_xmm: 0,
+                        base: src,
+                    },
+                    shift_insn,
                     Insn::StoreUnaligned {
                         base: dst,
                         source_xmm: 0,
@@ -859,7 +923,11 @@ fn spec(
         | Kind::PackedMulF32x4Reg
         | Kind::PackedCmpEqU8x16Reg
         | Kind::PackedCmpGtI8x16Reg
-        | Kind::PackedBitAndU8x16Reg => {
+        | Kind::PackedBitAndU8x16Reg
+        | Kind::PackedBitAndU32x4Reg
+        | Kind::PackedBitAndNotU32x4Reg
+        | Kind::PackedBitXorU32x4Reg
+        | Kind::PackedBitOrU32x4Reg => {
             let family = match kind {
                 Kind::PackedAddI16x8Reg => Family::PackedAddI16x8Reg,
                 Kind::PackedSubI16x8Reg => Family::PackedSubI16x8Reg,
@@ -873,6 +941,10 @@ fn spec(
                 Kind::PackedCmpEqU8x16Reg => Family::PackedCmpEqU8x16Reg,
                 Kind::PackedCmpGtI8x16Reg => Family::PackedCmpGtI8x16Reg,
                 Kind::PackedBitAndU8x16Reg => Family::PackedBitAndU8x16Reg,
+                Kind::PackedBitAndU32x4Reg => Family::PackedBitAndU32x4Reg,
+                Kind::PackedBitAndNotU32x4Reg => Family::PackedBitAndNotU32x4Reg,
+                Kind::PackedBitXorU32x4Reg => Family::PackedBitXorU32x4Reg,
+                Kind::PackedBitOrU32x4Reg => Family::PackedBitOrU32x4Reg,
                 _ => Family::PackedBitAndNotI16x8Reg,
             };
             check_alt(physical, alternative, family)?;
@@ -925,7 +997,17 @@ fn spec(
                     left_xmm: l,
                     right_xmm: r,
                 },
-                Kind::PackedBitAndU8x16Reg => Insn::Vpand {
+                Kind::PackedBitAndU8x16Reg | Kind::PackedBitAndU32x4Reg => Insn::Vpand {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedBitXorU32x4Reg => Insn::Vpxor {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedBitOrU32x4Reg => Insn::Vpor {
                     destination_xmm: d,
                     left_xmm: l,
                     right_xmm: r,
@@ -1013,6 +1095,8 @@ fn spec(
         }
         Kind::PackedAbsI16x8Reg
         | Kind::PackedShiftRightArithmeticI16x8Reg { .. }
+        | Kind::PackedShiftLeftU32x4Reg { .. }
+        | Kind::PackedShiftRightLogicalU32x4Reg { .. }
         | Kind::PackedWidenU8x8ToI16x8Reg
         | Kind::PackedNarrowI16x8ToU8x8SaturatingReg => {
             if let Kind::PackedShiftRightArithmeticI16x8Reg { count } = kind
@@ -1020,10 +1104,20 @@ fn spec(
             {
                 return Err(Error::EncodedFormMismatch);
             }
+            if let Kind::PackedShiftLeftU32x4Reg { count }
+            | Kind::PackedShiftRightLogicalU32x4Reg { count } = kind
+                && count >= 32
+            {
+                return Err(Error::EncodedFormMismatch);
+            }
             let family = match kind {
                 Kind::PackedAbsI16x8Reg => Family::PackedAbsI16x8Reg,
                 Kind::PackedShiftRightArithmeticI16x8Reg { .. } => {
                     Family::PackedShiftRightArithmeticI16x8Reg
+                }
+                Kind::PackedShiftLeftU32x4Reg { .. } => Family::PackedShiftLeftU32x4Reg,
+                Kind::PackedShiftRightLogicalU32x4Reg { .. } => {
+                    Family::PackedShiftRightLogicalU32x4Reg
                 }
                 Kind::PackedWidenU8x8ToI16x8Reg => Family::PackedWidenU8x8ToI16x8Reg,
                 _ => Family::PackedNarrowI16x8ToU8x8SaturatingReg,
@@ -1042,6 +1136,16 @@ fn spec(
                     source_xmm: s,
                 },
                 Kind::PackedShiftRightArithmeticI16x8Reg { count } => Insn::VpsrawImm {
+                    destination_xmm: d,
+                    source_xmm: s,
+                    count,
+                },
+                Kind::PackedShiftLeftU32x4Reg { count } => Insn::VpslldImm {
+                    destination_xmm: d,
+                    source_xmm: s,
+                    count,
+                },
+                Kind::PackedShiftRightLogicalU32x4Reg { count } => Insn::VpsrldImm {
                     destination_xmm: d,
                     source_xmm: s,
                     count,
