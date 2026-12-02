@@ -17,7 +17,8 @@ pub enum FrameProtocolEffect {
     /// up in an epilogue.
     AdjustStack { bytes: u32 },
     /// The instruction stores (prologue) or reloads (epilogue) the 8-byte
-    /// `register` at `frame_offset_bytes` above the post-prologue stack pointer.
+    /// `register` at `frame_offset_bytes` above the stack pointer when that
+    /// instruction executes.
     Register {
         register: MachineRegister,
         frame_offset_bytes: u32,

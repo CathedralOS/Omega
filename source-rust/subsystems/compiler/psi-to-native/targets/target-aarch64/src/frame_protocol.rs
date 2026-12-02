@@ -16,6 +16,10 @@ pub struct Aarch64StackProbe {
 
 pub const MAX_STACK_PROBE_INTERVAL_BYTES: u64 = 65_536;
 
+/// Windows ARM64 unwind codes (`save_reg` / `save_freg`) address saved
+/// registers at most 504 bytes above the current stack pointer.
+pub const MAX_DIRECT_SAVE_OFFSET_BYTES: u64 = 504;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Aarch64FrameProtocolError {
     PhysicalRegisterModelMismatch,
@@ -39,12 +43,17 @@ pub struct Aarch64FrameProtocolPlan {
     frame_size_bytes: u64,
     probe: Aarch64StackProbe,
     slots: Vec<Aarch64FrameSlot>,
+    split_lower_bytes: u64,
     scratch: Option<u8>,
 }
 
 impl Aarch64FrameProtocolPlan {
     pub fn address_scratch(&self) -> Option<u8> {
         self.scratch
+    }
+
+    pub fn split_lower_bytes(&self) -> u64 {
+        self.split_lower_bytes
     }
 }
 
@@ -60,14 +69,36 @@ pub fn plan_aapcs64_frame_protocol(
     }
     validate_probe(frame_size_bytes, probe)?;
     validate_slots(frame_size_bytes, slots)?;
-    let scratch = frame_scratch(model, slots)?;
+    let split_lower_bytes = split_lower_bytes(slots);
+    let scratch = frame_scratch(model, slots, split_lower_bytes)?;
     Ok(Aarch64FrameProtocolPlan {
         model: model.identity(),
         frame_size_bytes,
         probe,
         slots: slots.to_vec(),
+        split_lower_bytes,
         scratch,
     })
+}
+
+/// When all saved registers sit past 504 bytes from the body stack pointer but
+/// span at most 504 bytes from the 16-byte boundary below the first slot, split
+/// the stack allocation so the saves run against that boundary. This avoids
+/// scratch-register address computation and keeps every save within the 504-byte
+/// offset range of Windows ARM64 `.xdata` `save_reg`/`save_freg` unwind codes.
+fn split_lower_bytes(slots: &[Aarch64FrameSlot]) -> u64 {
+    let (Some(first), Some(last)) = (slots.first(), slots.last()) else {
+        return 0;
+    };
+    if last.offset_bytes <= MAX_DIRECT_SAVE_OFFSET_BYTES {
+        return 0;
+    }
+    let lower = first.offset_bytes & !15;
+    if lower > 0 && last.offset_bytes - lower <= MAX_DIRECT_SAVE_OFFSET_BYTES {
+        lower
+    } else {
+        0
+    }
 }
 
 fn validate_probe(
@@ -152,8 +183,12 @@ pub fn register(
 fn frame_scratch(
     model: &ValidatedPhysicalRegisterModel,
     slots: &[Aarch64FrameSlot],
+    lower_bytes: u64,
 ) -> Result<Option<u8>, Aarch64FrameProtocolError> {
-    if slots.iter().all(|slot| slot.offset_bytes / 8 <= 4095) {
+    if slots
+        .iter()
+        .all(|slot| (slot.offset_bytes - lower_bytes) / 8 <= 4095)
+    {
         return Ok(None);
     }
     let mut available = [true, true];

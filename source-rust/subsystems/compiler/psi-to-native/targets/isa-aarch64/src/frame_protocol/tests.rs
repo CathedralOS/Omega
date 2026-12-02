@@ -202,9 +202,7 @@ fn large_frame_preserves_integer_float_and_link_register_slots() {
     let slots = [("x19", 65_536), ("d8", 65_544), ("x30", 65_552)].map(|(name, offset_bytes)| {
         frame_slot(model.model().view_named(name).unwrap().id, offset_bytes, 8)
     });
-    let EncodedFrameProtocol {
-        prologue, epilogue, ..
-    } = encode_aapcs64_frame_protocol(
+    let plan = plan_aapcs64_frame_protocol(
         model,
         65_568,
         Aarch64StackProbe {
@@ -214,32 +212,79 @@ fn large_frame_preserves_integer_float_and_link_register_slots() {
         &slots,
     )
     .unwrap();
-    let saves = [
-        0x9140_43f0_u32,
-        0xf900_0213,
-        0x9140_43f0,
-        0xfd00_0608,
-        0x9140_43f0,
-        0xf900_0a1e,
+    assert_eq!(plan.split_lower_bytes(), 65_536);
+    assert_eq!(plan.address_scratch(), None);
+    let EncodedFrameProtocol {
+        prologue, epilogue, ..
+    } = encode_planned_aapcs64_frame_protocol(model, &plan).unwrap();
+    let upper_and_saves = [
+        0xd100_83ff_u32,
+        0xf940_03ff,
+        0xf900_03f3,
+        0xfd00_07e8,
+        0xf900_0bfe,
     ]
     .into_iter()
     .flat_map(u32::to_le_bytes)
     .collect::<Vec<_>>();
     let restores = [
-        0x9140_43f0_u32,
-        0xf940_0a1e,
-        0x9140_43f0,
-        0xfd40_0608,
-        0x9140_43f0,
-        0xf940_0213,
-        0x9140_43ff,
+        0x9140_43ff_u32,
+        0xf940_0bfe,
+        0xfd40_07e8,
+        0xf940_03f3,
         0x9100_83ff,
     ]
     .into_iter()
     .flat_map(u32::to_le_bytes)
     .collect::<Vec<_>>();
-    assert!(prologue.ends_with(&saves));
+    assert!(prologue.starts_with(&upper_and_saves));
     assert_eq!(epilogue, restores);
+}
+
+#[test]
+fn split_large_frame_keeps_windows_arm64_save_offsets_within_504_bytes() {
+    let model = crate::validated_aarch64_physical_register_model();
+    let slots = [("x19", 4_216), ("d8", 4_224), ("x30", 4_232)].map(|(name, offset_bytes)| {
+        frame_slot(model.model().view_named(name).unwrap().id, offset_bytes, 8)
+    });
+    let probe = Aarch64StackProbe {
+        interval_bytes: 4_096,
+        touches: 2,
+    };
+    let plan = plan_aapcs64_frame_protocol(model, 4_240, probe, &slots).unwrap();
+    assert_eq!(plan.split_lower_bytes(), 4_208);
+    assert_eq!(plan.address_scratch(), None);
+    let encoded = encode_planned_aapcs64_frame_protocol(model, &plan).unwrap();
+    let step = |end_offset, effect| FrameProtocolStep { end_offset, effect };
+    let saved = |register, frame_offset_bytes| FrameProtocolEffect::Register {
+        register,
+        frame_offset_bytes,
+    };
+    assert_eq!(
+        encoded.prologue_steps,
+        [
+            step(4, FrameProtocolEffect::AdjustStack { bytes: 32 }),
+            step(8, FrameProtocolEffect::Unchanged),
+            step(12, saved(MachineRegister::Aarch64X(19), 8)),
+            step(16, saved(MachineRegister::Aarch64V(8), 16)),
+            step(20, saved(MachineRegister::Aarch64X(30), 24)),
+            step(24, FrameProtocolEffect::AdjustStack { bytes: 4_096 }),
+            step(28, FrameProtocolEffect::Unchanged),
+            step(32, FrameProtocolEffect::AdjustStack { bytes: 112 }),
+            step(36, FrameProtocolEffect::Unchanged),
+        ]
+    );
+    assert_eq!(
+        encoded.epilogue_steps,
+        [
+            step(4, FrameProtocolEffect::AdjustStack { bytes: 4_096 }),
+            step(8, FrameProtocolEffect::AdjustStack { bytes: 112 }),
+            step(12, saved(MachineRegister::Aarch64X(30), 24)),
+            step(16, saved(MachineRegister::Aarch64V(8), 16)),
+            step(20, saved(MachineRegister::Aarch64X(19), 8)),
+            step(24, FrameProtocolEffect::AdjustStack { bytes: 32 }),
+        ]
+    );
 }
 
 #[test]
@@ -323,28 +368,28 @@ fn frame_past_sixteen_mebibytes_steps_its_release_and_slot_addresses() {
             .collect::<Vec<_>>()
     };
     let prologue = words(&prologue);
+    assert_eq!(
+        &prologue[..4],
+        &[0xd100_43ff, 0xf940_03ff, 0xf900_03f3, 0xf900_07fe]
+    );
     assert!(
-        prologue[..4_096]
+        prologue[4..4_100]
             .chunks(2)
             .all(|pair| pair == [0xd140_13ff, 0xf940_03ff])
     );
-    assert_eq!(&prologue[4_096..4_098], &[0xd100_83ff, 0xf940_03ff]);
-    let address = [0x917f_fff0, 0x917f_fe10, 0x9140_0a10];
-    assert_eq!(&prologue[4_098..4_101], &address);
-    assert_eq!(prologue[4_101], 0xf900_0a13);
-    assert_eq!(&prologue[4_102..4_105], &address);
-    assert_eq!(prologue[4_105], 0xf900_0e1e);
-    assert_eq!(prologue.len(), 4_106);
+    assert_eq!(&prologue[4_100..4_102], &[0xd100_43ff, 0xf940_03ff]);
+    assert_eq!(prologue.len(), 4_102);
     assert_eq!(
         words(&epilogue),
         [
-            address.as_slice(),
-            &[0xf940_0e1e],
-            &address,
-            &[0xf940_0a13],
-            &[0x917f_ffff, 0x917f_ffff, 0x9140_0bff, 0x9100_83ff],
+            0x917f_ffff,
+            0x917f_ffff,
+            0x9140_0bff,
+            0x9100_43ff,
+            0xf940_07fe,
+            0xf940_03f3,
+            0x9100_43ff,
         ]
-        .concat()
     );
 }
 

@@ -235,6 +235,58 @@ fn arm64_rows_give_one_code_per_prologue_word_and_scope_each_epilogue() {
 }
 
 #[test]
+fn arm64_split_large_frame_round_trips_saved_registers_above_504_bytes() {
+    // A 4.2 KiB outgoing area places saved registers past the 504-byte reach
+    // of ARM64 `save_reg`/`save_freg`, so the prologue allocates the upper
+    // save area first, saves at small offsets, then allocates and probes the
+    // lower 4208 bytes.
+    let prologue = vec![
+        step(4, FrameProtocolEffect::AdjustStack { bytes: 32 }),
+        step(8, FrameProtocolEffect::Unchanged),
+        step(12, saved(MachineRegister::Aarch64X(19), 8)),
+        step(16, saved(MachineRegister::Aarch64V(8), 16)),
+        step(20, saved(MachineRegister::Aarch64X(30), 24)),
+        step(24, FrameProtocolEffect::AdjustStack { bytes: 4_096 }),
+        step(28, FrameProtocolEffect::Unchanged),
+        step(32, FrameProtocolEffect::AdjustStack { bytes: 112 }),
+        step(36, FrameProtocolEffect::Unchanged),
+    ];
+    let epilogue = vec![
+        step(4, FrameProtocolEffect::AdjustStack { bytes: 4_096 }),
+        step(8, FrameProtocolEffect::AdjustStack { bytes: 112 }),
+        step(12, saved(MachineRegister::Aarch64X(30), 24)),
+        step(16, saved(MachineRegister::Aarch64V(8), 16)),
+        step(20, saved(MachineRegister::Aarch64X(19), 8)),
+        step(24, FrameProtocolEffect::AdjustStack { bytes: 32 }),
+    ];
+    let frame = FunctionFrameUnwind {
+        prologue,
+        epilogue,
+        epilogue_offsets: vec![56],
+    };
+    let output = emit_pe_executable(
+        image_with(NativeTarget::windows_arm64(), 84, frame),
+        3,
+        target::WINDOWS_LOADER_STACK_RESERVE_BYTES,
+    )
+    .expect("emit split-allocation large ARM64 frame");
+    assert_eq!(
+        read_pe_function_frames(&output.bytes).unwrap(),
+        [PeFunctionFrame {
+            begin_rva: 0x1010,
+            end_rva: 0x1010 + 84,
+            frame_bytes: 4_240,
+            saved: vec![
+                (MachineRegister::Aarch64X(19), 4_216),
+                (MachineRegister::Aarch64X(30), 4_232),
+                (MachineRegister::Aarch64V(8), 4_224),
+            ],
+            epilogue_offsets: vec![56],
+        }]
+    );
+}
+
+#[test]
 fn arm64_refuses_a_save_its_codes_cannot_reach() {
     let frame = FunctionFrameUnwind {
         prologue: vec![
