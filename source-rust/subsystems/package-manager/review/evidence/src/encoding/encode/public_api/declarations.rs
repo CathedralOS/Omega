@@ -135,6 +135,17 @@ pub(in crate::encoding::encode) fn trait_shape(
                     &requirement.parameter_qualification_preconditions,
                     encode_parameter_qualification,
                 )
+            })?;
+            encoder.field("native_callback_parameters", |encoder| {
+                encoder.sequence(
+                    &requirement.native_callback_parameters,
+                    |encoder, callback| {
+                        encoder.field("name", |encoder| encoder.string(&callback.name))?;
+                        encoder.field("binder", |encoder| encoder.string(&callback.binder))?;
+                        encoder.u32_field("native_ordinal", callback.native_ordinal)?;
+                        Ok(())
+                    },
+                )
             })
         })
     })

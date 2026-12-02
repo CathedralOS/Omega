@@ -308,6 +308,32 @@ fn check_binding_entry_control(
 }
 
 impl NativeCallingResults {
+    pub(crate) fn applications_for(
+        &self,
+        bindings: &[crate::target_supply::NormalizedNativeSupply],
+    ) -> Result<Vec<calling_conventions::BoundaryCallingApplication>, Vec<Diagnostic>> {
+        bindings
+            .iter()
+            .map(|supply| {
+                let origin = (supply.boundary, supply.binding.receipt().identity_digest());
+                self.by_binding
+                    .get(&origin)
+                    .and_then(|&index| self.applications.get(index))
+                    .cloned()
+                    .ok_or_else(|| {
+                        vec![
+                            Diagnostic::error(
+                                "native calling results lost a validated binding application",
+                            )
+                            .with_refusal_kind(
+                                diagnostics::NativeRefusalKind::CallingPolicyInvalid,
+                            ),
+                        ]
+                    })
+            })
+            .collect()
+    }
+
     fn retain(
         &mut self,
         origin: (semantic_vocabulary::BoundaryMachineId, [u8; 32]),

@@ -188,11 +188,16 @@ fn declaration_policy(
         .external_providers
         .iter()
         .any(|provider| !is_unowned_toolchain_sealed_intrinsic(provider));
+    let has_unretained_callback_applications = module
+        .interfaces
+        .callback_applications
+        .iter()
+        .any(|callback| !is_retained_native_callback_application(module, callback));
     if has_unretained_external_providers
         || !module.interfaces.provider_instance_requirements.is_empty()
         || !module.interfaces.boundary_application_candidates.is_empty()
         || !module.interfaces.boundary_application_demands.is_empty()
-        || !module.interfaces.callback_applications.is_empty()
+        || has_unretained_callback_applications
         || !module
             .interfaces
             .installed_interrupt_registrations
@@ -422,6 +427,37 @@ pub(super) fn representation_target(
             .map_err(|_| unavailable("target pointer size"))?,
         pointer_alignment: u16::try_from(native.pointer_alignment)
             .map_err(|_| unavailable("target pointer alignment"))?,
+    })
+}
+
+/// A native callback application emitted for a `BoundaryCall` to a boundary
+/// requirement with `native callback` parameters is already retained by the
+/// reviewed boundary callable (`native_callback_parameters` + `Nominal`
+/// static binder) and the reviewed inbound callback body. Unadmitted or
+/// interrupt-owned callback applications stay refused.
+fn is_retained_native_callback_application(
+    module: &terminal_psi::TerminalModule,
+    callback: &terminal_psi::TerminalCallbackApplication,
+) -> bool {
+    if !callback.entry_admitted {
+        return false;
+    }
+    let Some(inbound_boundary) = callback.boundary else {
+        return false;
+    };
+    if module.boundary_machine(inbound_boundary).is_none() {
+        return false;
+    }
+    let Some(registrar_machine) = module.machine(callback.registrar_machine) else {
+        return false;
+    };
+    registrar_machine.operations().any(|operation| {
+        operation.id == callback.registrar
+            && matches!(
+                operation.kind,
+                terminal_psi::OperationKind::BoundaryCall { boundary, .. }
+                    if module.boundary_machine(boundary).is_some()
+            )
     })
 }
 

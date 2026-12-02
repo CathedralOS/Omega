@@ -165,6 +165,8 @@ pub(super) struct BoundaryCallable {
     pub(super) type_parameters: Vec<review_evidence::record::PackagePolicyTypeParameter>,
     pub(super) conformance_bounds: Vec<review_evidence::record::PackageReviewConformanceBound>,
     pub(super) parameters: Vec<PackageReviewSignatureParameter>,
+    pub(super) native_callback_parameters:
+        Vec<review_evidence::record::PackageReviewNativeCallbackParameter>,
     pub(super) return_type: Option<review_evidence::record::PackageReviewTypeIdentity>,
     pub(super) contracts: Vec<review_evidence::record::PackageReviewCallableContract>,
     pub(super) reach: Vec<PackageReviewServiceIdentity>,
@@ -202,6 +204,7 @@ pub(super) fn boundary_callable(boundary: BoundaryCallable) -> PackagePolicyCall
         type_parameters: boundary.type_parameters,
         conformance_bounds: boundary.conformance_bounds,
         parameters: boundary.parameters,
+        native_callback_parameters: boundary.native_callback_parameters,
         return_type: boundary.return_type,
         conformances: Vec::new(),
         operator_realizations: Vec::new(),

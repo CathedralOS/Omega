@@ -33,6 +33,7 @@ pub struct PackagePolicyTraitRequirement {
     pub type_parameters: Vec<PackagePolicyTypeParameter>,
     pub conformance_bounds: Vec<crate::record::PackageReviewConformanceBound>,
     pub parameters: Vec<PackageReviewSignatureParameter>,
+    pub native_callback_parameters: Vec<crate::record::PackageReviewNativeCallbackParameter>,
     /// Entry i names the source formal for structural parameter i. Version 37 omitted this list.
     pub structural_parameter_positions: Option<Vec<u32>>,
     pub return_type: Option<PackageReviewTypeIdentity>,

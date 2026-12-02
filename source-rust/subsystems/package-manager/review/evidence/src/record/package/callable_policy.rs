@@ -57,6 +57,7 @@ pub struct PackagePolicyCallable {
     pub type_parameters: Vec<PackagePolicyTypeParameter>,
     pub conformance_bounds: Vec<PackageReviewConformanceBound>,
     pub parameters: Vec<PackageReviewSignatureParameter>,
+    pub native_callback_parameters: Vec<crate::record::PackageReviewNativeCallbackParameter>,
     pub return_type: Option<PackageReviewTypeIdentity>,
     pub conformances: Vec<PackagePolicyCallableConformance>,
     pub operator_realizations: Vec<PackageReviewOperatorRealization>,

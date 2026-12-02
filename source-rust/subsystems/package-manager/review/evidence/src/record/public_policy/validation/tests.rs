@@ -99,6 +99,7 @@ fn objective_c(count_binder: u32) -> PackagePolicyTraitShape {
                 is_const: false,
                 is_mutable: false,
             }],
+            native_callback_parameters: Vec::new(),
             structural_parameter_positions: Some(vec![0]),
             return_type: Some(type_identity(U64)),
             contracts: vec![

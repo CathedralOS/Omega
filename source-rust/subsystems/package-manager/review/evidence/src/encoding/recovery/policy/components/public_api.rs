@@ -168,6 +168,13 @@ pub(in crate::encoding::recovery) fn trait_requirement(
         admitted_same_stack_bytes: reader.u64()?,
         returned_borrow_origins: reader.sequence(5, returned_borrow_origin)?,
         parameter_qualification_preconditions: reader.sequence(5, parameter_qualification)?,
+        native_callback_parameters: reader.sequence(6, |reader| {
+            Ok(crate::record::PackageReviewNativeCallbackParameter {
+                name: reader.string()?,
+                binder: reader.string()?,
+                native_ordinal: reader.u32()?,
+            })
+        })?,
     })
 }
 

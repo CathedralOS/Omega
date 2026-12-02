@@ -98,6 +98,35 @@ pub(super) fn validate(callable: &PackagePolicyCallable) -> Result {
             return Err("callable signature repeats a formal name");
         }
     }
+    if !callable.native_callback_parameters.is_empty()
+        && callable.role != crate::record::PackagePolicyCallableRole::Boundary
+    {
+        return Err("only boundary callables may declare native callback parameters");
+    }
+    let total_native_parameters = callable
+        .parameters
+        .len()
+        .checked_add(callable.native_callback_parameters.len())
+        .ok_or("callable native parameter count overflows")?;
+    for (index, callback) in callable.native_callback_parameters.iter().enumerate() {
+        text(&callback.name)?;
+        text(&callback.binder)?;
+        if (callback.native_ordinal as usize) >= total_native_parameters {
+            return Err("native callback parameter ordinal exceeds parameter count");
+        }
+        if callable
+            .parameters
+            .iter()
+            .any(|parameter| parameter.name == callback.name)
+            || callable.native_callback_parameters[..index]
+                .iter()
+                .any(|prior| {
+                    prior.name == callback.name || prior.native_ordinal == callback.native_ordinal
+                })
+        {
+            return Err("native callback parameter repeats a formal name or ordinal");
+        }
+    }
     if let Some(result) = &callable.return_type {
         value_type(result)?;
     }

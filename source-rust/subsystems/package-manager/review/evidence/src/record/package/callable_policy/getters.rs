@@ -19,6 +19,7 @@ use crate::record::PackageReviewCallableSupply;
 use crate::record::PackageReviewCheckedServiceReach;
 use crate::record::PackageReviewConformanceBound;
 use crate::record::PackageReviewInstallationReach;
+use crate::record::PackageReviewNativeCallbackParameter;
 use crate::record::PackageReviewNominalIdentity;
 use crate::record::PackageReviewOperatorRealization;
 use crate::record::PackageReviewServiceIdentity;
@@ -33,6 +34,9 @@ impl PackagePolicyCallable {
     field_projection_accessors!(sliced type_parameters: &[PackagePolicyTypeParameter]);
     field_projection_accessors!(sliced conformance_bounds: &[PackageReviewConformanceBound]);
     field_projection_accessors!(sliced parameters: &[PackageReviewSignatureParameter]);
+    field_projection_accessors!(
+        sliced native_callback_parameters: &[PackageReviewNativeCallbackParameter]
+    );
     field_projection_accessors!(optional return_type: Option<&PackageReviewTypeIdentity>);
     field_projection_accessors!(borrowed target_context: &crate::record::PackagePolicyTargetContext);
     field_projection_accessors!(copied role: PackagePolicyCallableRole);

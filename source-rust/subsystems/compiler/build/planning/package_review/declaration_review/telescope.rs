@@ -148,9 +148,30 @@ impl PolicySource<'_> {
                     } => PackagePolicyTypeParameterKind::Machine(
                         self.structural_machine_parameter_contract(nested)?,
                     ),
-                    TypeParameterKind::Machine { .. }
-                    | TypeParameterKind::Proof { .. }
-                    | TypeParameterKind::Proposition { .. } => {
+                    TypeParameterKind::Machine {
+                        contract:
+                            MachineParameterContract::Nominal {
+                                trait_definition,
+                                requirement,
+                                trait_arguments,
+                                ..
+                            },
+                    } => {
+                        let trait_identity = self.nominal(*trait_definition)?;
+                        let requirement_identity = self.nominal(*requirement)?;
+                        let trait_arguments = trait_arguments
+                            .iter()
+                            .map(|argument| self.scoped_type(owner, *argument, scope))
+                            .collect::<Result<Vec<_>, _>>()?;
+                        PackagePolicyTypeParameterKind::Machine(
+                            PackagePolicyMachineParameterContract::Nominal {
+                                trait_identity,
+                                requirement_identity,
+                                trait_arguments,
+                            },
+                        )
+                    }
+                    TypeParameterKind::Proof { .. } | TypeParameterKind::Proposition { .. } => {
                         return Err(unavailable(
                             "a higher-order generic parameter's complete contract",
                         ));

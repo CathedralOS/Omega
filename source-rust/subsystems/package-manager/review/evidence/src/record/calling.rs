@@ -32,29 +32,22 @@ pub use application::{
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PackagePolicyCallbacks {
-    pub(crate) binders: Vec<PackagePolicyCallbackBinder>,
-    pub(crate) demands: Vec<PackagePolicyCallbackDemand>,
-    pub(crate) materializations: Vec<PackagePolicyCallbackMaterialization>,
+    pub binders: Vec<PackagePolicyCallbackBinder>,
+    pub demands: Vec<PackagePolicyCallbackDemand>,
+    pub materializations: Vec<PackagePolicyCallbackMaterialization>,
     pub(crate) layouts: Vec<PackagePolicyCallbackLayout>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct PackagePolicyCallbackBinder {
-    pub(crate) parameter: PackageReviewNominalIdentity,
-    pub(crate) static_parameter_ordinal: u32,
-    pub(crate) static_machine_ordinal: u32,
-    pub(crate) requirement: PackageReviewNominalIdentity,
+pub struct PackagePolicyCallbackBinder {
+    pub parameter: PackageReviewNominalIdentity,
+    pub static_parameter_ordinal: u32,
+    pub static_machine_ordinal: u32,
+    pub requirement: PackageReviewNominalIdentity,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-#[cfg_attr(
-    not(any(test, feature = "full-policy-recovery")),
-    expect(
-        dead_code,
-        reason = "only full policy recovery constructs these wire variants"
-    )
-)]
-pub(crate) enum PackagePolicyCallbackDestination {
+pub enum PackagePolicyCallbackDestination {
     Parameter {
         native_ordinal: u32,
     },
@@ -65,15 +58,15 @@ pub(crate) enum PackagePolicyCallbackDestination {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct PackagePolicyCallbackDemand {
-    pub(crate) destination: PackagePolicyCallbackDestination,
-    pub(crate) requirement: PackageReviewNominalIdentity,
+pub struct PackagePolicyCallbackDemand {
+    pub destination: PackagePolicyCallbackDestination,
+    pub requirement: PackageReviewNominalIdentity,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct PackagePolicyCallbackMaterialization {
-    pub(crate) binder_index: u32,
-    pub(crate) destination: PackagePolicyCallbackDestination,
+pub struct PackagePolicyCallbackMaterialization {
+    pub binder_index: u32,
+    pub destination: PackagePolicyCallbackDestination,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -106,7 +99,20 @@ pub(crate) struct PackagePolicyCallbackInlineField {
     pub(crate) child_layout: PackagePolicyCallbackLayoutApplication,
 }
 
-impl PackagePolicyCallbacks {}
+impl PackagePolicyCallbacks {
+    pub fn whole_parameter(
+        binders: Vec<PackagePolicyCallbackBinder>,
+        demands: Vec<PackagePolicyCallbackDemand>,
+        materializations: Vec<PackagePolicyCallbackMaterialization>,
+    ) -> Self {
+        Self {
+            binders,
+            demands,
+            materializations,
+            layouts: Vec::new(),
+        }
+    }
+}
 impl PackagePolicyCallbackBinder {}
 impl PackagePolicyCallbackDemand {}
 impl PackagePolicyCallbackMaterialization {}

@@ -458,6 +458,7 @@ impl PolicySource<'_> {
                 &declaration.conformance_bounds,
             )?,
             parameters,
+            native_callback_parameters: Vec::new(),
             return_type: result_type.map(|canonical| PackageReviewTypeIdentity { canonical }),
             conformances: Vec::new(),
             operator_realizations: Vec::new(),

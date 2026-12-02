@@ -35,20 +35,18 @@ pub use baseline::{
 use build_providers::acceptance::AcceptedSemanticBinding;
 use build_providers::plans::ServiceSchema;
 #[cfg(any(test, feature = "full-policy-recovery"))]
-pub(crate) use calling::{
-    PackagePolicyCallbackBinder, PackagePolicyCallbackDemand, PackagePolicyCallbackInlineField,
-    PackagePolicyCallbackMaterialization,
-};
-pub(crate) use calling::{
-    PackagePolicyCallbackDestination, PackagePolicyCallbackLayout,
-    PackagePolicyCallbackLayoutApplication, PackagePolicyEntryStack, PackagePolicyPreemption,
-};
+pub(crate) use calling::PackagePolicyCallbackInlineField;
 pub use calling::{
-    PackagePolicyCallbacks, PackagePolicyCallingOpaqueUse, PackagePolicyCallingParameter,
-    PackagePolicyCallingPlan, PackagePolicyEntryControl, PackagePolicyMachineRegime,
-    PackagePolicyMachineState, PackagePolicyMachineStateSet, PackagePolicyNativeParameter,
-    PackagePolicyNativeParameterOrigin, PackagePolicyPhysicalCallingContract,
-    PackagePolicyStatePlan,
+    PackagePolicyCallbackBinder, PackagePolicyCallbackDemand, PackagePolicyCallbackDestination,
+    PackagePolicyCallbackMaterialization, PackagePolicyCallbacks, PackagePolicyCallingOpaqueUse,
+    PackagePolicyCallingParameter, PackagePolicyCallingPlan, PackagePolicyEntryControl,
+    PackagePolicyMachineRegime, PackagePolicyMachineState, PackagePolicyMachineStateSet,
+    PackagePolicyNativeParameter, PackagePolicyNativeParameterOrigin,
+    PackagePolicyPhysicalCallingContract, PackagePolicyStatePlan,
+};
+pub(crate) use calling::{
+    PackagePolicyCallbackLayout, PackagePolicyCallbackLayoutApplication, PackagePolicyEntryStack,
+    PackagePolicyPreemption,
 };
 pub use conformances::{
     PackagePolicyClosedConformanceApplication, PackagePolicyConformanceConstArgument,
@@ -145,9 +143,9 @@ pub(crate) use signatures::PackageReviewPropositionParameterValue;
 pub use signatures::{
     PackagePolicyEvaluatedBindingProducer, PackageReviewBorrowOrigin,
     PackageReviewConformanceBound, PackageReviewForeignLocator,
-    PackageReviewParameterQualification, PackageReviewReturnedBorrowOrigin,
-    PackageReviewSignatureParameter, PackageReviewTraitCompositionKind, PackageReviewTraitParent,
-    PackageReviewTypeIdentity,
+    PackageReviewNativeCallbackParameter, PackageReviewParameterQualification,
+    PackageReviewReturnedBorrowOrigin, PackageReviewSignatureParameter,
+    PackageReviewTraitCompositionKind, PackageReviewTraitParent, PackageReviewTypeIdentity,
 };
 pub(crate) use signatures::{
     PackagePolicyExternalBinding, PackagePolicyExternalCallableSignature,

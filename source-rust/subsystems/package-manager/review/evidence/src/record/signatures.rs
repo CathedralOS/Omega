@@ -23,7 +23,8 @@ pub(crate) use signature_vocabulary::PackageReviewPropositionParameterSignature;
 #[cfg(any(test, feature = "full-policy-recovery"))]
 pub(crate) use signature_vocabulary::PackageReviewPropositionParameterValue;
 pub use signature_vocabulary::{
-    PackageReviewConformanceBound, PackageReviewSignatureParameter, PackageReviewTypeIdentity,
+    PackageReviewConformanceBound, PackageReviewNativeCallbackParameter,
+    PackageReviewSignatureParameter, PackageReviewTypeIdentity,
 };
 
 pub use traits::{

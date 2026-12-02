@@ -93,7 +93,7 @@ impl Program<'_> {
                 && !crate::read::subjects::served_requirement_conformance_bounds(
                     self.typed, source,
                 ))
-            || !source.native_callback_parameters.is_empty()
+            || (!source.native_callback_parameters.is_empty() && !owner.is_boundary)
             || source.is_default
         {
             return Err(

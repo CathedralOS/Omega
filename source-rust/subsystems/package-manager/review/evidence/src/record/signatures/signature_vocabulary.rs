@@ -44,6 +44,25 @@ impl PackageReviewSignatureParameter {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct PackageReviewNativeCallbackParameter {
+    pub name: String,
+    pub binder: String,
+    pub native_ordinal: u32,
+}
+
+impl PackageReviewNativeCallbackParameter {
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn binder(&self) -> &str {
+        &self.binder
+    }
+
+    field_projection_accessors!(copied native_ordinal: u32);
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PackageReviewConformanceBound {
     pub binder_ordinal: u32,
     pub trait_identity: PackageReviewNominalIdentity,
