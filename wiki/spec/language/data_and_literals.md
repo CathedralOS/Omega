@@ -159,14 +159,28 @@ prefix migration. There is no extra case-group field, number or discriminator.
 
 ### Explicit field omission
 
-Named decision: `explicit-zero-field-omission`, ratified 2026-11-06.
+Named decision: `explicit-zero-field-omission`, ratified 2026-11-06; amended 2026-12-02 (owner ruling: `mutable-omission-windows`).
 
 A record or case literal without `..` supplies every ordinary runtime field of
 the constructed value. A final standalone `..` explicitly requests zero values
-for omitted runtime fields. Each omitted value and the complete aggregate must
-satisfy their default-domain, qualification, establishment and custody
-obligations. The marker supplies no authority, borrowed reference, callable or
-proof witness merely because storage can be zeroed.
+for omitted runtime fields. The marker supplies no authority, borrowed
+reference, callable or proof witness merely because storage can be zeroed.
+
+When the literal is immediately consumed as an established value — including an
+immutable `let` binding, call argument, return value, or nested sub-literal —
+each omitted value and the complete aggregate must satisfy their
+default-domain, qualification, establishment and custody obligations on the
+spot.
+
+When initializing a `let mutable` local (or writing a mutable place), `..`
+zero-initializes every omitted field that has a zero representation — opening an
+ordinary [invariant window](dependent_values.md#invariant-windows) if zero
+violates a field or aggregate `requires` predicate — and leaves omitted fields
+with no zero value (such as borrowed references, callables, or authorities) as
+uninitialized ownership holes. Every open window and initialization hole must be
+closed by later writes before the place is observed, borrowed, returned, or
+disposed as an established value; failed initial establishment cleans up only
+the fields that were actually established.
 
 ```omega
 data Options {
@@ -179,9 +193,12 @@ let defaults: Options = Options { timeout_ms: 1000, .. };
 let missing: Options = Options { timeout_ms: 1000 }; // Rejected: retries missing.
 ```
 
-Adding a runtime field makes an exhaustive literal require an update. A literal
-with `..` accepts the new zero value only if the complete construction remains
-valid. A required nonzero or computed value must still be supplied explicitly.
+Adding a runtime field makes an exhaustive literal require an update. An
+immediately consumed or immutable literal with `..` accepts the new zero value
+only if the complete construction remains valid; a `let mutable` local with `..`
+opens an invariant window or initialization hole for the new field until later
+writes establish it. A required nonzero or computed value must still be supplied
+before observation.
 
 There is at most one marker, after all authored field initializers; it has no
 operand and evaluates nothing. `Type { .. }` requests zero for every runtime

@@ -86,10 +86,12 @@ let forgotten: Options = Options { timeout_ms: 1000 }; // Rejected.
 ```
 
 When `Options` gains a field, `exact` stops compiling until you supply it, and
-`defaults` takes the zero. A zeroed sum starts in its first case, and `..` is
-rejected if zero is not a valid value for an omitted field. There are no
-per-field default values: a constructor machine supplies anything other than
-zero.
+`defaults` takes the zero. A zeroed sum starts in its first case. If zero is not
+valid for an omitted field, an immutable `let` rejects `..`; on a `let mutable`,
+`..` opens an invariant window (or an initialization hole for fields with no
+zero value, like a borrow) that later writes must fill before the value is read.
+There are no per-field default values: a constructor machine supplies anything
+other than zero.
 
 ## Sums
 
