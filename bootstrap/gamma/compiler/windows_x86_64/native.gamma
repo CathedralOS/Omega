@@ -23,6 +23,36 @@
   (i_call (i_imm s 11 (* offset 16)) (+ 40 store)))
 (def e_move_args ((s Int) (words Int)) Int
   (i_call (i_imm s 11 words) 42))
+(def e_push_imm ((s Int) (value Int)) Int
+  (e_push (i_imm (i_imm s 0 value) 1 0)))
+(def e_load_local ((s Int) (slot Int)) Int
+  (e_push (e_slot s slot 0)))
+(def e_store_local ((s Int) (slot Int)) Int
+  (e_slot (e_pop s 0) slot 1))
+(def e_branch_if_zero ((s Int) (label Int)) Int
+  (i_jz (i_jnz (e_pop s 0) 1 1) 0 label))
+(def e_call_direct ((s Int) (id Int)) Int
+  (let ((a Int (e_add s 243 1)) (b Int (e_bound a 243 131072 2)))
+    (e_push (i_call b id))))
+(def e_call_tail ((s Int) (id Int) (argc Int) (parameters Int)) Int
+  (let ((a Int (e_slot s parameters 0))
+        (b Int (i_mov a 14 0)) (c Int (i_mov b 8 246))
+        (d Int (e_add c 8 (* -16 argc))) (e Int (i_mov d 9 247))
+        (f Int (e_move_args e (* 2 argc)))
+        (g Int (i_mov f 246 9)) (h Int (i_mov g 247 14)))
+    (i_jmp h id)))
+(def e_enter_frame ((s Int) (parameters Int) (locals Int)) Int
+  (let ((b Int (i_mov s 0 247)) (c Int (i_imm b 1 0))
+        (d Int (i_mov c 247 246)) (e Int (e_add d 247 (* -16 parameters)))
+        (f Int (e_push e)) (g Int (e_add f 246 (* 16 locals))))
+    (e_bound g 246 134217728 2)))
+(def e_return ((s Int) (parameters Int)) Int
+  (let ((a Int (e_pop s 0)) (b Int (i_mov a 6 0))
+        (c Int (i_mov b 7 1)) (d Int (e_slot c parameters 0))
+        (e Int (i_mov d 246 247)) (f Int (i_mov e 247 0))
+        (g Int (i_mov f 0 6)) (h Int (i_mov g 1 7))
+        (i Int (e_add h 243 -1)))
+    (i_ret i)))
 
 ; Gamma pairs are immutable. Allocate into the first 8 MiB of the pair area;
 ; when full, promote its reachable pairs into the rest of the area. Previously
