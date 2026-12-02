@@ -243,3 +243,119 @@ fn collection_contract_actuals_remain_protected_under_all_six_psi_passes() {
     let selected = publish(source, all_six.clone()).unwrap();
     assert_eq!(selected.artifact.optimization().selections(), &all_six);
 }
+
+#[test]
+fn loop_invariant_scalar_motion_hoists_pure_scalar_to_preheader() {
+    let source = "machine entry(n: u64, base: u64) -> u64 terminates? {
+        transition { _ -> step(0u64, n, base, 0u64) }
+        machine step(i: u64, n: u64, base: u64, acc: u64) -> u64 terminates? {
+            transition i < n {
+                true -> body(i, n, base, acc),
+                false -> done(acc)
+            }
+        }
+        machine body(i: u64, n: u64, base: u64, acc: u64) -> u64 terminates? requires i < n {
+            let masked: u64 = base & 255u64;
+            let invariant: u64 = masked ^ 17u64;
+            let next_acc: u64 = acc ^ invariant;
+            transition { _ -> step(i + 1u64, n, base, next_acc) }
+        }
+        machine done(result: u64) -> u64 { result }
+    }";
+    let selection =
+        PsiOptimizationSelections::new([PsiOptimization::LoopInvariantScalarMotion]).unwrap();
+    let original = publish(source, Default::default()).unwrap();
+    let selected = publish(source, selection.clone()).unwrap();
+
+    let count_in_entry = |artifact: &terminal_codec::CanonicalTerminalArtifact,
+                          predicate: fn(&OperationKind) -> bool| {
+        let machine = &artifact.view().module().machines[1];
+        machine
+            .blocks
+            .iter()
+            .find(|block| block.id == machine.entry)
+            .unwrap()
+            .operations
+            .iter()
+            .filter(|operation| predicate(&operation.kind))
+            .count()
+    };
+    let count_total = |artifact: &terminal_codec::CanonicalTerminalArtifact,
+                       predicate: fn(&OperationKind) -> bool| {
+        artifact.view().module().machines[1]
+            .operations()
+            .filter(|operation| predicate(&operation.kind))
+            .count()
+    };
+    let is_and = |kind: &OperationKind| matches!(kind, OperationKind::IntegerBitwiseAnd { .. });
+    let is_xor = |kind: &OperationKind| matches!(kind, OperationKind::IntegerBitwiseXor { .. });
+
+    assert_eq!(count_total(&original.artifact, is_and), 1);
+    assert_eq!(count_in_entry(&original.artifact, is_and), 0);
+    assert_eq!(count_total(&original.artifact, is_xor), 2);
+    assert_eq!(count_in_entry(&original.artifact, is_xor), 0);
+
+    // Both `base & 255` and `masked ^ 17` hoist into the loop machine's
+    // preheader (`entry` block); the loop-variant `acc ^ invariant` stays
+    // inside the loop.
+    assert_eq!(count_total(&selected.artifact, is_and), 1);
+    assert_eq!(count_in_entry(&selected.artifact, is_and), 1);
+    assert_eq!(count_total(&selected.artifact, is_xor), 2);
+    assert_eq!(count_in_entry(&selected.artifact, is_xor), 1);
+
+    let record = selected.artifact.optimization();
+    assert_eq!(record.selections(), &selection);
+    assert_eq!(record.input_semantic(), original.artifact.view().identity());
+    assert_eq!(
+        record.output_semantic(),
+        selected.artifact.view().identity()
+    );
+    assert_ne!(record.input_semantic(), record.output_semantic());
+    assert_eq!(selected.seals.module, record.output_semantic());
+}
+
+#[test]
+fn loop_invariant_scalar_motion_leaves_variant_and_obligated_ops_in_loop() {
+    let source = "machine entry(n: u64, base: u64) -> u64 terminates? requires base < 100u64 {
+        transition { _ -> step(0u64, n, base, 0u64) }
+        machine step(i: u64, n: u64, base: u64, acc: u64) -> u64 terminates? requires base < 100u64 {
+            transition i < n {
+                true -> body(i, n, base, acc),
+                false -> done(acc)
+            }
+        }
+        machine body(i: u64, n: u64, base: u64, acc: u64) -> u64 terminates? requires i < n && base < 100u64 {
+            let checked_invariant: u64 = base + 1u64;
+            let variant: u64 = acc ^ i;
+            let _unused: bool = checked_invariant == 0u64;
+            transition { _ -> step(i + 1u64, n, base, variant) }
+        }
+        machine done(result: u64) -> u64 { result }
+    }";
+    let selection =
+        PsiOptimizationSelections::new([PsiOptimization::LoopInvariantScalarMotion]).unwrap();
+    let original = publish(source, Default::default()).unwrap();
+    let selected = publish(source, selection.clone()).unwrap();
+
+    let entry_ops = |artifact: &terminal_codec::CanonicalTerminalArtifact| {
+        let machine = &artifact.view().module().machines[1];
+        machine
+            .blocks
+            .iter()
+            .find(|block| block.id == machine.entry)
+            .unwrap()
+            .operations
+            .iter()
+            .filter(|operation| {
+                matches!(
+                    operation.kind,
+                    OperationKind::ExactIntegerAdd { .. } | OperationKind::IntegerBitwiseXor { .. }
+                )
+            })
+            .count()
+    };
+
+    assert_eq!(entry_ops(&original.artifact), 0);
+    assert_eq!(entry_ops(&selected.artifact), 0);
+    assert_eq!(selected.artifact.optimization().selections(), &selection);
+}
