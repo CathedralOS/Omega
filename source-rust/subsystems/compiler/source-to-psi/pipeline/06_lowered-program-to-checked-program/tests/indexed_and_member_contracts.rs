@@ -75,6 +75,24 @@ fn a_fixed_index_clause_reads_the_elements_it_names() {
     assert!(twin.contains("CallRequirement"), "{twin}");
 }
 
+/// A bound proved for one computed selector belongs to that cell alone.
+#[test]
+fn a_closed_selector_in_a_predicate_names_the_same_fixed_cell() {
+    let clause = "machine bit(cells: @[i32; 4], i: u64) -> bool
+requires i < 4
+{ cells[i] >= 0 && cells[i] <= 1 }";
+    let program = |selected| format!(
+        "{clause}
+machine selected(cells: @[i32; 4])
+requires bit(cells, 4u64 - 1u64 - 1u64)
+ensures cells[{selected}] >= 0 && cells[{selected}] <= 1
+{{}}"
+    );
+    accepted(&program(2));
+    let wrong_cell = rejected(&program(3));
+    assert!(unproved(&wrong_cell), "{wrong_cell}");
+}
+
 /// `requires a[i] < 5` reads the element the caller's `i` selects: index 0
 /// of `[1, 9, 1, 1]` meets it and index 1 does not. An index past a fixed
 /// extent is refused at the index.
