@@ -8,4 +8,5 @@ machine build(build: @mutable BuildPlan) {
     Build::bind(build, linux_x86_64::ProgramEntry, |app|::entry_start);
     Build::bind(build, linux_arm64::ProgramEntry, |app|::entry_start);
     Build::bind(build, macos_arm64::ProgramEntry, |app|::entry_start);
+    Build::bind(build, macos_x86_64::ProgramEntry, |app|::entry_start);
 }

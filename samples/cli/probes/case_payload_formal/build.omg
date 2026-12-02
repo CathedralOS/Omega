@@ -9,4 +9,5 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::case_payload_formal);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::case_payload_formal);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::case_payload_formal);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::case_payload_formal);
 }

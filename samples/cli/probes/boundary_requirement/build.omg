@@ -6,6 +6,7 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::entry_start);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::entry_start);
     Build::bind_native::<|app|::ReceiptSettlement::settle>(builder, linux_x86_64, |native|::ForeignBinding::DllImport {
         import: |native|::DllImport::ElfVersioned {
             object: "libc.so.6",

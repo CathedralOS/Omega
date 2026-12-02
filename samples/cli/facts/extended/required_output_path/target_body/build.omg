@@ -20,6 +20,7 @@ machine correct(builder: @mutable BuildPlan) {
     Build::bind(builder, linux_x86_64::ProgramEntry, SelectedEntry::enter);
     Build::bind(builder, linux_arm64::ProgramEntry, SelectedEntry::enter);
     Build::bind(builder, macos_arm64::ProgramEntry, SelectedEntry::enter);
+    Build::bind(builder, macos_x86_64::ProgramEntry, SelectedEntry::enter);
     Build::bind(builder, windows_x86_64::ProgramEntry, SelectedEntry::enter);
 }
 machine wrong(builder: @mutable BuildPlan) {

@@ -52,6 +52,7 @@ machine build(builder: @mutable BuildPlan) {
     Build::select_provider::<|app|::PendingTransfer, |app|::PendingTransferCode>(builder, linux_x86_64);
     Build::select_provider::<|app|::PendingTransfer, |app|::PendingTransferCode>(builder, linux_arm64);
     Build::select_provider::<|app|::PendingTransfer, |app|::PendingTransferCode>(builder, macos_arm64);
+    Build::select_provider::<|app|::PendingTransfer, |app|::PendingTransferCode>(builder, macos_x86_64);
     Build::select_provider::<|app|::PendingTransfer, |app|::PendingTransferCode>(builder, windows_x86_64);
     builder.product = BuildProduct::Application { name: "foreign_retained_shared_borrow" };
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry_start);

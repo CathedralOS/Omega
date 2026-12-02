@@ -4,10 +4,12 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
     Build::accept_boundary::<|app|::SelectedOverwrite>(builder);
     Build::select_provider::<|app|::SelectedOverwrite, |app|::WindowsOverwrite>(builder, windows_x86_64);
     Build::select_provider::<|app|::SelectedOverwrite, |app|::LinuxX86Overwrite>(builder, linux_x86_64);
     Build::select_provider::<|app|::SelectedOverwrite, |app|::MacosOverwrite>(builder, macos_arm64);
+    Build::select_provider::<|app|::SelectedOverwrite, |app|::MacosOverwrite>(builder, macos_x86_64);
     Build::select_provider::<|app|::SelectedOverwrite, |app|::LinuxArmOverwrite>(builder, linux_arm64);
 }

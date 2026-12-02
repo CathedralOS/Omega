@@ -10,8 +10,11 @@ machine build(builder: @mutable BuildPlan) {
     Build::select_provider::<|app|::Third, |app|::ThirdSelected>(builder, linux_x86_64);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
     Build::select_provider::<|app|::First, |app|::FirstSelected>(builder, macos_arm64);
+    Build::select_provider::<|app|::First, |app|::FirstSelected>(builder, macos_x86_64);
     Build::select_provider::<|app|::Second, |app|::SecondSelected>(builder, macos_arm64);
+    Build::select_provider::<|app|::Second, |app|::SecondSelected>(builder, macos_x86_64);
     Build::select_provider::<|app|::Third, |app|::ThirdSelected>(builder, macos_arm64);
+    Build::select_provider::<|app|::Third, |app|::ThirdSelected>(builder, macos_x86_64);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
     Build::select_provider::<|app|::First, |app|::FirstSelected>(builder, linux_arm64);
     Build::select_provider::<|app|::Second, |app|::SecondSelected>(builder, linux_arm64);

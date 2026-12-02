@@ -5,4 +5,5 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::linux_entry);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::linux_arm_entry);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::mac_entry);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::linux_entry);
 }

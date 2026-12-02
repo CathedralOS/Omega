@@ -7,6 +7,7 @@ machine bind_configuration(configuration: @mutable Configuration) {
     Build::bind(configuration.builder, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind(configuration.builder, linux_arm64::ProgramEntry, |app|::main);
     Build::bind(configuration.builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(configuration.builder, macos_x86_64::ProgramEntry, |app|::main);
     Build::bind(configuration.builder, windows_x86_64::ProgramEntry, |app|::main);
 }
 data ConfigurationEnvelope<'activation, 'storage> { configuration: Configuration<'activation, 'storage>; }

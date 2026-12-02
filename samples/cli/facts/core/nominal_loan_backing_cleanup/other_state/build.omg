@@ -5,6 +5,7 @@ machine build(builder: @mutable BuildPlan) {
  Build::select_provider::<|app|::Console, |app|::PosixConsoleWrite>(builder, linux_arm64);
  Build::select_provider::<|app|::Console, |app|::PosixConsoleWrite>(builder, linux_x86_64);
  Build::select_provider::<|app|::Console, |app|::PosixConsoleWrite>(builder, macos_arm64);
+ Build::select_provider::<|app|::Console, |app|::PosixConsoleWrite>(builder, macos_x86_64);
 
  Build::select_provider::<|app|::Console, |app|::WindowsConsoleWrite>(builder, windows_x86_64);
 

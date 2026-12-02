@@ -6,11 +6,13 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::start);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::start);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::start);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::start);
     Build::accept_boundary::<|app|::Shouting>(builder);
     Build::select_provider::<|app|::Shouting, |app|::UpperShouting>(builder, windows_x86_64);
     Build::select_provider::<|app|::Shouting, |app|::UpperShouting>(builder, linux_x86_64);
     Build::select_provider::<|app|::Shouting, |app|::UpperShouting>(builder, linux_arm64);
     Build::select_provider::<|app|::Shouting, |app|::UpperShouting>(builder, macos_arm64);
+    Build::select_provider::<|app|::Shouting, |app|::UpperShouting>(builder, macos_x86_64);
     Build::bind_native::<|app|::CharacterCase::upper>(builder, windows_x86_64, |native|::ForeignBinding::DllImport {
         import: |native|::DllImport::PeByName { library: "msvcrt.dll", export: "toupper" }
     });
