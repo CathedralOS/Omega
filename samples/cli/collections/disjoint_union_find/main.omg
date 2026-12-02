@@ -25,19 +25,23 @@ data DisjointSet {
 
 data Node { index: u64 in Element; }
 
-let forest(sets: @DisjointSet): |proof|::Type<0> =
-    (node: Node) -> (sets.parent[node.index as -Element] as -Element) == (node.index as -Element) ||
+let ranked_prefix(sets: @DisjointSet, length: u64): |proof|::Type<0> =
+    (node: Node) -> (node.index as -Element) >= length ||
+        (sets.parent[node.index as -Element] as -Element) == (node.index as -Element) ||
         sets.rank[node.index as -Element] < sets.rank[sets.parent[node.index as -Element] as -Element];
 
 data Main {
     sets: DisjointSet;
 }
 
-machine init(sets: @mutable DisjointSet) {
+machine init(sets: @mutable DisjointSet)
+ensures ranked_prefix(sets, 64) {
     sets.components = 64 as + |numeric_policy|::Wrapping;
     transition { _ -> loop_init(sets, 0) }
 
     machine loop_init(sets: @mutable DisjointSet, index: u64)
+    requires index <= 64 && ranked_prefix(sets, index)
+    ensures ranked_prefix(sets, 64)
     terminates by (index, 64) -> Nat::BoundedDistance {
         transition index < 64 {
             true -> body(sets, index),
@@ -46,6 +50,8 @@ machine init(sets: @mutable DisjointSet) {
     }
 
     machine body(sets: @mutable DisjointSet, index: u64)
+    requires ranked_prefix(sets, index)
+    ensures ranked_prefix(sets, 64)
     terminates by (index, 64) -> Nat::BoundedDistance
     requires index < 64 {
         sets.parent[index] = index as +Element;
@@ -58,13 +64,17 @@ machine init(sets: @mutable DisjointSet) {
 
 machine find(sets: @mutable DisjointSet, element: u64) -> u64
 requires element < 64
-requires forest(sets)
-ensures forest(sets)
+requires ranked_prefix(sets, 64)
+ensures ranked_prefix(sets, 64)
 ensures result < 64
 {
     transition { _ -> chase(sets, element, element) }
 
     machine chase(sets: @mutable DisjointSet, element: u64, cursor: u64) -> u64
+    terminates by (sets.rank[cursor] as -|numeric_policy|::Wrapping, 18446744073709551615u64) -> Nat::BoundedDistance
+    requires ranked_prefix(sets, 64)
+    ensures ranked_prefix(sets, 64)
+    ensures result < 64
     requires element < 64 && cursor < 64 {
         let next: u64 = sets.parent[cursor] as -Element;
         transition next == cursor {
@@ -74,6 +84,11 @@ ensures result < 64
     }
 
     machine step(sets: @mutable DisjointSet, element: u64, cursor: u64, next: u64) -> u64
+    terminates by (sets.rank[cursor] as -|numeric_policy|::Wrapping, 18446744073709551615u64) -> Nat::BoundedDistance
+    requires ranked_prefix(sets, 64)
+    requires next == (sets.parent[cursor] as -Element) && next != cursor
+    ensures ranked_prefix(sets, 64)
+    ensures result < 64
     requires element < 64 && cursor < 64 {
         transition next < 64 {
             true -> chase(sets, element, next),
@@ -82,6 +97,10 @@ ensures result < 64
     }
 
     machine compress(sets: @mutable DisjointSet, cursor: u64, root: u64) -> u64
+    terminates by (sets.rank[cursor] as -|numeric_policy|::Wrapping, 18446744073709551615u64) -> Nat::BoundedDistance
+    requires ranked_prefix(sets, 64)
+    ensures ranked_prefix(sets, 64)
+    ensures result < 64
     requires cursor < 64 && root < 64 {
         transition cursor == root {
             true -> done(root),
@@ -90,6 +109,10 @@ ensures result < 64
     }
 
     machine compress_step(sets: @mutable DisjointSet, cursor: u64, root: u64) -> u64
+    terminates by (sets.rank[cursor] as -|numeric_policy|::Wrapping, 18446744073709551615u64) -> Nat::BoundedDistance
+    requires ranked_prefix(sets, 64)
+    ensures ranked_prefix(sets, 64)
+    ensures result < 64
     requires cursor < 64 && root < 64 {
         let next: u64 = sets.parent[cursor] as -Element;
         sets.parent[cursor] = root as +Element;
