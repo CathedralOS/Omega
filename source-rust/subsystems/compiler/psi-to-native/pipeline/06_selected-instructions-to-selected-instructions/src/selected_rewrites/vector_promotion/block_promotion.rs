@@ -83,6 +83,7 @@ impl<'a> BlockCtx<'a> {
             block_local_ptrs.entry(vreg).or_insert(orig);
         }
         let mut out: Vec<SelectedInstruction> = Vec::with_capacity(orig_insts.len());
+        let mut forwarded_vectors = HashMap::new();
 
         for idx in 0..orig_insts.len() {
             let inst = &orig_insts[idx];
@@ -602,7 +603,8 @@ impl<'a> BlockCtx<'a> {
                             && is_pure_provenance(&inst.provenance)
                             && !self.multi_def_vregs.contains(&value)
                         {
-                            self.record_local_vec_write(&mut out, slot, start, 16, value)?;
+                            let source = forwarded_vectors.get(&value).copied().unwrap_or(value);
+                            self.record_local_vec_write(&mut out, slot, start, 16, source)?;
                             self.mem_delete.insert(inst.id);
                             continue;
                         }
@@ -625,6 +627,11 @@ impl<'a> BlockCtx<'a> {
                                 clobbers: row.clobbers.clone(),
                                 provenance: inst.provenance.clone(),
                             });
+                            if !self.multi_def_vregs.contains(&value)
+                                && !self.multi_def_vregs.contains(&source)
+                            {
+                                forwarded_vectors.insert(value, source);
+                            }
                             self.mem_delete.insert(inst.id);
                             continue;
                         }
