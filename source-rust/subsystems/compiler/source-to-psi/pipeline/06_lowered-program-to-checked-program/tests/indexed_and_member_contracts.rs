@@ -98,6 +98,40 @@ ensures cells[{selected}] >= 0 && cells[{selected}] <= 1
     );
 }
 
+/// The ranked prefix checks every cell. Observing a variable selector
+/// relates the returned value to the bounds of each possible cell.
+#[test]
+fn a_ranked_prefix_bounds_a_variable_cell_of_a_fixed_array() {
+    let program = |upper: &str| {
+        format!(
+            "machine prefix(cells: @[i32; 4], remaining: u64) -> bool
+         requires remaining <= cells.length
+         terminates by remaining in 0..=cells.length
+         {{
+             transition remaining > 0 {{ true -> inspect(cells, remaining), false -> (true) }}
+             machine inspect(cells: @[i32; 4], remaining: u64) -> bool
+             requires remaining > 0 && remaining <= cells.length
+             {{
+                 let last: u64 = remaining - 1;
+                 transition cells[last] >= 0 && cells[last] <= 1 {{
+                     true -> prefix(cells, last), false -> (false)
+                 }}
+             }}
+         }}
+         machine selected(cells: @[i32; 4], index: u64)
+         requires prefix(cells, cells.length) == true && index < cells.length
+         ensures cells[index] >= 0 && cells[index] {upper} 1
+         {{ let observed: i32 = cells[index]; }}"
+        )
+    };
+    accepted(&program("<="));
+    let wrong_bound = rejected(&program("<"));
+    assert!(
+        unproved(&wrong_bound) && wrong_bound.contains("NormalGuarantee"),
+        "{wrong_bound}"
+    );
+}
+
 /// `requires a[i] < 5` reads the element the caller's `i` selects: index 0
 /// of `[1, 9, 1, 1]` meets it and index 1 does not. An index past a fixed
 /// extent is refused at the index.
