@@ -72,6 +72,24 @@ pub(crate) fn restore(
     Ok(decoder.storage)
 }
 
+pub(crate) fn restore_structure(
+    execution: &TerminalExecution<'_>,
+    target: Option<&terminal_psi::TargetLayoutInput>,
+    ty: StructuralTypeId,
+    image: &[u8],
+    home: StructuralRuntimePlace,
+) -> Result<ConstructorStorage, TerminalInterpretError> {
+    let mut decoder = ValueImageDecoder {
+        execution,
+        storage: ConstructorStorage::new(execution.account.as_ref()),
+        home,
+        active: Vec::new(),
+        geometry: ImageGeometry::new(execution, target)?,
+    };
+    decoder.structure(ty, image)?;
+    Ok(decoder.storage)
+}
+
 struct ValueImageDecoder<'execution, 'program> {
     execution: &'execution TerminalExecution<'program>,
     storage: ConstructorStorage,
@@ -211,8 +229,8 @@ impl ValueImageDecoder<'_, '_> {
             StructuralTypeShape::Sum { cases } => self.sum(root, &[], cases, bytes)?,
             StructuralTypeShape::Mixed { fields, cases } => self.sum(root, fields, cases, bytes)?,
             StructuralTypeShape::Reference { .. } => {
-                // Carried references are restored from `StagedOwnedValue.storage.references`
-                // by `stage_resident_image`.
+                // A reference codec does not reconstruct custody from address bytes.
+                self.storage.require_resident_reference(self.home.clone())?;
             }
             _ => {
                 return Err(TerminalInterpretError::UnsupportedSemanticVariant(

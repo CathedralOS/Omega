@@ -80,6 +80,27 @@ pub(crate) fn prepare(
     )
 }
 
+pub(super) fn prepare_structure(
+    execution: &TerminalExecution<'_>,
+    target: Option<&terminal_psi::TargetLayoutInput>,
+    source: &StructuralArgument,
+    ty: StructuralTypeId,
+) -> Result<ByteSequenceStorage, TerminalInterpretError> {
+    let value = execution.resolve_live_projection(source.place, &source.path, source.access)?;
+    if source.access != terminal_psi::StructuralAccess::Owned || value.structural_type != ty {
+        return Err(malformed());
+    }
+    ValueImageReader {
+        execution,
+        source,
+        byte_order: ByteOrder::LittleEndian,
+        path: source.path.clone(),
+        active: Vec::new(),
+        geometry: ImageGeometry::new(execution, target)?,
+    }
+    .structure(ty)
+}
+
 struct ValueImageReader<'execution, 'program, 'source> {
     execution: &'execution TerminalExecution<'program>,
     source: &'source StructuralArgument,

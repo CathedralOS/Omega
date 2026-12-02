@@ -109,6 +109,7 @@ impl TerminalExecution<'_> {
                 "extraction has no live resident custody",
             ));
         }
+        self.provider_storage.require_complete_resident(binding)?;
         let (initialized, custody, compatibility) = self.live_resident_custody(binding.resident)?;
         if custody.value.structural_type != plan.schema {
             return Err(TerminalInterpretError::ContentTransformationMismatch(
