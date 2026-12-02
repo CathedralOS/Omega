@@ -1622,7 +1622,7 @@ fn ended_nominal_wrapper_disposes_only_remaining_components_in_reverse_order() {
     );
 }
 
-fn reconvergence_types() -> [StructuralTypeDeclaration; 3] {
+pub(super) fn reconvergence_types() -> [StructuralTypeDeclaration; 3] {
     use terminal_psi::{
         BindingRelevance, StructuralFieldDeclaration, StructuralFieldType, StructuralRecordStorage,
         StructuralTypeShape, TerminalIdentityIndex,
@@ -1662,7 +1662,7 @@ fn reconvergence_types() -> [StructuralTypeDeclaration; 3] {
     ]
 }
 
-fn owned_analysis(types: &[StructuralTypeDeclaration]) -> Analysis<'_> {
+pub(super) fn owned_analysis(types: &[StructuralTypeDeclaration]) -> Analysis<'_> {
     Analysis {
         module: None,
         fences: None,

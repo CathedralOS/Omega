@@ -30,18 +30,14 @@ pub(super) fn stable_accessor(
                 .plan()
                 .entries()
                 .get(field.access_slot as usize)?;
-            let transfers = match entry.access() {
-                access_vocabulary::FieldAccess::Stable { operations, .. } => {
-                    operations.take || operations.swap
-                }
-                access_vocabulary::FieldAccess::Region {
-                    observation: access_vocabulary::ObservationModel::Stable,
-                    permissions,
-                    ..
-                } => permissions.take || permissions.swap,
-                _ => false,
-            };
-            if transfers {
+            if matches!(
+                entry.access(),
+                access_vocabulary::FieldAccess::Stable { .. }
+                    | access_vocabulary::FieldAccess::Region {
+                        observation: access_vocabulary::ObservationModel::Stable,
+                        ..
+                    }
+            ) {
                 return Some(StableAccessor {
                     kind: operation.kind,
                     schema: plan.schema,
@@ -52,6 +48,17 @@ pub(super) fn stable_accessor(
         }
     }
     None
+}
+
+pub(super) fn needs_custody(
+    module: &terminal_psi::TerminalModule,
+    operation: &terminal_psi::Operation,
+) -> bool {
+    stable_accessor(module, &operation.kind).is_some_and(|accessor| {
+        matches!(accessor.kind, Kind::Take | Kind::Swap)
+            || operation.result.as_structural().is_some()
+            || terminal_psi::call_structural_arguments(&operation.kind).len() > 1
+    })
 }
 
 impl Analysis<'_> {
@@ -69,10 +76,36 @@ impl Analysis<'_> {
                 "stable accessor requires its generated receiver",
             ))?;
         let mutates = accessor.kind != Kind::Read;
-        if mutates && receiver.access != StructuralAccess::MutableBorrow {
-            return Err(Error::malformed(
-                "stable field transfer needs an exclusive accessor",
-            ));
+        if mutates {
+            let declared = self
+                .root(receiver.place)?
+                .map(|root| root.structural_type)
+                .ok_or(Error::malformed(
+                    "stable field transfer has no typed receiver",
+                ))?;
+            if receiver.access != StructuralAccess::MutableBorrow
+                || receiver.path.iter().enumerate().any(|(at, segment)| {
+                    *segment == StructuralPathSegment::Referent
+                        && !crate::runtime_structural_path_tip(
+                            self.types.iter(),
+                            declared,
+                            &receiver.path[..at],
+                        )
+                        .is_some_and(|ty| {
+                            matches!(
+                                ty.shape,
+                                StructuralTypeShape::Reference {
+                                    access: StructuralAccess::MutableBorrow,
+                                    ..
+                                }
+                            )
+                        })
+                })
+            {
+                return Err(Error::malformed(
+                    "stable field transfer needs an exclusive accessor",
+                ));
+            }
         }
         for replacement in replacements {
             self.restore_reference_leaves(state, replacement.place, &replacement.path, site)?;
@@ -87,6 +120,7 @@ impl Analysis<'_> {
                 "stable field transfer has no exclusive lender",
             ));
         }
+        let incoming = root.parameter && root.exclusive;
         let root_type = root.structural_type;
         let field_position = path
             .iter()
@@ -180,6 +214,96 @@ impl Analysis<'_> {
                 }
             }
         }
+        if let Some(flow) = &mut self.claim_flow {
+            flow.placed(
+                &mut state.claims,
+                operation,
+                accessor.kind,
+                &StructuralArgument {
+                    place,
+                    path,
+                    access: StructuralAccess::Owned,
+                },
+                incoming,
+                settled,
+            )?;
+        }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{BoundaryMachineId, ScalarType, ValueId};
+    use terminal_psi::{Operation, OperationResult, StructuralFieldType, TerminalIdentityIndex};
+
+    #[test]
+    fn stable_take_and_refill_change_only_the_selected_occurrence_field() {
+        let mut types = super::super::tests::reconvergence_types();
+        let StructuralTypeShape::Record { fields, .. } = &mut types[0].shape else {
+            unreachable!()
+        };
+        for field in fields {
+            field.field_type = StructuralFieldType::Scalar(ScalarType::Boolean);
+        }
+        let place = PlaceId::new(1).unwrap();
+        let mut state = State {
+            regions: vec![Some(Region::new(true))],
+            active: vec![place],
+            claims: Default::default(),
+        };
+        let mut check = super::super::tests::owned_analysis(&types);
+        let mut apply = |state: &mut State, kind, field, address| {
+            let receiver = StructuralArgument {
+                place,
+                access: address,
+                path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(field))],
+            };
+            let result = if kind == Kind::Write {
+                OperationResult::Unit
+            } else {
+                OperationResult::Scalar(terminal_psi::ValueDeclaration {
+                    id: ValueId::new(2).unwrap(),
+                    scalar_type: ScalarType::Boolean,
+                    qualifications: Default::default(),
+                })
+            };
+            let operation = Operation::unsuspended(
+                OperationId::new(1).unwrap(),
+                result,
+                OperationKind::BoundaryCall {
+                    boundary: BoundaryMachineId::new(1).unwrap(),
+                    arguments: if matches!(kind, Kind::Write | Kind::Swap) {
+                        vec![ValueId::new(1).unwrap()]
+                    } else {
+                        vec![]
+                    },
+                    structural_arguments: vec![receiver],
+                    completion_receipts: vec![],
+                    requirement_obligations: vec![],
+                },
+            );
+            let accessor = StableAccessor {
+                kind,
+                carrier: types[0].id,
+                schema: types[0].id,
+                field: TerminalIdentityIndex(field),
+            };
+            check.placed_operation(state, &operation, accessor, true)
+        };
+        let exclusive = StructuralAccess::MutableBorrow;
+        apply(&mut state, Kind::Take, 1, exclusive).unwrap();
+        assert!(!state.regions[0].as_ref().unwrap().available(&[]));
+        apply(&mut state, Kind::Swap, 2, exclusive).unwrap();
+        apply(&mut state, Kind::Take, 1, exclusive).unwrap();
+        apply(&mut state, Kind::Write, 1, exclusive).unwrap();
+        assert!(state.regions[0].as_ref().unwrap().available(&[]));
+        assert!(apply(&mut state, Kind::Take, 1, StructuralAccess::SharedBorrow).is_err());
+        assert_eq!(check.unavailable.len(), 1);
+        assert!(matches!(
+            check.unavailable[0].reason,
+            UnavailableReason::Use
+        ));
     }
 }

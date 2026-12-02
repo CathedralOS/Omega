@@ -223,6 +223,7 @@ pub(crate) mod windows {
 
         pub(crate) fn stage_window_store_claims(
             &self,
+            mut claims: BTreeMap<ClaimId, LiveClaim>,
             destination: PlaceId,
             storage: &crate::boundary::values::TerminalStructuralValue,
             path: &[StructuralPathSegment],
@@ -232,7 +233,6 @@ pub(crate) mod windows {
         ) -> Result<BTreeMap<ClaimId, LiveClaim>, TerminalInterpretError> {
             let destination = self.owned_window_projection(destination, storage, path, hole)?;
             self.require_owned_value_claims(value)?;
-            let mut claims = self.live_claims.clone();
             for (identity, claim) in &self.live_claims {
                 if claim.place != Some(value.place) {
                     continue;

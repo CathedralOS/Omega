@@ -11,7 +11,7 @@ use access_vocabulary::{
 use language_core::ReferenceAccess;
 use semantic_vocabulary::{
     AuthoredFieldStorage, AuthoredRecordStorage, BoundaryCompletion, BoundaryMachineId,
-    BoundaryRequirementKind, MachineId, ScalarType, StructuralFieldId, StructuralTypeId,
+    BoundaryRequirementKind, MachineId, StructuralFieldId, StructuralTypeId,
 };
 use symbols::SymbolHandle;
 use terminal_check_tables::{Checked, Construct};

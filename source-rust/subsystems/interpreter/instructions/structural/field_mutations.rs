@@ -631,7 +631,15 @@ impl TerminalExecution<'_> {
         self.restore_store_frontier(&mut frontier, destination, path, &hole, field_type)
             .map_err(|error| failure("restoration frontier", error))?;
         let claims = self
-            .stage_window_store_claims(destination, &storage, path, &hole, value, &mut frontier)
+            .stage_window_store_claims(
+                self.live_claims.clone(),
+                destination,
+                &storage,
+                path,
+                &hole,
+                value,
+                &mut frontier,
+            )
             .map_err(|error| failure("restored claims", error))?;
         let initializes_home = disposition == terminal_psi::StructuralStoreDisposition::Vacant
             && path.is_empty()

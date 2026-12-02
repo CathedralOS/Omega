@@ -314,6 +314,13 @@ fn placed_stable_take_refill_and_swap_transfer_the_complete_resource() {
 }
 
 #[test]
+fn placed_stable_array_elements_keep_their_own_occupancy() {
+    program::assert_silent_return(include_str!(
+        "../fixtures/layout/run/placed_stable_array_transfer/main.omg"
+    ));
+}
+
+#[test]
 fn placed_stable_transfer_refuses_an_empty_field_or_missing_permission() {
     let refill = "|layout|::write::<|layout|::Accessor<Token>, Token>(@mutable view.number, Token { id: 29, guard: 202 });";
     for (old, new, reason) in [
@@ -325,12 +332,55 @@ fn placed_stable_transfer_refuses_an_empty_field_or_missing_permission() {
         ("swap: true", "swap: false", "does not permit swap"),
     ] {
         assert!(PLACED_STABLE_TRANSFER.contains(old));
-        let (_, report) = program::invoke(&PLACED_STABLE_TRANSFER.replace(old, new), &["run"]);
+        let (output, report) = program::invoke(&PLACED_STABLE_TRANSFER.replace(old, new), &["run"]);
+        assert!(!output.status.success(), "{report}");
         assert!(
             report.contains(reason) && !report.contains("defect of the checker"),
             "{report}"
         );
     }
+}
+
+#[test]
+fn placed_stable_write_cannot_discard_an_occupied_resource() {
+    let (declarations, _) = PLACED_STABLE_TRANSFER.split_once("machine main()").unwrap();
+    let source = declarations
+        .replace("take: true", "take: false")
+        .replace("swap: true", "swap: false")
+        + r#"machine main() {
+    let mutable value: Value = Value { number: Token { id: 17, guard: 101 } };
+    let view: @mutable ValueStorage in Value::Placed = |access|::view_mut::<Value, ValueStorage in Value::Placed>(@mutable value);
+    |layout|::write::<|layout|::Accessor<Token>, Token>(@mutable view.number, Token { id: 29, guard: 202 });
+}"#;
+    let (output, report) = program::invoke(&source, &["run"]);
+    assert!(
+        !output.status.success()
+            && report.contains("stable write displaces a nondiscardable value"),
+        "{report}"
+    );
+}
+
+#[test]
+fn placed_take_must_restore_the_lender_before_handback() {
+    let (declarations, _) = PLACED_STABLE_TRANSFER.split_once("machine main()").unwrap();
+    let source = declarations.to_owned()
+        + r#"machine remove_without_refill(value: @mutable Value) -> Token {
+    let view: @mutable ValueStorage in Value::Placed = |access|::view_mut::<Value, ValueStorage in Value::Placed>(value);
+    |layout|::take::<|layout|::Accessor<Token>, Token>(@mutable view.number)
+}
+machine main() {
+    let mutable value: Value = Value { number: Token { id: 17, guard: 101 } };
+    let removed: Token = remove_without_refill(@mutable value);
+    |drop|::drop(removed);
+}"#;
+    let (output, report) = program::invoke(&source, &["run"]);
+    assert!(
+        !output.status.success()
+            && report.contains(
+                "the place does not hold a value again where the machine returns the borrow"
+            ),
+        "{report}"
+    );
 }
 
 const RESIDENT_LIFECYCLE_BUILD: &str = r#"use main.omg as app;

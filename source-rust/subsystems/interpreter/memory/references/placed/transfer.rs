@@ -25,7 +25,13 @@ impl TerminalExecution<'_> {
     ) -> Result<(), TerminalInterpretError> {
         let AccessStorage::Ram {
             correspondence,
-            home: AccessRamHome::Frame { .. },
+            home:
+                AccessRamHome::Frame {
+                    depth,
+                    place,
+                    allocation,
+                    ..
+                },
             ..
         } = &ram.storage
         else {
@@ -96,12 +102,24 @@ impl TerminalExecution<'_> {
         else {
             return Err(malformed());
         };
-        let copyable = self.structural_declaration(value_type)?.is_copyable();
+        let resident = self.structural_declaration(value_type)?;
+        let copyable = resident.is_copyable();
         let result = operation.result.structural();
-        if result.is_some() != (kind != TerminalAccessorKind::Write)
-            || (kind == TerminalAccessorKind::Read && !copyable)
+        if !matches!(
+            (&operation.result, kind),
+            (
+                terminal_psi::OperationResult::Unit,
+                TerminalAccessorKind::Write
+            ) | (
+                terminal_psi::OperationResult::Structural(_),
+                TerminalAccessorKind::Read
+                    | TerminalAccessorKind::Take
+                    | TerminalAccessorKind::Swap
+            )
+        ) || (kind == TerminalAccessorKind::Read && !copyable)
             || result.is_some_and(|result| {
                 result.structural_type != value_type
+                    || result.multiplicity != resident.multiplicity
                     || self.result_place_in_use(result.place)
                     || !result
                         .qualifications
@@ -125,8 +143,23 @@ impl TerminalExecution<'_> {
             _ => return Err(malformed()),
         };
         let hole = StructuralRuntimePlace::from(&selected);
-        let mut claims =
-            complete_claims(&self.live_claims, structural_arguments, completion_receipts)?;
+        // A host-backed cell is tied to the original address. Returning its binding
+        // would let a displaced record observe later writes to its old home.
+        if matches!(
+            kind,
+            TerminalAccessorKind::Take | TerminalAccessorKind::Swap
+        ) && self.contains_resident_cells(&hole)
+        {
+            return Err(TerminalInterpretError::UnsupportedSemanticVariant(
+                "placed ownership transfer requires guest-owned structural cells",
+            ));
+        }
+        let local_owner = (*depth == self.call_stack.current()).then_some(*place);
+        let local_path = hole
+            .path
+            .strip_prefix(allocation.path.as_slice())
+            .ok_or(malformed())?;
+        let mut claims = self.live_claims.clone();
         let mut frontier = self.live_affine_frontier.clone();
         let mut storage = ConstructorStorage::new(self.account.as_ref());
         let mut consumed = Vec::new();
@@ -143,16 +176,29 @@ impl TerminalExecution<'_> {
                 &StructuralRuntimePlace::from(&returned),
                 kind != TerminalAccessorKind::Read,
             )?;
-            for binding in self.active_claims_in_value(&selected, &result.claims)? {
-                bind_result_claim(&mut claims, &binding, result)?;
+            if let Some(place) = local_owner
+                && kind != TerminalAccessorKind::Read
+            {
+                claims = self.stage_window_move_custody(
+                    place,
+                    local_path,
+                    &hole,
+                    result,
+                    &mut frontier,
+                )?;
+            } else {
+                for binding in self.active_claims_in_value(&selected, &result.claims)? {
+                    bind_result_claim(&mut claims, &binding, result)?;
+                }
+                self.stage_result_affine_frontier(result, &mut frontier, &|row| {
+                    self.stored_case_at_value(&selected, &row.path)
+                })?;
             }
-            self.stage_result_affine_frontier(result, &mut frontier, &|row| {
-                self.stored_case_at_value(&selected, &row.path)
-            })?;
             Some((result.place, returned))
         } else {
             None
         };
+        claims = complete_claims(&claims, structural_arguments, completion_receipts)?;
         if let Some(argument) = incoming {
             let child = ConstructorValue::resolve(self, argument)?;
             let (required, projected_required) = StructuralPathQualification::select_restorable(
@@ -180,6 +226,18 @@ impl TerminalExecution<'_> {
             {
                 return Err(malformed());
             }
+        }
+        if let (Some(argument), Some(place)) = (incoming, local_owner) {
+            self.restore_store_frontier(&mut frontier, place, local_path, &hole, value_type)?;
+            claims = self.stage_window_store_claims(
+                claims,
+                place,
+                allocation,
+                local_path,
+                &hole,
+                argument,
+                &mut frontier,
+            )?;
         }
         let operands = self.prepare_constructor_operands(frontier, &consumed, claims)?;
         if incoming.is_some() {

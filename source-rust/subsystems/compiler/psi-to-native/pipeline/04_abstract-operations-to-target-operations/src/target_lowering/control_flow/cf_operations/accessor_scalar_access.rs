@@ -55,7 +55,7 @@ pub(crate) fn lower(
         return Err(invalid!());
     }
     let location = argument.clone();
-    super::references::normalized_source(function, live, types, &location)?;
+    let backing = super::references::normalized_source(function, live, types, &location)?;
     let writes = matches!(
         demand.operation,
         TerminalAccessorKind::Write | TerminalAccessorKind::Swap
@@ -129,6 +129,18 @@ pub(crate) fn lower(
                 (false, AbstractBoundaryResult::Unit) => None,
                 _ => return Err(invalid!()),
             };
+            if super::references::contains_reference(types, ty) {
+                transfer_descriptor_origins(
+                    function,
+                    types,
+                    live,
+                    &backing,
+                    &demand,
+                    ty,
+                    replacement.as_ref().map(|(argument, _)| argument),
+                    displaced.as_ref().map(|home| home.place()),
+                )?;
+            }
             let shape = super::aggregate_results::value_home_layout(ty, types)?.shape();
             (
                 AccessorTransfer::Structural {
@@ -150,5 +162,84 @@ pub(crate) fn lower(
         result_home,
     });
     provenance.operations.push(*psi_operation);
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn transfer_descriptor_origins(
+    function: &abstract_operations::AbstractFunction,
+    types: &crate::target_lowering::structural_type_lookup::StructuralTypeLookup<'_>,
+    live: &mut super::LiveDefinitions,
+    backing: &target_operations::ReferenceRoot,
+    demand: &terminal_psi::AccessorScalarBoundaryDemand,
+    ty: semantic_vocabulary::StructuralTypeId,
+    replacement: Option<&terminal_psi::StructuralArgument>,
+    displaced: Option<semantic_vocabulary::PlaceId>,
+) -> Result<(), LoweringError> {
+    let invalid = || LoweringError::unsupported_control_flow(function.machine);
+    // A placed carrier names the field in its view. Stored descriptor
+    // origins belong to the corresponding field in the RAM record.
+    let origins = backing.origins();
+    let [origin] = origins.as_slice() else {
+        return Err(invalid());
+    };
+    let place = origin.base.root_place().ok_or_else(invalid)?;
+    let mut path = origin.exact_path().ok_or_else(invalid)?;
+    let field = types
+        .catalog()
+        .access_views()
+        .iter()
+        .find(|plan| plan.carrier == demand.carrier)
+        .and_then(|plan| {
+            plan.fields
+                .iter()
+                .find(|field| field.access_slot == demand.access_slot)
+        })
+        .ok_or_else(invalid)?;
+    let segment = path
+        .iter_mut()
+        .rev()
+        .find(|segment| **segment == terminal_psi::StructuralPathSegment::Field(field.view_field))
+        .ok_or_else(invalid)?;
+    *segment = terminal_psi::StructuralPathSegment::Field(field.schema_field);
+    let resident = terminal_psi::StructuralArgument {
+        place,
+        path,
+        access: StructuralAccess::Owned,
+    };
+    let mut outgoing = Vec::new();
+    let mut incoming = Vec::new();
+    let mut moved = std::collections::BTreeSet::new();
+    if displaced.is_some() {
+        super::references::subtree_leaves(
+            function,
+            types,
+            live,
+            &[],
+            ty,
+            &resident,
+            demand.operation != TerminalAccessorKind::Read,
+            &mut outgoing,
+            &mut moved,
+        )?;
+    }
+    if let Some(value) = replacement {
+        super::references::subtree_leaves(
+            function,
+            types,
+            live,
+            &resident.path,
+            ty,
+            value,
+            true,
+            &mut incoming,
+            &mut moved,
+        )?;
+    }
+    if demand.operation == TerminalAccessorKind::Write {
+        super::references::discard_subtree(function, types, live, place, &resident.path)?;
+    }
+    super::references::relocate_leaves(live, displaced, outgoing, moved);
+    super::references::relocate_leaves(live, Some(place), incoming, Default::default());
     Ok(())
 }

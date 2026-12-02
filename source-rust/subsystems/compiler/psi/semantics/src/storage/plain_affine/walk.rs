@@ -276,7 +276,7 @@ pub(super) fn walk(
     let placed_transfers = module.is_some_and(|module| {
         machine
             .operations()
-            .any(|operation| placed::stable_accessor(module, &operation.kind).is_some())
+            .any(|operation| placed::needs_custody(module, operation))
     });
     let observe_copyable = placed_transfers
         || machine.blocks.iter().any(|block| {
