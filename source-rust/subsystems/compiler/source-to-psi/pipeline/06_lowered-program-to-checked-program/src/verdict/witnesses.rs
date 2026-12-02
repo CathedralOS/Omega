@@ -18,6 +18,7 @@ pub(super) type ExaminedWitness = (WitnessExamination, Vec<Refusal>);
 /// the order given.
 pub(super) fn examine_witnesses(
     witnesses: Vec<Checked<Elaboration>>,
+    forms: &[GenericForm],
     laws: &[crate::laws::LawJudgment],
     activity: &mut crate::ProofSearchActivity,
 ) -> Vec<ExaminedWitness> {
@@ -26,7 +27,18 @@ pub(super) fn examine_witnesses(
             .into_iter()
             .map(|witness| {
                 let mut further = Vec::new();
-                let examined = examine(witness, &[], laws, None, activity, &mut further);
+                let witness_carried = witness
+                    .as_ref()
+                    .map(|elaboration| carried_for_witness(elaboration, forms))
+                    .unwrap_or_default();
+                let examined = examine(
+                    witness,
+                    &witness_carried,
+                    laws,
+                    None,
+                    activity,
+                    &mut further,
+                );
                 (examined, further)
             })
             .collect();
@@ -46,13 +58,26 @@ pub(super) fn examine_witnesses(
         }))
     });
     let mode = activity.mode();
+    let expansion_terms = activity.index_expansion_terms();
     let mut results: Vec<_> = scheduled
         .into_par_iter()
         .with_max_len(1)
         .map(|(index, witness)| {
             let mut local_activity = crate::ProofSearchActivity::with_mode(mode);
+            local_activity.set_index_expansion_terms(expansion_terms);
             let mut further = Vec::new();
-            let examined = examine(witness, &[], laws, None, &mut local_activity, &mut further);
+            let witness_carried = witness
+                .as_ref()
+                .map(|elaboration| carried_for_witness(elaboration, forms))
+                .unwrap_or_default();
+            let examined = examine(
+                witness,
+                &witness_carried,
+                laws,
+                None,
+                &mut local_activity,
+                &mut further,
+            );
             (index, ((examined, further), local_activity))
         })
         .collect();
@@ -64,6 +89,69 @@ pub(super) fn examine_witnesses(
             examined
         })
         .collect()
+}
+
+/// Each specialized machine inside a modular witness matched to the checked
+/// generic forms of its template declaration identity. `Carry::new` still
+/// checks exact body correspondence and parameter instantiation before any
+/// certificate or identity proof is reused.
+fn carried_for_witness<'a>(
+    witness: &Elaboration,
+    forms: &'a [GenericForm],
+) -> Vec<crate::Carried<'a>> {
+    let Some(entry) = MachineId::new(1) else {
+        return Vec::new();
+    };
+    let mut carried = Vec::new();
+    for machine in &witness.module.machines {
+        let Some(specialization) = machine
+            .declaration
+            .as_ref()
+            .and_then(|declaration| declaration.specialization.as_ref())
+        else {
+            continue;
+        };
+        let mut candidates = Vec::new();
+        for form in forms {
+            let GenericForm::Examined { examined, .. } = form else {
+                continue;
+            };
+            let generic = &examined.elaboration;
+            let matches_template = generic
+                .module
+                .machine(entry)
+                .and_then(|declared| declared.declaration.as_ref())
+                .map(|declared| &declared.machine)
+                .or_else(|| {
+                    generic
+                        .generic_callable_declarations
+                        .iter()
+                        .find(|declared| declared.machine == entry)
+                        .map(|declared| &declared.declaration.machine)
+                })
+                .is_some_and(|declared| {
+                    specialization.template.same_identity_as(
+                        &witness.module.identities,
+                        declared,
+                        &generic.module.identities,
+                    )
+                });
+            if matches_template {
+                candidates.push(crate::CarriedForm {
+                    generic,
+                    found: &examined.discharged,
+                    selections: Vec::new(),
+                });
+            }
+        }
+        if !candidates.is_empty() {
+            carried.push(crate::Carried {
+                specialization: machine.id,
+                forms: candidates,
+            });
+        }
+    }
+    carried
 }
 
 /// The machines one judgment refuses as not supported yet, one refusal for

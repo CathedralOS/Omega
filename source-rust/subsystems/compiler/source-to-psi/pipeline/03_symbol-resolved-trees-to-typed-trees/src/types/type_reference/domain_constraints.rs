@@ -44,6 +44,63 @@ pub(crate) fn normalize_domain_constraints(
     Ok(())
 }
 
+/// Recompute retained `SemanticDomainId`s for parameterized domain constraints
+/// after operator-call rewriting mutates const index expressions in place.
+pub(crate) fn refresh_indexed_domain_applications(
+    program: &mut TypedTrees,
+    type_reference_frontier: usize,
+) -> Result<(), Diagnostic> {
+    let sites = program
+        .type_reference_table
+        .type_reference_rows_from(type_reference_frontier)
+        .filter_map(|(site, node)| match node {
+            crate::source_state::types::TypeReferenceNode::Constrained {
+                base_type,
+                constraints,
+            } => Some((site, *base_type, *constraints)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    for (_site, carrier, constraints_span) in sites {
+        let mut constraints = program
+            .type_reference_table
+            .constraints(constraints_span)
+            .to_vec();
+        let mut changed = false;
+        for constraint in &mut constraints {
+            if let TypeConstraintNode::Domain(domain) = constraint
+                && domain.subject == DomainConstraintSubject::Declared
+                && domain.symbol.is_valid()
+                && !domain.arguments.is_empty()
+            {
+                let indices = super::canonical_domain_indices(
+                    program,
+                    domain.symbol,
+                    carrier,
+                    domain.arguments.as_slice().into(),
+                )?;
+                let semantic_id =
+                    program.retain_domain_application(domain.symbol, carrier, &indices)?;
+                if semantic_id != domain.semantic_id {
+                    domain.semantic_id = semantic_id;
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            for (target, value) in program
+                .type_reference_table
+                .constraints_mut(constraints_span)
+                .iter_mut()
+                .zip(constraints)
+            {
+                *target = value;
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn normalize_domain_constraints_for_type(
     source: &SymbolResolvedTrees,
     program: &mut TypedTrees,
