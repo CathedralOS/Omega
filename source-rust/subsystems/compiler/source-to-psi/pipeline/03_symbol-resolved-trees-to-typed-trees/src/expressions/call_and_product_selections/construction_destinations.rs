@@ -71,6 +71,8 @@ fn prepare_inner(
     let mut calls = Vec::new();
     let mut constructors = Vec::new();
     let mut result_calls = Vec::new();
+    let mut domain_casts = Vec::new();
+    let mut inner_domain_casts = Vec::new();
     let mut inferred_locals = Vec::new();
     let mut unlanded = Vec::new();
     let mut pending_destinations = Vec::new();
@@ -84,15 +86,21 @@ fn prepare_inner(
     {
         match expression {
             ExpressionNode::StructLiteral(_) => constructors.push(handle),
-            ExpressionNode::Cast(cast)
-                if cast.form == language_core::cast_form::CastForm::Value
+            ExpressionNode::Cast(cast) => {
+                if let Some(entry) = cast.form.entry() {
+                    domain_casts.push(handle);
+                    if !entry.first {
+                        inner_domain_casts.push(cast.value);
+                    }
+                } else if cast.form == language_core::cast_form::CastForm::Value
                     && cast.target_type.is_valid()
                     && program
                         .expression_table
                         .cast_node(cast.value)
-                        .is_some_and(|inner| inner.form.entry().is_some()) =>
-            {
-                destinations.push((cast.value, cast.target_type, SymbolHandle::default()));
+                        .is_some_and(|inner| inner.form.entry().is_some())
+                {
+                    destinations.push((cast.value, cast.target_type, SymbolHandle::default()));
+                }
             }
             ExpressionNode::Call(call) => {
                 result_calls.push(handle);
@@ -464,6 +472,7 @@ fn prepare_inner(
                     receiving.land_one(program, field.value, field_type, literal.type_symbol)?;
                 }
             }
+            receiving.land_unreceived_domain_casts(program, &domain_casts, &inner_domain_casts)?;
             receiving.complete_unreceived_calls(program, &result_calls)?;
             (
                 receiving.cast_destinations,
@@ -982,6 +991,57 @@ impl<'a> DestinationPreparation<'a> {
         for root in roots {
             visit_expression(program, &mut pending, *root);
         }
+    }
+
+    /// A domain-only cast (`call() as =Keep -Remove +Add`) names its operand's
+    /// complete input domain set with `=` and `-` even when the cast itself sits
+    /// in an expression without an outer receiving type (such as `==`).
+    fn land_unreceived_domain_casts(
+        &mut self,
+        program: &mut TypedTrees,
+        domain_casts: &[ExpressionHandle],
+        inner_domain_casts: &[ExpressionHandle],
+    ) -> Result<(), Diagnostic> {
+        for &outermost in domain_casts {
+            if inner_domain_casts.contains(&outermost) {
+                continue;
+            }
+            if self
+                .cast_destinations
+                .get(outermost.arena_index() as usize)
+                .is_some_and(|destination| destination.is_valid())
+            {
+                continue;
+            }
+            let Some(operand) =
+                crate::types::domain_cast_accounting::domain_cast_operand(program, outermost)
+            else {
+                continue;
+            };
+            if program.expression_table.call_node(operand).is_none() {
+                continue;
+            }
+            if self
+                .contexts
+                .get(operand.arena_index() as usize)
+                .is_some_and(|contexts| contexts.pending || !contexts.known.is_empty())
+            {
+                continue;
+            }
+            let Some((owner, carrier_source)) =
+                self.calls.unreceived_call_carrier(program, operand)
+            else {
+                continue;
+            };
+            let (operand, before) = crate::types::domain_cast_accounting::call_operand_destination(
+                self.calls.source(),
+                program,
+                outermost,
+                carrier_source,
+            )?;
+            self.land_one(program, operand, before, owner)?;
+        }
+        Ok(())
     }
 
     fn complete_unreceived_calls(
