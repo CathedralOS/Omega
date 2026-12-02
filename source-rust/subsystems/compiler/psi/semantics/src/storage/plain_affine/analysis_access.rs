@@ -118,7 +118,17 @@ impl<'a> Analysis<'a> {
                 crate::descriptor_results::DescriptorCallOrigin::AccessFormation { projection, .. }
                     if projection.is_resident_extent_view()
             )) {
-                return Ok(WindowBacking::Resident);
+                let mut common = None;
+                for origin in family {
+                    let Some(target) = self.resident_location(origin, trailing_path)? else {
+                        return Ok(WindowBacking::Resident(None));
+                    };
+                    if common.as_ref().is_some_and(|other| *other != target) {
+                        return Ok(WindowBacking::Resident(None));
+                    }
+                    common = Some(target);
+                }
+                return Ok(WindowBacking::Resident(common));
             }
             let mut targets = Vec::new();
             let unique = family.len() == 1;
@@ -233,7 +243,7 @@ impl<'a> Analysis<'a> {
     ) -> Result<(PlaceId, Vec<StructuralPathSegment>), Error> {
         match self.backings(state, root, path, site, None)? {
             WindowBacking::Exact(target) => Ok(target),
-            WindowBacking::Resident | WindowBacking::Alternatives(_) => Err(Error::unsupported(
+            WindowBacking::Resident(_) | WindowBacking::Alternatives(_) => Err(Error::unsupported(
                 "a borrowed window has no exact live backing correspondence",
             )),
         }
@@ -550,6 +560,7 @@ impl<'a> Analysis<'a> {
         .map_err(|error| error.at(site))?;
         self.read(state, argument.place, &path, site)?;
         if consume && affine && argument.access == StructuralAccess::Owned {
+            state.residents.handoff(argument.place, &argument.path)?;
             let block = self.position.map(|(block, _)| block);
             let partitioned = {
                 let mut rel = Self::relation_fn(&mut self.index_relations, self.body, block);

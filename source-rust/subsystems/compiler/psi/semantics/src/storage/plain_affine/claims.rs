@@ -570,6 +570,16 @@ fn prepare_loan_completions(
     Ok(completions)
 }
 
+pub(super) enum PlacedBacking<'a> {
+    Local {
+        resident: &'a StructuralArgument,
+        incoming: bool,
+    },
+    /// None means the incoming resident supplied the value to this activation.
+    /// Some carries the exact local claims previously installed in this slot.
+    Resident(&'a mut Option<Vec<Binding>>),
+}
+
 pub(super) struct Flow<'types> {
     mode: Mode,
     catalogues: Catalogues<'types>,
@@ -894,30 +904,44 @@ impl<'types> Flow<'types> {
         state: &mut ClaimsState,
         operation: &Operation,
         kind: terminal_psi::TerminalAccessorKind,
-        resident: &StructuralArgument,
-        incoming: bool,
+        mut backing: PlacedBacking<'_>,
         settled: bool,
     ) -> Result<(), Error> {
         use terminal_psi::TerminalAccessorKind as Kind;
         let site = InvocationSite::Operation(operation.id);
         self.snapshot(site, state, settled);
-        let place = resident.place;
-        let path = &resident.path;
         if matches!(kind, Kind::Take | Kind::Swap)
             && let Some(result) = operation.result.as_structural()
         {
-            if incoming {
-                for binding in self.fresh_result(operation.id).unwrap_or_default() {
-                    state.put(ClaimLocation {
-                        identity: binding.claim,
-                        place: result.place,
-                        path: binding.path.clone(),
-                    })?;
+            match &mut backing {
+                PlacedBacking::Local {
+                    resident,
+                    incoming: false,
+                } => {
+                    if state.at(resident.place).next().is_some() {
+                        Self::relocate(state, resident, result.place, &[])?;
+                    }
                 }
-            } else if state.at(place).next().is_some() {
-                Self::relocate(state, resident, result.place, &[])?;
+                _ => {
+                    let installed = match &mut backing {
+                        PlacedBacking::Resident(slot) => slot.take(),
+                        _ => None,
+                    };
+                    let bindings = installed
+                        .as_deref()
+                        .unwrap_or_else(|| self.fresh_result(operation.id).unwrap_or_default());
+                    for binding in bindings {
+                        state.put(ClaimLocation {
+                            identity: binding.claim,
+                            place: result.place,
+                            path: binding.path.clone(),
+                        })?;
+                    }
+                }
             }
-        } else if state.at(place).any(|claim| claim.path.starts_with(path)) {
+        } else if matches!(&backing, PlacedBacking::Local { resident, .. } if state.at(resident.place).any(|claim| claim.path.starts_with(&resident.path)))
+            || matches!(&backing, PlacedBacking::Resident(slot) if slot.as_ref().is_some_and(|bindings| !bindings.is_empty()))
+        {
             return Err(Error::unsupported(
                 "stable access would copy or discard a resident logical claim",
             ));
@@ -935,7 +959,18 @@ impl<'types> Flow<'types> {
                         .map_err(|_| Error::malformed("stable operand ordinal overflows"))?,
                     path: claim.path.clone(),
                 });
-                if !incoming {
+                if let PlacedBacking::Resident(slot) = &mut backing {
+                    slot.get_or_insert_with(Vec::new).push(Binding {
+                        claim: claim.identity,
+                        path: claim.path,
+                    });
+                } else if let PlacedBacking::Local {
+                    resident,
+                    incoming: false,
+                } = &backing
+                {
+                    let place = resident.place;
+                    let path = &resident.path;
                     if path.iter().any(|part| {
                         !matches!(part, Path::Field(_) | Path::Case(_) | Path::FixedIndex(_))
                     }) {

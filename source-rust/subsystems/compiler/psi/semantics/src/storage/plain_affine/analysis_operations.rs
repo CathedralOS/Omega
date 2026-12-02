@@ -77,6 +77,9 @@ impl<'a> Analysis<'a> {
             }
             return Ok(());
         }
+        for argument in terminal_psi::call_structural_arguments(&operation.kind) {
+            self.resident_call_argument(state, argument, site)?;
+        }
         if let Some(flow) = &mut self.claim_flow {
             flow.operation(
                 &mut state.claims,

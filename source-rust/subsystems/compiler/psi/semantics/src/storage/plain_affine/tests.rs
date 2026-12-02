@@ -1568,11 +1568,13 @@ fn a_component_partition_keeps_fields_live_without_recreating_the_wrapper() {
             regions: vec![Some(region)],
             active: active.clone(),
             claims: Default::default(),
+            residents: Default::default(),
         }
         .meet(&State {
             regions: vec![Some(Region::new(true))],
             active,
             claims: Default::default(),
+            residents: Default::default(),
         })
         .is_err()
     );
@@ -1734,6 +1736,7 @@ fn an_invalid_last_use_path_keeps_its_scheduled_operation() {
         regions: vec![Some(Region::new(true))],
         active: vec![place],
         claims: Default::default(),
+        residents: Default::default(),
     };
     let result = analysis.walk(
         &machine,
@@ -1766,6 +1769,7 @@ fn a_reference_release_consumes_only_the_owned_descriptor() {
         regions: vec![Some(Region::new(true))],
         active: vec![place],
         claims: Default::default(),
+        residents: Default::default(),
     };
     let release = Operation::unsuspended(
         OperationId::new(1).unwrap(),
@@ -1803,6 +1807,7 @@ fn a_reference_release_consumes_only_the_owned_descriptor() {
         regions: vec![Some(Region::new(true))],
         active: Vec::new(),
         claims: Default::default(),
+        residents: Default::default(),
     };
     let before = borrowed_state.clone();
     assert!(matches!(
@@ -1937,6 +1942,7 @@ fn nominal_reference_components_end_only_after_the_wrapper_is_decomposed() {
         regions: vec![Some(Region::new(true))],
         active: vec![place],
         claims: Default::default(),
+        residents: Default::default(),
     };
     let before = state.clone();
     analysis
@@ -1992,6 +1998,7 @@ fn a_reference_observation_needs_its_descriptor_without_owning_its_backing() {
         regions: vec![Some(Region::new(true))],
         active: vec![place],
         claims: Default::default(),
+        residents: Default::default(),
     };
     let mut argument = StructuralArgument {
         place,

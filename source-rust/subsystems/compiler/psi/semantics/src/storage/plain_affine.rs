@@ -345,6 +345,7 @@ struct State {
     // disposal walks this frontier, not every root ever produced by the body.
     active: Vec<PlaceId>,
     claims: claims::ClaimsState,
+    residents: resident::Contents,
 }
 
 #[derive(Clone, Copy)]
@@ -378,7 +379,7 @@ type BackingPath = (PlaceId, Vec<StructuralPathSegment>);
 enum WindowBacking {
     Exact(BackingPath),
     /// Every active origin addresses a placed extent outside this frame.
-    Resident,
+    Resident(Option<resident::Location>),
     Alternatives(Vec<BackingPath>),
 }
 
@@ -420,6 +421,7 @@ mod liveness;
 mod permissions;
 mod placed;
 mod regions;
+mod resident;
 mod walk;
 
 pub(crate) use entry::TypePermissions;

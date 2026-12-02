@@ -535,6 +535,7 @@ pub(super) fn walk(
         regions,
         active,
         claims: initial_claims,
+        residents: Default::default(),
     };
     let first = index(machine.entry.get())?;
     if first >= machine.blocks.len() {

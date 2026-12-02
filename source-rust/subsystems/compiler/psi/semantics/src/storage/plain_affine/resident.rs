@@ -1,0 +1,384 @@
+//! An extent's geometry and its resident contents are distinct storage. A view
+//! formation captures the extent occurrence. Reborrowing or forming another
+//! view of it therefore observes the same field vacancies and installed claims.
+use super::*;
+use crate::descriptor_results::DescriptorCallOrigin;
+use std::collections::BTreeMap;
+use terminal_psi::{StructuralResultClaimBinding, TerminalAccessorKind as Kind};
+
+type Path = Vec<StructuralPathSegment>;
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Owner {
+    place: PlaceId,
+    path: Path,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Slot {
+    owner: Owner,
+    carrier: StructuralTypeId,
+    path: Path,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Location {
+    slot: Slot,
+    exclusive: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Field {
+    Vacant,
+    Installed(Vec<StructuralResultClaimBinding>),
+}
+
+// Unmentioned fields retain their incoming resident value. Only entries with
+// a vacancy or an activation-local claim name need representation.
+#[derive(Default, Debug, Clone, PartialEq, Eq)]
+pub(super) struct Contents(BTreeMap<Slot, Field>);
+
+impl Contents {
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub(super) fn check_claims(&self, locals: &claims::ClaimsState) -> Result<(), Error> {
+        if self.0.is_empty() {
+            return Ok(());
+        }
+        let mut installed = std::collections::BTreeSet::new();
+        for field in self.0.values() {
+            if let Field::Installed(bindings) = field {
+                for binding in bindings {
+                    if !installed.insert(binding.claim) {
+                        return Err(Error::malformed(
+                            "two resident fields hold the same logical claim",
+                        ));
+                    }
+                }
+            }
+        }
+        if !installed.is_empty()
+            && locals
+                .live()
+                .any(|binding| installed.contains(&binding.identity))
+        {
+            return Err(Error::malformed(
+                "a logical claim is live in both resident and local storage",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn vacant_owner(&self) -> Option<PlaceId> {
+        self.0
+            .iter()
+            .find_map(|(slot, field)| (*field == Field::Vacant).then_some(slot.owner.place))
+    }
+
+    pub(super) fn meet(&self, other: &Self) -> Result<Self, Error> {
+        if self != other {
+            return Err(Error::unsupported(
+                "arrivals disagree on the resident field custody of a placed extent",
+            ));
+        }
+        Ok(self.clone())
+    }
+
+    pub(super) fn handoff(
+        &mut self,
+        place: PlaceId,
+        path: &[StructuralPathSegment],
+    ) -> Result<(), Error> {
+        let aliases = |owner: &Owner| {
+            owner.place == place && crate::structural_paths_may_overlap(&owner.path, path)
+        };
+        if self
+            .0
+            .iter()
+            .any(|(slot, field)| aliases(&slot.owner) && *field == Field::Vacant)
+        {
+            return Err(Error::unsupported(
+                "cannot hand back an extent with a vacant resident field",
+            ));
+        }
+        self.0.retain(|slot, _| !aliases(&slot.owner));
+        Ok(())
+    }
+}
+
+impl Analysis<'_> {
+    // Explicit ordinary call operands can expose the extent itself, a placed
+    // view, or a reference nested inside an aggregate. A complete handback
+    // closes the activation's knowledge of claims the callee can replace.
+    pub(super) fn resident_call_argument(
+        &mut self,
+        state: &mut State,
+        argument: &StructuralArgument,
+        site: Site,
+    ) -> Result<(), Error> {
+        if state.residents.0.is_empty() {
+            return Ok(());
+        }
+        let body = self
+            .body
+            .ok_or(Error::malformed("resident transfer has no machine"))?;
+        let ty = body
+            .structural_place_type(argument.place)
+            .ok_or(Error::malformed("resident call operand has no type"))?;
+        self.resident_call_path(state, argument.place, &argument.path, site)?;
+        if state.residents.0.is_empty() {
+            return Ok(());
+        }
+        let Some(crate::Position::Declared(selected)) =
+            crate::runtime_read_projection_tip(self.types.iter(), ty, &argument.path)
+        else {
+            return Ok(());
+        };
+        let inventory = crate::ReferenceInventory::for_restoration(
+            self.types,
+            body,
+            argument.place,
+            &argument.path,
+            selected,
+        )
+        .ok_or(Error::unsupported(
+            "resident call has no complete reference inventory",
+        ))?;
+        for leaf in inventory.references {
+            let mut path = argument.path.clone();
+            path.extend(leaf.path);
+            path.push(StructuralPathSegment::Referent);
+            self.resident_call_path(state, argument.place, &path, site)?;
+        }
+        if !inventory.unknown_contents.is_empty() {
+            self.unknown_resident_handoff(state)?;
+        }
+        Ok(())
+    }
+
+    fn unknown_resident_handoff(&self, state: &mut State) -> Result<(), Error> {
+        if state.residents.vacant_owner().is_some() {
+            return Err(Error::unsupported(
+                "a call may observe a vacant resident field through its argument",
+            ));
+        }
+        state.residents.0.clear();
+        Ok(())
+    }
+
+    fn resident_call_path(
+        &mut self,
+        state: &mut State,
+        place: PlaceId,
+        path: &[StructuralPathSegment],
+        site: Site,
+    ) -> Result<(), Error> {
+        if !path.contains(&StructuralPathSegment::Referent) {
+            return state.residents.handoff(place, path);
+        }
+        match self.backings(state, place, path, site, None)? {
+            WindowBacking::Exact((owner, path)) => state.residents.handoff(owner, &path),
+            WindowBacking::Resident(Some(target)) => state
+                .residents
+                .handoff(target.slot.owner.place, &target.slot.owner.path),
+            WindowBacking::Alternatives(options) if !options.is_empty() => {
+                for (owner, path) in options {
+                    state.residents.handoff(owner, &path)?;
+                }
+                Ok(())
+            }
+            _ => self.unknown_resident_handoff(state),
+        }
+    }
+
+    pub(super) fn resident_location(
+        &mut self,
+        origin: DescriptorCallOrigin,
+        trailing: &[StructuralPathSegment],
+    ) -> Result<Option<Location>, Error> {
+        let DescriptorCallOrigin::AccessFormation {
+            machine,
+            operation,
+            carrier,
+            projection,
+            ..
+        } = origin
+        else {
+            return Ok(None);
+        };
+        let body = self
+            .body
+            .ok_or(Error::malformed("resident view has no machine"))?;
+        if machine != body.id {
+            return Ok(None);
+        }
+        let Some((block, position, source)) = body.blocks.iter().find_map(|block| {
+            block
+                .operations
+                .iter()
+                .enumerate()
+                .find_map(|(i, op)| match &op.kind {
+                    terminal_psi::OperationKind::EstablishAccessReference {
+                        source,
+                        resident: Some(_),
+                    } if op.id == operation => Some((block.id, i, source)),
+                    _ => None,
+                })
+        }) else {
+            return Ok(None);
+        };
+        let Some(mut path) = projection.captured_storage_path() else {
+            return Ok(None);
+        };
+        path.extend_from_slice(trailing);
+        let owner = if source.path.contains(&StructuralPathSegment::Referent) {
+            let Some(ty) = body.structural_place_type(source.place) else {
+                return Ok(None);
+            };
+            let Some(query) = crate::descriptor_lifetimes::descriptor_location(
+                self.types,
+                source.place,
+                ty,
+                &source.path,
+                None,
+            ) else {
+                return Ok(None);
+            };
+            let at = (
+                block,
+                u32::try_from(position)
+                    .map_err(|_| Error::malformed("resident formation position overflows"))?,
+            );
+            let Some(storage) = self
+                .references
+                .as_mut()
+                .and_then(|graph| graph.location(machine, at, &query))
+            else {
+                return Ok(None);
+            };
+            let Some(path) = body.structural_place_type(storage.root).and_then(|ty| {
+                crate::descriptor_lifetimes::descriptor_path(self.types, ty, &storage.path)
+            }) else {
+                return Ok(None);
+            };
+            Owner {
+                place: storage.root,
+                path,
+            }
+        } else {
+            Owner {
+                place: source.place,
+                path: source.path.clone(),
+            }
+        };
+        Ok(Some(Location {
+            slot: Slot {
+                owner,
+                path,
+                carrier,
+            },
+            exclusive: source.access == StructuralAccess::MutableBorrow,
+        }))
+    }
+
+    pub(super) fn resident_operation(
+        &mut self,
+        state: &mut State,
+        operation: &terminal_psi::Operation,
+        accessor: placed::StableAccessor,
+        replacements: &[StructuralArgument],
+        target: Location,
+        settled: bool,
+    ) -> Result<(), Error> {
+        let site = Site::Operation(operation.id);
+        let slot = target.slot;
+        let place = slot.owner.place;
+        if slot.carrier != accessor.carrier
+            || slot.path.first() != Some(&StructuralPathSegment::Field(accessor.field))
+            || !slot.path[1..].iter().all(|p| {
+                matches!(
+                    p,
+                    StructuralPathSegment::FixedIndex(_)
+                        | StructuralPathSegment::RuntimeIndex { .. }
+                )
+            })
+            || (accessor.kind != Kind::Read && !target.exclusive)
+        {
+            return Err(Error::unsupported(
+                "resident field transfer lost its exclusive backing or declared field",
+            ));
+        }
+        let value =
+            crate::runtime_structural_path_tip(self.types.iter(), accessor.schema, &slot.path);
+        if state.residents.0.keys().any(|other| {
+            other != &slot
+                && other.owner.place == slot.owner.place
+                && crate::structural_paths_may_overlap(&other.owner.path, &slot.owner.path)
+                && (other.carrier != slot.carrier
+                    || crate::structural_paths_may_overlap(&other.path, &slot.path))
+        }) {
+            return Err(Error::unsupported(
+                "resident transfer has an ambiguous overlap with existing field custody",
+            ));
+        }
+        let previous = state.residents.0.remove(&slot);
+        let vacant = matches!(previous, Some(Field::Vacant));
+        if vacant && accessor.kind != Kind::Write {
+            return Err(Error::Unavailable(Unavailable {
+                place,
+                site,
+                reason: UnavailableReason::Use,
+            }));
+        }
+        if accessor.kind == Kind::Read && value.is_some_and(|v| !v.is_copyable()) {
+            return Err(Error::malformed(
+                "stable read cannot copy the resident field",
+            ));
+        }
+        if !vacant
+            && settled
+            && accessor.kind == Kind::Write
+            && let Some(v) = value
+        {
+            if v.multiplicity == terminal_psi::StructuralMultiplicity::Linear {
+                return Err(Error::LinearReplacement(operation.id));
+            }
+            if !crate::discardable_store_value(
+                self.types.iter(),
+                v.id,
+                v.multiplicity,
+                v.owns_linear_claim,
+            ) {
+                return Err(Error::unsupported(
+                    "stable write displaces a nondiscardable value; use swap",
+                ));
+            }
+        }
+        for replacement in replacements {
+            self.restore_reference_leaves(state, replacement.place, &replacement.path, site)?;
+            self.argument(state, replacement, site, true)?;
+        }
+        let mut installed = match previous {
+            Some(Field::Installed(bindings)) => Some(bindings),
+            _ => None,
+        };
+        if let Some(flow) = &mut self.claim_flow {
+            flow.placed(
+                &mut state.claims,
+                operation,
+                accessor.kind,
+                claims::PlacedBacking::Resident(&mut installed),
+                settled,
+            )?;
+        }
+        if accessor.kind == Kind::Take {
+            state.residents.0.insert(slot, Field::Vacant);
+        } else if let Some(bindings) = installed
+            && !bindings.is_empty()
+        {
+            state.residents.0.insert(slot, Field::Installed(bindings));
+        }
+        Ok(())
+    }
+}
