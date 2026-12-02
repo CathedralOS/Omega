@@ -1,8 +1,23 @@
 // Expected exit: 0.
 // The native and Psi processes may have different IDs; both must receive
 // a positive ID from the exact boundary binding.
+use {system}/calling.omg as abi;
+use {system}/posix_byte_view_calling.omg as byte_views;
+
 boundary trait HostProcessId {
     machine get() -> i32 reaches none;
+}
+boundary trait LinuxX86HostProcessId: |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling> {
+    machine get() -> i32 reaches none;
+}
+boundary trait LinuxArm64HostProcessId: |abi|::Calling<|byte_views|::LinuxArm64ByteViewCalling> {
+    machine get() -> i32 reaches none;
+}
+LinuxX86HostProcessIdProvider satisfies HostProcessId {
+    machine get() -> i32 reaches none { LinuxX86HostProcessId::get() }
+}
+LinuxArm64HostProcessIdProvider satisfies HostProcessId {
+    machine get() -> i32 reaches none { LinuxArm64HostProcessId::get() }
 }
 machine main() crashes? Trap {
     let process: i32 = HostProcessId::get();

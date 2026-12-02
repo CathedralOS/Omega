@@ -829,9 +829,28 @@ fn lower_service_applications(lowerer: &mut Lowerer<'_>) -> Result<(), Diagnosti
         Diagnostic::error(reason).with_refusal_kind(TypingRefusalKind::BoundaryServiceInvalid)
     })?;
     for declaration in typed.traits() {
-        if declaration.is_boundary
-            && let Err(reason) = typed.check_boundary_trait_inherited_contracts(declaration)
+        if !declaration.is_boundary {
+            continue;
+        }
+        // Build compilation sees Product files imported by `build.omg` before
+        // `build.omg` has run to register Product dependencies such as `{system}`.
+        // Defer boundary traits whose parent is not yet resolved in Build scope;
+        // Build uses are still refused in stage 05, and Product compilation
+        // checks every boundary trait eagerly once its dependencies are loaded.
+        let in_build_scope = typed
+            .symbols
+            .symbol_provenance_source_span(declaration.symbol)
+            .and_then(|span| typed.symbols.source_file(span))
+            .is_some_and(|file| file.dependency_scope == source_provenance::DependencyScope::Build);
+        if in_build_scope
+            && typed.trait_requirements(declaration).iter().any(|parent| {
+                !parent.symbol.is_valid()
+                    || typed.trait_definition_by_symbol(parent.symbol).is_none()
+            })
         {
+            continue;
+        }
+        if let Err(reason) = typed.check_boundary_trait_inherited_contracts(declaration) {
             let mut diagnostic = Diagnostic::error(reason)
                 .with_refusal_kind(TypingRefusalKind::BoundaryServiceInvalid);
             if let Some(span) = typed
