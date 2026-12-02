@@ -1,11 +1,12 @@
 use super::{IntegerMathTerm, Proposition, ScalarTerm};
-use crate::ValueId;
+use crate::{PlaceId, ValueId};
 
 mod remap;
 
 enum Pending<'a> {
     Proposition(&'a Proposition),
     Propositions(std::slice::Iter<'a, Proposition>),
+    EndBinder,
     Scalar(&'a ScalarTerm),
     IntegerMath(&'a IntegerMathTerm),
 }
@@ -19,7 +20,7 @@ impl Proposition {
                 false
             },
             || true,
-            |_| false,
+            |_, _| false,
             |_| false,
         )
         .1
@@ -46,7 +47,7 @@ impl Proposition {
                     false
                 }
             },
-            |_| false,
+            |_, _| false,
             |_| false,
         );
         (!exhausted).then_some(result.1)
@@ -57,7 +58,7 @@ impl Proposition {
             Pending::Proposition(self),
             predicate,
             || true,
-            |_| false,
+            |_, _| false,
             |_| false,
         )
         .0
@@ -67,12 +68,18 @@ impl Proposition {
     /// mathematical comparisons. A term's operands follow it in authored
     /// occurrence order; no nesting depth silently drops a computation.
     pub fn visit_scalar_terms(&self, mut visit: impl FnMut(&ScalarTerm)) {
+        self.visit_scoped_scalar_terms(|term, _| visit(term));
+    }
+
+    /// A quantified value has a logical place but no runtime storage. Supply
+    /// the enclosing binders to visitors that distinguish these subjects.
+    pub fn visit_scoped_scalar_terms(&self, mut visit: impl FnMut(&ScalarTerm, &[PlaceId])) {
         walk(
             Pending::Proposition(self),
             |_| false,
             || true,
-            |term| {
-                visit(term);
+            |term, bound| {
+                visit(term, bound);
                 false
             },
             |_| false,
@@ -86,7 +93,7 @@ impl Proposition {
             Pending::Proposition(self),
             |_| false,
             || true,
-            |_| false,
+            |_, _| false,
             |term| {
                 visit(term);
                 false
@@ -103,7 +110,7 @@ impl ScalarTerm {
             Pending::Scalar(self),
             |_| false,
             || true,
-            |term| {
+            |term, _| {
                 visit(term);
                 false
             },
@@ -116,20 +123,24 @@ fn walk(
     start: Pending<'_>,
     mut visit: impl FnMut(ValueId) -> bool,
     mut step: impl FnMut() -> bool,
-    mut scalar: impl FnMut(&ScalarTerm) -> bool,
+    mut scalar: impl FnMut(&ScalarTerm, &[PlaceId]) -> bool,
     mut math: impl FnMut(&IntegerMathTerm) -> bool,
 ) -> (bool, bool) {
     let mut complete = true;
     let mut pending = vec![start];
+    let mut bound = Vec::new();
     // One operand buffer serves the whole walk; the stack pops the
     // operands in declaration order.
     let mut scalar_operands = Vec::new();
     let mut math_operands = Vec::new();
     while let Some(node) = pending.pop() {
-        if !matches!(node, Pending::Propositions(_)) && !step() {
+        if !matches!(node, Pending::Propositions(_) | Pending::EndBinder) && !step() {
             return (false, false);
         }
         match node {
+            Pending::EndBinder => {
+                bound.pop();
+            }
             Pending::Propositions(mut parts) => {
                 if let Some(part) = parts.next() {
                     pending.push(Pending::Propositions(parts));
@@ -163,7 +174,11 @@ fn walk(
                 Proposition::IsMere(inner)
                 | Proposition::Squash(inner)
                 | Proposition::Boxed(inner) => pending.push(Pending::Proposition(inner)),
-                Proposition::Universal { body, .. } => pending.push(Pending::Proposition(body)),
+                Proposition::Universal { binder, body, .. } => {
+                    bound.push(*binder);
+                    pending.push(Pending::EndBinder);
+                    pending.push(Pending::Proposition(body));
+                }
                 Proposition::FloatIntegerConversion(clause) => {
                     pending.push(Pending::Scalar(&clause.result));
                     pending.push(Pending::Scalar(&clause.source));
@@ -207,10 +222,10 @@ fn walk(
                     IntegerMathTerm::Embed(term) => pending.push(Pending::Scalar(term)),
                     IntegerMathTerm::IntegerLiteral(_) => {}
                     IntegerMathTerm::MathValue { value, source_type } => {
-                        if scalar(&ScalarTerm::value(
-                            *value,
-                            crate::ScalarType::Integer(*source_type),
-                        )) || visit(*value)
+                        if scalar(
+                            &ScalarTerm::value(*value, crate::ScalarType::Integer(*source_type)),
+                            &bound,
+                        ) || visit(*value)
                         {
                             return (true, complete);
                         }
@@ -222,7 +237,7 @@ fn walk(
                 }
             }
             Pending::Scalar(term) => {
-                if scalar(term) {
+                if scalar(term, &bound) {
                     return (true, complete);
                 }
                 match term {
