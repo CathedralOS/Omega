@@ -137,12 +137,9 @@ fn available_place(
         .is_some_and(|formal| formal.place == place && formal.position == position)
 }
 
-/// An arrival may name a dominating integer, the case at an established
-/// storage boundary, or a dominating Boolean whose identity is not defined by
-/// a pure scalar comparison (an external call, a byte-view comparison or
-/// predicate, or a read of a Boolean field). Pure scalar comparisons expand
-/// directly into facts about their operands so joins do not accumulate
-/// redundant intermediate Boolean alternatives.
+/// A dominating scalar result is immutable, including a comparison used as
+/// the Boolean argument of a later block. The arrival binds that result to
+/// the block parameter even when its operands came from indexed storage.
 pub(super) fn available_value(
     lowered: &TerminalMachine,
     tables: &MachineTables,
@@ -176,26 +173,6 @@ pub(super) fn available_value(
             }
             _ => false,
         },
-        Some((ValueOrigin::Operation(operation), ScalarType::Boolean)) => {
-            let point = ProgramPoint::AfterOperation(operation);
-            dominates(point)
-                && dominating_bindings
-                    .and_then(|graph| graph.locate(point).ok())
-                    .and_then(|(owner, after)| {
-                        crate::arrivals::block(lowered, owner)?
-                            .operations
-                            .get(after.checked_sub(1)?)
-                    })
-                    .is_some_and(|operation| {
-                        operation.kind.external_reach().is_some()
-                            || matches!(
-                                operation.kind,
-                                terminal_psi::OperationKind::ByteSequenceEqual { .. }
-                                    | terminal_psi::OperationKind::ByteSequencePredicate { .. }
-                                    | terminal_psi::OperationKind::BooleanStructuralField { .. }
-                            )
-                    })
-        }
         Some((ValueOrigin::BlockParameter { block: owner, .. }, _)) => {
             owner == block || dominates(ProgramPoint::BlockEntry(owner))
         }
@@ -206,7 +183,7 @@ pub(super) fn available_value(
             },
             ScalarType::Boolean,
         ))
-        | Some((ValueOrigin::Operation(operation), ScalarType::Integer(_)))
+        | Some((ValueOrigin::Operation(operation), ScalarType::Boolean | ScalarType::Integer(_)))
         | Some((
             ValueOrigin::StorageContent {
                 after: Some(operation),
