@@ -39,21 +39,6 @@ terminates by length {
     }
 }
 
-machine rank_fits(sets: @DisjointSet, index: u64) -> bool
-requires index < 64 {
-    transition sets.components <= 64 {
-        true -> within(sets, index),
-        false -> (false)
-    }
-    machine within(sets: @DisjointSet, index: u64) -> bool
-    requires index < 64 && sets.components <= 64 {
-        transition (sets.rank[index] as - |numeric_policy|::Wrapping) <= 64u64 - (sets.components as - |numeric_policy|::Wrapping) {
-            true -> (true),
-            false -> (false)
-        }
-    }
-}
-
 // Each parent is in range. Following a non-root edge strictly increases rank.
 machine ranked_prefix(sets: @DisjointSet, length: u64) -> bool
 requires length <= 64
@@ -67,15 +52,16 @@ terminates by length {
     terminates by length {
         let index: u64 = length - 1;
         let parent: u64 = sets.parent[index];
-        transition parent < 64 {
+        transition parent < 64 && sets.components <= 64 {
             true -> edge(sets, index, parent),
             false -> (false)
         }
     }
     machine edge(sets: @DisjointSet, index: u64, parent: u64) -> bool
-    requires index < 64 && parent < 64
+    requires index < 64 && parent < 64 && sets.components <= 64
     terminates by index {
-        transition rank_fits(sets, index) && (parent == index || sets.rank[index] < sets.rank[parent]) {
+        transition (sets.rank[index] as - |numeric_policy|::Wrapping) <= 64u64 - (sets.components as - |numeric_policy|::Wrapping)
+            && (parent == index || sets.rank[index] < sets.rank[parent]) {
             true -> ranked_prefix(sets, index),
             false -> (false)
         }
