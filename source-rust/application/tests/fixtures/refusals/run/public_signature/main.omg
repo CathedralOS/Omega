@@ -4,5 +4,5 @@ machine main() crashes? Trap {
     let shown: Shown = Shown { value: 4 };
     transition reveal(@shown) == 4 { true -> done(), false -> failed() }
     machine done() {}
-    machine failed() { crash Trap; }
+    machine failed() crashes Trap { crash Trap; }
 }

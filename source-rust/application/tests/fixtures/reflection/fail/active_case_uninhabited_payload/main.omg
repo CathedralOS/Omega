@@ -32,6 +32,6 @@ machine main() crashes? Trap {
     machine verify(value: u64, calls: u64) crashes? Trap {
         transition value == 54u64 && calls == 2u64 { true -> done(), _ -> wrong() }
         machine done() {}
-        machine wrong() { crash Trap; }
+        machine wrong() crashes Trap { crash Trap; }
     }
 }

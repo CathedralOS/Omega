@@ -14,5 +14,5 @@ machine main() crashes? Trap {
     let (left, right) = Reading { first: true, second: false };
     transition first && second && !flag && !discarded && left && !right { true -> done(), _ -> wrong() }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }

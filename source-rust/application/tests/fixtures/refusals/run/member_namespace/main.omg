@@ -4,5 +4,5 @@ machine main() crashes? Trap {
     let signal: Signal = Signal::Idle;
     transition signal in Signal::Idle { true -> done(), false -> failed() }
     machine done() {}
-    machine failed() { crash Trap; }
+    machine failed() crashes Trap { crash Trap; }
 }

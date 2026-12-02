@@ -93,7 +93,7 @@ fn a_value_pattern_and_its_equality_guard_use_the_same_entry_fact() {
 requires value == 7u64 {
     match value { 7u64 -> 31u64 }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition select(7u64) == 31u64 { true -> {}, false -> { crash Trap; } }
 }
 "#;

@@ -7,5 +7,5 @@ machine main() crashes? Trap {
     let triple: Triple = Triple { first: 3, second: 7, third: 11 };
     transition first_of(@triple) == 3 { true -> done(), false -> failed() }
     machine done() {}
-    machine failed() { crash Trap; }
+    machine failed() crashes Trap { crash Trap; }
 }

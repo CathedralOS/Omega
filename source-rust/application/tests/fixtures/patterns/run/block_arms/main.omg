@@ -57,5 +57,5 @@ machine main() crashes? Trap {
         false -> failed(),
     }
     machine done() {}
-    machine failed() { crash Trap; }
+    machine failed() crashes Trap { crash Trap; }
 }

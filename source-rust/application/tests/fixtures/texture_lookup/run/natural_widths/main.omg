@@ -38,5 +38,5 @@ machine entry_start() crashes? Trap {
         true -> done(), false -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

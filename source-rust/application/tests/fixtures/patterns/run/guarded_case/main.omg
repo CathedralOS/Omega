@@ -23,5 +23,5 @@ machine main() crashes? Trap {
     let three: Reply = Reply::Busy;
     transition both(@one, 3u8) && both(@two, 9u8) && both(@three, 0u8) { true -> done(), false -> wrong() }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }

@@ -7,5 +7,5 @@ public machine main() crashes? Trap {
     let n: u64 = alignment(@cell);
     transition n >= 8u64 { true -> done(), false -> wrong() }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }

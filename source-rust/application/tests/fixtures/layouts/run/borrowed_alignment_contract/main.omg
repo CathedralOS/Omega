@@ -17,5 +17,5 @@ public machine main() crashes? Trap {
     let through_requirement: u64 = WordMeasurement::measure(@cell);
     transition n >= 8u64 && n == through_requirement { true -> done(), false -> wrong() }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }

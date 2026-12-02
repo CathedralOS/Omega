@@ -12,5 +12,5 @@ machine main() crashes? Trap {
     let kept: u64 = local.length;
     transition moved == 2u64 && kept == 1u64 { true -> done(), false -> failed() }
     machine done() {}
-    machine failed() { crash Trap; }
+    machine failed() crashes Trap { crash Trap; }
 }

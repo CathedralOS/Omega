@@ -8,5 +8,5 @@ machine twice(n: Count) -> u64 {
 machine main() crashes? Trap {
     transition twice(4) == 8 { true -> done(), false -> failed() }
     machine done() {}
-    machine failed() { crash Trap; }
+    machine failed() crashes Trap { crash Trap; }
 }

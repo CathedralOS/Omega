@@ -8,5 +8,5 @@ machine main() crashes? Trap {
     let moved: u64 = counted(returned);
     transition moved == 1u64 { true -> done(), false -> failed() }
     machine done() {}
-    machine failed() { crash Trap; }
+    machine failed() crashes Trap { crash Trap; }
 }

@@ -56,7 +56,7 @@ machine widen_chain(x: u13) -> u257 {
     mid as u257
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     // 2^128 = 340282366920938463463374607431768211456
     // 2^256 = 115792089237316195423570985008687907853269984665640564039457584007913129639936
     let p128: u257 = 340282366920938463463374607431768211456u257;
@@ -128,7 +128,7 @@ requires N > 0u64 && x < limit {
     x + 1
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let pair: WidePair = WidePair {
         low: 340282366920938463463374607431768211456u129,
         high: -803469022129495137770981046170581301261101496891396417650688i200,
@@ -167,11 +167,11 @@ machine choose_u128(flag: bool, a: u128, b: u128) -> u128 {
     }
 }
 
-machine signed_div_i129(a: i129, b: i129) -> i129 crashes Trap {
+machine signed_div_i129(a: i129, b: i129) -> i129 crashes? Trap {
     (a /! b)
 }
 
-machine signed_rem_i129(a: i129, b: i129) -> i129 crashes Trap {
+machine signed_rem_i129(a: i129, b: i129) -> i129 crashes? Trap {
     (a %! b)
 }
 
@@ -179,7 +179,7 @@ machine sat_mul_u65(a: u65, b: u65) -> u65 {
     (a *| b)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let lo: u128 = 18446744073709551615u128;
     let hi: u128 = (lo +% 2u128);
     let picked: u128 = choose_u128(true, hi, lo);
@@ -209,29 +209,29 @@ fn wide_width_trapping_overflow_crashes_natively_and_on_psi() {
     let cases = [
         // u257 trapping add overflow
         r"
-machine trap_add(a: u257, b: u257) -> u257 crashes Trap {
+machine trap_add(a: u257, b: u257) -> u257 crashes? Trap {
     (a +! b)
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let max_u257: u257 = (0u257 -% 1u257);
     let _boom: u257 = trap_add(max_u257, 1u257);
 }
 ",
         // u128 trapping divide by zero
         r"
-machine trap_div(a: u128, b: u128) -> u128 crashes Trap {
+machine trap_div(a: u128, b: u128) -> u128 crashes? Trap {
     (a /! b)
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let _boom: u128 = trap_div(100u128, 0u128);
 }
 ",
         // u129 trapping shift out of range
         r"
-machine trap_shl(a: u129, c: u64) -> u129 crashes Trap {
+machine trap_shl(a: u129, c: u64) -> u129 crashes? Trap {
     (a <<! c)
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let _boom: u129 = trap_shl(1u129, 129u64);
 }
 ",
@@ -253,7 +253,7 @@ machine add_u257(a: u257, b: u257) -> u257 {
 machine wrap_shift_i200(v: i200, count: i64) -> i200 {
     (v >>% count)
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let a: u128 = 340282366920938463463374607431768211455u128;
     let b: u128 = add_u128(a, 1u128);
     let c: u257 = add_u257(1u257, 2u257);

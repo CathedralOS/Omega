@@ -14,5 +14,5 @@ requires count >= 10
 machine main() crashes? Trap {
     transition pick(12) == 2 && pick(40) == 30 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

@@ -27,5 +27,5 @@ machine main() crashes? Trap {
     let flag: bool = forward::<bool>(true, @mutable second);
     transition first && second && flag && x == 42 { true -> done(), false -> wrong() }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }

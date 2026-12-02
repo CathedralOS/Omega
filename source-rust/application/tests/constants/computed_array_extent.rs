@@ -74,14 +74,14 @@ machine make_literal() -> [u8; SIZE] {{
     {literal}
 }}
 
-machine main() crashes Trap {{
+machine main() crashes? Trap {{
     let zeroed: [u8; SIZE];
     let items: [u8; SIZE] = sized(make_literal());
     transition zeroed.length == SIZE && 0u64 < SIZE && {last_index}u64 < SIZE {{
         true -> check(@items),
         false -> failed()
     }}
-    machine check(items: @[u8; SIZE]) crashes Trap
+    machine check(items: @[u8; SIZE]) crashes? Trap
         requires 0u64 < SIZE && {last_index}u64 < SIZE
     {{
         transition read_at(items, 0u64) == 10u8 && read_at(items, {last_index}u64) == 80u8 {{

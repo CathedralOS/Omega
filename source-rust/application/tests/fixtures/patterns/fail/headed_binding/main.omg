@@ -8,5 +8,5 @@ machine main() crashes? Trap {
     let pair: Pair = Pair { first: 3, second: 7 };
     transition second_of(@pair) == 7 { true -> done(), false -> failed() }
     machine done() {}
-    machine failed() { crash Trap; }
+    machine failed() crashes Trap { crash Trap; }
 }
