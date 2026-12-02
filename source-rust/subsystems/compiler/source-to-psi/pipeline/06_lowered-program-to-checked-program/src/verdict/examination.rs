@@ -254,7 +254,14 @@ pub(super) fn conclude(
                 {
                     format!(
                         "does not follow from the premises in scope (counterexample: {})",
-                        describe::counterexample(&elaboration, machine, tables, counterexample)
+                        describe::counterexample(
+                            &elaboration,
+                            machine,
+                            tables,
+                            row.kind,
+                            site,
+                            counterexample
+                        )
                     )
                 }
                 _ => refused.detail.clone(),
