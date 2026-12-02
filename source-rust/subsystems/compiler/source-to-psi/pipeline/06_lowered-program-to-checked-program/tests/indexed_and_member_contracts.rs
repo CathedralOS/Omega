@@ -80,7 +80,7 @@ fn a_fixed_index_clause_reads_the_elements_it_names() {
 fn a_closed_selector_in_a_predicate_names_the_same_fixed_cell() {
     let clause = "machine bit(cells: @[i32; 4], i: u64) -> bool
 requires i < 4
-{ cells[i] >= 0 && cells[i] <= 1 }";
+{ transition cells[i] >= 0 && cells[i] <= 1 { true -> (true), false -> (false) } }";
     let program = |selected| {
         format!(
             "{clause}
