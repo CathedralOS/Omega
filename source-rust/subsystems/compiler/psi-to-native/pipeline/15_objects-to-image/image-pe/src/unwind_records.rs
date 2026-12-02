@@ -308,21 +308,39 @@ fn read_arm64(pe: &PeView<'_>, rva: u32, size: u32) -> Result<Vec<PeFunctionFram
         }
         let header = pe.u32_at(data)?;
         let length = (header & 0x3_ffff) * 4;
-        if (header >> 18) & 3 != 0 || (header >> 20) & 3 != 0 {
+        if length == 0 || (header >> 18) & 3 != 0 || (header >> 20) & 3 != 0 {
             return Err(format!("ARM64 row at {begin:#x} has an unexpected header"));
         }
         let (mut epilogues, mut words) = ((header >> 22) & 31, (header >> 27) & 31);
         let mut cursor = data + 4;
         if epilogues == 0 && words == 0 {
             let extension = pe.u32_at(cursor)?;
+            if extension >> 24 != 0 {
+                return Err(format!(
+                    "ARM64 row at {begin:#x} sets reserved extended-header bits"
+                ));
+            }
             epilogues = extension & 0xffff;
             words = (extension >> 16) & 0xff;
             cursor += 4;
         }
         let mut scopes = Vec::with_capacity(epilogues as usize);
+        let mut previous_offset: Option<u32> = None;
         for _ in 0..epilogues {
             let scope = pe.u32_at(cursor)?;
-            scopes.push(((scope & 0x3_ffff) * 4, (scope >> 22) as usize));
+            if (scope >> 18) & 0xf != 0 {
+                return Err(format!(
+                    "ARM64 epilogue scope at {begin:#x} sets reserved bits"
+                ));
+            }
+            let offset = (scope & 0x3_ffff) * 4;
+            if previous_offset.is_some_and(|previous| offset <= previous) {
+                return Err(format!(
+                    "ARM64 epilogue scopes at {begin:#x} are not strictly ascending"
+                ));
+            }
+            previous_offset = Some(offset);
+            scopes.push((offset, (scope >> 22) as usize));
             cursor += 4;
         }
         let codes = pe.at(cursor, 4 * words as usize)?;
@@ -357,6 +375,11 @@ fn read_arm64(pe: &PeView<'_>, rva: u32, size: u32) -> Result<Vec<PeFunctionFram
         }
         let mut saved = prologue.saved;
         saved.sort_unstable();
+        if saved.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err(format!(
+                "ARM64 function at {begin:#x} restores one register twice"
+            ));
+        }
         frames.push(PeFunctionFrame {
             begin_rva: begin,
             end_rva: end,

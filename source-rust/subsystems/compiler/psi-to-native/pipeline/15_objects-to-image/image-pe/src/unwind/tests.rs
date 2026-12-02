@@ -254,19 +254,147 @@ fn arm64_refuses_a_save_its_codes_cannot_reach() {
 }
 
 #[test]
-fn frameless_functions_get_no_row() {
+fn arm64_extended_header_and_large_stack_round_trip() {
+    let epilogue_offsets: Vec<u32> = (0..32).map(|index| 32 + index * 16).collect();
+    let frame = FunctionFrameUnwind {
+        prologue: vec![
+            step(4, FrameProtocolEffect::AdjustStack { bytes: 65_536 }),
+            step(8, saved(MachineRegister::Aarch64X(30), 0)),
+        ],
+        epilogue: vec![
+            step(4, saved(MachineRegister::Aarch64X(30), 0)),
+            step(8, FrameProtocolEffect::AdjustStack { bytes: 65_536 }),
+        ],
+        epilogue_offsets: epilogue_offsets.clone(),
+    };
     let output = emit_pe_executable(
+        image_with(NativeTarget::windows_arm64(), 640, frame),
+        3,
+        target::WINDOWS_LOADER_STACK_RESERVE_BYTES,
+    )
+    .expect("emit extended ARM64 unwind image");
+    let (directory, size) = exception_directory(&output.bytes);
+    assert_eq!(size, 8);
+    let row = file_offset(&output.bytes, directory);
+    let xdata = file_offset(&output.bytes, u32_at(&output.bytes, row + 4));
+    let header = u32_at(&output.bytes, xdata);
+    assert_eq!(header & 0x3_ffff, 640 / 4);
+    assert_eq!(header >> 22, 0, "extended header zeroes inline counts");
+    let extension = u32_at(&output.bytes, xdata + 4);
+    assert_eq!(extension & 0xffff, 32, "32 epilogue scopes");
+    assert_eq!(
+        extension >> 24,
+        0,
+        "reserved extended-header bits stay zero"
+    );
+    assert_eq!(
+        read_pe_function_frames(&output.bytes).unwrap(),
+        [PeFunctionFrame {
+            begin_rva: 0x1010,
+            end_rva: 0x1010 + 640,
+            frame_bytes: 65_536,
+            saved: vec![(MachineRegister::Aarch64X(30), 0)],
+            epilogue_offsets,
+        }]
+    );
+}
+
+#[test]
+fn arm64_refuses_invalid_epilogue_offsets_and_reserved_bits() {
+    let valid_prologue = vec![
+        step(4, FrameProtocolEffect::AdjustStack { bytes: 32 }),
+        step(8, saved(MachineRegister::Aarch64X(30), 0)),
+    ];
+    let valid_epilogue = vec![
+        step(4, saved(MachineRegister::Aarch64X(30), 0)),
+        step(8, FrameProtocolEffect::AdjustStack { bytes: 32 }),
+    ];
+
+    for (epilogue_offsets, epilogue, expected) in [
+        (vec![64], valid_epilogue.clone(), "outside its function"),
+        (vec![72], valid_epilogue.clone(), "outside its function"),
+        (vec![34], valid_epilogue.clone(), "off a word boundary"),
+        (
+            vec![48, 32],
+            valid_epilogue.clone(),
+            "unsorted or duplicate",
+        ),
+        (
+            vec![32, 32],
+            valid_epilogue.clone(),
+            "unsorted or duplicate",
+        ),
+        (vec![32], Vec::new(), "without epilogue unwind steps"),
+    ] {
+        let frame = FunctionFrameUnwind {
+            prologue: valid_prologue.clone(),
+            epilogue,
+            epilogue_offsets,
+        };
+        let error = emit_pe_executable(
+            image_with(NativeTarget::windows_arm64(), 64, frame),
+            3,
+            target::WINDOWS_LOADER_STACK_RESERVE_BYTES,
+        )
+        .unwrap_err();
+        assert!(
+            error.message.contains(expected),
+            "expected `{expected}` in `{}`",
+            error.message
+        );
+    }
+
+    let valid = emit_pe_executable(
         image_with(
-            NativeTarget::windows_x64(),
-            8,
-            FunctionFrameUnwind::default(),
+            NativeTarget::windows_arm64(),
+            64,
+            FunctionFrameUnwind {
+                prologue: valid_prologue,
+                epilogue: valid_epilogue,
+                epilogue_offsets: vec![24, 44],
+            },
         ),
         3,
         target::WINDOWS_LOADER_STACK_RESERVE_BYTES,
     )
-    .expect("emit image");
-    assert_eq!(exception_directory(&output.bytes), (0, 0));
-    assert_eq!(read_pe_function_frames(&output.bytes).unwrap(), []);
+    .expect("emit valid ARM64 image");
+    let (directory, _) = exception_directory(&valid.bytes);
+    let row = file_offset(&valid.bytes, directory);
+    let xdata = file_offset(&valid.bytes, u32_at(&valid.bytes, row + 4));
+
+    let mut reserved_scope = valid.bytes.clone();
+    let scope0 = u32_at(&reserved_scope, xdata + 4) | (1 << 18);
+    reserved_scope[xdata + 4..xdata + 8].copy_from_slice(&scope0.to_le_bytes());
+    assert!(
+        read_pe_function_frames(&reserved_scope)
+            .unwrap_err()
+            .contains("reserved bits")
+    );
+
+    let mut swapped_scopes = valid.bytes.clone();
+    let first = u32_at(&swapped_scopes, xdata + 4);
+    let second = u32_at(&swapped_scopes, xdata + 8);
+    swapped_scopes[xdata + 4..xdata + 8].copy_from_slice(&second.to_le_bytes());
+    swapped_scopes[xdata + 8..xdata + 12].copy_from_slice(&first.to_le_bytes());
+    assert!(
+        read_pe_function_frames(&swapped_scopes)
+            .unwrap_err()
+            .contains("strictly ascending")
+    );
+}
+
+#[test]
+fn frameless_functions_get_no_row() {
+    for target in [NativeTarget::windows_x64(), NativeTarget::windows_arm64()] {
+        let output = emit_pe_executable(
+            image_with(target, 8, FunctionFrameUnwind::default()),
+            3,
+            target::WINDOWS_LOADER_STACK_RESERVE_BYTES,
+        )
+        .expect("emit image");
+        assert_eq!(exception_directory(&output.bytes), (0, 0));
+        assert_eq!(read_pe_function_frames(&output.bytes).unwrap(), []);
+    }
 }
 
 #[test]

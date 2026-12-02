@@ -820,7 +820,7 @@ mod tests {
         }
     }
 
-    #[cfg(all(windows, target_arch = "x86_64"))]
+    #[cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))]
     #[test]
     fn loaded_foreign_dll_resolves_relocated_data_and_callbacks() {
         use super::emit_pe_foreign_shared_library;
@@ -836,7 +836,7 @@ mod tests {
         }
 
         let (image, callback_sym, get_factory_sym, factory_sym) =
-            plugin_descriptor_image(target::NativeTarget::windows_x64());
+            plugin_descriptor_image(target::NativeTarget::host());
         let exported = emit_pe_foreign_shared_library(
             image,
             b"plugin_test.dll".to_vec(),
@@ -898,77 +898,87 @@ mod tests {
         use super::emit_pe_foreign_shared_library;
         use image::SharedLibraryExport;
 
-        let mut image = FinalImage::with_capacity(
+        for target in [
             target::NativeTarget::windows_x64(),
-            image::FinalImageMemory {
-                text: vec![0xc3],
-                bss_size: 16,
-                bss_alignment: 8,
-                ..Default::default()
-            },
-            Handle::invalid(),
-            2,
-            0,
-            0,
-        );
-        let fn_sym = image.symbol_table.symbols.insert(FinalImageSymbol {
-            name: "f".into(),
-            section: FinalImageSection::Text,
-            offset: 0,
-            size: 1,
-            kind: SymbolKind::Function,
-        });
-        let bss_sym = image.symbol_table.symbols.insert(FinalImageSymbol {
-            name: "g".into(),
-            section: FinalImageSection::Bss,
-            offset: 0,
-            size: 16,
-            kind: SymbolKind::Object,
-        });
-        image.symbol_table.entry_symbol = fn_sym;
+            target::NativeTarget::windows_arm64(),
+        ] {
+            let text = match target.architecture {
+                target::Architecture::X86_64 => vec![0xc3],
+                target::Architecture::Aarch64 => vec![0xc0, 0x03, 0x5f, 0xd6],
+            };
+            let text_len = text.len();
+            let mut image = FinalImage::with_capacity(
+                target,
+                image::FinalImageMemory {
+                    text,
+                    bss_size: 16,
+                    bss_alignment: 8,
+                    ..Default::default()
+                },
+                Handle::invalid(),
+                2,
+                0,
+                0,
+            );
+            let fn_sym = image.symbol_table.symbols.insert(FinalImageSymbol {
+                name: "f".into(),
+                section: FinalImageSection::Text,
+                offset: 0,
+                size: text_len,
+                kind: SymbolKind::Function,
+            });
+            let bss_sym = image.symbol_table.symbols.insert(FinalImageSymbol {
+                name: "g".into(),
+                section: FinalImageSection::Bss,
+                offset: 0,
+                size: 16,
+                kind: SymbolKind::Object,
+            });
+            image.symbol_table.entry_symbol = fn_sym;
 
-        assert!(
-            emit_pe_foreign_shared_library(
-                image.clone(),
-                b"bad.dll".to_vec(),
-                vec![SharedLibraryExport {
-                    symbol: bss_sym,
-                    name: b"g".to_vec(),
-                    ordinal: None,
-                }],
-            )
-            .is_err()
-        );
-        assert!(
-            emit_pe_foreign_shared_library(
-                image.clone(),
-                b"bad.dll".to_vec(),
-                vec![
-                    SharedLibraryExport {
-                        symbol: fn_sym,
-                        name: b"dup".to_vec(),
+            assert!(
+                emit_pe_foreign_shared_library(
+                    image.clone(),
+                    b"bad.dll".to_vec(),
+                    vec![SharedLibraryExport {
+                        symbol: bss_sym,
+                        name: b"g".to_vec(),
                         ordinal: None,
-                    },
-                    SharedLibraryExport {
+                    }],
+                )
+                .is_err()
+            );
+            assert!(
+                emit_pe_foreign_shared_library(
+                    image.clone(),
+                    b"bad.dll".to_vec(),
+                    vec![
+                        SharedLibraryExport {
+                            symbol: fn_sym,
+                            name: b"dup".to_vec(),
+                            ordinal: None,
+                        },
+                        SharedLibraryExport {
+                            symbol: fn_sym,
+                            name: b"dup".to_vec(),
+                            ordinal: None,
+                        },
+                    ],
+                )
+                .is_err()
+            );
+            assert!(
+                emit_pe_foreign_shared_library(
+                    image,
+                    b"bad.dll".to_vec(),
+                    vec![SharedLibraryExport {
                         symbol: fn_sym,
-                        name: b"dup".to_vec(),
-                        ordinal: None,
-                    },
-                ],
-            )
-            .is_err()
-        );
-        assert!(
-            emit_pe_foreign_shared_library(
-                image,
-                b"bad.dll".to_vec(),
-                vec![SharedLibraryExport {
-                    symbol: fn_sym,
-                    name: Vec::new(),
-                    ordinal: Some(0),
-                }],
-            )
-            .is_err()
-        );
+                        name: Vec::new(),
+                        ordinal: Some(0),
+                    }],
+                )
+                .is_err()
+            );
+        }
     }
 }
