@@ -826,22 +826,21 @@
 <circle cx="450.0" cy="156.0" r="85.80" fill="none" stroke="#423a31" stroke-width="1.5"/>
 <circle cx="450.0" cy="156.0" r="84.80" fill="none" stroke="#c98218" stroke-width="0.55" opacity="0.7"/>
 <circle cx="450.00" cy="156.00" r="40.55" fill="url(#omega-hero-light-cobalt-glass)" stroke="#423a31" stroke-width="1.25"/>
-<line x1="462.2" y1="156.0" x2="489.7" y2="156.0" stroke="#423a31" stroke-width="0.55" opacity="0.52"/>
-<line x1="461.2" y1="160.7" x2="486.7" y2="171.2" stroke="#423a31" stroke-width="0.55" opacity="0.52"/>
-<line x1="458.6" y1="164.6" x2="478.1" y2="184.1" stroke="#423a31" stroke-width="0.55" opacity="0.52"/>
-<line x1="454.7" y1="167.2" x2="465.2" y2="192.7" stroke="#423a31" stroke-width="0.55" opacity="0.52"/>
-<line x1="450.0" y1="168.2" x2="450.0" y2="195.7" stroke="#423a31" stroke-width="0.55" opacity="0.52"/>
-<line x1="445.3" y1="167.2" x2="434.8" y2="192.7" stroke="#423a31" stroke-width="0.55" opacity="0.52"/>
-<line x1="441.4" y1="164.6" x2="421.9" y2="184.1" stroke="#423a31" stroke-width="0.55" opacity="0.52"/>
-<line x1="438.8" y1="160.7" x2="413.3" y2="171.2" stroke="#423a31" stroke-width="0.55" opacity="0.52"/>
-<line x1="437.8" y1="156.0" x2="410.3" y2="156.0" stroke="#423a31" stroke-width="0.55" opacity="0.52"/>
-<line x1="438.8" y1="151.3" x2="413.3" y2="140.8" stroke="#423a31" stroke-width="0.55" opacity="0.52"/>
-<line x1="441.4" y1="147.4" x2="421.9" y2="127.9" stroke="#423a31" stroke-width="0.55" opacity="0.52"/>
-<line x1="445.3" y1="144.8" x2="434.8" y2="119.3" stroke="#423a31" stroke-width="0.55" opacity="0.52"/>
-<line x1="450.0" y1="143.8" x2="450.0" y2="116.3" stroke="#423a31" stroke-width="0.55" opacity="0.52"/>
-<line x1="454.7" y1="144.8" x2="465.2" y2="119.3" stroke="#423a31" stroke-width="0.55" opacity="0.52"/>
-<line x1="458.6" y1="147.4" x2="478.1" y2="127.9" stroke="#423a31" stroke-width="0.55" opacity="0.52"/>
-<line x1="461.2" y1="151.3" x2="486.7" y2="140.8" stroke="#423a31" stroke-width="0.55" opacity="0.52"/>
+<line x1="467.9" y1="156.0" x2="489.7" y2="156.0" stroke="#423a31" stroke-width="0.55" opacity="0.52"/>
+<line x1="465.3" y1="162.3" x2="486.7" y2="171.2" stroke="#423a31" stroke-width="0.55" opacity="0.52"/>
+<line x1="467.0" y1="173.0" x2="478.1" y2="184.1" stroke="#423a31" stroke-width="0.55" opacity="0.52"/>
+<line x1="457.2" y1="173.5" x2="465.2" y2="192.7" stroke="#423a31" stroke-width="0.55" opacity="0.52"/>
+<line x1="442.8" y1="173.5" x2="434.8" y2="192.7" stroke="#423a31" stroke-width="0.55" opacity="0.52"/>
+<line x1="433.0" y1="173.0" x2="421.9" y2="184.1" stroke="#423a31" stroke-width="0.55" opacity="0.52"/>
+<line x1="434.7" y1="162.3" x2="413.3" y2="171.2" stroke="#423a31" stroke-width="0.55" opacity="0.52"/>
+<line x1="432.1" y1="156.0" x2="410.3" y2="156.0" stroke="#423a31" stroke-width="0.55" opacity="0.52"/>
+<line x1="432.2" y1="148.6" x2="413.3" y2="140.8" stroke="#423a31" stroke-width="0.55" opacity="0.52"/>
+<line x1="435.5" y1="141.5" x2="421.9" y2="127.9" stroke="#423a31" stroke-width="0.55" opacity="0.52"/>
+<line x1="441.8" y1="136.2" x2="434.8" y2="119.3" stroke="#423a31" stroke-width="0.55" opacity="0.52"/>
+<line x1="450.0" y1="134.3" x2="450.0" y2="116.3" stroke="#423a31" stroke-width="0.55" opacity="0.52"/>
+<line x1="458.2" y1="136.2" x2="465.2" y2="119.3" stroke="#423a31" stroke-width="0.55" opacity="0.52"/>
+<line x1="464.5" y1="141.5" x2="478.1" y2="127.9" stroke="#423a31" stroke-width="0.55" opacity="0.52"/>
+<line x1="467.8" y1="148.6" x2="486.7" y2="140.8" stroke="#423a31" stroke-width="0.55" opacity="0.52"/>
 <circle cx="450.00" cy="156.00" r="35.28" fill="none" stroke="#c98218" stroke-width="0.8" opacity="0.82"/>
 <g transform="translate(450.00 156.81) scale(0.3915)">
 <path d="M -56.00 49.41 L -58.50 31.91 L -52.50 35.91 H -28.00 V 33.41 A 52.50 52.50 0 1 1 28.00 33.41 V 35.91 H 52.50 L 58.50 31.91 L 56.00 49.41 H 14.50 V 25.20 A 39.00 39.00 0 1 0 -14.50 25.20 V 49.41 Z" fill="url(#omega-hero-light-omega-gold)" stroke="#423a31" stroke-width="2.0" stroke-linejoin="miter" filter="url(#omega-hero-light-glow-amber)"/>
