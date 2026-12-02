@@ -896,6 +896,23 @@ pub(super) fn fold_boolean_branches(
     // Pass 2: Fuse `[Compare, MaterializeBoolean, CompareZero] + ConditionalBranch`
     // directly into `[Compare] + ConditionalBranch*`.
     let use_counts = collect_vreg_use_counts(function);
+    let entry_block = function.entry_block;
+    let mut fallthrough_target: HashMap<SelectedBlockId, SelectedBlockId> = HashMap::new();
+    let mut fallthrough_preds: HashMap<SelectedBlockId, usize> = HashMap::new();
+    for block in &function.blocks {
+        let ft = match &block.terminator {
+            SelectedTerminator::ConditionalBranch { when_zero, .. } => Some(when_zero.block),
+            SelectedTerminator::ConditionalBranchU64LessThan { when_not_less, .. }
+            | SelectedTerminator::ConditionalBranchI64LessThan { when_not_less, .. } => {
+                Some(when_not_less.block)
+            }
+            _ => None,
+        };
+        if let Some(ft_block) = ft {
+            fallthrough_target.insert(block.id, ft_block);
+            *fallthrough_preds.entry(ft_block).or_insert(0) += 1;
+        }
+    }
 
     for block in &mut function.blocks {
         while matches!(
@@ -951,6 +968,54 @@ pub(super) fn fold_boolean_branches(
             ) || can_swap_le;
             if !supported {
                 break;
+            }
+
+            // Stage 12 (`ordinary::derive_order`) requires every conditional-branch
+            // fallthrough target to be unique, non-entry, non-self, and acyclic.
+            // When folding inverts the branch (moving `when_nonzero` into the
+            // fallthrough slot), verify the new fallthrough preserves that invariant.
+            let swaps_targets = matches!(
+                cset_kind,
+                SelectedInstructionKind::MaterializeBooleanEqual
+                    | SelectedInstructionKind::MaterializeBooleanU64LessOrEqual
+                    | SelectedInstructionKind::MaterializeBooleanI64LessOrEqual
+            );
+            if swaps_targets {
+                let SelectedTerminator::ConditionalBranch {
+                    when_nonzero,
+                    when_zero,
+                    ..
+                } = &block.terminator
+                else {
+                    unreachable!()
+                };
+                let new_ft = when_nonzero.block;
+                let old_ft = when_zero.block;
+                if new_ft != old_ft {
+                    if new_ft == block.id
+                        || new_ft == entry_block
+                        || fallthrough_preds.get(&new_ft).copied().unwrap_or(0) != 0
+                    {
+                        break;
+                    }
+                    let mut creates_cycle = false;
+                    let mut cur = Some(new_ft);
+                    while let Some(next) = cur {
+                        if next == block.id {
+                            creates_cycle = true;
+                            break;
+                        }
+                        cur = fallthrough_target.get(&next).copied();
+                    }
+                    if creates_cycle {
+                        break;
+                    }
+                    if let Some(count) = fallthrough_preds.get_mut(&old_ft) {
+                        *count = count.saturating_sub(1);
+                    }
+                    *fallthrough_preds.entry(new_ft).or_insert(0) += 1;
+                    fallthrough_target.insert(block.id, new_ft);
+                }
             }
 
             let cmpz_inst = block.instructions.pop().unwrap();
@@ -1074,40 +1139,24 @@ pub(super) fn thread_empty_jump_blocks(function: &mut SelectedFunction) {
                     redirected = true;
                 }
             }
-            SelectedTerminator::ConditionalBranch {
-                when_nonzero,
-                when_zero,
-                ..
-            } => {
+            SelectedTerminator::ConditionalBranch { when_nonzero, .. } => {
+                // Only thread the taken branch (`when_nonzero`). Stage 12 layout
+                // requires every conditional-branch fallthrough (`when_zero`) to
+                // have a unique, non-entry, non-self target without fallthrough
+                // cycles (`ordinary::derive_order`).
                 let n1 = resolve(when_nonzero.block);
                 if n1 != when_nonzero.block {
                     when_nonzero.block = n1;
                     redirected = true;
                 }
-                let n2 = resolve(when_zero.block);
-                if n2 != when_zero.block {
-                    when_zero.block = n2;
-                    redirected = true;
-                }
             }
-            SelectedTerminator::ConditionalBranchU64LessThan {
-                when_less,
-                when_not_less,
-                ..
-            }
-            | SelectedTerminator::ConditionalBranchI64LessThan {
-                when_less,
-                when_not_less,
-                ..
-            } => {
+            SelectedTerminator::ConditionalBranchU64LessThan { when_less, .. }
+            | SelectedTerminator::ConditionalBranchI64LessThan { when_less, .. } => {
+                // Only thread the taken branch (`when_less`); keep fallthrough
+                // (`when_not_less`) intact for Stage 12 layout uniqueness.
                 let n1 = resolve(when_less.block);
                 if n1 != when_less.block {
                     when_less.block = n1;
-                    redirected = true;
-                }
-                let n2 = resolve(when_not_less.block);
-                if n2 != when_not_less.block {
-                    when_not_less.block = n2;
                     redirected = true;
                 }
             }
@@ -1202,6 +1251,20 @@ pub(super) fn dce_and_copy_prop(
             if op.fixed_view.is_some() || op.tied_to.is_some() {
                 fixed_entry_vregs.insert(op.virtual_register);
             }
+        }
+    }
+    // Stage 07 assigns every edge-transfer argument and its target block
+    // parameter to one `SameHomeComponent` and refuses if any two members
+    // interfere (`UnsupportedEdgeTransfer`). Keep edge-transfer registers out
+    // of copy/CSE substitution so we never extend one member's live range
+    // across another member's definition.
+    for block in &function.blocks {
+        for succ in terminator_successors(&block.terminator) {
+            successor_registers(succ, |role, register| {
+                if matches!(role, EdgeRegister::Argument | EdgeRegister::Parameter) {
+                    fixed_entry_vregs.insert(register);
+                }
+            });
         }
     }
 
@@ -1374,6 +1437,7 @@ pub(super) fn dce_and_copy_prop(
                         let key = (a, b);
                         if let Some(&prev) = cached_bva.get(&key) {
                             if prev != dst
+                                && !fixed_entry_vregs.contains(&prev)
                                 && reg_class_map.get(&prev) == reg_class_map.get(&dst)
                                 && vreg_blocks
                                     .get(&dst)
@@ -1403,13 +1467,14 @@ pub(super) fn dce_and_copy_prop(
                         if !multi_def_vregs.contains(&dst) && !fixed_entry_vregs.contains(&dst) {
                             let key = (slot, total_off, is_vec128);
                             if let Some(&prev) = cached_loads.get(&key) {
+                                let root = copy_map.get(&prev).copied().unwrap_or(prev);
                                 if prev != dst
+                                    && !fixed_entry_vregs.contains(&root)
                                     && reg_class_map.get(&prev) == reg_class_map.get(&dst)
                                     && vreg_blocks
                                         .get(&dst)
                                         .is_some_and(|s| s.len() == 1 && s.contains(&b_idx))
                                 {
-                                    let root = copy_map.get(&prev).copied().unwrap_or(prev);
                                     copy_map.insert(dst, root);
                                 }
                             } else {
