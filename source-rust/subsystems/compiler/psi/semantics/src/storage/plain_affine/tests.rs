@@ -238,6 +238,165 @@ fn declared_multiplicity_does_not_infer_an_intrinsic_root_claim() {
 }
 
 #[test]
+fn resident_refill_with_an_empty_case_cannot_reintroduce_a_guarded_claim() {
+    use terminal_psi::{
+        Operation, OperationKind as Op, OperationResult, StructuralCaseDeclaration,
+        StructuralOperationResult, StructuralPlaceDeclaration,
+        StructuralResultClaimBinding as Binding, TerminalAccessorKind as Kind,
+        TerminalIdentityIndex as Identity,
+    };
+    let mut types = transfer_only_types(false);
+    types[2].owns_linear_claim = true;
+    types[2].multiplicity = terminal_psi::StructuralMultiplicity::Linear;
+    let with_token = types[1].shape.direct_fields().unwrap()[0].clone();
+    let guarded = vec![
+        StructuralPathSegment::Case(id(1)),
+        StructuralPathSegment::Field(with_token.identity),
+    ];
+    types[1].shape = StructuralTypeShape::Sum {
+        cases: vec![
+            StructuralCaseDeclaration {
+                id: id(1),
+                identity: Identity(8),
+                fields: vec![with_token],
+                declaration_identity: Default::default(),
+            },
+            StructuralCaseDeclaration {
+                id: id(2),
+                identity: Identity(9),
+                fields: vec![],
+                declaration_identity: Default::default(),
+            },
+        ],
+    };
+    let empty = Operation::unsuspended(
+        id(2),
+        OperationResult::Structural(StructuralOperationResult {
+            place: id(3),
+            structural_type: types[1].id,
+            multiplicity: types[1].multiplicity,
+            qualifications: vec![],
+            projected_qualifications: vec![],
+            additional_input_qualifications: vec![],
+            qualification_establishments: vec![],
+            claims: vec![],
+        }),
+        Op::EstablishStructuralCase {
+            result_case: id(2),
+            fields: vec![],
+        },
+    );
+    let result = |place, claims| {
+        let mut result = empty.result.structural().unwrap().clone();
+        result.place = place;
+        result.claims = claims;
+        OperationResult::Structural(result)
+    };
+    let call = |ordinal, result, replacement: bool| {
+        let mut structural_arguments = vec![StructuralArgument::whole(
+            id(1),
+            StructuralAccess::MutableBorrow,
+        )];
+        if replacement {
+            structural_arguments.push(StructuralArgument::whole(id(3), StructuralAccess::Owned));
+        }
+        Operation::unsuspended(
+            id(ordinal),
+            result,
+            Op::BoundaryCall {
+                boundary: id(if replacement { 2 } else { 1 }),
+                arguments: vec![],
+                structural_arguments,
+                completion_receipts: vec![],
+                requirement_obligations: vec![],
+            },
+        )
+    };
+    let original = call(
+        1,
+        result(
+            id(2),
+            vec![Binding {
+                claim: id(11),
+                path: guarded.clone(),
+            }],
+        ),
+        false,
+    );
+    let refill = call(3, OperationResult::Unit, true);
+    let verify = |reported| {
+        let recovered = call(4, result(id(4), reported), false);
+        let mut machine = transferring(&[types[0].id], &[], vec![]);
+        machine.contract.structural_parameters[0].access = StructuralAccess::MutableBorrow;
+        machine.blocks[0].operations = vec![
+            original.clone(),
+            empty.clone(),
+            refill.clone(),
+            recovered.clone(),
+        ];
+        for (place, producer) in [(2, 1), (3, 2), (4, 4)] {
+            machine.structural_places.push(StructuralPlaceDeclaration {
+                id: id(place),
+                kind: StructuralPlaceKind::OperationResult {
+                    producer: id(producer),
+                    structural_type: types[1].id,
+                },
+            });
+        }
+        let (mut flow, mut state) = claims::Flow::new(
+            &machine,
+            &types,
+            claims::Mode::Verify,
+            |op| matches!(op, Op::BoundaryCall { boundary, .. } if *boundary == id(1)),
+        )?;
+        let mut installed = None;
+        fn custody(
+            installed: &mut Option<Vec<Binding>>,
+            ty: StructuralTypeId,
+        ) -> claims::FieldCustody<'_> {
+            claims::FieldCustody::Resident {
+                installed,
+                value_type: Some(ty),
+            }
+        }
+        flow.placed(
+            &mut state,
+            &original,
+            Kind::Take,
+            custody(&mut installed, types[1].id),
+            true,
+        )?;
+        flow.operation(&mut state, &empty, &types, &[], true)?;
+        flow.placed(
+            &mut state,
+            &refill,
+            Kind::Write,
+            custody(&mut installed, types[1].id),
+            true,
+        )?;
+        assert_eq!(installed.as_deref(), Some(&[][..]));
+        flow.placed(
+            &mut state,
+            &recovered,
+            Kind::Take,
+            custody(&mut installed, types[1].id),
+            true,
+        )
+    };
+    verify(vec![]).unwrap();
+    assert!(matches!(
+        verify(vec![Binding {
+            claim: id(12),
+            path: guarded
+        }]),
+        Err(Error::Malformed {
+            detail: "operation result claims do not match transported custody",
+            ..
+        })
+    ));
+}
+
+#[test]
 fn affine_parents_retain_exact_linear_siblings_and_active_case_claims() {
     let mut types = transfer_only_types(false);
     types[2].multiplicity = terminal_psi::StructuralMultiplicity::Linear;
@@ -556,7 +715,8 @@ fn a_returned_value_settles_its_claim_only_when_the_return_transfers_it() {
 
     // Storage can return the value. Follow its claim to the returning block
     // and check what the return owes before and after it hands that claim back.
-    let (mut flow, mut claims) = claims::Flow::new(&machine, &types, claims::Mode::Verify).unwrap();
+    let (mut flow, mut claims) =
+        claims::Flow::new(&machine, &types, claims::Mode::Verify, |_| false).unwrap();
     let terminal_psi::Terminator::Jump {
         target,
         structural_arguments,
@@ -924,7 +1084,8 @@ fn a_borrowed_successor_preserves_the_sources_exact_logical_claim() {
     machine.blocks[1].structural_parameters[0].access = StructuralAccess::SharedBorrow;
     machine.blocks[1].structural_parameters[0].multiplicity =
         terminal_psi::StructuralMultiplicity::Unrestricted;
-    let (mut flow, mut state) = claims::Flow::new(&machine, &types, claims::Mode::Publish).unwrap();
+    let (mut flow, mut state) =
+        claims::Flow::new(&machine, &types, claims::Mode::Publish, |_| false).unwrap();
     let original = state.clone();
     flow.successor(&mut state, &machine, id(2), std::slice::from_ref(&argument))
         .unwrap();
@@ -935,7 +1096,8 @@ fn a_borrowed_successor_preserves_the_sources_exact_logical_claim() {
     assert!(flow.plan.block_entry_claims.is_empty());
 
     machine.blocks[1].structural_parameters[0].access = StructuralAccess::Owned;
-    let (mut flow, mut state) = claims::Flow::new(&machine, &types, claims::Mode::Publish).unwrap();
+    let (mut flow, mut state) =
+        claims::Flow::new(&machine, &types, claims::Mode::Publish, |_| false).unwrap();
     flow.successor(&mut state, &machine, id(2), &[argument])
         .unwrap();
     assert_eq!(state.live().count(), 1);

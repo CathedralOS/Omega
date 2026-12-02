@@ -904,7 +904,7 @@ impl<'a> Analysis<'a> {
                 }
             }
             if let Some(target) = target {
-                self.establish_successor(machine, &mut outgoing, target)
+                self.establish_successor(machine, &mut outgoing, target, Site::Edge(edge))
                     .map_err(|error| error.at(Site::Edge(edge)))?;
             }
             arrivals.push(Arrival {
@@ -953,6 +953,7 @@ impl<'a> Analysis<'a> {
         machine: &TerminalMachine,
         state: &mut State,
         target: semantic_vocabulary::BlockId,
+        site: Site,
     ) -> Result<(), Error> {
         let target = machine
             .blocks
@@ -973,7 +974,7 @@ impl<'a> Analysis<'a> {
             }
         }
         for parameter in &target.structural_parameters {
-            self.establish(state, parameter.place, true)?;
+            self.establish(state, parameter.place, true, site)?;
         }
         Ok(())
     }
@@ -983,11 +984,12 @@ impl<'a> Analysis<'a> {
         state: &mut State,
         place: PlaceId,
         initialized: bool,
+        site: Site,
     ) -> Result<(), Error> {
         let Some(root) = self.root(place)? else {
             return Ok(());
         };
-        state.residents.handoff(place, &[])?;
+        state.residents.handoff(place, &[], site)?;
         let region = &mut state.regions[index(place.get())?];
         if root.owned && region.is_none() {
             state.active.push(place);

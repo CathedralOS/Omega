@@ -20,10 +20,32 @@ struct Slot {
     path: Path,
 }
 
+impl Slot {
+    fn same_location(&self, other: &Self) -> bool {
+        self.owner.place == other.owner.place
+            && self.carrier == other.carrier
+            && crate::structural_paths_select_same_location(&self.owner.path, &other.owner.path)
+            && crate::structural_paths_select_same_location(&self.path, &other.path)
+    }
+
+    fn intersects(&self, other: &Self) -> bool {
+        self.owner.place == other.owner.place
+            && crate::structural_paths_may_overlap(&self.owner.path, &other.owner.path)
+            && (self.carrier != other.carrier
+                || crate::structural_paths_may_overlap(&self.path, &other.path))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Location {
     slot: Slot,
     exclusive: bool,
+}
+
+impl Location {
+    pub(super) fn agrees(&self, other: &Self) -> bool {
+        self.exclusive == other.exclusive && self.slot.same_location(&other.slot)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,7 +111,15 @@ impl Contents {
     }
 
     pub(super) fn meet(&self, other: &Self) -> Result<Self, Error> {
-        if self != other {
+        if self != other
+            && (self.0.len() != other.0.len()
+                || !self.0.iter().all(|(slot, field)| {
+                    other
+                        .0
+                        .iter()
+                        .any(|(candidate, value)| field == value && slot.same_location(candidate))
+                }))
+        {
             return Err(Error::unsupported(
                 "arrivals disagree on the resident field custody of a placed extent",
             ));
@@ -101,21 +131,29 @@ impl Contents {
         &mut self,
         place: PlaceId,
         path: &[StructuralPathSegment],
+        site: Site,
     ) -> Result<(), Error> {
-        self.expose(true, |slot| {
+        self.expose(true, site, |slot| {
             slot.owner.place == place && crate::structural_paths_may_overlap(&slot.owner.path, path)
         })
     }
 
-    fn expose(&mut self, may_replace: bool, aliases: impl Fn(&Slot) -> bool) -> Result<(), Error> {
-        if self
+    fn expose(
+        &mut self,
+        may_replace: bool,
+        site: Site,
+        aliases: impl Fn(&Slot) -> bool,
+    ) -> Result<(), Error> {
+        if let Some((slot, _)) = self
             .0
             .iter()
-            .any(|(slot, field)| aliases(slot) && *field == Field::Vacant)
+            .find(|(slot, field)| aliases(slot) && **field == Field::Vacant)
         {
-            return Err(Error::unsupported(
-                "cannot hand back an extent with a vacant resident field",
-            ));
+            return Err(Error::Unavailable(Unavailable {
+                place: slot.owner.place,
+                site,
+                reason: UnavailableReason::Unrestored,
+            }));
         }
         if may_replace {
             self.0.retain(|slot, _| !aliases(slot));
@@ -170,7 +208,7 @@ impl Analysis<'_> {
             self.resident_call_path(state, argument.place, &path, ty, may_replace, site)?;
         }
         if !inventory.unknown_contents.is_empty() {
-            state.residents.expose(may_replace, |_| true)?;
+            state.residents.expose(may_replace, site, |_| true)?;
         }
         Ok(())
     }
@@ -202,7 +240,7 @@ impl Analysis<'_> {
             });
         let expose_extent =
             |contents: &mut Contents, owner, extent_path: &[StructuralPathSegment]| {
-                contents.expose(may_replace, |slot| {
+                contents.expose(may_replace, site, |slot| {
                     slot.owner.place == owner
                         && crate::structural_paths_may_overlap(&slot.owner.path, extent_path)
                 })
@@ -215,13 +253,9 @@ impl Analysis<'_> {
                 expose_extent(&mut state.residents, owner, &path)
             }
             WindowBacking::Resident(Some(target)) => {
-                let target = target.slot;
-                state.residents.expose(may_replace, |slot| {
-                    slot.owner.place == target.owner.place
-                        && crate::structural_paths_may_overlap(&slot.owner.path, &target.owner.path)
-                        && (slot.carrier != target.carrier
-                            || crate::structural_paths_may_overlap(&slot.path, &target.path))
-                })
+                state
+                    .residents
+                    .expose(may_replace, site, |slot| slot.intersects(&target.slot))
             }
             WindowBacking::Alternatives(options) if !options.is_empty() => {
                 for (owner, path) in options {
@@ -229,7 +263,7 @@ impl Analysis<'_> {
                 }
                 Ok(())
             }
-            _ => state.residents.expose(may_replace, |_| true),
+            _ => state.residents.expose(may_replace, site, |_| true),
         }
     }
 
@@ -352,17 +386,23 @@ impl Analysis<'_> {
         }
         let value =
             crate::runtime_structural_path_tip(self.types.iter(), accessor.schema, &slot.path);
-        if state.residents.0.keys().any(|other| {
-            other != &slot
-                && other.owner.place == slot.owner.place
-                && crate::structural_paths_may_overlap(&other.owner.path, &slot.owner.path)
-                && (other.carrier != slot.carrier
-                    || crate::structural_paths_may_overlap(&other.path, &slot.path))
-        }) {
-            return Err(Error::unsupported(
-                "resident transfer has an ambiguous overlap with existing field custody",
-            ));
+        // A bounds receipt authenticates use of its index. Renewing the
+        // receipt does not select a different extent or resident element.
+        let mut existing = None;
+        for other in state
+            .residents
+            .0
+            .keys()
+            .filter(|other| other.intersects(&slot))
+        {
+            if !other.same_location(&slot) {
+                return Err(Error::unsupported(
+                    "resident transfer has an ambiguous overlap with existing field custody",
+                ));
+            }
+            existing = Some(other);
         }
+        let slot = existing.cloned().unwrap_or(slot);
         let vacant = matches!(state.residents.0.get(&slot), Some(Field::Vacant));
         if vacant && accessor.kind != Kind::Write {
             return Err(Error::Unavailable(Unavailable {
@@ -419,15 +459,16 @@ impl Analysis<'_> {
                 &mut state.claims,
                 operation,
                 accessor.kind,
-                claims::FieldCustody::Resident(&mut installed),
+                claims::FieldCustody::Resident {
+                    installed: &mut installed,
+                    value_type: value.map(|ty| ty.id),
+                },
                 settled,
             )?;
         }
         if accessor.kind == Kind::Take {
             state.residents.0.insert(slot, Field::Vacant);
-        } else if let Some(bindings) = installed
-            && !bindings.is_empty()
-        {
+        } else if let Some(bindings) = installed {
             state.residents.0.insert(slot, Field::Installed(bindings));
         }
         Ok(())

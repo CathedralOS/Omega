@@ -118,12 +118,12 @@ impl<'a> Analysis<'a> {
                 crate::descriptor_results::DescriptorCallOrigin::AccessFormation { projection, .. }
                     if projection.is_resident_extent_view()
             )) {
-                let mut common = None;
+                let mut common: Option<resident::Location> = None;
                 for origin in family {
                     let Some(target) = self.resident_location(origin, trailing_path)? else {
                         return Ok(WindowBacking::Resident(None));
                     };
-                    if common.as_ref().is_some_and(|other| *other != target) {
+                    if common.as_ref().is_some_and(|other| !other.agrees(&target)) {
                         return Ok(WindowBacking::Resident(None));
                     }
                     common = Some(target);
@@ -569,7 +569,9 @@ impl<'a> Analysis<'a> {
         .map_err(|error| error.at(site))?;
         self.read(state, argument.place, &path, site)?;
         if consume && affine && argument.access == StructuralAccess::Owned {
-            state.residents.handoff(argument.place, &argument.path)?;
+            state
+                .residents
+                .handoff(argument.place, &argument.path, site)?;
             let block = self.position.map(|(block, _)| block);
             let partitioned = {
                 let mut rel = Self::relation_fn(&mut self.index_relations, self.body, block);

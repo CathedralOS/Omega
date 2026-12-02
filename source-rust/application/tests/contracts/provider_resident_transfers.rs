@@ -43,7 +43,8 @@ fn provider_resident_rejects_handback_while_a_field_is_vacant() {
     let (output, report) = program::observations::run(&scratch, &["--check"], &["build.omg"]);
     assert!(!output.status.success(), "{report}");
     assert!(
-        report.contains("cannot hand back an extent with a vacant resident field"),
+        report.contains("an owned value was moved out of borrowed storage")
+            && !report.contains("defect of the checker"),
         "{report}"
     );
 }
