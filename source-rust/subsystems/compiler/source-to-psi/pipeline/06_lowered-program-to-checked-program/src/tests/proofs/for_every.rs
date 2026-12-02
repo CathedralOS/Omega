@@ -196,3 +196,23 @@ ensures doubles_fixed(m)
     };
     assert_eq!(law.machine, "concludes_every");
 }
+
+#[test]
+fn a_quantified_index_reads_the_callers_table_and_limit() {
+    let verdicts = judged(
+        r"
+use {omega}/language/core/foundation.omg as proof;
+data Table { cells: [u64; 2]; }
+data Node { value: u64; }
+let bounded(table: @Table, limit: u64): |proof|::Type<0> =
+    (node: Node) -> node.value >= 2 || table.cells[node.value] < limit;
+
+machine preserve(table: @Table, limit: u64)
+requires bounded(table, limit)
+ensures bounded(table, limit)
+{}
+",
+    );
+    assert!(!verdicts.is_empty());
+    judged_laws(&verdicts);
+}
