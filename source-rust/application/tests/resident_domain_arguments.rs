@@ -741,7 +741,7 @@ TestRoots satisfies |extent|::ExtentRootProvider {
         requires root.length <= 1048576, root.base <= 18446744073708503039
         ensures |extent|::no_wrap(result.base, result.length)
         { root }
-        machine reject_wrap(root: |extent|::Extent) -> |extent|::Extent { crash Trap; }
+        machine reject_wrap(root: |extent|::Extent) -> |extent|::Extent crashes Trap { crash Trap; }
     }
 }
 TestVacant satisfies |extent|::VacantContentTransfer {
@@ -789,7 +789,7 @@ const CAPACITY: u64 = 64;
 machine main() crashes? Trap crashes? Abort {
     let address: address = NativeAllocation::allocate(1, CAPACITY);
     transition address != 0 { true -> allocated(address), false -> bad() }
-    machine allocated(address: address) requires address != 0 {
+    machine allocated(address: address) requires address != 0 crashes? Trap crashes? Abort {
         let granted: |extent|::Extent in |extent|::Extent::Granted =
             |extent|::ExtentRootProvider::grant(|extent|::Extent { base: address, length: CAPACITY })
                 as + |extent|::Extent::Granted;
@@ -798,13 +798,13 @@ machine main() crashes? Trap crashes? Abort {
                 as + |extent|::Extent::Granted + |extent|::Extent::Vacant;
         transition vacant.length == CAPACITY { true -> exercise(vacant), false -> bad() }
     }
-    machine exercise(vacant: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant) requires vacant.length == CAPACITY {
+    machine exercise(vacant: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant) requires vacant.length == CAPACITY crashes? Trap {
         transition |access|::initialize_owned::<WordPlacement, Word>(vacant, Word { prefix: 101, value: 17, suffix: 103 }) {
             |layout|::AccessOutcome::Ready { view } -> mutate_and_extract(view),
             |layout|::AccessOutcome::Rejected { returned, reason } -> bad()
         }
     }
-    machine mutate_and_extract(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<WordPlacement, Word>) {
+    machine mutate_and_extract(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<WordPlacement, Word>) crashes? Trap {
         let mutable retained: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<WordPlacement, Word> = storage;
         let view: @mutable WordStorage in Word::Placed =
             |access|::view_resident_mut::<WordPlacement, Word, WordStorage in Word::Placed>(@mutable retained);
@@ -818,7 +818,7 @@ machine main() crashes? Trap crashes? Abort {
         }
     }
     machine done(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant) { |process|::ProcessExit::exit_process(0); }
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 "#;
     let source = format!("{SHARED_POLICY_LIFECYCLE_PREAMBLE}\n{main_body}");
@@ -938,7 +938,7 @@ ensures result.count == cells.count, result.storage.base == cells.storage.base, 
 machine main() crashes? Trap crashes? Abort {
     let address: address = NativeAllocation::allocate(1, CAPACITY);
     transition address != 0 { true -> allocated(address), false -> bad() }
-    machine allocated(address: address) requires address != 0 {
+    machine allocated(address: address) requires address != 0 crashes? Trap crashes? Abort {
         let granted: |extent|::Extent in |extent|::Extent::Granted =
             |extent|::ExtentRootProvider::grant(|extent|::Extent { base: address, length: CAPACITY })
                 as + |extent|::Extent::Granted;
@@ -947,7 +947,7 @@ machine main() crashes? Trap crashes? Abort {
                 as + |extent|::Extent::Granted + |extent|::Extent::Vacant;
         transition vacant.length == CAPACITY { true -> run_transfer(vacant), false -> bad() }
     }
-    machine run_transfer(vacant: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant) requires vacant.length == CAPACITY {
+    machine run_transfer(vacant: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant) requires vacant.length == CAPACITY crashes? Trap {
         let parts: |extent|::VacantExtentParts = |extent|::split_vacant_extent(vacant, 0);
         let empty: PlacedCells = |run|::empty::<WordPlacement, Word>(parts.taken);
         let moved: PlacedCells = forward_placed(empty);
@@ -959,7 +959,7 @@ machine main() crashes? Trap crashes? Abort {
     machine done(cells: PlacedCells, rest: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant) {
         |process|::ProcessExit::exit_process(0);
     }
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 "#;
     let source = format!("{SHARED_POLICY_LIFECYCLE_PREAMBLE}\n{main_body}");

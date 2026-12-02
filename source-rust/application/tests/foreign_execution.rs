@@ -12,7 +12,7 @@ const PROGRAM: &str = r#"use {renderer}/main.omg as renderer;
 machine main() crashes? Trap {
     transition |renderer|::current() > 0i32 { true -> done(), _ -> fail() }
     machine done() {}
-    machine fail() { crash Trap; }
+    machine fail() crashes Trap { crash Trap; }
 }"#;
 
 const PROVIDER: &str = r#"use {omega}/language/core/unsafe.omg as trust;

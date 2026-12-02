@@ -106,13 +106,13 @@ machine build(plan: @mutable BuildPlan) blocks? {
     fs::write(&entry, r#"use {system}/filesystem.omg as files;
 use {system}/filesystem_host.omg as paths;
 
-machine build(plan: @mutable BuildPlan) blocks? {
+machine build(plan: @mutable BuildPlan) blocks? crashes? Trap {
     let opened: |files|::OpenResult = blocks? |files|::Filesystem::open("/grammar/sql.txt" as + |paths|::Path);
     transition opened {
         |files|::OpenResult::Ok { file } -> blocks? consume(plan, file),
         _ -> failed()
     }
-    machine consume(plan: @mutable BuildPlan, file: |files|::File) blocks? {
+    machine consume(plan: @mutable BuildPlan, file: |files|::File) blocks? crashes? Trap {
         let mutable first: [u8; 1];
         let mutable second: [u8; 1];
         let a: |files|::IoResult = blocks? |files|::Filesystem::read(file, @mutable first[..], 1u64);
@@ -137,7 +137,7 @@ machine build(plan: @mutable BuildPlan) blocks? {
     machine read_count(value: |files|::IoResult, expected: u64) -> bool {
         transition value { |files|::IoResult::Ok { count } -> { count == expected }, _ -> false }
     }
-    machine finish(plan: @mutable BuildPlan, closed: |files|::UnitResult) {
+    machine finish(plan: @mutable BuildPlan, closed: |files|::UnitResult) crashes? Trap {
         transition closed {
             |files|::UnitResult::Ok -> { plan.product = BuildProduct::Package { name: "stream_reader" }; },
             _ -> failed()

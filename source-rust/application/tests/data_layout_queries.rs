@@ -101,7 +101,7 @@ machine main() crashes? Trap {
         true -> done(), false -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }"#;
     let fixture = project::stage(
         "stored-field-layout-guard",
@@ -309,7 +309,7 @@ machine main() crashes? Trap {
         _ -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }"#;
     let fixture = project::stage(
         "layout-bounds-arithmetic-scalar-generic",
@@ -390,7 +390,7 @@ machine main() crashes? Trap {
         _ -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }"#;
     let fixture = project::stage(
         "align-of-view-bounds-arithmetic",
