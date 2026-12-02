@@ -35,11 +35,13 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit {
     // own guard relating the next coordinate to the bound field.
     machine row(grid: @mutable Grid, y: u32, hottest: u32)
         requires 0 <= y && y <= grid.max_y
+        terminates by y * 4 -> Nat::IncreasingTo(12)
     {
         transition { _ -> cell(grid, y, 0, hottest) }
     }
     machine cell(grid: @mutable Grid, y: u32, x: u32, hottest: u32)
         requires 0 <= y && y <= grid.max_y && 0 <= x && x <= grid.max_x
+        terminates by y * 4 + x -> Nat::IncreasingTo(12)
     {
         let bump: u8 =
             ((|numeric_conversion|::narrow_u32_to_u8_trapping(y) as u8 + |numeric_policy|::Wrapping)
@@ -55,6 +57,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit {
     }
     machine step(grid: @mutable Grid, y: u32, x: u32, hottest: u32)
         requires 0 <= y && y <= grid.max_y && 0 <= x && x <= grid.max_x
+        terminates by y * 4 + x -> Nat::IncreasingTo(12)
     {
         transition x + 1 <= grid.max_x {
             true -> cell(grid, y, x + 1, hottest),
@@ -63,6 +66,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit {
     }
     machine next_row(grid: @mutable Grid, y: u32, hottest: u32)
         requires 0 <= y && y <= grid.max_y
+        terminates by y * 4 + 4 -> Nat::IncreasingTo(12)
     {
         transition y + 1 <= grid.max_y {
             true -> row(grid, y + 1, hottest),
