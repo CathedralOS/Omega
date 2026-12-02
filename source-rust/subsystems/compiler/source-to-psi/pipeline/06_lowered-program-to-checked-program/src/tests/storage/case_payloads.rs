@@ -997,13 +997,20 @@ machine build_entry(interval: Interval) -> u64 {
     machine zero() -> u64 { 0 }
 }
 "#;
-    assert_eq!(verdict(source), "accepted");
-    let unbounded = source.replace(" && (self.lo == self.hi)", "");
-    let rejection = verdict(&unbounded);
+    let positive = judge_build(source).unwrap();
+    let RouteVerdict::Accepted(accepted) = positive else {
+        panic!("{positive:?}");
+    };
+    accepted.publish_invocation().unwrap();
+
+    let negative = judge_build(&source.replace(" && (self.lo == self.hi)", "")).unwrap();
+    let RouteVerdict::Rejected { unproved, .. } = &negative else {
+        panic!("{negative:?}");
+    };
     assert!(
-        rejection.contains(
+        unproved.iter().any(|row| row.statement.contains(
             "exact arithmetic in machine `width` state `entry` return value may overflow `u64`"
-        ),
-        "{rejection}"
+        )),
+        "{negative:?}"
     );
 }
