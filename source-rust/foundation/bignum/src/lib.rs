@@ -696,6 +696,14 @@ impl BigRational {
         self.numerator.is_negative() || (self.numerator.is_zero() && self.negative_zero)
     }
 
+    pub fn numerator(&self) -> &BigInt {
+        &self.numerator
+    }
+
+    pub fn denominator(&self) -> &BigInt {
+        &self.denominator
+    }
+
     pub fn to_integer_exact(&self) -> Option<BigInt> {
         (self.denominator == BigInt::from_u64(1)).then(|| self.numerator.clone())
     }

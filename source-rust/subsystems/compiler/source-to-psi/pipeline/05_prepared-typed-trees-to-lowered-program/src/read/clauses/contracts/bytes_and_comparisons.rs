@@ -1,4 +1,5 @@
 use super::*;
+use semantic_vocabulary::IntegerValue;
 
 impl Program<'_> {
     /// A primitive byte predicate of a byte view (`no_nul(self)`,
@@ -465,6 +466,9 @@ impl Program<'_> {
         left: ExpressionHandle,
         right: ExpressionHandle,
     ) -> Checked<Proposition> {
+        if self.is_rational_expression(left) || self.is_rational_expression(right) {
+            return self.rational_comparison(id, scope, comparison, left, right);
+        }
         let left = self
             .clause_term(id, scope, left, ClauseUse::Integer)?
             .integer(id)?;
@@ -472,6 +476,316 @@ impl Program<'_> {
             .clause_term(id, scope, right, ClauseUse::Integer)?
             .integer(id)?;
         mathematical_relation(comparison, left, right, id)
+    }
+
+    /// Whether `expression` contains mathematical rational division `/` or an
+    /// unsuffixed decimal literal outside integer-only subterms (`%`, calls).
+    fn is_rational_expression(&self, expression: ExpressionHandle) -> bool {
+        let table = &self.typed.expression_table;
+        let mut pending = vec![expression];
+        while let Some(expression) = pending.pop() {
+            if !expression.is_valid() {
+                continue;
+            }
+            match table.expression(expression) {
+                ExpressionNode::Binary(binary) => {
+                    if binary.operator == BinaryOperator::Divide {
+                        return true;
+                    }
+                    if matches!(
+                        binary.operator,
+                        BinaryOperator::Add | BinaryOperator::Subtract | BinaryOperator::Multiply
+                    ) {
+                        pending.extend([binary.left, binary.right]);
+                    }
+                }
+                ExpressionNode::Unary(unary) => pending.push(unary.operand),
+                ExpressionNode::Float(literal) if literal.landing().is_none() => return true,
+                _ => {}
+            }
+        }
+        false
+    }
+
+    /// Exact rational comparison (`numeric_values.md#mathematical-division`):
+    /// cross-multiplies exact `(numer, denom)` pairs over `IntegerMathTerm`
+    /// and retains a nonzero-divisor formation obligation for every divisor.
+    fn rational_comparison(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        comparison: BinaryOperator,
+        left: ExpressionHandle,
+        right: ExpressionHandle,
+    ) -> Checked<Proposition> {
+        let mut divisors = Vec::new();
+        let left = self.rational_clause_term(id, scope, left, &mut divisors)?;
+        let right = self.rational_clause_term(id, scope, right, &mut divisors)?;
+        let mul = |a: IntegerMathTerm, b: IntegerMathTerm| {
+            let one = IntegerMathTerm::literal(IntegerValue::Unsigned(1));
+            if a == one {
+                return b;
+            }
+            if b == one {
+                return a;
+            }
+            if let (IntegerMathTerm::IntegerLiteral(la), IntegerMathTerm::IntegerLiteral(lb)) =
+                (&a, &b)
+                && let Some(product) = la.magnitude().checked_mul(lb.magnitude())
+            {
+                let negative = product != 0 && (la.negative() ^ lb.negative());
+                if let Ok(lit) = semantic_vocabulary::IntegerMathLiteral::new(negative, product) {
+                    return IntegerMathTerm::IntegerLiteral(lit);
+                }
+            }
+            IntegerMathTerm::Multiply(Box::new(a), Box::new(b))
+        };
+        let lhs = mul(left.numer, right.denom.clone());
+        let rhs = mul(right.numer, left.denom.clone());
+        let denom_product = mul(left.denom, right.denom);
+        let relation = match comparison {
+            BinaryOperator::Equal | BinaryOperator::NotEqual => {
+                mathematical_relation(comparison, lhs, rhs, id)?
+            }
+            BinaryOperator::Less
+            | BinaryOperator::LessOrEqual
+            | BinaryOperator::Greater
+            | BinaryOperator::GreaterOrEqual => {
+                if left.denom_positive && right.denom_positive {
+                    mathematical_relation(comparison, lhs, rhs, id)?
+                } else {
+                    let zero = IntegerMathTerm::literal(IntegerValue::Unsigned(0));
+                    let positive_branch = canonical::conjunction(
+                        vec![
+                            Proposition::IntegerMathLessThan(zero.clone(), denom_product.clone()),
+                            mathematical_relation(comparison, lhs.clone(), rhs.clone(), id)?,
+                        ],
+                        id,
+                    )?;
+                    let negative_branch = canonical::conjunction(
+                        vec![
+                            Proposition::IntegerMathLessThan(denom_product, zero),
+                            mathematical_relation(flip_order(comparison), lhs, rhs, id)?,
+                        ],
+                        id,
+                    )?;
+                    canonical::disjunction(vec![positive_branch, negative_branch], id)?
+                }
+            }
+            _ => {
+                return Err(refuse_at(
+                    id,
+                    Unserved::Contract("unsupported rational comparison operator"),
+                ));
+            }
+        };
+        if divisors.is_empty() {
+            return Ok(relation);
+        }
+        let zero = IntegerMathTerm::literal(IntegerValue::Unsigned(0));
+        let mut formed = Vec::with_capacity(divisors.len());
+        for divisor in divisors {
+            let guard = IntegerMathTerm::Quotient(Box::new(zero.clone()), Box::new(divisor));
+            formed.push(Proposition::IntegerMathEqual(guard.clone(), guard));
+        }
+        Ok(Proposition::Implication {
+            premise: Box::new(canonical::conjunction(formed, id)?),
+            conclusion: Box::new(relation),
+        })
+    }
+
+    fn rational_clause_term(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        expression: ExpressionHandle,
+        divisors: &mut Vec<IntegerMathTerm>,
+    ) -> Checked<RationalClauseTerm> {
+        let unavailable = |what| refuse_at(id, Unserved::Contract(what));
+        let typed = self.typed;
+        let table = &typed.expression_table;
+        if self.wholly_anonymous(expression) {
+            let mut operators = Vec::new();
+            let evaluated = crate::source_state::closed_numeric::evaluate_anonymous_value::<true>(
+                typed,
+                expression,
+                &[],
+                &mut |expr| {
+                    let admitted =
+                        crate::source_state::closed_numeric::has_anonymous_operator_meaning(
+                            typed, expr,
+                        );
+                    if admitted
+                        && typed
+                            .expression_table
+                            .authored_selection_occurrences(expr)
+                            .next()
+                            .is_some()
+                    {
+                        operators.push(expr);
+                    }
+                    admitted
+                },
+            )
+            .ok_or_else(|| unavailable("anonymous rational without an exact meaning"))?;
+            if !operators.is_empty() {
+                let owner = self.machine_symbol(id)?;
+                self.complete_anonymous_operators(id, owner, &operators)?;
+            }
+            let big_literal = |value: &bignum::BigInt| {
+                value
+                    .to_u128()
+                    .map(|u| IntegerMathTerm::literal(IntegerValue::Unsigned(u)))
+                    .or_else(|| {
+                        value
+                            .to_i128()
+                            .map(|s| IntegerMathTerm::literal(IntegerValue::Signed(s)))
+                    })
+            };
+            let numer = big_literal(evaluated.value.numerator()).ok_or_else(|| {
+                unavailable("rational numerator outside mathematical literal support")
+            })?;
+            let denom = big_literal(evaluated.value.denominator()).ok_or_else(|| {
+                unavailable("rational denominator outside mathematical literal support")
+            })?;
+            return Ok(RationalClauseTerm {
+                numer,
+                denom,
+                denom_positive: true,
+            });
+        }
+        match table.expression(expression) {
+            ExpressionNode::Binary(binary)
+                if matches!(
+                    binary.operator,
+                    BinaryOperator::Add
+                        | BinaryOperator::Subtract
+                        | BinaryOperator::Multiply
+                        | BinaryOperator::Divide
+                ) =>
+            {
+                if !matches!(
+                    crate::policy::suffix(binary.policy),
+                    crate::policy::Suffix::Unwritten
+                ) {
+                    return Err(unavailable("policy operator on mathematical rationals"));
+                }
+                let left = self.rational_clause_term(id, scope, binary.left, divisors)?;
+                let right = self.rational_clause_term(id, scope, binary.right, divisors)?;
+                self.complete_contract_operator(
+                    id,
+                    scope,
+                    expression,
+                    self.mathematical_operator_operands(),
+                )?;
+                if binary.operator == BinaryOperator::Divide {
+                    divisors.push(right.numer.clone());
+                }
+                Ok(RationalClauseTerm::apply(binary.operator, left, right))
+            }
+            _ => {
+                let integer = self
+                    .clause_term(id, scope, expression, ClauseUse::Integer)?
+                    .integer(id)?;
+                Ok(RationalClauseTerm {
+                    numer: integer,
+                    denom: IntegerMathTerm::literal(IntegerValue::Unsigned(1)),
+                    denom_positive: true,
+                })
+            }
+        }
+    }
+}
+
+struct RationalClauseTerm {
+    numer: IntegerMathTerm,
+    denom: IntegerMathTerm,
+    denom_positive: bool,
+}
+
+impl RationalClauseTerm {
+    fn apply(operator: BinaryOperator, left: Self, right: Self) -> Self {
+        let mul = |a: IntegerMathTerm, b: IntegerMathTerm| {
+            let one = IntegerMathTerm::literal(IntegerValue::Unsigned(1));
+            if a == one {
+                return b;
+            }
+            if b == one {
+                return a;
+            }
+            if let (IntegerMathTerm::IntegerLiteral(la), IntegerMathTerm::IntegerLiteral(lb)) =
+                (&a, &b)
+                && let Some(product) = la.magnitude().checked_mul(lb.magnitude())
+            {
+                let negative = product != 0 && (la.negative() ^ lb.negative());
+                if let Ok(lit) = semantic_vocabulary::IntegerMathLiteral::new(negative, product) {
+                    return IntegerMathTerm::IntegerLiteral(lit);
+                }
+            }
+            IntegerMathTerm::Multiply(Box::new(a), Box::new(b))
+        };
+        match operator {
+            BinaryOperator::Add => Self {
+                numer: IntegerMathTerm::Add(
+                    Box::new(mul(left.numer, right.denom.clone())),
+                    Box::new(mul(right.numer, left.denom.clone())),
+                ),
+                denom: mul(left.denom, right.denom),
+                denom_positive: left.denom_positive && right.denom_positive,
+            },
+            BinaryOperator::Subtract => Self {
+                numer: IntegerMathTerm::Subtract(
+                    Box::new(mul(left.numer, right.denom.clone())),
+                    Box::new(mul(right.numer, left.denom.clone())),
+                ),
+                denom: mul(left.denom, right.denom),
+                denom_positive: left.denom_positive && right.denom_positive,
+            },
+            BinaryOperator::Multiply => Self {
+                numer: mul(left.numer, right.numer),
+                denom: mul(left.denom, right.denom),
+                denom_positive: left.denom_positive && right.denom_positive,
+            },
+            BinaryOperator::Divide => {
+                let mut numer = mul(left.numer, right.denom);
+                let mut denom = mul(left.denom, right.numer.clone());
+                let denom_positive = if let IntegerMathTerm::IntegerLiteral(lit) = right.numer {
+                    if lit.magnitude() == 0 {
+                        false
+                    } else if lit.negative() {
+                        numer = IntegerMathTerm::Subtract(
+                            Box::new(IntegerMathTerm::literal(IntegerValue::Unsigned(0))),
+                            Box::new(numer),
+                        );
+                        denom = IntegerMathTerm::Subtract(
+                            Box::new(IntegerMathTerm::literal(IntegerValue::Unsigned(0))),
+                            Box::new(denom),
+                        );
+                        left.denom_positive
+                    } else {
+                        left.denom_positive
+                    }
+                } else {
+                    false
+                };
+                Self {
+                    numer,
+                    denom,
+                    denom_positive,
+                }
+            }
+            _ => unreachable!(),
+        }
+    }
+}
+
+fn flip_order(comparison: BinaryOperator) -> BinaryOperator {
+    match comparison {
+        BinaryOperator::Less => BinaryOperator::Greater,
+        BinaryOperator::LessOrEqual => BinaryOperator::GreaterOrEqual,
+        BinaryOperator::Greater => BinaryOperator::Less,
+        BinaryOperator::GreaterOrEqual => BinaryOperator::LessOrEqual,
+        other => other,
     }
 }
 
