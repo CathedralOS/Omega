@@ -1016,7 +1016,27 @@ fn run_passes(
     OptimizedPreAllocationCustodyError,
 > {
     let budget = source.budget_per_pass();
-    let context = PreAllocationAdmissionContext::new(source.register_environment(), budget);
+    let function_budgets: Vec<OptimizationWorkBudget> = source
+        .selected()
+        .selected_plan()
+        .functions
+        .iter()
+        .map(|function| {
+            let extent = function
+                .blocks
+                .iter()
+                .try_fold(0u64, |total, block| {
+                    total
+                        .checked_add(block.instructions.len() as u64)?
+                        .checked_add(1)
+                })
+                .ok_or(OptimizedPreAllocationCustodyError::WorkOverflow)?;
+            Ok::<OptimizationWorkBudget, OptimizedPreAllocationCustodyError>(
+                budget.for_extent(extent),
+            )
+        })
+        .collect::<Result<_, _>>()?;
+    let mut function_usages = vec![OptimizationWorkUsage::default(); function_budgets.len()];
     let mut usage = OptimizationWorkUsage {
         iterations: 1,
         ..OptimizationWorkUsage::default()
@@ -1029,6 +1049,9 @@ fn run_passes(
     while let Some(position) = frontier.next() {
         let pending = &frontier.pending[position];
         let site = pending.site;
+        let function_budget = function_budgets[site.function_index];
+        let context =
+            PreAllocationAdmissionContext::new(source.register_environment(), function_budget);
         let previous_body_count = current.selected_plan().functions[site.function_index].blocks
             [site.block_index]
             .instructions
@@ -1043,8 +1066,14 @@ fn run_passes(
                 evaluated,
                 validation_steps,
             } => {
-                usage = add_usage(usage, pass_usage(evaluated, validation_steps, 0)?)?;
-                ensure_pre_allocation_budget(usage, budget)?;
+                let delta = pass_usage(evaluated, validation_steps, 0)?;
+                usage = add_usage(usage, delta)?;
+                function_usages[site.function_index] =
+                    add_usage(function_usages[site.function_index], delta)?;
+                ensure_pre_allocation_budget(
+                    function_usages[site.function_index],
+                    function_budget,
+                )?;
                 frontier.pending[position].disposition = CandidateDisposition::Declined {
                     revision: frontier.function_revisions[site.function_index],
                     candidates: evaluated,
@@ -1064,8 +1093,14 @@ fn run_passes(
                         },
                     );
                 }
-                usage = add_usage(usage, pass_usage(evaluated, validation_steps, 1)?)?;
-                ensure_pre_allocation_budget(usage, budget)?;
+                let delta = pass_usage(evaluated, validation_steps, 1)?;
+                usage = add_usage(usage, delta)?;
+                function_usages[site.function_index] =
+                    add_usage(function_usages[site.function_index], delta)?;
+                ensure_pre_allocation_budget(
+                    function_usages[site.function_index],
+                    function_budget,
+                )?;
                 let step = complete_transformation(
                     transformation,
                     declined,

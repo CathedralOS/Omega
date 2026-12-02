@@ -2136,3 +2136,363 @@ fn folds_paired_external_load64_through_local_slot_to_packed_load128_and_drops_d
     assert!(kinds.contains(&SelectedInstructionKind::PackedAddU8x16Reg));
     assert!(kinds.contains(&SelectedInstructionKind::PackedStore128 { byte_offset: 0 }));
 }
+
+#[test]
+fn does_not_copy_propagate_edge_transfer_parameter_across_argument_def() {
+    let env =
+        register_environment::baseline_target_register_environment(NativeTarget::windows_x64())
+            .unwrap();
+    let keys = env.selected_keys();
+    let copy_key = keys.copy_i64;
+    let mat_key = keys.materialize_i64;
+    let store_key = keys.store.unwrap();
+    let jump_key = keys.jump;
+    let copy_row = env.constraint(copy_key).unwrap();
+    let mat_row = env.constraint(mat_key).unwrap();
+    let store_row = env.constraint(store_key).unwrap();
+    let gpr_class = copy_row.operands[0].class;
+
+    // Loop block where `param` is an edge-transfer parameter, `saved = CopyI64(param)`,
+    // `next_arg = MaterializeI64(1)` is passed back to `param` on the back-edge, and
+    // `Store64(ext_ptr, saved)` observes `saved` after `next_arg` is defined.
+    // Substituting `param` for `saved` would extend `param`'s live range across `next_arg`,
+    // making the two members of the edge-transfer same-home component interfere in Stage 07.
+    let ext_ptr = VirtualRegisterId(0);
+    let param = VirtualRegisterId(1);
+    let saved = VirtualRegisterId(2);
+    let next_arg = VirtualRegisterId(3);
+    let vregs = vec![
+        VirtualRegister {
+            id: ext_ptr,
+            scalar_type: i64_ty(),
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::EntryParameter {
+                parameter_index: 0,
+                source_value: ValueId::new(1).unwrap(),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: param,
+            scalar_type: i64_ty(),
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::BlockParameter {
+                block: SelectedBlockId(0),
+                parameter_index: 0,
+                source_value: ValueId::new(2).unwrap(),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: saved,
+            scalar_type: i64_ty(),
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(0),
+                source_value: ValueId::new(3).unwrap(),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: next_arg,
+            scalar_type: i64_ty(),
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(1),
+                source_value: ValueId::new(4).unwrap(),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+    ];
+    let mut func = SelectedFunction {
+        contracts: Arc::new(SelectedFunctionContracts {
+            structural_block_parameters: Vec::new(),
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: TerminalPsiProvenance {
+                operations: vec![],
+                edges: vec![EdgeId::new(1).unwrap()],
+            },
+            structural: None,
+            local_storage_slots: vec![],
+            outgoing_arguments: vec![],
+            calls: vec![],
+            normalized_foreign_calls: vec![],
+            memory_accesses: vec![],
+            boundary_settlements: vec![],
+            virtual_registers: vregs,
+        }),
+        entry_block: SelectedBlockId(0),
+        blocks: vec![SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+            instructions: vec![
+                SelectedInstruction {
+                    id: SelectedInstructionId(0),
+                    kind: SelectedInstructionKind::CopyI64,
+                    constraint: copy_key,
+                    operands: vec![op_from(copy_row, 0, param), op_from(copy_row, 1, saved)],
+                    implicit_uses: vec![],
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                SelectedInstruction {
+                    id: SelectedInstructionId(1),
+                    kind: SelectedInstructionKind::MaterializeI64 {
+                        value: IntegerValue::for_sign(IntegerSign::Signed, 1).unwrap(),
+                    },
+                    constraint: mat_key,
+                    operands: vec![op_from(mat_row, 0, next_arg)],
+                    implicit_uses: vec![],
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                SelectedInstruction {
+                    id: SelectedInstructionId(2),
+                    kind: SelectedInstructionKind::Store {
+                        byte_offset: 0,
+                        byte_size: 8,
+                    },
+                    constraint: store_key,
+                    operands: vec![op_from(store_row, 0, ext_ptr), op_from(store_row, 1, saved)],
+                    implicit_uses: vec![],
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+            ],
+            terminator: SelectedTerminator::Jump {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(3),
+                    kind: SelectedInstructionKind::Jump,
+                    constraint: jump_key,
+                    operands: vec![],
+                    implicit_uses: vec![],
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                successor: selected_instructions::SelectedSuccessor {
+                    block: SelectedBlockId(0),
+                    role: selected_instructions::SelectedSuccessorRole::Semantic,
+                    source_target: BlockId::new(1).unwrap(),
+                    psi_edge: Some(EdgeId::new(1).unwrap()),
+                    bindings: vec![selected_instructions::SelectedValueBinding {
+                        semantic: target_vocabulary::ValueBinding {
+                            argument: ValueId::new(4).unwrap(),
+                            parameter: ValueId::new(2).unwrap(),
+                            scalar_type: i64_ty(),
+                        },
+                        transport: selected_instructions::SelectedValueTransport::Registers {
+                            argument: next_arg,
+                            parameter: param,
+                        },
+                    }],
+                    structural_bindings: vec![],
+                    structural_case: None,
+                    work: vec![],
+                },
+            },
+        }]
+        .into(),
+    };
+
+    promote_and_simplify(std::slice::from_mut(&mut func), &env).unwrap();
+
+    let store_inst = func.blocks[0]
+        .instructions
+        .iter()
+        .find(|inst| matches!(inst.kind, SelectedInstructionKind::Store { .. }))
+        .expect("external store must survive");
+    assert_eq!(
+        store_inst.operands[1].virtual_register, saved,
+        "edge-transfer parameter must not be copy-propagated across back-edge argument definition"
+    );
+}
+
+#[test]
+fn does_not_invert_boolean_branch_when_taken_target_is_entry_block() {
+    let env =
+        register_environment::baseline_target_register_environment(NativeTarget::windows_x64())
+            .unwrap();
+    let keys = env.selected_keys();
+    let cmp_key = keys.compare_i64;
+    let eq_key = keys.materialize_boolean;
+    let cmpz_key = keys.compare_i64_zero;
+    let br_key = keys.conditional_branch;
+    let ret_key = keys.return_unit;
+    let cmp_row = env.constraint(cmp_key).unwrap();
+    let eq_row = env.constraint(eq_key).unwrap();
+    let cmpz_row = env.constraint(cmpz_key).unwrap();
+    let gpr_class = cmp_row.operands[0].class;
+
+    let lhs = VirtualRegisterId(0);
+    let rhs = VirtualRegisterId(1);
+    let flag = VirtualRegisterId(2);
+    let vregs = vec![
+        VirtualRegister {
+            id: lhs,
+            scalar_type: i64_ty(),
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::EntryParameter {
+                parameter_index: 0,
+                source_value: ValueId::new(1).unwrap(),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: rhs,
+            scalar_type: i64_ty(),
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::EntryParameter {
+                parameter_index: 1,
+                source_value: ValueId::new(2).unwrap(),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: flag,
+            scalar_type: ScalarType::Boolean,
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(1),
+                source_value: ValueId::new(3).unwrap(),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+    ];
+    let mut func = SelectedFunction {
+        contracts: Arc::new(SelectedFunctionContracts {
+            structural_block_parameters: Vec::new(),
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: TerminalPsiProvenance {
+                operations: vec![],
+                edges: vec![EdgeId::new(1).unwrap(), EdgeId::new(2).unwrap()],
+            },
+            structural: None,
+            local_storage_slots: vec![],
+            outgoing_arguments: vec![],
+            calls: vec![],
+            normalized_foreign_calls: vec![],
+            memory_accesses: vec![],
+            boundary_settlements: vec![],
+            virtual_registers: vregs,
+        }),
+        entry_block: SelectedBlockId(0),
+        blocks: vec![
+            SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: vec![
+                    SelectedInstruction {
+                        id: SelectedInstructionId(0),
+                        kind: SelectedInstructionKind::CompareI64,
+                        constraint: cmp_key,
+                        operands: vec![op_from(cmp_row, 0, lhs), op_from(cmp_row, 1, rhs)],
+                        implicit_uses: vec![],
+                        implicit_defs: cmp_row.implicit_defs.clone(),
+                        clobbers: vec![],
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    SelectedInstruction {
+                        id: SelectedInstructionId(1),
+                        kind: SelectedInstructionKind::MaterializeBooleanEqual,
+                        constraint: eq_key,
+                        operands: vec![op_from(eq_row, 0, flag)],
+                        implicit_uses: eq_row.implicit_uses.clone(),
+                        implicit_defs: vec![],
+                        clobbers: vec![],
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    SelectedInstruction {
+                        id: SelectedInstructionId(2),
+                        kind: SelectedInstructionKind::CompareI64Zero,
+                        constraint: cmpz_key,
+                        operands: vec![op_from(cmpz_row, 0, flag)],
+                        implicit_uses: vec![],
+                        implicit_defs: cmpz_row.implicit_defs.clone(),
+                        clobbers: vec![],
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                ],
+                terminator: SelectedTerminator::ConditionalBranch {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(3),
+                        kind: SelectedInstructionKind::ConditionalBranchNonZero,
+                        constraint: br_key,
+                        operands: vec![],
+                        implicit_uses: env.constraint(br_key).unwrap().implicit_uses.clone(),
+                        implicit_defs: vec![],
+                        clobbers: vec![],
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    // Taken target loops back to entry_block (SelectedBlockId(0)).
+                    // Inverting this branch would make entry_block a fallthrough target,
+                    // violating Stage 12 `ordinary::derive_order`.
+                    when_nonzero: selected_instructions::SelectedSuccessor {
+                        block: SelectedBlockId(0),
+                        role: selected_instructions::SelectedSuccessorRole::Semantic,
+                        source_target: BlockId::new(1).unwrap(),
+                        psi_edge: Some(EdgeId::new(1).unwrap()),
+                        bindings: vec![],
+                        structural_bindings: vec![],
+                        structural_case: None,
+                        work: vec![],
+                    },
+                    when_zero: selected_instructions::SelectedSuccessor {
+                        block: SelectedBlockId(1),
+                        role: selected_instructions::SelectedSuccessorRole::Semantic,
+                        source_target: BlockId::new(2).unwrap(),
+                        psi_edge: Some(EdgeId::new(2).unwrap()),
+                        bindings: vec![],
+                        structural_bindings: vec![],
+                        structural_case: None,
+                        work: vec![],
+                    },
+                },
+            },
+            SelectedBlock {
+                id: SelectedBlockId(1),
+                origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                instructions: vec![],
+                terminator: SelectedTerminator::Return {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(4),
+                        kind: SelectedInstructionKind::ReturnUnit,
+                        constraint: ret_key,
+                        operands: vec![],
+                        implicit_uses: vec![],
+                        implicit_defs: vec![],
+                        clobbers: vec![],
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    psi_return_edge: EdgeId::new(2).unwrap(),
+                },
+            },
+        ]
+        .into(),
+    };
+
+    promote_and_simplify(std::slice::from_mut(&mut func), &env).unwrap();
+
+    let SelectedTerminator::ConditionalBranch {
+        when_nonzero,
+        when_zero,
+        ..
+    } = &func.blocks[0].terminator
+    else {
+        panic!("expected conditional branch terminator");
+    };
+    assert_eq!(when_nonzero.block, SelectedBlockId(0));
+    assert_eq!(when_zero.block, SelectedBlockId(1));
+}

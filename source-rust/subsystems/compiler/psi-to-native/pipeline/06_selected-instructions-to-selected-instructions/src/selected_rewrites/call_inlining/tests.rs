@@ -511,3 +511,98 @@ fn inlines_acyclic_callee_and_contracts_single_predecessor_fallthrough_blocks() 
         }
     )));
 }
+
+#[test]
+fn keeps_call_consumed_by_foreign_call_scalar_home() {
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::windows_x64())
+            .unwrap();
+    let CallerAndCallee {
+        mut caller,
+        callee,
+        caller_op,
+        ..
+    } = caller_and_callee(&environment);
+    let shape = calling_conventions::ValueShape::integer(8, 8);
+    let boundary_entry_plan = calling_conventions::evaluate_ordinary_boundary_entry_plan(
+        CallingPolicy::MicrosoftX64,
+        &CallSignature {
+            parameters: vec![shape],
+            result: None,
+        },
+    )
+    .unwrap()
+    .plan()
+    .clone();
+    let placement = boundary_entry_plan.call.parameters[0].clone();
+    caller
+        .normalized_foreign_calls
+        .push(selected_instructions::SelectedNormalizedForeignCall {
+            instruction: SelectedInstructionId(1),
+            invocation_site: semantic_vocabulary::InvocationSite::Operation(
+                OperationId::new(11).unwrap(),
+            ),
+            call: target_vocabulary::LegalizedNormalizedForeignCall {
+                suspension_crossing: None,
+                boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
+                provider_execution:
+                    target_vocabulary::ProviderExecutionBinding::from_execution_record(
+                        target_vocabulary::ProviderPlanReportIdentity::new(1).unwrap(),
+                        1,
+                        2,
+                        3,
+                        4,
+                    )
+                    .unwrap()
+                    .into(),
+                binding: target_vocabulary::NormalizedForeignCallBinding {
+                    boundary_entry_plan,
+                    mechanism: target_vocabulary::NormalizedForeignCallMechanism::BuildImport {
+                        stack: target_vocabulary::NativeBindingStack::Hosted,
+                        locator: target::normalize_foreign_locator(
+                            target::ForeignLocatorCandidate::ElfVersioned {
+                                object: b"libtest.so".to_vec(),
+                                symbol: b"dup_handle".to_vec(),
+                                version: b"TEST_1".to_vec(),
+                            },
+                            target::TargetProfile::LinuxX64,
+                        )
+                        .unwrap(),
+                        receipt: [0u8; 32],
+                        requirement_identity: "DuplicateHandle".to_string(),
+                    },
+                },
+                scalar_arguments: vec![target_vocabulary::TargetUnitScalarCallArgument {
+                    parameter_index: 0,
+                    source: target_vocabulary::TargetUnitScalarArgumentSource::Home(
+                        target_vocabulary::TargetUnitScalarHomeRequirement {
+                            defining_operation: caller_op,
+                            source_value: ValueId::new(2).unwrap(),
+                            scalar_type: i64_type(),
+                            shape,
+                        },
+                    ),
+                    placement,
+                }],
+                structural_arguments: Vec::new(),
+                structural_indices: Vec::new(),
+                descriptor_input: None,
+                result: target_vocabulary::TargetBoundaryResult::Unit,
+                callbacks: Vec::new(),
+            },
+            effect: EffectLink {
+                input: 1,
+                output: 2,
+            },
+            ownership: Vec::new(),
+        });
+
+    let expected_calls = caller.calls.clone();
+    let mut functions = [caller, callee];
+    inline_and_simplify(&mut functions, &environment, |_| false).unwrap();
+    assert_eq!(
+        functions[0].calls.as_slice(),
+        expected_calls.as_slice(),
+        "internal call whose scalar result feeds a foreign-call Home argument must stay un-inlined"
+    );
+}

@@ -421,6 +421,21 @@ fn check_inline_eligibility(
     }) {
         return None;
     }
+    // Foreign calls that consume this call's scalar result via a durable home
+    // verify in Stage 09 (`scalar_call_result_producer`) that `call_op` still
+    // owns a call contract in `caller.calls`. Keep the call un-inlined so
+    // foreign-call argument custody stays intact.
+    if caller.normalized_foreign_calls.iter().any(|record| {
+        record.call.scalar_arguments.iter().any(|argument| {
+            matches!(
+                argument.source,
+                target_vocabulary::TargetUnitScalarArgumentSource::Home(home)
+                    if home.defining_operation == call_op
+            )
+        })
+    }) {
+        return None;
+    }
 
     // Preserve any work settled on the call instruction only when edges are empty
     // and all settled sites belong to `call_op`.
@@ -635,7 +650,11 @@ fn instruction_is_inline_safe(
         SelectedInstructionKind::SaveFloatingControl { .. }
         | SelectedInstructionKind::RestoreFloatingControl { .. }
         | SelectedInstructionKind::HostedReadByte { .. }
-        | SelectedInstructionKind::HostedWriteByteI32 { .. } => false,
+        | SelectedInstructionKind::HostedWriteByteI32 { .. }
+        // Stage 14 resolves `ImageAddress` byte literals against the owning
+        // function's publication facts and requires `row.operation == literal.operation`,
+        // so a callee that references a byte literal cannot be inlined into a caller.
+        | SelectedInstructionKind::ImageAddress { .. } => false,
         SelectedInstructionKind::Store64 { slot, .. }
         | SelectedInstructionKind::FrameAddress { slot, .. } => match slot {
             FrameStorageSlotId::Local(local) => slot_map.contains_key(&local),

@@ -739,7 +739,11 @@ pub(crate) fn footprint(
         | Kind::SignExtendI32
         | Kind::ZeroExtendU32
         | Kind::BitwiseNotI64
-        | exact_add_or_sub_pair_pattern!(..) => (vec![0], vec![1], false),
+        | exact_add_or_sub_pair_pattern!(..)
+        | Kind::ShiftLeftI64Immediate { .. }
+        | Kind::ShiftRightU64Immediate { .. }
+        | Kind::ShiftRightI64Immediate { .. }
+        | Kind::BitwiseAndI64Mask { .. } => (vec![0], vec![1], false),
         Kind::ExtendIntegerWord(_) => (vec![0], vec![1], true),
         Kind::CompareI64Zero | Kind::CompareI64Immediate { .. } => (vec![0], vec![], true),
         Kind::CompareI64 => (vec![0, 1], vec![], true),
