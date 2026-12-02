@@ -55,7 +55,7 @@ access, or an OS that breaks its contract.
 
 ## Machines
 
-![Seraphine turning a brass junction dial on a sunlit circular state-graph table as luminous golden spheres glide through arched gates alongside two Om bots](wiki/assets/readme/machines-state-graph.jpg)
+![Compile-time crash contract proof: unguarded call to divide() is refused; guarded transition proves enemy_count != 0 and emits crash-free code](wiki/assets/readme/machines-proof.svg)
 
 A machine defines behavior, its inputs, and its contract. It can look like an
 ordinary function, but its contract is checked across calls. Here division may
@@ -112,7 +112,6 @@ tail loops carry values and ownership without growing the call stack.
 
 ## Data
 
-![Seraphine holding up a glowing golden crystal prism beside a sunlit glass-and-oak specimen cabinet while two Om bots measure slots with brass calipers and align ceramic tiles](wiki/assets/readme/data-layouts.jpg)
 
 The `data` keyword is the only way to describe data in Omega. A declaration
 holds fields or cases, never both. Common fields belong in a record holding
@@ -159,7 +158,6 @@ and [irrefutable bindings](wiki/spec/language/patterns.md#irrefutable-data-bindi
 
 ## Domains and invariants
 
-![Seraphine gently pausing a sheepish Om bot holding a crooked stone block while two other Om bots align blocks cleanly along a glowing golden state-machine ring](wiki/assets/readme/domains-prover-inspection.jpg)
 
 The data declaration's `requires` keeps every valid player's health
 between 0 and 100. Named domains describe further facts: a player may respawn only
@@ -284,7 +282,7 @@ The numbered Command schema with its nested sum is not automatically eligible fo
 
 ## Reach Reporting
 
-![Three arched Cathedral portals where a single glowing golden reach path opens only the permitted center portal while the other two stay sealed behind frosted glass](wiki/assets/readme/reach-reporting.jpg)
+![Queryable call reachability graph flagging hidden transitive Filesystem access across dependencies before build](wiki/assets/readme/reach-proof.svg)
 
 A save-game operation needs to write its supplied file. It does not need to
 upload the save or launch another process:
@@ -313,7 +311,6 @@ promises neither happens. Neither grants extra service access.
 
 ## Trust Boundaries
 
-![The Open-Case Kernel Module behind a clear optical glass partition with a keyed brass aperture on a sunlit Cathedral workbench, with a curious Om bot peeking over the untrusted side](wiki/assets/readme/trust-boundaries.jpg)
 
 Omega can check calls into a foreign library, but it cannot prove that the
 library obeys its declared contract.
@@ -365,7 +362,6 @@ and [reach contracts](wiki/spec/language/effects.md).
 
 ## Checked Inline Assembly
 
-![Seraphine seated at a sunlit Cathedral workbench using brass tweezers beneath a magnifying lens to place a golden pin into an open-case ceramic register module while an Om bot holds a tray of spare pins](wiki/assets/readme/checked-inline-assembly.jpg)
 
 Omega supports checkable inline assembly. You may only write assembly that the
 compiler can prove is safe.
@@ -418,7 +414,6 @@ clobbers are inferred.
 
 ## Hardware access
 
-![Hands resting beside an open-case titanium-and-ceramic hardware module with keyed gold edge connectors, a sapphire isolator, a tiled memory grid, and seated brass interlocks](wiki/assets/readme/hardware-module.jpg)
 
 Memory of the same size does not always allow the same operations.
 Assume the platform's `DeviceRegisters` domain selects a policy for a
@@ -466,7 +461,7 @@ and [provider selection under build policy](wiki/language_guide/chapter_19_capab
 
 ## Fleet orchestration
 
-![Seraphine and small Om builder bots orchestrating a miniature glowing Cathedral and city bridge model inside a sunlit Cathedral atelier](wiki/assets/readme/fleet-orchestration.jpg)
+![Cross-service fleet orchestration proof catching an indirect Logging bypass and proving every route to My Account passes through Authorization](wiki/assets/readme/fleet-proof.svg)
 
 Since an Omega Application can use the compiler as a library, a normal Omega app can orchestrate complex multi-binary build flows.
 
@@ -556,7 +551,6 @@ subsystem routing, optional source rewriting and independent validator selection
 
 ## Compiler Pipeline
 
-![Sunlit Cathedral workbench showing the Omega compiler pipeline: an open state-machine manuscript refracting through a hovering golden Psi crystal into a forged native machine core and an Om bot running the interpreter](wiki/assets/readme/compiler-pipeline.jpg)
 
 Omega checks source and publishes **Psi** in memory. The same compilation can
 pass that program directly to the native compiler or prepare it for the Psi

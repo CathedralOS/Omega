@@ -1,0 +1,224 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 480" width="1000" height="480">
+  
+  <defs>
+    <filter id="sh" x="-15%" y="-15%" width="130%" height="140%">
+      <feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#4e3b2c" flood-opacity="0.14"/>
+    </filter>
+    <filter id="gGold" filterUnits="userSpaceOnUse" x="0" y="0" width="1000" height="480">
+      <feGaussianBlur stdDeviation="5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="gBurg" filterUnits="userSpaceOnUse" x="0" y="0" width="1000" height="480">
+      <feGaussianBlur stdDeviation="5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="gSage" filterUnits="userSpaceOnUse" x="0" y="0" width="1000" height="480">
+      <feGaussianBlur stdDeviation="5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <linearGradient id="ivory" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fffdf9" stop-opacity="0.96"/><stop offset="100%" stop-color="#faf3e8" stop-opacity="0.92"/>
+    </linearGradient>
+    <linearGradient id="goldCard" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fff9ec" stop-opacity="0.97"/><stop offset="100%" stop-color="#fcedcf" stop-opacity="0.93"/>
+    </linearGradient>
+    <linearGradient id="burgCard" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fff4f4" stop-opacity="0.97"/><stop offset="100%" stop-color="#fbe3e4" stop-opacity="0.93"/>
+    </linearGradient>
+    <linearGradient id="sageCard" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f4fbf7" stop-opacity="0.97"/><stop offset="100%" stop-color="#e1f3e8" stop-opacity="0.93"/>
+    </linearGradient>
+    <linearGradient id="scanRib" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#ffd98a" stop-opacity="0"/>
+      <stop offset="80%" stop-color="#ffd98a" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#df9b28" stop-opacity="0.88"/>
+    </linearGradient>
+    <clipPath id="clip"><rect x="0" y="0" width="1000" height="480" rx="16"/></clipPath>
+    <radialGradient id="haloGold" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffe599" stop-opacity="0.95"/>
+      <stop offset="45%" stop-color="#e5a229" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#e5a229" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="haloBurg" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ff9ca2" stop-opacity="0.92"/>
+      <stop offset="45%" stop-color="#a8323a" stop-opacity="0.52"/>
+      <stop offset="100%" stop-color="#a8323a" stop-opacity="0"/>
+    </radialGradient>
+    <g id="starOrbGold">
+      <circle cx="0" cy="0" r="24" fill="url(#haloGold)"/>
+      <path d="M 0 -17 L 2.8 -2.8 L 17 0 L 2.8 2.8 L 0 17 L -2.8 2.8 L -17 0 L -2.8 -2.8 Z" fill="#fffaf0"/>
+      <circle cx="0" cy="0" r="8.5" fill="#d89624"/>
+      <circle cx="-2.2" cy="-2.2" r="3.2" fill="#ffffff"/>
+    </g>
+    <g id="orbBurg">
+      <circle cx="0" cy="0" r="24" fill="url(#haloBurg)"/>
+      <circle cx="0" cy="0" r="9.5" fill="#a03239"/>
+      <circle cx="-2.2" cy="-2.2" r="3.4" fill="#fff5f5"/>
+    </g>
+  </defs>
+
+  <defs>
+    <!-- Exact mathematical paths shared by both the visible grooves/beams AND <animateMotion> -->
+    <path id="m_p1" d="M 278 232 L 382 232"/>
+    <path id="m_p2_top" d="M 248 205 C 296 205, 304 156, 356 156 L 620 156 C 674 156, 686 208, 744 208"/>
+    <path id="m_p2_bot" d="M 248 259 C 296 259, 304 306, 356 306 L 644 306 C 686 306, 696 256, 744 256"/>
+  </defs>
+  <style>
+    
+    .serif { font-family: Georgia, "Source Serif 4", "Times New Roman", serif; }
+    .sans  { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hanken Grotesk", sans-serif; }
+    .mono  { font-family: ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace; }
+    .groove { fill: none; stroke: #d8cbb8; stroke-width: 7; stroke-linecap: round; stroke-linejoin: round; }
+
+    @keyframes showP1 { 0%,46% { opacity:1; } 50%,96% { opacity:0; } 100% { opacity:1; } }
+    @keyframes showP2 { 0%,46% { opacity:0; } 50%,96% { opacity:1; } 100% { opacity:0; } }
+    @keyframes traceP1 {
+      0%   { stroke-dashoffset: 100; }
+      18%  { stroke-dashoffset: 0; }
+      46%  { stroke-dashoffset: 0; }
+      50%,100% { stroke-dashoffset: 100; }
+    }
+    @keyframes traceP2 {
+      0%,50% { stroke-dashoffset: 100; }
+      74%    { stroke-dashoffset: 0; }
+      96%    { stroke-dashoffset: 0; }
+      100%   { stroke-dashoffset: 100; }
+    }
+    @keyframes hitPulse {
+      0%,16% { opacity:0; }
+      20%,46% { opacity:1; }
+      50%,100% { opacity:0; }
+    }
+    @keyframes provedPulse {
+      0%,72% { opacity:0; }
+      76%,96% { opacity:1; }
+      100% { opacity:0; }
+    }
+    .p1 { animation: showP1 8s ease-in-out infinite; }
+    .p2 { animation: showP2 8s ease-in-out infinite; }
+    .beam1 { fill:none; stroke:#a03239; stroke-width:5.5; stroke-linecap:round; stroke-dasharray:100; animation: traceP1 8s cubic-bezier(.4,0,.2,1) infinite; }
+    .beam2 { fill:none; stroke:#2e7d52; stroke-width:5.5; stroke-linecap:round; stroke-dasharray:100; animation: traceP2 8s cubic-bezier(.4,0,.2,1) infinite; }
+    .hit { animation: hitPulse 8s ease-in-out infinite; }
+    .ok  { animation: provedPulse 8s ease-in-out infinite; }
+  </style>
+  <g clip-path="url(#clip)">
+    <image href="data:image/jpeg;base64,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" x="0" y="0" width="1000" height="480" preserveAspectRatio="xMidYMid slice"/>
+
+    <!-- ==================== PHASE 1: UNGUARDED CALL ==================== -->
+    <g class="p1">
+      <g filter="url(#sh)">
+        <rect x="24" y="20" width="952" height="72" rx="16" fill="url(#ivory)" stroke="#cfa96e" stroke-opacity="0.7" stroke-width="1.6"/>
+        <text class="sans" x="48" y="45" font-size="12" font-weight="700" letter-spacing="1.6" fill="#6b5b52">MACHINES  ·  CRASH CONTRACTS</text>
+        <text class="serif" x="48" y="75" font-size="24" font-weight="700" fill="#231e1c">Unguarded call to divide(dmg, n)</text>
+        <rect x="742" y="36" width="210" height="40" rx="20" fill="url(#burgCard)" stroke="#a03239" stroke-width="1.8"/>
+        <text class="sans" x="847" y="61" text-anchor="middle" font-size="13" font-weight="700" letter-spacing="0.8" fill="#a03239">COMPILE-TIME REFUSED</text>
+      </g>
+
+      <!-- Track grooves + exact glowing beam -->
+      <use href="#m_p1" class="groove"/>
+      <use href="#m_p1" class="beam1" pathLength="100" filter="url(#gBurg)"/>
+      <path d="M 664 232 L 748 232" fill="none" stroke="#c8baa6" stroke-width="4" stroke-dasharray="10 9" stroke-linecap="round"/>
+
+      <!-- Left: Caller -->
+      <g filter="url(#sh)">
+        <rect x="36" y="160" width="242" height="144" rx="16" fill="url(#ivory)" stroke="#c89a4a" stroke-width="2.2"/>
+        <text class="mono" x="157" y="208" text-anchor="middle" font-size="20" font-weight="700" fill="#231e1c">distribute()</text>
+        <text class="mono" x="157" y="242" text-anchor="middle" font-size="16" fill="#5e4f47">n: u32 (maybe 0)</text>
+        <text class="sans" x="157" y="278" text-anchor="middle" font-size="15" font-weight="700" fill="#2e7d52">promises: no crash</text>
+      </g>
+
+      <!-- Center: Callee gate -->
+      <g filter="url(#sh)">
+        <rect x="386" y="144" width="278" height="176" rx="16" fill="url(#burgCard)" stroke="#a03239" stroke-width="2.6"/>
+        <text class="mono" x="525" y="190" text-anchor="middle" font-size="21" font-weight="700" fill="#231e1c">divide(dmg, n)</text>
+        <text class="mono" x="525" y="226" text-anchor="middle" font-size="16" font-weight="600" fill="#a03239">crashes? Trap (n == 0)</text>
+        <g class="hit">
+          <rect x="424" y="254" width="202" height="38" rx="19" fill="#a03239"/>
+          <text class="sans" x="525" y="278" text-anchor="middle" font-size="14" font-weight="700" letter-spacing="0.5" fill="#fffdf9">UNPROVED: n != 0</text>
+        </g>
+      </g>
+
+      <!-- Right: Blocked binary -->
+      <g filter="url(#sh)">
+        <rect x="756" y="172" width="208" height="120" rx="16" fill="url(#ivory)" stroke="#c4b5a2" stroke-width="1.8" opacity="0.88"/>
+        <text class="sans" x="860" y="224" text-anchor="middle" font-size="20" font-weight="700" fill="#6b5b52">Native Binary</text>
+        <text class="sans" x="860" y="256" text-anchor="middle" font-size="16" font-weight="700" fill="#a03239">blocked</text>
+      </g>
+
+      <!-- Exact-path orb via <animateMotion> -->
+      <use href="#orbBurg">
+        <animateMotion dur="8s" repeatCount="indefinite" keyPoints="0;1;1;0" keyTimes="0;0.18;0.48;1" calcMode="spline" keySplines="0.4 0 0.2 1; 0 0 1 1; 0 0 1 1">
+          <mpath href="#m_p1"/>
+        </animateMotion>
+      </use>
+
+      <!-- Clean bottom verdict -->
+      <g filter="url(#sh)">
+        <rect x="36" y="376" width="928" height="74" rx="16" fill="url(#burgCard)" stroke="#a03239" stroke-width="2"/>
+        <text class="mono" x="62" y="408" font-size="16" font-weight="700" fill="#7e262c">error: divide() may Trap when n == 0, but caller promises no crash</text>
+        <text class="serif" x="62" y="436" font-size="17" fill="#231e1c">Branch on n == 0 to prove n != 0, or declare crashes? Trap.</text>
+      </g>
+    </g>
+
+    <!-- ==================== PHASE 2: GUARDED TRANSITION ==================== -->
+    <g class="p2">
+      <g filter="url(#sh)">
+        <rect x="24" y="20" width="952" height="72" rx="16" fill="url(#ivory)" stroke="#cfa96e" stroke-opacity="0.7" stroke-width="1.6"/>
+        <text class="sans" x="48" y="45" font-size="12" font-weight="700" letter-spacing="1.6" fill="#6b5b52">MACHINES  ·  CRASH CONTRACTS</text>
+        <text class="serif" x="48" y="75" font-size="24" font-weight="700" fill="#231e1c">Guarded with transition n == 0</text>
+        <rect x="766" y="36" width="186" height="40" rx="20" fill="url(#sageCard)" stroke="#2e7d52" stroke-width="1.8"/>
+        <text class="sans" x="859" y="61" text-anchor="middle" font-size="13" font-weight="700" letter-spacing="0.8" fill="#2e7d52">PROVED NO-CRASH</text>
+      </g>
+
+      <!-- Smooth curved grooves + exact glowing beams + orbs behind cards so orbs cleanly enter/exit boxes -->
+      <use href="#m_p2_top" class="groove"/>
+      <use href="#m_p2_bot" class="groove"/>
+      <use href="#m_p2_top" class="beam2" pathLength="100" filter="url(#gSage)"/>
+      <use href="#m_p2_bot" class="beam2" pathLength="100" filter="url(#gSage)"/>
+      <use href="#starOrbGold">
+        <animateMotion dur="8s" repeatCount="indefinite" keyPoints="0;0;1;1" keyTimes="0;0.50;0.74;1" calcMode="spline" keySplines="0 0 1 1; 0.4 0 0.2 1; 0 0 1 1">
+          <mpath href="#m_p2_top"/>
+        </animateMotion>
+      </use>
+      <use href="#starOrbGold">
+        <animateMotion dur="8s" repeatCount="indefinite" keyPoints="0;0;1;1" keyTimes="0;0.50;0.74;1" calcMode="spline" keySplines="0 0 1 1; 0.4 0 0.2 1; 0 0 1 1">
+          <mpath href="#m_p2_bot"/>
+        </animateMotion>
+      </use>
+
+      <!-- Left: transition -->
+      <g filter="url(#sh)">
+        <rect x="36" y="168" width="212" height="128" rx="16" fill="url(#goldCard)" stroke="#d89624" stroke-width="2.4"/>
+        <text class="mono" x="142" y="220" text-anchor="middle" font-size="21" font-weight="700" fill="#9c6b1c">transition</text>
+        <text class="mono" x="142" y="256" text-anchor="middle" font-size="19" font-weight="700" fill="#231e1c">n == 0</text>
+      </g>
+
+      <!-- Top branch -->
+      <g filter="url(#sh)">
+        <rect x="356" y="114" width="268" height="84" rx="16" fill="url(#sageCard)" stroke="#2e7d52" stroke-width="2.2"/>
+        <text class="mono" x="490" y="152" text-anchor="middle" font-size="20" font-weight="700" fill="#2e7d52">true -&gt; 0</text>
+        <text class="sans" x="490" y="180" text-anchor="middle" font-size="14" fill="#5e4f47">returns immediately</text>
+      </g>
+
+      <!-- Bottom branch -->
+      <g filter="url(#sh)">
+        <rect x="356" y="246" width="288" height="114" rx="16" fill="url(#sageCard)" stroke="#2e7d52" stroke-width="2.4"/>
+        <text class="mono" x="500" y="286" text-anchor="middle" font-size="18" font-weight="700" fill="#231e1c">false -&gt; divide(dmg, n)</text>
+        <rect x="412" y="306" width="176" height="34" rx="17" fill="#2e7d52"/>
+        <text class="sans" x="500" y="328" text-anchor="middle" font-size="14" font-weight="700" fill="#fffdf9">fact: n != 0</text>
+      </g>
+
+      <!-- Right: Proved -->
+      <g filter="url(#sh)">
+        <rect x="748" y="164" width="216" height="136" rx="16" fill="url(#sageCard)" stroke="#2e7d52" stroke-width="2.8"/>
+        <text class="sans" x="856" y="218" text-anchor="middle" font-size="22" font-weight="700" fill="#2e7d52">No-Crash</text>
+        <text class="sans" x="856" y="248" text-anchor="middle" font-size="22" font-weight="700" fill="#2e7d52">Proved</text>
+        <text class="sans" x="856" y="280" text-anchor="middle" font-size="14" font-weight="600" fill="#2e7d52">0 traps · 0 checks</text>
+      </g>
+
+      <!-- Clean bottom verdict -->
+      <g filter="url(#sh)">
+        <rect x="36" y="376" width="928" height="74" rx="16" fill="url(#sageCard)" stroke="#2e7d52" stroke-width="2"/>
+        <text class="mono" x="62" y="408" font-size="16" font-weight="700" fill="#2e7d52">ok: distribute() proved crash-free across every branch</text>
+        <text class="serif" x="62" y="436" font-size="17" fill="#231e1c">Compile-time proof — not an exception handler or runtime assert.</text>
+      </g>
+    </g>
+  </g>
+</svg>

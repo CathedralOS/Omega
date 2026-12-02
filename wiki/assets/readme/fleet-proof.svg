@@ -1,0 +1,151 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 480" width="1000" height="480">
+  
+  <defs>
+    <filter id="sh" x="-15%" y="-15%" width="130%" height="140%">
+      <feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#4e3b2c" flood-opacity="0.14"/>
+    </filter>
+    <linearGradient id="ivory" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fffdf9" stop-opacity="0.96"/><stop offset="100%" stop-color="#faf3e8" stop-opacity="0.92"/>
+    </linearGradient>
+    <linearGradient id="goldCard" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fff9ec" stop-opacity="0.97"/><stop offset="100%" stop-color="#fcedcf" stop-opacity="0.93"/>
+    </linearGradient>
+    <linearGradient id="burgCard" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fff4f4" stop-opacity="0.97"/><stop offset="100%" stop-color="#fbe3e4" stop-opacity="0.93"/>
+    </linearGradient>
+    <linearGradient id="sageCard" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f4fbf7" stop-opacity="0.97"/><stop offset="100%" stop-color="#e1f3e8" stop-opacity="0.93"/>
+    </linearGradient>
+    <linearGradient id="scanRib" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#ffd98a" stop-opacity="0"/>
+      <stop offset="80%" stop-color="#ffd98a" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#df9b28" stop-opacity="0.90"/>
+    </linearGradient>
+    <radialGradient id="haloGold" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffe8a3" stop-opacity="0.95"/>
+      <stop offset="48%" stop-color="#e5a229" stop-opacity="0.50"/>
+      <stop offset="100%" stop-color="#e5a229" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="haloBurg" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ff9ca2" stop-opacity="0.92"/>
+      <stop offset="48%" stop-color="#a8323a" stop-opacity="0.48"/>
+      <stop offset="100%" stop-color="#a8323a" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="clip"><rect x="0" y="0" width="1000" height="480" rx="16"/></clipPath>
+  </defs>
+
+  <style>
+    
+    .serif { font-family: Georgia, "Source Serif 4", "Times New Roman", serif; }
+    .sans  { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hanken Grotesk", sans-serif; }
+    .mono  { font-family: ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace; }
+    .groove { fill: none; stroke: #d8cbb8; stroke-width: 7; stroke-linecap: round; stroke-linejoin: round; }
+
+    @keyframes fp1 { 0%,46% { opacity:1; } 50%,96% { opacity:0; } 100% { opacity:1; } }
+    @keyframes fp2 { 0%,46% { opacity:0; } 50%,96% { opacity:1; } 100% { opacity:0; } }
+    @keyframes fBadBeam  { 0% { stroke-dashoffset:100; } 24% { stroke-dashoffset:0; } 46% { stroke-dashoffset:0; } 50%,100% { stroke-dashoffset:100; } }
+    @keyframes fGoodBeam { 0%,50% { stroke-dashoffset:100; } 74% { stroke-dashoffset:0; } 96% { stroke-dashoffset:0; } 100% { stroke-dashoffset:100; } }
+    .fp1 { animation: fp1 8s ease-in-out infinite; }
+    .fp2 { animation: fp2 8s ease-in-out infinite; }
+    .badBeam  { fill:none; stroke:#a03239; stroke-width:6; stroke-linecap:round; stroke-dasharray:100 100; animation: fBadBeam 8s cubic-bezier(.4,0,.2,1) infinite; }
+    .goodBeam { fill:none; stroke:#2e7d52; stroke-width:6; stroke-linecap:round; stroke-dasharray:100 100; animation: fGoodBeam 8s cubic-bezier(.4,0,.2,1) infinite; }
+  </style>
+  <g clip-path="url(#clip)">
+    <image href="data:image/jpeg;base64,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" x="0" y="0" width="1000" height="480" preserveAspectRatio="xMidYMid slice"/>
+
+    <!-- PHASE 1: INDIRECT BYPASS -->
+    <g class="fp1">
+      <g filter="url(#sh)">
+        <rect x="24" y="20" width="952" height="72" rx="16" fill="url(#ivory)" stroke="#cfa96e" stroke-opacity="0.7" stroke-width="1.6"/>
+        <text class="sans" x="48" y="45" font-size="12" font-weight="700" letter-spacing="1.6" fill="#6b5b52">FLEET ORCHESTRATION  ·  CROSS-SERVICE PROOF</text>
+        <text class="serif" x="48" y="75" font-size="24" font-weight="700" fill="#231e1c">Every route to My Account must pass Authorization</text>
+        <rect x="782" y="36" width="170" height="40" rx="20" fill="url(#burgCard)" stroke="#a03239" stroke-width="1.8"/>
+        <text class="sans" x="867" y="61" text-anchor="middle" font-size="13" font-weight="700" letter-spacing="0.8" fill="#a03239">BYPASS BLOCKED</text>
+      </g>
+
+      <path d="M 224 210 C 288 210, 304 158, 376 158 L 624 158 C 696 158, 712 210, 772 210" class="groove"/>
+      <path d="M 224 256 C 288 256, 304 304, 376 304 L 624 304 C 696 304, 712 256, 772 256" class="groove"/>
+      <path d="M 224 256 C 288 256, 304 304, 376 304 L 624 304 C 696 304, 712 256, 772 256" class="badBeam" pathLength="100"/>
+      <g>
+      <circle cx="0" cy="0" r="24" fill="url(#haloBurg)"/>
+      <circle cx="0" cy="0" r="9.5" fill="#a03239"/>
+      <circle cx="-2.2" cy="-2.2" r="3.4" fill="#fff5f5"/>
+      <animateMotion dur="8s" repeatCount="indefinite" path="M 224 256 C 288 256, 304 304, 376 304 L 624 304 C 696 304, 712 256, 772 256" keyPoints="0;1;1;0" keyTimes="0;0.24;0.48;1" calcMode="spline" keySplines="0.4 0 0.2 1; 0 0 1 1; 0 0 1 1"/>
+    </g>
+
+      <g filter="url(#sh)">
+        <rect x="36" y="180" width="188" height="106" rx="16" fill="url(#ivory)" stroke="#d89624" stroke-width="2.4"/>
+        <text class="sans" x="130" y="241" text-anchor="middle" font-size="21" font-weight="700" fill="#231e1c">Public API</text>
+      </g>
+      <g filter="url(#sh)">
+        <rect x="376" y="114" width="248" height="88" rx="16" fill="url(#sageCard)" stroke="#2e7d52" stroke-width="2.2"/>
+        <text class="sans" x="500" y="166" text-anchor="middle" font-size="21" font-weight="700" fill="#2e7d52">Authorization</text>
+      </g>
+      <g filter="url(#sh)">
+        <rect x="376" y="260" width="248" height="88" rx="16" fill="url(#burgCard)" stroke="#a03239" stroke-width="2.8"/>
+        <text class="sans" x="500" y="299" text-anchor="middle" font-size="21" font-weight="700" fill="#7e262c">Logging</text>
+        <text class="sans" x="500" y="328" text-anchor="middle" font-size="14" font-weight="700" fill="#a03239">unconfined socket</text>
+      </g>
+      <g filter="url(#sh)">
+        <rect x="776" y="180" width="188" height="106" rx="16" fill="url(#burgCard)" stroke="#a03239" stroke-width="2.4"/>
+        <text class="sans" x="870" y="241" text-anchor="middle" font-size="21" font-weight="700" fill="#231e1c">My Account</text>
+      </g>
+
+      <g filter="url(#sh)">
+        <rect x="36" y="376" width="928" height="74" rx="16" fill="url(#burgCard)" stroke="#a03239" stroke-width="2"/>
+        <text class="mono" x="62" y="408" font-size="15.5" font-weight="700" fill="#7e262c">violation: removing Authorization leaves Public API -&gt; Logging -&gt; My Account</text>
+        <text class="serif" x="62" y="436" font-size="17" fill="#231e1c">The release application blocks the fleet build before deployment.</text>
+      </g>
+    </g>
+
+    <!-- PHASE 2: CONFINED & PROVED -->
+    <g class="fp2">
+      <g filter="url(#sh)">
+        <rect x="24" y="20" width="952" height="72" rx="16" fill="url(#ivory)" stroke="#cfa96e" stroke-opacity="0.7" stroke-width="1.6"/>
+        <text class="sans" x="48" y="45" font-size="12" font-weight="700" letter-spacing="1.6" fill="#6b5b52">FLEET ORCHESTRATION  ·  CROSS-SERVICE PROOF</text>
+        <text class="serif" x="48" y="75" font-size="24" font-weight="700" fill="#231e1c">Confined transport leaves zero bypass routes</text>
+        <rect x="752" y="36" width="200" height="40" rx="20" fill="url(#sageCard)" stroke="#2e7d52" stroke-width="1.8"/>
+        <text class="sans" x="852" y="61" text-anchor="middle" font-size="13" font-weight="700" letter-spacing="0.8" fill="#2e7d52">FLEET POLICY PROVED</text>
+      </g>
+
+      <path d="M 224 210 C 288 210, 304 158, 376 158 L 624 158 C 696 158, 712 210, 772 210" class="groove"/>
+      <path d="M 224 210 C 288 210, 304 158, 376 158 L 624 158 C 696 158, 712 210, 772 210" class="goodBeam" pathLength="100"/>
+      <path d="M 224 256 C 288 256, 304 304, 376 304" class="groove" opacity="0.6"/>
+      <g>
+      <circle cx="0" cy="0" r="24" fill="url(#haloGold)"/>
+      <path d="M 0 -16 L 2.6 -2.6 L 16 0 L 2.6 2.6 L 0 16 L -2.6 2.6 L -16 0 L -2.6 -2.6 Z" fill="#fffaf0"/>
+      <circle cx="0" cy="0" r="8" fill="#d89624"/>
+      <circle cx="-2" cy="-2" r="3" fill="#ffffff"/>
+      <animateMotion dur="8s" repeatCount="indefinite" path="M 224 210 C 288 210, 304 158, 376 158 L 624 158 C 696 158, 712 210, 772 210" keyPoints="0;0;1;1" keyTimes="0;0.50;0.74;1" calcMode="spline" keySplines="0 0 1 1; 0.4 0 0.2 1; 0 0 1 1"/>
+    </g>
+
+      <line x1="690" y1="274" x2="714" y2="298" stroke="#b6a28a" stroke-width="3.2" stroke-linecap="round"/>
+      <line x1="714" y1="274" x2="690" y2="298" stroke="#b6a28a" stroke-width="3.2" stroke-linecap="round"/>
+
+      <g filter="url(#sh)">
+        <rect x="36" y="180" width="188" height="106" rx="16" fill="url(#sageCard)" stroke="#2e7d52" stroke-width="2.4"/>
+        <text class="sans" x="130" y="241" text-anchor="middle" font-size="21" font-weight="700" fill="#231e1c">Public API</text>
+      </g>
+      <g filter="url(#sh)">
+        <rect x="376" y="114" width="248" height="88" rx="16" fill="url(#sageCard)" stroke="#2e7d52" stroke-width="2.8"/>
+        <text class="sans" x="500" y="153" text-anchor="middle" font-size="21" font-weight="700" fill="#2e7d52">Authorization</text>
+        <text class="sans" x="500" y="182" text-anchor="middle" font-size="14" font-weight="700" fill="#2e7d52">only valid gate</text>
+      </g>
+      <g filter="url(#sh)">
+        <rect x="376" y="260" width="248" height="88" rx="16" fill="url(#ivory)" stroke="#c4b5a2" stroke-width="1.8" opacity="0.92"/>
+        <text class="sans" x="500" y="299" text-anchor="middle" font-size="21" font-weight="600" fill="#6b5b52">Logging</text>
+        <text class="sans" x="500" y="328" text-anchor="middle" font-size="14" font-weight="700" fill="#2e7d52">confined to declared peers</text>
+      </g>
+      <g filter="url(#sh)">
+        <rect x="776" y="180" width="188" height="106" rx="16" fill="url(#sageCard)" stroke="#2e7d52" stroke-width="2.4"/>
+        <text class="sans" x="870" y="241" text-anchor="middle" font-size="21" font-weight="700" fill="#231e1c">My Account</text>
+      </g>
+
+      <g filter="url(#sh)">
+        <rect x="36" y="376" width="928" height="74" rx="16" fill="url(#sageCard)" stroke="#2e7d52" stroke-width="2"/>
+        <text class="mono" x="62" y="408" font-size="15.5" font-weight="700" fill="#2e7d52">ok: route exists (Public API -&gt; Authorization -&gt; My Account); 0 bypass routes</text>
+        <text class="serif" x="62" y="436" font-size="17" fill="#231e1c">Proved across separate service binaries by an Omega release app.</text>
+      </g>
+    </g>
+  </g>
+</svg>
