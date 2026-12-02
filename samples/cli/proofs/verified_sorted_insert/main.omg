@@ -14,7 +14,9 @@ use {omega}/language/core/process_exit.omg;
 // Expected exit: 58 = found positions (3 + 1 + 4 + 1) + grown counts
 // (5 + 6) + live cells sum (1 + 2 + 3 + 5 + 7 + 20).
 
-machine sorted(values: @[i32; 16]) -> bool {
+machine sorted(values: @[i32; 16]) -> bool
+requires true
+{
     check_sorted(values, 15)
 }
 
@@ -237,7 +239,9 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit crashes? T
     }
     // Positions were measured on the seed table, so insert the larger key
     // first: appending 20 keeps the prefix, then 2 shifts the tail right.
-    machine insert_stage(main: @mutable Main) crashes? Trap {
+    machine insert_stage(main: @mutable Main) crashes? Trap
+        requires true
+    {
         let l1: u64 = insert(main, 20, 4, 4, 4);
         let l2: u64 = insert(main, 2, 1, 5, 5);
         transition l1 == 5 && l2 == 6 && main.live == 6 && sorted(@main.values) == true {

@@ -5,7 +5,9 @@ use {omega}/language/core/process_exit.omg;
 // established sortedness.
 
 
-machine sorted(values: @[i32; 16]) -> bool {
+machine sorted(values: @[i32; 16]) -> bool
+requires true
+{
     check_sorted(values, 15)
 }
 
