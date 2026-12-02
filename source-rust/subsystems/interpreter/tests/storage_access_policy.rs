@@ -309,7 +309,7 @@ mod field_regions {
 
     #[test]
     fn a_projected_swap_requires_its_own_permission_and_both_exclusive_borrows() {
-        use BorrowPolarity::{Exclusive, Shared};
+        use extent_contracts::LoanPolarity::{Exclusive, Shared};
         for (take, swap) in [(true, false), (false, true)] {
             let plan = region_plan(FieldAccess::Region {
                 byte_length: 16,
