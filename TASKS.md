@@ -16,6 +16,10 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 ## Lowering, checker, and data-flow
 
+- **BORROWED-CALLBACK-RESULT-RELATIONS.** Forward a [callback’s normal-return guarantee](wiki/spec/language/effects.md#callback-result-relations) through a wrapper taking `x: @u64`. Extend the [scalar forwarding test](source-rust/application/tests/generics/binder_contract_dependencies.rs) so returning `F(x)` proves `ensures F::ensures(x, result)`. Changing only that claim to name an independent borrow `y` must fail at the postcondition. Check the generic binder and a concrete selection, then consume the published guarantee from saved Psi after the producer exits.
+
+- **PLACED-STABLE-TAKE-AND-SWAP.** Carry the [stable field permissions](wiki/spec/resources/access.md#projected-events) for `take` and `swap` through placed scalar and region access. Exercise a field holding a noncopyable resource. Taking it transfers ownership to the caller and leaves the field unreadable until refilled. Swapping it returns the displaced resource and leaves the replacement in the field. Check those outcomes on native and Psi, and refuse a second take before refill or a swap when only take permission was granted.
+
 - **NEGATIVE-TWIN-REASONS.** (covers **REQUIRES-UNIFICATION**) Make each maintained negative program reach its pinned obligation and reject there. Start with a failing positive/negative pair and preserve its input difference and expected diagnostic.
 
 ## Immediate product closure
@@ -29,3 +33,4 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 - **RC-RELEASE-RECORD-AND-CLOSURE.** (covers **RC-BUILD-AND-PACKAGES**, **MACOS-X64-HOST-PROFILE**) Close all six [release gates](wiki/drafts/reference/rust_compiler_completion.md#release-matrix) on one revision across `linux_x86_64`, `linux_arm64`, `macos_arm64`, `macos_x86_64`, `windows_x86_64` and `windows_arm64`. Keep lock, closure, target and acceptance isolated per root. Exercise the [public CLI](wiki/spec/build/command_line.md).
   - Establish repository, source semantics, Build and packages, native matrix, diagnostics and representative programs independently. Record expected outputs, intended rejection reasons and matching-host native runs. Include saved-Psi consumption after the producer exits. A gate with missing coverage stays open.
+  - In the unfiltered six-host run, group failures by the first stage that loses the required fact. Spot-check the callback/borrow and placed-field/ownership combinations above against the programs the run actually selects. If either lacks a positive case or its intended rejection, keep source semantics open and record the missing case with its compiler task.
