@@ -354,7 +354,10 @@ impl CallableApplication {
                     .collect::<Result<Vec<_>, _>>()?
                 };
                 for lifetime in &lifetimes {
-                    if lifetime.origin == CallableLifetimeOrigin::Specialized {
+                    if matches!(
+                        lifetime.origin,
+                        CallableLifetimeOrigin::Specialized | CallableLifetimeOrigin::Rigid
+                    ) {
                         applied_owner = lifetime.region.declaration;
                         continue;
                     }

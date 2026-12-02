@@ -49,10 +49,7 @@ impl TypedTrees {
             }
             capture.conformance_application.trait_scope.scope(self)?
         } else {
-            if caller != authored
-                && (!self.conformance_type_parameters(selecting).is_empty()
-                    || !selecting.lifetime_parameters.is_empty())
-            {
+            if caller != authored && !self.conformance_type_parameters(selecting).is_empty() {
                 return None;
             }
             AppliedTraitScope::from_conformance(self, selecting)?

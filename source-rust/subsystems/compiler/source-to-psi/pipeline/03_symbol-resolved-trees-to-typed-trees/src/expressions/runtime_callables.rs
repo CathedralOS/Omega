@@ -297,6 +297,12 @@ pub(crate) fn callee_is_value(
 
 enum NamedValueSource<'a> {
     Implementation(&'a typed::trait_definition::Conformance),
+    AppliedImplementation {
+        conformance: &'a typed::trait_definition::Conformance,
+        member: symbols::SymbolHandle,
+        arguments: &'a [typed::expression::StaticMachineArgument],
+        lifetime_arguments: &'a [typed::name::Identifier],
+    },
     Machine(symbols::SymbolHandle),
 }
 
@@ -374,11 +380,21 @@ fn named_value_source<'a>(
         else {
             return Err("applied named machine value lost its static application");
         };
-        if applied
-            .application
-            .as_deref()
-            .is_some_and(|app| app.member.is_valid())
+        if let Some(app) = applied.application.as_deref()
+            && app.member.is_valid()
         {
+            if nodes.is_valid(applied.symbol)
+                && program.symbols.get(applied.symbol).kind == symbols::SymbolKind::Conformance
+                && let Some(conformance) = program.conformance_by_symbol(applied.symbol)
+                && let Some(member_arg) = program.expression_table.static_member(app.member)
+            {
+                return Ok(Some(NamedValueSource::AppliedImplementation {
+                    conformance,
+                    member: member_arg.symbol,
+                    arguments: &app.arguments,
+                    lifetime_arguments: &app.lifetime_arguments,
+                }));
+            }
             return Ok(None);
         }
         return Ok((nodes.is_valid(applied.symbol)
@@ -604,6 +620,85 @@ pub(crate) fn prepare_named_value(
                 // retaining that row's separate executable realization.
                 program
                     .named_conformance_member(conformance.symbol, path.symbol)
+                    .map_err(|reason| {
+                        Diagnostic::error(format!(
+                            "named machine value has no exact implementation requirement: {reason}"
+                        ))
+                        .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
+                        .with_source_span(program.expression_table.source_span(value))
+                    })?
+                    .ok_or_else(|| {
+                        Diagnostic::error("named machine value lost its selected implementation")
+                            .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
+                            .with_source_span(program.expression_table.source_span(value))
+                    })?
+                    .1
+            };
+            (row.realization_machine, conformance.symbol, row.requirement)
+        }
+        Some(NamedValueSource::AppliedImplementation {
+            conformance,
+            member,
+            arguments,
+            lifetime_arguments,
+        }) => {
+            let references = arguments
+                .iter()
+                .map(|argument| {
+                    if program
+                        .type_reference_table
+                        .contains_type_reference(argument.type_reference)
+                    {
+                        Ok(argument.type_reference)
+                    } else {
+                        Err(Diagnostic::error(
+                            "applied named machine value argument has no retained type reference",
+                        )
+                        .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
+                        .with_source_span(program.expression_table.source_span(value)))
+                    }
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let scope = typed::trait_definition::AppliedTraitScope::from_conformance_application(
+                program,
+                conformance,
+                typed::trait_definition::TraitApplicationArguments {
+                    lexical_owner,
+                    enclosing_data_applications: &[],
+                    arguments: &references,
+                    lifetimes: lifetime_arguments,
+                },
+            )
+            .ok_or_else(|| {
+                Diagnostic::error(
+                    "named machine value has no exact implementation requirement: applied conformance lost its trait scope",
+                )
+                .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
+                .with_source_span(program.expression_table.source_span(value))
+            })?;
+            let row = if let Some(machine) = program.machine_by_own_or_state_symbol(member) {
+                let mut rows = conformance
+                    .rows
+                    .iter()
+                    .filter(|row| row.realization_machine == machine.symbol);
+                let row = rows.next().ok_or_else(|| {
+                    Diagnostic::error(
+                        "named machine value lost its exact implementation requirement row",
+                    )
+                    .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
+                    .with_source_span(program.expression_table.source_span(value))
+                })?;
+                if rows.next().is_some() {
+                    return Err(Diagnostic::error(
+                        "named machine value has ambiguous implementation requirement rows",
+                    )
+                    .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
+                    .with_source_span(program.expression_table.source_span(value)));
+                }
+                row
+            } else {
+                program
+                    .named_conformance_member_at(conformance.symbol, member, Some(scope))
                     .map_err(|reason| {
                         Diagnostic::error(format!(
                             "named machine value has no exact implementation requirement: {reason}"

@@ -685,6 +685,23 @@ impl TypedTrees {
         )
     }
 
+    pub fn runtime_callable_contract_identity_with_lifetimes(
+        &self,
+        contract: RuntimeCallableContractHandle,
+        binders: &[(SymbolHandle, String)],
+        lifetime_binders: &[(LifetimeParameterIdentity, usize)],
+    ) -> IdentityResult<String> {
+        normalize_contract(
+            self,
+            contract,
+            &TypeIdentityContext {
+                binders,
+                lifetime_binders,
+                ..Default::default()
+            },
+        )
+    }
+
     /// Normalize the complete contract under exact outer region identities.
     /// Signature-owned binders are masked by the same owner as ordinary types.
     pub fn runtime_callable_type_identity_in_region_scope(

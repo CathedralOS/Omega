@@ -131,6 +131,18 @@ pub(super) fn bind(
                 .then_some(handle)
         })
         .collect::<Vec<_>>();
+    let name_static_applications = program
+        .tables
+        .bodies
+        .expressions
+        .iter_expressions_from(first_storage.expressions)
+        .filter_map(|(handle, node)| match node {
+            ExpressionNode::Name(path) if path.static_application.is_valid() => {
+                Some((handle, path.static_application))
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
     let statements = program
         .tables
         .declarations
@@ -173,6 +185,7 @@ pub(super) fn bind(
         })
         .collect::<Vec<_>>();
     if expressions.is_empty()
+        && name_static_applications.is_empty()
         && statements.is_empty()
         && !has_new_data_cleanups
         && !has_new_domain_selections
@@ -181,6 +194,49 @@ pub(super) fn bind(
         return Ok(());
     }
     let members = Members::collect(program);
+    for (expression, static_application) in name_static_applications {
+        let Some(mut argument) = program
+            .tables
+            .bodies
+            .expressions
+            .static_member(static_application)
+            .cloned()
+        else {
+            continue;
+        };
+        let mut resolved = Vec::new();
+        let result = bind_argument(
+            &mut argument,
+            None,
+            &members,
+            &program.symbols,
+            &mut program.tables.bodies.expressions,
+            &mut resolved,
+            &mut Vec::new(),
+        );
+        if let Some(slot) = program
+            .tables
+            .bodies
+            .expressions
+            .static_member_mut(static_application)
+        {
+            *slot = argument;
+        }
+        result?;
+        let table = &program.tables.bodies.expressions;
+        let occurrences = table
+            .authored_selection_occurrences(expression)
+            .collect::<Vec<_>>();
+        let exposure = table.authored_expression_exposure(expression);
+        let partition = table.compiler_selection_partition(expression);
+        super::authored_selections::finalize_normalized_static_operands(
+            program,
+            &occurrences,
+            exposure,
+            partition,
+            &resolved,
+        )?;
+    }
     for expression in expressions {
         let ExpressionNode::Call(call) =
             program.tables.bodies.expressions.expression_mut(expression)

@@ -35,6 +35,11 @@ impl ReferenceOriginBinding<'_> {
         root: StructuralTypeId,
         access: terminal_psi::StructuralAccess,
     ) -> bool {
+        if self.extent == semantic_vocabulary::ReferenceOriginExtent::WithinRegion
+            && access == terminal_psi::StructuralAccess::Owned
+        {
+            return true;
+        }
         self.extent == semantic_vocabulary::ReferenceOriginExtent::Projected
             && self.suffix.is_empty()
             && matches!(

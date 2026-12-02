@@ -96,7 +96,6 @@ impl<'t> Program<'t> {
         };
         let enclosing = self.typed.conformance_type_parameters(owner);
         if enclosing.is_empty() != owner.type_parameters.is_empty()
-            || !owner.lifetime_parameters.is_empty()
             || enclosing.iter().any(|parameter| {
                 !crate::read::type_parameters::can_check_implementation_parameter(
                     self.typed, parameter,

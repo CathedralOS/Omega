@@ -457,7 +457,7 @@ impl TypedTrees {
         self.named_conformance_member_at(namespace, requirement, None)
     }
 
-    pub(crate) fn named_conformance_member_at(
+    pub fn named_conformance_member_at(
         &self,
         namespace: SymbolHandle,
         requirement: SymbolHandle,

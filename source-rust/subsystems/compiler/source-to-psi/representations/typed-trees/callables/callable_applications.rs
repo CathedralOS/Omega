@@ -177,6 +177,11 @@ pub struct CallableApplication {
     )>,
     lifetime_declaration: SymbolHandle,
     lifetimes: Vec<CallableLifetimeBinding>,
+    region_remappings: Vec<(
+        crate::source_state::type_identity::LifetimeParameterIdentity,
+        crate::source_state::name::Identifier,
+        crate::source_state::type_identity::LifetimeParameterIdentity,
+    )>,
     elided_lifetimes: Vec<crate::source_state::name::Identifier>,
     invocation_elision: Option<(
         SymbolHandle,

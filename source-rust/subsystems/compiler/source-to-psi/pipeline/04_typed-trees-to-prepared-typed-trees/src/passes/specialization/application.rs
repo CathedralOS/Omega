@@ -391,7 +391,7 @@ fn specialize_application_with_mode(
     // when its own arguments are all concrete. Close it in the selected tree.
     let open_map = program
         .enclosing_source_conformance(callee)
-        .is_some_and(|map| !map.type_parameters.is_empty() || !map.lifetime_parameters.is_empty());
+        .is_some_and(|map| !map.type_parameters.is_empty());
     if open_map || open_callback || operands.iter().any(|operand| operand.is_open(program)) {
         return Ok(None);
     }

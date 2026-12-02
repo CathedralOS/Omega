@@ -118,6 +118,37 @@ impl TerminalExecution<'_> {
                         ram.access = access;
                     }
                     let logical = projected.value;
+                    if binding.extent == semantic_vocabulary::ReferenceOriginExtent::WithinRegion
+                        && parameter.access == StructuralAccess::Owned
+                    {
+                        let mut found_resident = false;
+                        for (key, referent) in &self.reference_referents {
+                            if key.opaque_identity == logical.opaque_identity
+                                && key.path.starts_with(&logical.path)
+                            {
+                                found_resident = true;
+                                backings.push(ReferenceBacking {
+                                    package_referent: None,
+                                    byte_binding: None,
+                                    element_view: None,
+                                    array_loan: referent.collection_loan.clone(),
+                                    placed: referent.placed.clone(),
+                                    value: referent.view.clone(),
+                                    aggregate_view: referent.aggregate_view,
+                                    primitive_storage: referent
+                                        .primitive_loan
+                                        .as_ref()
+                                        .map(|loan| loan.storage.clone()),
+                                    suffix: Vec::new(),
+                                    extent: binding.extent,
+                                    access: source.access,
+                                });
+                            }
+                        }
+                        if found_resident {
+                            continue;
+                        }
+                    }
                     let presentation =
                         view.map_or(logical.structural_type, |view| view.structural_type);
                     // The admitted source mapping names a particular input and
