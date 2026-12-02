@@ -48,7 +48,10 @@ requires index < 64 {
     }
     machine within(sets: @DisjointSet, index: u64, components: u64) -> bool
     requires index < 64 && components <= 64 {
-        (sets.rank[index] as - |numeric_policy|::Wrapping) <= 64 - components
+        transition (sets.rank[index] as - |numeric_policy|::Wrapping) <= 64 - components {
+            true -> (true),
+            false -> (false)
+        }
     }
 }
 
