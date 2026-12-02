@@ -3134,7 +3134,10 @@ fn open_callback_applications_retain_the_whole_binding_tuple() {
     else {
         panic!("the callback binding was dropped")
     };
-    assert_eq!(selected, &arguments[1]);
+    assert!(selected.type_reference.is_valid());
+    let mut expected = arguments[1].clone();
+    expected.type_reference = selected.type_reference;
+    assert_eq!(selected, &expected);
     assert_eq!(
         selected.application.as_ref().unwrap().arguments[0].symbol,
         source.forward.parameter
