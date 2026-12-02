@@ -219,11 +219,15 @@ terminates? {
     machine start_loop(main: @mutable |app|::Main, window: u64, device: u64) terminates? {
         let mutable pacer: |app|::FramePacer = windows_init_pacer();
         windows_loop(main, @mutable pacer, window, device);
+        |process_exit|::ProcessExit::exit_process(0);
     }
 
     machine destroy_only(window: u64) {
         _ = |windows_gui_host|::WindowsGuiHost::window_destroy(window);
+        |process_exit|::ProcessExit::exit_process(0);
     }
 
-    machine done() {}
+    machine done() {
+        |process_exit|::ProcessExit::exit_process(0);
+    }
 }
