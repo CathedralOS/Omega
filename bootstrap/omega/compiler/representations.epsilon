@@ -168,6 +168,7 @@ data OmegaPunctuationKind {
     case At;
     case Backslash;
     case Dollar;
+    case Question;
 }
 
 data OmegaTokenKind {
@@ -731,6 +732,7 @@ data OmegaExpressionKind {
     case Borrow;
     case Projection;
     case ArrayLiteral;
+    case Match;
 }
 
 data OmegaBinaryOperatorKind {
@@ -1464,6 +1466,11 @@ data OmegaParser {
     expression_pending_operator_start: i32;
     expression_pending_operator_end: i32;
     membership_domain_active: i32;
+    in_match_expr: i32;
+    match_saved_consumer: OmegaExpressionConsumer;
+    match_start: i32;
+    match_subject: i32;
+    match_true_expr: i32;
     status: OmegaParserStatus;
     diagnostic_code: OmegaParseDiagnosticCode;
     diagnostic_start: i32;
