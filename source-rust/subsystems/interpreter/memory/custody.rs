@@ -223,32 +223,30 @@ pub(crate) mod windows {
 
         pub(crate) fn stage_window_store_claims(
             &self,
-            mut claims: BTreeMap<ClaimId, LiveClaim>,
+            claims: &mut BTreeMap<ClaimId, LiveClaim>,
             destination: PlaceId,
             storage: &crate::boundary::values::TerminalStructuralValue,
             path: &[StructuralPathSegment],
             hole: &StructuralRuntimePlace,
             value: &StructuralArgument,
             frontier: &mut BTreeSet<StructuralAffineDiscard>,
-        ) -> Result<BTreeMap<ClaimId, LiveClaim>, TerminalInterpretError> {
+        ) -> Result<(), TerminalInterpretError> {
             let destination = self.owned_window_projection(destination, storage, path, hole)?;
             self.require_owned_value_claims(value)?;
             for (identity, claim) in &self.live_claims {
                 if claim.place != Some(value.place) {
                     continue;
                 }
+                let Some(relative) = claim.path.strip_prefix(value.path.as_slice()) else {
+                    continue;
+                };
                 claims.remove(identity);
                 let Some(destination) = &destination else {
                     continue;
                 };
                 let mut restored = claim.clone();
                 restored.place = Some(destination.place);
-                restored.path = destination
-                    .path
-                    .iter()
-                    .chain(&claim.path)
-                    .cloned()
-                    .collect();
+                restored.path = destination.path.iter().chain(relative).cloned().collect();
                 if claims.values().any(|held| {
                     held.place == restored.place
                         && structural_paths_may_overlap(&held.path, &restored.path)
@@ -269,20 +267,26 @@ pub(crate) mod windows {
                         containing,
                         &restored.path,
                         &|current| {
-                            let (root, path) = if let Some(relative) =
+                            if let Some(relative) =
                                 current.path.strip_prefix(destination.path.as_slice())
                             {
-                                (self.structural_values.get(&value.place)?, relative)
+                                let root = self.structural_values.get(&value.place)?;
+                                let selected = project_structural_value(
+                                    &self.structural_types(),
+                                    root,
+                                    &value.path,
+                                )
+                                .ok()?;
+                                self.stored_case_at_value(&selected, relative)
                             } else {
-                                (storage, current.path.as_slice())
-                            };
-                            self.stored_case_at_value(root, path)
+                                self.stored_case_at_value(storage, &current.path)
+                            }
                         },
                     )?;
                 }
                 claims.insert(*identity, restored);
             }
-            Ok(claims)
+            Ok(())
         }
     }
 }

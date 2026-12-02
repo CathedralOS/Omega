@@ -343,20 +343,20 @@ impl Program<'_> {
             .clone();
         let selected_schemas: Vec<_> = match &plan_laid.realizations {
             crate::source_state::PlanLaidRealizations::Invariant(_) => {
-                plan_laid.schema_argument.into_iter().collect()
+                vec![plan_laid.schema_argument]
             }
             crate::source_state::PlanLaidRealizations::TargetInputs(span) => typed
                 .plan_laid_target_layouts
                 .span_or_empty(*span)
                 .iter()
-                .filter_map(|member| member.schema_argument)
+                .map(|member| member.schema_argument)
                 .collect(),
         };
         let schema_geometry = |symbol| {
             let mut sizes = selected_schemas.iter().map(|schema| {
                 let row = typed
                     .plan_laid_schema_fields
-                    .span(schema.fields)?
+                    .span(schema.as_ref()?.fields)?
                     .iter()
                     .find(|row| row.schema_field == symbol)?;
                 Some((row.byte_size, row.byte_alignment))
@@ -615,11 +615,17 @@ impl Program<'_> {
                 );
             }
 
-            // Generate BoundaryMachineId for each admitted operation ("read", "take", "write").
+            // An observation may permit repeatable reads only when the resident can be copied.
+            let copyable = match leaf_value {
+                ValueType::Record(record, _, _) => {
+                    self.data_type(id, record)?.multiplicity == StructuralMultiplicity::Unrestricted
+                }
+                _ => true,
+            };
             let mut operations = Vec::new();
             for op_name in entry.access().operation_names() {
                 let kind = match op_name {
-                    "read" => TerminalAccessorKind::Read,
+                    "read" if copyable => TerminalAccessorKind::Read,
                     "take" => TerminalAccessorKind::Take,
                     "write" => TerminalAccessorKind::Write,
                     "swap" => TerminalAccessorKind::Swap,
@@ -1154,6 +1160,16 @@ impl Program<'_> {
                 source,
             )?;
         }
+        if kind == TerminalAccessorKind::Read
+            && let ValueType::Record(record, _, _) = accessor.value
+            && self.data_type(id, record)?.multiplicity != StructuralMultiplicity::Unrestricted
+        {
+            return Err(crate::reject(
+                id,
+                source,
+                "stable read cannot copy the resident field",
+            ));
+        }
         let Some(target) = field.operations.iter().find(|target| target.kind == kind) else {
             let reason = match kind {
                 TerminalAccessorKind::Read => "is not readable",
@@ -1170,16 +1186,6 @@ impl Program<'_> {
                 ),
             ));
         };
-        if kind == TerminalAccessorKind::Read
-            && let ValueType::Record(record, _, _) = accessor.value
-            && self.data_type(id, record)?.multiplicity != StructuralMultiplicity::Unrestricted
-        {
-            return Err(crate::reject(
-                id,
-                source,
-                "stable read cannot copy the resident field",
-            ));
-        }
         let boundary = target.boundary;
         let place_type = place.result;
         let borrow_arg = Expression {
@@ -1216,8 +1222,6 @@ impl Program<'_> {
         })
     }
 
-    /// Lower explicit `|layout|::read::<Accessor<T>, T>(@view.field)` and
-    /// `|layout|::write::<Accessor<T>, T>(@mutable view.field, value)` calls.
     /// Confirm that a write to an `Accessor` leaf reaches a mutable access view,
     /// whether through a local `@mutable` reference or a `@mutable` borrowed parameter.
     pub(super) fn require_mutable_access_view_place(
@@ -1262,7 +1266,7 @@ impl Program<'_> {
         id: MachineId,
         slots: &[super::Slot],
         primitive: crate::source_state::AccessorPrimitive,
-        target: SymbolHandle,
+        declared_value: ValueType,
         arguments: &[crate::source_state::expression::ExpressionHandle],
         source: SourceOrigin,
     ) -> Checked<Expression> {
@@ -1270,7 +1274,6 @@ impl Program<'_> {
         use crate::source_state::AccessorPrimitive;
         use crate::source_state::expression::ExpressionNode;
 
-        self.visible_to(id, target)?;
         let unavailable = |reason| refuse_at(id, Unserved::Call(reason));
         let (expected_access, expected_argc) = match primitive {
             AccessorPrimitive::Read => (ReferenceAccess::Shared, 1),
@@ -1332,6 +1335,13 @@ impl Program<'_> {
                     "placed accessor operand is not a placed access field",
                 )
             })?;
+        if declared_value != accessor.value {
+            return Err(crate::reject(
+                id,
+                source,
+                "placed accessor value type does not match the selected field",
+            ));
+        }
         match primitive {
             AccessorPrimitive::Read => self.maybe_read_access_leaf(id, place),
             AccessorPrimitive::Take => self.accessor_call(
@@ -1349,7 +1359,7 @@ impl Program<'_> {
                     return Err(crate::reject(
                         id,
                         value.source,
-                        "placed accessor write value type disagrees with field scalar type",
+                        "placed accessor replacement must have the exact field value type",
                     ));
                 }
                 self.accessor_call(

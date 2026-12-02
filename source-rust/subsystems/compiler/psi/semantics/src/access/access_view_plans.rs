@@ -318,8 +318,9 @@ pub(crate) fn validate_access_view_catalog(
             {
                 return Err(AccessViewPlanError::CarrierStorageMismatch);
             }
+            let mut kinds = BTreeSet::new();
             for operation in &field.operations {
-                if !seen_boundaries.insert(operation.boundary) {
+                if !seen_boundaries.insert(operation.boundary) || !kinds.insert(operation.kind) {
                     return Err(AccessViewPlanError::DuplicateBoundary);
                 }
                 let boundary = boundaries
@@ -417,6 +418,9 @@ fn accessor_signature_matches(
     else {
         return false;
     };
+    if kind == TerminalAccessorKind::Read && !value.is_copyable() {
+        return false;
+    }
     let expected_params: &[_] = if consumes {
         &[Structural, Structural]
     } else {

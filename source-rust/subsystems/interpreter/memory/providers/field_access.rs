@@ -94,7 +94,11 @@ impl TerminalExecution<'_> {
         }
         .map_err(|reason| TerminalInterpretError::AccessReference(reason.to_string()))?;
         let descriptor = authorized.descriptor();
-        if (matches!(content, ProviderFieldContent::Resident) || matches!(kind, TerminalAccessorKind::Swap | TerminalAccessorKind::Take))
+        if (matches!(content, ProviderFieldContent::Resident)
+            || matches!(
+                kind,
+                TerminalAccessorKind::Swap | TerminalAccessorKind::Take
+            ))
             && descriptor.observation() != ObservationModel::Stable
         {
             return Err(TerminalInterpretError::UnsupportedSemanticVariant(
@@ -207,7 +211,8 @@ impl TerminalExecution<'_> {
                 sum.checked_add(fragment.width_bits())
             })
             .ok_or(malformed())?;
-        let needs_read = kind != TerminalAccessorKind::Write || represented_bits != footprint.length_bytes() * 8;
+        let needs_read =
+            kind != TerminalAccessorKind::Write || represented_bits != footprint.length_bytes() * 8;
         let (allocation, profile, _) = self.provider_storage.live_provider_allocation(&binding)?;
         let actual = super::restrict_allocation_profile_for_access(allocation, profile, &binding)?;
         if descriptor.observation() == ObservationModel::Stable {

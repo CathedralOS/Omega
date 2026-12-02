@@ -308,6 +308,35 @@ mod field_regions {
     }
 
     #[test]
+    fn a_projected_swap_requires_its_own_permission_and_both_exclusive_borrows() {
+        use BorrowPolarity::{Exclusive, Shared};
+        for (take, swap) in [(true, false), (false, true)] {
+            let plan = region_plan(FieldAccess::Region {
+                byte_length: 16,
+                byte_alignment: 8,
+                transfer_width_bits: 64,
+                observation: ObservationModel::Stable,
+                permissions: AccessPermissions {
+                    take,
+                    swap,
+                    ..Default::default()
+                },
+                exposure: AccessExposure::Exported,
+            });
+            let key = plan.access().plan().key_at(0).expect("parent field");
+            let allowed = |current, source, operation| {
+                plan.access()
+                    .authorize_region_projection(key, 16, 64, current, source, operation)
+                    .is_ok()
+            };
+            assert_eq!(allowed(Exclusive, Exclusive, AccessOperation::Take), take);
+            assert_eq!(allowed(Exclusive, Exclusive, AccessOperation::Swap), swap);
+            assert!(!allowed(Shared, Exclusive, AccessOperation::Swap));
+            assert!(!allowed(Exclusive, Shared, AccessOperation::Swap));
+        }
+    }
+
+    #[test]
     fn projected_transfer_keeps_parent_range_permissions_and_source_borrow() {
         use extent_contracts::LoanPolarity::{Exclusive, Shared};
         let plan = page_plan(true, true, 4096);

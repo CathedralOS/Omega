@@ -330,6 +330,11 @@ fn placed_stable_transfer_refuses_an_empty_field_or_missing_permission() {
             "owned storage is used after its value was transferred or consumed",
         ),
         ("swap: true", "swap: false", "does not permit swap"),
+        (
+            "swap::<|layout|::Accessor<Token>, Token>",
+            "swap::<|layout|::Accessor<Token>, u64>",
+            "placed accessor requires Accessor<Value> and its exact value type",
+        ),
     ] {
         assert!(PLACED_STABLE_TRANSFER.contains(old));
         let (output, report) = program::invoke(&PLACED_STABLE_TRANSFER.replace(old, new), &["run"]);
