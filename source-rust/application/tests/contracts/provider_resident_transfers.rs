@@ -32,15 +32,65 @@ fn provider_resident_rejects_a_second_take_before_refill() {
 }
 
 #[test]
+fn provider_resident_rejects_handback_while_a_field_is_vacant() {
+    let restore = concat!(
+        "|layout|::write::<|layout|::Accessor<Token>, Token>(@mutable reopened.value, recovered);\n",
+        "        let displaced: Token = exchange(reopened, Token { id: 43, guard: 303 });",
+    );
+    assert_eq!(TRANSFER.matches(restore).count(), 1);
+    let source = TRANSFER.replace(restore, "let displaced: Token = recovered;");
+    let scratch = resident_project(&source);
+    let (output, report) = program::observations::run(&scratch, &["--check"], &["build.omg"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("cannot hand back an extent with a vacant resident field"),
+        "{report}"
+    );
+}
+
+#[test]
 fn saved_provider_resident_returns_the_claim_written_before_reborrowing() {
     let consumer = TemporaryDirectory::create("provider-resident-reader", false).unwrap();
     let artifact = consumer.path().join("resident.psi");
+    let producer = resident_project(TRANSFER);
+    let target = target::TargetProfile::host().target_name();
+    let inputs = [
+        "--build-input",
+        "build.omg",
+        "--build-input",
+        "main.omg",
+        "build.omg",
+    ];
     let (output, report) = program::observations::run(
-        &resident_project(TRANSFER),
-        &["--emit-psi", artifact.to_str().unwrap()],
-        &["build.omg"],
+        &producer,
+        &["--emit-psi", artifact.to_str().unwrap(), "--target", target],
+        &inputs,
     );
     assert!(output.status.success(), "{report}");
+    // A saved artifact cannot choose the receiving host's allocator and exit
+    // bindings. This fixture's disposable host installs exactly its reviewed lock.
+    let (review, reviewed) = program::observations::run(
+        &producer,
+        &[
+            "packages",
+            "update",
+            "--project",
+            ".",
+            "--offline",
+            "--target",
+            target,
+            "--dangerously-accept-all",
+        ],
+        &inputs[..inputs.len() - 1],
+    );
+    assert!(review.status.success(), "{reviewed}");
+    let lock = consumer.path().join("host.lock");
+    std::fs::copy(producer.path().join("omega.lock"), &lock).unwrap();
+    let approval = {
+        use sha2::{Digest, Sha256};
+        format!("{:x}", Sha256::digest(std::fs::read(&lock).unwrap()))
+    };
+    drop(producer);
     let manifest = report
         .lines()
         .find_map(|line| line.strip_prefix("Psi manifest "))
@@ -55,6 +105,8 @@ fn saved_provider_resident_returns_the_claim_written_before_reborrowing() {
     let replay = std::process::Command::new(env!("CARGO_BIN_EXE_omega"))
         .current_dir(consumer.path())
         .env("OMEGA_LIBRARY_ROOT", consumer.path().join("absent"))
+        .env("OMEGA_HOST_PACKAGE_LOCK", &lock)
+        .env("OMEGA_HOST_PACKAGE_LOCK_SHA256", approval)
         .args([
             "run",
             "--trusted-artifact",
@@ -117,13 +169,14 @@ fn assert_transferred_claim(module: &terminal_psi::TerminalModule) {
                     (Write, _, issued),
                     (Take, returned, _),
                     (Write, _, restored),
-                ] => Some((*original, *issued, *returned, *restored)),
+                ] => Some((machine.id, *original, *issued, *returned, *restored)),
                 _ => None,
             }
         })
         .expect("the extraction machine takes, refills, reborrows, takes and refills its token");
 
-    let (original, issued, returned, restored) = extract;
+    let (machine_id, original, issued, returned, restored) = extract;
+    let take = returned.id;
     let [original] = original.result.structural().unwrap().claims.as_slice() else {
         panic!("one original token")
     };
@@ -141,4 +194,32 @@ fn assert_transferred_claim(module: &terminal_psi::TerminalModule) {
     assert!(issued.path.is_empty() && returned.path.is_empty());
     assert_eq!(returned.claim, issued.claim);
     assert_eq!(restored, issued);
+
+    let mut forged = module.clone();
+    let operation = forged
+        .machines
+        .iter_mut()
+        .find(|machine| machine.id == machine_id)
+        .unwrap()
+        .blocks
+        .iter_mut()
+        .flat_map(|block| &mut block.operations)
+        .find(|operation| operation.id == take)
+        .unwrap();
+    let terminal_psi::OperationResult::Structural(result) = &mut operation.result else {
+        panic!("the take returns a token")
+    };
+    result.claims[0].claim = original.claim;
+    let refusal = terminal_semantics::plain_affine::verify_claims_in(&forged, machine_id)
+        .expect_err("a saved take cannot substitute the claim from before the refill");
+    assert!(
+        matches!(
+            refusal,
+            terminal_semantics::plain_affine::Error::Malformed {
+                detail: "operation result claims do not match transported custody",
+                site: Some(terminal_semantics::plain_affine::Site::Operation(at)),
+            } if at == take
+        ),
+        "{refusal:?}"
+    );
 }
