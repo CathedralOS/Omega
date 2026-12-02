@@ -46,10 +46,54 @@ fn prepare_published_application<Publisher>(
         .ok_or_else(|| refuse("saved Psi native selection has no deployment target".into()))?;
     if let Some(shared) = inputs.application.foreign_shared_library.as_mut() {
         let provenance = publication.machine_provenance();
+        let target_name = profile.target_name();
         let mut export_machines = Vec::with_capacity(shared.exports.len());
         let mut roots = Vec::with_capacity(shared.exports.len());
+        let register_machine = |export_machines: &mut Vec<semantic_vocabulary::MachineId>,
+                                roots: &mut Vec<terminal_psi::ProofDeclarationId>,
+                                machine_id: semantic_vocabulary::MachineId,
+                                label: &str|
+         -> Result<(), Vec<Diagnostic>> {
+            if !export_machines.contains(&machine_id) {
+                export_machines.push(machine_id);
+            }
+            let root = module
+                .scalars
+                .scalar_applications
+                .proof_scope
+                .callable_declaration(terminal_psi::TargetMachineCallable::Machine(machine_id))
+                .ok_or_else(|| {
+                    refuse(format!(
+                        "shared library export `{label}` lacks its checked declaration"
+                    ))
+                })?;
+            if !roots.contains(&root) {
+                roots.push(root);
+            }
+            Ok(())
+        };
         for export in &mut shared.exports {
             let path = export.declaration_path.as_str();
+            if let Some(data) = publication
+                .exported_data()
+                .iter()
+                .find(|row| row.target == target_name && row.declaration_path == path)
+            {
+                let mut relocations = Vec::with_capacity(data.relocations.len());
+                for reloc in &data.relocations {
+                    register_machine(&mut export_machines, &mut roots, reloc.target_machine, path)?;
+                    relocations.push(target::ForeignSharedLibraryDataRelocation {
+                        offset: reloc.offset,
+                        target_machine_id: reloc.target_machine.get(),
+                    });
+                }
+                export.target = target::ForeignSharedLibraryExportTarget::Data {
+                    bytes: data.bytes.clone(),
+                    align: data.align,
+                    relocations,
+                };
+                continue;
+            }
             let leaf = path.rsplit("::").next().unwrap_or(path);
             let mut exact = Vec::new();
             let mut by_leaf = Vec::new();
@@ -66,32 +110,28 @@ fn prepare_published_application<Publisher>(
             let candidates = if !exact.is_empty() { exact } else { by_leaf };
             let [machine_id] = candidates.as_slice() else {
                 return Err(refuse(format!(
-                    "shared library export `{path}` did not resolve to one lowered machine for target `{}`",
-                    profile.target_name()
+                    "shared library export `{path}` did not resolve to one lowered machine or data object for target `{target_name}`"
                 )));
             };
-            export.machine_id = Some(machine_id.get());
-            if !export_machines.contains(machine_id) {
-                export_machines.push(*machine_id);
-            }
-            let root = module
-                .scalars
-                .scalar_applications
-                .proof_scope
-                .callable_declaration(terminal_psi::TargetMachineCallable::Machine(*machine_id))
-                .ok_or_else(|| {
-                    refuse(format!(
-                        "shared library export `{path}` lacks its checked declaration"
-                    ))
-                })?;
-            if !roots.contains(&root) {
-                roots.push(root);
-            }
+            export.target = target::ForeignSharedLibraryExportTarget::Function {
+                machine_id: machine_id.get(),
+            };
+            register_machine(&mut export_machines, &mut roots, *machine_id, path)?;
+        }
+        if export_machines.is_empty()
+            && !shared.exports.is_empty()
+            && let Some(machine) = module.machines.first()
+        {
+            register_machine(
+                &mut export_machines,
+                &mut roots,
+                machine.id,
+                "<data-only-library>",
+            )?;
         }
         let (&entry, rest) = export_machines.split_first().ok_or_else(|| {
             refuse(format!(
-                "shared library declares no foreign exports for target `{}`",
-                profile.target_name()
+                "shared library declares no foreign exports for target `{target_name}`"
             ))
         })?;
         roots.sort_unstable();

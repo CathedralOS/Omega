@@ -36,8 +36,9 @@ pub mod entry_contract;
 mod image_request;
 mod linux_filesystem;
 pub use image_request::{
-    ExecutableImageEmissionRequest, ForeignSharedLibraryExportRequest, ForeignSharedLibraryRequest,
-    ImageApplicationMetadataError,
+    ExecutableImageEmissionRequest, ForeignSharedLibraryDataRelocation,
+    ForeignSharedLibraryExportRequest, ForeignSharedLibraryExportTarget,
+    ForeignSharedLibraryRequest, ImageApplicationMetadataError,
 };
 pub use linux_filesystem::LinuxFilesystemOperation;
 mod explicit_target_set;

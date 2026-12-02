@@ -5,9 +5,28 @@ use crate::{
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForeignSharedLibraryDataRelocation {
+    pub offset: u64,
+    pub target_machine_id: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ForeignSharedLibraryExportTarget {
+    Unresolved,
+    Function {
+        machine_id: u64,
+    },
+    Data {
+        bytes: Vec<u8>,
+        align: u64,
+        relocations: Vec<ForeignSharedLibraryDataRelocation>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ForeignSharedLibraryExportRequest {
     pub declaration_path: String,
-    pub machine_id: Option<u64>,
+    pub target: ForeignSharedLibraryExportTarget,
     pub export_name: Vec<u8>,
     pub ordinal: Option<u16>,
     pub section: Vec<u8>,

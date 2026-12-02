@@ -482,7 +482,7 @@ impl<'a> ProductStage<'a> {
                         };
                         target::ForeignSharedLibraryExportRequest {
                             declaration_path,
-                            machine_id: None,
+                            target: target::ForeignSharedLibraryExportTarget::Unresolved,
                             export_name,
                             ordinal,
                             section,

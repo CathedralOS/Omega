@@ -276,6 +276,13 @@ pub(crate) fn prepare_lower_and_check(
             .iter()
             .chain(admitted.exports.iter())
             .map(|choice| choice.provider_type.symbol)
+            .chain(admitted.native_export_machines.iter().copied())
+            .chain(
+                admitted
+                    .native_export_constants
+                    .iter()
+                    .map(|export| export.symbol),
+            )
             .collect();
         Ok(((activation, admitted), selected_providers))
     })?;
@@ -335,6 +342,7 @@ pub(crate) fn prepare_lower_and_check(
         exclusions: admitted.exclusions,
         native_supplies,
         native_export_machines: admitted.native_export_machines,
+        native_export_constants: admitted.native_export_constants,
         roots,
         default_provider_selections,
         source_defaults,
@@ -682,6 +690,7 @@ struct ProductSourcePass<'a, 'f> {
     exclusions: Vec<build_model::behavior_exclusions::AuthoredBehaviorExclusion>,
     native_supplies: Vec<provider_choice_inputs::NativeBuildSupply>,
     native_export_machines: Vec<symbols::SymbolHandle>,
+    native_export_constants: Vec<bindings::native_export_data::AdmittedNativeExportConstant>,
     roots: ProductRoots,
     default_provider_selections: Vec<provider_choice_inputs::ProviderSelection>,
     source_defaults: Vec<provider_choice_inputs::TargetProviderDefaults>,
