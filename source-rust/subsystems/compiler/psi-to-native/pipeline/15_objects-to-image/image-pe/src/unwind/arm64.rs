@@ -9,11 +9,30 @@ pub(super) fn append_xdata(
     xdata: &mut Vec<u8>,
 ) -> Result<(), Diagnostic> {
     let frame = function.frame;
-    let length = function.end - function.begin;
-    if !length.is_multiple_of(4) || length / 4 > MAX_SCALED_OFFSET {
+    let length = function.end.saturating_sub(function.begin);
+    if length == 0 || !length.is_multiple_of(4) || length / 4 > MAX_SCALED_OFFSET {
         return Err(unrepresentable(
-            "an ARM64 function that is not a whole number of words below 1 MiB",
+            "an ARM64 function that is not a nonzero whole number of words below 1 MiB",
         ));
+    }
+    if !frame.epilogue_offsets.is_empty() && frame.epilogue.is_empty() {
+        return Err(unrepresentable(
+            "an ARM64 epilogue scope without epilogue unwind steps",
+        ));
+    }
+    let mut previous_offset: Option<u32> = None;
+    for &offset in &frame.epilogue_offsets {
+        if !offset.is_multiple_of(4) || offset >= length {
+            return Err(unrepresentable(
+                "an ARM64 epilogue outside its function or off a word boundary",
+            ));
+        }
+        if previous_offset.is_some_and(|previous| offset <= previous) {
+            return Err(unrepresentable(
+                "unsorted or duplicate ARM64 epilogue offsets",
+            ));
+        }
+        previous_offset = Some(offset);
     }
     let mut codes = Vec::new();
     for step in frame.prologue.iter().rev() {
@@ -46,10 +65,7 @@ pub(super) fn append_xdata(
             .map_err(|_| unrepresentable("more than 255 ARM64 unwind code words"))?;
         write_u32(xdata, u32::from(epilogues) | u32::from(words) << 16);
     }
-    for offset in &frame.epilogue_offsets {
-        if !offset.is_multiple_of(4) || offset / 4 > MAX_SCALED_OFFSET {
-            return Err(unrepresentable("an ARM64 epilogue beyond 1 MiB"));
-        }
+    for &offset in &frame.epilogue_offsets {
         write_u32(xdata, (offset / 4) | ((epilogue_index as u32) << 22));
     }
     xdata.extend_from_slice(&codes);
