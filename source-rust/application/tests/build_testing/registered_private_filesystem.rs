@@ -89,7 +89,7 @@ fn private_backing_does_not_grant_a_sibling_group_the_same_operation() {
         "group.inputs.private_filesystem = true;",
         "group.inputs.private_filesystem = true;\n    _ = builder.tests.group::<|app|::Checks::plain>();",
     );
-    let program = PROGRAM.replace("trait Checks {", "trait Checks {\n    machine plain() reaches FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataMutation + FilesystemNamespaceMutation crashes? Trap;") + "\nmachine sibling_file() satisfies Checks::plain { round_trip(67u8); }\n";
+    let program = PROGRAM.replace("trait Checks {", "trait Checks {\n    machine plain() reaches FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataMutation + FilesystemNamespaceMutation crashes? Trap;") + "\nmachine sibling_file() satisfies Checks::plain crashes? Trap { round_trip(67u8); }\n";
     let target = if cfg!(target_arch = "x86_64") {
         "linux_arm64"
     } else {
@@ -349,8 +349,8 @@ trait Checks {
     crashes? Trap;
 }
 
-machine first_file() satisfies Checks::file { copy_seed(); }
-machine second_file() satisfies Checks::file { copy_seed(); }
+machine first_file() satisfies Checks::file crashes? Trap { copy_seed(); }
+machine second_file() satisfies Checks::file crashes? Trap { copy_seed(); }
 
 machine copy_seed()
 reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
@@ -592,11 +592,11 @@ use {omega}/language/core/filesystem_authority.omg as authority;
 use {system}/filesystem.omg;
 use {system}/filesystem_host.omg as paths;
 
-machine first_file() satisfies |app|::Checks::file {
+machine first_file() satisfies |app|::Checks::file blocks? crashes? Trap {
     blocks? exercise(65u8);
 }
 
-machine second_file() satisfies |app|::Checks::file {
+machine second_file() satisfies |app|::Checks::file blocks? crashes? Trap {
     blocks? exercise(66u8);
 }
 
@@ -990,7 +990,7 @@ crashes? Trap
             "public trait Checks {\n    machine ungranted() blocks? reaches |authority|::FilesystemMetadataQuery crashes? Trap;",
         );
         let tests_with_ungranted = format!(
-            "{SYSTEM_PRIVATE_TESTS}\nmachine ungranted_child() satisfies |app|::Checks::ungranted {{\n    let mutable buf: [u8; 64];\n    _ = block |filesystem|::Filesystem::canonicalize(\"seed.txt\" as + |paths|::Path, @mutable buf[..]);\n}}\n"
+            "{SYSTEM_PRIVATE_TESTS}\nmachine ungranted_child() satisfies |app|::Checks::ungranted blocks? {{\n    let mutable buf: [u8; 64];\n    _ = blocks? |filesystem|::Filesystem::canonicalize(\"seed.txt\" as + |paths|::Path, @mutable buf[..]);\n}}\n"
         );
         let rejected = run_system_private(
             &build,
@@ -1095,11 +1095,11 @@ trait Checks {
     machine pure() reaches none crashes? Trap;
 }
 
-machine first_file() satisfies Checks::file {
+machine first_file() satisfies Checks::file crashes? Trap {
     write_and_delegate(65u8);
 }
 
-machine second_file() satisfies Checks::file {
+machine second_file() satisfies Checks::file crashes? Trap {
     write_and_delegate(66u8);
 }
 

@@ -143,7 +143,7 @@ machine build(plan: @mutable BuildPlan) blocks? {
             _ -> failed()
         }
     }
-    machine failed() { crash Trap; }
+    machine failed() crashes Trap { crash Trap; }
 }
 "#).unwrap();
     run(granted.clone(), "stream_reader");
@@ -295,43 +295,43 @@ use {{system}}/filesystem_host.omg as paths;
 
 machine build(plan: @mutable BuildPlan) blocks crashes Trap {{
     let mutable byte: [u8; 1] = [0u8];
-    let ro_read: |files|::IoResult = block |files|::Filesystem::read_all(
+    let ro_read: |files|::IoResult = blocks? |files|::Filesystem::read_all(
         "/ro/input" as + |paths|::Path, @mutable byte[..], 1u64);
     transition ro_read {{
-        |files|::IoResult::Ok {{ count }} -> block check_ro(plan, count, byte[0]),
+        |files|::IoResult::Ok {{ count }} -> blocks? check_ro(plan, count, byte[0]),
         _ -> failed()
     }}
     machine check_ro(plan: @mutable BuildPlan, count: u64, value: u8) blocks crashes Trap {{
         transition count == 1u64 && value == 82u8 {{
-            true -> block check_ro_write_denied(plan),
+            true -> blocks? check_ro_write_denied(plan),
             false -> failed()
         }}
     }}
     machine check_ro_write_denied(plan: @mutable BuildPlan) blocks crashes Trap {{
-        let denied: |files|::UnitResult = block |files|::Filesystem::write_all(
+        let denied: |files|::UnitResult = blocks? |files|::Filesystem::write_all(
             "/ro/input" as + |paths|::Path, "X");
         transition denied {{
-            |files|::UnitResult::Error {{ kind }} -> block check_denied_then_write(plan, kind),
+            |files|::UnitResult::Error {{ kind }} -> blocks? check_denied_then_write(plan, kind),
             |files|::UnitResult::Ok -> failed()
         }}
     }}
     machine check_denied_then_write(plan: @mutable BuildPlan, kind: |files|::ErrorKind) blocks crashes Trap {{
         transition kind {{
-            |files|::ErrorKind::PermissionDenied -> block write_rw(plan),
+            |files|::ErrorKind::PermissionDenied -> blocks? write_rw(plan),
             _ -> failed()
         }}
     }}
     machine write_rw(plan: @mutable BuildPlan) blocks crashes Trap {{
-        let written: |files|::UnitResult = block |files|::Filesystem::write_all(
+        let written: |files|::UnitResult = blocks? |files|::Filesystem::write_all(
             "/rw/from_build" as + |paths|::Path, "B");
         transition written {{
-            |files|::UnitResult::Ok -> block check_product_hidden(plan),
+            |files|::UnitResult::Ok -> blocks? check_product_hidden(plan),
             _ -> failed()
         }}
     }}
     machine check_product_hidden(plan: @mutable BuildPlan) blocks crashes Trap {{
         let mutable hidden: [u8; 1] = [0u8];
-        let prod: |files|::IoResult = block |files|::Filesystem::read_all(
+        let prod: |files|::IoResult = blocks? |files|::Filesystem::read_all(
             "/prod_ro/input" as + |paths|::Path, @mutable hidden[..], 1u64);
         transition prod {{
             |files|::IoResult::Error {{ kind }} -> check_prod_denied(plan, kind),

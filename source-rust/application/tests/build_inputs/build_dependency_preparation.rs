@@ -32,7 +32,7 @@ const PACKAGE: &str = "machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Package { name: \"kit_package\" };
 }
 ";
-const WAIT: &str = "    suspend Build::prepare_dependency(plan, registered);";
+const WAIT: &str = "    suspends? Build::prepare_dependency(plan, registered);";
 
 #[test]
 fn a_build_waits_for_its_registered_dependency_and_goes_on() {
@@ -60,7 +60,7 @@ fn a_registration_the_build_wrote_itself_names_no_dependency() {
     let (ran, stderr) = check(
         "forged",
         "    let forged: DependencyRegistration = DependencyRegistration {};
-    suspend Build::prepare_dependency(plan, forged);",
+    suspends? Build::prepare_dependency(plan, forged);",
         PACKAGE,
     );
     assert!(!ran);

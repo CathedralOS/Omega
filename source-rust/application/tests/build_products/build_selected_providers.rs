@@ -27,10 +27,10 @@ boundary trait Service {
 ";
 
 const ENTRY: &str = "\
-machine entry() crashes Trap {
+machine entry() crashes? Trap {
     transition Service::go(3) == 4 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 ";
 
@@ -271,7 +271,7 @@ machine entry() crashes? Trap {
     let right: u32 = Service::<Tag in Tag::Right>::value();
     transition left == 29u32 && right == 37u32 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 "#;
     let build = format!(
@@ -334,7 +334,7 @@ machine entry() crashes? Trap {
     let word: u32 = Reading::<Packet<u32>>::read();
     let wide: u32 = Reading::<Packet<u64>>::read();
     transition word == 29u32 && wide == 37u32 { true -> done(), _ -> bad() }
-    machine done() {} machine bad() { crash Trap; }
+    machine done() {} machine bad() crashes Trap { crash Trap; }
 }
 "#;
     let build = format!(
@@ -368,7 +368,7 @@ Words satisfies Reading<u32> { machine read() -> u32 { 29u32 } }
 machine entry() crashes? Trap {
     let word: u32 = Reading::<u32>::read();
     transition word == 29u32 { true -> done(), _ -> bad() }
-    machine done() {} machine bad() { crash Trap; }
+    machine done() {} machine bad() crashes Trap { crash Trap; }
 }
 "#;
     let build = format!(

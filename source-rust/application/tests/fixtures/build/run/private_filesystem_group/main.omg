@@ -12,10 +12,10 @@ trait Checks {
     machine file() reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation crashes? Trap;
 }
 
-machine first_file() satisfies Checks::file {
+machine first_file() satisfies Checks::file crashes? Trap {
     round_trip(65u8);
 }
-machine second_file() satisfies Checks::file {
+machine second_file() satisfies Checks::file crashes? Trap {
     round_trip(66u8);
 }
 

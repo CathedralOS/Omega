@@ -197,7 +197,7 @@ fn preparation_keeps_the_registration_and_its_live_shared_loan() {
     let (compiled, stderr) = check(
         "captured-registration",
         "    let held: @DependencyRegistration = @kit_registered;",
-        "    suspend Build::prepare_dependency(builder, $held);
+        "    suspends? Build::prepare_dependency(builder, $held);
     let seven: i32 = |amounts|::value();
     transition seven == 7 {
         true -> carried(builder),
@@ -551,7 +551,7 @@ fn a_resumed_mutable_loan_updates_its_own_home() {
 #[test]
 fn registration_and_a_mutable_local_survive_the_same_preparation() {
     let after_wait = format!(
-        "    $held = 7;\n    builder.tests.disabled = amount == 7;\n    suspend Build::prepare_dependency(builder, kit_registered);\n{}",
+        "    $held = 7;\n    builder.tests.disabled = amount == 7;\n    suspends? Build::prepare_dependency(builder, kit_registered);\n{}",
         after("|amounts|::value")
     );
     for command in ["run", "build"] {
@@ -573,7 +573,7 @@ fn a_local_helper_can_run_before_the_build_releases_its_live_borrow() {
         let (ran, report) = check_with_dependency_build(
             "call-with-live-borrow",
             "    let mutable amount: i32 = 3;\n    let held: @mutable i32 = @mutable amount;",
-            "    let seven: i32 = |amounts|::value();\n    $held = seven;\n    suspend Build::prepare_dependency(builder, kit_registered);\n    transition amount == 7 {\n        true -> carried(builder),\n        _ -> wrong(builder)\n    }",
+            "    let seven: i32 = |amounts|::value();\n    $held = seven;\n    suspends? Build::prepare_dependency(builder, kit_registered);\n    transition amount == 7 {\n        true -> carried(builder),\n        _ -> wrong(builder)\n    }",
             7,
             "",
             &[command, "build.omg"],
@@ -650,14 +650,14 @@ fn a_suspending_helper_returns_its_local_value_after_preparation() {
             "linux_x86_64::ProgramEntry",
             &format!("{}::ProgramEntry", target.target_name()),
         );
-    let wait = "suspend Build::prepare_dependency(builder, registration);";
+    let wait = "suspends? Build::prepare_dependency(builder, registration);";
     let mut build = original.replace(
         &format!("{wait}\n    let seven: i32 = helper_value();"),
-        "let seven: i32 = suspend ready(builder, registration);",
+        "let seven: i32 = suspends? ready(builder, registration);",
     );
     assert_ne!(build, original);
     build.push_str(&format!(
-        "\nmachine ready(builder: @mutable BuildPlan, registration: DependencyRegistration) -> i32 suspends {{\n    {wait}\n    helper_value()\n}}\n"
+        "\nmachine ready(builder: @mutable BuildPlan, registration: DependencyRegistration) -> i32 suspends? {{\n    {wait}\n    helper_value()\n}}\n"
     ));
     for command in ["run", "build"] {
         let (ok, report) = check_project(
@@ -707,7 +707,7 @@ machine ready(builder: @mutable BuildPlan, item: DependencyRegistration) -> bool
     |counts|::value() == 7
 }
 "#.replace("HOST", target.target_name());
-    let call = "suspend ready(builder, registered)";
+    let call = "suspends? ready(builder, registered)";
     let direct = build.replace("SUBJECT", &format!("transition {call}"));
     let bound = build.replace(
         "SUBJECT",
@@ -742,15 +742,15 @@ fn a_helper_prepares_a_package_with_the_callers_borrow_still_live() {
         "linux_x86_64::ProgramEntry",
         &format!("{}::ProgramEntry", target.target_name()),
     );
-    let wait = "suspend Build::prepare_dependency(builder, registration);";
+    let wait = "suspends? Build::prepare_dependency(builder, registration);";
     for (name, inside) in [("helper-wait", false), ("helper-calls-local", true)] {
-        let mut source = original.replace(wait, "suspend ready(builder, registration);");
+        let mut source = original.replace(wait, "suspends? ready(builder, registration);");
         let body = if inside {
             "builder.tests.disabled = helper_value() == 7;"
         } else {
             ""
         };
-        source.push_str(&format!("\nmachine ready(builder: @mutable BuildPlan, registration: DependencyRegistration) suspends {{\n    {wait}\n    {body}\n}}\n"));
+        source.push_str(&format!("\nmachine ready(builder: @mutable BuildPlan, registration: DependencyRegistration) suspends? {{\n    {wait}\n    {body}\n}}\n"));
         for command in ["run", "build"] {
             let (ran, report) = check_project(name, &source, 7, "", &[command, "build.omg"]);
             assert!(ran, "{report}");
@@ -810,7 +810,7 @@ machine build(builder: @mutable BuildPlan) suspends? {
             String::from_utf8_lossy(&result.stderr)
         );
         assert!(result.status.success(), "{report}");
-        let wait = "    suspend Build::prepare_dependency(builder, registered);\n";
+        let wait = "    suspends? Build::prepare_dependency(builder, registered);\n";
         let call = "    let score: i32 = |support|::score();\n";
         let early = build.replace(&format!("{wait}{call}"), &format!("{call}{wait}"));
         assert_ne!(early, build);
@@ -1166,7 +1166,7 @@ fn copies_of_an_issued_registration_still_name_the_same_request_after_a_wait() {
         "copied-registration-after-mount",
         "    let copy: DependencyRegistration = kit_registered;\n    let held: @DependencyRegistration = @copy;",
         &format!(
-            "    builder.tests.disabled = |amounts|::value() == 7;\n    suspend Build::prepare_dependency(builder, $held);\n    suspend Build::prepare_dependency(builder, kit_registered);\n{}",
+            "    builder.tests.disabled = |amounts|::value() == 7;\n    suspends? Build::prepare_dependency(builder, $held);\n    suspends? Build::prepare_dependency(builder, kit_registered);\n{}",
             after("|amounts|::value"),
         ),
         7,
@@ -1241,7 +1241,7 @@ fn resumption_cannot_turn_a_guest_value_into_an_issued_registration() {
         let (compiled, stderr) = check(
             name,
             before,
-            &format!("{use_dependency}    suspend Build::prepare_dependency(builder, $held);"),
+            &format!("{use_dependency}    suspends? Build::prepare_dependency(builder, $held);"),
             7,
         );
         assert!(!compiled);
@@ -1505,7 +1505,7 @@ machine build(builder: @mutable BuildPlan) {
         true -> done(), false -> wrong()
     }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }"#;
     let args = [
         "--check",

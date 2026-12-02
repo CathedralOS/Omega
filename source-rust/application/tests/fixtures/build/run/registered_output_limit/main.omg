@@ -6,13 +6,13 @@ boundary trait Output {
     reaches |process_authority|::StandardOutput;
 }
 
-trait Tests { machine capture() reaches |process_authority|::StandardOutput; }
+trait Tests { machine capture() reaches |process_authority|::StandardOutput terminates?; }
 
-machine fills_the_capture_buffer() satisfies Tests::capture {
+machine fills_the_capture_buffer() satisfies Tests::capture terminates? {
     many(1025u64);
 }
 
-machine many(remaining: u64) reaches |process_authority|::StandardOutput {
+machine many(remaining: u64) reaches |process_authority|::StandardOutput terminates? {
     let mutable payload: [u8; 4096];
     let observed: i64 = Output::write(1i32, @payload, 4096u64);
     transition remaining > 1 {

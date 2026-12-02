@@ -15,7 +15,7 @@ chooses `FirstReading<[Holder<u64>; 2], 17>` for `Reading<17>` and for no
 other tag.
 
 The consumer calls the chosen method at tag 17. The controls change the
-requested tag, one argument of the package’s Build, or the provider’s result
+requested tag, one argument of the packageâ€™s Build, or the providerâ€™s result
 at a different tag. The same public result bound applies to every tag.
 
 */
@@ -226,7 +226,7 @@ public machine right() -> u32 { Reading::<Tag in Tag::Right>::value() }"#,
 machine main() crashes? Trap {
     transition |provider|::right() == 37u32 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }"#,
     );
     assert!(compiled, "{report}");
