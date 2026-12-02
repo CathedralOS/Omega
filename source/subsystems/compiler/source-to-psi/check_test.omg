@@ -2063,12 +2063,51 @@ machine test_check_nested_machine_unification(
     ok_p1 && ok_p2 && ok_n1 && ok_n2 && ok_n3
 }
 
+machine test_check_divmod_remainder_bounds(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) -> bool terminates? {
+    // Positive 1: non-negative signed i8 remainder (0 <= r <= 15) proves 112 + r <= 127.
+    let pos1: [u8; 101] = "machine f(a: i8, b: i8) -> i8 requires a >= 0 && a <= 100 && b == 16 { let r: i8 = a % b; 112i8 + r }";
+    let ok_p1: bool = compile_and_check(@pos1[..], ts, prog, mono, ir, cs) && cs.ok;
+    // Negative 1: divisor 17 allows r == 16 so 112 + r can reach 128 -> CHK_ADD_OVERFLOW.
+    let neg1: [u8; 101] = "machine f(a: i8, b: i8) -> i8 requires a >= 0 && a <= 100 && b == 17 { let r: i8 = a % b; 112i8 + r }";
+    let ok_n1: bool = !compile_and_check(@neg1[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_ADD_OVERFLOW;
+
+    // Positive 2: non-positive signed i8 remainder (-15 <= r <= 0) proves -113 + r >= -128.
+    let pos2: [u8; 103] = "machine f(a: i8, b: i8) -> i8 requires a <= 0 && a >= -100 && b == 16 { let r: i8 = a % b; -113i8 + r }";
+    let ok_p2: bool = compile_and_check(@pos2[..], ts, prog, mono, ir, cs) && cs.ok;
+    // Negative 2: divisor 17 allows r == -16 so -113 + r can reach -129 -> CHK_ADD_OVERFLOW.
+    let neg2: [u8; 103] = "machine f(a: i8, b: i8) -> i8 requires a <= 0 && a >= -100 && b == 17 { let r: i8 = a % b; -113i8 + r }";
+    let ok_n2: bool = !compile_and_check(@neg2[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_ADD_OVERFLOW;
+
+    // Positive 3: non-negative signed i64 remainder (0 <= r <= 3) casts safely to u64.
+    let pos3: [u8; 91] = "machine f(a: i64, b: i64) -> u64 requires a >= 0 && b == 4 { let r: i64 = a % b; r as u64 }";
+    let ok_p3: bool = compile_and_check(@pos3[..], ts, prog, mono, ir, cs) && cs.ok;
+    // Negative 3: dividend may be -1 so remainder may be -1 -> cast to u64 rejected.
+    let neg3: [u8; 92] = "machine f(a: i64, b: i64) -> u64 requires a >= -1 && b == 4 { let r: i64 = a % b; r as u64 }";
+    let ok_n3: bool = !compile_and_check(@neg3[..], ts, prog, mono, ir, cs);
+
+    // Positive 4: unsigned dividend strictly below divisor preserves [3, 7] so r - 3 is safe.
+    let pos4: [u8; 106] = "machine f(a: u8, b: u8) -> u8 requires a >= 3 && a <= 7 && b >= 10 && b <= 20 { let r: u8 = a % b; r - 3 }";
+    let ok_p4: bool = compile_and_check(@pos4[..], ts, prog, mono, ir, cs) && cs.ok;
+    // Negative 4: divisor may be 5 so r may be 0 -> r - 3 rejected with CHK_SUB_UNDERFLOW.
+    let neg4: [u8; 105] = "machine f(a: u8, b: u8) -> u8 requires a >= 3 && a <= 7 && b >= 5 && b <= 20 { let r: u8 = a % b; r - 3 }";
+    let ok_n4: bool = !compile_and_check(@neg4[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_SUB_UNDERFLOW;
+
+    ok_p1 && ok_n1 && ok_p2 && ok_n2 && ok_p3 && ok_n3 && ok_p4 && ok_n4
+}
+
 public machine run_all_diag(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 terminates? {
     transition {
         !|chk|::lifecycle_example() -> 1,
         !test_check_named_callable_factory(ts, prog, mono, ir, cs) -> 99,
         !test_check_evidence_binder_parity(ts, prog, mono, ir, cs) -> 100,
         !test_check_nested_machine_unification(ts, prog, mono, ir, cs) -> 101,
+        !test_check_divmod_remainder_bounds(ts, prog, mono, ir, cs) -> 102,
         !test_check_pos_const_add(ts, prog, mono, ir, cs) -> 2,
         !test_check_pos_mutable_flow(ts, prog, mono, ir, cs) -> 3,
         !test_check_neg_overflow_and_underflow(ts, prog, mono, ir, cs) -> 4,
