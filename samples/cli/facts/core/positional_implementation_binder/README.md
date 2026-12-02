@@ -1,22 +1,21 @@
 # Positional trait implementation binder
 
-**Fact and operation:** Reader in the middle slot of Carrier<u64, Reader, i32> supplies at least seven before exact value - 7.
+In `Carrier<Mark, const Reader: Reading, Tag>`, the middle argument selects
+the implementation called by the trait's default `floor` method.
+`Chosen satisfies Carrier<u64, Seven, i32>` uses that default.
+`Reading::floor::<Reader>()` then calls `Seven`'s method, whose contract
+guarantees a result of at least seven. The caller subtracts seven and
+checks that the difference is zero.
 
-This row advances `NAMED-IMPLEMENTATION-CONFORMANCE-MIGRATION` in
-[TASKS.md](../../../../../TASKS.md). Its distinct mechanism is one positional
-evidence binder inside an ordered mixed trait telescope. `Reader satisfies
-Reading` occupies the middle slot of `Carrier<Mark, Reader satisfies Reading,
-Tag>`. The binder names an implementation. It is not a data subject, `Self`,
-or a bodyless map. `Chosen satisfies Carrier<u64, Seven, i32>` is an empty
-conformance: the trait default calls `Reading::floor<Reader>()`, and
-instantiation substitutes `Seven`. The consuming operation is `value - 7`.
+This sample covers positional implementation arguments in
+[STATIC-MACHINE-MIGRATION](../../../../../TASKS.md).
 
 The witnesses are [local](local/main.omg), [field](field/main.omg),
 [parameter](parameter/main.omg), [call result](call_result/main.omg),
 [match join](match_join/main.omg), [const name](const_name/main.omg),
 [a nested machine](other_state/main.omg), [another machine](other_machine/main.omg),
-and [another target body](target_body/main.omg). Each has
-`invalid/main.omg` beside it. Every twin changes only `Seven` to `Other`.
+and [another target body](target_body/main.omg). Each has a sibling
+`invalid_<place>/main.omg`. Every twin changes only `Seven` to `Other`.
 `Other` satisfies `Loose`, whose `floor` ensures `result >= 6`, and does not
 satisfy `Reading`. The required minimum, the default call, and the consuming
 subtraction stay the same. The [root](main.omg) copies the local transport.
@@ -52,8 +51,8 @@ The governing clauses are
 [conformances](../../../../../wiki/spec/language/conformances.md) and
 [generics](../../../../../wiki/spec/language/generics.md).
 
-Linux x86-64 the native/Psi comparison reports native exit 0 and interpreter exit 0
-for the root and all nine places. All nine `<place>/invalid` twins reject.
+On Linux x86-64, the root and all nine places exit 0 natively and return
+unit in Psi. All nine `invalid_<place>` twins reject.
 The diagnostic fragment is `` `Other` implements `Loose<>`, which neither is
 nor inherits `Reading` ``.
 
@@ -63,7 +62,8 @@ and Psi unit return for the root and all nine positive places (`local`, `field`,
 `parameter`, `call_result`, `match_join`, `const_name`, `other_state`,
 `other_machine`, and `target_body`), and rejects all nine `invalid_*` twins
 with `` `Other` implements `Loose<>`, which neither is nor inherits `Reading` ``.
-Windows, macOS ARM64, and Linux ARM64 were not run.
+An earlier Windows x86-64 run also verified all 19 cases.
+[Windows run at its tested revision](https://github.com/CathedralOS/Omega/pull/7684).
 
 This row removes product-producer parity for positional trait implementation
 binders and their ordered mixed telescopes. It does not close the parent.

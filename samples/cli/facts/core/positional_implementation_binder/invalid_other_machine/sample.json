@@ -2,6 +2,6 @@
   "role": "intended-invalid",
   "entry": "main.omg",
   "rejection_contains": [
-    "implements `Loose<>`, which neither is nor inherits `Reading`"
+    "`Other` implements `Loose<>`, which neither is nor inherits `Reading`"
   ]
 }
