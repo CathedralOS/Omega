@@ -1,0 +1,112 @@
+use thread.omg as thread;
+use worker_pool_state.omg as pool_state;
+use {omega}/language/core/wait_wake.omg as core_wait;
+
+// Windows OS thread provider over `kernel32.dll`, shared by `windows_x86_64`
+// and `windows_arm64`.
+//
+// `CreateThread` is invoked with `dwStackSize = 4 MiB` (4194304) and
+// `dwCreationFlags = STACK_SIZE_PARAM_IS_A_RESERVATION` (0x00010000 = 65536)
+// so worker threads never hit Windows' 1 MiB default stack reservation limit.
+
+// Win32 LPTHREAD_START_ROUTINE: DWORD WINAPI ThreadProc(LPVOID lpParameter).
+public boundary trait WindowsThreadEntry {
+    machine run(pool: @|pool_state|::WorkerPoolState) -> u32
+    reaches |core_wait|::WaitWake
+    blocks?
+    terminates?
+    crashes? Trap crashes? Abort;
+}
+
+public WindowsWorkerPoolEntry satisfies WindowsThreadEntry {
+    machine run(pool: @|pool_state|::WorkerPoolState) -> u32
+    reaches |core_wait|::WaitWake
+    blocks?
+    terminates?
+    crashes? Trap crashes? Abort {
+        blocks? |pool_state|::worker_pool_run_loop(pool);
+        0u32
+    }
+}
+
+boundary trait WindowsThreadIo {
+    machine create_thread<const Entry: WindowsThreadEntry::run>(
+        security_attributes: u64,
+        stack_size: u64,
+        native callback start_address from Entry,
+        parameter: @|pool_state|::WorkerPoolState,
+        creation_flags: u32,
+        thread_id: @mutable u32
+    ) -> u64
+    reaches |core_wait|::WaitWake
+    crashes? Trap crashes? Abort;
+
+    machine wait_for_single_object(handle: u64, timeout_milliseconds: u32) -> u32
+    reaches |core_wait|::WaitWake
+    blocks?
+    crashes? Trap crashes? Abort;
+
+    machine close_handle(handle: u64) -> i32
+    reaches |core_wait|::WaitWake
+    crashes? Trap crashes? Abort;
+
+    // 64-bit Windows SYSTEM_INFO is 48 bytes (8-byte aligned); `dwNumberOfProcessors`
+    // occupies bytes 32..36 (low 32 bits of element 4 in `[u64; 6]`).
+    machine get_system_info(info: @mutable [u64; 6])
+    reaches |core_wait|::WaitWake
+    crashes? Trap crashes? Abort;
+}
+
+public WindowsThreadHost satisfies |thread|::ThreadHost {
+    machine logical_cpu_count() -> u64
+    reaches |core_wait|::WaitWake
+    crashes? Trap crashes? Abort {
+        let mutable info: [u64; 6];
+        info[0] = 0u64;
+        info[1] = 0u64;
+        info[2] = 0u64;
+        info[3] = 0u64;
+        info[4] = 0u64;
+        info[5] = 0u64;
+        WindowsThreadIo::get_system_info(@mutable info);
+        let count: u64 = info[4] & 4294967295u64;
+        transition count == 0u64 {
+            true -> 1u64,
+            false -> count
+        }
+    }
+
+    machine spawn_worker(pool: @|pool_state|::WorkerPoolState) -> u64
+    reaches |core_wait|::WaitWake
+    crashes? Trap crashes? Abort {
+        let mutable thread_id: u32 = 0u32;
+        // Reserve >= 4 MiB stack per worker thread (`STACK_SIZE_PARAM_IS_A_RESERVATION`).
+        WindowsThreadIo::create_thread::<WindowsWorkerPoolEntry::run>(
+            0u64,
+            4194304u64,
+            pool,
+            65536u32,
+            @mutable thread_id
+        )
+    }
+
+    machine join_worker(handle: u64)
+    reaches |core_wait|::WaitWake
+    blocks?
+    crashes? Trap crashes? Abort {
+        transition handle == 0u64 {
+            true -> noop(),
+            false -> blocks? wait_and_close(handle)
+        }
+
+        machine wait_and_close(handle: u64)
+        reaches |core_wait|::WaitWake
+        blocks?
+        crashes? Trap crashes? Abort {
+            let _wait: u32 = blocks? WindowsThreadIo::wait_for_single_object(handle, 4294967295u32);
+            let _closed: i32 = WindowsThreadIo::close_handle(handle);
+        }
+
+        machine noop() reaches none {}
+    }
+}

@@ -1,0 +1,245 @@
+use wait_wake.omg as sys_wait;
+use {omega}/language/core/wait_wake.omg as core_wait;
+
+// Fixed-size lock-free WorkerPool shared state and worker loop.
+//
+// Every worker thread receives a shared borrow `@WorkerPoolState` and claims a
+// unique index `0..worker_count` via `next_worker_id.fetch_add(1, ReceivePublish)`.
+// Each worker owns one 64-byte cache-line-padded `WorkerSlot` so per-worker
+// counters never false-share across CPU cores.
+//
+// Dispatch protocol (zero busy-spin, zero lost wakeups):
+//   1. Coordinator waits until `active_workers == 0` (previous batch drained).
+//   2. Coordinator publishes `next_ticket = 0`, `ticket_limit = N`, `task_kind`,
+//      `task_arg`, `active_workers = worker_count`, then increments `epoch` and
+//      calls `AtomicWaitWake::wake_many(@state.epoch, worker_count)`.
+//   3. Each worker wakes on `epoch != seen_epoch`, claims tickets via lock-free
+//      `next_ticket.fetch_add(1, ReceivePublish)` until `ticket >= ticket_limit`,
+//      then decrements `active_workers`. The last worker (`prev == 1`) wakes
+//      `@state.active_workers`.
+//   4. Coordinator parks on `AtomicWaitWake::wait(@state.active_workers, cur)`
+//      until `active_workers == 0`.
+//   5. Shutdown sets `shutdown = 1`, increments `epoch`, and wakes all workers;
+//      each worker exits cleanly so the coordinator's OS thread joins complete
+//      deterministically.
+
+// 64-byte cache-line-padded per-worker slot (8 x 8-byte fields).
+public data WorkerSlot {
+    completed: AtomicU64;
+    state: AtomicU64;
+    accumulator: AtomicU64;
+    pad0: u64;
+    pad1: u64;
+    pad2: u64;
+    pad3: u64;
+    pad4: u64;
+}
+
+// Shared atomic state for a fixed-size pool of up to 64 OS worker threads.
+public data WorkerPoolState {
+    // Cache line 0: ticket dispatch and park/wake coordination.
+    next_worker_id: AtomicU64;
+    epoch: AtomicU64;
+    next_ticket: AtomicU64;
+    ticket_limit: AtomicU64;
+    active_workers: AtomicU64;
+    shutdown: AtomicU64;
+    task_kind: AtomicU64;
+    task_arg: AtomicU64;
+
+    // Cache line 1: shared reduction accumulator and startup barrier.
+    shared_accumulator: AtomicU64;
+    started_workers: AtomicU64;
+    hdr_pad0: u64;
+    hdr_pad1: u64;
+    hdr_pad2: u64;
+    hdr_pad3: u64;
+    hdr_pad4: u64;
+    hdr_pad5: u64;
+
+    // Per-worker cache-line-padded slots.
+    slots: [WorkerSlot; 64];
+}
+
+// Owned OS thread handles returned by `worker_pool::start` and consumed by
+// `worker_pool::shutdown_and_join`.
+public data WorkerPoolHandles {
+    handles: [u64; 64];
+    worker_count: u64;
+}
+
+machine execute_worker_ticket(pool: @WorkerPoolState, worker_id: u64, task_kind: u64, task_arg: u64)
+reaches none {
+    transition task_kind == 1u64 {
+        true -> run_fetch_add(pool, worker_id, task_arg),
+        false -> noop()
+    }
+
+    machine run_fetch_add(pool: @WorkerPoolState, worker_id: u64, delta: u64) reaches none {
+        let _prev: u64 = pool.shared_accumulator.fetch_add(delta, ReceivePublish);
+        record_slot(pool, worker_id, delta);
+    }
+
+    machine record_slot(pool: @WorkerPoolState, worker_id: u64, delta: u64) reaches none {
+        transition worker_id < 64u64 {
+            true -> write_slot(pool, worker_id, delta),
+            false -> noop()
+        }
+    }
+
+    machine write_slot(pool: @WorkerPoolState, worker_id: u64, delta: u64)
+    requires worker_id < 64u64
+    reaches none {
+        let slot: @WorkerSlot = @pool.slots[worker_id];
+        let _c: u64 = slot.completed.fetch_add(1u64, NoOrdering);
+        let _a: u64 = slot.accumulator.fetch_add(delta, NoOrdering);
+    }
+
+    machine noop() reaches none {}
+}
+
+machine mark_worker_state(pool: @WorkerPoolState, worker_id: u64, new_state: u64) reaches none {
+    transition worker_id < 64u64 {
+        true -> write(pool, worker_id, new_state),
+        false -> noop()
+    }
+
+    machine write(pool: @WorkerPoolState, worker_id: u64, new_state: u64)
+    requires worker_id < 64u64
+    reaches none {
+        let slot: @WorkerSlot = @pool.slots[worker_id];
+        slot.state.store(new_state, Publish);
+    }
+
+    machine noop() reaches none {}
+}
+
+// Portable entry loop executed by every OS worker thread.
+public machine worker_pool_run_loop(pool: @WorkerPoolState)
+reaches |core_wait|::WaitWake
+blocks?
+terminates?
+crashes? Trap crashes? Abort {
+    let worker_id: u64 = pool.next_worker_id.fetch_add(1u64, ReceivePublish);
+    mark_worker_state(pool, worker_id, 1u64);
+    let _started: u64 = pool.started_workers.fetch_add(1u64, ReceivePublish);
+    let _woke_start: u64 = |sys_wait|::AtomicWaitWake::wake_one(@pool.started_workers);
+    blocks? await_epoch(pool, worker_id, 0u64);
+
+    machine await_epoch(pool: @WorkerPoolState, worker_id: u64, seen_epoch: u64)
+    reaches |core_wait|::WaitWake
+    blocks?
+    terminates?
+    crashes? Trap crashes? Abort {
+        let current_epoch: u64 = pool.epoch.load(Receive);
+        transition current_epoch == seen_epoch {
+            true -> blocks? check_shutdown_or_park(pool, worker_id, seen_epoch),
+            false -> blocks? check_shutdown_or_run(pool, worker_id, current_epoch)
+        }
+    }
+
+    machine check_shutdown_or_park(pool: @WorkerPoolState, worker_id: u64, seen_epoch: u64)
+    reaches |core_wait|::WaitWake
+    blocks?
+    terminates?
+    crashes? Trap crashes? Abort {
+        let stopping: u64 = pool.shutdown.load(Receive);
+        transition stopping != 0u64 {
+            true -> finish_worker(pool, worker_id),
+            false -> blocks? park_on_epoch(pool, worker_id, seen_epoch)
+        }
+    }
+
+    machine park_on_epoch(pool: @WorkerPoolState, worker_id: u64, seen_epoch: u64)
+    reaches |core_wait|::WaitWake
+    blocks?
+    terminates?
+    crashes? Trap crashes? Abort {
+        let _outcome: |core_wait|::WaitOutcome =
+            blocks? |sys_wait|::AtomicWaitWake::wait(@pool.epoch, seen_epoch);
+        blocks? await_epoch(pool, worker_id, seen_epoch)
+    }
+
+    machine check_shutdown_or_run(pool: @WorkerPoolState, worker_id: u64, current_epoch: u64)
+    reaches |core_wait|::WaitWake
+    blocks?
+    terminates?
+    crashes? Trap crashes? Abort {
+        let stopping: u64 = pool.shutdown.load(Receive);
+        transition stopping != 0u64 {
+            true -> finish_worker(pool, worker_id),
+            false -> blocks? run_batch(pool, worker_id, current_epoch)
+        }
+    }
+
+    machine run_batch(pool: @WorkerPoolState, worker_id: u64, current_epoch: u64)
+    reaches |core_wait|::WaitWake
+    blocks?
+    terminates?
+    crashes? Trap crashes? Abort {
+        let limit: u64 = pool.ticket_limit.load(Receive);
+        let kind: u64 = pool.task_kind.load(Receive);
+        let arg: u64 = pool.task_arg.load(Receive);
+        blocks? claim_tickets(pool, worker_id, current_epoch, limit, kind, arg)
+    }
+
+    machine claim_tickets(
+        pool: @WorkerPoolState,
+        worker_id: u64,
+        current_epoch: u64,
+        limit: u64,
+        kind: u64,
+        arg: u64
+    )
+    reaches |core_wait|::WaitWake
+    blocks?
+    terminates?
+    crashes? Trap crashes? Abort {
+        let ticket: u64 = pool.next_ticket.fetch_add(1u64, ReceivePublish);
+        transition ticket < limit {
+            true -> blocks? do_ticket(pool, worker_id, current_epoch, limit, kind, arg),
+            false -> blocks? finish_batch(pool, worker_id, current_epoch)
+        }
+    }
+
+    machine do_ticket(
+        pool: @WorkerPoolState,
+        worker_id: u64,
+        current_epoch: u64,
+        limit: u64,
+        kind: u64,
+        arg: u64
+    )
+    reaches |core_wait|::WaitWake
+    blocks?
+    terminates?
+    crashes? Trap crashes? Abort {
+        execute_worker_ticket(pool, worker_id, kind, arg);
+        blocks? claim_tickets(pool, worker_id, current_epoch, limit, kind, arg)
+    }
+
+    machine finish_batch(pool: @WorkerPoolState, worker_id: u64, current_epoch: u64)
+    reaches |core_wait|::WaitWake
+    blocks?
+    terminates?
+    crashes? Trap crashes? Abort {
+        let prev_active: u64 = pool.active_workers.fetch_sub(1u64, ReceivePublish);
+        transition prev_active == 1u64 {
+            true -> blocks? wake_coordinator(pool, worker_id, current_epoch),
+            false -> blocks? await_epoch(pool, worker_id, current_epoch)
+        }
+    }
+
+    machine wake_coordinator(pool: @WorkerPoolState, worker_id: u64, current_epoch: u64)
+    reaches |core_wait|::WaitWake
+    blocks?
+    terminates?
+    crashes? Trap crashes? Abort {
+        let _woke: u64 = |sys_wait|::AtomicWaitWake::wake_one(@pool.active_workers);
+        blocks? await_epoch(pool, worker_id, current_epoch)
+    }
+
+    machine finish_worker(pool: @WorkerPoolState, worker_id: u64) reaches none {
+        mark_worker_state(pool, worker_id, 2u64);
+    }
+}

@@ -1,0 +1,94 @@
+use thread.omg as thread;
+use worker_pool_state.omg as pool_state;
+use {omega}/language/core/wait_wake.omg as core_wait;
+
+// Darwin OS thread provider over `/usr/lib/libSystem.B.dylib` (`_pthread_create`,
+// `_pthread_join`, `_sysconf`), shared by `macos_arm64` and `macos_x86_64` with
+// target-keyed Build bindings.
+
+// POSIX start_routine: void *(*start_routine)(void *).
+public boundary trait DarwinThreadEntry {
+    machine run(pool: @|pool_state|::WorkerPoolState) -> u64
+    reaches |core_wait|::WaitWake
+    blocks?
+    terminates?
+    crashes? Trap crashes? Abort;
+}
+
+public DarwinWorkerPoolEntry satisfies DarwinThreadEntry {
+    machine run(pool: @|pool_state|::WorkerPoolState) -> u64
+    reaches |core_wait|::WaitWake
+    blocks?
+    terminates?
+    crashes? Trap crashes? Abort {
+        blocks? |pool_state|::worker_pool_run_loop(pool);
+        0u64
+    }
+}
+
+boundary trait DarwinThreadIo {
+    machine pthread_create<const Entry: DarwinThreadEntry::run>(
+        thread_out: @mutable u64,
+        attributes: u64,
+        native callback start_routine from Entry,
+        argument: @|pool_state|::WorkerPoolState
+    ) -> i32
+    reaches |core_wait|::WaitWake
+    crashes? Trap crashes? Abort;
+
+    machine pthread_join(handle: u64, retval: u64) -> i32
+    reaches |core_wait|::WaitWake
+    blocks?
+    crashes? Trap crashes? Abort;
+
+    // Darwin `_SC_NPROCESSORS_ONLN` is 58.
+    machine sysconf(name: i32) -> i64
+    reaches |core_wait|::WaitWake
+    crashes? Trap crashes? Abort;
+}
+
+public DarwinThreadHost satisfies |thread|::ThreadHost {
+    machine logical_cpu_count() -> u64
+    reaches |core_wait|::WaitWake
+    crashes? Trap crashes? Abort {
+        let raw: i64 = DarwinThreadIo::sysconf(58i32);
+        transition raw > 0i64 {
+            true -> raw as u64,
+            false -> 1u64
+        }
+    }
+
+    machine spawn_worker(pool: @|pool_state|::WorkerPoolState) -> u64
+    reaches |core_wait|::WaitWake
+    crashes? Trap crashes? Abort {
+        let mutable handle: u64 = 0u64;
+        let rc: i32 = DarwinThreadIo::pthread_create::<DarwinWorkerPoolEntry::run>(
+            @mutable handle,
+            0u64,
+            pool
+        );
+        transition rc == 0i32 {
+            true -> handle,
+            false -> 0u64
+        }
+    }
+
+    machine join_worker(handle: u64)
+    reaches |core_wait|::WaitWake
+    blocks?
+    crashes? Trap crashes? Abort {
+        transition handle == 0u64 {
+            true -> noop(),
+            false -> blocks? do_join(handle)
+        }
+
+        machine do_join(handle: u64)
+        reaches |core_wait|::WaitWake
+        blocks?
+        crashes? Trap crashes? Abort {
+            let _rc: i32 = blocks? DarwinThreadIo::pthread_join(handle, 0u64);
+        }
+
+        machine noop() reaches none {}
+    }
+}

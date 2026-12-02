@@ -52,6 +52,20 @@ fn reviewed_imports() -> &'static [ReviewedImport] {
             // Preserve the existing Time and Console cohort coverage while
             // closing the Windows path to method-name classification.
             (b"kernel32.dll", b"Sleep", &[]),
+            (b"kernel32.dll", b"CreateThread", &[]),
+            (b"kernel32.dll", b"WaitForSingleObject", &[]),
+            (b"kernel32.dll", b"GetSystemInfo", &[]),
+            (b"api-ms-win-core-synch-l1-2-0.dll", b"WaitOnAddress", &[]),
+            (
+                b"api-ms-win-core-synch-l1-2-0.dll",
+                b"WakeByAddressSingle",
+                &[],
+            ),
+            (
+                b"api-ms-win-core-synch-l1-2-0.dll",
+                b"WakeByAddressAll",
+                &[],
+            ),
             (
                 b"kernel32.dll",
                 b"ExitProcess",
@@ -265,6 +279,22 @@ mod tests {
                 super::super::reviewed_host_operation(imported(b"msvcrt.dll", export, 1).into(),)
                     .is_none()
             );
+        }
+    }
+
+    #[test]
+    fn thread_and_wait_wake_imports_classify_with_empty_authority_classes() {
+        for (library, export) in [
+            (b"kernel32.dll".as_slice(), b"CreateThread".as_slice()),
+            (b"kernel32.dll", b"WaitForSingleObject"),
+            (b"kernel32.dll", b"GetSystemInfo"),
+            (b"api-ms-win-core-synch-l1-2-0.dll", b"WaitOnAddress"),
+            (b"api-ms-win-core-synch-l1-2-0.dll", b"WakeByAddressSingle"),
+            (b"api-ms-win-core-synch-l1-2-0.dll", b"WakeByAddressAll"),
+        ] {
+            let row = mechanism_row(imported(library, export, 1)).unwrap();
+            assert!(row.disposition.classes().is_empty());
+            assert!(mechanism_row(imported(b"other.dll", export, 1)).is_none());
         }
     }
 

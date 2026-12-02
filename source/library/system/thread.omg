@@ -1,0 +1,32 @@
+use worker_pool_state.omg as pool_state;
+use {omega}/language/core/wait_wake.omg as core_wait;
+
+// Portable OS thread host boundary.
+//
+// Each hosted target selects its own provider in `system/build.omg`:
+//   - Windows (`windows_x86_64`, `windows_arm64`): `kernel32.dll`
+//     (`CreateThread` with >= 4 MiB stack reservation, `WaitForSingleObject`,
+//     `CloseHandle`, `GetSystemInfo`).
+//   - Linux (`linux_x86_64`, `linux_arm64`): `libc.so.6`
+//     (`pthread_create`, `pthread_join`, `sysconf`).
+//   - macOS (`macos_arm64`, `macos_x86_64`): `/usr/lib/libSystem.B.dylib`
+//     (`_pthread_create`, `_pthread_join`, `_sysconf`).
+public boundary trait ThreadHost {
+    // Query the host's logical CPU count (clamped to >= 1).
+    machine logical_cpu_count() -> u64
+    reaches |core_wait|::WaitWake
+    crashes? Trap crashes? Abort;
+
+    // Spawn an OS worker thread running `worker_pool_run_loop(pool)`.
+    // Returns a non-zero OS thread handle on success, or 0 on failure.
+    machine spawn_worker(pool: @|pool_state|::WorkerPoolState) -> u64
+    reaches |core_wait|::WaitWake
+    crashes? Trap crashes? Abort;
+
+    // Block until the worker thread identified by `handle` terminates and
+    // release its OS handle resources.
+    machine join_worker(handle: u64)
+    reaches |core_wait|::WaitWake
+    blocks?
+    crashes? Trap crashes? Abort;
+}

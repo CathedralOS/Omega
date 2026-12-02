@@ -1,0 +1,171 @@
+use wait_wake.omg as sys_wait;
+use {omega}/language/core/wait_wake.omg as core_wait;
+
+// Darwin WaitWake and AtomicWaitWake providers over `/usr/lib/libSystem.B.dylib`:
+//   int __ulock_wait(uint32_t operation, void *addr, uint64_t value, uint32_t timeout)
+//   int __ulock_wake(uint32_t operation, void *addr, uint64_t wake_value)
+// Constants:
+//   UL_COMPARE_AND_WAIT64 = 5
+//   ULF_WAKE_ALL          = 0x0000_0100 (256)
+//   ULF_NO_ERRNO          = 0x0100_0000 (16777216)
+// Shared by macos_arm64 and macos_x86_64 with target-keyed Build bindings.
+
+boundary trait DarwinUlockIo {
+    machine ulock_wait(operation: u32, addr: @u64, value: u64, timeout: u32) -> i32
+    reaches |core_wait|::WaitWake
+    blocks?
+    crashes? Trap crashes? Abort;
+
+    machine ulock_wake(operation: u32, addr: @u64, wake_value: u64) -> i32
+    reaches |core_wait|::WaitWake
+    crashes? Trap crashes? Abort;
+
+    machine atomic_ulock_wait(operation: u32, addr: @AtomicU64, value: u64, timeout: u32) -> i32
+    reaches |core_wait|::WaitWake
+    blocks?
+    crashes? Trap crashes? Abort;
+
+    machine atomic_ulock_wake(operation: u32, addr: @AtomicU64, wake_value: u64) -> i32
+    reaches |core_wait|::WaitWake
+    crashes? Trap crashes? Abort;
+}
+
+public DarwinWaitWake satisfies |core_wait|::WaitWake {
+    machine wait(word: @u64, expected: u64) -> |core_wait|::WaitOutcome
+    reaches |core_wait|::WaitWake
+    blocks?
+    crashes? Trap crashes? Abort {
+        let observed: u64 = $word;
+        transition observed != expected {
+            true -> |core_wait|::WaitOutcome::Mismatched,
+            false -> blocks? park(word, expected)
+        }
+
+        machine park(word: @u64, expected: u64) -> |core_wait|::WaitOutcome
+        reaches |core_wait|::WaitWake
+        blocks?
+        crashes? Trap crashes? Abort {
+            // UL_COMPARE_AND_WAIT64 | ULF_NO_ERRNO = 5 | 16777216 = 16777221
+            let _raw: i32 = blocks? DarwinUlockIo::ulock_wait(16777221u32, word, expected, 0u32);
+            |core_wait|::WaitOutcome::Woken
+        }
+    }
+
+    machine wake_one(word: @u64) -> u64
+    reaches |core_wait|::WaitWake
+    crashes? Trap crashes? Abort {
+        let raw: i32 = DarwinUlockIo::ulock_wake(16777221u32, word, 0u64);
+        transition raw >= 0i32 {
+            true -> 1u64,
+            false -> 0u64
+        }
+    }
+
+    machine wake_many(word: @u64, limit: u64) -> u64
+    reaches |core_wait|::WaitWake
+    crashes? Trap crashes? Abort {
+        transition limit == 0u64 {
+            true -> 0u64,
+            false -> wake_nonzero(word, limit)
+        }
+
+        machine wake_nonzero(word: @u64, limit: u64) -> u64
+        reaches |core_wait|::WaitWake
+        crashes? Trap crashes? Abort {
+            transition limit == 1u64 {
+                true -> wake_single(word),
+                false -> wake_all(word, limit)
+            }
+        }
+
+        machine wake_single(word: @u64) -> u64
+        reaches |core_wait|::WaitWake
+        crashes? Trap crashes? Abort {
+            let raw: i32 = DarwinUlockIo::ulock_wake(16777221u32, word, 0u64);
+            transition raw >= 0i32 {
+                true -> 1u64,
+                false -> 0u64
+            }
+        }
+
+        machine wake_all(word: @u64, limit: u64) -> u64
+        reaches |core_wait|::WaitWake
+        crashes? Trap crashes? Abort {
+            // UL_COMPARE_AND_WAIT64 | ULF_WAKE_ALL | ULF_NO_ERRNO = 16777477
+            let raw: i32 = DarwinUlockIo::ulock_wake(16777477u32, word, 0u64);
+            transition raw >= 0i32 {
+                true -> limit,
+                false -> 0u64
+            }
+        }
+    }
+}
+
+public DarwinAtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
+    machine wait(word: @AtomicU64, expected: u64) -> |core_wait|::WaitOutcome
+    reaches |core_wait|::WaitWake
+    blocks?
+    crashes? Trap crashes? Abort {
+        let observed: u64 = word.load(Receive);
+        transition observed != expected {
+            true -> |core_wait|::WaitOutcome::Mismatched,
+            false -> blocks? park(word, expected)
+        }
+
+        machine park(word: @AtomicU64, expected: u64) -> |core_wait|::WaitOutcome
+        reaches |core_wait|::WaitWake
+        blocks?
+        crashes? Trap crashes? Abort {
+            let _raw: i32 = blocks? DarwinUlockIo::atomic_ulock_wait(16777221u32, word, expected, 0u32);
+            |core_wait|::WaitOutcome::Woken
+        }
+    }
+
+    machine wake_one(word: @AtomicU64) -> u64
+    reaches |core_wait|::WaitWake
+    crashes? Trap crashes? Abort {
+        let raw: i32 = DarwinUlockIo::atomic_ulock_wake(16777221u32, word, 0u64);
+        transition raw >= 0i32 {
+            true -> 1u64,
+            false -> 0u64
+        }
+    }
+
+    machine wake_many(word: @AtomicU64, limit: u64) -> u64
+    reaches |core_wait|::WaitWake
+    crashes? Trap crashes? Abort {
+        transition limit == 0u64 {
+            true -> 0u64,
+            false -> wake_nonzero(word, limit)
+        }
+
+        machine wake_nonzero(word: @AtomicU64, limit: u64) -> u64
+        reaches |core_wait|::WaitWake
+        crashes? Trap crashes? Abort {
+            transition limit == 1u64 {
+                true -> wake_single(word),
+                false -> wake_all(word, limit)
+            }
+        }
+
+        machine wake_single(word: @AtomicU64) -> u64
+        reaches |core_wait|::WaitWake
+        crashes? Trap crashes? Abort {
+            let raw: i32 = DarwinUlockIo::atomic_ulock_wake(16777221u32, word, 0u64);
+            transition raw >= 0i32 {
+                true -> 1u64,
+                false -> 0u64
+            }
+        }
+
+        machine wake_all(word: @AtomicU64, limit: u64) -> u64
+        reaches |core_wait|::WaitWake
+        crashes? Trap crashes? Abort {
+            let raw: i32 = DarwinUlockIo::atomic_ulock_wake(16777477u32, word, 0u64);
+            transition raw >= 0i32 {
+                true -> limit,
+                false -> 0u64
+            }
+        }
+    }
+}
