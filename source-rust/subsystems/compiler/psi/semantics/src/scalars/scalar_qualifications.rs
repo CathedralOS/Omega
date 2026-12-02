@@ -74,7 +74,69 @@ pub fn arithmetic_policy_identity(
     }
 }
 
-/// Match the compiler-owned arithmetic domain installed for this integer carrier.
+/// Exact toolchain-source identity for an applied core numeric policy domain
+/// (`core/numeric_policy/numeric_policy.omg::numeric_policy::{Wrapping,Saturating,Trapping}`).
+pub fn core_policy_domain_identity(
+    carrier: semantic_vocabulary::ScalarType,
+    policy: numerics::arithmetic::ArithmeticDomain,
+) -> Option<String> {
+    use application_identity::type_identity::encoding::{
+        CoordinateTag, atom, bare, byte_atom, compound,
+    };
+    use application_identity::type_identity::vocabulary::{Label, NameForm, OwnerForm, TypeForm};
+    use language_core::bundled_files::core_revision;
+    if policy == numerics::arithmetic::ArithmeticDomain::Exact {
+        return None;
+    }
+    let semantic_vocabulary::ScalarType::Integer(integer) = carrier else {
+        return None;
+    };
+    let carrier_name = semantic_vocabulary::fixed_integer_type(integer)
+        .ok()?
+        .to_string();
+    let policy_path = format!("numeric_policy::{}", policy.name());
+    let subject = compound(
+        TypeForm::Named,
+        [atom(
+            Label::Name,
+            &compound(
+                NameForm::Nominal,
+                [
+                    bare(OwnerForm::Toolchain),
+                    atom(Label::Path, &format!("{policy_path}::T")),
+                ],
+            ),
+        )],
+    );
+    let declaration_path = compound(
+        CoordinateTag::Declaration,
+        [
+            atom(CoordinateTag::Path, &policy_path),
+            compound(CoordinateTag::Owner, [subject]),
+        ],
+    );
+    let declaration = compound(
+        NameForm::Nominal,
+        [
+            byte_atom(OwnerForm::ToolchainSource, &core_revision::NUMERIC_POLICY),
+            atom(Label::Path, &declaration_path),
+        ],
+    );
+    let carrier_arg = compound(
+        TypeForm::Named,
+        [atom(
+            Label::Name,
+            &compound(NameForm::CompilerType, [atom(Label::Atom, &carrier_name)]),
+        )],
+    );
+    Some(compound(
+        TypeForm::Generic,
+        [atom(Label::Name, &declaration), carrier_arg],
+    ))
+}
+
+/// Match the compiler-owned or core-library arithmetic policy domain installed
+/// for this integer carrier.
 pub fn matches_arithmetic_policy(
     module: &TerminalModule,
     domain: &ScalarDomainDeclaration,
@@ -84,9 +146,13 @@ pub fn matches_arithmetic_policy(
     let Some(identity) = arithmetic_policy_identity(policy) else {
         return false;
     };
+    let actual_identity = module.identities.text(domain.identity);
+    let identity_matches = actual_identity == Some(identity)
+        || core_policy_domain_identity(carrier, policy)
+            .is_some_and(|core_id| actual_identity == Some(core_id.as_str()));
     matches!(carrier, semantic_vocabulary::ScalarType::Integer(_))
         && domain.carrier == carrier
-        && module.identities.text(domain.identity) == Some(identity)
+        && identity_matches
         && domain.predicate.is_none()
         && domain.establishment_routes.is_none()
         && domain.access_policy.is_none()

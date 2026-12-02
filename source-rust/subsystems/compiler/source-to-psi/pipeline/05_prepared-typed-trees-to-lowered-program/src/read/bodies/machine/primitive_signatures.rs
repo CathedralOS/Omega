@@ -472,21 +472,37 @@ impl<'t> Program<'t> {
             .ok_or_else(|| unavailable("numeric primitive has no scalar operand"))?;
         let expected_result = terminal_semantics::numeric_primitives::result_scalar_type(meaning)
             .map_err(unavailable)?;
-        let qualification = match terminal_semantics::numeric_primitives::result_policy(meaning)
-            .map_err(unavailable)?
-        {
-            None => Qualification::NONE,
-            Some(domain) => {
-                Qualification::of_policy(crate::body::Policy::of_domain(domain).ok_or_else(
-                    || unavailable("numeric primitive has an unsupported result policy"),
-                )?)
+        let expected_policy =
+            terminal_semantics::numeric_primitives::result_policy(meaning).map_err(unavailable)?;
+        let result_matches = match (result, expected_policy) {
+            (Some(ValueType::Scalar(actual_scalar, actual_qual)), None) => {
+                actual_scalar == expected_result && actual_qual == Qualification::NONE
             }
+            (Some(ValueType::Scalar(actual_scalar, actual_qual)), Some(domain))
+                if actual_scalar == expected_result =>
+            {
+                let expected_legacy = crate::body::Policy::of_domain(domain).ok_or_else(|| {
+                    unavailable("numeric primitive has an unsupported result policy")
+                })?;
+                if actual_qual == Qualification::of_policy(expected_legacy) {
+                    true
+                } else if actual_qual.policy.is_none() {
+                    let mut members = actual_qual.domains.members();
+                    match (members.next(), members.next()) {
+                        (Some(instance), None) => self.core_policy_domain(instance) == Some(domain),
+                        _ => false,
+                    }
+                } else {
+                    false
+                }
+            }
+            _ => false,
         };
         if parameters.len() != expected.operand_count
             || parameters
                 .iter()
                 .any(|parameter| *parameter != ValueType::plain(expected_operand))
-            || result != Some(ValueType::Scalar(expected_result, qualification))
+            || !result_matches
         {
             return Err(unavailable(
                 "numeric primitive differs from its canonical scalar signature",

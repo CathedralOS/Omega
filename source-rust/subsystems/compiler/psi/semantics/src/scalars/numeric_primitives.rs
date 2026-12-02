@@ -702,21 +702,41 @@ fn coordinates(
     let ordinary = |name: &str| compound(TypeForm::Named, [atom(Label::Name, name)]);
     let declared =
         |name: &str| ordinary(&compound(NameForm::CompilerType, [atom(Label::Atom, name)]));
-    let qualify = |carrier: String| match policy {
-        None => carrier,
-        Some(policy) => compound(
-            TypeForm::Constrained,
+    let policy_nominal = |policy: numerics::arithmetic::ArithmeticDomain| {
+        compound(
+            NameForm::Nominal,
             [
-                carrier,
-                compound(
-                    ConstraintForm::ArithmeticDomain,
-                    [atom(Label::Name, policy.name())],
-                ),
+                bare(OwnerForm::Toolchain),
+                atom(Label::Path, &format!("numeric_policy::{}", policy.name())),
             ],
-        ),
+        )
+    };
+    let qualify = |carrier: String, carrier_arg: String| match policy {
+        None => carrier,
+        Some(policy) => {
+            let inner = compound(
+                ConstraintForm::DeclaredDomain,
+                [atom(Label::Name, &policy_nominal(policy)), carrier_arg],
+            );
+            compound(
+                TypeForm::Constrained,
+                [
+                    carrier,
+                    compound(ConstraintForm::DeclaredDomain, [atom(Label::Name, &inner)]),
+                ],
+            )
+        }
     };
     let dispatch = policy
-        .map(|policy| format!("arithmetic:{}", policy.name()))
+        .map(|policy| {
+            format!(
+                "declared:{}",
+                compound(
+                    ConstraintForm::DeclaredDomain,
+                    [atom(Label::Name, &policy_nominal(policy)), ordinary(result)],
+                )
+            )
+        })
         .unwrap_or_default();
     let parameter = compound(
         CoordinateTag::Parameter,
@@ -730,7 +750,7 @@ fn coordinates(
         format!(
             "operator::{declaration}({})->{}",
             vec![ordinary(format); arity].join(","),
-            qualify(ordinary(result))
+            qualify(ordinary(result), ordinary(result))
         )
     } else {
         compound(
@@ -774,7 +794,7 @@ fn coordinates(
         },
         callable,
         declared(format),
-        qualify(declared(result)),
+        qualify(declared(result), declared(result)),
     ])
 }
 
