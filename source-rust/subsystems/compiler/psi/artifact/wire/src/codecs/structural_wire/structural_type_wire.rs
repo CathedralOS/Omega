@@ -465,7 +465,7 @@ mod tests {
         let _: StructuralTypeId = reader.id("StructuralTypeId").unwrap();
         reader.u32().unwrap();
         reader.u32().unwrap();
-        for _ in 0..3 {
+        for _ in 0..4 {
             reader.boolean().unwrap();
         }
         super::super::structural_result_wire::decode_multiplicity(&mut reader).unwrap();
