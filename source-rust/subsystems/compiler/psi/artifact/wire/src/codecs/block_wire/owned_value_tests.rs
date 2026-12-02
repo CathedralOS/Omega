@@ -112,6 +112,10 @@ fn packed_integer_immediates_round_trip_and_invalid_indices_are_refused() {
         binary(BitAndNotU32x4),
         binary(BitXorU32x4),
         binary(BitOrU32x4),
+        binary(UnpackLowDoublewordsU32x4),
+        binary(UnpackHighDoublewordsU32x4),
+        binary(UnpackLowQuadwordsU32x4),
+        binary(UnpackHighQuadwordsU32x4),
         unary(ShiftRightArithmeticI32x4 { count: 15 }),
         unary(RoundingShiftRightArithmeticI32x4 { count: 15 }),
         unary(WidenI16x4ToI32x4),
@@ -127,6 +131,7 @@ fn packed_integer_immediates_round_trip_and_invalid_indices_are_refused() {
         unary(MovemaskU8x16),
         unary(ShiftLeftU32x4 { count: 31 }),
         unary(ShiftRightLogicalU32x4 { count: 0 }),
+        unary(LoadLeU32x4),
     ] {
         let encoded = bytes(kind.clone());
         assert_eq!(

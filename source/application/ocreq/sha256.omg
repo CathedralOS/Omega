@@ -840,13 +840,15 @@ terminates?
     let mutable st: Sha256State4;
     let mutable wb: Sha256W4;
     let mutable k4: Sha256K4;
+    let mutable bswap_mask: [u32; 4];
+    splat4(@mutable bswap_mask, 16711935);
     sha256_init_k4(@mutable k4);
     sha256_init_4way(@mutable st);
     let p0: @[u8] = @data[off0..off0 + 4096];
     let p1: @[u8] = @data[off1..off1 + 4096];
     let p2: @[u8] = @data[off2..off2 + 4096];
     let p3: @[u8] = @data[off3..off3 + 4096];
-    hash_blocks(p0, p1, p2, p3, @mutable st, @mutable wb, @k4, 0);
+    hash_blocks(p0, p1, p2, p3, @mutable st, @mutable wb, @k4, @bswap_mask, 0);
     // Final padding block for 4096-byte messages (32768 bits = 0x8000):
     splat4(@mutable wb.w0, 2147483648);
     splat4(@mutable wb.w1, 0);  splat4(@mutable wb.w2, 0);  splat4(@mutable wb.w3, 0);
@@ -865,19 +867,19 @@ terminates?
 
     machine hash_blocks(
         p0: @[u8], p1: @[u8], p2: @[u8], p3: @[u8],
-        st: @mutable Sha256State4, wb: @mutable Sha256W4, k4: @Sha256K4, blk: u64
+        st: @mutable Sha256State4, wb: @mutable Sha256W4, k4: @Sha256K4, mask: @[u32; 4], blk: u64
     )
     requires p0.length == 4096, p1.length == 4096, p2.length == 4096, p3.length == 4096
     terminates? {
         transition blk < 64 {
-            true -> step_blk(p0, p1, p2, p3, st, wb, k4, blk),
+            true -> step_blk(p0, p1, p2, p3, st, wb, k4, mask, blk),
             _ -> {}
         }
     }
 
     machine step_blk(
         p0: @[u8], p1: @[u8], p2: @[u8], p3: @[u8],
-        st: @mutable Sha256State4, wb: @mutable Sha256W4, k4: @Sha256K4, blk: u64
+        st: @mutable Sha256State4, wb: @mutable Sha256W4, k4: @Sha256K4, mask: @[u32; 4], blk: u64
     )
     requires p0.length == 4096, p1.length == 4096, p2.length == 4096, p3.length == 4096, blk < 64
     terminates? {
@@ -885,78 +887,73 @@ terminates?
         load_w16(
             @p0[delta..delta + 64], @p1[delta..delta + 64],
             @p2[delta..delta + 64], @p3[delta..delta + 64],
-            wb
+            mask, wb
         );
         sha256_compress_4way(st, wb, k4);
-        transition { _ -> hash_blocks(p0, p1, p2, p3, st, wb, k4, blk + 1) }
+        transition { _ -> hash_blocks(p0, p1, p2, p3, st, wb, k4, mask, blk + 1) }
     }
 
-    machine load_w16(s0: @[u8], s1: @[u8], s2: @[u8], s3: @[u8], wb: @mutable Sha256W4)
+    // Load 4x16 bytes (one 4-word chunk per lane), transpose 4x4 u32s, and byte-swap to big-endian.
+    machine load4_be(
+        a0: @[u8; 16], a1: @[u8; 16], a2: @[u8; 16], a3: @[u8; 16],
+        mask: @[u32; 4],
+        w0: @mutable [u32; 4], w1: @mutable [u32; 4],
+        w2: @mutable [u32; 4], w3: @mutable [u32; 4]
+    ) {
+        let mutable r0: [u32; 4]; let mutable r1: [u32; 4];
+        let mutable r2: [u32; 4]; let mutable r3: [u32; 4];
+        let mutable t0: [u32; 4]; let mutable t1: [u32; 4];
+        let mutable t2: [u32; 4]; let mutable t3: [u32; 4];
+        let mutable t4: [u32; 4];
+        let mutable o0: [u32; 4]; let mutable o1: [u32; 4];
+        let mutable o2: [u32; 4]; let mutable o3: [u32; 4];
+        asm {
+            vload_le_u32x4 r0, a0;
+            vload_le_u32x4 r1, a1;
+            vload_le_u32x4 r2, a2;
+            vload_le_u32x4 r3, a3;
+            vpunpckldq_u32x4 t0, r0, r1;
+            vpunpckhdq_u32x4 t1, r0, r1;
+            vpunpckldq_u32x4 t2, r2, r3;
+            vpunpckhdq_u32x4 t3, r2, r3;
+            vpunpcklqdq_u32x4 r0, t0, t2;
+            vpunpckhqdq_u32x4 r1, t0, t2;
+            vpunpcklqdq_u32x4 r2, t1, t3;
+            vpunpckhqdq_u32x4 r3, t1, t3;
+            vpsrld t0, r0, 16; vpslld t1, r0, 16; vpor_u32x4 t2, t0, t1;
+            vpand_u32x4 t3, t2, mask; vpslld t4, t3, 8; vpsrld t0, t2, 8; vpand_u32x4 t1, t0, mask; vpor_u32x4 o0, t4, t1;
+            vpsrld t0, r1, 16; vpslld t1, r1, 16; vpor_u32x4 t2, t0, t1;
+            vpand_u32x4 t3, t2, mask; vpslld t4, t3, 8; vpsrld t0, t2, 8; vpand_u32x4 t1, t0, mask; vpor_u32x4 o1, t4, t1;
+            vpsrld t0, r2, 16; vpslld t1, r2, 16; vpor_u32x4 t2, t0, t1;
+            vpand_u32x4 t3, t2, mask; vpslld t4, t3, 8; vpsrld t0, t2, 8; vpand_u32x4 t1, t0, mask; vpor_u32x4 o2, t4, t1;
+            vpsrld t0, r3, 16; vpslld t1, r3, 16; vpor_u32x4 t2, t0, t1;
+            vpand_u32x4 t3, t2, mask; vpslld t4, t3, 8; vpsrld t0, t2, 8; vpand_u32x4 t1, t0, mask; vpor_u32x4 o3, t4, t1
+        }
+        $w0 = o0; $w1 = o1; $w2 = o2; $w3 = o3;
+    }
+
+    machine load_w16(s0: @[u8], s1: @[u8], s2: @[u8], s3: @[u8], mask: @[u32; 4], wb: @mutable Sha256W4)
     requires s0.length == 64, s1.length == 64, s2.length == 64, s3.length == 64 {
-        wb.w0[0]  = ((s0[0] as u32) << 24)  | ((s0[1] as u32) << 16)  | ((s0[2] as u32) << 8)  | (s0[3] as u32);
-        wb.w0[1]  = ((s1[0] as u32) << 24)  | ((s1[1] as u32) << 16)  | ((s1[2] as u32) << 8)  | (s1[3] as u32);
-        wb.w0[2]  = ((s2[0] as u32) << 24)  | ((s2[1] as u32) << 16)  | ((s2[2] as u32) << 8)  | (s2[3] as u32);
-        wb.w0[3]  = ((s3[0] as u32) << 24)  | ((s3[1] as u32) << 16)  | ((s3[2] as u32) << 8)  | (s3[3] as u32);
-        wb.w1[0]  = ((s0[4] as u32) << 24)  | ((s0[5] as u32) << 16)  | ((s0[6] as u32) << 8)  | (s0[7] as u32);
-        wb.w1[1]  = ((s1[4] as u32) << 24)  | ((s1[5] as u32) << 16)  | ((s1[6] as u32) << 8)  | (s1[7] as u32);
-        wb.w1[2]  = ((s2[4] as u32) << 24)  | ((s2[5] as u32) << 16)  | ((s2[6] as u32) << 8)  | (s2[7] as u32);
-        wb.w1[3]  = ((s3[4] as u32) << 24)  | ((s3[5] as u32) << 16)  | ((s3[6] as u32) << 8)  | (s3[7] as u32);
-        wb.w2[0]  = ((s0[8] as u32) << 24)  | ((s0[9] as u32) << 16)  | ((s0[10] as u32) << 8) | (s0[11] as u32);
-        wb.w2[1]  = ((s1[8] as u32) << 24)  | ((s1[9] as u32) << 16)  | ((s1[10] as u32) << 8) | (s1[11] as u32);
-        wb.w2[2]  = ((s2[8] as u32) << 24)  | ((s2[9] as u32) << 16)  | ((s2[10] as u32) << 8) | (s2[11] as u32);
-        wb.w2[3]  = ((s3[8] as u32) << 24)  | ((s3[9] as u32) << 16)  | ((s3[10] as u32) << 8) | (s3[11] as u32);
-        wb.w3[0]  = ((s0[12] as u32) << 24) | ((s0[13] as u32) << 16) | ((s0[14] as u32) << 8) | (s0[15] as u32);
-        wb.w3[1]  = ((s1[12] as u32) << 24) | ((s1[13] as u32) << 16) | ((s1[14] as u32) << 8) | (s1[15] as u32);
-        wb.w3[2]  = ((s2[12] as u32) << 24) | ((s2[13] as u32) << 16) | ((s2[14] as u32) << 8) | (s2[15] as u32);
-        wb.w3[3]  = ((s3[12] as u32) << 24) | ((s3[13] as u32) << 16) | ((s3[14] as u32) << 8) | (s3[15] as u32);
-        wb.w4[0]  = ((s0[16] as u32) << 24) | ((s0[17] as u32) << 16) | ((s0[18] as u32) << 8) | (s0[19] as u32);
-        wb.w4[1]  = ((s1[16] as u32) << 24) | ((s1[17] as u32) << 16) | ((s1[18] as u32) << 8) | (s1[19] as u32);
-        wb.w4[2]  = ((s2[16] as u32) << 24) | ((s2[17] as u32) << 16) | ((s2[18] as u32) << 8) | (s2[19] as u32);
-        wb.w4[3]  = ((s3[16] as u32) << 24) | ((s3[17] as u32) << 16) | ((s3[18] as u32) << 8) | (s3[19] as u32);
-        wb.w5[0]  = ((s0[20] as u32) << 24) | ((s0[21] as u32) << 16) | ((s0[22] as u32) << 8) | (s0[23] as u32);
-        wb.w5[1]  = ((s1[20] as u32) << 24) | ((s1[21] as u32) << 16) | ((s1[22] as u32) << 8) | (s1[23] as u32);
-        wb.w5[2]  = ((s2[20] as u32) << 24) | ((s2[21] as u32) << 16) | ((s2[22] as u32) << 8) | (s2[23] as u32);
-        wb.w5[3]  = ((s3[20] as u32) << 24) | ((s3[21] as u32) << 16) | ((s3[22] as u32) << 8) | (s3[23] as u32);
-        wb.w6[0]  = ((s0[24] as u32) << 24) | ((s0[25] as u32) << 16) | ((s0[26] as u32) << 8) | (s0[27] as u32);
-        wb.w6[1]  = ((s1[24] as u32) << 24) | ((s1[25] as u32) << 16) | ((s1[26] as u32) << 8) | (s1[27] as u32);
-        wb.w6[2]  = ((s2[24] as u32) << 24) | ((s2[25] as u32) << 16) | ((s2[26] as u32) << 8) | (s2[27] as u32);
-        wb.w6[3]  = ((s3[24] as u32) << 24) | ((s3[25] as u32) << 16) | ((s3[26] as u32) << 8) | (s3[27] as u32);
-        wb.w7[0]  = ((s0[28] as u32) << 24) | ((s0[29] as u32) << 16) | ((s0[30] as u32) << 8) | (s0[31] as u32);
-        wb.w7[1]  = ((s1[28] as u32) << 24) | ((s1[29] as u32) << 16) | ((s1[30] as u32) << 8) | (s1[31] as u32);
-        wb.w7[2]  = ((s2[28] as u32) << 24) | ((s2[29] as u32) << 16) | ((s2[30] as u32) << 8) | (s2[31] as u32);
-        wb.w7[3]  = ((s3[28] as u32) << 24) | ((s3[29] as u32) << 16) | ((s3[30] as u32) << 8) | (s3[31] as u32);
-        wb.w8[0]  = ((s0[32] as u32) << 24) | ((s0[33] as u32) << 16) | ((s0[34] as u32) << 8) | (s0[35] as u32);
-        wb.w8[1]  = ((s1[32] as u32) << 24) | ((s1[33] as u32) << 16) | ((s1[34] as u32) << 8) | (s1[35] as u32);
-        wb.w8[2]  = ((s2[32] as u32) << 24) | ((s2[33] as u32) << 16) | ((s2[34] as u32) << 8) | (s2[35] as u32);
-        wb.w8[3]  = ((s3[32] as u32) << 24) | ((s3[33] as u32) << 16) | ((s3[34] as u32) << 8) | (s3[35] as u32);
-        wb.w9[0]  = ((s0[36] as u32) << 24) | ((s0[37] as u32) << 16) | ((s0[38] as u32) << 8) | (s0[39] as u32);
-        wb.w9[1]  = ((s1[36] as u32) << 24) | ((s1[37] as u32) << 16) | ((s1[38] as u32) << 8) | (s1[39] as u32);
-        wb.w9[2]  = ((s2[36] as u32) << 24) | ((s2[37] as u32) << 16) | ((s2[38] as u32) << 8) | (s2[39] as u32);
-        wb.w9[3]  = ((s3[36] as u32) << 24) | ((s3[37] as u32) << 16) | ((s3[38] as u32) << 8) | (s3[39] as u32);
-        wb.w10[0] = ((s0[40] as u32) << 24) | ((s0[41] as u32) << 16) | ((s0[42] as u32) << 8) | (s0[43] as u32);
-        wb.w10[1] = ((s1[40] as u32) << 24) | ((s1[41] as u32) << 16) | ((s1[42] as u32) << 8) | (s1[43] as u32);
-        wb.w10[2] = ((s2[40] as u32) << 24) | ((s2[41] as u32) << 16) | ((s2[42] as u32) << 8) | (s2[43] as u32);
-        wb.w10[3] = ((s3[40] as u32) << 24) | ((s3[41] as u32) << 16) | ((s3[42] as u32) << 8) | (s3[43] as u32);
-        wb.w11[0] = ((s0[44] as u32) << 24) | ((s0[45] as u32) << 16) | ((s0[46] as u32) << 8) | (s0[47] as u32);
-        wb.w11[1] = ((s1[44] as u32) << 24) | ((s1[45] as u32) << 16) | ((s1[46] as u32) << 8) | (s1[47] as u32);
-        wb.w11[2] = ((s2[44] as u32) << 24) | ((s2[45] as u32) << 16) | ((s2[46] as u32) << 8) | (s2[47] as u32);
-        wb.w11[3] = ((s3[44] as u32) << 24) | ((s3[45] as u32) << 16) | ((s3[46] as u32) << 8) | (s3[47] as u32);
-        wb.w12[0] = ((s0[48] as u32) << 24) | ((s0[49] as u32) << 16) | ((s0[50] as u32) << 8) | (s0[51] as u32);
-        wb.w12[1] = ((s1[48] as u32) << 24) | ((s1[49] as u32) << 16) | ((s1[50] as u32) << 8) | (s1[51] as u32);
-        wb.w12[2] = ((s2[48] as u32) << 24) | ((s2[49] as u32) << 16) | ((s2[50] as u32) << 8) | (s2[51] as u32);
-        wb.w12[3] = ((s3[48] as u32) << 24) | ((s3[49] as u32) << 16) | ((s3[50] as u32) << 8) | (s3[51] as u32);
-        wb.w13[0] = ((s0[52] as u32) << 24) | ((s0[53] as u32) << 16) | ((s0[54] as u32) << 8) | (s0[55] as u32);
-        wb.w13[1] = ((s1[52] as u32) << 24) | ((s1[53] as u32) << 16) | ((s1[54] as u32) << 8) | (s1[55] as u32);
-        wb.w13[2] = ((s2[52] as u32) << 24) | ((s2[53] as u32) << 16) | ((s2[54] as u32) << 8) | (s2[55] as u32);
-        wb.w13[3] = ((s3[52] as u32) << 24) | ((s3[53] as u32) << 16) | ((s3[54] as u32) << 8) | (s3[55] as u32);
-        wb.w14[0] = ((s0[56] as u32) << 24) | ((s0[57] as u32) << 16) | ((s0[58] as u32) << 8) | (s0[59] as u32);
-        wb.w14[1] = ((s1[56] as u32) << 24) | ((s1[57] as u32) << 16) | ((s1[58] as u32) << 8) | (s1[59] as u32);
-        wb.w14[2] = ((s2[56] as u32) << 24) | ((s2[57] as u32) << 16) | ((s2[58] as u32) << 8) | (s2[59] as u32);
-        wb.w14[3] = ((s3[56] as u32) << 24) | ((s3[57] as u32) << 16) | ((s3[58] as u32) << 8) | (s3[59] as u32);
-        wb.w15[0] = ((s0[60] as u32) << 24) | ((s0[61] as u32) << 16) | ((s0[62] as u32) << 8) | (s0[63] as u32);
-        wb.w15[1] = ((s1[60] as u32) << 24) | ((s1[61] as u32) << 16) | ((s1[62] as u32) << 8) | (s1[63] as u32);
-        wb.w15[2] = ((s2[60] as u32) << 24) | ((s2[61] as u32) << 16) | ((s2[62] as u32) << 8) | (s2[63] as u32);
-        wb.w15[3] = ((s3[60] as u32) << 24) | ((s3[61] as u32) << 16) | ((s3[62] as u32) << 8) | (s3[63] as u32);
+        let a0: @[u8; 16] = @s0[0..16] as @[u8; 16];
+        let a1: @[u8; 16] = @s1[0..16] as @[u8; 16];
+        let a2: @[u8; 16] = @s2[0..16] as @[u8; 16];
+        let a3: @[u8; 16] = @s3[0..16] as @[u8; 16];
+        load4_be(a0, a1, a2, a3, mask, @mutable wb.w0, @mutable wb.w1, @mutable wb.w2, @mutable wb.w3);
+        let b0: @[u8; 16] = @s0[16..32] as @[u8; 16];
+        let b1: @[u8; 16] = @s1[16..32] as @[u8; 16];
+        let b2: @[u8; 16] = @s2[16..32] as @[u8; 16];
+        let b3: @[u8; 16] = @s3[16..32] as @[u8; 16];
+        load4_be(b0, b1, b2, b3, mask, @mutable wb.w4, @mutable wb.w5, @mutable wb.w6, @mutable wb.w7);
+        let c0: @[u8; 16] = @s0[32..48] as @[u8; 16];
+        let c1: @[u8; 16] = @s1[32..48] as @[u8; 16];
+        let c2: @[u8; 16] = @s2[32..48] as @[u8; 16];
+        let c3: @[u8; 16] = @s3[32..48] as @[u8; 16];
+        load4_be(c0, c1, c2, c3, mask, @mutable wb.w8, @mutable wb.w9, @mutable wb.w10, @mutable wb.w11);
+        let d0: @[u8; 16] = @s0[48..64] as @[u8; 16];
+        let d1: @[u8; 16] = @s1[48..64] as @[u8; 16];
+        let d2: @[u8; 16] = @s2[48..64] as @[u8; 16];
+        let d3: @[u8; 16] = @s3[48..64] as @[u8; 16];
+        load4_be(d0, d1, d2, d3, mask, @mutable wb.w12, @mutable wb.w13, @mutable wb.w14, @mutable wb.w15);
     }
 
     machine store_digest(st: @Sha256State4, lane: u64, dst: @mutable Digest32)
