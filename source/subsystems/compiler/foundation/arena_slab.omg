@@ -37,6 +37,8 @@ public const SLAB_ERR_CONSERVATION: u8 = 2;
 public const SLAB_ERR_DOUBLE_FREE: u8  = 3;
 public const SLAB_ERR_INVALID_GROW: u8 = 4;
 
+public const SLAB_MAX_IMAGE_BYTES: u64 = 268435456; // 256 MiB ceiling for multi-MiB streaming images & .text slabs
+
 // --- Linear Extent Conservation Ledger ---
 
 public data ExtentLedger [copy] {
@@ -487,6 +489,168 @@ public machine out_view_push_fixup(
     }
 }
 
+public machine out_view_append_slice(
+    view: @mutable OutputView,
+    bytes: @mutable [u8],
+    src: @[u8],
+    src_len: u64
+) -> bool terminates? {
+    let dst_pos: u64 = view.len;
+    transition view.ok && src_len <= SLAB_MAX_IMAGE_BYTES && dst_pos <= SLAB_MAX_IMAGE_BYTES && src_len <= src.length && dst_pos <= view.cap && src_len <= view.cap - dst_pos && dst_pos <= bytes.length && src_len <= bytes.length - dst_pos {
+        true -> walk(view, bytes, dst_pos, src, src_len, 0),
+        _ -> fail_app(view)
+    }
+    machine walk(view: @mutable OutputView, bytes: @mutable [u8], dst_pos: u64, src: @[u8], src_len: u64, i: u64) -> bool
+    requires src_len <= SLAB_MAX_IMAGE_BYTES, dst_pos <= SLAB_MAX_IMAGE_BYTES, src_len <= src.length, dst_pos <= bytes.length, src_len <= bytes.length - dst_pos terminates? {
+        transition {
+            src_len >= 8 && i <= src_len - 8 && bytes.length >= 8 && dst_pos + i <= bytes.length - 8 -> step8(view, bytes, dst_pos, src, src_len, i, dst_pos + i),
+            i < src_len -> step(view, bytes, dst_pos, src, src_len, i),
+            _ -> finish(view, dst_pos + src_len)
+        }
+    }
+    machine step8(view: @mutable OutputView, bytes: @mutable [u8], dst_pos: u64, src: @[u8], src_len: u64, i: u64, d: u64) -> bool
+    requires src_len <= SLAB_MAX_IMAGE_BYTES, dst_pos <= SLAB_MAX_IMAGE_BYTES, src_len >= 8, i <= src_len - 8, src_len <= src.length, dst_pos <= bytes.length, src_len <= bytes.length - dst_pos, bytes.length >= 8, d <= bytes.length - 8, d <= 536870912 terminates? {
+        bytes[d]     = src[i];     bytes[d + 1] = src[i + 1]; bytes[d + 2] = src[i + 2]; bytes[d + 3] = src[i + 3];
+        bytes[d + 4] = src[i + 4]; bytes[d + 5] = src[i + 5]; bytes[d + 6] = src[i + 6]; bytes[d + 7] = src[i + 7];
+        transition i + 8 <= src_len - 8 && d + 8 <= bytes.length - 8 && d + 8 <= 536870912 {
+            true -> step8(view, bytes, dst_pos, src, src_len, i + 8, d + 8),
+            _ -> walk(view, bytes, dst_pos, src, src_len, i + 8)
+        }
+    }
+    machine step(view: @mutable OutputView, bytes: @mutable [u8], dst_pos: u64, src: @[u8], src_len: u64, i: u64) -> bool
+    requires src_len <= SLAB_MAX_IMAGE_BYTES, dst_pos <= SLAB_MAX_IMAGE_BYTES, i < src_len, src_len <= src.length, dst_pos <= bytes.length, src_len <= bytes.length - dst_pos terminates? {
+        bytes[dst_pos + i] = src[i];
+        transition { _ -> walk(view, bytes, dst_pos, src, src_len, i + 1) }
+    }
+    machine finish(view: @mutable OutputView, new_len: u64) -> bool terminates? {
+        view.len = new_len;
+        true
+    }
+    machine fail_app(view: @mutable OutputView) -> bool terminates? {
+        view.ok = false;
+        view.err_code = SLAB_ERR_CAPACITY;
+        false
+    }
+}
+
+public machine out_view_put_u32_le(view: @mutable OutputView, bytes: @mutable [u8], pos: u64, v: u32) -> bool terminates? {
+    transition view.ok && pos <= SLAB_MAX_IMAGE_BYTES && pos + 4 <= view.len && pos + 4 <= bytes.length {
+        true -> do_p32(bytes, pos, v),
+        _ -> fail_p32(view)
+    }
+    machine do_p32(bytes: @mutable [u8], pos: u64, v: u32) -> bool
+    requires pos <= SLAB_MAX_IMAGE_BYTES, pos + 4 <= bytes.length terminates? {
+        bytes[pos]     = (v & 255) as u8;
+        bytes[pos + 1] = ((v >> 8) & 255) as u8;
+        bytes[pos + 2] = ((v >> 16) & 255) as u8;
+        bytes[pos + 3] = ((v >> 24) & 255) as u8;
+        true
+    }
+    machine fail_p32(view: @mutable OutputView) -> bool terminates? {
+        view.ok = false;
+        view.err_code = SLAB_ERR_CAPACITY;
+        false
+    }
+}
+
+public machine out_view_grow_copy(
+    view: @mutable OutputView,
+    src_bytes: @[u8],
+    dst_bytes: @mutable [u8],
+    new_extent_id: u32
+) -> bool terminates? {
+    let cur_len: u64 = view.len;
+    let new_cap: u64 = dst_bytes.length;
+    transition view.ok && new_cap > view.cap && cur_len <= SLAB_MAX_IMAGE_BYTES && cur_len <= src_bytes.length && cur_len <= new_cap {
+        true -> walk(view, src_bytes, dst_bytes, cur_len, new_cap, new_extent_id, 0),
+        _ -> fail_og(view)
+    }
+    machine walk(view: @mutable OutputView, sb: @[u8], db: @mutable [u8], cur_len: u64, new_cap: u64, new_eid: u32, i: u64) -> bool
+    requires cur_len <= SLAB_MAX_IMAGE_BYTES, cur_len <= sb.length, cur_len <= db.length terminates? {
+        transition {
+            cur_len >= 8 && i <= cur_len - 8 -> step8(view, sb, db, cur_len, new_cap, new_eid, i),
+            i < cur_len -> step(view, sb, db, cur_len, new_cap, new_eid, i),
+            _ -> finish(view, new_cap, new_eid)
+        }
+    }
+    machine step8(view: @mutable OutputView, sb: @[u8], db: @mutable [u8], cur_len: u64, new_cap: u64, new_eid: u32, i: u64) -> bool
+    requires cur_len <= SLAB_MAX_IMAGE_BYTES, cur_len >= 8, i <= cur_len - 8, cur_len <= sb.length, cur_len <= db.length terminates? {
+        db[i]     = sb[i];     db[i + 1] = sb[i + 1]; db[i + 2] = sb[i + 2]; db[i + 3] = sb[i + 3];
+        db[i + 4] = sb[i + 4]; db[i + 5] = sb[i + 5]; db[i + 6] = sb[i + 6]; db[i + 7] = sb[i + 7];
+        transition i + 8 <= cur_len - 8 {
+            true -> step8(view, sb, db, cur_len, new_cap, new_eid, i + 8),
+            _ -> walk(view, sb, db, cur_len, new_cap, new_eid, i + 8)
+        }
+    }
+    machine step(view: @mutable OutputView, sb: @[u8], db: @mutable [u8], cur_len: u64, new_cap: u64, new_eid: u32, i: u64) -> bool
+    requires cur_len <= SLAB_MAX_IMAGE_BYTES, i < cur_len, cur_len <= sb.length, cur_len <= db.length terminates? {
+        db[i] = sb[i];
+        transition { _ -> walk(view, sb, db, cur_len, new_cap, new_eid, i + 1) }
+    }
+    machine finish(view: @mutable OutputView, new_cap: u64, new_eid: u32) -> bool terminates? {
+        view.cap = new_cap;
+        view.extent_id = new_eid;
+        view.growth_count = match view.growth_count < 4294967295 { true -> view.growth_count + 1, _ -> view.growth_count };
+        true
+    }
+    machine fail_og(view: @mutable OutputView) -> bool terminates? {
+        view.ok = false;
+        view.err_code = SLAB_ERR_INVALID_GROW;
+        false
+    }
+}
+
+public machine out_view_grow_fixups(
+    view: @mutable OutputView,
+    src_kind: @[u8],
+    src_pos: @[u32],
+    src_target: @[u32],
+    dst_kind: @mutable [u8],
+    dst_pos: @mutable [u32],
+    dst_target: @mutable [u32]
+) -> bool terminates? {
+    let fcnt: u64 = view.fixup_count;
+    let new_cap: u64 = dst_kind.length;
+    transition view.ok && new_cap > view.fixup_cap && new_cap <= dst_pos.length && new_cap <= dst_target.length && fcnt <= SLAB_MAX_IMAGE_BYTES && fcnt <= src_kind.length && fcnt <= src_pos.length && fcnt <= src_target.length && fcnt <= new_cap {
+        true -> walk(view, src_kind, src_pos, src_target, dst_kind, dst_pos, dst_target, fcnt, new_cap, 0),
+        _ -> fail_fg(view)
+    }
+    machine walk(
+        view: @mutable OutputView,
+        sk: @[u8], sp: @[u32], st: @[u32],
+        dk: @mutable [u8], dp: @mutable [u32], dt: @mutable [u32],
+        fcnt: u64, new_cap: u64, i: u64
+    ) -> bool
+    requires fcnt <= SLAB_MAX_IMAGE_BYTES, fcnt <= sk.length, fcnt <= sp.length, fcnt <= st.length, fcnt <= dk.length, fcnt <= dp.length, fcnt <= dt.length terminates? {
+        transition i < fcnt {
+            true -> step(view, sk, sp, st, dk, dp, dt, fcnt, new_cap, i),
+            _ -> finish(view, new_cap)
+        }
+    }
+    machine step(
+        view: @mutable OutputView,
+        sk: @[u8], sp: @[u32], st: @[u32],
+        dk: @mutable [u8], dp: @mutable [u32], dt: @mutable [u32],
+        fcnt: u64, new_cap: u64, i: u64
+    ) -> bool
+    requires fcnt <= SLAB_MAX_IMAGE_BYTES, i < fcnt, fcnt <= sk.length, fcnt <= sp.length, fcnt <= st.length, fcnt <= dk.length, fcnt <= dp.length, fcnt <= dt.length terminates? {
+        dk[i] = sk[i];
+        dp[i] = sp[i];
+        dt[i] = st[i];
+        transition { _ -> walk(view, sk, sp, st, dk, dp, dt, fcnt, new_cap, i + 1) }
+    }
+    machine finish(view: @mutable OutputView, new_cap: u64) -> bool terminates? {
+        view.fixup_cap = new_cap;
+        view.growth_count = match view.growth_count < 4294967295 { true -> view.growth_count + 1, _ -> view.growth_count };
+        true
+    }
+    machine fail_fg(view: @mutable OutputView) -> bool terminates? {
+        view.ok = false;
+        view.err_code = SLAB_ERR_INVALID_GROW;
+        false
+    }
+}
+
 // --- Dual-Mode Growable `ImageView` (dynamic multi-sector PE64 / ELF64 / Mach-O) ---
 
 public data ImageView [copy] {
@@ -523,12 +687,12 @@ public machine img_view_put_u8(view: @mutable ImageView, bytes: @mutable [u8], p
 }
 
 public machine img_view_put_u16_le(view: @mutable ImageView, bytes: @mutable [u8], pos: u64, v: u16) -> bool terminates? {
-    transition view.ok && pos <= 67108864 && pos + 2 <= view.cap && pos + 2 <= bytes.length {
+    transition view.ok && pos <= SLAB_MAX_IMAGE_BYTES && pos + 2 <= view.cap && pos + 2 <= bytes.length {
         true -> do_w16(bytes, pos, v),
         _ -> fail_w16(view)
     }
     machine do_w16(bytes: @mutable [u8], pos: u64, v: u16) -> bool
-    requires pos <= 67108864, pos + 2 <= bytes.length terminates? {
+    requires pos <= SLAB_MAX_IMAGE_BYTES, pos + 2 <= bytes.length terminates? {
         bytes[pos]     = (v & 255) as u8;
         bytes[pos + 1] = ((v >> 8) & 255) as u8;
         true
@@ -541,12 +705,12 @@ public machine img_view_put_u16_le(view: @mutable ImageView, bytes: @mutable [u8
 }
 
 public machine img_view_put_u32_le(view: @mutable ImageView, bytes: @mutable [u8], pos: u64, v: u32) -> bool terminates? {
-    transition view.ok && pos <= 67108864 && pos + 4 <= view.cap && pos + 4 <= bytes.length {
+    transition view.ok && pos <= SLAB_MAX_IMAGE_BYTES && pos + 4 <= view.cap && pos + 4 <= bytes.length {
         true -> do_w32(bytes, pos, v),
         _ -> fail_w32(view)
     }
     machine do_w32(bytes: @mutable [u8], pos: u64, v: u32) -> bool
-    requires pos <= 67108864, pos + 4 <= bytes.length terminates? {
+    requires pos <= SLAB_MAX_IMAGE_BYTES, pos + 4 <= bytes.length terminates? {
         bytes[pos]     = (v & 255) as u8;
         bytes[pos + 1] = ((v >> 8) & 255) as u8;
         bytes[pos + 2] = ((v >> 16) & 255) as u8;
@@ -561,12 +725,12 @@ public machine img_view_put_u32_le(view: @mutable ImageView, bytes: @mutable [u8
 }
 
 public machine img_view_put_u64_le(view: @mutable ImageView, bytes: @mutable [u8], pos: u64, v: u64) -> bool terminates? {
-    transition view.ok && pos <= 67108864 && pos + 8 <= view.cap && pos + 8 <= bytes.length {
+    transition view.ok && pos <= SLAB_MAX_IMAGE_BYTES && pos + 8 <= view.cap && pos + 8 <= bytes.length {
         true -> do_w64(bytes, pos, v),
         _ -> fail_w64(view)
     }
     machine do_w64(bytes: @mutable [u8], pos: u64, v: u64) -> bool
-    requires pos <= 67108864, pos + 8 <= bytes.length terminates? {
+    requires pos <= SLAB_MAX_IMAGE_BYTES, pos + 8 <= bytes.length terminates? {
         bytes[pos]     = (v & 255) as u8;
         bytes[pos + 1] = ((v >> 8) & 255) as u8;
         bytes[pos + 2] = ((v >> 16) & 255) as u8;
@@ -585,12 +749,12 @@ public machine img_view_put_u64_le(view: @mutable ImageView, bytes: @mutable [u8
 }
 
 public machine img_view_copy_slice(view: @mutable ImageView, bytes: @mutable [u8], dst_pos: u64, src: @[u8], src_len: u64) -> bool terminates? {
-    transition view.ok && src_len <= 67108864 && dst_pos <= 67108864 && src_len <= src.length && dst_pos <= view.cap && src_len <= view.cap - dst_pos && dst_pos <= bytes.length && src_len <= bytes.length - dst_pos {
+    transition view.ok && src_len <= SLAB_MAX_IMAGE_BYTES && dst_pos <= SLAB_MAX_IMAGE_BYTES && src_len <= src.length && dst_pos <= view.cap && src_len <= view.cap - dst_pos && dst_pos <= bytes.length && src_len <= bytes.length - dst_pos {
         true -> walk(bytes, dst_pos, src, src_len, 0),
         _ -> fail_cp(view)
     }
     machine walk(bytes: @mutable [u8], dst_pos: u64, src: @[u8], src_len: u64, i: u64) -> bool
-    requires src_len <= 67108864, dst_pos <= 67108864, src_len <= src.length, dst_pos <= bytes.length, src_len <= bytes.length - dst_pos terminates? {
+    requires src_len <= SLAB_MAX_IMAGE_BYTES, dst_pos <= SLAB_MAX_IMAGE_BYTES, src_len <= src.length, dst_pos <= bytes.length, src_len <= bytes.length - dst_pos terminates? {
         transition {
             src_len >= 8 && i <= src_len - 8 && bytes.length >= 8 && dst_pos + i <= bytes.length - 8 -> step8(bytes, dst_pos, src, src_len, i, dst_pos + i),
             i < src_len -> step(bytes, dst_pos, src, src_len, i),
@@ -598,16 +762,16 @@ public machine img_view_copy_slice(view: @mutable ImageView, bytes: @mutable [u8
         }
     }
     machine step8(bytes: @mutable [u8], dst_pos: u64, src: @[u8], src_len: u64, i: u64, d: u64) -> bool
-    requires src_len <= 67108864, dst_pos <= 67108864, src_len >= 8, i <= src_len - 8, src_len <= src.length, dst_pos <= bytes.length, src_len <= bytes.length - dst_pos, bytes.length >= 8, d <= bytes.length - 8, d <= 134217728 terminates? {
+    requires src_len <= SLAB_MAX_IMAGE_BYTES, dst_pos <= SLAB_MAX_IMAGE_BYTES, src_len >= 8, i <= src_len - 8, src_len <= src.length, dst_pos <= bytes.length, src_len <= bytes.length - dst_pos, bytes.length >= 8, d <= bytes.length - 8, d <= 536870912 terminates? {
         bytes[d]     = src[i];     bytes[d + 1] = src[i + 1]; bytes[d + 2] = src[i + 2]; bytes[d + 3] = src[i + 3];
         bytes[d + 4] = src[i + 4]; bytes[d + 5] = src[i + 5]; bytes[d + 6] = src[i + 6]; bytes[d + 7] = src[i + 7];
-        transition i + 8 <= src_len - 8 && d + 8 <= bytes.length - 8 && d + 8 <= 134217728 {
+        transition i + 8 <= src_len - 8 && d + 8 <= bytes.length - 8 && d + 8 <= 536870912 {
             true -> step8(bytes, dst_pos, src, src_len, i + 8, d + 8),
             _ -> walk(bytes, dst_pos, src, src_len, i + 8)
         }
     }
     machine step(bytes: @mutable [u8], dst_pos: u64, src: @[u8], src_len: u64, i: u64) -> bool
-    requires src_len <= 67108864, dst_pos <= 67108864, i < src_len, src_len <= src.length, dst_pos <= bytes.length, src_len <= bytes.length - dst_pos terminates? {
+    requires src_len <= SLAB_MAX_IMAGE_BYTES, dst_pos <= SLAB_MAX_IMAGE_BYTES, i < src_len, src_len <= src.length, dst_pos <= bytes.length, src_len <= bytes.length - dst_pos terminates? {
         bytes[dst_pos + i] = src[i];
         transition { _ -> walk(bytes, dst_pos, src, src_len, i + 1) }
     }
@@ -619,12 +783,12 @@ public machine img_view_copy_slice(view: @mutable ImageView, bytes: @mutable [u8
 }
 
 public machine img_view_zero_range(view: @mutable ImageView, bytes: @mutable [u8], start: u64, end_pos: u64) -> bool terminates? {
-    transition view.ok && end_pos <= 67108864 && start <= end_pos && end_pos <= view.cap && end_pos <= bytes.length {
+    transition view.ok && end_pos <= SLAB_MAX_IMAGE_BYTES && start <= end_pos && end_pos <= view.cap && end_pos <= bytes.length {
         true -> walk(bytes, start, end_pos),
         _ -> fail_z(view)
     }
     machine walk(bytes: @mutable [u8], i: u64, end_pos: u64) -> bool
-    requires end_pos <= 67108864, end_pos <= bytes.length terminates? {
+    requires end_pos <= SLAB_MAX_IMAGE_BYTES, end_pos <= bytes.length terminates? {
         transition {
             end_pos >= 32 && i <= end_pos - 32 -> step32(bytes, i, end_pos),
             end_pos >= 8 && i <= end_pos - 8 -> step8(bytes, i, end_pos),
@@ -633,7 +797,7 @@ public machine img_view_zero_range(view: @mutable ImageView, bytes: @mutable [u8
         }
     }
     machine step32(bytes: @mutable [u8], i: u64, end_pos: u64) -> bool
-    requires end_pos <= 67108864, end_pos >= 32, i <= end_pos - 32, end_pos <= bytes.length terminates? {
+    requires end_pos <= SLAB_MAX_IMAGE_BYTES, end_pos >= 32, i <= end_pos - 32, end_pos <= bytes.length terminates? {
         bytes[i]      = 0; bytes[i + 1]  = 0; bytes[i + 2]  = 0; bytes[i + 3]  = 0;
         bytes[i + 4]  = 0; bytes[i + 5]  = 0; bytes[i + 6]  = 0; bytes[i + 7]  = 0;
         bytes[i + 8]  = 0; bytes[i + 9]  = 0; bytes[i + 10] = 0; bytes[i + 11] = 0;
@@ -648,19 +812,65 @@ public machine img_view_zero_range(view: @mutable ImageView, bytes: @mutable [u8
         }
     }
     machine step8(bytes: @mutable [u8], i: u64, end_pos: u64) -> bool
-    requires end_pos <= 67108864, end_pos >= 8, i <= end_pos - 8, end_pos <= bytes.length terminates? {
+    requires end_pos <= SLAB_MAX_IMAGE_BYTES, end_pos >= 8, i <= end_pos - 8, end_pos <= bytes.length terminates? {
         bytes[i]     = 0; bytes[i + 1] = 0; bytes[i + 2] = 0; bytes[i + 3] = 0;
         bytes[i + 4] = 0; bytes[i + 5] = 0; bytes[i + 6] = 0; bytes[i + 7] = 0;
         transition { _ -> walk(bytes, i + 8, end_pos) }
     }
     machine step(bytes: @mutable [u8], i: u64, end_pos: u64) -> bool
-    requires end_pos <= 67108864, i < end_pos, end_pos <= bytes.length terminates? {
+    requires end_pos <= SLAB_MAX_IMAGE_BYTES, i < end_pos, end_pos <= bytes.length terminates? {
         bytes[i] = 0;
         transition { _ -> walk(bytes, i + 1, end_pos) }
     }
     machine fail_z(view: @mutable ImageView) -> bool terminates? {
         view.ok = false;
         view.err_code = SLAB_ERR_CAPACITY;
+        false
+    }
+}
+
+public machine img_view_grow_copy(
+    view: @mutable ImageView,
+    src_bytes: @[u8],
+    dst_bytes: @mutable [u8],
+    copy_len: u64,
+    new_extent_id: u32
+) -> bool terminates? {
+    let new_cap: u64 = dst_bytes.length;
+    transition view.ok && new_cap > view.cap && copy_len <= SLAB_MAX_IMAGE_BYTES && copy_len <= src_bytes.length && copy_len <= new_cap {
+        true -> walk(view, src_bytes, dst_bytes, copy_len, new_cap, new_extent_id, 0),
+        _ -> fail_ig(view)
+    }
+    machine walk(view: @mutable ImageView, sb: @[u8], db: @mutable [u8], copy_len: u64, new_cap: u64, new_eid: u32, i: u64) -> bool
+    requires copy_len <= SLAB_MAX_IMAGE_BYTES, copy_len <= sb.length, copy_len <= db.length terminates? {
+        transition {
+            copy_len >= 8 && i <= copy_len - 8 -> step8(view, sb, db, copy_len, new_cap, new_eid, i),
+            i < copy_len -> step(view, sb, db, copy_len, new_cap, new_eid, i),
+            _ -> finish(view, new_cap, new_eid)
+        }
+    }
+    machine step8(view: @mutable ImageView, sb: @[u8], db: @mutable [u8], copy_len: u64, new_cap: u64, new_eid: u32, i: u64) -> bool
+    requires copy_len <= SLAB_MAX_IMAGE_BYTES, copy_len >= 8, i <= copy_len - 8, copy_len <= sb.length, copy_len <= db.length terminates? {
+        db[i]     = sb[i];     db[i + 1] = sb[i + 1]; db[i + 2] = sb[i + 2]; db[i + 3] = sb[i + 3];
+        db[i + 4] = sb[i + 4]; db[i + 5] = sb[i + 5]; db[i + 6] = sb[i + 6]; db[i + 7] = sb[i + 7];
+        transition i + 8 <= copy_len - 8 {
+            true -> step8(view, sb, db, copy_len, new_cap, new_eid, i + 8),
+            _ -> walk(view, sb, db, copy_len, new_cap, new_eid, i + 8)
+        }
+    }
+    machine step(view: @mutable ImageView, sb: @[u8], db: @mutable [u8], copy_len: u64, new_cap: u64, new_eid: u32, i: u64) -> bool
+    requires copy_len <= SLAB_MAX_IMAGE_BYTES, i < copy_len, copy_len <= sb.length, copy_len <= db.length terminates? {
+        db[i] = sb[i];
+        transition { _ -> walk(view, sb, db, copy_len, new_cap, new_eid, i + 1) }
+    }
+    machine finish(view: @mutable ImageView, new_cap: u64, new_eid: u32) -> bool terminates? {
+        view.cap = new_cap;
+        view.extent_id = new_eid;
+        true
+    }
+    machine fail_ig(view: @mutable ImageView) -> bool terminates? {
+        view.ok = false;
+        view.err_code = SLAB_ERR_INVALID_GROW;
         false
     }
 }
