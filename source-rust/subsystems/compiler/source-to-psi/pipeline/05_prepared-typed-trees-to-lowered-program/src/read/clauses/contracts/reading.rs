@@ -836,9 +836,13 @@ impl Program<'_> {
             | BinaryOperator::BitwiseXor => return unserved("arithmetic clause"),
             BinaryOperator::CaseMembership => return unserved("case membership"),
         };
-        // A comparison with an `embed` on either side is between
-        // mathematical integers, which no carrier bounds.
-        if self.mathematical(binary.left) || self.mathematical(binary.right) {
+        // A comparison with an `embed` or mathematical integer/rational
+        // operation on either side (or two wholly anonymous exact rationals)
+        // is between mathematical values, which no carrier bounds.
+        if self.mathematical(binary.left)
+            || self.mathematical(binary.right)
+            || (self.wholly_anonymous(binary.left) && self.wholly_anonymous(binary.right))
+        {
             *operands = self.mathematical_operator_operands();
             return self.mathematical_comparison(id, scope, comparison, binary.left, binary.right);
         }
