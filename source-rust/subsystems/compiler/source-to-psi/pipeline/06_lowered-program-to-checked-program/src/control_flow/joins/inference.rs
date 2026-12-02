@@ -496,7 +496,21 @@ fn recurrence_input_invariant(
         // premise of an implication. Its conclusion can suggest an invariant:
         // entry and every backedge must still establish the candidate.
         let mut candidate = &clause.proposition;
-        while let Proposition::Implication { conclusion, .. } = candidate {
+        while let Proposition::Implication {
+            premise,
+            conclusion,
+        } = candidate
+        {
+            let terms = match premise.as_ref() {
+                Proposition::Conjunction(terms) => terms.as_slice(),
+                term => std::slice::from_ref(term),
+            };
+            if !terms
+                .iter()
+                .all(|term| matches!(term, Proposition::Equal(a, b) if a == b))
+            {
+                break;
+            }
             candidate = conclusion;
         }
         let Proposition::Equal(left, right) = candidate else {
