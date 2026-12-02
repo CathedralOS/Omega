@@ -1063,7 +1063,7 @@ pub(super) fn lower_program_with_parallel<'source>(
             conformance_witnesses: Vec::new(),
             supplied: Vec::new(),
             provider_candidate_intents: Vec::new(),
-            witness_boundary_candidates: Vec::new(),
+            witness_boundary_conformances: Vec::new(),
             undeclared: Vec::new(),
             check_form_envelopes: Vec::new(),
             static_reach_parameters: Vec::new(),
