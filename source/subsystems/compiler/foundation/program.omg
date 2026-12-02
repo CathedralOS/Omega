@@ -833,9 +833,9 @@ public data DeadlockGraph {
     thread_unmasked_mask: u16;    // Locks acquired in thread context with interrupts enabled
     sig_completed_mask: u16;      // Monotone completion signals already published
     sig_reset_mask: u16;          // Signals illegally reset
-    blk_in_held: [u16; 32];       // CFG-exact union of held-lock masks entering block b
-    blk_out_held: [u16; 32];      // Held-lock mask leaving block b
-    blk_visited: [u8; 32];        // Block reachability flag during deadlock fixed point
+    blk_in_held: [u16; 128];      // CFG-exact union of held-lock masks entering block b
+    blk_out_held: [u16; 128];     // Held-lock mask leaving block b
+    blk_visited: [u8; 128];       // Block reachability flag during deadlock fixed point
     held_rank: [u16; 16];         // Dynamic rank ValId of held lock class u (0 = static/unranked)
 }
 
@@ -3594,9 +3594,12 @@ public data StreamDeclSummary [copy] {
 
 public data StreamFieldSummary [copy] {
     name_hash: u64;       // 64-bit FNV-1a of field name.
+    elem_name_hash: u64;  // For TY_ARRAY of data or TY_DATA field: FNV-1a of data type name (0 for scalar).
     byte_offset: u32;     // Field byte offset inside owning data record.
-    type_id: u16;         // Resolved scalar/array/borrow/slice TypeId.
-    reserved: u16;
+    array_len: u32;       // For TY_ARRAY: element count N (0 if not array).
+    elem_stride: u32;     // For TY_ARRAY: element byte size; for TY_DATA: record byte size.
+    type_id: u16;         // Resolved scalar/array(6)/slice(10)/data(100) FlatIR TypeId.
+    elem_type_id: u16;    // For TY_ARRAY: scalar FlatIR elem TypeId (or 100 if data elem).
 }
 
 public data StreamAliasEntry [copy] {
@@ -3861,26 +3864,87 @@ public machine stream_decl_record_batch(
         requires k < 256, mslot < 512, sidx.field_count < 4096 terminates? {
             let m: Member = prog.members[mslot];
             let fnh: u64 = match m.name_len > 0 { true -> fnv1a_span(src, m.name_start, m.name_len), _ -> m.name_start };
-            let rty: u16 = match m.type_id > 0 && m.type_id < 100 {
-                true -> m.type_id,
-                _ -> resolve_stream_scalar_ty(src, m.type_start, m.type_len)
+            let rty: u16 = match m.type_len > 0 {
+                true -> resolve_stream_scalar_ty(src, m.type_start, m.type_len),
+                _ -> match m.type_id > 0 && m.type_id < 100 && m.type_start == 0 { true -> m.type_id, _ -> 0 }
             };
-            let fty: u16 = match rty != 0 {
-                true -> rty,
-                _ -> match m.type_id > 0 && m.type_id < 256 {
-                    true -> match prog.types[m.type_id as u64].kind == TYK_ARRAY {
-                        true -> 6,
-                        _ -> match prog.types[m.type_id as u64].kind == TYK_SLICE { true -> 10, _ -> 0 }
-                    },
-                    _ -> 0
+            let has_te: bool = (rty == 0 || rty == 6) && m.type_id > 0 && m.type_id < 256;
+            let sf: StreamFieldSummary = match has_te {
+                true -> build_te_field(src, prog, fnh, m.byte_offset, m.type_id as u64),
+                _ -> StreamFieldSummary {
+                    name_hash: fnh,
+                    elem_name_hash: 0,
+                    byte_offset: match m.byte_offset <= 4294967295u64 { true -> (m.byte_offset as u32), _ -> 4294967295u32 },
+                    array_len: 0,
+                    elem_stride: 0,
+                    type_id: rty,
+                    elem_type_id: 0
                 }
             };
-            let boff: u32 = match m.byte_offset <= 4294967295u64 { true -> (m.byte_offset as u32), _ -> 4294967295u32 };
             let fidx: u64 = sidx.field_count;
-            sidx.fields[fidx] = StreamFieldSummary { name_hash: fnh, byte_offset: boff, type_id: fty, reserved: 0 };
+            sidx.fields[fidx] = sf;
             sidx.field_count = fidx + 1;
             let nacc: u16 = match acc < 65535 { true -> acc + 1, _ -> acc };
             transition { _ -> record_data_fields(src, prog, fm, mc, sidx, k + 1, nacc) }
+        }
+        machine build_te_field(src: @[u8], prog: @ProgramArena, fnh: u64, byte_off: u64, tid: u64) -> StreamFieldSummary
+        requires tid < 256 terminates? {
+            let te: TypeEntry = prog.types[tid];
+            let boff: u32 = match byte_off <= 4294967295u64 { true -> (byte_off as u32), _ -> 4294967295u32 };
+            transition {
+                te.kind == TYK_ARRAY -> build_arr_field(src, prog, fnh, boff, te),
+                te.kind == TYK_SLICE -> StreamFieldSummary { name_hash: fnh, elem_name_hash: 0, byte_offset: boff, array_len: 0, elem_stride: 0, type_id: 10, elem_type_id: 0 },
+                (te.kind == TYK_RECORD || te.kind == TYK_SUM) && te.decl_id > 0 && te.decl_id < 512 -> StreamFieldSummary {
+                    name_hash: fnh,
+                    elem_name_hash: decl_nh(src, prog, te.decl_id),
+                    byte_offset: boff,
+                    array_len: 0,
+                    elem_stride: match te.byte_size <= 4294967295u64 { true -> (te.byte_size as u32), _ -> 0 },
+                    type_id: 100,
+                    elem_type_id: 0
+                },
+                te.kind == TYK_PRIM -> StreamFieldSummary { name_hash: fnh, elem_name_hash: 0, byte_offset: boff, array_len: 0, elem_stride: 0, type_id: prim_te_ty(te), elem_type_id: 0 },
+                _ -> StreamFieldSummary { name_hash: fnh, elem_name_hash: 0, byte_offset: boff, array_len: 0, elem_stride: 0, type_id: 0, elem_type_id: 0 }
+            }
+        }
+        machine build_arr_field(src: @[u8], prog: @ProgramArena, fnh: u64, boff: u32, te: TypeEntry) -> StreamFieldSummary terminates? {
+            let alen: u32 = match te.array_len <= 4294967295u64 { true -> (te.array_len as u32), _ -> 0 };
+            let stride_u64: u64 = match te.array_len > 0 { true -> te.byte_size / te.array_len, _ -> 0 };
+            let stride: u32 = match stride_u64 <= 4294967295u64 { true -> (stride_u64 as u32), _ -> 0 };
+            let et_idx: u64 = te.elem_ty as u64;
+            transition et_idx > 0 && et_idx < 256 {
+                true -> finish_arr(src, prog, fnh, boff, alen, stride, et_idx),
+                _ -> StreamFieldSummary { name_hash: fnh, elem_name_hash: 0, byte_offset: boff, array_len: alen, elem_stride: stride, type_id: 6, elem_type_id: 0 }
+            }
+        }
+        machine finish_arr(src: @[u8], prog: @ProgramArena, fnh: u64, boff: u32, alen: u32, stride: u32, et_idx: u64) -> StreamFieldSummary
+        requires et_idx < 256 terminates? {
+            let ete: TypeEntry = prog.types[et_idx];
+            let is_data: bool = (ete.kind == TYK_RECORD || ete.kind == TYK_SUM) && ete.decl_id > 0 && ete.decl_id < 512;
+            let ety: u16 = match is_data {
+                true -> 100,
+                _ -> match ete.kind == TYK_PRIM { true -> prim_te_ty(ete), _ -> 0 }
+            };
+            let enh: u64 = match is_data && ete.decl_id < 512 { true -> decl_nh(src, prog, ete.decl_id), _ -> 0 };
+            StreamFieldSummary { name_hash: fnh, elem_name_hash: enh, byte_offset: boff, array_len: alen, elem_stride: stride, type_id: 6, elem_type_id: ety }
+        }
+        machine prim_te_ty(te: TypeEntry) -> u16 terminates? {
+            match te.elem_ty != 0 {
+                true -> te.elem_ty,
+                _ -> match te.bit_width {
+                    1 -> 2,
+                    8 -> 3,
+                    16 -> 9,
+                    32 -> 4,
+                    64 -> 5,
+                    _ -> 0
+                }
+            }
+        }
+        machine decl_nh(src: @[u8], prog: @ProgramArena, did: u64) -> u64
+        requires did < 512 terminates? {
+            let d: Decl = prog.decls[did];
+            match d.name_len > 0 { true -> fnv1a_span(src, d.name_start, d.name_len), _ -> d.name_start }
         }
     }
     machine record_mach_params(src: @[u8], prog: @ProgramArena, fp: u64, pc: u64, sidx: @mutable StreamDeclIndex, k: u64, acc: u16) -> u16 terminates? {

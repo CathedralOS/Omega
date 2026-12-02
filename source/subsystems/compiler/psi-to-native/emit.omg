@@ -80,7 +80,7 @@ public data Fixup [copy] {
 public data OutputBuffer {
     bytes: [u8; 65536];        // Flat emitted machine code bytes (0..len).
     len: u64;                  // Always <= 65536.
-    block_offsets: [u64; 32];  // Start byte offset in bytes[] per BlockId (current machine).
+    block_offsets: [u64; 128]; // Start byte offset in bytes[] per BlockId (current machine).
     decl_offsets: [u64; 512];  // Start byte offset in bytes[] per emitted DeclId (1..511).
     decl_emitted: [u8; 512];   // 1 if DeclId has been emitted into bytes[].
     dirty_decl_max: u64;       // High-water DeclId for O(active) reset_output.
@@ -1840,7 +1840,7 @@ machine push_fixup(out: @mutable OutputBuffer, kind: u8, patch_pos: u64, target_
 
 // Branch: mov rax,[cond]; cmp rax,0; jne rel32(t_blk); jmp rel32(f_blk)
 machine emit_branch(out: @mutable OutputBuffer, vb: u64, cond_v: u64, t_blk: u64, f_blk: u64) -> bool terminates? {
-    transition vb <= 1048576 && cond_v > 0 && cond_v <= 512 && t_blk > 0 && t_blk < 32 && f_blk > 0 && f_blk < 32 {
+    transition vb <= 1048576 && cond_v > 0 && cond_v <= 512 && t_blk > 0 && t_blk < 128 && f_blk > 0 && f_blk < 128 {
         true -> do_branch(out, val_off(vb, cond_v), t_blk, f_blk),
         _ -> false
     }
@@ -1857,7 +1857,7 @@ machine emit_branch(out: @mutable OutputBuffer, vb: u64, cond_v: u64, t_blk: u64
 
 // Unconditional jump: E9 rel32(target_blk) with FIXUP_BLOCK.
 machine emit_jump(out: @mutable OutputBuffer, target_blk: u64) -> bool terminates? {
-    transition target_blk > 0 && target_blk < 32 {
+    transition target_blk > 0 && target_blk < 128 {
         true -> do_jmp(out, target_blk),
         _ -> false
     }
@@ -2434,12 +2434,12 @@ machine patch_block_fixups(out: @mutable OutputBuffer, start_fixup: u64) -> bool
         let tblk: u64 = f.target_id as u64;
         transition {
             f.kind != FIXUP_BLOCK -> walk(out, i + 1),
-            tblk < 32 && pos <= 65532 && pos + 4 <= out.len && patch_one_blk(out, pos, tblk) -> walk(out, i + 1),
+            tblk < 128 && pos <= 65532 && pos + 4 <= out.len && patch_one_blk(out, pos, tblk) -> walk(out, i + 1),
             _ -> false
         }
     }
     machine patch_one_blk(out: @mutable OutputBuffer, pos: u64, tblk: u64) -> bool
-    requires pos <= 65532, tblk < 32 terminates? {
+    requires pos <= 65532, tblk < 128 terminates? {
         let tgt_off: u64 = out.block_offsets[tblk];
         tgt_off <= 65536 && write_rel32_at(out, pos, tgt_off)
     }
@@ -3669,7 +3669,7 @@ machine emit_branch_plan(
     t_blk: u64,
     f_blk: u64
 ) -> bool terminates? {
-    transition vb <= 1048576 && cond_v > 0 && cond_v < 512 && t_blk > 0 && t_blk < 32 && f_blk > 0 && f_blk < 32 {
+    transition vb <= 1048576 && cond_v > 0 && cond_v < 512 && t_blk > 0 && t_blk < 128 && f_blk > 0 && f_blk < 128 {
         true -> do_br(prog, ir, plan, out, vb, cur_blk, cond_v, t_blk, f_blk),
         _ -> false
     }
@@ -3710,8 +3710,8 @@ machine emit_branch_plan(
     }
     machine emit_jcc_targets(out: @mutable OutputBuffer, cur_blk: u64, jcc: u8, t_blk: u64, f_blk: u64) -> bool terminates? {
         transition {
-            cur_blk < 32 && f_blk == cur_blk + 1 -> emit_jcc_one(out, jcc, t_blk),
-            cur_blk < 32 && t_blk == cur_blk + 1 -> emit_jcc_one(out, jcc ^ 1, f_blk),
+            cur_blk < 128 && f_blk == cur_blk + 1 -> emit_jcc_one(out, jcc, t_blk),
+            cur_blk < 128 && t_blk == cur_blk + 1 -> emit_jcc_one(out, jcc ^ 1, f_blk),
             _ -> (emit_jcc_one(out, jcc, t_blk) && emit_jump(out, f_blk))
         }
     }
@@ -3724,7 +3724,7 @@ machine emit_branch_plan(
 
 // OP_JUMP with fallthrough elision!
 machine emit_jump_plan(out: @mutable OutputBuffer, cur_blk: u64, target_blk: u64) -> bool terminates? {
-    transition cur_blk < 32 && target_blk == cur_blk + 1 {
+    transition cur_blk < 128 && target_blk == cur_blk + 1 {
         true -> true, // 0-byte fallthrough!
         _ -> emit_jump(out, target_blk)
     }
@@ -4084,7 +4084,7 @@ machine emit_tail_call_plan(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, pl
 
 public machine emit_x64_append(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @|chk|::CheckState, abi: u8, out: @mutable OutputBuffer) -> bool terminates? {
     // Fail-closed gate: NEVER emit bytes unless Pass 3 returned CheckState.ok == true!
-    transition ir.ok && cs.ok && ir.place_count <= 128 && ir.val_count <= 512 && ir.block_count > 0 && ir.block_count < 32 && (abi == ABI_WIN64 || abi == ABI_SYSV64) {
+    transition ir.ok && cs.ok && ir.place_count <= 128 && ir.val_count <= 512 && ir.block_count > 0 && ir.block_count < 128 && (abi == ABI_WIN64 || abi == ABI_SYSV64) {
         true -> record_decl(prog, ir, abi, out),
         _ -> false
     }
@@ -4172,14 +4172,14 @@ public machine emit_x64_append(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR,
     }
 
     machine walk_blocks(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, blk_id: u64, start_fix: u64, abi: u8, sret_save_off: u64, call_sret_off: u64, cs_base_off: u64, out: @mutable OutputBuffer) -> bool terminates? {
-        transition blk_id <= ir.block_count && blk_id < 32 {
+        transition blk_id <= ir.block_count && blk_id < 64 {
             true -> emit_one_block(prog, ir, plan, blk_id, start_fix, abi, sret_save_off, call_sret_off, cs_base_off, out),
             _ -> patch_block_fixups(out, start_fix)
         }
     }
 
     machine emit_one_block(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, blk_id: u64, start_fix: u64, abi: u8, sret_save_off: u64, call_sret_off: u64, cs_base_off: u64, out: @mutable OutputBuffer) -> bool
-    requires blk_id < 32 terminates? {
+    requires blk_id < 64 terminates? {
         out.block_offsets[blk_id] = out.len;
         let b: |fir|::Block = ir.blocks[blk_id];
         transition b.first_inst <= 512 && b.inst_count <= 512 && b.first_inst + b.inst_count <= 512 {
@@ -4189,7 +4189,7 @@ public machine emit_x64_append(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR,
     }
 
     machine walk_insts(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, blk_id: u64, idx: u64, end_idx: u64, start_fix: u64, abi: u8, sret_save_off: u64, call_sret_off: u64, cs_base_off: u64, out: @mutable OutputBuffer) -> bool
-    requires blk_id < 32 terminates? {
+    requires blk_id < 128 terminates? {
         transition idx < end_idx && idx < 512 {
             true -> step(prog, ir, plan, blk_id, idx, end_idx, start_fix, abi, sret_save_off, call_sret_off, cs_base_off, out),
             _ -> walk_blocks(prog, ir, plan, blk_id + 1, start_fix, abi, sret_save_off, call_sret_off, cs_base_off, out)
@@ -4197,7 +4197,7 @@ public machine emit_x64_append(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR,
     }
 
     machine step(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, blk_id: u64, idx: u64, end_idx: u64, start_fix: u64, abi: u8, sret_save_off: u64, call_sret_off: u64, cs_base_off: u64, out: @mutable OutputBuffer) -> bool
-    requires blk_id < 32, idx < 512 terminates? {
+    requires blk_id < 128, idx < 512 terminates? {
         let erased: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
         let ins: |fir|::Inst = ir.insts[idx];
         let is_self_tail: bool = !erased && |ra|::is_self_tail_at(prog, ir, idx, end_idx, plan.arch, sret_save_off > 0);
@@ -4214,7 +4214,7 @@ public machine emit_x64_append(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR,
     }
 
     machine do_self_tail(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, blk_id: u64, idx: u64, end_idx: u64, start_fix: u64, abi: u8, sret_save_off: u64, call_sret_off: u64, cs_base_off: u64, ins: |fir|::Inst, out: @mutable OutputBuffer) -> bool
-    requires blk_id < 32, idx < 511 terminates? {
+    requires blk_id < 128, idx < 511 terminates? {
         let vb: u64 = val_base(ir);
         transition emit_self_tail_loop_x64(prog, ir, plan, vb, ins, out) {
             true -> walk_insts(prog, ir, plan, blk_id, idx + 2, end_idx, start_fix, abi, sret_save_off, call_sret_off, cs_base_off, out),
@@ -4223,7 +4223,7 @@ public machine emit_x64_append(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR,
     }
 
     machine do_tail(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, blk_id: u64, idx: u64, end_idx: u64, start_fix: u64, abi: u8, sret_save_off: u64, call_sret_off: u64, cs_base_off: u64, ins: |fir|::Inst, out: @mutable OutputBuffer) -> bool
-    requires blk_id < 32, idx < 511 terminates? {
+    requires blk_id < 128, idx < 511 terminates? {
         let vb: u64 = val_base(ir);
         transition emit_tail_call_plan(prog, ir, plan, vb, ins, abi, cs_base_off, out) {
             true -> walk_insts(prog, ir, plan, blk_id, idx + 2, end_idx, start_fix, abi, sret_save_off, call_sret_off, cs_base_off, out),
@@ -5585,7 +5585,7 @@ public machine emit_x64_append_debug(
         bi: u64,
         cur: |ud|::LineCursor
     ) -> bool terminates? {
-        transition bi <= ir.block_count && bi < 32 {
+        transition bi <= ir.block_count && bi < 64 {
             true -> step_blk(src, ts, prog, ir, file_id, out, lm, bi, cur),
             _ -> true
         }
@@ -5602,7 +5602,7 @@ public machine emit_x64_append_debug(
         bi: u64,
         cur: |ud|::LineCursor
     ) -> bool
-    requires bi < 32 terminates? {
+    requires bi < 64 terminates? {
         let b: |fir|::Block = ir.blocks[bi];
         let byte_pos: u64 = find_block_byte_pos(ts, prog, ir, b.first_inst, b.inst_count);
         let next_cur: |ud|::LineCursor = |ud|::line_cursor_advance(src, cur, byte_pos);

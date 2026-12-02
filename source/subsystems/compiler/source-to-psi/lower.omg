@@ -439,7 +439,10 @@ machine count_data_leaves(src: @[u8], prog: @|arena|::ProgramArena, did: u64) ->
     machine step(src: @[u8], prog: @|arena|::ProgramArena, owner_fid: u64, fm: u64, mc: u64, is_mono: bool, k: u64, slot: u64, acc: u64) -> u64
     requires fm < 512, mc < 512, k < 512, slot < 512, acc < 64 terminates? {
         let m: |arena|::Member = prog.members[slot];
-        let rty: u16 = match (is_mono || m.type_len == 0) && m.type_id != |fir|::TY_NONE { true -> m.type_id, _ -> resolve_type_in_file(src, prog, owner_fid, m.type_start, m.type_len) };
+        let rty: u16 = match (is_mono || (m.type_len == 0 && m.type_start == 0)) && m.type_id != |fir|::TY_NONE {
+            true -> m.type_id,
+            _ -> match m.type_len > 0 { true -> resolve_type_in_file(src, prog, owner_fid, m.type_start, m.type_len), _ -> |fir|::TY_NONE }
+        };
         let fty: u16 = match rty != |fir|::TY_NONE {
             true -> rty,
             _ -> match m.type_id > 0 && m.type_id < 256 {
@@ -493,7 +496,10 @@ machine find_data_field(src: @[u8], prog: @|arena|::ProgramArena, data_decl_id: 
     machine inspect(src: @[u8], prog: @|arena|::ProgramArena, owner_fid: u64, fm: u64, mc: u64, is_mono: bool, k: u64, slot: u64, leaf_acc: u64, f_pos: u64, f_len: u64) -> FieldInfo
     requires fm < 512, mc < 512, k < 512, slot < 512, leaf_acc < 64 terminates? {
         let m: |arena|::Member = prog.members[slot];
-        let rty: u16 = match (is_mono || m.type_len == 0) && m.type_id != |fir|::TY_NONE { true -> m.type_id, _ -> resolve_type_in_file(src, prog, owner_fid, m.type_start, m.type_len) };
+        let rty: u16 = match (is_mono || (m.type_len == 0 && m.type_start == 0)) && m.type_id != |fir|::TY_NONE {
+            true -> m.type_id,
+            _ -> match m.type_len > 0 { true -> resolve_type_in_file(src, prog, owner_fid, m.type_start, m.type_len), _ -> |fir|::TY_NONE }
+        };
         let fty: u16 = match rty != |fir|::TY_NONE {
             true -> rty,
             _ -> match m.type_id > 0 && m.type_id < 256 {
@@ -2726,10 +2732,42 @@ machine lower_borrow_expr(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::
 }
 
 // Lower a borrow call argument `@[mutable|write] ...` or pass-through borrow variable `r`.
+// Passing an affine `@mutable`/`@write` variable to a borrow parameter implicitly reborrows
+// it for the duration of the call (instead of destructively moving the binding).
 machine lower_borrow_arg(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::TokenStream, i: u64, want_bty: u16, base: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
     transition tok_kind(ts, i) == |lex|::TOK_AT {
         true -> lower_borrow_expr(src, prog, ts, i, base, want_bty, ir),
-        _ -> lower_leaf(src, ts, i, base, want_bty, ir)
+        _ -> lower_pass_through(src, prog, ts, i, want_bty, base, ir)
+    }
+    machine lower_pass_through(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::TokenStream, i: u64, want_bty: u16, base: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
+        let is_id: bool = i < 4095 && tok_kind(ts, i) == |lex|::TOK_IDENT;
+        let pos: u64 = tok_abs_start(ts, i, base);
+        let pid: u64 = match is_id { true -> lookup_place(src, ir, pos, tok_len(ts, i)), _ -> 0 };
+        transition i < 4095 && pid > 0 && pid < 128 {
+            true -> check_rb(src, prog, ts, i, pid, want_bty, pos, base, ir),
+            _ -> lower_leaf(src, ts, i, base, want_bty, ir)
+        }
+    }
+    machine check_rb(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::TokenStream, i: u64, pid: u64, want_bty: u16, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
+    requires i < 4095, pid < 128 terminates? {
+        let pty: u16 = ir.places[pid].type_id;
+        transition pty == |fir|::TY_BORROW_MUT || pty == |fir|::TY_BORROW_WRITE {
+            true -> emit_reborrow_arg(prog, i + 1, pid, want_bty, pos, ir),
+            _ -> lower_leaf(src, ts, i, base, want_bty, ir)
+        }
+    }
+    machine emit_reborrow_arg(prog: @|arena|::ProgramArena, next_i: u64, pid: u64, want_bty: u16, pos: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
+    requires pid < 128 terminates? {
+        let base_w: u16 = |fir|::strip_domains(prog, want_bty);
+        let acc: u64 = match base_w == |fir|::TY_BORROW_MUT {
+            true -> |fir|::ACCESS_MUT,
+            _ -> match base_w == |fir|::TY_BORROW_WRITE { true -> |fir|::ACCESS_WRITE, _ -> |fir|::ACCESS_SHARED }
+        };
+        let vid: u64 = emit_val_inst(|fir|::OP_REBORROW, want_bty, pid, |fir|::FIELD_WHOLE, acc << 32, pos, ir);
+        transition vid > 0 {
+            true -> ExprResult { val_id: vid, type_id: want_bty, next_tok: next_i },
+            _ -> err_expr(ir, pos)
+        }
     }
 }
 
@@ -2966,6 +3004,7 @@ machine lower_acyclic_pratt_from(
         let k0: u16 = tok_kind(ts, i);
         let k1: u16 = match i < 4095 { true -> tok_kind(ts, i + 1), _ -> |lex|::TOK_EOF };
         let is_fld: bool = k0 == |lex|::TOK_IDENT && i < 4093 && k1 == |lex|::TOK_DOT && tok_kind(ts, i + 2) == |lex|::TOK_IDENT;
+        let is_idx: bool = k0 == |lex|::TOK_IDENT && i < 4093 && k1 == |lex|::TOK_LBRACKET;
         let is_cast: bool = i < 4093 && k1 == |lex|::TOK_AS;
         let is_neg_cast: bool = i < 4092 && k0 == |lex|::TOK_MINUS && tok_kind(ts, i + 2) == |lex|::TOK_AS;
         let a_exp: u16 = match is_cast || is_neg_cast {
@@ -2989,9 +3028,12 @@ machine lower_acyclic_pratt_from(
             true -> lower_acyclic_bool_match(src, prog, ts, i, base, a_exp, ir),
             _ -> match is_fld {
                 true -> lower_field_read(src, prog, ts, i, base, a_exp, ir),
-                _ -> match is_qual_const {
-                    true -> lower_acyclic_qual_const(src, prog, ts, i, base, a_exp, ir),
-                    _ -> lower_acyclic_leaf_or_const(src, prog, ts, i, base, a_exp, ir)
+                _ -> match is_idx {
+                    true -> lower_index_read(src, prog, ts, i, base, a_exp, ir),
+                    _ -> match is_qual_const {
+                        true -> lower_acyclic_qual_const(src, prog, ts, i, base, a_exp, ir),
+                        _ -> lower_acyclic_leaf_or_const(src, prog, ts, i, base, a_exp, ir)
+                    }
                 }
             }
         };
@@ -8609,17 +8651,17 @@ machine lower_pratt_expr(src: @[u8], prog: @mutable |arena|::ProgramArena, mono:
     }
 }
 
-// Patch up to 8 arm jump instructions to `join_blk` (2-state loop).
-machine patch_jump_list(jmps: @[u64; 8], cnt: u64, join_blk: u64, ir: @mutable |fir|::FlatIR) -> bool terminates? {
+// Patch up to 32 arm jump instructions to `join_blk` (2-state loop).
+machine patch_jump_list(jmps: @[u64; 32], cnt: u64, join_blk: u64, ir: @mutable |fir|::FlatIR) -> bool terminates? {
     walk(jmps, 0, cnt, join_blk, ir)
-    machine walk(jmps: @[u64; 8], k: u64, cnt: u64, join_blk: u64, ir: @mutable |fir|::FlatIR) -> bool terminates? {
-        transition k < cnt && k < 8 {
+    machine walk(jmps: @[u64; 32], k: u64, cnt: u64, join_blk: u64, ir: @mutable |fir|::FlatIR) -> bool terminates? {
+        transition k < cnt && k < 32 {
             true -> step(jmps, k, cnt, join_blk, ir),
             _ -> true
         }
     }
-    machine step(jmps: @[u64; 8], k: u64, cnt: u64, join_blk: u64, ir: @mutable |fir|::FlatIR) -> bool
-    requires k < 8 terminates? {
+    machine step(jmps: @[u64; 32], k: u64, cnt: u64, join_blk: u64, ir: @mutable |fir|::FlatIR) -> bool
+    requires k < 32 terminates? {
         transition |fir|::patch_jump(ir, jmps[k], join_blk) {
             true -> walk(jmps, k + 1, cnt, join_blk, ir),
             _ -> false
@@ -9376,7 +9418,7 @@ requires i < 4088 terminates? {
         let is_sum: bool = is_sum_decl(prog, did);
         let d_imm: u64 = match is_deref { true -> 1, _ -> 0 };
         let tag_v: u64 = match is_sum { true -> emit_val_inst(|fir|::OP_GET_TAG, |fir|::TY_U8, pid, 0, d_imm, pos, ir), _ -> 1 };
-        let mutable arm_jmps: [u64; 8];
+        let mutable arm_jmps: [u64; 32];
         let subj: ExprResult = ExprResult { val_id: tag_v, type_id: |fir|::TY_U8, next_tok: first_arm };
         let sum_d: u64 = match is_sum { true -> did, _ -> 0 };
         let rec_d: u64 = match is_sum { true -> 0, _ -> did };
@@ -9389,7 +9431,7 @@ requires i < 4088 terminates? {
     machine lower_scalar_subj(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, i: u64, pos: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> ExprResult
     requires i < 4088 terminates? {
         let subj: ExprResult = lower_pratt_expr(src, prog, mono, prov, ts, i + 1, base, |fir|::TY_NONE, ir);
-        let mutable arm_jmps: [u64; 8];
+        let mutable arm_jmps: [u64; 32];
         transition subj.val_id > 0 && subj.next_tok < 4090 && tok_kind(ts, subj.next_tok) == |lex|::TOK_LBRACE {
             true -> walk_arms(src, prog, mono, prov, ts, subj.next_tok + 1, subj, 0, 0, 0, false, 0, expected_ty, @mutable arm_jmps, 0, 0, pos, base, ir),
             _ -> err_expr(ir, pos)
@@ -9399,13 +9441,13 @@ requires i < 4088 terminates? {
     machine walk_arms(
         src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream,
         cur: u64, subj: ExprResult, subj_pid: u64, sum_did: u64, rec_did: u64, is_deref: bool,
-        res_p: u64, res_ty: u16, arm_jmps: @mutable [u64; 8], arm_cnt: u64, closed_irref: u8,
+        res_p: u64, res_ty: u16, arm_jmps: @mutable [u64; 32], arm_cnt: u64, closed_irref: u8,
         pos: u64, base: u64, ir: @mutable |fir|::FlatIR
     ) -> ExprResult terminates? {
         transition {
             tok_kind(ts, cur) == |lex|::TOK_RBRACE && cur < 4095
                 -> finish_match(cur + 1, res_p, res_ty, arm_jmps, arm_cnt, closed_irref, pos, ir),
-            closed_irref == 0 && arm_cnt < 8
+            closed_irref == 0 && arm_cnt < 32
                 -> step_arm(src, prog, mono, prov, ts, cur, subj, subj_pid, sum_did, rec_did, is_deref, res_p, res_ty, arm_jmps, arm_cnt, pos, base, ir),
             _ -> err_expr(ir, pos)
         }
@@ -9414,10 +9456,10 @@ requires i < 4088 terminates? {
     machine step_arm(
         src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream,
         cur: u64, subj: ExprResult, subj_pid: u64, sum_did: u64, rec_did: u64, is_deref: bool,
-        res_p: u64, res_ty: u16, arm_jmps: @mutable [u64; 8], arm_cnt: u64,
+        res_p: u64, res_ty: u16, arm_jmps: @mutable [u64; 32], arm_cnt: u64,
         pos: u64, base: u64, ir: @mutable |fir|::FlatIR
     ) -> ExprResult
-    requires arm_cnt < 8 terminates? {
+    requires arm_cnt < 32 terminates? {
         let st: MatchArmStep = lower_one_match_arm(src, prog, mono, prov, ts, cur, subj, subj_pid, sum_did, rec_did, is_deref, res_p, res_ty, pos, base, ir);
         arm_jmps[arm_cnt] = st.jmp_id;
         let next_cnt: u64 = match st.jmp_id > 0 { true -> arm_cnt + 1, _ -> arm_cnt };
@@ -9428,7 +9470,7 @@ requires i < 4088 terminates? {
     }
 
     machine finish_match(
-        next_i: u64, res_p: u64, res_ty: u16, arm_jmps: @[u64; 8], arm_cnt: u64, closed_irref: u8,
+        next_i: u64, res_p: u64, res_ty: u16, arm_jmps: @[u64; 32], arm_cnt: u64, closed_irref: u8,
         pos: u64, ir: @mutable |fir|::FlatIR
     ) -> ExprResult terminates? {
         // If no irrefutable arm closed the fallthrough block, emit OP_UNREACHABLE (Pass 3 checks exhaustiveness!).
@@ -9458,7 +9500,7 @@ requires i < 4088 terminates? {
         }
     }
 
-    machine finish_join(next_i: u64, res_p: u64, res_ty: u16, arm_jmps: @[u64; 8], arm_cnt: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
+    machine finish_join(next_i: u64, res_p: u64, res_ty: u16, arm_jmps: @[u64; 32], arm_cnt: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
         let join_blk: u64 = |fir|::open_block(ir, pos);
         let patched: bool = join_blk > 0 && patch_jump_list(arm_jmps, arm_cnt, join_blk, ir);
         let res_v: u64 = match patched { true -> emit_val_inst(|fir|::OP_READ, res_ty, res_p, 0, 0, pos, ir), _ -> 0 };
