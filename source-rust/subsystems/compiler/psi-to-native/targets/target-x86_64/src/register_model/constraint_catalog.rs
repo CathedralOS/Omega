@@ -21,10 +21,11 @@ use crate::register_model::{
     X86_64_PACKED_BIT_ANDNOT_I16X8, X86_64_PACKED_BIT_ANDNOT_I16X8_REG,
     X86_64_PACKED_BIT_ANDNOT_U32X4, X86_64_PACKED_BIT_ANDNOT_U32X4_REG, X86_64_PACKED_BIT_OR_U32X4,
     X86_64_PACKED_BIT_OR_U32X4_REG, X86_64_PACKED_BIT_XOR_U32X4, X86_64_PACKED_BIT_XOR_U32X4_REG,
-    X86_64_PACKED_BIT_XOR_U64X2, X86_64_PACKED_CLMUL_STEP_U64X2, X86_64_PACKED_CMPEQ_U8X16,
-    X86_64_PACKED_CMPEQ_U8X16_REG, X86_64_PACKED_CMPGT_I8X16, X86_64_PACKED_CMPGT_I8X16_REG,
-    X86_64_PACKED_CMPGT_I16X8, X86_64_PACKED_CMPGT_I16X8_REG, X86_64_PACKED_COPY_128_REG,
-    X86_64_PACKED_FMA_F32X4, X86_64_PACKED_FMA_F32X4_REG, X86_64_PACKED_FROM_GPR64_PAIR,
+    X86_64_PACKED_BIT_XOR_U64X2, X86_64_PACKED_BIT_XOR_U64X2_REG, X86_64_PACKED_CLMUL_STEP_U64X2,
+    X86_64_PACKED_CLMUL_STEP_U64X2_REG, X86_64_PACKED_CMPEQ_U8X16, X86_64_PACKED_CMPEQ_U8X16_REG,
+    X86_64_PACKED_CMPGT_I8X16, X86_64_PACKED_CMPGT_I8X16_REG, X86_64_PACKED_CMPGT_I16X8,
+    X86_64_PACKED_CMPGT_I16X8_REG, X86_64_PACKED_COPY_128_REG, X86_64_PACKED_FMA_F32X4,
+    X86_64_PACKED_FMA_F32X4_REG, X86_64_PACKED_FROM_GPR64_PAIR,
     X86_64_PACKED_FROM_GPR64_ZERO_EXTEND, X86_64_PACKED_LOAD_32_ZERO_EXTEND,
     X86_64_PACKED_LOAD_64_ZERO_EXTEND, X86_64_PACKED_LOAD_128,
     X86_64_PACKED_LOAD_I16X4_ZERO_EXTEND, X86_64_PACKED_MATERIALIZE_ZERO, X86_64_PACKED_MIN_I16X8,
@@ -1598,6 +1599,14 @@ pub fn x86_64_register_constraint_catalog(
             ],
         ),
         (
+            X86_64_PACKED_BIT_XOR_U64X2_REG,
+            vec![
+                allocatable(0, Access::Use, VECTOR128),
+                allocatable(1, Access::Use, VECTOR128),
+                allocatable(2, Access::Def, VECTOR128),
+            ],
+        ),
+        (
             X86_64_PACKED_BIT_XOR_U32X4_REG,
             vec![
                 allocatable(0, Access::Use, VECTOR128),
@@ -1663,6 +1672,19 @@ pub fn x86_64_register_constraint_catalog(
             clobbers: Vec::new(),
         });
     }
+    // The first product stays in the result while the second uses a scratch XMM.
+    constraints.push(RegisterInstructionConstraint {
+        id: RegisterConstraintId(0),
+        key: X86_64_PACKED_CLMUL_STEP_U64X2_REG,
+        operands: vec![
+            allocatable(0, Access::Use, VECTOR128),
+            allocatable(1, Access::Use, VECTOR128),
+            super::early_clobber(allocatable(2, Access::Def, VECTOR128)),
+        ],
+        implicit_uses: Vec::new(),
+        implicit_defs: Vec::new(),
+        clobbers: xmm0_xmm1.clone(),
+    });
     // XMM0 holds the discarded bit while XMM1 holds the signed quotient.
     constraints.push(RegisterInstructionConstraint {
         id: RegisterConstraintId(0),

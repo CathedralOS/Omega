@@ -667,7 +667,6 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedAddU32x4Reg
         | Semantic::PackedUdotU8x16ToU32x4Reg
         | Semantic::PackedBitXorU64x2Reg
-        | Semantic::PackedClmulStepU64x2Reg
         | Semantic::PackedClmulXorU64x2Reg
         | Semantic::PackedAddF32x4Reg
         | Semantic::PackedCmpEqU8x16Reg
@@ -709,6 +708,7 @@ fn size(semantic: Semantic) -> Size {
         Semantic::PackedRoundingShiftRightArithmeticI32x4Reg => {
             crate::encoder_resolved(4, Some(23))
         }
+        Semantic::PackedClmulStepU64x2Reg => crate::encoder_resolved(16, Some(17)),
         Semantic::PackedTblU8x16Reg => crate::encoder_resolved(30, Some(36)),
         Semantic::PackedCopy128Reg => crate::encoder_resolved(0, Some(5)),
         Semantic::PackedShuffleI16x8Reg => crate::encoder_resolved(4, Some(10)),

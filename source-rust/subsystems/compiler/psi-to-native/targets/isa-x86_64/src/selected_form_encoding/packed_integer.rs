@@ -58,6 +58,28 @@ fn resolve_xmm(
         .ok_or(Error::EncodedFormMismatch)
 }
 
+fn carryless_fold(left: u8, right: u8, result: u8, scratch: u8) -> [Insn; 3] {
+    [
+        Insn::Vpclmulqdq {
+            destination_xmm: result,
+            left_xmm: left,
+            right_xmm: right,
+            high: false,
+        },
+        Insn::Vpclmulqdq {
+            destination_xmm: scratch,
+            left_xmm: left,
+            right_xmm: right,
+            high: true,
+        },
+        Insn::Vpxor {
+            destination_xmm: result,
+            left_xmm: result,
+            right_xmm: scratch,
+        },
+    ]
+}
+
 fn pure_spec(instructions: Vec<Insn>, operands: &[RegisterViewId], inputs: usize) -> PackedSpec {
     PackedSpec {
         instructions,
@@ -480,41 +502,47 @@ fn spec(
                 operands,
                 3,
             )?;
+            let mut instructions = vec![
+                Insn::LoadUnaligned {
+                    destination_xmm: 0,
+                    base: left,
+                },
+                Insn::LoadUnaligned {
+                    destination_xmm: 1,
+                    base: right,
+                },
+            ];
+            instructions.extend(carryless_fold(0, 1, 2, 0));
+            instructions.push(Insn::StoreUnaligned {
+                base: dst,
+                source_xmm: 2,
+            });
             Ok(mem_spec(
-                vec![
-                    Insn::LoadUnaligned {
-                        destination_xmm: 0,
-                        base: left,
-                    },
-                    Insn::LoadUnaligned {
-                        destination_xmm: 1,
-                        base: right,
-                    },
-                    Insn::Vpclmulqdq {
-                        destination_xmm: 2,
-                        left_xmm: 0,
-                        right_xmm: 1,
-                        high: true,
-                    },
-                    Insn::Vpclmulqdq {
-                        destination_xmm: 0,
-                        left_xmm: 0,
-                        right_xmm: 1,
-                        high: false,
-                    },
-                    Insn::XorPacked {
-                        destination_xmm: 0,
-                        source_xmm: 2,
-                    },
-                    Insn::StoreUnaligned {
-                        base: dst,
-                        source_xmm: 0,
-                    },
-                ],
+                instructions,
                 operands,
                 &["xmm0", "xmm1", "xmm2"],
                 BINARY_MEM,
             ))
+        }
+        Kind::PackedClmulStepU64x2Reg => {
+            check_alt(physical, alternative, Family::PackedClmulStepU64x2Reg)?;
+            let &[left, right, result] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let left = resolve_xmm(physical, left)?;
+            let right = resolve_xmm(physical, right)?;
+            let result = resolve_xmm(physical, result)?;
+            if result == left || result == right {
+                return Err(Error::EncodedFormMismatch);
+            }
+            let scratch = u8::from(result == 0);
+            let mut spec = pure_spec(
+                carryless_fold(left, right, result, scratch).to_vec(),
+                operands,
+                2,
+            );
+            spec.clobbers = XMM01;
+            Ok(spec)
         }
         Kind::PackedWidenI16x4ToI32x4
         | Kind::PackedWidenLowI16x8ToI32x4
@@ -1088,6 +1116,7 @@ fn spec(
         | Kind::PackedBitAndU8x16Reg
         | Kind::PackedBitAndU32x4Reg
         | Kind::PackedBitAndNotU32x4Reg
+        | Kind::PackedBitXorU64x2Reg
         | Kind::PackedBitXorU32x4Reg
         | Kind::PackedBitOrU32x4Reg
         | Kind::PackedAddU32x4Reg => {
@@ -1106,6 +1135,7 @@ fn spec(
                 Kind::PackedBitAndU8x16Reg => Family::PackedBitAndU8x16Reg,
                 Kind::PackedBitAndU32x4Reg => Family::PackedBitAndU32x4Reg,
                 Kind::PackedBitAndNotU32x4Reg => Family::PackedBitAndNotU32x4Reg,
+                Kind::PackedBitXorU64x2Reg => Family::PackedBitXorU64x2Reg,
                 Kind::PackedBitXorU32x4Reg => Family::PackedBitXorU32x4Reg,
                 Kind::PackedBitOrU32x4Reg => Family::PackedBitOrU32x4Reg,
                 Kind::PackedAddU32x4Reg => Family::PackedAddU32x4Reg,
@@ -1166,7 +1196,7 @@ fn spec(
                     left_xmm: l,
                     right_xmm: r,
                 },
-                Kind::PackedBitXorU32x4Reg => Insn::Vpxor {
+                Kind::PackedBitXorU32x4Reg | Kind::PackedBitXorU64x2Reg => Insn::Vpxor {
                     destination_xmm: d,
                     left_xmm: l,
                     right_xmm: r,

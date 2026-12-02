@@ -127,6 +127,8 @@ pub const X86_64_PACKED_SHIFT_LEFT_U32X4: Key = Key::instruction(976);
 pub const X86_64_PACKED_SHIFT_RIGHT_LOGICAL_U32X4: Key = Key::instruction(977);
 pub const X86_64_PACKED_BIT_AND_U32X4: Key = Key::instruction(978);
 pub const X86_64_PACKED_BIT_ANDNOT_U32X4: Key = Key::instruction(979);
+pub const X86_64_PACKED_BIT_XOR_U64X2_REG: Key = Key::instruction(1018);
+pub const X86_64_PACKED_CLMUL_STEP_U64X2_REG: Key = Key::instruction(1019);
 pub const X86_64_PACKED_BIT_XOR_U64X2: Key = Key::instruction(1016);
 pub const X86_64_PACKED_CLMUL_STEP_U64X2: Key = Key::instruction(1017);
 pub const X86_64_PACKED_BIT_XOR_U32X4: Key = Key::instruction(980);
@@ -253,7 +255,7 @@ pub const X86_64_COMPARE_I64_IMMEDIATE: Key = Key::instruction(10);
 
 pub const X86_64_JUMP: Key = Key::instruction(9);
 
-pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 191] = [
+pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 193] = [
     X86_64_PACKED_ADD_I16X8,
     X86_64_PACKED_SUB_I16X8,
     X86_64_PACKED_SHUFFLE_I16X8,
@@ -330,6 +332,8 @@ pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 191] = [
     X86_64_PACKED_BIT_ANDNOT_U32X4,
     X86_64_PACKED_BIT_XOR_U64X2,
     X86_64_PACKED_CLMUL_STEP_U64X2,
+    X86_64_PACKED_CLMUL_STEP_U64X2_REG,
+    X86_64_PACKED_BIT_XOR_U64X2_REG,
     X86_64_PACKED_BIT_XOR_U32X4,
     X86_64_PACKED_BIT_OR_U32X4,
     X86_64_PACKED_SHIFT_LEFT_U32X4_REG,

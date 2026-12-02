@@ -10,6 +10,39 @@ fn packed_forms_match_golden_bytes_and_reject_corruptions() {
     let v = |name| physical.model().view_named(name).unwrap().id;
     let cases: &[(Kind, Family, &[&str], &[u8])] = &[
         (
+            Kind::PackedClmulStepU64x2,
+            Family::PackedClmulStepU64x2,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0xc4, 0xe3, 0x79, 0x44, 0xd1, 0x00,
+                0xc4, 0xe3, 0x79, 0x44, 0xc1, 0x11, 0xc5, 0xe9, 0xef, 0xd0, 0xf3, 0x0f, 0x7f, 0x12,
+            ],
+        ),
+        (
+            Kind::PackedClmulStepU64x2Reg,
+            Family::PackedClmulStepU64x2Reg,
+            &["xmm9", "xmm1", "xmm0"],
+            &[
+                0xc4, 0xe3, 0x31, 0x44, 0xc1, 0x00, 0xc4, 0xe3, 0x31, 0x44, 0xc9, 0x11, 0xc5, 0xf9,
+                0xef, 0xc1,
+            ],
+        ),
+        (
+            Kind::PackedBitXorU64x2,
+            Family::PackedBitXorU64x2,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0x66, 0x0f, 0xef, 0xc1, 0xf3, 0x0f,
+                0x7f, 0x02,
+            ],
+        ),
+        (
+            Kind::PackedBitXorU64x2Reg,
+            Family::PackedBitXorU64x2Reg,
+            &["xmm1", "xmm9", "xmm2"],
+            &[0xc4, 0xc1, 0x71, 0xef, 0xd1],
+        ),
+        (
             Kind::PackedWidenI16x4ToI32x4,
             Family::PackedWidenI16x4ToI32x4,
             &["rdi", "rsi"],
