@@ -1,14 +1,14 @@
 use {signals}/main.omg as signals;
-machine wait(signal: @|signals|::Signal) {
+machine wait(signal: @|signals|::Signal) terminates? {
     let sampled: u32 = signal.word.load(Receive);
     transition sampled == 1 { true -> wait(signal), _ -> done() }
     machine done() {}
 }
-public machine work(input: u32) reaches |signals|::SignalUpdate requires input != 1 {
+public machine work(input: u32) reaches |signals|::SignalUpdate requires input != 1 terminates? {
     let mutable left: |signals|::Signal;
     let mutable right: |signals|::Signal;
     left.word.store(1, Publish);
     |signals|::SignalUpdate::apply(@left, @right, 1, input);
     wait(@left);
 }
-machine main() reaches |signals|::SignalUpdate { work(0); }
+machine main() reaches |signals|::SignalUpdate terminates? { work(0); }

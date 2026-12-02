@@ -1,6 +1,6 @@
 use {signals}/main.omg as locks;
 
-machine main() reaches |locks|::Protect {
+machine main() reaches |locks|::Protect terminates? {
     let mutable first: |locks|::Lock;
     let mutable second: |locks|::Lock;
     |locks|::Protect::pair(@first, @second);

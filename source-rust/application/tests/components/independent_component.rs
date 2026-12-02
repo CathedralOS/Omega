@@ -54,7 +54,7 @@ machine main() reaches |numbers|::Reading crashes? Trap {
     let number: u64 = |numbers|::Reading::value(73u64);
     transition number == 73u64 { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 "#,
             ),
@@ -341,7 +341,7 @@ public Sensor satisfies Reading {
 machine main() crashes? Trap {
     let measured: u64 = |numbers|::Reading::value(73u64);
     transition measured == 73u64 { true -> done(), false -> bad() }
-    machine done() {} machine bad() { crash Trap; }
+    machine done() {} machine bad() crashes Trap { crash Trap; }
 }"#,
         ),
     ];
@@ -438,7 +438,7 @@ fn selected_component_wait_needs_progress_for_the_receivers_actual_input() {
     supplier.push_str(
         "
 public TwoWaits satisfies Wait {
-    machine until_clear(signal: @Signal) { wait_for_clear(signal); wait_for_clear(signal); }
+    machine until_clear(signal: @Signal) terminates? { wait_for_clear(signal); wait_for_clear(signal); }
 }",
     );
     let build = read("application/build.omg");
@@ -455,7 +455,7 @@ public TwoWaits satisfies Wait {
             .replace("machine main()", "public machine work(input: u32)")
             .replace("{", &format!("{requires} {{"))
             .replace("store(0, Publish)", "store(input, Publish)");
-        work.push_str("machine main() reaches |signals|::Wait { work(2); }");
+        work.push_str("machine main() reaches |signals|::Wait terminates? { work(2); }");
         if lend_before_wait {
             work = work
                 .replace("reaches |signals|::Wait", "reaches |signals|::Wait + Gate")

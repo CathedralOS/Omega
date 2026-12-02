@@ -1,6 +1,6 @@
 public data Lock { held: AtomicU32; }
 
-machine acquire(lock: @Lock) {
+machine acquire(lock: @Lock) terminates? {
     let prior: u32 = lock.held.swap(1, ReceivePublish);
     transition prior == 1 {
         true -> acquire(lock),
@@ -16,23 +16,23 @@ machine unlock<'storage>(guard: Guard<'storage>) {
     lock.held.store(0, Publish);
 }
 
-machine hold<'storage>(lock: @'storage Lock, home: @'storage Lock) -> Guard<'storage> {
+machine hold<'storage>(lock: @'storage Lock, home: @'storage Lock) -> Guard<'storage> terminates? {
     acquire(lock);
     Guard { lock: home }
 }
 
-machine nested(first: @Lock, second: @Lock) {
+machine nested(first: @Lock, second: @Lock) terminates? {
     let outer: Guard = hold(first, first);
     let inner: Guard = hold(second, second);
     let retained: Guard = move outer;
 }
 
 public boundary trait Protect {
-    machine pair(first: @Lock, second: @Lock) reaches none;
+    machine pair(first: @Lock, second: @Lock) terminates? reaches none;
 }
 
 public GuardedPair satisfies Protect {
-    machine pair(first: @Lock, second: @Lock) {
+    machine pair(first: @Lock, second: @Lock) terminates? {
         nested(first, second);
     }
 }
