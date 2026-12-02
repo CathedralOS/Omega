@@ -757,6 +757,26 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { .. } => {
             MachineSemanticKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg
         }
+        SelectedInstructionKind::PackedCopy128Reg => MachineSemanticKind::PackedCopy128Reg,
+        SelectedInstructionKind::PackedConcatU8x8Reg => MachineSemanticKind::PackedConcatU8x8Reg,
+        SelectedInstructionKind::PackedShuffleGeneralI16x8Reg { .. } => {
+            MachineSemanticKind::PackedShuffleGeneralI16x8Reg
+        }
+        SelectedInstructionKind::PackedDeinterleave3U8x16MemToRegs => {
+            MachineSemanticKind::PackedDeinterleave3U8x16MemToRegs
+        }
+        SelectedInstructionKind::PackedInterleave3U8x16RegsToMem => {
+            MachineSemanticKind::PackedInterleave3U8x16RegsToMem
+        }
+        SelectedInstructionKind::PackedDeinterleave4U8x16MemToRegs => {
+            MachineSemanticKind::PackedDeinterleave4U8x16MemToRegs
+        }
+        SelectedInstructionKind::PackedInterleave4U8x16RegsToMem => {
+            MachineSemanticKind::PackedInterleave4U8x16RegsToMem
+        }
+        SelectedInstructionKind::PackedInterleave4U8x8RegsToMem => {
+            MachineSemanticKind::PackedInterleave4U8x8RegsToMem
+        }
         SelectedInstructionKind::CopyBytes => MachineSemanticKind::CopyBytes,
         SelectedInstructionKind::LoadEncodedScalar => MachineSemanticKind::LoadEncodedScalar,
         SelectedInstructionKind::StoreEncodedScalar => MachineSemanticKind::StoreEncodedScalar,

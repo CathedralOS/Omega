@@ -214,12 +214,17 @@ pub(super) fn validate_declaration_header(
         }
         MachineSemanticKind::PackedLoad128
         | MachineSemanticKind::PackedLoad64ZeroExtend
-        | MachineSemanticKind::PackedLoad32ZeroExtend => {
+        | MachineSemanticKind::PackedLoad32ZeroExtend
+        | MachineSemanticKind::PackedDeinterleave3U8x16MemToRegs
+        | MachineSemanticKind::PackedDeinterleave4U8x16MemToRegs => {
             crate::MachineMemoryEffect::PackedVectorLoadBytesV1
         }
         MachineSemanticKind::PackedStore128
         | MachineSemanticKind::PackedStore64
-        | MachineSemanticKind::PackedStore32 => {
+        | MachineSemanticKind::PackedStore32
+        | MachineSemanticKind::PackedInterleave3U8x16RegsToMem
+        | MachineSemanticKind::PackedInterleave4U8x16RegsToMem
+        | MachineSemanticKind::PackedInterleave4U8x8RegsToMem => {
             crate::MachineMemoryEffect::PackedVectorStoreBytesV1
         }
         MachineSemanticKind::CopyBytes => crate::MachineMemoryEffect::CopyBytesV1,
@@ -348,6 +353,11 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedStore64
         | MachineSemanticKind::PackedLoad32ZeroExtend
         | MachineSemanticKind::PackedStore32
+        | MachineSemanticKind::PackedDeinterleave3U8x16MemToRegs
+        | MachineSemanticKind::PackedInterleave3U8x16RegsToMem
+        | MachineSemanticKind::PackedDeinterleave4U8x16MemToRegs
+        | MachineSemanticKind::PackedInterleave4U8x16RegsToMem
+        | MachineSemanticKind::PackedInterleave4U8x8RegsToMem
         | MachineSemanticKind::CopyBytes
         | MachineSemanticKind::ZeroBytes
         | MachineSemanticKind::ScanByteSequence
@@ -447,7 +457,10 @@ pub(super) fn validate_size_knowledge(
         MachineSizeKnowledge::EncoderResolved {
             minimum_bytes: 0,
             maximum_bytes: Some(_),
-        } if semantic == MachineSemanticKind::CopyI64 => {}
+        } if matches!(
+            semantic,
+            MachineSemanticKind::CopyI64 | MachineSemanticKind::PackedCopy128Reg
+        ) => {}
         MachineSizeKnowledge::ExactBytes(0)
         | MachineSizeKnowledge::EncoderResolved {
             minimum_bytes: 0, ..

@@ -418,6 +418,7 @@ fn encoded_effects(
         | Semantic::Float64ToBits
         | Semantic::BitsToFloat32
         | Semantic::BitsToFloat64
+        | Semantic::PackedCopy128Reg
         | Semantic::PackedFromGpr64ZeroExtend
         | Semantic::PackedShiftRightArithmeticI16x8Reg
         | Semantic::PackedWidenU8x8ToI16x8Reg
@@ -580,6 +581,13 @@ fn encoded_effects(
         | Semantic::SaveFloatingControl
         | Semantic::RestoreFloatingControl
         | Semantic::HostedWriteByteI32
+        | Semantic::PackedConcatU8x8Reg
+        | Semantic::PackedShuffleGeneralI16x8Reg
+        | Semantic::PackedDeinterleave3U8x16MemToRegs
+        | Semantic::PackedInterleave3U8x16RegsToMem
+        | Semantic::PackedDeinterleave4U8x16MemToRegs
+        | Semantic::PackedInterleave4U8x16RegsToMem
+        | Semantic::PackedInterleave4U8x8RegsToMem
         | memory::declared_semantics!() => {
             return Err(X86_64MachineEffectCatalogValidationError::TargetSemanticMismatch);
         }
@@ -694,6 +702,7 @@ fn size(semantic: Semantic) -> Size {
         Semantic::PackedShiftRightArithmeticI16x8Reg
         | Semantic::PackedShiftLeftU32x4Reg
         | Semantic::PackedShiftRightLogicalU32x4Reg => crate::encoder_resolved(5, Some(6)),
+        Semantic::PackedCopy128Reg => crate::encoder_resolved(0, Some(5)),
         Semantic::PackedShuffleI16x8Reg => crate::encoder_resolved(4, Some(10)),
         Semantic::ZeroExtendU8
         | Semantic::ZeroExtendU16
@@ -757,6 +766,13 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::SaveFloatingControl
         | Semantic::RestoreFloatingControl
         | Semantic::HostedWriteByteI32
+        | Semantic::PackedConcatU8x8Reg
+        | Semantic::PackedShuffleGeneralI16x8Reg
+        | Semantic::PackedDeinterleave3U8x16MemToRegs
+        | Semantic::PackedInterleave3U8x16RegsToMem
+        | Semantic::PackedDeinterleave4U8x16MemToRegs
+        | Semantic::PackedInterleave4U8x16RegsToMem
+        | Semantic::PackedInterleave4U8x8RegsToMem
         | memory::declared_semantics!() => {
             unreachable!("semantics with a dedicated declaration have no generic size")
         }

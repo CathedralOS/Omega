@@ -227,6 +227,14 @@ pub struct TargetRegisterEnvironmentConstraintKeys {
     pub packed_bit_andnot_u32x4_reg: Option<RegisterConstraintKey>,
     pub packed_bit_xor_u32x4_reg: Option<RegisterConstraintKey>,
     pub packed_bit_or_u32x4_reg: Option<RegisterConstraintKey>,
+    pub packed_copy_128_reg: Option<RegisterConstraintKey>,
+    pub packed_concat_u8x8_reg: Option<RegisterConstraintKey>,
+    pub packed_shuffle_general_i16x8_reg: Option<RegisterConstraintKey>,
+    pub packed_deinterleave3_u8x16_mem_to_regs: Option<RegisterConstraintKey>,
+    pub packed_interleave3_u8x16_regs_to_mem: Option<RegisterConstraintKey>,
+    pub packed_deinterleave4_u8x16_mem_to_regs: Option<RegisterConstraintKey>,
+    pub packed_interleave4_u8x16_regs_to_mem: Option<RegisterConstraintKey>,
+    pub packed_interleave4_u8x8_regs_to_mem: Option<RegisterConstraintKey>,
     pub copy_bytes: Option<RegisterConstraintKey>,
     pub zero_bytes: Option<RegisterConstraintKey>, // Bulk zero fill: two preserved inputs and one early-clobber cursor scratch.
     pub scan_byte_sequence: Option<RegisterConstraintKey>, // Byte-sequence predicate scan: two preserved inputs, two early-clobber scratch, one 0/1 result.

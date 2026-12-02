@@ -41,7 +41,119 @@ pub(super) struct BlockCtx<'a> {
     pub(super) mem_delete: &'a mut HashSet<SelectedInstructionId>,
 }
 
+#[derive(Clone)]
+pub(super) struct SavedBlockCtxState {
+    pub(super) slot_bytes: HashMap<LocalStorageSlotId, Vec<SymByte>>,
+    pub(super) pending_vec_writes: HashMap<LocalStorageSlotId, Vec<PendingVecWrite>>,
+    pub(super) ptr_origin: HashMap<VirtualRegisterId, PtrOrigin>,
+    pub(super) gpr_const: HashMap<VirtualRegisterId, u64>,
+    pub(super) gpr_bytes: HashMap<VirtualRegisterId, [SymByte; 8]>,
+    pub(super) vec_high8_zero: HashMap<VirtualRegisterId, bool>,
+    pub(super) materialized_zero_xmm: Option<VirtualRegisterId>,
+    pub(super) materialized_const_xmm: HashMap<(u64, u64), VirtualRegisterId>,
+    pub(super) materialized_const_gpr: HashMap<u64, VirtualRegisterId>,
+    pub(super) materialized_local_addr: HashMap<LocalStorageSlotId, VirtualRegisterId>,
+    pub(super) gpr_linear_offset: HashMap<VirtualRegisterId, (VirtualRegisterId, u64)>,
+    pub(super) gpr_scaled: HashMap<VirtualRegisterId, (VirtualRegisterId, u64, u64)>,
+    pub(super) materialized_scaled_mul: HashMap<(VirtualRegisterId, u64), VirtualRegisterId>,
+    pub(super) materialized_indexed_base:
+        HashMap<(VirtualRegisterId, VirtualRegisterId), VirtualRegisterId>,
+    pub(super) ext_store8_info: HashMap<SelectedInstructionId, ExtStore8Info>,
+    pub(super) ext_load8_origin: HashMap<VirtualRegisterId, ExtLoad8Origin>,
+    pub(super) ext_load_pair_vec:
+        HashMap<(VirtualRegisterId, VirtualRegisterId), VirtualRegisterId>,
+    pub(super) ext_load_single_vec: HashMap<VirtualRegisterId, VirtualRegisterId>,
+    pub(super) clmul_origin: HashMap<VirtualRegisterId, (VirtualRegisterId, VirtualRegisterId)>,
+    pub(super) bit_and_origin: HashMap<VirtualRegisterId, (VirtualRegisterId, VirtualRegisterId)>,
+    pub(super) bit_andnot_origin:
+        HashMap<VirtualRegisterId, (VirtualRegisterId, VirtualRegisterId)>,
+}
+
 impl<'a> BlockCtx<'a> {
+    pub(super) fn save_state(&self) -> SavedBlockCtxState {
+        SavedBlockCtxState {
+            slot_bytes: self.slot_bytes.clone(),
+            pending_vec_writes: self.pending_vec_writes.clone(),
+            ptr_origin: self.ptr_origin.clone(),
+            gpr_const: self.gpr_const.clone(),
+            gpr_bytes: self.gpr_bytes.clone(),
+            vec_high8_zero: self.vec_high8_zero.clone(),
+            materialized_zero_xmm: self.materialized_zero_xmm,
+            materialized_const_xmm: self.materialized_const_xmm.clone(),
+            materialized_const_gpr: self.materialized_const_gpr.clone(),
+            materialized_local_addr: self.materialized_local_addr.clone(),
+            gpr_linear_offset: self.gpr_linear_offset.clone(),
+            gpr_scaled: self.gpr_scaled.clone(),
+            materialized_scaled_mul: self.materialized_scaled_mul.clone(),
+            materialized_indexed_base: self.materialized_indexed_base.clone(),
+            ext_store8_info: self.ext_store8_info.clone(),
+            ext_load8_origin: self.ext_load8_origin.clone(),
+            ext_load_pair_vec: self.ext_load_pair_vec.clone(),
+            ext_load_single_vec: self.ext_load_single_vec.clone(),
+            clmul_origin: self.clmul_origin.clone(),
+            bit_and_origin: self.bit_and_origin.clone(),
+            bit_andnot_origin: self.bit_andnot_origin.clone(),
+        }
+    }
+
+    pub(super) fn restore_state(&mut self, state: SavedBlockCtxState) {
+        self.slot_bytes = state.slot_bytes;
+        self.pending_vec_writes = state.pending_vec_writes;
+        self.ptr_origin = state.ptr_origin;
+        self.gpr_const = state.gpr_const;
+        self.gpr_bytes = state.gpr_bytes;
+        self.vec_high8_zero = state.vec_high8_zero;
+        self.materialized_zero_xmm = state.materialized_zero_xmm;
+        self.materialized_const_xmm = state.materialized_const_xmm;
+        self.materialized_const_gpr = state.materialized_const_gpr;
+        self.materialized_local_addr = state.materialized_local_addr;
+        self.gpr_linear_offset = state.gpr_linear_offset;
+        self.gpr_scaled = state.gpr_scaled;
+        self.materialized_scaled_mul = state.materialized_scaled_mul;
+        self.materialized_indexed_base = state.materialized_indexed_base;
+        self.ext_store8_info = state.ext_store8_info;
+        self.ext_load8_origin = state.ext_load8_origin;
+        self.ext_load_pair_vec = state.ext_load_pair_vec;
+        self.ext_load_single_vec = state.ext_load_single_vec;
+        self.clmul_origin = state.clmul_origin;
+        self.bit_and_origin = state.bit_and_origin;
+        self.bit_andnot_origin = state.bit_andnot_origin;
+    }
+
+    pub(super) fn maybe_complete_local_vec_chunk(
+        &mut self,
+        slot: LocalStorageSlotId,
+        write_off: u32,
+        write_len: u32,
+    ) {
+        let Some(bytes) = self.slot_bytes.get(&slot) else {
+            return;
+        };
+        let start_chunk = (write_off / 16) * 16;
+        let end_off = write_off.saturating_add(write_len);
+        let mut chunk = start_chunk;
+        while chunk < end_off && (chunk as usize) + 16 <= bytes.len() {
+            if let Some(v) = match_vec_lanes(&bytes[(chunk as usize)..(chunk as usize + 16)], 0) {
+                let entries = self.pending_vec_writes.entry(slot).or_default();
+                let already = entries
+                    .iter()
+                    .any(|e| e.offset == chunk && e.len == 16 && e.vreg == v);
+                if !already {
+                    entries.retain(|e| {
+                        let e_end = e.offset.saturating_add(e.len);
+                        !(chunk <= e.offset && e_end <= chunk + 16)
+                    });
+                    entries.push(PendingVecWrite {
+                        offset: chunk,
+                        len: 16,
+                        vreg: v,
+                    });
+                }
+            }
+            chunk += 16;
+        }
+    }
+
     pub(super) fn invalidate_ext_loads(&mut self) {
         self.ext_load8_origin.clear();
         self.ext_load_pair_vec.clear();
@@ -168,6 +280,49 @@ impl<'a> BlockCtx<'a> {
         Ok((id, def_vreg))
     }
 
+    pub(super) fn emit_multi_def_inst(
+        &mut self,
+        out: &mut Vec<SelectedInstruction>,
+        kind: SelectedInstructionKind,
+        key: RegisterConstraintKey,
+        uses: &[VirtualRegisterId],
+        def_count: usize,
+        provenance: SelectedInstructionProvenance,
+    ) -> Result<(SelectedInstructionId, Vec<VirtualRegisterId>), StructuralRewriteError> {
+        let id = SelectedInstructionId(*self.next_inst_id);
+        *self.next_inst_id += 1;
+        let row = constraint_row(self.environment, key)?;
+        let mut defs = Vec::with_capacity(def_count);
+        let mut vregs = Vec::with_capacity(row.operands.len());
+        let mut use_iter = uses.iter().copied();
+        for (idx, op) in row.operands.iter().enumerate() {
+            if matches!(op.access, RegisterOperandAccess::Def) {
+                let def_vreg = self.alloc_vec_vreg(id, idx as u16);
+                defs.push(def_vreg);
+                vregs.push(def_vreg);
+            } else {
+                let u = use_iter
+                    .next()
+                    .ok_or(StructuralRewriteError::MissingConstraint(key))?;
+                vregs.push(u);
+            }
+        }
+        if defs.len() != def_count || use_iter.next().is_some() {
+            return Err(StructuralRewriteError::MissingConstraint(key));
+        }
+        out.push(SelectedInstruction {
+            id,
+            kind,
+            constraint: key,
+            operands: make_operands(row, &vregs),
+            implicit_uses: row.implicit_uses.clone(),
+            implicit_defs: row.implicit_defs.clone(),
+            clobbers: row.clobbers.clone(),
+            provenance,
+        });
+        Ok((id, defs))
+    }
+
     pub(super) fn local_addr_vreg(
         &mut self,
         out: &mut Vec<SelectedInstruction>,
@@ -195,6 +350,93 @@ impl<'a> BlockCtx<'a> {
         self.ptr_origin
             .insert(addr, PtrOrigin::Local { slot, offset: 0 });
         Ok(addr)
+    }
+
+    pub(super) fn local_addr_at_offset(
+        &mut self,
+        out: &mut Vec<SelectedInstruction>,
+        slot: LocalStorageSlotId,
+        offset: u32,
+    ) -> Result<VirtualRegisterId, StructuralRewriteError> {
+        let base = self.local_addr_vreg(out, slot)?;
+        if offset == 0 {
+            return Ok(base);
+        }
+        let key = self
+            .keys
+            .address_offset
+            .ok_or_else(StructuralRewriteError::custody)?;
+        let (_, ptr) = self.emit_def_inst(
+            out,
+            SelectedInstructionKind::AddressOffset {
+                byte_offset: offset,
+            },
+            key,
+            &[base],
+            false,
+            SelectedInstructionProvenance::default(),
+        )?;
+        self.ptr_origin
+            .insert(ptr, PtrOrigin::Local { slot, offset });
+        Ok(ptr)
+    }
+
+    pub(super) fn ext_addr_at_offset(
+        &mut self,
+        out: &mut Vec<SelectedInstruction>,
+        base: VirtualRegisterId,
+        offset: u32,
+    ) -> Result<VirtualRegisterId, StructuralRewriteError> {
+        if offset == 0 {
+            return Ok(base);
+        }
+        let key = self
+            .keys
+            .address_offset
+            .ok_or_else(StructuralRewriteError::custody)?;
+        let (_, ptr) = self.emit_def_inst(
+            out,
+            SelectedInstructionKind::AddressOffset {
+                byte_offset: offset,
+            },
+            key,
+            &[base],
+            false,
+            SelectedInstructionProvenance::default(),
+        )?;
+        self.ptr_origin
+            .insert(ptr, PtrOrigin::External { base, offset });
+        Ok(ptr)
+    }
+
+    pub(super) fn flush_all_pending(
+        &mut self,
+        out: &mut Vec<SelectedInstruction>,
+    ) -> Result<(), StructuralRewriteError> {
+        let mut slots: Vec<LocalStorageSlotId> = self.pending_vec_writes.keys().copied().collect();
+        slots.sort();
+        for slot in slots {
+            let size = self.slot_bytes.get(&slot).map_or(0, Vec::len) as u32;
+            self.flush_pending_overlap(out, slot, 0, size, false)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn clear_call_clobbered_state(&mut self) {
+        self.invalidate_ext_loads();
+        self.materialized_zero_xmm = None;
+        self.materialized_const_xmm.clear();
+        self.materialized_const_gpr.clear();
+        self.clmul_origin.clear();
+        self.bit_and_origin.clear();
+        self.bit_andnot_origin.clear();
+        for bytes in self.slot_bytes.values_mut() {
+            for b in bytes.iter_mut() {
+                if !matches!(b, SymByte::Const(_)) {
+                    *b = SymByte::Unknown;
+                }
+            }
+        }
     }
 
     pub(super) fn resolve_ptr(&self, vreg: VirtualRegisterId) -> Option<PtrOrigin> {
@@ -456,28 +698,27 @@ impl<'a> BlockCtx<'a> {
         let Some(ptr) = self.resolve_ptr(ptr_vreg) else {
             return Err(StructuralRewriteError::custody());
         };
-        let p_pure = prov_for_only_op.as_ref().is_none_or(is_pure_provenance);
         match ptr {
             PtrOrigin::External { base, offset } => {
-                let (addr, load_off) = self.prepare_packed_mem_addr(out, base, offset, width)?;
+                let (base, offset) = self.prepare_packed_mem_addr(out, base, offset, width)?;
                 let (kind, key, high_zero) = match width {
                     16 => (
                         SelectedInstructionKind::PackedLoad128 {
-                            byte_offset: load_off,
+                            byte_offset: offset,
                         },
                         self.packed_keys.load_128,
                         false,
                     ),
                     8 => (
                         SelectedInstructionKind::PackedLoad64ZeroExtend {
-                            byte_offset: load_off,
+                            byte_offset: offset,
                         },
                         self.packed_keys.load_64,
                         true,
                     ),
                     4 => (
                         SelectedInstructionKind::PackedLoad32ZeroExtend {
-                            byte_offset: load_off,
+                            byte_offset: offset,
                         },
                         self.packed_keys.load_32,
                         true,
@@ -488,221 +729,238 @@ impl<'a> BlockCtx<'a> {
                     out,
                     kind,
                     key,
-                    &[addr],
+                    &[base],
                     true,
                     prov_for_only_op.unwrap_or_default(),
                 )?;
                 self.vec_high8_zero.insert(v, high_zero);
                 Ok((Some(id), v))
             }
-            PtrOrigin::Local { slot, offset } => {
-                let slice: Vec<SymByte> = self.slot_bytes[&slot]
-                    [(offset as usize)..(offset as usize + width as usize)]
-                    .to_vec();
+            PtrOrigin::Local { slot, offset } => self.resolve_packed_local_slice(
+                out,
+                slot,
+                offset,
+                width,
+                need_zero_ext_to_16,
+                prov_for_only_op,
+            ),
+        }
+    }
 
-                // 1. All constant bytes -> zero or GPR constant materialization.
-                if let Some((lo, hi)) = extract_const_pair(&slice) {
-                    let (id_opt, v) =
-                        self.get_or_materialize_vec_const(out, lo, hi, prov_for_only_op.clone())?;
-                    return Ok((id_opt, v));
-                }
+    pub(super) fn resolve_packed_local_slice(
+        &mut self,
+        out: &mut Vec<SelectedInstruction>,
+        slot: LocalStorageSlotId,
+        offset: u32,
+        width: u32,
+        need_zero_ext_to_16: bool,
+        prov_for_only_op: Option<SelectedInstructionProvenance>,
+    ) -> Result<(Option<SelectedInstructionId>, VirtualRegisterId), StructuralRewriteError> {
+        let p_pure = prov_for_only_op.as_ref().is_none_or(is_pure_provenance);
+        let slice: Vec<SymByte> =
+            self.slot_bytes[&slot][(offset as usize)..(offset as usize + width as usize)].to_vec();
 
-                // 2. Exact full or low VecLaneByte match.
-                if let Some(v) = match_vec_lanes(&slice, 0) {
-                    let high_ok = !need_zero_ext_to_16
-                        || width == 16
-                        || (width == 8 && self.vec_high8_zero.get(&v).copied().unwrap_or(false));
-                    if high_ok && p_pure {
-                        return Ok((None, v));
-                    }
-                }
+        // 1. All constant bytes -> zero or GPR constant materialization.
+        if let Some((lo, hi)) = extract_const_pair(&slice) {
+            let (id_opt, v) =
+                self.get_or_materialize_vec_const(out, lo, hi, prov_for_only_op.clone())?;
+            return Ok((id_opt, v));
+        }
 
-                // 3. Exact GprByte match (only when upper bytes zero if width == 4).
-                if width == 8
-                    && let Some(g) = match_gpr_bytes(&slice[..8])
-                {
-                    if let Some(&orig) = self.ext_load8_origin.get(&g) {
-                        if p_pure && let Some(&v) = self.ext_load_single_vec.get(&g) {
-                            return Ok((None, v));
-                        }
-                        let (id, v) = self.emit_def_inst(
-                            out,
-                            SelectedInstructionKind::PackedLoad64ZeroExtend {
-                                byte_offset: orig.offset,
-                            },
-                            self.packed_keys.load_64,
-                            &[orig.base],
-                            true,
-                            prov_for_only_op.unwrap_or_default(),
-                        )?;
-                        self.vec_high8_zero.insert(v, true);
-                        if p_pure {
-                            self.ext_load_single_vec.insert(g, v);
-                        }
-                        self.folded_ext_load_groups.push(FoldedExtLoadGroup {
-                            lo_id: orig.inst_id,
-                            hi_id: None,
-                            replacement_id: id,
-                        });
-                        return Ok((Some(id), v));
-                    }
-                    let (id, v) = self.emit_def_inst(
-                        out,
-                        SelectedInstructionKind::PackedFromGpr64ZeroExtend,
-                        self.packed_keys.from_gpr64_zero_extend,
-                        &[g],
-                        true,
-                        prov_for_only_op.unwrap_or_default(),
-                    )?;
-                    self.vec_high8_zero.insert(v, true);
-                    return Ok((Some(id), v));
-                }
-                if width == 4
-                    && let Some(g) = match_gpr_bytes(&slice[..4])
-                    && self
-                        .gpr_bytes
-                        .get(&g)
-                        .is_some_and(|b| b[4..8] == [SymByte::Const(0); 4])
-                {
-                    let (id, v) = self.emit_def_inst(
-                        out,
-                        SelectedInstructionKind::PackedFromGpr64ZeroExtend,
-                        self.packed_keys.from_gpr64_zero_extend,
-                        &[g],
-                        true,
-                        prov_for_only_op.unwrap_or_default(),
-                    )?;
-                    self.vec_high8_zero.insert(v, true);
-                    return Ok((Some(id), v));
-                }
-                if width == 16
-                    && let Some(g_lo) = match_gpr_bytes(&slice[0..8])
-                {
-                    if slice[8..16].iter().all(|b| matches!(b, SymByte::Const(0))) {
-                        if let Some(&orig) = self.ext_load8_origin.get(&g_lo) {
-                            if p_pure && let Some(&v) = self.ext_load_single_vec.get(&g_lo) {
-                                return Ok((None, v));
-                            }
-                            let (id, v) = self.emit_def_inst(
-                                out,
-                                SelectedInstructionKind::PackedLoad64ZeroExtend {
-                                    byte_offset: orig.offset,
-                                },
-                                self.packed_keys.load_64,
-                                &[orig.base],
-                                true,
-                                prov_for_only_op.unwrap_or_default(),
-                            )?;
-                            self.vec_high8_zero.insert(v, true);
-                            if p_pure {
-                                self.ext_load_single_vec.insert(g_lo, v);
-                            }
-                            self.folded_ext_load_groups.push(FoldedExtLoadGroup {
-                                lo_id: orig.inst_id,
-                                hi_id: None,
-                                replacement_id: id,
-                            });
-                            return Ok((Some(id), v));
-                        }
-                        let (id, v) = self.emit_def_inst(
-                            out,
-                            SelectedInstructionKind::PackedFromGpr64ZeroExtend,
-                            self.packed_keys.from_gpr64_zero_extend,
-                            &[g_lo],
-                            true,
-                            prov_for_only_op.unwrap_or_default(),
-                        )?;
-                        self.vec_high8_zero.insert(v, true);
-                        return Ok((Some(id), v));
-                    }
-                    if let Some(g_hi) = match_gpr_bytes(&slice[8..16]) {
-                        if let (Some(&orig_lo), Some(&orig_hi)) = (
-                            self.ext_load8_origin.get(&g_lo),
-                            self.ext_load8_origin.get(&g_hi),
-                        ) && orig_lo.base == orig_hi.base
-                            && orig_lo.offset.checked_add(8) == Some(orig_hi.offset)
-                            && packed_mem_offset_supported(
-                                self.environment.physical().model().architecture,
-                                orig_lo.offset,
-                                16,
-                            )
-                        {
-                            if p_pure && let Some(&v) = self.ext_load_pair_vec.get(&(g_lo, g_hi)) {
-                                return Ok((None, v));
-                            }
-                            let (id, v) = self.emit_def_inst(
-                                out,
-                                SelectedInstructionKind::PackedLoad128 {
-                                    byte_offset: orig_lo.offset,
-                                },
-                                self.packed_keys.load_128,
-                                &[orig_lo.base],
-                                true,
-                                prov_for_only_op.unwrap_or_default(),
-                            )?;
-                            self.vec_high8_zero.insert(v, false);
-                            if p_pure {
-                                self.ext_load_pair_vec.insert((g_lo, g_hi), v);
-                            }
-                            self.folded_ext_load_groups.push(FoldedExtLoadGroup {
-                                lo_id: orig_lo.inst_id,
-                                hi_id: Some(orig_hi.inst_id),
-                                replacement_id: id,
-                            });
-                            return Ok((Some(id), v));
-                        }
-                        let (id, v) = self.emit_def_inst(
-                            out,
-                            SelectedInstructionKind::PackedFromGpr64Pair,
-                            self.packed_keys.from_gpr64_pair,
-                            &[g_lo, g_hi],
-                            true,
-                            prov_for_only_op.unwrap_or_default(),
-                        )?;
-                        self.vec_high8_zero.insert(v, false);
-                        return Ok((Some(id), v));
-                    }
-                }
-
-                // 4. Memory load from Local(slot): flush any deferred overlapping vec writes first.
-                self.flush_pending_overlap(out, slot, offset, width, false)?;
-                let base = self.local_addr_vreg(out, slot)?;
-                let (addr, load_off) = self.prepare_packed_mem_addr(out, base, offset, width)?;
-                let (kind, key, high_zero) = match width {
-                    16 => (
-                        SelectedInstructionKind::PackedLoad128 {
-                            byte_offset: load_off,
-                        },
-                        self.packed_keys.load_128,
-                        false,
-                    ),
-                    8 => (
-                        SelectedInstructionKind::PackedLoad64ZeroExtend {
-                            byte_offset: load_off,
-                        },
-                        self.packed_keys.load_64,
-                        true,
-                    ),
-                    4 => (
-                        SelectedInstructionKind::PackedLoad32ZeroExtend {
-                            byte_offset: load_off,
-                        },
-                        self.packed_keys.load_32,
-                        true,
-                    ),
-                    _ => return Err(StructuralRewriteError::custody()),
-                };
-                let (id, v) = self.emit_def_inst(
-                    out,
-                    kind,
-                    key,
-                    &[addr],
-                    true,
-                    prov_for_only_op.unwrap_or_default(),
-                )?;
-                self.vec_high8_zero.insert(v, high_zero);
-                Ok((Some(id), v))
+        // 2. Exact full or low VecLaneByte match.
+        if let Some(v) = match_vec_lanes(&slice, 0) {
+            let high_ok = !need_zero_ext_to_16
+                || width == 16
+                || (width == 8 && self.vec_high8_zero.get(&v).copied().unwrap_or(false));
+            if high_ok && p_pure {
+                return Ok((None, v));
             }
         }
+
+        // 3. Exact GprByte match (only when upper bytes zero if width == 4).
+        if width == 8
+            && let Some(g) = match_gpr_bytes(&slice[..8])
+        {
+            if let Some(&orig) = self.ext_load8_origin.get(&g) {
+                if p_pure && let Some(&v) = self.ext_load_single_vec.get(&g) {
+                    return Ok((None, v));
+                }
+                let (id, v) = self.emit_def_inst(
+                    out,
+                    SelectedInstructionKind::PackedLoad64ZeroExtend {
+                        byte_offset: orig.offset,
+                    },
+                    self.packed_keys.load_64,
+                    &[orig.base],
+                    true,
+                    prov_for_only_op.unwrap_or_default(),
+                )?;
+                self.vec_high8_zero.insert(v, true);
+                if p_pure {
+                    self.ext_load_single_vec.insert(g, v);
+                }
+                self.folded_ext_load_groups.push(FoldedExtLoadGroup {
+                    lo_id: orig.inst_id,
+                    hi_id: None,
+                    replacement_id: id,
+                });
+                return Ok((Some(id), v));
+            }
+            let (id, v) = self.emit_def_inst(
+                out,
+                SelectedInstructionKind::PackedFromGpr64ZeroExtend,
+                self.packed_keys.from_gpr64_zero_extend,
+                &[g],
+                true,
+                prov_for_only_op.unwrap_or_default(),
+            )?;
+            self.vec_high8_zero.insert(v, true);
+            return Ok((Some(id), v));
+        }
+        if width == 4
+            && let Some(g) = match_gpr_bytes(&slice[..4])
+            && self
+                .gpr_bytes
+                .get(&g)
+                .is_some_and(|b| b[4..8] == [SymByte::Const(0); 4])
+        {
+            let (id, v) = self.emit_def_inst(
+                out,
+                SelectedInstructionKind::PackedFromGpr64ZeroExtend,
+                self.packed_keys.from_gpr64_zero_extend,
+                &[g],
+                true,
+                prov_for_only_op.unwrap_or_default(),
+            )?;
+            self.vec_high8_zero.insert(v, true);
+            return Ok((Some(id), v));
+        }
+        if width == 16
+            && let Some(g_lo) = match_gpr_bytes(&slice[0..8])
+        {
+            if slice[8..16].iter().all(|b| matches!(b, SymByte::Const(0))) {
+                if let Some(&orig) = self.ext_load8_origin.get(&g_lo) {
+                    if p_pure && let Some(&v) = self.ext_load_single_vec.get(&g_lo) {
+                        return Ok((None, v));
+                    }
+                    let (id, v) = self.emit_def_inst(
+                        out,
+                        SelectedInstructionKind::PackedLoad64ZeroExtend {
+                            byte_offset: orig.offset,
+                        },
+                        self.packed_keys.load_64,
+                        &[orig.base],
+                        true,
+                        prov_for_only_op.unwrap_or_default(),
+                    )?;
+                    self.vec_high8_zero.insert(v, true);
+                    if p_pure {
+                        self.ext_load_single_vec.insert(g_lo, v);
+                    }
+                    self.folded_ext_load_groups.push(FoldedExtLoadGroup {
+                        lo_id: orig.inst_id,
+                        hi_id: None,
+                        replacement_id: id,
+                    });
+                    return Ok((Some(id), v));
+                }
+                let (id, v) = self.emit_def_inst(
+                    out,
+                    SelectedInstructionKind::PackedFromGpr64ZeroExtend,
+                    self.packed_keys.from_gpr64_zero_extend,
+                    &[g_lo],
+                    true,
+                    prov_for_only_op.unwrap_or_default(),
+                )?;
+                self.vec_high8_zero.insert(v, true);
+                return Ok((Some(id), v));
+            }
+            if let Some(g_hi) = match_gpr_bytes(&slice[8..16]) {
+                if let (Some(&orig_lo), Some(&orig_hi)) = (
+                    self.ext_load8_origin.get(&g_lo),
+                    self.ext_load8_origin.get(&g_hi),
+                ) && orig_lo.base == orig_hi.base
+                    && orig_lo.offset.checked_add(8) == Some(orig_hi.offset)
+                    && packed_mem_offset_supported(
+                        self.environment.physical().model().architecture,
+                        orig_lo.offset,
+                        16,
+                    )
+                {
+                    if p_pure && let Some(&v) = self.ext_load_pair_vec.get(&(g_lo, g_hi)) {
+                        return Ok((None, v));
+                    }
+                    let (id, v) = self.emit_def_inst(
+                        out,
+                        SelectedInstructionKind::PackedLoad128 {
+                            byte_offset: orig_lo.offset,
+                        },
+                        self.packed_keys.load_128,
+                        &[orig_lo.base],
+                        true,
+                        prov_for_only_op.unwrap_or_default(),
+                    )?;
+                    self.vec_high8_zero.insert(v, false);
+                    if p_pure {
+                        self.ext_load_pair_vec.insert((g_lo, g_hi), v);
+                    }
+                    self.folded_ext_load_groups.push(FoldedExtLoadGroup {
+                        lo_id: orig_lo.inst_id,
+                        hi_id: Some(orig_hi.inst_id),
+                        replacement_id: id,
+                    });
+                    return Ok((Some(id), v));
+                }
+                let (id, v) = self.emit_def_inst(
+                    out,
+                    SelectedInstructionKind::PackedFromGpr64Pair,
+                    self.packed_keys.from_gpr64_pair,
+                    &[g_lo, g_hi],
+                    true,
+                    prov_for_only_op.unwrap_or_default(),
+                )?;
+                self.vec_high8_zero.insert(v, false);
+                return Ok((Some(id), v));
+            }
+        }
+
+        // 4. Memory load from Local(slot): flush any deferred overlapping vec writes first.
+        self.flush_pending_overlap(out, slot, offset, width, false)?;
+        let base = self.local_addr_vreg(out, slot)?;
+        let (addr, offset) = self.prepare_packed_mem_addr(out, base, offset, width)?;
+        let (kind, key, high_zero) = match width {
+            16 => (
+                SelectedInstructionKind::PackedLoad128 {
+                    byte_offset: offset,
+                },
+                self.packed_keys.load_128,
+                false,
+            ),
+            8 => (
+                SelectedInstructionKind::PackedLoad64ZeroExtend {
+                    byte_offset: offset,
+                },
+                self.packed_keys.load_64,
+                true,
+            ),
+            4 => (
+                SelectedInstructionKind::PackedLoad32ZeroExtend {
+                    byte_offset: offset,
+                },
+                self.packed_keys.load_32,
+                true,
+            ),
+            _ => return Err(StructuralRewriteError::custody()),
+        };
+        let (id, v) = self.emit_def_inst(
+            out,
+            kind,
+            key,
+            &[addr],
+            true,
+            prov_for_only_op.unwrap_or_default(),
+        )?;
+        self.vec_high8_zero.insert(v, high_zero);
+        Ok((Some(id), v))
     }
 }

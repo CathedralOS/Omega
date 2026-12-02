@@ -296,22 +296,32 @@ pub(super) fn reject_unsupported_constraints(
                 .iter()
                 .filter(|operand| operand.early_clobber)
                 .collect::<Vec<_>>();
+            let compatible = crate::dataflow::early_clobber_operands_compatible(
+                &instruction.operands,
+                early.first().and_then(|definition| definition.tied_to),
+                |operand| {
+                    (
+                        operand.operand,
+                        operand.virtual_register,
+                        operand.access,
+                        operand.class,
+                    )
+                },
+            );
             if early.len() > 1 {
-                let mut participants = BTreeSet::new();
-                let mut positions = BTreeSet::new();
-                let valid = instruction.operands.iter().all(|operand| {
-                    operand.tied_to.is_none()
-                        && matches!(
-                            (operand.access, operand.early_clobber),
-                            (RegisterOperandAccess::Use, false)
-                                | (RegisterOperandAccess::Def, true)
-                        )
-                        && participants.insert(operand.virtual_register)
-                        && positions.insert(operand.operand)
-                }) && instruction
-                    .operands
-                    .iter()
-                    .any(|operand| operand.access == RegisterOperandAccess::Use);
+                let valid = compatible
+                    && instruction.operands.iter().all(|operand| {
+                        operand.tied_to.is_none()
+                            && matches!(
+                                (operand.access, operand.early_clobber),
+                                (RegisterOperandAccess::Use, false)
+                                    | (RegisterOperandAccess::Def, true)
+                            )
+                    })
+                    && instruction
+                        .operands
+                        .iter()
+                        .any(|operand| operand.access == RegisterOperandAccess::Use);
                 if !valid {
                     return Err(LivenessError::UnsupportedEarlyClobber {
                         function: function_index,
@@ -335,7 +345,6 @@ pub(super) fn reject_unsupported_constraints(
                 }
             } else if !early.is_empty() {
                 let definition = early[0];
-                let mut participants = BTreeSet::new();
                 let tied_source = definition
                     .tied_to
                     .and_then(|operand| instruction.operand(operand));
@@ -346,18 +355,17 @@ pub(super) fn reject_unsupported_constraints(
                         && source.class == definition.class
                         && source.tied_to.is_none()
                 });
-                let valid = early.len() == 1
+                let valid = compatible
+                    && early.len() == 1
                     && definition.access == RegisterOperandAccess::Def
                     && instruction.operands.len() > 1
                     && valid_source
                     && instruction.operands.iter().all(|operand| {
-                        (operand.operand == definition.operand
-                            || (tied_source
-                                .is_some_and(|source| source.operand == operand.operand)
+                        operand.operand == definition.operand
+                            || (tied_source.is_some_and(|source| source.operand == operand.operand)
                                 && operand.tied_to.is_none())
                             || (operand.tied_to.is_none()
-                                && operand.access == RegisterOperandAccess::Use))
-                            && participants.insert(operand.virtual_register)
+                                && operand.access == RegisterOperandAccess::Use)
                     });
                 let unrelated_use_count = instruction
                     .operands

@@ -17,21 +17,36 @@ use register_model::{
 };
 use selected_instructions::compaction::renumber_function;
 use selected_instructions::{
-    FrameStorageSlotId, LocalStorageSlotId, SelectedBlock, SelectedBlockId, SelectedBlockOrigin,
-    SelectedBlocks, SelectedCallTarget, SelectedFunction, SelectedInstruction,
-    SelectedInstructionId, SelectedInstructionKind, SelectedInstructionProvenance,
-    SelectedLocalStorageSlot, SelectedMemoryAccessOrigin, SelectedMemoryAccessRole,
-    SelectedOperand, SelectedSuccessor, SelectedSuccessorRole, SelectedTerminator,
+    FrameStorageSlotId, IeeeFloatFormat, LocalStorageSlotId, OutgoingArgumentSlotId,
+    OutgoingArgumentSlotRole, SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedBlocks,
+    SelectedCallTarget, SelectedCaseDispatchSource, SelectedCasePayloadTransport, SelectedFunction,
+    SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
+    SelectedInstructionProvenance, SelectedLocalStorageSlot, SelectedMemoryAccessOrigin,
+    SelectedMemoryAccessRole, SelectedOperand, SelectedOutgoingArgumentSlot, SelectedSuccessor,
+    SelectedSuccessorRole, SelectedTerminator, SelectedValueTransport, VirtualRegister,
     VirtualRegisterId, VirtualRegisterOrigin, terminator_instruction, terminator_instruction_mut,
     terminator_successors, terminator_successors_mut,
 };
-use semantic_vocabulary::{BlockId, MachineId, OperationId};
+use semantic_vocabulary::{BlockId, IntegerSign, IntegerType, MachineId, OperationId, ScalarType};
 use std::collections::{BTreeSet, HashMap};
 use target_vocabulary::{CallSiteOwner, NativeCallOrigin};
 
 const MAX_INLINED_CALLEE_INSTRUCTIONS: usize = 16384;
 const MAX_INLINED_CALLEE_BLOCKS: usize = 1024;
 const MAX_CALLER_INSTRUCTIONS_AFTER_INLINE: usize = 65536;
+
+struct InlineEnv<'a> {
+    copy_row: &'a RegisterInstructionConstraint,
+    jump_row: &'a RegisterInstructionConstraint,
+    copy_class: RegisterClassId,
+    load64_row: Option<&'a RegisterInstructionConstraint>,
+    store_row: Option<&'a RegisterInstructionConstraint>,
+    frame_address_row: Option<&'a RegisterInstructionConstraint>,
+    float32_to_bits_row: Option<&'a RegisterInstructionConstraint>,
+    bits_to_float32_row: Option<&'a RegisterInstructionConstraint>,
+    float64_to_bits_row: Option<&'a RegisterInstructionConstraint>,
+    bits_to_float64_row: Option<&'a RegisterInstructionConstraint>,
+}
 
 pub(crate) fn inline_and_simplify(
     functions: &mut [SelectedFunction],
@@ -50,6 +65,39 @@ pub(crate) fn inline_and_simplify(
         .ok_or(StructuralRewriteError::MissingConstraint(keys.jump))?;
     let copy_class = validate_copy_row(copy_row, keys.copy_i64)?;
     validate_jump_row(jump_row, keys.jump)?;
+    let env = InlineEnv {
+        copy_row,
+        jump_row,
+        copy_class,
+        load64_row: keys
+            .load64
+            .and_then(|key| environment.constraint(key))
+            .filter(|row| validate_load64_row(row, copy_class)),
+        store_row: keys
+            .store
+            .and_then(|key| environment.constraint(key))
+            .filter(|row| validate_store_row(row, copy_class)),
+        frame_address_row: keys
+            .frame_address
+            .and_then(|key| environment.constraint(key))
+            .filter(|row| validate_frame_address_row(row, copy_class)),
+        float32_to_bits_row: keys
+            .float32_to_bits
+            .and_then(|key| environment.constraint(key))
+            .filter(|row| validate_to_bits_row(row, copy_class)),
+        bits_to_float32_row: keys
+            .bits_to_float32
+            .and_then(|key| environment.constraint(key))
+            .filter(|row| validate_from_bits_row(row, copy_class)),
+        float64_to_bits_row: keys
+            .float64_to_bits
+            .and_then(|key| environment.constraint(key))
+            .filter(|row| validate_to_bits_row(row, copy_class)),
+        bits_to_float64_row: keys
+            .bits_to_float64
+            .and_then(|key| environment.constraint(key))
+            .filter(|row| validate_from_bits_row(row, copy_class)),
+    };
 
     // Inlining rewrites caller bodies but never a function's `machine`, so one
     // index built here answers every call site's callee lookup.
@@ -57,7 +105,15 @@ pub(crate) fn inline_and_simplify(
     let (order, in_cycle) = compute_bottom_up_order(functions, &machines);
 
     for caller_idx in order {
-        let mut next_call_site: u32 = 0;
+        let mut next_call_site: u32 = functions[caller_idx]
+            .local_storage_slots
+            .iter()
+            .filter_map(|slot| match slot.id {
+                LocalStorageSlotId::Inlined { call_site, .. } => call_site.checked_add(1),
+                _ => None,
+            })
+            .max()
+            .unwrap_or(0);
         let mut block_idx = 0;
         while block_idx < functions[caller_idx].blocks.len() {
             let mut inlined_any = false;
@@ -85,9 +141,7 @@ pub(crate) fn inline_and_simplify(
                     block_idx,
                     inst_pos,
                     &mut next_call_site,
-                    copy_row,
-                    jump_row,
-                    copy_class,
+                    &env,
                 )? {
                     inlined_any = true;
                     break;
@@ -102,6 +156,152 @@ pub(crate) fn inline_and_simplify(
         renumber_function(&mut functions[caller_idx]);
     }
     Ok(())
+}
+
+fn validate_load64_row(row: &RegisterInstructionConstraint, gp_class: RegisterClassId) -> bool {
+    row.operands.len() == 2
+        && row.operands[0].access == RegisterOperandAccess::Use
+        && row.operands[1].access == RegisterOperandAccess::Def
+        && row.operands[0].class == gp_class
+        && row.operands[1].class == gp_class
+}
+
+fn validate_store_row(row: &RegisterInstructionConstraint, gp_class: RegisterClassId) -> bool {
+    row.operands.len() == 2
+        && row.operands[0].access == RegisterOperandAccess::Use
+        && row.operands[1].access == RegisterOperandAccess::Use
+        && row.operands[0].class == gp_class
+        && row.operands[1].class == gp_class
+}
+
+fn validate_frame_address_row(
+    row: &RegisterInstructionConstraint,
+    gp_class: RegisterClassId,
+) -> bool {
+    row.operands.len() == 1
+        && row.operands[0].access == RegisterOperandAccess::Def
+        && row.operands[0].class == gp_class
+}
+
+fn validate_to_bits_row(row: &RegisterInstructionConstraint, gp_class: RegisterClassId) -> bool {
+    row.operands.len() == 2
+        && row.operands[0].access == RegisterOperandAccess::Use
+        && row.operands[1].access == RegisterOperandAccess::Def
+        && row.operands[1].class == gp_class
+}
+
+fn validate_from_bits_row(row: &RegisterInstructionConstraint, gp_class: RegisterClassId) -> bool {
+    row.operands.len() == 2
+        && row.operands[0].access == RegisterOperandAccess::Use
+        && row.operands[1].access == RegisterOperandAccess::Def
+        && row.operands[0].class == gp_class
+}
+
+fn float_copy_rows<'a>(
+    env: &'a InlineEnv<'a>,
+    scalar_type: ScalarType,
+    class: RegisterClassId,
+) -> Option<(
+    &'a RegisterInstructionConstraint,
+    &'a RegisterInstructionConstraint,
+    IeeeFloatFormat,
+)> {
+    let format = match scalar_type {
+        ScalarType::IeeeFloat(IeeeFloatFormat::Binary32) => IeeeFloatFormat::Binary32,
+        ScalarType::IeeeFloat(IeeeFloatFormat::Binary64) => IeeeFloatFormat::Binary64,
+        _ => return None,
+    };
+    let (to_bits, from_bits) = match format {
+        IeeeFloatFormat::Binary32 => (env.float32_to_bits_row?, env.bits_to_float32_row?),
+        IeeeFloatFormat::Binary64 => (env.float64_to_bits_row?, env.bits_to_float64_row?),
+    };
+    if to_bits.operands[0].class == class && from_bits.operands[1].class == class {
+        Some((to_bits, from_bits, format))
+    } else {
+        None
+    }
+}
+
+fn can_copy_value(env: &InlineEnv<'_>, scalar_type: ScalarType, class: RegisterClassId) -> bool {
+    class == env.copy_class || float_copy_rows(env, scalar_type, class).is_some()
+}
+
+fn alloc_gp_scratch(
+    virtual_registers: &mut Vec<VirtualRegister>,
+    gp_class: RegisterClassId,
+    instruction: SelectedInstructionId,
+    operand: u16,
+) -> VirtualRegisterId {
+    let id = VirtualRegisterId(virtual_registers.len() as u32);
+    virtual_registers.push(VirtualRegister {
+        id,
+        scalar_type: ScalarType::Integer(
+            IntegerType::new(IntegerSign::Unsigned, 64).expect("64-bit integer type is valid"),
+        ),
+        class: gp_class,
+        origin: VirtualRegisterOrigin::InstructionScratch {
+            instruction,
+            operand,
+        },
+        definition_site: None,
+        entry_fixed_view: None,
+    });
+    id
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_value_copy(
+    env: &InlineEnv<'_>,
+    src: VirtualRegisterId,
+    dst: VirtualRegisterId,
+    scalar_type: ScalarType,
+    class: RegisterClassId,
+    provenance: SelectedInstructionProvenance,
+    virtual_registers: &mut Vec<VirtualRegister>,
+    alloc_inst_id: &mut impl FnMut() -> SelectedInstructionId,
+    out: &mut Vec<SelectedInstruction>,
+) -> Result<SelectedInstructionId, StructuralRewriteError> {
+    if class == env.copy_class {
+        let id = alloc_inst_id();
+        out.push(instruction_from_row(
+            id,
+            SelectedInstructionKind::CopyI64,
+            &[src, dst],
+            provenance,
+            env.copy_row,
+        )?);
+        return Ok(id);
+    }
+    let (to_bits_row, from_bits_row, format) = float_copy_rows(env, scalar_type, class)
+        .ok_or_else(|| StructuralRewriteError::custody_because("unsupported value copy class"))?;
+    let to_id = alloc_inst_id();
+    let tmp = alloc_gp_scratch(virtual_registers, env.copy_class, to_id, 1);
+    let (to_kind, from_kind) = match format {
+        IeeeFloatFormat::Binary32 => (
+            SelectedInstructionKind::Float32ToBits,
+            SelectedInstructionKind::BitsToFloat32,
+        ),
+        IeeeFloatFormat::Binary64 => (
+            SelectedInstructionKind::Float64ToBits,
+            SelectedInstructionKind::BitsToFloat64,
+        ),
+    };
+    out.push(instruction_from_row(
+        to_id,
+        to_kind,
+        &[src, tmp],
+        provenance.clone(),
+        to_bits_row,
+    )?);
+    let from_id = alloc_inst_id();
+    out.push(instruction_from_row(
+        from_id,
+        from_kind,
+        &[tmp, dst],
+        provenance,
+        from_bits_row,
+    )?);
+    Ok(from_id)
 }
 
 fn validate_copy_row(
@@ -300,15 +500,38 @@ enum ParamOriginKind {
     },
 }
 
+struct MultiPredJoinSpec {
+    callee_block_idx: usize,
+    params: Vec<(
+        VirtualRegisterId,
+        LocalStorageSlotId,
+        semantic_vocabulary::ValueId,
+    )>,
+}
+
+struct EdgeTransferSpec {
+    src_callee_block_idx: usize,
+    succ_idx: usize,
+    target_callee_block_idx: usize,
+    is_multi_pred_target: bool,
+    transfers: Vec<(VirtualRegisterId, VirtualRegisterId)>,
+}
+
 struct InlinedPlan {
     call_op: OperationId,
     caller_src_block: BlockId,
     slot_map: HashMap<LocalStorageSlotId, LocalStorageSlotId>,
+    outgoing_slots: Vec<SelectedOutgoingArgumentSlot>,
+    outgoing_map: HashMap<OutgoingArgumentSlotId, LocalStorageSlotId>,
     reg_map: HashMap<VirtualRegisterId, VirtualRegisterId>,
     arg_copies: Vec<ParamCopySpec>,
     /// For each callee return block, by position, the copies from its
     /// returned registers into the call's results.
     ret_copies: HashMap<usize, Vec<(VirtualRegisterId, VirtualRegisterId)>>,
+    multi_pred_joins: Vec<MultiPredJoinSpec>,
+    multi_pred_param_slots: HashMap<VirtualRegisterId, LocalStorageSlotId>,
+    edge_transfers: Vec<EdgeTransferSpec>,
+    extra_inlined_slots: Vec<(LocalStorageSlotId, SelectedLocalStorageSlot)>,
     call_work_provenance: Option<SelectedInstructionProvenance>,
 }
 
@@ -326,9 +549,7 @@ fn try_inline_call_site(
     caller_block_idx: usize,
     call_inst_pos: usize,
     next_call_site: &mut u32,
-    copy_row: &RegisterInstructionConstraint,
-    jump_row: &RegisterInstructionConstraint,
-    copy_class: RegisterClassId,
+    env: &InlineEnv<'_>,
 ) -> Result<bool, StructuralRewriteError> {
     let Some(plan) = check_inline_eligibility(
         caller,
@@ -336,22 +557,123 @@ fn try_inline_call_site(
         caller_block_idx,
         call_inst_pos,
         *next_call_site,
-        copy_class,
+        env,
     ) else {
         return Ok(false);
     };
 
     *next_call_site += 1;
-    apply_inline(
-        caller,
-        callee,
-        caller_block_idx,
-        call_inst_pos,
-        plan,
-        copy_row,
-        jump_row,
-    )?;
+    apply_inline(caller, callee, caller_block_idx, call_inst_pos, plan, env)?;
     Ok(true)
+}
+
+fn compute_callee_cycles(
+    callee: &SelectedFunction,
+    index_by_id: &HashMap<SelectedBlockId, usize>,
+) -> Option<(Vec<usize>, Vec<bool>)> {
+    let n = callee.blocks.len();
+    let mut pred_counts = vec![0usize; n];
+    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut has_self_loop = vec![false; n];
+    for (src_idx, block) in callee.blocks.iter().enumerate() {
+        for succ in terminator_successors(&block.terminator) {
+            let &dst_idx = index_by_id.get(&succ.block)?;
+            pred_counts[dst_idx] += 1;
+            if dst_idx == src_idx {
+                has_self_loop[src_idx] = true;
+            } else if !adj[src_idx].contains(&dst_idx) {
+                adj[src_idx].push(dst_idx);
+            }
+        }
+    }
+
+    struct TarjanState<'a> {
+        adj: &'a [Vec<usize>],
+        index: usize,
+        indices: Vec<Option<usize>>,
+        lowlink: Vec<usize>,
+        on_stack: Vec<bool>,
+        stack: Vec<usize>,
+        in_cycle: Vec<bool>,
+        has_self_loop: &'a [bool],
+    }
+
+    fn strongconnect(v: usize, state: &mut TarjanState<'_>) {
+        let v_idx = state.index;
+        state.indices[v] = Some(v_idx);
+        state.lowlink[v] = v_idx;
+        state.index += 1;
+        state.stack.push(v);
+        state.on_stack[v] = true;
+        for &w in &state.adj[v] {
+            if state.indices[w].is_none() {
+                strongconnect(w, state);
+                state.lowlink[v] = state.lowlink[v].min(state.lowlink[w]);
+            } else if state.on_stack[w] {
+                state.lowlink[v] = state.lowlink[v].min(state.indices[w].unwrap());
+            }
+        }
+        if state.lowlink[v] == v_idx {
+            let mut scc = Vec::new();
+            while let Some(w) = state.stack.pop() {
+                state.on_stack[w] = false;
+                scc.push(w);
+                if w == v {
+                    break;
+                }
+            }
+            let cyclic = scc.len() > 1 || (scc.len() == 1 && state.has_self_loop[scc[0]]);
+            if cyclic {
+                for w in scc {
+                    state.in_cycle[w] = true;
+                }
+            }
+        }
+    }
+
+    let mut state = TarjanState {
+        adj: &adj,
+        index: 0,
+        indices: vec![None; n],
+        lowlink: vec![0; n],
+        on_stack: vec![false; n],
+        stack: Vec::new(),
+        in_cycle: vec![false; n],
+        has_self_loop: &has_self_loop,
+    };
+    for v in 0..n {
+        if state.indices[v].is_none() {
+            strongconnect(v, &mut state);
+        }
+    }
+    Some((pred_counts, state.in_cycle))
+}
+
+fn match_incoming_slot(
+    outgoing_slots: &[SelectedOutgoingArgumentSlot],
+    abi_stack_byte_offset: u32,
+    byte_offset: u32,
+) -> Option<(&SelectedOutgoingArgumentSlot, u32)> {
+    let mut matched: Option<(&SelectedOutgoingArgumentSlot, u32)> = None;
+    for slot in outgoing_slots {
+        if slot.id.role != OutgoingArgumentSlotRole::Argument {
+            continue;
+        }
+        let Some(rel) = abi_stack_byte_offset.checked_sub(slot.abi_stack_byte_offset) else {
+            continue;
+        };
+        if rel < slot.byte_size
+            && rel
+                .checked_add(byte_offset)
+                .is_some_and(|end| end <= slot.byte_size)
+        {
+            if matched.is_some() {
+                return None;
+            }
+            matched = Some((slot, rel + byte_offset));
+        }
+    }
+    matched
 }
 
 fn check_inline_eligibility(
@@ -360,7 +682,7 @@ fn check_inline_eligibility(
     caller_block_idx: usize,
     call_inst_pos: usize,
     call_site_id: u32,
-    copy_class: RegisterClassId,
+    env: &InlineEnv<'_>,
 ) -> Option<InlinedPlan> {
     let callee_inst_count = total_instructions(callee);
     if callee_inst_count > MAX_INLINED_CALLEE_INSTRUCTIONS
@@ -413,12 +735,66 @@ fn check_inline_eligibility(
     let CallSiteOwner::Operation(call_op) = contract.owner else {
         return None;
     };
-    // Arguments passed on the stack are stored into outgoing slots before the
-    // call. Inlining removes the call but would leave those slots and stores,
-    // and a frame without a call cannot hold outgoing arguments.
-    if caller.outgoing_arguments.iter().any(|slot| {
-        slot.id.invocation_site == semantic_vocabulary::InvocationSite::Operation(call_op)
-    }) {
+
+    // Collect stack-passed outgoing arguments for this call site and verify all
+    // caller references to those outgoing slots are accounted for.
+    let call_site = semantic_vocabulary::InvocationSite::Operation(call_op);
+    let outgoing_slots: Vec<SelectedOutgoingArgumentSlot> = caller
+        .outgoing_arguments
+        .iter()
+        .filter(|slot| slot.id.invocation_site == call_site)
+        .cloned()
+        .collect();
+    let mut next_slot_index: u32 = callee.local_storage_slots.len() as u32;
+    let mut outgoing_map: HashMap<OutgoingArgumentSlotId, LocalStorageSlotId> =
+        HashMap::with_capacity(outgoing_slots.len());
+    let mut extra_inlined_slots: Vec<(LocalStorageSlotId, SelectedLocalStorageSlot)> = Vec::new();
+    for slot in &outgoing_slots {
+        let mapped = LocalStorageSlotId::Inlined {
+            call_site: call_site_id,
+            slot_index: next_slot_index,
+        };
+        next_slot_index = next_slot_index.checked_add(1)?;
+        outgoing_map.insert(slot.id, mapped);
+        extra_inlined_slots.push((
+            mapped,
+            SelectedLocalStorageSlot {
+                id: mapped,
+                byte_size: slot.byte_size,
+                alignment: slot.alignment,
+            },
+        ));
+    }
+    let caller_inst_outgoing_ok = caller.blocks.iter().all(|block| {
+        block
+            .instructions
+            .iter()
+            .chain(std::iter::once(terminator_instruction(&block.terminator)))
+            .all(|inst| match inst.kind {
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Outgoing(id),
+                    ..
+                }
+                | SelectedInstructionKind::Store64 {
+                    slot: FrameStorageSlotId::Outgoing(id),
+                    ..
+                } if id.invocation_site == call_site => outgoing_map.contains_key(&id),
+                _ => true,
+            })
+    });
+    let caller_mem_outgoing_ok = caller
+        .memory_accesses
+        .iter()
+        .all(|access| match access.role {
+            SelectedMemoryAccessRole::WriteOutgoing { slot }
+            | SelectedMemoryAccessRole::AddressOutgoing { slot }
+                if slot.invocation_site == call_site =>
+            {
+                outgoing_map.contains_key(&slot)
+            }
+            _ => true,
+        });
+    if !caller_inst_outgoing_ok || !caller_mem_outgoing_ok {
         return None;
     }
     // Foreign calls that consume this call's scalar result via a durable home
@@ -503,15 +879,27 @@ fn check_inline_eligibility(
         })
         .collect();
 
+    let callee_block_index: HashMap<SelectedBlockId, usize> = callee
+        .blocks
+        .iter()
+        .enumerate()
+        .map(|(idx, block)| (block.id, idx))
+        .collect();
+    let (pred_counts, block_in_cycle) = compute_callee_cycles(callee, &callee_block_index)?;
+
+    let mut callee_inst_ids = BTreeSet::new();
     for (b_idx, block) in callee.blocks.iter().enumerate() {
         for inst in &block.instructions {
-            if !instruction_is_inline_safe(inst, &slot_map) {
+            if !instruction_is_inline_safe(inst, &slot_map, &outgoing_slots) {
                 return None;
             }
+            callee_inst_ids.insert(inst.id);
         }
-        if !instruction_is_inline_safe(terminator_instruction(&block.terminator), &slot_map) {
+        let term_inst = terminator_instruction(&block.terminator);
+        if !instruction_is_inline_safe(term_inst, &slot_map, &outgoing_slots) {
             return None;
         }
+        callee_inst_ids.insert(term_inst.id);
         match &block.terminator {
             SelectedTerminator::Return { .. } => return_block_indices.push(b_idx),
             SelectedTerminator::Jump { .. }
@@ -525,23 +913,156 @@ fn check_inline_eligibility(
             | SelectedTerminator::OperationInvokeNoNormal { .. }
             | SelectedTerminator::HostedExitProcess { .. } => return None,
         }
-        // Cloned branches become continuations of the caller's operation.
-        // A callee block parameter or case payload belongs to its original Psi edge.
-        if terminator_successors(&block.terminator).iter().any(|edge| {
-            !edge.bindings.is_empty()
-                || !edge.structural_bindings.is_empty()
-                || edge.structural_case.is_some()
-        }) {
-            return None;
-        }
     }
     for access in &callee.memory_accesses {
-        if let SelectedMemoryAccessRole::ReadLocal { slot }
-        | SelectedMemoryAccessRole::WriteLocal { slot }
-        | SelectedMemoryAccessRole::AddressLocal { slot } = access.role
-            && !slot_map.contains_key(&slot)
+        if !callee_inst_ids.contains(&access.instruction) {
+            return None;
+        }
+        match access.role {
+            SelectedMemoryAccessRole::ReadLocal { slot }
+            | SelectedMemoryAccessRole::WriteLocal { slot }
+            | SelectedMemoryAccessRole::AddressLocal { slot }
+                if !slot_map.contains_key(&slot) =>
+            {
+                return None;
+            }
+            SelectedMemoryAccessRole::WriteOutgoing { .. }
+            | SelectedMemoryAccessRole::AddressOutgoing { .. } => return None,
+            _ => {}
+        }
+    }
+
+    // Collect and validate callee BlockParameters and incoming edge transfers.
+    let mut block_params: Vec<Vec<usize>> = vec![Vec::new(); callee.blocks.len()];
+    for (r_idx, reg) in callee.virtual_registers.iter().enumerate() {
+        if let VirtualRegisterOrigin::BlockParameter { block, .. } = reg.origin {
+            let &b_idx = callee_block_index.get(&block)?;
+            block_params[b_idx].push(r_idx);
+        }
+    }
+    let mut multi_pred_joins = Vec::new();
+    let mut multi_pred_param_slots = HashMap::new();
+    for (b_idx, param_indices) in block_params.iter().enumerate() {
+        if param_indices.is_empty() {
+            continue;
+        }
+        if callee.blocks[b_idx].id == callee.entry_block
+            || pred_counts[b_idx] == 0
+            || block_in_cycle[b_idx]
         {
             return None;
+        }
+        if pred_counts[b_idx] > 1 {
+            env.frame_address_row?;
+            env.load64_row?;
+            env.store_row?;
+            let mut params = Vec::with_capacity(param_indices.len());
+            for &r_idx in param_indices {
+                let reg = &callee.virtual_registers[r_idx];
+                if reg.class != env.copy_class {
+                    return None;
+                }
+                let VirtualRegisterOrigin::BlockParameter { source_value, .. } = reg.origin else {
+                    return None;
+                };
+                let slot_id = LocalStorageSlotId::Inlined {
+                    call_site: call_site_id,
+                    slot_index: next_slot_index,
+                };
+                next_slot_index = next_slot_index.checked_add(1)?;
+                extra_inlined_slots.push((
+                    slot_id,
+                    SelectedLocalStorageSlot {
+                        id: slot_id,
+                        byte_size: 8,
+                        alignment: 8,
+                    },
+                ));
+                multi_pred_param_slots.insert(reg.id, slot_id);
+                params.push((reg.id, slot_id, source_value));
+            }
+            multi_pred_joins.push(MultiPredJoinSpec {
+                callee_block_idx: b_idx,
+                params,
+            });
+        } else {
+            for &r_idx in param_indices {
+                let reg = &callee.virtual_registers[r_idx];
+                if !can_copy_value(env, reg.scalar_type, reg.class) {
+                    return None;
+                }
+            }
+        }
+    }
+
+    let mut edge_transfers = Vec::new();
+    for (src_b_idx, block) in callee.blocks.iter().enumerate() {
+        for (succ_idx, succ) in terminator_successors(&block.terminator).iter().enumerate() {
+            let &target_idx = callee_block_index.get(&succ.block)?;
+            let mut transfers: Vec<(VirtualRegisterId, VirtualRegisterId)> = Vec::new();
+            let mut seen_params: BTreeSet<VirtualRegisterId> = BTreeSet::new();
+            for binding in &succ.bindings {
+                if let SelectedValueTransport::Registers {
+                    argument,
+                    parameter,
+                } = binding.transport
+                {
+                    if !seen_params.insert(parameter) {
+                        return None;
+                    }
+                    transfers.push((argument, parameter));
+                }
+            }
+            if let Some(case_edge) = &succ.structural_case {
+                if let SelectedCaseDispatchSource::Local { slot } = case_edge.source
+                    && !slot_map.contains_key(&slot)
+                {
+                    return None;
+                }
+                for payload in &case_edge.payloads {
+                    match payload.transport {
+                        SelectedCasePayloadTransport::Unmaterialized { .. } => return None,
+                        SelectedCasePayloadTransport::Unused => {}
+                        SelectedCasePayloadTransport::Registers {
+                            argument,
+                            parameter,
+                        } => {
+                            if !seen_params.insert(parameter) {
+                                return None;
+                            }
+                            transfers.push((argument, parameter));
+                        }
+                    }
+                }
+            }
+            let target_param_set: BTreeSet<VirtualRegisterId> = block_params[target_idx]
+                .iter()
+                .map(|&r_idx| callee.virtual_registers[r_idx].id)
+                .collect();
+            if seen_params.len() != target_param_set.len() {
+                return None;
+            }
+            for &(argument, parameter) in &transfers {
+                if !target_param_set.contains(&parameter) {
+                    return None;
+                }
+                let arg_reg = callee.virtual_registers.get(argument.0 as usize)?;
+                let param_reg = callee.virtual_registers.get(parameter.0 as usize)?;
+                if arg_reg.class != param_reg.class
+                    || !can_copy_value(env, param_reg.scalar_type, param_reg.class)
+                {
+                    return None;
+                }
+            }
+            if !transfers.is_empty() {
+                edge_transfers.push(EdgeTransferSpec {
+                    src_callee_block_idx: src_b_idx,
+                    succ_idx,
+                    target_callee_block_idx: target_idx,
+                    is_multi_pred_target: pred_counts[target_idx] > 1,
+                    transfers,
+                });
+            }
         }
     }
 
@@ -566,12 +1087,15 @@ fn check_inline_eligibility(
             }
             let mut copies = Vec::with_capacity(call_defs.len());
             for call_def in &call_defs {
-                if call_def.class != copy_class {
+                let caller_def_reg = caller
+                    .virtual_registers
+                    .get(call_def.virtual_register.0 as usize)?;
+                if !can_copy_value(env, caller_def_reg.scalar_type, call_def.class) {
                     return None;
                 }
                 let view = call_def.fixed_view?;
                 let ret_op = ret_uses.get(&view)?;
-                if ret_op.class != copy_class {
+                if ret_op.class != call_def.class {
                     return None;
                 }
                 copies.push((ret_op.virtual_register, call_def.virtual_register));
@@ -594,11 +1118,11 @@ fn check_inline_eligibility(
         );
         if reg.entry_fixed_view.is_some() || is_entry_origin {
             let view = reg.entry_fixed_view?;
-            if reg.class != copy_class || !used_param_views.insert(view) {
+            if !can_copy_value(env, reg.scalar_type, reg.class) || !used_param_views.insert(view) {
                 return None;
             }
             let caller_arg_op = call_use_by_view.get(&view)?;
-            if caller_arg_op.class != copy_class {
+            if caller_arg_op.class != reg.class {
                 return None;
             }
             let new_origin = match reg.origin {
@@ -635,9 +1159,15 @@ fn check_inline_eligibility(
         call_op,
         caller_src_block: caller_block.source_block(),
         slot_map,
+        outgoing_slots,
+        outgoing_map,
         reg_map: HashMap::with_capacity(callee.virtual_registers.len()),
         arg_copies,
         ret_copies,
+        multi_pred_joins,
+        multi_pred_param_slots,
+        edge_transfers,
+        extra_inlined_slots,
         call_work_provenance,
     })
 }
@@ -645,6 +1175,7 @@ fn check_inline_eligibility(
 fn instruction_is_inline_safe(
     inst: &SelectedInstruction,
     slot_map: &HashMap<LocalStorageSlotId, LocalStorageSlotId>,
+    outgoing_slots: &[SelectedOutgoingArgumentSlot],
 ) -> bool {
     match inst.kind {
         SelectedInstructionKind::SaveFloatingControl { .. }
@@ -655,8 +1186,16 @@ fn instruction_is_inline_safe(
         // function's publication facts and requires `row.operation == literal.operation`,
         // so a callee that references a byte literal cannot be inlined into a caller.
         | SelectedInstructionKind::ImageAddress { .. } => false,
-        SelectedInstructionKind::Store64 { slot, .. }
-        | SelectedInstructionKind::FrameAddress { slot, .. } => match slot {
+        SelectedInstructionKind::FrameAddress { slot, byte_offset } => match slot {
+            FrameStorageSlotId::Local(local) => slot_map.contains_key(&local),
+            FrameStorageSlotId::ActivationBase => true,
+            FrameStorageSlotId::Incoming {
+                abi_stack_byte_offset,
+                ..
+            } => match_incoming_slot(outgoing_slots, abi_stack_byte_offset, byte_offset).is_some(),
+            FrameStorageSlotId::Outgoing(_) => false,
+        },
+        SelectedInstructionKind::Store64 { slot, .. } => match slot {
             FrameStorageSlotId::Local(local) => slot_map.contains_key(&local),
             FrameStorageSlotId::ActivationBase => true,
             FrameStorageSlotId::Incoming { .. } | FrameStorageSlotId::Outgoing(_) => false,
@@ -671,14 +1210,13 @@ fn apply_inline(
     caller_block_idx: usize,
     call_inst_pos: usize,
     mut plan: InlinedPlan,
-    copy_row: &RegisterInstructionConstraint,
-    jump_row: &RegisterInstructionConstraint,
+    env: &InlineEnv<'_>,
 ) -> Result<(), StructuralRewriteError> {
     let call_op = plan.call_op;
     let caller_src_block = plan.caller_src_block;
     let caller_block_id = caller.blocks[caller_block_idx].id;
 
-    // 1. Add mapped local storage slots to caller.
+    // 1. Add mapped local storage slots, outgoing-arg slots, and multi-pred join slots to caller.
     let mut new_slots: Vec<SelectedLocalStorageSlot> = callee
         .local_storage_slots
         .iter()
@@ -688,13 +1226,66 @@ fn apply_inline(
             alignment: slot.alignment,
         })
         .collect();
+    for (_, slot) in &plan.extra_inlined_slots {
+        new_slots.push(slot.clone());
+    }
     caller.local_storage_slots.append(&mut new_slots);
+
+    // 1b. Rewrite stack-passed outgoing arguments for this call site into local inlined slots.
+    if !plan.outgoing_map.is_empty() {
+        let call_site = semantic_vocabulary::InvocationSite::Operation(call_op);
+        caller
+            .outgoing_arguments
+            .retain(|slot| slot.id.invocation_site != call_site);
+        for block in &mut caller.blocks {
+            for inst in
+                block
+                    .instructions
+                    .iter_mut()
+                    .chain(std::iter::once(terminator_instruction_mut(
+                        &mut block.terminator,
+                    )))
+            {
+                match &mut inst.kind {
+                    SelectedInstructionKind::FrameAddress { slot, .. }
+                    | SelectedInstructionKind::Store64 { slot, .. } => {
+                        if let FrameStorageSlotId::Outgoing(out_id) = *slot
+                            && let Some(&mapped) = plan.outgoing_map.get(&out_id)
+                        {
+                            *slot = FrameStorageSlotId::Local(mapped);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        for access in &mut caller.memory_accesses {
+            match &mut access.role {
+                SelectedMemoryAccessRole::WriteOutgoing { slot } => {
+                    if let Some(&mapped) = plan.outgoing_map.get(slot) {
+                        access.role = SelectedMemoryAccessRole::WriteLocal { slot: mapped };
+                    }
+                }
+                SelectedMemoryAccessRole::AddressOutgoing { slot } => {
+                    if let Some(&mapped) = plan.outgoing_map.get(slot) {
+                        access.role = SelectedMemoryAccessRole::AddressLocal { slot: mapped };
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
 
     // 2. Allocate fresh virtual registers for all callee registers in caller.
     let reg_base = caller.virtual_registers.len() as u32;
+    let mut param_source_values: HashMap<VirtualRegisterId, semantic_vocabulary::ValueId> =
+        HashMap::new();
     for (idx, reg) in callee.virtual_registers.iter().enumerate() {
         let new_id = VirtualRegisterId(reg_base + idx as u32);
         plan.reg_map.insert(reg.id, new_id);
+        if let VirtualRegisterOrigin::BlockParameter { source_value, .. } = reg.origin {
+            param_source_values.insert(reg.id, source_value);
+        }
         let mut cloned = reg.clone();
         cloned.id = new_id;
         cloned.entry_fixed_view = None;
@@ -740,7 +1331,7 @@ fn apply_inline(
                 instruction: SelectedInstruction {
                     id: SelectedInstructionId(0),
                     kind: SelectedInstructionKind::Jump,
-                    constraint: jump_row.key,
+                    constraint: env.jump_row.key,
                     operands: Vec::new(),
                     implicit_uses: Vec::new(),
                     implicit_defs: Vec::new(),
@@ -770,34 +1361,42 @@ fn apply_inline(
     let mut work_provenance = plan.call_work_provenance.take();
 
     // Emit parameter copies at the end of caller_block's prefix.
+    let mut arg_copy_insts = Vec::with_capacity(plan.arg_copies.len() * 2);
     for arg in &plan.arg_copies {
         let dst = plan.reg_map[&arg.callee_param];
-        let copy_id = alloc_inst_id();
+        let scalar_type = caller.virtual_registers[dst.0 as usize].scalar_type;
+        let class = caller.virtual_registers[dst.0 as usize].class;
         let prov = work_provenance.take().unwrap_or_else(op_provenance);
-        let copy_inst = instruction_from_row(
-            copy_id,
-            SelectedInstructionKind::CopyI64,
-            &[arg.caller_arg, dst],
+        let def_id = emit_value_copy(
+            env,
+            arg.caller_arg,
+            dst,
+            scalar_type,
+            class,
             prov,
-            copy_row,
+            &mut caller.virtual_registers,
+            &mut alloc_inst_id,
+            &mut arg_copy_insts,
         )?;
-        caller.blocks[caller_block_idx].instructions.push(copy_inst);
         caller.virtual_registers[dst.0 as usize].origin = match arg.new_origin {
             ParamOriginKind::EntryParameter { source_value } => {
                 VirtualRegisterOrigin::InstructionResult {
-                    instruction: copy_id,
+                    instruction: def_id,
                     source_value,
                 }
             }
             ParamOriginKind::AbiTransport { place, byte_offset } => {
                 VirtualRegisterOrigin::AbiTransport {
-                    instruction: copy_id,
+                    instruction: def_id,
                     place,
                     byte_offset,
                 }
             }
         };
     }
+    caller.blocks[caller_block_idx]
+        .instructions
+        .extend(arg_copy_insts);
 
     // Never attach `work` to an OperationContinuation Jump; `liveness.rs:1770`
     // requires empty `work` on OperationContinuation terminators.
@@ -806,7 +1405,7 @@ fn apply_inline(
         SelectedInstructionKind::Jump,
         &[],
         op_provenance(),
-        jump_row,
+        env.jump_row,
     )?;
     caller.blocks[caller_block_idx].terminator = SelectedTerminator::Jump {
         instruction: entry_jump_inst,
@@ -841,6 +1440,8 @@ fn apply_inline(
                 prov,
                 &plan.reg_map,
                 &plan.slot_map,
+                &plan.outgoing_slots,
+                &plan.outgoing_map,
             ));
         }
 
@@ -850,21 +1451,26 @@ fn apply_inline(
                 if let Some(copies) = ret_copies.remove(&callee_block_idx) {
                     for (callee_ret_src, caller_def_dst) in copies {
                         let mapped_src = plan.reg_map[&callee_ret_src];
-                        let copy_id = alloc_inst_id();
-                        let copy_inst = instruction_from_row(
-                            copy_id,
-                            SelectedInstructionKind::CopyI64,
-                            &[mapped_src, caller_def_dst],
+                        let scalar_type =
+                            caller.virtual_registers[caller_def_dst.0 as usize].scalar_type;
+                        let class = caller.virtual_registers[caller_def_dst.0 as usize].class;
+                        let def_id = emit_value_copy(
+                            env,
+                            mapped_src,
+                            caller_def_dst,
+                            scalar_type,
+                            class,
                             op_provenance(),
-                            copy_row,
+                            &mut caller.virtual_registers,
+                            &mut alloc_inst_id,
+                            &mut instructions,
                         )?;
-                        instructions.push(copy_inst);
                         // The first return block's copy stands as the origin;
                         // later return blocks define the same register again.
                         if !result_defined {
                             remap_origin_instruction(
                                 &mut caller.virtual_registers[caller_def_dst.0 as usize].origin,
-                                copy_id,
+                                def_id,
                             );
                         }
                     }
@@ -877,7 +1483,7 @@ fn apply_inline(
                     SelectedInstructionKind::Jump,
                     &[],
                     op_provenance(),
-                    jump_row,
+                    env.jump_row,
                 )?;
                 SelectedTerminator::Jump {
                     instruction: ret_jump_inst,
@@ -905,6 +1511,8 @@ fn apply_inline(
                         op_provenance(),
                         &plan.reg_map,
                         &plan.slot_map,
+                        &plan.outgoing_slots,
+                        &plan.outgoing_map,
                     );
                 }
                 if let SelectedTerminator::OperationTrap { operation, .. } = &mut cloned_term {
@@ -915,6 +1523,9 @@ fn apply_inline(
                     succ.psi_edge = None;
                     succ.block = block_map[&succ.block];
                     succ.source_target = caller_src_block;
+                    succ.bindings.clear();
+                    succ.structural_bindings.clear();
+                    succ.structural_case = None;
                     succ.work.clear();
                 }
                 cloned_term
@@ -1018,6 +1629,202 @@ fn apply_inline(
         };
     }
 
+    // 5b. Materialize callee internal BlockParameter edge transfers.
+    for join in &plan.multi_pred_joins {
+        let frame_address_row = env.frame_address_row.ok_or_else(|| {
+            StructuralRewriteError::custody_because("missing frame_address constraint")
+        })?;
+        let load64_row = env
+            .load64_row
+            .ok_or_else(|| StructuralRewriteError::custody_because("missing load64 constraint"))?;
+        let mut prefix = Vec::with_capacity(join.params.len() * 2);
+        for &(callee_param, slot, source_value) in &join.params {
+            let mapped_param = plan.reg_map[&callee_param];
+            let fa_id = alloc_inst_id();
+            let addr = alloc_gp_scratch(&mut caller.virtual_registers, env.copy_class, fa_id, 0);
+            prefix.push(instruction_from_row(
+                fa_id,
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset: 0,
+                },
+                &[addr],
+                op_provenance(),
+                frame_address_row,
+            )?);
+            let load_id = alloc_inst_id();
+            prefix.push(instruction_from_row(
+                load_id,
+                SelectedInstructionKind::Load64 { byte_offset: 0 },
+                &[addr, mapped_param],
+                op_provenance(),
+                load64_row,
+            )?);
+            caller.virtual_registers[mapped_param.0 as usize].origin =
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: load_id,
+                    source_value,
+                };
+        }
+        let cloned_join_idx = block_base as usize + join.callee_block_idx;
+        let existing = std::mem::take(&mut caller.blocks[cloned_join_idx].instructions);
+        prefix.extend(existing);
+        caller.blocks[cloned_join_idx].instructions = prefix;
+    }
+
+    for edge in &plan.edge_transfers {
+        let mut edge_insts = Vec::new();
+        if edge.is_multi_pred_target {
+            let frame_address_row = env.frame_address_row.ok_or_else(|| {
+                StructuralRewriteError::custody_because("missing frame_address constraint")
+            })?;
+            let store_row = env.store_row.ok_or_else(|| {
+                StructuralRewriteError::custody_because("missing store constraint")
+            })?;
+            for &(callee_arg, callee_param) in &edge.transfers {
+                let mapped_arg = plan.reg_map[&callee_arg];
+                let slot = plan.multi_pred_param_slots[&callee_param];
+                let fa_id = alloc_inst_id();
+                let addr =
+                    alloc_gp_scratch(&mut caller.virtual_registers, env.copy_class, fa_id, 0);
+                edge_insts.push(instruction_from_row(
+                    fa_id,
+                    SelectedInstructionKind::FrameAddress {
+                        slot: FrameStorageSlotId::Local(slot),
+                        byte_offset: 0,
+                    },
+                    &[addr],
+                    op_provenance(),
+                    frame_address_row,
+                )?);
+                let store_id = alloc_inst_id();
+                edge_insts.push(instruction_from_row(
+                    store_id,
+                    SelectedInstructionKind::Store {
+                        byte_offset: 0,
+                        byte_size: 8,
+                    },
+                    &[addr, mapped_arg],
+                    op_provenance(),
+                    store_row,
+                )?);
+            }
+        } else {
+            // Single-predecessor BlockParameter: resolve any parallel-copy hazards, then copy.
+            let dst_set: BTreeSet<VirtualRegisterId> = edge
+                .transfers
+                .iter()
+                .map(|&(_, param)| plan.reg_map[&param])
+                .collect();
+            let mut resolved_srcs = Vec::with_capacity(edge.transfers.len());
+            for &(callee_arg, callee_param) in &edge.transfers {
+                let mapped_arg = plan.reg_map[&callee_arg];
+                let mapped_param = plan.reg_map[&callee_param];
+                let src = if dst_set.contains(&mapped_arg) && mapped_arg != mapped_param {
+                    let scalar_type = caller.virtual_registers[mapped_param.0 as usize].scalar_type;
+                    let class = caller.virtual_registers[mapped_param.0 as usize].class;
+                    let temp = VirtualRegisterId(caller.virtual_registers.len() as u32);
+                    caller.virtual_registers.push(VirtualRegister {
+                        id: temp,
+                        scalar_type,
+                        class,
+                        origin: VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(0),
+                            operand: 0,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    });
+                    let def_id = emit_value_copy(
+                        env,
+                        mapped_arg,
+                        temp,
+                        scalar_type,
+                        class,
+                        op_provenance(),
+                        &mut caller.virtual_registers,
+                        &mut alloc_inst_id,
+                        &mut edge_insts,
+                    )?;
+                    caller.virtual_registers[temp.0 as usize].origin =
+                        VirtualRegisterOrigin::InstructionScratch {
+                            instruction: def_id,
+                            operand: 1,
+                        };
+                    temp
+                } else {
+                    mapped_arg
+                };
+                resolved_srcs.push((src, callee_param, mapped_param));
+            }
+            for (src, callee_param, mapped_param) in resolved_srcs {
+                let scalar_type = caller.virtual_registers[mapped_param.0 as usize].scalar_type;
+                let class = caller.virtual_registers[mapped_param.0 as usize].class;
+                let source_value = param_source_values[&callee_param];
+                let def_id = emit_value_copy(
+                    env,
+                    src,
+                    mapped_param,
+                    scalar_type,
+                    class,
+                    op_provenance(),
+                    &mut caller.virtual_registers,
+                    &mut alloc_inst_id,
+                    &mut edge_insts,
+                )?;
+                caller.virtual_registers[mapped_param.0 as usize].origin =
+                    VirtualRegisterOrigin::InstructionResult {
+                        instruction: def_id,
+                        source_value,
+                    };
+            }
+        }
+
+        let pred_block_idx = block_base as usize + edge.src_callee_block_idx;
+        if matches!(
+            caller.blocks[pred_block_idx].terminator,
+            SelectedTerminator::Jump { .. }
+        ) {
+            caller.blocks[pred_block_idx]
+                .instructions
+                .extend(edge_insts);
+        } else {
+            let bridge_id = SelectedBlockId(caller.blocks.len() as u32);
+            let target_id = block_map[&callee.blocks[edge.target_callee_block_idx].id];
+            let bridge_jump = instruction_from_row(
+                alloc_inst_id(),
+                SelectedInstructionKind::Jump,
+                &[],
+                op_provenance(),
+                env.jump_row,
+            )?;
+            caller.blocks.push(SelectedBlock {
+                id: bridge_id,
+                origin: SelectedBlockOrigin::Operation {
+                    source: caller_src_block,
+                    operation: call_op,
+                },
+                instructions: edge_insts,
+                terminator: SelectedTerminator::Jump {
+                    instruction: bridge_jump,
+                    successor: SelectedSuccessor {
+                        role: SelectedSuccessorRole::OperationContinuation { operation: call_op },
+                        psi_edge: None,
+                        block: target_id,
+                        source_target: caller_src_block,
+                        bindings: Vec::new(),
+                        structural_bindings: Vec::new(),
+                        structural_case: None,
+                        work: Vec::new(),
+                    },
+                },
+            });
+            terminator_successors_mut(&mut caller.blocks[pred_block_idx].terminator)
+                [edge.succ_idx]
+                .block = bridge_id;
+        }
+    }
+
     // 6. Update caller calls, memory accesses, and boundary settlements.
     caller.calls.retain(|c| c.instruction != call_inst.id);
     caller
@@ -1072,6 +1879,8 @@ fn remap_callee_instruction(
     provenance: SelectedInstructionProvenance,
     reg_map: &HashMap<VirtualRegisterId, VirtualRegisterId>,
     slot_map: &HashMap<LocalStorageSlotId, LocalStorageSlotId>,
+    outgoing_slots: &[SelectedOutgoingArgumentSlot],
+    outgoing_map: &HashMap<OutgoingArgumentSlotId, LocalStorageSlotId>,
 ) -> SelectedInstruction {
     let mut cloned = inst.clone();
     cloned.id = new_id;
@@ -1089,6 +1898,18 @@ fn remap_callee_instruction(
             ..
         } => {
             *local = slot_map[local];
+        }
+        SelectedInstructionKind::FrameAddress { slot, byte_offset } => {
+            if let FrameStorageSlotId::Incoming {
+                abi_stack_byte_offset,
+                ..
+            } = *slot
+                && let Some((matched, new_offset)) =
+                    match_incoming_slot(outgoing_slots, abi_stack_byte_offset, *byte_offset)
+            {
+                *slot = FrameStorageSlotId::Local(outgoing_map[&matched.id]);
+                *byte_offset = new_offset;
+            }
         }
         _ => {}
     }

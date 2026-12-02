@@ -38,8 +38,7 @@ pub(super) fn verify_spill_constraints<'source>(
             keys.load64.ok_or(RuntimeSpillError::ConstraintMismatch)?,
             keys.store64.ok_or(RuntimeSpillError::ConstraintMismatch)?,
         ),
-        // A target without 128-bit packed moves (aarch64 today) cannot spill
-        // a packed vector; it never creates one either.
+        // A target without 128-bit packed moves cannot spill a packed vector.
         SpillWidth::Packed128 => match (keys.packed_load_128, keys.packed_store_128) {
             (Some(load), Some(store)) => (load, store),
             _ => return Err(RuntimeSpillError::UnsupportedValue),

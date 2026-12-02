@@ -28,13 +28,30 @@ pub(super) fn collect_multi_def_vregs(function: &SelectedFunction) -> HashSet<Vi
         .collect()
 }
 
+pub(super) struct SlotAnalysis {
+    pub(super) non_escaping_slots: HashSet<LocalStorageSlotId>,
+    pub(super) ptr_to_slot_global: HashMap<VirtualRegisterId, (usize, LocalStorageSlotId, u32)>,
+    pub(super) structural_edge_read_slots: HashMap<usize, HashSet<LocalStorageSlotId>>,
+    pub(super) structural_edge_written_slots: HashMap<usize, HashSet<LocalStorageSlotId>>,
+}
+
 pub(super) fn analyze_non_escaping_slots(
     function: &SelectedFunction,
     slot_sizes: &HashMap<LocalStorageSlotId, usize>,
     multi_def_vregs: &HashSet<VirtualRegisterId>,
-) -> HashMap<usize, HashSet<LocalStorageSlotId>> {
-    let mut slot_blocks: HashMap<LocalStorageSlotId, HashSet<usize>> = HashMap::new();
+) -> SlotAnalysis {
+    let mut touched_slots: HashSet<LocalStorageSlotId> = HashSet::new();
     let mut escaped: HashSet<LocalStorageSlotId> = HashSet::new();
+    let mut structural_edge_read_slots: HashMap<usize, HashSet<LocalStorageSlotId>> =
+        HashMap::new();
+    let mut structural_edge_written_slots: HashMap<usize, HashSet<LocalStorageSlotId>> =
+        HashMap::new();
+    let block_id_to_idx: HashMap<SelectedBlockId, usize> = function
+        .blocks
+        .iter()
+        .enumerate()
+        .map(|(i, b)| (b.id, i))
+        .collect();
 
     for (slot, &size) in slot_sizes {
         let candidate = matches!(
@@ -64,7 +81,8 @@ pub(super) fn analyze_non_escaping_slots(
         }
     }
 
-    // Track blocks mentioning each slot directly and disallow terminator/hosted uses.
+    // Track slots referenced directly, record structural_bindings boundary
+    // reads/writes, and disallow terminator/hosted slot uses.
     for (block_idx, block) in function.blocks.iter().enumerate() {
         for inst in &block.instructions {
             match &inst.kind {
@@ -72,7 +90,7 @@ pub(super) fn analyze_non_escaping_slots(
                     slot: FrameStorageSlotId::Local(s),
                     byte_offset,
                 } => {
-                    slot_blocks.entry(*s).or_default().insert(block_idx);
+                    touched_slots.insert(*s);
                     let size = slot_sizes.get(s).copied().unwrap_or(0);
                     if (*byte_offset as usize) > size
                         || inst.operands.len() != 1
@@ -85,7 +103,7 @@ pub(super) fn analyze_non_escaping_slots(
                     slot: FrameStorageSlotId::Local(s),
                     byte_offset,
                 } => {
-                    slot_blocks.entry(*s).or_default().insert(block_idx);
+                    touched_slots.insert(*s);
                     let size = slot_sizes.get(s).copied().unwrap_or(0);
                     if (*byte_offset as usize).saturating_add(8) > size {
                         escaped.insert(*s);
@@ -117,6 +135,7 @@ pub(super) fn analyze_non_escaping_slots(
             escaped.insert(*s);
         }
         for succ in terminator_successors(&block.terminator) {
+            let target_idx = block_id_to_idx.get(&succ.block).copied();
             for sb in &succ.structural_bindings {
                 match sb.transport {
                     selected_instructions::SelectedStructuralTransport::Address {
@@ -129,16 +148,24 @@ pub(super) fn analyze_non_escaping_slots(
                         destination,
                         ..
                     } => {
-                        escaped.insert(s);
-                        escaped.insert(destination);
+                        structural_edge_read_slots
+                            .entry(block_idx)
+                            .or_default()
+                            .insert(s);
+                        if let Some(t) = target_idx {
+                            structural_edge_written_slots
+                                .entry(t)
+                                .or_default()
+                                .insert(destination);
+                        } else {
+                            escaped.insert(destination);
+                        }
                     }
                     selected_instructions::SelectedStructuralTransport::WholeValue {
                         destination,
                         ..
-                    } => {
-                        escaped.insert(destination);
                     }
-                    selected_instructions::SelectedStructuralTransport::Address {
+                    | selected_instructions::SelectedStructuralTransport::Address {
                         destination,
                         ..
                     }
@@ -146,7 +173,14 @@ pub(super) fn analyze_non_escaping_slots(
                         destination,
                         ..
                     } => {
-                        escaped.insert(destination);
+                        if let Some(t) = target_idx {
+                            structural_edge_written_slots
+                                .entry(t)
+                                .or_default()
+                                .insert(destination);
+                        } else {
+                            escaped.insert(destination);
+                        }
                     }
                     selected_instructions::SelectedStructuralTransport::Unused => {}
                 }
@@ -154,78 +188,80 @@ pub(super) fn analyze_non_escaping_slots(
         }
     }
 
-    // Track local pointers across each single block and ensure no pointer escapes to another
-    // block, terminator, stored value, call, or unsupported instruction.
+    // Track local pointers across all blocks (single-def SSA FrameAddress -> CopyI64 / AddressOffset)
+    // and ensure no pointer escapes to a terminator, stored value, call, or unsupported op.
     let mut ptr_to_slot_global: HashMap<VirtualRegisterId, (usize, LocalStorageSlotId, u32)> =
         HashMap::new();
     for (block_idx, block) in function.blocks.iter().enumerate() {
         for inst in &block.instructions {
-            match &inst.kind {
-                SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(s),
-                    byte_offset,
-                } => {
-                    if !escaped.contains(s)
-                        && inst.operands.len() == 1
-                        && !multi_def_vregs.contains(&inst.operands[0].virtual_register)
-                    {
-                        ptr_to_slot_global.insert(
-                            inst.operands[0].virtual_register,
-                            (block_idx, *s, *byte_offset),
-                        );
-                    }
-                }
-                SelectedInstructionKind::CopyI64 => {
-                    if inst.operands.len() == 2 {
+            if let SelectedInstructionKind::FrameAddress {
+                slot: FrameStorageSlotId::Local(s),
+                byte_offset,
+            } = &inst.kind
+                && !escaped.contains(s)
+                && inst.operands.len() == 1
+                && !multi_def_vregs.contains(&inst.operands[0].virtual_register)
+            {
+                ptr_to_slot_global.insert(
+                    inst.operands[0].virtual_register,
+                    (block_idx, *s, *byte_offset),
+                );
+            }
+        }
+    }
+    for _ in 0..8 {
+        let prev = ptr_to_slot_global.len();
+        for (block_idx, block) in function.blocks.iter().enumerate() {
+            for inst in &block.instructions {
+                match &inst.kind {
+                    SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
-                        if let Some(&(b, s, off)) = ptr_to_slot_global.get(&src) {
-                            if b == block_idx && !multi_def_vregs.contains(&dst) {
-                                ptr_to_slot_global.insert(dst, (b, s, off));
+                        if let Some(&(_, s, off)) = ptr_to_slot_global.get(&src) {
+                            if !multi_def_vregs.contains(&dst) {
+                                ptr_to_slot_global.entry(dst).or_insert((block_idx, s, off));
                             } else {
                                 escaped.insert(s);
                             }
                         }
                     }
-                }
-                SelectedInstructionKind::AddressOffset { byte_offset }
-                    if inst.operands.len() == 2 =>
-                {
-                    let src = inst.operands[0].virtual_register;
-                    let dst = inst.operands[1].virtual_register;
-                    if let Some(&(b, s, off)) = ptr_to_slot_global.get(&src) {
-                        let size = slot_sizes.get(&s).copied().unwrap_or(0);
-                        if b == block_idx
-                            && !multi_def_vregs.contains(&dst)
-                            && let Some(sum) = off.checked_add(*byte_offset)
-                            && (sum as usize) <= size
-                        {
-                            ptr_to_slot_global.insert(dst, (b, s, sum));
-                        } else {
-                            escaped.insert(s);
+                    SelectedInstructionKind::AddressOffset { byte_offset }
+                        if inst.operands.len() == 2 =>
+                    {
+                        let src = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        if let Some(&(_, s, off)) = ptr_to_slot_global.get(&src) {
+                            let size = slot_sizes.get(&s).copied().unwrap_or(0);
+                            if !multi_def_vregs.contains(&dst)
+                                && let Some(sum) = off.checked_add(*byte_offset)
+                                && (sum as usize) <= size
+                            {
+                                ptr_to_slot_global.entry(dst).or_insert((block_idx, s, sum));
+                            } else {
+                                escaped.insert(s);
+                            }
                         }
                     }
+                    _ => {}
                 }
-                _ => {}
             }
+        }
+        if ptr_to_slot_global.len() == prev {
+            break;
         }
     }
 
     // Verify EVERY use of every local pointer across all blocks & terminators.
-    for (block_idx, block) in function.blocks.iter().enumerate() {
+    for block in &function.blocks {
         for inst in &block.instructions {
             for (op_pos, op) in inst.operands.iter().enumerate() {
                 let vreg = op.virtual_register;
                 if matches!(op.access, RegisterOperandAccess::Def) {
                     continue;
                 }
-                let Some(&(def_block, s, off)) = ptr_to_slot_global.get(&vreg) else {
+                let Some(&(_, s, off)) = ptr_to_slot_global.get(&vreg) else {
                     continue;
                 };
-                if def_block != block_idx {
-                    escaped.insert(s);
-                    continue;
-                }
                 let size = slot_sizes.get(&s).copied().unwrap_or(0);
                 let ok = match &inst.kind {
                     SelectedInstructionKind::CopyI64
@@ -252,7 +288,9 @@ pub(super) fn analyze_non_escaping_slots(
                                 <= size
                     }
                     _ => {
-                        if let Some(spec) = packed_op_spec(&inst.kind) {
+                        if let Some((_, byte_offset, width)) = pointer_access(&inst.kind) {
+                            op_pos == 0 && (off as usize) + (byte_offset as usize) + width <= size
+                        } else if let Some(spec) = packed_op_spec(&inst.kind) {
                             if op_pos < spec.in_count {
                                 (off as usize) + (spec.in_widths[op_pos] as usize) <= size
                             } else if op_pos == spec.in_count {
@@ -288,12 +326,16 @@ pub(super) fn analyze_non_escaping_slots(
         }
     }
 
-    let mut per_block: HashMap<usize, HashSet<LocalStorageSlotId>> = HashMap::new();
-    for (slot, blocks) in slot_blocks {
-        if blocks.len() == 1 && !escaped.contains(&slot) {
-            let block_idx = *blocks.iter().next().unwrap();
-            per_block.entry(block_idx).or_default().insert(slot);
-        }
+    let non_escaping_slots: HashSet<LocalStorageSlotId> = touched_slots
+        .into_iter()
+        .filter(|slot| !escaped.contains(slot))
+        .collect();
+    ptr_to_slot_global.retain(|_, (_, s, _)| non_escaping_slots.contains(s));
+
+    SlotAnalysis {
+        non_escaping_slots,
+        ptr_to_slot_global,
+        structural_edge_read_slots,
+        structural_edge_written_slots,
     }
-    per_block
 }

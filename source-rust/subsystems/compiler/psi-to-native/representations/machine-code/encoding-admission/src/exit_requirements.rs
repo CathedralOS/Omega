@@ -1015,6 +1015,62 @@ fn validate_non_return_effects(
                 && effects.external_operand_writes.is_empty()
         }
         (
+            SelectedInstructionKind::PackedDeinterleave3U8x16MemToRegs,
+            MachineEncodedMemoryEffect::PackedVectorLoadBytesV1 {
+                pointer_operand: 0,
+                byte_count: 48,
+            },
+            None,
+        ) => {
+            effects.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1
+                && effects.external_operand_reads == [0]
+                && effects.external_operand_writes == [1, 2, 3]
+        }
+        (
+            SelectedInstructionKind::PackedDeinterleave4U8x16MemToRegs,
+            MachineEncodedMemoryEffect::PackedVectorLoadBytesV1 {
+                pointer_operand: 0,
+                byte_count: 64,
+            },
+            None,
+        ) => {
+            effects.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1
+                && effects.external_operand_reads == [0]
+                && effects.external_operand_writes == [1, 2, 3, 4]
+        }
+        (
+            SelectedInstructionKind::PackedInterleave3U8x16RegsToMem,
+            MachineEncodedMemoryEffect::PackedVectorStoreBytesV1 {
+                pointer_operand: 0,
+                byte_count: 48,
+            },
+            None,
+        ) => {
+            effects.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1
+                && effects.external_operand_reads == [0, 1, 2, 3]
+                && effects.external_operand_writes.is_empty()
+        }
+        (
+            SelectedInstructionKind::PackedInterleave4U8x16RegsToMem,
+            MachineEncodedMemoryEffect::PackedVectorStoreBytesV1 {
+                pointer_operand: 0,
+                byte_count: 64,
+            },
+            None,
+        )
+        | (
+            SelectedInstructionKind::PackedInterleave4U8x8RegsToMem,
+            MachineEncodedMemoryEffect::PackedVectorStoreBytesV1 {
+                pointer_operand: 0,
+                byte_count: 32,
+            },
+            None,
+        ) => {
+            effects.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1
+                && effects.external_operand_reads == [0, 1, 2, 3, 4]
+                && effects.external_operand_writes.is_empty()
+        }
+        (
             SelectedInstructionKind::ZeroBytes,
             MachineEncodedMemoryEffect::ZeroBytesV1 {
                 destination_pointer_operand: 0,

@@ -128,3 +128,46 @@ fn missing_tie_operand_still_refuses() {
         })
     );
 }
+
+#[test]
+fn repeated_reads_preserve_both_early_clobber_constraints() {
+    let mut function = function();
+    let operands = function.blocks[0].instructions[0].operands;
+    let input = function
+        .operand_positions
+        .get(operands.handle_at(0))
+        .virtual_register;
+    function
+        .operand_positions
+        .get_mut(operands.handle_at(1))
+        .virtual_register = input;
+    function
+        .operand_positions
+        .get_mut(operands.handle_at(2))
+        .tied_to = None;
+    let rows = derive_early_clobbers(0, &function).unwrap();
+    let reads: Vec<_> = rows[0]
+        .uses
+        .iter()
+        .map(|read| (read.operand, read.virtual_register))
+        .collect();
+    assert_eq!(reads, [(0, input), (1, input)]);
+
+    // An output tied to the repeated input would overwrite the other use.
+    function
+        .operand_positions
+        .get_mut(operands.handle_at(2))
+        .tied_to = Some(0);
+    assert!(matches!(
+        derive_early_clobbers(0, &function),
+        Err(LiveRangeError::UnsupportedEarlyClobber { .. })
+    ));
+
+    let output = function.operand_positions.get_mut(operands.handle_at(2));
+    output.tied_to = None;
+    output.virtual_register = input;
+    assert!(matches!(
+        derive_early_clobbers(0, &function),
+        Err(LiveRangeError::UnsupportedEarlyClobber { .. })
+    ));
+}

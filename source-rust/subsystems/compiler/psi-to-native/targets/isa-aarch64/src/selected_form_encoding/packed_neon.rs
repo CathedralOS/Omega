@@ -139,6 +139,14 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedBitOrU32x4Reg
             | Kind::PackedMulAddI32x4Reg
             | Kind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { .. }
+            | Kind::PackedCopy128Reg
+            | Kind::PackedConcatU8x8Reg
+            | Kind::PackedShuffleGeneralI16x8Reg { .. }
+            | Kind::PackedDeinterleave3U8x16MemToRegs
+            | Kind::PackedInterleave3U8x16RegsToMem
+            | Kind::PackedDeinterleave4U8x16MemToRegs
+            | Kind::PackedInterleave4U8x16RegsToMem
+            | Kind::PackedInterleave4U8x8RegsToMem
     )
 }
 
@@ -1591,6 +1599,223 @@ fn encode(
                 &[],
                 MemEff::NoneV1,
                 Trap::NeverV1,
+            ))
+        }
+        Kind::PackedCopy128Reg => {
+            check_alt(physical, alternative, Fam::PackedCopy128Reg)?;
+            let &[src_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let s = resolve_vec(physical, src_id)?;
+            let d = resolve_vec(physical, dst_id)?;
+            let words: Vec<u32> = if d == s {
+                Vec::new()
+            } else {
+                vec![neon_rrr(0x4ea0_1c00, d, s, s)]
+            };
+            Ok(make_encoded(
+                &words,
+                operands,
+                vec![0],
+                vec![1],
+                &[],
+                MemEff::NoneV1,
+                Trap::NeverV1,
+            ))
+        }
+        Kind::PackedConcatU8x8Reg => {
+            check_alt(physical, alternative, Fam::PackedConcatU8x8Reg)?;
+            let &[lo_id, hi_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let lo = resolve_vec(physical, lo_id)?;
+            let hi = resolve_vec(physical, hi_id)?;
+            let dst = resolve_vec(physical, dst_id)?;
+            if dst == lo || dst == hi {
+                return Err(Error::EncodedFormMismatch);
+            }
+            let words = [
+                neon_rrr(0x4ea0_1c00, dst, lo, lo),
+                0x6e18_0400 | (u32::from(hi) << 5) | u32::from(dst),
+            ];
+            Ok(make_encoded(
+                &words,
+                operands,
+                vec![0, 1],
+                vec![2],
+                &[],
+                MemEff::NoneV1,
+                Trap::NeverV1,
+            ))
+        }
+        Kind::PackedShuffleGeneralI16x8Reg { lanes } => {
+            if lanes.iter().any(|&lane| lane >= 16) {
+                return Err(Error::EncodedFormMismatch);
+            }
+            check_alt(physical, alternative, Fam::PackedShuffleGeneralI16x8Reg)?;
+            let &[in0_id, in1_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let in0 = resolve_vec(physical, in0_id)?;
+            let in1 = resolve_vec(physical, in1_id)?;
+            let dst = resolve_vec(physical, dst_id)?;
+            if dst == in0 || dst == in1 {
+                return Err(Error::EncodedFormMismatch);
+            }
+            let mut words = Vec::with_capacity(8);
+            for (dst_lane, &src_lane) in lanes.iter().enumerate() {
+                let src_reg = u32::from(if src_lane >= 8 { in1 } else { in0 });
+                let src_idx = u32::from(src_lane & 7);
+                let dst_idx = dst_lane as u32;
+                words.push(
+                    0x6e02_0400
+                        | (dst_idx << 18)
+                        | (src_idx << 12)
+                        | (src_reg << 5)
+                        | u32::from(dst),
+                );
+            }
+            Ok(make_encoded(
+                &words,
+                operands,
+                vec![0, 1],
+                vec![2],
+                &[],
+                MemEff::NoneV1,
+                Trap::NeverV1,
+            ))
+        }
+        Kind::PackedDeinterleave3U8x16MemToRegs | Kind::PackedDeinterleave4U8x16MemToRegs => {
+            let (fam, op, count, byte_count, clobbers): (Fam, u32, usize, u16, &[&str]) =
+                if matches!(kind, Kind::PackedDeinterleave3U8x16MemToRegs) {
+                    (
+                        Fam::PackedDeinterleave3U8x16MemToRegs,
+                        0x4c40_4000,
+                        3,
+                        48,
+                        &["q28", "q29", "q30"],
+                    )
+                } else {
+                    (
+                        Fam::PackedDeinterleave4U8x16MemToRegs,
+                        0x4c40_0000,
+                        4,
+                        64,
+                        &["q28", "q29", "q30", "q31"],
+                    )
+                };
+            check_alt(physical, alternative, fam)?;
+            if operands.len() != 1 + count {
+                return Err(Error::OperandCountMismatch);
+            }
+            let base = resolve_gpr(physical, operands[0])?;
+            let mut outs = Vec::with_capacity(count);
+            for &op_id in &operands[1..] {
+                let r = resolve_vec(physical, op_id)?;
+                if r >= 28 || outs.contains(&r) {
+                    return Err(Error::EncodedFormMismatch);
+                }
+                outs.push(r);
+            }
+            let consecutive = outs
+                .iter()
+                .enumerate()
+                .all(|(i, &r)| r == (outs[0] + i as u8) % 32);
+            let mut words = Vec::with_capacity(1 + count);
+            if consecutive {
+                words.push(op | (u32::from(base) << 5) | u32::from(outs[0]));
+            } else {
+                words.push(op | (u32::from(base) << 5) | 28);
+                for (i, &out) in outs.iter().enumerate() {
+                    let s = 28 + i as u8;
+                    words.push(neon_rrr(0x4ea0_1c00, out, s, s));
+                }
+            }
+            Ok(make_encoded(
+                &words,
+                operands,
+                vec![0],
+                (1..=count as u16).collect(),
+                clobbers,
+                MemEff::PackedVectorLoadBytesV1 {
+                    pointer_operand: 0,
+                    byte_count,
+                },
+                Trap::MayArchitecturalFaultV1,
+            ))
+        }
+        Kind::PackedInterleave3U8x16RegsToMem
+        | Kind::PackedInterleave4U8x16RegsToMem
+        | Kind::PackedInterleave4U8x8RegsToMem => {
+            let (fam, op, count, byte_count) = match kind {
+                Kind::PackedInterleave3U8x16RegsToMem => {
+                    (Fam::PackedInterleave3U8x16RegsToMem, 0x4c00_4000, 3, 48_u16)
+                }
+                Kind::PackedInterleave4U8x16RegsToMem => {
+                    (Fam::PackedInterleave4U8x16RegsToMem, 0x4c00_0000, 4, 64_u16)
+                }
+                _ => (Fam::PackedInterleave4U8x8RegsToMem, 0x0c00_0000, 4, 32_u16),
+            };
+            check_alt(physical, alternative, fam)?;
+            if operands.len() != 1 + count {
+                return Err(Error::OperandCountMismatch);
+            }
+            let base = resolve_gpr(physical, operands[0])?;
+            let mut cur = Vec::with_capacity(count);
+            for &op_id in &operands[1..] {
+                cur.push(resolve_vec(physical, op_id)?);
+            }
+            let consecutive = cur
+                .iter()
+                .enumerate()
+                .all(|(i, &r)| r == (cur[0] + i as u8) % 32);
+            let mut words = Vec::with_capacity(2 + count);
+            if consecutive {
+                words.push(op | (u32::from(base) << 5) | u32::from(cur[0]));
+            } else {
+                while let Some(ready_idx) = (0..count).find(|&i| {
+                    let dst = 28 + i as u8;
+                    cur[i] != dst && !cur.iter().enumerate().any(|(j, &r)| j != i && r == dst)
+                }) {
+                    let dst = 28 + ready_idx as u8;
+                    let src = cur[ready_idx];
+                    words.push(neon_rrr(0x4ea0_1c00, dst, src, src));
+                    cur[ready_idx] = dst;
+                }
+                while let Some(cycle_idx) = (0..count).find(|&i| cur[i] != 28 + i as u8) {
+                    let free = (27_u8..=31)
+                        .find(|r| !cur.contains(r))
+                        .ok_or(Error::EncodedFormMismatch)?;
+                    let old = cur[cycle_idx];
+                    words.push(neon_rrr(0x4ea0_1c00, free, old, old));
+                    for slot in &mut cur {
+                        if *slot == old {
+                            *slot = free;
+                        }
+                    }
+                    while let Some(ready_idx) = (0..count).find(|&i| {
+                        let dst = 28 + i as u8;
+                        cur[i] != dst && !cur.iter().enumerate().any(|(j, &r)| j != i && r == dst)
+                    }) {
+                        let dst = 28 + ready_idx as u8;
+                        let src = cur[ready_idx];
+                        words.push(neon_rrr(0x4ea0_1c00, dst, src, src));
+                        cur[ready_idx] = dst;
+                    }
+                }
+                words.push(op | (u32::from(base) << 5) | 28);
+            }
+            Ok(make_encoded(
+                &words,
+                operands,
+                (0..=count as u16).collect(),
+                Vec::new(),
+                &["q27", "q28", "q29", "q30", "q31"],
+                MemEff::PackedVectorStoreBytesV1 {
+                    pointer_operand: 0,
+                    byte_count,
+                },
+                Trap::MayArchitecturalFaultV1,
             ))
         }
         _ => Err(Error::EncodedFormMismatch),

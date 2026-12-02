@@ -264,6 +264,8 @@ fn declaration(
             MachineSemanticKind::PackedLoad128
                 | MachineSemanticKind::PackedLoad64ZeroExtend
                 | MachineSemanticKind::PackedLoad32ZeroExtend
+                | MachineSemanticKind::PackedDeinterleave3U8x16MemToRegs
+                | MachineSemanticKind::PackedDeinterleave4U8x16MemToRegs
         ) {
             MachineMemoryEffect::PackedVectorLoadBytesV1
         } else if matches!(
@@ -271,6 +273,9 @@ fn declaration(
             MachineSemanticKind::PackedStore128
                 | MachineSemanticKind::PackedStore64
                 | MachineSemanticKind::PackedStore32
+                | MachineSemanticKind::PackedInterleave3U8x16RegsToMem
+                | MachineSemanticKind::PackedInterleave4U8x16RegsToMem
+                | MachineSemanticKind::PackedInterleave4U8x8RegsToMem
         ) {
             MachineMemoryEffect::PackedVectorStoreBytesV1
         } else if matches!(
@@ -408,6 +413,11 @@ fn declaration(
                 | MachineSemanticKind::PackedStore64
                 | MachineSemanticKind::PackedLoad32ZeroExtend
                 | MachineSemanticKind::PackedStore32
+                | MachineSemanticKind::PackedDeinterleave3U8x16MemToRegs
+                | MachineSemanticKind::PackedInterleave3U8x16RegsToMem
+                | MachineSemanticKind::PackedDeinterleave4U8x16MemToRegs
+                | MachineSemanticKind::PackedInterleave4U8x16RegsToMem
+                | MachineSemanticKind::PackedInterleave4U8x8RegsToMem
         ) {
             MachineTrapBehavior::MayArchitecturalFaultV1
         } else {
@@ -869,6 +879,57 @@ fn encoded_effects(
             )
         }
         S::PackedMaterializeZero => plain(vec![], vec![0]),
+        S::PackedCopy128Reg => plain(vec![0], vec![1]),
+        S::PackedConcatU8x8Reg | S::PackedShuffleGeneralI16x8Reg => plain(vec![0, 1], vec![2]),
+        S::PackedDeinterleave3U8x16MemToRegs | S::PackedDeinterleave4U8x16MemToRegs => {
+            let (writes, byte_count, names): (Vec<u16>, u16, &[&str]) =
+                if semantic == S::PackedDeinterleave3U8x16MemToRegs {
+                    (vec![1, 2, 3], 48, &["q28", "q29", "q30"])
+                } else {
+                    (vec![1, 2, 3, 4], 64, &["q28", "q29", "q30", "q31"])
+                };
+            let mut effects = memory(
+                vec![0],
+                writes,
+                MachineEncodedMemoryEffect::PackedVectorLoadBytesV1 {
+                    pointer_operand: 0,
+                    byte_count,
+                },
+            );
+            let mut clobbers = Vec::new();
+            for name in names {
+                clobbers.extend(units(name)?);
+            }
+            clobbers.sort_unstable();
+            clobbers.dedup();
+            effects.implicit_unit_clobbers = clobbers;
+            effects
+        }
+        S::PackedInterleave3U8x16RegsToMem
+        | S::PackedInterleave4U8x16RegsToMem
+        | S::PackedInterleave4U8x8RegsToMem => {
+            let (reads, byte_count) = match semantic {
+                S::PackedInterleave3U8x16RegsToMem => (vec![0, 1, 2, 3], 48),
+                S::PackedInterleave4U8x16RegsToMem => (vec![0, 1, 2, 3, 4], 64),
+                _ => (vec![0, 1, 2, 3, 4], 32),
+            };
+            let mut effects = memory(
+                reads,
+                vec![],
+                MachineEncodedMemoryEffect::PackedVectorStoreBytesV1 {
+                    pointer_operand: 0,
+                    byte_count,
+                },
+            );
+            let mut clobbers = Vec::new();
+            for name in ["q27", "q28", "q29", "q30", "q31"] {
+                clobbers.extend(units(name)?);
+            }
+            clobbers.sort_unstable();
+            clobbers.dedup();
+            effects.implicit_unit_clobbers = clobbers;
+            effects
+        }
         S::PackedFromGpr64ZeroExtend
         | S::PackedShiftRightArithmeticI16x8Reg
         | S::PackedWidenU8x8ToI16x8Reg
@@ -1094,6 +1155,32 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
             minimum_bytes: 0,
             maximum_bytes: Some(4),
         },
+        MachineSemanticKind::PackedCopy128Reg => MachineSizeKnowledge::EncoderResolved {
+            minimum_bytes: 0,
+            maximum_bytes: Some(4),
+        },
+        MachineSemanticKind::PackedConcatU8x8Reg => MachineSizeKnowledge::ExactBytes(8),
+        MachineSemanticKind::PackedShuffleGeneralI16x8Reg => MachineSizeKnowledge::ExactBytes(32),
+        MachineSemanticKind::PackedDeinterleave3U8x16MemToRegs => {
+            MachineSizeKnowledge::EncoderResolved {
+                minimum_bytes: 4,
+                maximum_bytes: Some(16),
+            }
+        }
+        MachineSemanticKind::PackedDeinterleave4U8x16MemToRegs
+        | MachineSemanticKind::PackedInterleave3U8x16RegsToMem => {
+            MachineSizeKnowledge::EncoderResolved {
+                minimum_bytes: 4,
+                maximum_bytes: Some(20),
+            }
+        }
+        MachineSemanticKind::PackedInterleave4U8x16RegsToMem
+        | MachineSemanticKind::PackedInterleave4U8x8RegsToMem => {
+            MachineSizeKnowledge::EncoderResolved {
+                minimum_bytes: 4,
+                maximum_bytes: Some(24),
+            }
+        }
         MachineSemanticKind::CopyBytes => MachineSizeKnowledge::ExactBytes(68),
         MachineSemanticKind::ZeroBytes => MachineSizeKnowledge::ExactBytes(60),
         MachineSemanticKind::PackedAddI16x8

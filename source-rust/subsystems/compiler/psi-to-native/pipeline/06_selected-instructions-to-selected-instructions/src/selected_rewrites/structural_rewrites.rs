@@ -10,9 +10,9 @@ Instruction selection used to run both on every build.
 
 The catalog row (`SELECTED_LOWERING_RULE_CATALOG`) names the rewrite, so this
 coordinator reads the selected rows rather than its own name table. Promotion
-needs the target's 128-bit packed register forms. Only x86-64 supplies them,
-so a build selecting it for an AArch64 target is refused by name before any
-rewrite runs.
+needs the target's 128-bit packed register forms (supplied by both x86-64 and
+AArch64), and a build selecting it for a target lacking those forms is refused
+by name before any rewrite runs.
 
 These rewrites do not need the pair-rule fixed point, which still refuses
 many program shapes, so selecting only them never starts it. The run records
@@ -31,8 +31,8 @@ and checks each rewrite's own postconditions without trusting the producer:
   references;
 - inlining keeps each function's machine signature and only calls machines the
   function already reached through calls in its input;
-- promotion is intra-block: each function keeps its blocks, their successor
-  blocks and its calls.
+- promotion keeps each function's blocks, their successor blocks and its
+  calls.
 */
 
 use crate::selected_rewrites::rewrites::SELECTED_LOWERING_RULE_CATALOG;

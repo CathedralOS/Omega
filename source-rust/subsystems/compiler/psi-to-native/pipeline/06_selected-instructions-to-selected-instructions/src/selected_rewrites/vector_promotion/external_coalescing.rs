@@ -515,43 +515,6 @@ pub(super) fn coalesce_packed_dest_copies(
     }
 }
 
-/// Whether any of `later` may read `slot`'s memory. A load whose flush is
-/// elided leaves its destination register without the slot's bytes, so a copy
-/// of it stored to another local slot leaves that slot's memory stale too; the
-/// elision is sound only while nothing reads that slot's memory afterwards.
-/// Writing through a pointer and deriving a pointer are not reads; every other
-/// use of a pointer into the slot counts as one.
-pub(super) fn slot_read_later(
-    later: &[SelectedInstruction],
-    block_local_ptrs: &HashMap<VirtualRegisterId, PtrOrigin>,
-    slot: LocalStorageSlotId,
-) -> bool {
-    later.iter().any(|inst| {
-        inst.operands.iter().enumerate().any(|(pos, op)| {
-            if matches!(op.access, RegisterOperandAccess::Def) {
-                return false;
-            }
-            let Some(&PtrOrigin::Local { slot: s, .. }) =
-                block_local_ptrs.get(&op.virtual_register)
-            else {
-                return false;
-            };
-            if s != slot {
-                return false;
-            }
-            let writes_through =
-                pos == 0 && pointer_access(&inst.kind).is_some_and(|(writes, ..)| writes);
-            let derives = pos == 0
-                && matches!(
-                    inst.kind,
-                    SelectedInstructionKind::CopyI64
-                        | SelectedInstructionKind::AddressOffset { .. }
-                );
-            !(writes_through || derives)
-        })
-    })
-}
-
 pub(super) fn collect_block_local_ptrs(
     insts: &[SelectedInstruction],
     local_slots: &HashSet<LocalStorageSlotId>,
@@ -692,9 +655,10 @@ pub(super) fn register_op_purity(kind: &SelectedInstructionKind) -> Option<bool>
         | SelectedInstructionKind::PackedWidenLowI16x8ToI32x4Reg
         | SelectedInstructionKind::PackedWidenHighI16x8ToI32x4Reg
         | SelectedInstructionKind::PackedMulAddI32x4Reg
-        | SelectedInstructionKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { .. } => {
-            Some(false)
-        }
+        | SelectedInstructionKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { .. }
+        | SelectedInstructionKind::PackedCopy128Reg
+        | SelectedInstructionKind::PackedConcatU8x8Reg
+        | SelectedInstructionKind::PackedShuffleGeneralI16x8Reg { .. } => Some(false),
         _ => None,
     }
 }
