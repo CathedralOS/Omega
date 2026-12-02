@@ -185,6 +185,7 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedSubF32x4
             | SelectedInstructionKind::PackedMulF32x4
             | SelectedInstructionKind::PackedFmaF32x4
+            | SelectedInstructionKind::PackedTblU8x16
             | SelectedInstructionKind::PackedCmpEqU8x16
             | SelectedInstructionKind::PackedCmpGtI8x16
             | SelectedInstructionKind::PackedBitAndU8x16

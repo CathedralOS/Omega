@@ -431,6 +431,69 @@ fn spec(
                 BINARY_MEM,
             ))
         }
+        Kind::PackedTblU8x16 => {
+            let [table, indices, dst] =
+                loop_regs::<3>(physical, alternative, Family::PackedTblU8x16, operands, 3)?;
+            // PSHUFB already clears indices with bit 7 set. Mark 16..127 invalid
+            // too by comparing signed bytes against a broadcast of 15.
+            Ok(mem_spec(
+                vec![
+                    Insn::Vpcmpeqb {
+                        destination_xmm: 0,
+                        left_xmm: 0,
+                        right_xmm: 0,
+                    },
+                    Insn::VpsrldImm {
+                        destination_xmm: 0,
+                        source_xmm: 0,
+                        count: 28,
+                    },
+                    Insn::Vpxor {
+                        destination_xmm: 1,
+                        left_xmm: 1,
+                        right_xmm: 1,
+                    },
+                    Insn::Vpshufb {
+                        destination_xmm: 0,
+                        left_xmm: 0,
+                        right_xmm: 1,
+                    },
+                    Insn::VmovdquLoad {
+                        destination_xmm: 1,
+                        base: indices,
+                        disp: 0,
+                    },
+                    Insn::Vpcmpgtb {
+                        destination_xmm: 0,
+                        left_xmm: 1,
+                        right_xmm: 0,
+                    },
+                    Insn::Vpor {
+                        destination_xmm: 1,
+                        left_xmm: 1,
+                        right_xmm: 0,
+                    },
+                    Insn::VmovdquLoad {
+                        destination_xmm: 0,
+                        base: table,
+                        disp: 0,
+                    },
+                    Insn::Vpshufb {
+                        destination_xmm: 0,
+                        left_xmm: 0,
+                        right_xmm: 1,
+                    },
+                    Insn::VmovdquStore {
+                        base: dst,
+                        disp: 0,
+                        source_xmm: 0,
+                    },
+                ],
+                operands,
+                XMM01,
+                BINARY_MEM,
+            ))
+        }
         Kind::PackedMovemaskU8x16 => {
             let [src, dst, scratch] = loop_regs::<3>(
                 physical,
