@@ -60,6 +60,9 @@ public data TermArena [copy] {
     has_lparam: [u8; 16384];
     const_levels: [u16; 4096];
     const_levels_len: u32;
+    hc_slots: [u16; 16384];
+    hc_dirty: [u16; 16384];
+    hc_dirty_len: u32;
     count: u32;
     dirty: bool;
 }
@@ -70,6 +73,9 @@ public machine term_arena_reset(ta: @mutable TermArena) terminates? {
         _ -> done()
     }
     machine do_reset(ta: @mutable TermArena) terminates? {
+        let hc_n: u32 = ta.hc_dirty_len;
+        clear_hc(ta, 0, hc_n);
+        ta.hc_dirty_len = 0;
         ta.tag[0] = T_DUMMY;
         ta.c0[0] = 0;
         ta.c1[0] = 0;
@@ -81,6 +87,25 @@ public machine term_arena_reset(ta: @mutable TermArena) terminates? {
         ta.count = 17;
         ta.const_levels_len = 0;
         ta.dirty = false;
+    }
+    machine clear_hc(ta: @mutable TermArena, i: u32, n: u32) terminates? {
+        transition i < n && i < 16384 {
+            true -> clr_hc_one(ta, i, n),
+            _ -> done()
+        }
+    }
+    machine clr_hc_one(ta: @mutable TermArena, i: u32, n: u32)
+    requires i < 16384 terminates? {
+        let slot: u32 = ta.hc_dirty[i] as u32;
+        transition slot < 16384 {
+            true -> do_clr_hc(ta, slot, i, n),
+            _ -> clear_hc(ta, i + 1, n)
+        }
+    }
+    machine do_clr_hc(ta: @mutable TermArena, slot: u32, i: u32, n: u32)
+    requires slot < 16384, i < 16384 terminates? {
+        ta.hc_slots[slot] = 0;
+        clear_hc(ta, i + 1, n)
     }
     machine init_vars(ta: @mutable TermArena, i: u32) terminates? {
         transition i < 16 {
@@ -187,7 +212,7 @@ machine max_u16(a: u16, b: u16) -> u16 terminates? {
     match a >= b { true -> a, _ -> b }
 }
 
-// Generic node insertion with O(1) req_bind and has_lparam summaries.
+// Generic node insertion with O(1) hash-consing, req_bind, and has_lparam summaries.
 public machine term_insert_node(
     ta: @mutable TermArena,
     t: u8,
@@ -200,21 +225,119 @@ public machine term_insert_node(
 ) -> u32 terminates? {
     transition ta.count == 0 {
         true -> init_and_ins(ta, t, a0, a1, a2, a3, rb, lp),
-        _ -> try_ins(ta, t, a0, a1, a2, a3, rb, lp)
+        _ -> check_hc(ta, t, a0, a1, a2, a3, rb, lp)
     }
     machine init_and_ins(ta: @mutable TermArena, t: u8, a0: u32, a1: u32, a2: u32, a3: u32, rb: u16, lp: u8) -> u32 terminates? {
         ta.tag[0] = T_DUMMY;
         ta.count = 1;
-        try_ins(ta, t, a0, a1, a2, a3, rb, lp)
+        check_hc(ta, t, a0, a1, a2, a3, rb, lp)
     }
-    machine try_ins(ta: @mutable TermArena, t: u8, a0: u32, a1: u32, a2: u32, a3: u32, rb: u16, lp: u8) -> u32 terminates? {
+    machine check_hc(ta: @mutable TermArena, t: u8, a0: u32, a1: u32, a2: u32, a3: u32, rb: u16, lp: u8) -> u32 terminates? {
+        transition {
+            t != T_CONST -> hc_lookup_plain(ta, t, a0, a1, a2, a3, rb, lp),
+            a2 == 0 -> hc_lookup_plain(ta, t, a0, 0, 0, 0, rb, lp),
+            a2 == 1 && a1 < 4096 -> hc_lookup_const1(ta, a0, a1, rb, lp),
+            a2 == 2 && a1 < 4095 -> hc_lookup_const2(ta, a0, a1, rb, lp),
+            _ -> try_ins(ta, t, a0, a1, a2, a3, rb, lp, 16384)
+        }
+    }
+    machine hc_hash5(t: u8, k0: u32, k1: u32, k2: u32, k3: u32) -> u32 terminates? {
+        (((t as u32) * 37) ^ ((k0 & 16383) * 17) ^ ((k1 & 16383) * 31) ^ ((k2 & 16383) * 13) ^ ((k3 & 16383) * 7)) & 16383
+    }
+    machine hc_lookup_plain(ta: @mutable TermArena, t: u8, a0: u32, a1: u32, a2: u32, a3: u32, rb: u16, lp: u8) -> u32 terminates? {
+        let h0: u32 = hc_hash5(t, a0, a1, a2, a3);
+        transition h0 < 16384 {
+            true -> probe_plain(ta, t, a0, a1, a2, a3, rb, lp, h0, 0),
+            _ -> try_ins(ta, t, a0, a1, a2, a3, rb, lp, 16384)
+        }
+    }
+    machine probe_plain(ta: @mutable TermArena, t: u8, a0: u32, a1: u32, a2: u32, a3: u32, rb: u16, lp: u8, h0: u32, step: u32) -> u32
+    requires h0 < 16384, step <= 8 terminates? {
+        let slot: u32 = (h0 + step) & 16383;
+        transition step < 8 && slot < 16384 {
+            true -> chk_plain(ta, t, a0, a1, a2, a3, rb, lp, h0, step, slot),
+            _ -> try_ins(ta, t, a0, a1, a2, a3, rb, lp, 16384)
+        }
+    }
+    machine chk_plain(ta: @mutable TermArena, t: u8, a0: u32, a1: u32, a2: u32, a3: u32, rb: u16, lp: u8, h0: u32, step: u32, slot: u32) -> u32
+    requires h0 < 16384, step < 8, slot < 16384 terminates? {
+        let h: u32 = ta.hc_slots[slot] as u32;
+        transition {
+            h == 0 || h >= ta.count -> try_ins(ta, t, a0, a1, a2, a3, rb, lp, slot),
+            h < 16384 && ta.tag[h] == t && ta.c0[h] == a0 && ta.c1[h] == a1 && ta.c2[h] == a2 && ta.c3[h] == a3 -> h,
+            _ -> probe_plain(ta, t, a0, a1, a2, a3, rb, lp, h0, step + 1)
+        }
+    }
+    machine hc_lookup_const1(ta: @mutable TermArena, decl: u32, start: u32, rb: u16, lp: u8) -> u32
+    requires start < 4096 terminates? {
+        let lv0: u16 = ta.const_levels[start];
+        let h0: u32 = hc_hash5(T_CONST, decl, lv0 as u32, 1, 0);
+        transition h0 < 16384 {
+            true -> probe_c1(ta, decl, start, lv0, rb, lp, h0, 0),
+            _ -> try_ins(ta, T_CONST, decl, start, 1, 0, rb, lp, 16384)
+        }
+    }
+    machine probe_c1(ta: @mutable TermArena, decl: u32, start: u32, lv0: u16, rb: u16, lp: u8, h0: u32, step: u32) -> u32
+    requires h0 < 16384, step <= 8 terminates? {
+        let slot: u32 = (h0 + step) & 16383;
+        transition step < 8 && slot < 16384 {
+            true -> chk_c1(ta, decl, start, lv0, rb, lp, h0, step, slot),
+            _ -> try_ins(ta, T_CONST, decl, start, 1, 0, rb, lp, 16384)
+        }
+    }
+    machine chk_c1(ta: @mutable TermArena, decl: u32, start: u32, lv0: u16, rb: u16, lp: u8, h0: u32, step: u32, slot: u32) -> u32
+    requires h0 < 16384, step < 8, slot < 16384 terminates? {
+        let h: u32 = ta.hc_slots[slot] as u32;
+        transition {
+            h == 0 || h >= ta.count -> try_ins(ta, T_CONST, decl, start, 1, 0, rb, lp, slot),
+            h < 16384 && ta.tag[h] == T_CONST && ta.c0[h] == decl && ta.c2[h] == 1 && ta.c1[h] < 4096 && ta.c1[h] < ta.const_levels_len && ta.const_levels[ta.c1[h]] == lv0 -> h,
+            _ -> probe_c1(ta, decl, start, lv0, rb, lp, h0, step + 1)
+        }
+    }
+    machine hc_lookup_const2(ta: @mutable TermArena, decl: u32, start: u32, rb: u16, lp: u8) -> u32
+    requires start < 4095 terminates? {
+        let lv0: u16 = ta.const_levels[start];
+        let lv1: u16 = ta.const_levels[start + 1];
+        let h0: u32 = hc_hash5(T_CONST, decl, lv0 as u32, 2, lv1 as u32);
+        transition h0 < 16384 {
+            true -> probe_c2(ta, decl, start, lv0, lv1, rb, lp, h0, 0),
+            _ -> try_ins(ta, T_CONST, decl, start, 2, 0, rb, lp, 16384)
+        }
+    }
+    machine probe_c2(ta: @mutable TermArena, decl: u32, start: u32, lv0: u16, lv1: u16, rb: u16, lp: u8, h0: u32, step: u32) -> u32
+    requires h0 < 16384, step <= 8 terminates? {
+        let slot: u32 = (h0 + step) & 16383;
+        transition step < 8 && slot < 16384 {
+            true -> chk_c2(ta, decl, start, lv0, lv1, rb, lp, h0, step, slot),
+            _ -> try_ins(ta, T_CONST, decl, start, 2, 0, rb, lp, 16384)
+        }
+    }
+    machine chk_c2(ta: @mutable TermArena, decl: u32, start: u32, lv0: u16, lv1: u16, rb: u16, lp: u8, h0: u32, step: u32, slot: u32) -> u32
+    requires h0 < 16384, step < 8, slot < 16384 terminates? {
+        let h: u32 = ta.hc_slots[slot] as u32;
+        transition {
+            h == 0 || h >= ta.count -> try_ins(ta, T_CONST, decl, start, 2, 0, rb, lp, slot),
+            h < 16384 -> match_c2(ta, decl, start, lv0, lv1, rb, lp, h0, step, h),
+            _ -> probe_c2(ta, decl, start, lv0, lv1, rb, lp, h0, step + 1)
+        }
+    }
+    machine match_c2(ta: @mutable TermArena, decl: u32, start: u32, lv0: u16, lv1: u16, rb: u16, lp: u8, h0: u32, step: u32, h: u32) -> u32
+    requires h0 < 16384, step < 8, h < 16384 terminates? {
+        let c1h: u32 = ta.c1[h];
+        let one: u32 = 1;
+        transition ta.tag[h] == T_CONST && ta.c0[h] == decl && ta.c2[h] == 2 && c1h < 4095 && c1h + one < ta.const_levels_len && ta.const_levels[c1h] == lv0 && ta.const_levels[c1h + one] == lv1 {
+            true -> h,
+            _ -> probe_c2(ta, decl, start, lv0, lv1, rb, lp, h0, step + 1)
+        }
+    }
+    machine try_ins(ta: @mutable TermArena, t: u8, a0: u32, a1: u32, a2: u32, a3: u32, rb: u16, lp: u8, hc_slot: u32) -> u32 terminates? {
         let idx: u32 = ta.count;
         transition idx < MAX_TERMS {
-            true -> do_ins(ta, idx, t, a0, a1, a2, a3, rb, lp),
+            true -> do_ins(ta, idx, t, a0, a1, a2, a3, rb, lp, hc_slot),
             _ -> TERM_DUMMY
         }
     }
-    machine do_ins(ta: @mutable TermArena, idx: u32, t: u8, a0: u32, a1: u32, a2: u32, a3: u32, rb: u16, lp: u8) -> u32
+    machine do_ins(ta: @mutable TermArena, idx: u32, t: u8, a0: u32, a1: u32, a2: u32, a3: u32, rb: u16, lp: u8, hc_slot: u32) -> u32
     requires idx < 16384 terminates? {
         ta.tag[idx] = t;
         ta.c0[idx] = a0;
@@ -225,7 +348,24 @@ public machine term_insert_node(
         ta.has_lparam[idx] = lp;
         ta.count = idx + 1;
         ta.dirty = true;
+        match hc_slot < 16384 {
+            true -> record_hc(ta, hc_slot, idx as u16),
+            _ -> {}
+        };
         idx
+    }
+    machine record_hc(ta: @mutable TermArena, slot: u32, h: u16)
+    requires slot < 16384 terminates? {
+        let was_empty: bool = ta.hc_slots[slot] == 0;
+        ta.hc_slots[slot] = h;
+        let dl: u32 = ta.hc_dirty_len;
+        match was_empty && dl < 16384 {
+            true -> {
+                ta.hc_dirty[dl] = slot as u16;
+                ta.hc_dirty_len = dl + 1;
+            },
+            _ -> {}
+        };
     }
 }
 
@@ -324,8 +464,14 @@ public machine term_const(la: @|lvl|::LevelArena, ta: @mutable TermArena, decl: 
     }
     machine finish_c(ta: @mutable TermArena, decl: u32, start: u32, n: u32, lp: u8) -> u32
     requires n <= 4096, start <= 4096, start + n <= 4096 terminates? {
-        ta.const_levels_len = start + n;
-        term_insert_node(ta, T_CONST, decl, start, n, 0, 0, lp)
+        let prev_cnt: u32 = ta.count;
+        let eff_start: u32 = match n == 0 { true -> 0, _ -> start };
+        let h: u32 = term_insert_node(ta, T_CONST, decl, eff_start, n, 0, 0, lp);
+        match ta.count > prev_cnt {
+            true -> { ta.const_levels_len = start + n; },
+            _ -> {}
+        };
+        h
     }
 }
 

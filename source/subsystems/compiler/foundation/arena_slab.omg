@@ -523,40 +523,64 @@ public machine img_view_put_u8(view: @mutable ImageView, bytes: @mutable [u8], p
 }
 
 public machine img_view_put_u16_le(view: @mutable ImageView, bytes: @mutable [u8], pos: u64, v: u16) -> bool terminates? {
-    transition pos < 18446744073709551615 {
-        true -> do_w16(view, bytes, pos, v),
-        _ -> false
+    transition view.ok && pos <= 67108864 && pos + 2 <= view.cap && pos + 2 <= bytes.length {
+        true -> do_w16(bytes, pos, v),
+        _ -> fail_w16(view)
     }
-    machine do_w16(view: @mutable ImageView, bytes: @mutable [u8], pos: u64, v: u16) -> bool
-    requires pos < 18446744073709551615 terminates? {
-        img_view_put_u8(view, bytes, pos, (v & 255) as u8)
-            && img_view_put_u8(view, bytes, pos + 1, ((v >> 8) & 255) as u8)
+    machine do_w16(bytes: @mutable [u8], pos: u64, v: u16) -> bool
+    requires pos <= 67108864, pos + 2 <= bytes.length terminates? {
+        bytes[pos]     = (v & 255) as u8;
+        bytes[pos + 1] = ((v >> 8) & 255) as u8;
+        true
+    }
+    machine fail_w16(view: @mutable ImageView) -> bool terminates? {
+        view.ok = false;
+        view.err_code = SLAB_ERR_CAPACITY;
+        false
     }
 }
 
 public machine img_view_put_u32_le(view: @mutable ImageView, bytes: @mutable [u8], pos: u64, v: u32) -> bool terminates? {
-    transition pos <= 18446744073709551611 {
-        true -> do_w32(view, bytes, pos, v),
-        _ -> false
+    transition view.ok && pos <= 67108864 && pos + 4 <= view.cap && pos + 4 <= bytes.length {
+        true -> do_w32(bytes, pos, v),
+        _ -> fail_w32(view)
     }
-    machine do_w32(view: @mutable ImageView, bytes: @mutable [u8], pos: u64, v: u32) -> bool
-    requires pos <= 18446744073709551611 terminates? {
-        img_view_put_u8(view, bytes, pos, (v & 255) as u8)
-            && img_view_put_u8(view, bytes, pos + 1, ((v >> 8) & 255) as u8)
-            && img_view_put_u8(view, bytes, pos + 2, ((v >> 16) & 255) as u8)
-            && img_view_put_u8(view, bytes, pos + 3, ((v >> 24) & 255) as u8)
+    machine do_w32(bytes: @mutable [u8], pos: u64, v: u32) -> bool
+    requires pos <= 67108864, pos + 4 <= bytes.length terminates? {
+        bytes[pos]     = (v & 255) as u8;
+        bytes[pos + 1] = ((v >> 8) & 255) as u8;
+        bytes[pos + 2] = ((v >> 16) & 255) as u8;
+        bytes[pos + 3] = ((v >> 24) & 255) as u8;
+        true
+    }
+    machine fail_w32(view: @mutable ImageView) -> bool terminates? {
+        view.ok = false;
+        view.err_code = SLAB_ERR_CAPACITY;
+        false
     }
 }
 
 public machine img_view_put_u64_le(view: @mutable ImageView, bytes: @mutable [u8], pos: u64, v: u64) -> bool terminates? {
-    transition pos <= 18446744073709551607 {
-        true -> do_w64(view, bytes, pos, v),
-        _ -> false
+    transition view.ok && pos <= 67108864 && pos + 8 <= view.cap && pos + 8 <= bytes.length {
+        true -> do_w64(bytes, pos, v),
+        _ -> fail_w64(view)
     }
-    machine do_w64(view: @mutable ImageView, bytes: @mutable [u8], pos: u64, v: u64) -> bool
-    requires pos <= 18446744073709551607 terminates? {
-        img_view_put_u32_le(view, bytes, pos, (v & 4294967295) as u32)
-            && img_view_put_u32_le(view, bytes, pos + 4, ((v >> 32) & 4294967295) as u32)
+    machine do_w64(bytes: @mutable [u8], pos: u64, v: u64) -> bool
+    requires pos <= 67108864, pos + 8 <= bytes.length terminates? {
+        bytes[pos]     = (v & 255) as u8;
+        bytes[pos + 1] = ((v >> 8) & 255) as u8;
+        bytes[pos + 2] = ((v >> 16) & 255) as u8;
+        bytes[pos + 3] = ((v >> 24) & 255) as u8;
+        bytes[pos + 4] = ((v >> 32) & 255) as u8;
+        bytes[pos + 5] = ((v >> 40) & 255) as u8;
+        bytes[pos + 6] = ((v >> 48) & 255) as u8;
+        bytes[pos + 7] = ((v >> 56) & 255) as u8;
+        true
+    }
+    machine fail_w64(view: @mutable ImageView) -> bool terminates? {
+        view.ok = false;
+        view.err_code = SLAB_ERR_CAPACITY;
+        false
     }
 }
 
@@ -615,7 +639,10 @@ public machine img_view_zero_range(view: @mutable ImageView, bytes: @mutable [u8
         bytes[i + 20] = 0; bytes[i + 21] = 0; bytes[i + 22] = 0; bytes[i + 23] = 0;
         bytes[i + 24] = 0; bytes[i + 25] = 0; bytes[i + 26] = 0; bytes[i + 27] = 0;
         bytes[i + 28] = 0; bytes[i + 29] = 0; bytes[i + 30] = 0; bytes[i + 31] = 0;
-        transition { _ -> walk(bytes, i + 32, end_pos) }
+        transition i + 32 <= end_pos - 32 {
+            true -> step32(bytes, i + 32, end_pos),
+            _ -> walk(bytes, i + 32, end_pos)
+        }
     }
     machine step8(bytes: @mutable [u8], i: u64, end_pos: u64) -> bool
     requires end_pos <= 67108864, end_pos >= 8, i <= end_pos - 8, end_pos <= bytes.length terminates? {

@@ -145,13 +145,7 @@ machine sha256_compress(st: @mutable Sha256State) terminates? {
     let e0: u32 = st.h[4]; let f0: u32 = st.h[5]; let g0: u32 = st.h[6]; let h0: u32 = st.h[7];
     rounds(st, 0, a0, b0, c0, d0, e0, f0, g0, h0);
 
-    machine expand_w(st: @mutable Sha256State, i: u64) terminates? {
-        transition i >= 16 && i < 64 {
-            true -> step_w(st, i),
-            _ -> {}
-        }
-    }
-    machine step_w(st: @mutable Sha256State, i: u64)
+    machine expand_w(st: @mutable Sha256State, i: u64)
     requires i >= 16, i < 64 terminates? {
         let wm15: u32 = st.w[i - 15];
         let wm2: u32  = st.w[i - 2];
@@ -165,15 +159,12 @@ machine sha256_compress(st: @mutable Sha256State) terminates? {
             ^ (wm2 >> 10);
         let sum: u32 in |numeric_policy|::Wrapping = (st.w[i - 16] as + |numeric_policy|::Wrapping) + (s0 as + |numeric_policy|::Wrapping) + (st.w[i - 7] as + |numeric_policy|::Wrapping) + (s1 as + |numeric_policy|::Wrapping);
         st.w[i] = sum as - |numeric_policy|::Wrapping;
-        transition { _ -> expand_w(st, i + 1) }
-    }
-    machine rounds(st: @mutable Sha256State, i: u64, a: u32, b: u32, c: u32, d: u32, e: u32, f: u32, g: u32, hh: u32) terminates? {
-        transition i < 64 {
-            true -> step_r(st, i, a, b, c, d, e, f, g, hh),
-            _ -> finish(st, a, b, c, d, e, f, g, hh)
+        transition i + 1 < 64 {
+            true -> expand_w(st, i + 1),
+            _ -> {}
         }
     }
-    machine step_r(st: @mutable Sha256State, i: u64, a: u32, b: u32, c: u32, d: u32, e: u32, f: u32, g: u32, hh: u32)
+    machine rounds(st: @mutable Sha256State, i: u64, a: u32, b: u32, c: u32, d: u32, e: u32, f: u32, g: u32, hh: u32)
     requires i < 64 terminates? {
         let ew: u32 in |numeric_policy|::Wrapping = e as + |numeric_policy|::Wrapping;
         let aw: u32 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
@@ -191,7 +182,12 @@ machine sha256_compress(st: @mutable Sha256State) terminates? {
         let t2: u32 in |numeric_policy|::Wrapping = (s0 as + |numeric_policy|::Wrapping) + (maj as + |numeric_policy|::Wrapping);
         let nd: u32 in |numeric_policy|::Wrapping = (d as + |numeric_policy|::Wrapping) + t1;
         let na: u32 in |numeric_policy|::Wrapping = t1 + t2;
-        transition { _ -> rounds(st, i + 1, na as - |numeric_policy|::Wrapping, a, b, c, nd as - |numeric_policy|::Wrapping, e, f, g) }
+        let na_u: u32 = na as - |numeric_policy|::Wrapping;
+        let nd_u: u32 = nd as - |numeric_policy|::Wrapping;
+        transition i + 1 < 64 {
+            true -> rounds(st, i + 1, na_u, a, b, c, nd_u, e, f, g),
+            _ -> finish(st, na_u, a, b, c, nd_u, e, f, g)
+        }
     }
     machine finish(st: @mutable Sha256State, a: u32, b: u32, c: u32, d: u32, e: u32, f: u32, g: u32, hh: u32) terminates? {
         st.h[0] = ((st.h[0] as + |numeric_policy|::Wrapping) + (a as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
@@ -1247,8 +1243,38 @@ public machine lookup_macho_export_trie(buf: @[u8], trie_off: u64, trie_len: u64
 // Hash one 4096-byte page from an arbitrary byte slice into `img` at `dst_off` (or verify against `sig_off`).
 machine sha256_slice_page(src: @[u8], page_off: u64, st: @mutable Sha256State) -> bool terminates? {
     transition page_off <= 1000000000 && page_off + 4096 <= src.length {
-        true -> run_h(src, page_off, st),
+        true -> check_zero(src, page_off, st),
         _ -> false
+    }
+    machine check_zero(src: @[u8], page_off: u64, st: @mutable Sha256State) -> bool
+    requires page_off <= 1000000000, page_off + 4096 <= src.length terminates? {
+        transition is_zero_32(src, page_off, page_off + 4096) {
+            true -> fill_zero_digest(st),
+            _ -> run_h(src, page_off, st)
+        }
+    }
+    machine is_zero_32(src: @[u8], p: u64, end_p: u64) -> bool terminates? {
+        transition p <= 1000004064 && end_p <= 1000004096 && p + 32 <= end_p && p + 32 <= src.length {
+            true -> chk_z32(src, p, end_p),
+            _ -> (p >= end_p)
+        }
+    }
+    machine chk_z32(src: @[u8], p: u64, end_p: u64) -> bool
+    requires p <= 1000004064, p + 32 <= src.length terminates? {
+        let z0: u8 = src[p] | src[p + 1] | src[p + 2] | src[p + 3] | src[p + 4] | src[p + 5] | src[p + 6] | src[p + 7];
+        let z1: u8 = src[p + 8] | src[p + 9] | src[p + 10] | src[p + 11] | src[p + 12] | src[p + 13] | src[p + 14] | src[p + 15];
+        let z2: u8 = src[p + 16] | src[p + 17] | src[p + 18] | src[p + 19] | src[p + 20] | src[p + 21] | src[p + 22] | src[p + 23];
+        let z3: u8 = src[p + 24] | src[p + 25] | src[p + 26] | src[p + 27] | src[p + 28] | src[p + 29] | src[p + 30] | src[p + 31];
+        let nz: u8 = (z0 | z1) | (z2 | z3);
+        transition nz != 0 {
+            true -> false,
+            _ -> is_zero_32(src, p + 32, end_p)
+        }
+    }
+    machine fill_zero_digest(st: @mutable Sha256State) -> bool terminates? {
+        st.h[0] = 2910825650; st.h[1] = 1483720425; st.h[2] = 1723860183; st.h[3] = 3520162562;
+        st.h[4] = 1331168767; st.h[5] = 2092203130; st.h[6] = 2245705099; st.h[7] = 1216949415;
+        true
     }
     machine run_h(src: @[u8], page_off: u64, st: @mutable Sha256State) -> bool
     requires page_off <= 1000000000, page_off + 4096 <= src.length terminates? {
