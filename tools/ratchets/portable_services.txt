@@ -15,6 +15,11 @@ Clock.sleep | const sleep(..2147483647..) | windows_x86_64,windows_arm64 | noise
 Clock.sleep | const sleep(..2147483648..) | windows_x86_64,windows_arm64 | noise | each family splits u32 maximum to fit its wait call (INFINITE on Windows, i32 poll on POSIX); all wait the full time
 Clock.sleep | limit == 4294967295 | windows_x86_64,windows_arm64 | noise | each family splits u32 maximum to fit its wait call (INFINITE on Windows, i32 poll on POSIX); all wait the full time
 Clock.sleep | limit > 2147483647 | linux_x86_64,macos_arm64,macos_x86_64 | noise | each family splits u32 maximum to fit its wait call (INFINITE on Windows, i32 poll on POSIX); all wait the full time
+CommandLine.read_command_line | const copy_cstr_a(..4096..) | windows_x86_64,windows_arm64 | noise | Win32 GetCommandLineA copies into the caller's 4096-byte buffer
+CommandLine.read_command_line | const read_loop(..4096..) | linux_x86_64,linux_arm64 | noise | Linux /proc/self/cmdline reads into the caller's 4096-byte buffer
+CommandLine.read_command_line | const scan_nul(..4096..) | windows_x86_64,windows_arm64 | noise | Win32 NUL scan is bounded by the 4096-byte buffer
+CommandLine.read_command_line | limit == 4096 | windows_x86_64,windows_arm64 | noise | Win32 copy stops when the 4096-byte buffer is full
+CommandLine.read_command_line | limit >= 4 | macos_arm64,macos_x86_64 | noise | Darwin KERN_PROCARGS2 starts with a 4-byte argc header
 TimeHost.monotonic_ticks | clamp narrow_i64_to_u64_saturating | linux_x86_64,linux_arm64,windows_x86_64,windows_arm64 | noise | converting the OS clock record into raw platform units
 TimeHost.monotonic_ticks_per_second | clamp narrow_i64_to_u64_saturating | windows_x86_64,windows_arm64 | noise | converting the OS clock record into raw platform units
 TimeHost.sleep | clamp narrow_u32_to_i32_wrapping | linux_x86_64,macos_arm64,macos_x86_64 | noise | each family splits u32 maximum to fit its wait call (INFINITE on Windows, i32 poll on POSIX); all wait the full time
