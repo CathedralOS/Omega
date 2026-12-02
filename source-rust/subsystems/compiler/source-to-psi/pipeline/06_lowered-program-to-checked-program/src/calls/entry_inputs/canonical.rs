@@ -30,6 +30,12 @@ pub(crate) fn canonical(mut proposition: Proposition, id: MachineId) -> Checked<
             }
             proposition
         }
+        Proposition::IntegerMathEqual(left, right) => {
+            if *left > *right {
+                std::mem::swap(left, right);
+            }
+            proposition
+        }
         Proposition::Conjunction(parts) => canonical_parts(std::mem::take(parts), true, id)?,
         Proposition::Disjunction(parts) => canonical_parts(std::mem::take(parts), false, id)?,
         // Renaming a caller's formals can reverse an equality inside a

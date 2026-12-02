@@ -161,7 +161,10 @@ impl Normalizer {
             _ => {
                 if let IntegerMathTerm::Embed(scalar) = term
                     && let Some(expanded) =
-                        crate::proof::integer_math_normalization::lift_exact_integer_term(scalar)
+                        crate::proof::integer_math_normalization::lift_exact_integer_term_with_applications(
+                            scalar,
+                        )
+                    && &expanded != term
                 {
                     return self.normalize(&expanded);
                 }

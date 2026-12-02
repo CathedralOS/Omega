@@ -101,6 +101,19 @@ pub(crate) fn lift_exact_integer_relation(
 }
 
 pub(crate) fn lift_exact_integer_term(term: &ScalarTerm) -> Option<IntegerMathTerm> {
+    lift_exact_integer_term_inner(term, false)
+}
+
+pub(crate) fn lift_exact_integer_term_with_applications(
+    term: &ScalarTerm,
+) -> Option<IntegerMathTerm> {
+    lift_exact_integer_term_inner(term, true)
+}
+
+fn lift_exact_integer_term_inner(
+    term: &ScalarTerm,
+    allow_applications: bool,
+) -> Option<IntegerMathTerm> {
     match term {
         // Total widening changes the carrier, but preserves the integer.
         ScalarTerm::IntegerWiden {
@@ -113,7 +126,7 @@ pub(crate) fn lift_exact_integer_term(term: &ScalarTerm) -> Option<IntegerMathTe
             && source_type.can_widen_to(*target_type)
             && operand.scalar_type() == ScalarType::Integer(*source_type) =>
         {
-            lift_exact_integer_term(operand)
+            lift_exact_integer_term_inner(operand, allow_applications)
         }
         // An exact cast completes only when its operand is representable in
         // `target_type` (Terminal semantics owes that range check at the
@@ -129,7 +142,7 @@ pub(crate) fn lift_exact_integer_term(term: &ScalarTerm) -> Option<IntegerMathTe
             && source_type.can_exact_cast_to(*target_type)
             && operand.scalar_type() == ScalarType::Integer(*source_type) =>
         {
-            lift_exact_integer_term(operand)
+            lift_exact_integer_term_inner(operand, allow_applications)
         }
         ScalarTerm::ExactIntegerAdd {
             scalar_type,
@@ -142,8 +155,8 @@ pub(crate) fn lift_exact_integer_term(term: &ScalarTerm) -> Option<IntegerMathTe
             .is_some_and(|(left, right)| scalar_type.admits_exact_add_operands(left, right)) =>
         {
             Some(IntegerMathTerm::Add(
-                Box::new(lift_exact_integer_term(left)?),
-                Box::new(lift_exact_integer_term(right)?),
+                Box::new(lift_exact_integer_term_inner(left, allow_applications)?),
+                Box::new(lift_exact_integer_term_inner(right, allow_applications)?),
             ))
         }
         ScalarTerm::ExactIntegerSubtract {
@@ -159,8 +172,8 @@ pub(crate) fn lift_exact_integer_term(term: &ScalarTerm) -> Option<IntegerMathTe
             }) =>
         {
             Some(IntegerMathTerm::Subtract(
-                Box::new(lift_exact_integer_term(left)?),
-                Box::new(lift_exact_integer_term(right)?),
+                Box::new(lift_exact_integer_term_inner(left, allow_applications)?),
+                Box::new(lift_exact_integer_term_inner(right, allow_applications)?),
             ))
         }
         ScalarTerm::ExactIntegerMultiply {
@@ -168,8 +181,8 @@ pub(crate) fn lift_exact_integer_term(term: &ScalarTerm) -> Option<IntegerMathTe
             left,
             right,
         } if exact_ring_carrier(scalar_type) => Some(IntegerMathTerm::Multiply(
-            Box::new(lift_exact_integer_term(left)?),
-            Box::new(lift_exact_integer_term(right)?),
+            Box::new(lift_exact_integer_term_inner(left, allow_applications)?),
+            Box::new(lift_exact_integer_term_inner(right, allow_applications)?),
         )),
         // An exact left shift completes only when `value * 2^count` is
         // representable and the count lies below the width (Terminal
@@ -187,8 +200,8 @@ pub(crate) fn lift_exact_integer_term(term: &ScalarTerm) -> Option<IntegerMathTe
             && !count_type.is_address() =>
         {
             Some(IntegerMathTerm::ShiftLeft {
-                value: Box::new(lift_exact_integer_term(value)?),
-                count: Box::new(lift_exact_integer_term(count)?),
+                value: Box::new(lift_exact_integer_term_inner(value, allow_applications)?),
+                count: Box::new(lift_exact_integer_term_inner(count, allow_applications)?),
             })
         }
         ScalarTerm::ExactIntegerDivide {
@@ -196,8 +209,8 @@ pub(crate) fn lift_exact_integer_term(term: &ScalarTerm) -> Option<IntegerMathTe
             left,
             right,
         } if exact_ring_carrier(scalar_type) => Some(IntegerMathTerm::Quotient(
-            Box::new(lift_exact_integer_term(left)?),
-            Box::new(lift_exact_integer_term(right)?),
+            Box::new(lift_exact_integer_term_inner(left, allow_applications)?),
+            Box::new(lift_exact_integer_term_inner(right, allow_applications)?),
         )),
         ScalarTerm::ExactIntegerRemainder {
             scalar_type,
@@ -214,8 +227,8 @@ pub(crate) fn lift_exact_integer_term(term: &ScalarTerm) -> Option<IntegerMathTe
             left,
             right,
         } if exact_ring_carrier(scalar_type) => Some(IntegerMathTerm::Remainder(
-            Box::new(lift_exact_integer_term(left)?),
-            Box::new(lift_exact_integer_term(right)?),
+            Box::new(lift_exact_integer_term_inner(left, allow_applications)?),
+            Box::new(lift_exact_integer_term_inner(right, allow_applications)?),
         )),
         ScalarTerm::WrappingIntegerDivide {
             scalar_type,
@@ -230,11 +243,17 @@ pub(crate) fn lift_exact_integer_term(term: &ScalarTerm) -> Option<IntegerMathTe
             && scalar_type.sign() == semantic_vocabulary::IntegerSign::Unsigned =>
         {
             Some(IntegerMathTerm::Quotient(
-                Box::new(lift_exact_integer_term(left)?),
-                Box::new(lift_exact_integer_term(right)?),
+                Box::new(lift_exact_integer_term_inner(left, allow_applications)?),
+                Box::new(lift_exact_integer_term_inner(right, allow_applications)?),
             ))
         }
         ScalarTerm::Value { .. } | ScalarTerm::Integer { .. } | ScalarTerm::WideInteger { .. } => {
+            let integer = term.scalar_type().as_integer()?;
+            (exact_ring_carrier(&integer) || integer.is_address())
+                .then(|| IntegerMathTerm::embed(term.clone()))
+                .flatten()
+        }
+        ScalarTerm::Application { .. } if allow_applications => {
             let integer = term.scalar_type().as_integer()?;
             (exact_ring_carrier(&integer) || integer.is_address())
                 .then(|| IntegerMathTerm::embed(term.clone()))

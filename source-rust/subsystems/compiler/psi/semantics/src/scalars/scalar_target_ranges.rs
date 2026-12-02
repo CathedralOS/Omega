@@ -843,6 +843,16 @@ impl<'machine> GroundRange<'_, 'machine, '_> {
             Proposition::Equal(lhs, rhs) if rhs == name && lhs != rhs => {
                 self.term(&rename(lhs)?, before, depth + 1)
             }
+            Proposition::IntegerMathEqual(lhs, rhs)
+                if math_matches_scalar(lhs, name) && lhs != rhs =>
+            {
+                self.math_term(rhs, rename, before, depth + 1)
+            }
+            Proposition::IntegerMathEqual(lhs, rhs)
+                if math_matches_scalar(rhs, name) && lhs != rhs =>
+            {
+                self.math_term(lhs, rename, before, depth + 1)
+            }
             Proposition::Conjunction(parts) => parts
                 .iter()
                 .find_map(|part| self.equated(part, name, rename, before, depth + 1)),
@@ -862,6 +872,58 @@ impl<'machine> GroundRange<'_, 'machine, '_> {
         }
         found
     }
+
+    fn math_term(
+        &mut self,
+        term: &semantic_vocabulary::IntegerMathTerm,
+        rename: &impl Fn(&ScalarTerm) -> Option<ScalarTerm>,
+        before: Point,
+        depth: usize,
+    ) -> Option<()> {
+        use semantic_vocabulary::IntegerMathTerm;
+        self.visit(depth)?;
+        match term {
+            IntegerMathTerm::IntegerLiteral(lit) => {
+                let mag = BigInt::from_u128(lit.magnitude());
+                let value = if lit.negative() { mag.negate() } else { mag };
+                self.steps
+                    .push(Step::Observation(ScalarRangeObservation::Literal(value)));
+                Some(())
+            }
+            IntegerMathTerm::MathValue { source_type, value } => {
+                let scalar = ScalarTerm::value(*value, ScalarType::Integer(*source_type));
+                self.term(&rename(&scalar)?, before, depth + 1)
+            }
+            IntegerMathTerm::Embed(scalar) => self.term(&rename(scalar)?, before, depth + 1),
+            IntegerMathTerm::Add(left, right)
+            | IntegerMathTerm::Subtract(left, right)
+            | IntegerMathTerm::Multiply(left, right) => {
+                self.math_term(left, rename, before, depth + 1)?;
+                self.math_term(right, rename, before, depth + 1)?;
+                self.steps.push(match term {
+                    IntegerMathTerm::Add(..) => Step::Add,
+                    IntegerMathTerm::Subtract(..) => Step::Subtract,
+                    _ => Step::Multiply,
+                });
+                Some(())
+            }
+            _ => None,
+        }
+    }
+}
+
+fn math_matches_scalar(math: &semantic_vocabulary::IntegerMathTerm, name: &ScalarTerm) -> bool {
+    use semantic_vocabulary::IntegerMathTerm;
+    matches!(
+        (math, name),
+        (
+            IntegerMathTerm::MathValue { source_type, value },
+            ScalarTerm::Value {
+                id,
+                scalar_type: ScalarType::Integer(ty),
+            }
+        ) if value == id && source_type == ty
+    ) || matches!(math, IntegerMathTerm::Embed(inner) if inner.as_ref() == name)
 }
 
 fn carrier_bounds(ty: ScalarType) -> Option<(BigInt, BigInt)> {

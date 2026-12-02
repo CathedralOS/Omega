@@ -138,7 +138,11 @@ pub(crate) fn describe(
             ) {
                 aliases.push((term.clone(), name.clone()));
             }
-            parts.push(Proposition::Equal(name.clone(), term));
+            if let Some(math_eq) = lift_layout_arithmetic_equality(name, &term) {
+                parts.push(math_eq);
+            } else {
+                parts.push(Proposition::Equal(name.clone(), term));
+            }
         }
         if definition.scalar_type() == name.scalar_type() && !definition.operands().is_empty() {
             computation_names.push((definition, name.clone()));
@@ -370,5 +374,74 @@ impl Bindings for InputBindings<'_, '_> {
         Err(Unbound::Unproved(
             "a caller storage case is not a callee input value",
         ))
+    }
+}
+
+/// Exact arithmetic over target layout applications (`size_of::<T>() + align_of::<T>()`)
+/// cannot form target-neutrally as `ScalarTerm::ExactIntegerAdd` inside a contract
+/// clause, because its carrier-range obligation is target-dependent. Lifting the
+/// equality into total mathematical integer arithmetic preserves the exact relation
+/// across private call and state boundaries without introducing an unprovable
+/// target-neutral formation obligation.
+fn lift_layout_arithmetic_equality(name: &ScalarTerm, term: &ScalarTerm) -> Option<Proposition> {
+    let mut has_application = false;
+    let mut has_exact_arithmetic = false;
+    term.visit_terms(|sub| {
+        if matches!(sub, ScalarTerm::Application { .. }) {
+            has_application = true;
+        }
+        if matches!(
+            sub,
+            ScalarTerm::ExactIntegerAdd { .. }
+                | ScalarTerm::ExactIntegerSubtract { .. }
+                | ScalarTerm::ExactIntegerMultiply { .. }
+                | ScalarTerm::IntegerExactCast { .. }
+        ) {
+            has_exact_arithmetic = true;
+        }
+    });
+    if !has_application || !has_exact_arithmetic {
+        return None;
+    }
+    let lhs = semantic_vocabulary::IntegerMathTerm::embed(name.clone())?;
+    let rhs = lift_exact_arithmetic_to_math(term)?;
+    Some(Proposition::IntegerMathEqual(lhs, rhs))
+}
+
+fn lift_exact_arithmetic_to_math(
+    term: &ScalarTerm,
+) -> Option<semantic_vocabulary::IntegerMathTerm> {
+    use semantic_vocabulary::IntegerMathTerm;
+    match term {
+        ScalarTerm::ExactIntegerAdd { left, right, .. } => Some(IntegerMathTerm::Add(
+            Box::new(lift_exact_arithmetic_to_math(left)?),
+            Box::new(lift_exact_arithmetic_to_math(right)?),
+        )),
+        ScalarTerm::ExactIntegerSubtract { left, right, .. } => Some(IntegerMathTerm::Subtract(
+            Box::new(lift_exact_arithmetic_to_math(left)?),
+            Box::new(lift_exact_arithmetic_to_math(right)?),
+        )),
+        ScalarTerm::ExactIntegerMultiply { left, right, .. } => Some(IntegerMathTerm::Multiply(
+            Box::new(lift_exact_arithmetic_to_math(left)?),
+            Box::new(lift_exact_arithmetic_to_math(right)?),
+        )),
+        ScalarTerm::IntegerWiden { operand, .. } | ScalarTerm::IntegerExactCast { operand, .. } => {
+            lift_exact_arithmetic_to_math(operand)
+        }
+        other => {
+            let mut has_partial = false;
+            other.visit_terms(|sub| {
+                if !matches!(
+                    terminal_semantics::CanonicalScalarGoal::for_term(sub),
+                    Ok(None)
+                ) {
+                    has_partial = true;
+                }
+            });
+            if has_partial {
+                return None;
+            }
+            IntegerMathTerm::embed(other.clone())
+        }
     }
 }
