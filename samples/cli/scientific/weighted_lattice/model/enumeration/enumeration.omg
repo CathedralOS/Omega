@@ -10,7 +10,7 @@ public data Lattice {
     partition: u64 in |numeric_policy|::Trapping;
     first: u64 in |numeric_policy|::Trapping;
     second: u64 in |numeric_policy|::Trapping;
-    histogram: [u64; 9] in |numeric_policy|::Trapping;
+    histogram: [u64 in |numeric_policy|::Trapping; 9];
 }
 
 public machine enumerate(lattice: @mutable Lattice) {
