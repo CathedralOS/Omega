@@ -1015,6 +1015,41 @@ machine main() reaches none {{
 }
 
 #[test]
+fn callback_result_relation_keeps_the_shared_scalar_argument() {
+    let source = r#"public data ReadWord = machine(value: @u64) -> u64 reaches none;
+
+public machine forward<const F: ReadWord>(x: @u64, y: @u64) -> u64
+ensures F::ensures(x, result)
+reaches none
+{
+    F(x)
+}
+
+machine read_word(value: @u64) -> u64
+ensures result == $value
+reaches none
+{
+    $value
+}
+
+machine require_seven(word: u64) requires word == 7u64 reaches none {}
+
+machine main() reaches none {
+    let seven: u64 = 7u64;
+    let nine: u64 = 9u64;
+    let result_word: u64 = forward::<read_word>(@seven, @nine);
+    require_seven(result_word);
+}
+"#;
+    program::assert_silent_return(source);
+
+    let wrong_borrow = source.replace("F::ensures(x, result)", "F::ensures(y, result)");
+    let (output, report) = program::invoke(&wrong_borrow, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(report.contains("postcondition"), "{report}");
+}
+
+#[test]
 fn callback_result_relations_forward_specialize_and_stay_opaque_in_generic_checking() {
     // Direct forwarding, multi-layer forwarding through a renamed binder, and
     // specialization from a stronger published callback guarantee (`result == value + 1u64`)
