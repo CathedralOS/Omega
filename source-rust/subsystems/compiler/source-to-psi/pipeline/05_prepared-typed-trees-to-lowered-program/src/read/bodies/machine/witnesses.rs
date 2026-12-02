@@ -29,8 +29,10 @@ impl<'t> Program<'t> {
                     .filter_map(|parameter| {
                         matches!(
                             parameter.kind,
-                            crate::source_state::data::TypeParameterKind::Const { .. }
+                            crate::source_state::data::TypeParameterKind::Type
+                                | crate::source_state::data::TypeParameterKind::Const { .. }
                                 | crate::source_state::data::TypeParameterKind::Value { .. }
+                                | crate::source_state::data::TypeParameterKind::Machine { .. }
                         )
                         .then_some(parameter.symbol)
                     }),

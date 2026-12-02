@@ -257,7 +257,7 @@ machine verify_reject(arguments: Job, reason: |task|::StartRejection) -> u32 rea
 machine expect_started(outcome: |task|::StartOutcome<u32, Job>) -> u32
 reaches |task|::TaskLifecycle suspends? blocks? crashes? Trap crashes? Abort {
     transition move outcome {
-        |task|::StartOutcome::Started { task } -> finish_u32(move task),
+        |task|::StartOutcome::Started { task } -> suspends? blocks? finish_u32(move task),
         |task|::StartOutcome::Rejected { arguments, reason } -> failed()
     }
 }

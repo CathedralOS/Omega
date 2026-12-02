@@ -79,7 +79,7 @@ impl<'t> Program<'t> {
             }
         };
         if matches!(reading, Reading::GenericEntry | Reading::Alternative(_))
-            || (self.rigid && matches!(reading, Reading::Implementation))
+            || (self.rigid && matches!(reading, Reading::Implementation | Reading::Applied(_)))
         {
             self.retain_rigid_scope();
         }
@@ -91,7 +91,7 @@ impl<'t> Program<'t> {
         }
         self.read_theorem_parameters(id, machine)?;
         if matches!(reading, Reading::GenericEntry | Reading::Alternative(_))
-            || (self.rigid && matches!(reading, Reading::Implementation))
+            || (self.rigid && matches!(reading, Reading::Implementation | Reading::Applied(_)))
         {
             // Definition arguments belong to this preceding scope. Keep their
             // const binders and carrier-family type binders here before adding
@@ -222,7 +222,7 @@ impl<'t> Program<'t> {
             }
         }
         if matches!(reading, Reading::GenericEntry | Reading::Alternative(_))
-            || (self.rigid && matches!(reading, Reading::Implementation))
+            || (self.rigid && matches!(reading, Reading::Implementation | Reading::Applied(_)))
         {
             // Equality does not establish the formation of either operand.
             // Read each definition through ordinary storage/type formation
