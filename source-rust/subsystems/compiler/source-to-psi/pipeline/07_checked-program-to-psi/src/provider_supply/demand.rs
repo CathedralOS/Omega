@@ -184,15 +184,23 @@ impl SourcePublication {
                 SourceProviderDemand::Unscoped { roots },
             ));
         };
-        let closed = provider_reach.close_with_numeric_support(
+        let mut demand_roots: Vec<semantic_vocabulary::MachineId> = entry.into_iter().collect();
+        for &symbol in &self.roster()?.exported_machines {
+            if let Some(machine) = accepted.machine_of(symbol)
+                && !demand_roots.contains(&machine)
+            {
+                demand_roots.push(machine);
+            }
+        }
+        let closed = provider_reach.close_roots_with_numeric_support(
             deployment,
-            entry,
+            &demand_roots,
             &selected,
             numeric_support,
         )?;
         // An installation may export a selected provider with no process entry. Check its
         // executable body as a root even when no ordinary entry calls it.
-        let roots = entry
+        let roots = demand_roots
             .into_iter()
             .chain(
                 closed
