@@ -26,6 +26,8 @@ pub(super) fn bridged_integer(
 pub(super) enum Named {
     Carrier(FieldCarrier),
     Input(PlaceId),
+    /// A projected scalar place passed by reference to a proof-only relation.
+    BorrowedPlace(PlaceId, Vec<CanonicalStructuralPathSegment>),
     /// A field of an input whose entry value no clause observed: one opaque
     /// value of its carrier.
     Field(PlaceId, Vec<CanonicalStructuralPathSegment>),
@@ -661,11 +663,34 @@ impl<'a> Declarations<'a> {
         let carrier = if path.is_empty() {
             written
         } else {
-            ClauseCarrier::Structural(
-                self.machine
-                    .structural_place_type(root)
-                    .ok_or("an input whose root has no declared record")?,
-            )
+            let enclosing = self
+                .machine
+                .structural_place_type(root)
+                .ok_or("an input whose root has no declared record")?;
+            // A callback receiving a shared scalar borrow names the selected
+            // storage. Projecting the record as a product would yield its contents.
+            if binders.is_empty()
+                && let ClauseCarrier::Structural(storage) = written
+                && self
+                    .module
+                    .structural_type(storage)
+                    .is_some_and(|declaration| {
+                        matches!(
+                            declaration.shape,
+                            terminal_psi::StructuralTypeShape::PrimitiveScalar(_)
+                        )
+                    })
+                && terminal_semantics::canonical_structural_path_tip(
+                    self.module.types.structural_types.iter(),
+                    enclosing,
+                    path,
+                )
+                .is_some_and(|tip| tip.id == storage)
+            {
+                let ty = self.carrier(written)?;
+                return self.entry(Named::BorrowedPlace(root, path.to_vec()), ty);
+            }
+            ClauseCarrier::Structural(enclosing)
         };
         let ty = self.carrier(carrier)?;
         let whole = if let Some(position) = binders

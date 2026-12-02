@@ -1472,3 +1472,30 @@ machine main() reaches none {
     );
     program::assert_silent_return(&source);
 }
+
+#[test]
+fn borrowed_callback_result_relation_keeps_the_selected_scalar_field() {
+    let source = r#"public data Words { first: u64; second: u64; }
+public data ReadWord = machine(value: @u64) -> u64 reaches none;
+
+public machine forward<const F: ReadWord>(words: @Words) -> u64
+ensures F::ensures(@words.first, result)
+reaches none { F(@words.first) }
+
+machine read_word(value: @u64) -> u64 ensures result == $value reaches none { $value }
+machine require_seven(value: u64) requires value == 7u64 reaches none {}
+machine main() reaches none {
+    let words: Words = Words { first: 7u64, second: 9u64 };
+    require_seven(forward::<read_word>(@words));
+}
+"#;
+    program::assert_silent_return(source);
+    let wrong = source.replace("F::ensures(@words.first", "F::ensures(@words.second");
+    let (output, report) = program::invoke(&wrong, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("cannot prove ensures contract for exit from forward"),
+        "{report}"
+    );
+    assert!(!report.contains("not supported yet"), "{report}");
+}
