@@ -44,6 +44,7 @@ fn affected_executions() -> Vec<(Execution, Vec<u8>)> {
         CompilerAccessorScalarOperation::Read,
         CompilerAccessorScalarOperation::Take,
         CompilerAccessorScalarOperation::Write,
+        CompilerAccessorScalarOperation::Swap,
     ]
     .into_iter()
     .enumerate()

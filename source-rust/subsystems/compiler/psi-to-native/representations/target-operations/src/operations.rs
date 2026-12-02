@@ -150,7 +150,11 @@ pub enum TargetUnitOperation {
         realization: crate::AccessorScalarAccessRealization,
         location: StructuralArgument,
         indices: Vec<TargetStructuralRuntimeIndex>,
-        operand: Option<TargetUnitScalarArgumentSource>,
+        transfer: crate::storage::AccessorTransfer<
+            TargetUnitScalarArgumentSource,
+            TargetStructuralRuntimeIndex,
+            TargetStructuralHomeRequirement,
+        >,
         result_home: Option<TargetUnitScalarHomeRequirement>,
     },
     AtomicFence {
@@ -723,7 +727,16 @@ impl TargetUnitOperation {
         &self,
     ) -> Option<(OperationId, &TargetStructuralHomeRequirement)> {
         match self {
-            Self::AtomicAccess {
+            Self::AccessorScalarAccess {
+                psi_operation,
+                transfer:
+                    crate::storage::AccessorTransfer::Structural {
+                        displaced: Some(home),
+                        ..
+                    },
+                ..
+            }
+            | Self::AtomicAccess {
                 psi_operation,
                 outcome_home: Some(home),
                 ..

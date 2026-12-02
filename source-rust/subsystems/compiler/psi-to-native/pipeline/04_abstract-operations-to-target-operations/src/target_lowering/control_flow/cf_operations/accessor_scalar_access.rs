@@ -4,11 +4,12 @@ use crate::target_lowering::dense_id_map::DenseIdMap;
 use crate::target_lowering::unit::known_integers::insert_scalar_home;
 use abstract_operations::{AbstractBoundaryResult, AbstractOperation};
 use semantic_vocabulary::BoundaryMachineId;
+use target_operations::storage::AccessorTransfer;
 use target_operations::{
     BoundaryRealization, BoundarySettlementBinding, BoundarySettlementRealization,
     TargetUnitOperation, TargetUnitScalarHomeRequirement,
 };
-use terminal_psi::TerminalAccessorKind;
+use terminal_psi::{AccessorValue, StructuralAccess, TerminalAccessorKind};
 
 pub(crate) fn lower(
     operation: &AbstractOperation,
@@ -42,7 +43,7 @@ pub(crate) fn lower(
         return Err(invalid!());
     };
     let demand = realization.demand;
-    let [argument] = structural_arguments.as_slice() else {
+    let Some((argument, replacements)) = structural_arguments.split_first() else {
         return Err(invalid!());
     };
     if suspension_crossing.is_some()
@@ -55,33 +56,89 @@ pub(crate) fn lower(
     }
     let location = argument.clone();
     super::references::normalized_source(function, live, types, &location)?;
-    let operand = match (demand.operation, arguments.as_slice()) {
-        (TerminalAccessorKind::Read, []) => None,
-        (TerminalAccessorKind::Write, [value]) => {
-            let source = super::scalar_sources::source(*value, function, live)?;
-            if source.scalar_type() != demand.scalar {
+    let writes = matches!(
+        demand.operation,
+        TerminalAccessorKind::Write | TerminalAccessorKind::Swap
+    );
+    let yields_value = demand.operation != TerminalAccessorKind::Write;
+    let (transfer, result_home) = match demand.value {
+        AccessorValue::Scalar(scalar) => {
+            if !replacements.is_empty() {
                 return Err(invalid!());
             }
-            Some(source)
-        }
-        _ => return Err(invalid!()),
-    };
-    let result_home = match (demand.operation, result) {
-        (TerminalAccessorKind::Read, AbstractBoundaryResult::Scalar(result))
-            if result.scalar_type == demand.scalar =>
-        {
-            let home = TargetUnitScalarHomeRequirement {
-                defining_operation: *psi_operation,
-                source_value: result.value,
-                scalar_type: demand.scalar,
-                shape: crate::target_lowering::scalar_abi::fixed_native_scalar_shape(demand.scalar)
-                    .ok_or_else(|| invalid!())?,
+            let replacement = match (writes, arguments.as_slice()) {
+                (true, [value]) => {
+                    let source = super::scalar_sources::source(*value, function, live)?;
+                    if source.scalar_type() != scalar {
+                        return Err(invalid!());
+                    }
+                    Some(source)
+                }
+                (false, []) => None,
+                _ => return Err(invalid!()),
             };
-            insert_scalar_home(&mut live.integers, &mut live.scalar_homes, home)?;
-            Some(home)
+            let home = match (yields_value, result) {
+                (true, AbstractBoundaryResult::Scalar(result)) if result.scalar_type == scalar => {
+                    let home = TargetUnitScalarHomeRequirement {
+                        defining_operation: *psi_operation,
+                        source_value: result.value,
+                        scalar_type: scalar,
+                        shape: crate::target_lowering::scalar_abi::fixed_native_scalar_shape(
+                            scalar,
+                        )
+                        .ok_or_else(|| invalid!())?,
+                    };
+                    insert_scalar_home(&mut live.integers, &mut live.scalar_homes, home)?;
+                    Some(home)
+                }
+                (false, AbstractBoundaryResult::Unit) => None,
+                _ => return Err(invalid!()),
+            };
+            (AccessorTransfer::Scalar { replacement }, home)
         }
-        (TerminalAccessorKind::Write, AbstractBoundaryResult::Unit) => None,
-        _ => return Err(invalid!()),
+        AccessorValue::Structural(ty) => {
+            if !arguments.is_empty() || !demand.uses_stable_observation() {
+                return Err(invalid!());
+            }
+            let replacement = match (writes, replacements) {
+                (true, [value])
+                    if value.access == StructuralAccess::Owned
+                        && super::references::direct_storage_type(function, live, types, value)
+                            == Some(ty) =>
+                {
+                    Some((
+                        value.clone(),
+                        super::scalar_sources::projection_indices(function, types, live, value)?,
+                    ))
+                }
+                (false, []) => None,
+                _ => return Err(invalid!()),
+            };
+            let displaced = match (yields_value, result) {
+                (true, AbstractBoundaryResult::Structural(result))
+                    if result.structural_type == ty =>
+                {
+                    Some(super::aggregate_results::established_home(
+                        live,
+                        *psi_operation,
+                        result,
+                        types,
+                        function.machine,
+                    )?)
+                }
+                (false, AbstractBoundaryResult::Unit) => None,
+                _ => return Err(invalid!()),
+            };
+            let shape = super::aggregate_results::value_home_layout(ty, types)?.shape();
+            (
+                AccessorTransfer::Structural {
+                    replacement,
+                    displaced,
+                    shape,
+                },
+                None,
+            )
+        }
     };
     operations.push(TargetUnitOperation::AccessorScalarAccess {
         psi_operation: *psi_operation,
@@ -89,7 +146,7 @@ pub(crate) fn lower(
         realization,
         indices: super::scalar_sources::projection_indices(function, types, live, &location)?,
         location,
-        operand,
+        transfer,
         result_home,
     });
     provenance.operations.push(*psi_operation);

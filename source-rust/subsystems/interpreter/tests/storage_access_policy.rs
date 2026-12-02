@@ -295,8 +295,11 @@ mod field_regions {
                 key,
                 FieldAccess::Stable {
                     transfer_width_bits: 32768,
-                    read: true,
-                    write: true,
+                    operations: access_vocabulary::StablePermissions {
+                        read: true,
+                        write: true,
+                        ..Default::default()
+                    },
                     exposure: AccessExposure::Exported,
                 },
             )
@@ -579,14 +582,20 @@ mod plan_validation {
             super::stable_word32_read(AccessExposure::Exported),
             FieldAccess::Stable {
                 transfer_width_bits: 32,
-                read: false,
-                write: true,
+                operations: access_vocabulary::StablePermissions {
+                    read: false,
+                    write: true,
+                    ..Default::default()
+                },
                 exposure: AccessExposure::Exported,
             },
             FieldAccess::Stable {
                 transfer_width_bits: 64,
-                read: true,
-                write: false,
+                operations: access_vocabulary::StablePermissions {
+                    read: true,
+                    write: false,
+                    ..Default::default()
+                },
                 exposure: AccessExposure::Exported,
             },
             super::stable_word32_read(AccessExposure::BindingPrivate),
@@ -731,8 +740,11 @@ mod plan_validation {
                     "status",
                     FieldAccess::Stable {
                         transfer_width_bits: 32,
-                        read: true,
-                        write: true,
+                        operations: access_vocabulary::StablePermissions {
+                            read: true,
+                            write: true,
+                            ..Default::default()
+                        },
                         exposure: AccessExposure::Exported,
                     },
                 )],
@@ -855,8 +867,11 @@ mod plan_validation {
         for access in [
             FieldAccess::Stable {
                 transfer_width_bits: 32,
-                read: false,
-                write: false,
+                operations: access_vocabulary::StablePermissions {
+                    read: false,
+                    write: false,
+                    ..Default::default()
+                },
                 exposure: AccessExposure::Exported,
             },
             FieldAccess::External {

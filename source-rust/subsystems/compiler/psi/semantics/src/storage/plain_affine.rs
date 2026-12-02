@@ -374,6 +374,8 @@ enum WindowBacking {
 }
 
 struct Analysis<'a> {
+    placed_transfers: bool,
+    resolving_formations: Vec<OperationId>,
     module: Option<&'a terminal_psi::TerminalModule>,
     /// The call fences of `module`; `None` exactly when `module` is.
     fences: Option<&'a fences::CallFences<'a>>,
@@ -407,6 +409,7 @@ mod analysis_operations;
 mod entry;
 mod liveness;
 mod permissions;
+mod placed;
 mod regions;
 mod walk;
 

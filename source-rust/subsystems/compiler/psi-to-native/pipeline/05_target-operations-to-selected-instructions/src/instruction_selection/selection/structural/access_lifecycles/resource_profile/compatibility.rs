@@ -311,11 +311,11 @@ fn effective_alignment(
         }
         FieldAccess::Stable {
             transfer_width_bits,
-            read,
-            write,
+            operations,
             ..
         } => {
-            let supplied = stable_permits(emission, builder, layout, region, *read, *write)?;
+            let (read, write) = operations.supply_requirements();
+            let supplied = stable_permits(emission, builder, layout, region, read, write)?;
             let bytes = u64::from(*transfer_width_bits / 8);
             let alignment =
                 emission.constant(builder, if bytes.is_power_of_two() { bytes } else { 1 })?;
@@ -739,10 +739,8 @@ fn assess_cell(
                 count,
                 end,
                 if region.observation() == access_vocabulary::ObservationModel::Stable {
-                    CoverageDemand::Stable {
-                        read: region.permits_read(),
-                        write: region.permits_write(),
-                    }
+                    let (read, write) = region.permissions().ordinary().supply_requirements();
+                    CoverageDemand::Stable { read, write }
                 } else {
                     CoverageDemand::Repeated(region)
                 },

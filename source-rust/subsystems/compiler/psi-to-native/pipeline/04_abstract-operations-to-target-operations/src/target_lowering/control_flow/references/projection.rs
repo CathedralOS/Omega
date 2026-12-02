@@ -314,7 +314,7 @@ pub(super) fn source_contract(
         .map(|leaf| leaf.carrier_type)
 }
 
-pub(super) fn direct_storage_type(
+pub(crate) fn direct_storage_type(
     function: &AbstractFunction,
     live: &LiveDefinitions,
     types: &StructuralTypeLookup<'_>,

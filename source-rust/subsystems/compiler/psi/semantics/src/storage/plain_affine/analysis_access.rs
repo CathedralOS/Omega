@@ -98,6 +98,73 @@ impl<'a> Analysis<'a> {
                     return Ok(WindowBacking::Alternatives(homes));
                 }
             };
+        if self.placed_transfers
+            && family.iter().any(|origin| {
+                matches!(
+                    origin,
+                    crate::descriptor_results::DescriptorCallOrigin::AccessFormation { .. }
+                )
+            })
+        {
+            let mut targets = Vec::new();
+            let unique = family.len() == 1;
+            for origin in family {
+                let crate::descriptor_results::DescriptorCallOrigin::AccessFormation {
+                    machine: origin_machine,
+                    operation,
+                    projection,
+                    ..
+                } = origin
+                else {
+                    return Err(unresolved());
+                };
+                let Some((block, at, source)) = body.blocks.iter().find_map(|block| {
+                    block
+                        .operations
+                        .iter()
+                        .enumerate()
+                        .find_map(|(at, op)| match &op.kind {
+                            terminal_psi::OperationKind::EstablishAccessReference {
+                                source,
+                                resident: None,
+                            } if origin_machine == machine && op.id == operation => {
+                                Some((block.id, at, source))
+                            }
+                            _ => None,
+                        })
+                }) else {
+                    // A resident extent names remote storage, never the fields of
+                    // the extent descriptor. It cannot supply a local vacancy.
+                    if restoring_reference.is_some() {
+                        continue;
+                    }
+                    return Err(unresolved());
+                };
+                if self.resolving_formations.contains(&operation) {
+                    return Err(unresolved());
+                }
+                let mut suffix = projection.captured_storage_path().ok_or_else(unresolved)?;
+                suffix.extend_from_slice(trailing_path);
+                let at = u32::try_from(at)
+                    .map_err(|_| Error::malformed("access formation position overflows"))?;
+                let used_at = self.position.replace((block, at));
+                self.resolving_formations.push(operation);
+                let backing = self.backings(state, source.place, &source.path, site, None);
+                self.resolving_formations.pop();
+                self.position = used_at;
+                let backing = backing?;
+                let exact = matches!(backing, WindowBacking::Exact(_));
+                for (owner, path) in backing.targets() {
+                    let mut path = path.clone();
+                    path.extend_from_slice(&suffix);
+                    targets.push((*owner, path));
+                }
+                if unique && exact {
+                    return Ok(WindowBacking::Exact(targets.pop().ok_or_else(unresolved)?));
+                }
+            }
+            return Ok(WindowBacking::Alternatives(targets));
+        }
         family
             .into_iter()
             .filter_map(|origin| {

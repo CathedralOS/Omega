@@ -1571,6 +1571,17 @@ as its result type, independently projected exact nominal owner and callable
 identity. Receiving joins that coordinate to both identities; matching a
 profile's shape does not identify its issuer. Source proof/admission authenticates
 the projection itself; these consistency joins do not replace it.
+
+Section 15 field plans encode each accessor as a boundary id and a `u8`
+operation (0 read, 1 take, 2 write, 3 swap). The validated placement's
+Stable scalar field (tag 1) carries its `u16` transfer width, two operation
+bytes and exposure. Bit 0 of the first byte grants read and bit 1 grants
+take. Bit 0 of the second grants write and bit 1 grants swap. A repeated
+region (tag 5) keeps separate read and take Booleans followed by that same
+write/swap byte. Higher bits reject. Only Stable regions admit swap, and
+External regions cannot grant both read and take. Existing scalar read/write
+and region read/take/write decisions retain their original bytes.
+
 Lifecycle plans retain every represented schema field in normalized access-slot
 order, including inaccessible fields. Erased and zero-byte children stay in
 semantic custody but have no image entry; field-view accessors are not the
@@ -2461,9 +2472,10 @@ A present domain access policy carries the complete runtime schema image,
 optional issuance callers, counted reader and writer rules, observations and
 service reach. Each rule retains its exact schema region and optional structural
 path. A caller retains its required flag, three description byte strings and
-establishment route. An observation retains its presence, model (stable,
-external or atomic), full read/take/write/atomic permissions and exported or
-binding-private exposure. These saved rules participate in the same canonical
+establishment route. An observation retains its presence, model, permissions
+and exported or binding-private exposure. Domain tags 0 and 3 both denote
+Stable. Tag 3 also grants swap. The following read, take and write bytes remain
+Booleans in this record. Tags 1 and 2 denote External and Atomic respectively. These saved rules participate in the same canonical
 domain encoding for artifact transport and downstream identity checks; receiving
 cannot replace a missing rule or source identity with permission.
 

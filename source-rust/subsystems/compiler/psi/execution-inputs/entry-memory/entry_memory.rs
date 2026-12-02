@@ -180,7 +180,7 @@ pub fn admit_private_entry_ram(
     {
         let mut atomic_changes = permissions.atomic;
         atomic_changes.load = false;
-        if permissions.write || permissions.take || atomic_changes.any() {
+        if permissions.write || permissions.take || permissions.swap || atomic_changes.any() {
             changed_slots.push(key.slot());
         }
     }

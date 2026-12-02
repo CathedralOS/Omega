@@ -78,6 +78,17 @@ impl<'a> Analysis<'a> {
         if matches!(operation.kind, Op::DecomposeStructuralValue { .. }) {
             return Ok(());
         }
+        if self.placed_transfers
+            && let Some(accessor) = self
+                .module
+                .and_then(|module| placed::stable_accessor(module, &operation.kind))
+        {
+            self.placed_operation(state, operation, accessor, settled)?;
+            if let Some(result) = operation.result.as_structural() {
+                self.establish(state, result.place, true)?;
+            }
+            return Ok(());
+        }
         for argument in terminal_psi::call_structural_arguments(&operation.kind) {
             self.restore_reference_leaves(state, argument.place, &argument.path, site)?;
         }

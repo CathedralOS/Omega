@@ -1668,6 +1668,8 @@ fn owned_analysis(types: &[StructuralTypeDeclaration]) -> Analysis<'_> {
         fences: None,
         types,
         dispositions: vec![Some(true); types.len()],
+        placed_transfers: false,
+        resolving_formations: Vec::new(),
         borrowed_headers: Vec::new(),
         roots: vec![Some(Root {
             structural_type: StructuralTypeId::new(1).unwrap(),
