@@ -71,7 +71,7 @@ ensures result < 64
     transition { _ -> chase(sets, element, element) }
 
     machine chase(sets: @mutable DisjointSet, element: u64, cursor: u64) -> u64
-    terminates by (sets.rank[cursor] as -|numeric_policy|::Wrapping, 18446744073709551615u64) -> Nat::BoundedDistance
+    terminates by (sets.rank[cursor] as - |numeric_policy|::Wrapping, 18446744073709551615u64) -> Nat::BoundedDistance
     requires ranked_prefix(sets, 64)
     ensures ranked_prefix(sets, 64)
     ensures result < 64
@@ -84,7 +84,7 @@ ensures result < 64
     }
 
     machine step(sets: @mutable DisjointSet, element: u64, cursor: u64, next: u64) -> u64
-    terminates by (sets.rank[cursor] as -|numeric_policy|::Wrapping, 18446744073709551615u64) -> Nat::BoundedDistance
+    terminates by (sets.rank[cursor] as - |numeric_policy|::Wrapping, 18446744073709551615u64) -> Nat::BoundedDistance
     requires ranked_prefix(sets, 64)
     requires next == (sets.parent[cursor] as -Element) && next != cursor
     ensures ranked_prefix(sets, 64)
@@ -97,7 +97,7 @@ ensures result < 64
     }
 
     machine compress(sets: @mutable DisjointSet, cursor: u64, root: u64) -> u64
-    terminates by (sets.rank[cursor] as -|numeric_policy|::Wrapping, 18446744073709551615u64) -> Nat::BoundedDistance
+    terminates by (sets.rank[cursor] as - |numeric_policy|::Wrapping, 18446744073709551615u64) -> Nat::BoundedDistance
     requires ranked_prefix(sets, 64)
     ensures ranked_prefix(sets, 64)
     ensures result < 64
@@ -109,7 +109,7 @@ ensures result < 64
     }
 
     machine compress_step(sets: @mutable DisjointSet, cursor: u64, root: u64) -> u64
-    terminates by (sets.rank[cursor] as -|numeric_policy|::Wrapping, 18446744073709551615u64) -> Nat::BoundedDistance
+    terminates by (sets.rank[cursor] as - |numeric_policy|::Wrapping, 18446744073709551615u64) -> Nat::BoundedDistance
     requires ranked_prefix(sets, 64)
     ensures ranked_prefix(sets, 64)
     ensures result < 64
