@@ -427,74 +427,95 @@ impl<'a> Prover<'a> {
             }
         }
 
-        let mut push_unique = |dep: (ValueId, Direction)| {
+        fn push_unique(
+            out: &mut Vec<(ValueId, Direction)>,
+            value: ValueId,
+            dep: (ValueId, Direction),
+        ) {
             if dep.0 != value && !out.contains(&dep) {
                 out.push(dep);
             }
-        };
+        }
+
+        fn push_expression_deps(
+            out: &mut Vec<(ValueId, Direction)>,
+            value: ValueId,
+            direction: Direction,
+            expression: &ScalarTerm,
+        ) {
+            match expression {
+                ScalarTerm::ExactIntegerAdd { left, right, .. } => {
+                    if let ScalarTerm::Value { id, .. } = left.as_ref() {
+                        push_unique(out, value, (*id, direction));
+                    }
+                    if let ScalarTerm::Value { id, .. } = right.as_ref() {
+                        push_unique(out, value, (*id, direction));
+                    }
+                }
+                ScalarTerm::ExactIntegerSubtract { left, right, .. } => {
+                    if let ScalarTerm::Value { id, .. } = left.as_ref() {
+                        push_unique(out, value, (*id, direction));
+                    }
+                    if let ScalarTerm::Value { id, .. } = right.as_ref() {
+                        push_unique(out, value, (*id, direction.opposite()));
+                    }
+                }
+                ScalarTerm::IntegerWiden { operand: inner, .. }
+                | ScalarTerm::IntegerExactCast { operand: inner, .. } => {
+                    if let ScalarTerm::Value { id, .. } = inner.as_ref() {
+                        push_unique(out, value, (*id, direction));
+                    }
+                }
+                ScalarTerm::ExactIntegerShiftLeft {
+                    value: inner,
+                    count,
+                    ..
+                } => {
+                    if let ScalarTerm::Value { id, .. } = inner.as_ref() {
+                        push_unique(out, value, (*id, direction));
+                    }
+                    if let ScalarTerm::Value { id, .. } = count.as_ref() {
+                        push_unique(out, value, (*id, Direction::Upper));
+                        push_unique(out, value, (*id, Direction::Lower));
+                    }
+                }
+                _ => {
+                    expression.visit_value_ids(|id| {
+                        push_unique(out, value, (id, direction));
+                        push_unique(out, value, (id, direction.opposite()));
+                        true
+                    });
+                }
+            }
+        }
 
         let mut cursor = BoundFactCursor::default();
         while let Some(index) = self.bound_facts.next(value, &mut cursor) {
             let axiom = self.facts[index].axiom;
             match self.facts[index].proposition() {
-                Proposition::Equal(output, expression) if output == &subject && axiom.is_some() => {
-                    match expression {
-                        ScalarTerm::ExactIntegerAdd { left, right, .. } => {
-                            if let ScalarTerm::Value { id, .. } = left.as_ref() {
-                                push_unique((*id, direction));
-                            }
-                            if let ScalarTerm::Value { id, .. } = right.as_ref() {
-                                push_unique((*id, direction));
-                            }
-                        }
-                        ScalarTerm::ExactIntegerSubtract { left, right, .. } => {
-                            if let ScalarTerm::Value { id, .. } = left.as_ref() {
-                                push_unique((*id, direction));
-                            }
-                            if let ScalarTerm::Value { id, .. } = right.as_ref() {
-                                push_unique((*id, direction.opposite()));
-                            }
-                        }
-                        ScalarTerm::IntegerWiden { operand: inner, .. }
-                        | ScalarTerm::IntegerExactCast { operand: inner, .. } => {
-                            if let ScalarTerm::Value { id, .. } = inner.as_ref() {
-                                push_unique((*id, direction));
-                            }
-                        }
-                        ScalarTerm::ExactIntegerShiftLeft {
-                            value: inner,
-                            count,
-                            ..
-                        } => {
-                            if let ScalarTerm::Value { id, .. } = inner.as_ref() {
-                                push_unique((*id, direction));
-                            }
-                            if let ScalarTerm::Value { id, .. } = count.as_ref() {
-                                push_unique((*id, Direction::Upper));
-                                push_unique((*id, Direction::Lower));
-                            }
-                        }
-                        _ => {
-                            for operand in expression.operands() {
-                                if let ScalarTerm::Value { id, .. } = operand {
-                                    push_unique((*id, direction));
-                                    push_unique((*id, direction.opposite()));
-                                }
-                            }
-                        }
-                    }
+                Proposition::Equal(output, expression)
+                    if output == &subject && (axiom.is_some() || !is_bare_scalar(expression)) =>
+                {
+                    push_expression_deps(out, value, direction, expression);
+                }
+                Proposition::Equal(expression, output)
+                    if output == &subject && axiom.is_none() && !is_bare_scalar(expression) =>
+                {
+                    push_expression_deps(out, value, direction, expression);
                 }
                 Proposition::LessOrEqual(near, far) | Proposition::LessThan(near, far) => {
-                    if direction == Direction::Upper
-                        && near == &subject
-                        && let ScalarTerm::Value { id, .. } = far
-                    {
-                        push_unique((*id, Direction::Upper));
-                    } else if direction == Direction::Lower
-                        && far == &subject
-                        && let ScalarTerm::Value { id, .. } = near
-                    {
-                        push_unique((*id, Direction::Lower));
+                    if direction == Direction::Upper && near == &subject {
+                        if let ScalarTerm::Value { id, .. } = far {
+                            push_unique(out, value, (*id, Direction::Upper));
+                        } else if !is_bare_scalar(far) {
+                            push_expression_deps(out, value, direction, far);
+                        }
+                    } else if direction == Direction::Lower && far == &subject {
+                        if let ScalarTerm::Value { id, .. } = near {
+                            push_unique(out, value, (*id, Direction::Lower));
+                        } else if !is_bare_scalar(near) {
+                            push_expression_deps(out, value, direction, near);
+                        }
                     }
                 }
                 Proposition::Equal(left, right)
@@ -505,11 +526,11 @@ impl<'a> Prover<'a> {
                     if left == &subject
                         && let ScalarTerm::Value { id, .. } = right
                     {
-                        push_unique((*id, direction));
+                        push_unique(out, value, (*id, direction));
                     } else if right == &subject
                         && let ScalarTerm::Value { id, .. } = left
                     {
-                        push_unique((*id, direction));
+                        push_unique(out, value, (*id, direction));
                     }
                 }
                 _ => {}
@@ -1128,6 +1149,13 @@ impl<'a> Prover<'a> {
                     Direction::Upper => (&left, &right),
                     Direction::Lower => (&right, &left),
                 };
+                // Only `subject`, exact constant offsets, or monotone add/sub chains
+                // can extract a bound on `subject` after `compound_limit_as_le`.
+                // Skip non-extractable compound terms (such as policy ops) before
+                // recursing on `limit_side`, preventing deep dead-end chains.
+                if !Self::open_side_can_bound_subject(open_side, subject, integer, direction) {
+                    return None;
+                }
                 let (m_val, le_proof) = self.compound_limit_as_le(
                     open_side, limit_side, order, subject, integer, direction, current,
                 )?;
@@ -1151,6 +1179,37 @@ impl<'a> Prover<'a> {
                 self.monotone_open_bound(open_side, le_proof, subject, integer, m_val, direction)
             })
             .reduce(|best, next| direction.tighter(integer, best, next))
+    }
+
+    fn below_compound_can_reach(term: &ScalarTerm, sub: &ScalarTerm) -> bool {
+        let ScalarTerm::ExactIntegerAdd {
+            scalar_type,
+            left,
+            right,
+        } = term
+        else {
+            return false;
+        };
+        scalar_type.is_computational()
+            && [left.as_ref(), right.as_ref()]
+                .into_iter()
+                .any(|branch| branch == sub || Self::below_compound_can_reach(branch, sub))
+    }
+
+    fn open_side_can_bound_subject(
+        open_side: &ScalarTerm,
+        subject: &ScalarTerm,
+        integer: IntegerType,
+        direction: Direction,
+    ) -> bool {
+        open_side == subject
+            || exact_constant_offset(open_side, subject, integer).is_some()
+            || match direction {
+                Direction::Upper => Self::below_compound_can_reach(open_side, subject),
+                Direction::Lower => {
+                    Self::upper_subterm_can_reach(open_side, |candidate| candidate == subject)
+                }
+            }
     }
 
     /// Turns the selected order (`open_side R limit_side` for `Upper`, or
