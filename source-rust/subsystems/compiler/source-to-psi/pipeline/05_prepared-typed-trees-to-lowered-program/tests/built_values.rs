@@ -506,3 +506,40 @@ fn a_record_literal_field_of_the_other_lifetime_is_rejected() {
         "{refusal:?}"
     );
 }
+
+/// A record literal whose declared record has region parameters keeps its
+/// elided region even when no expected type supplies it, so cleanup
+/// (`dropped by release_keeper<'storage>`) lowers and checks its entry
+/// contract (`keeper.code == 7`) on the positive twin and refuses `code: 6`
+/// on the negative twin.
+#[test]
+fn a_record_literal_preserves_elided_region_parameters_for_cleanup() {
+    let program = |code: u64| {
+        format!(
+            "data Counter {{ value: u64; }} \
+             data Keeper<'storage> dropped by release_keeper<'storage> {{ \
+                 output: @'storage mutable Counter; code: u64; \
+             }} \
+             machine release_keeper<'storage>(keeper: Keeper<'storage>) requires keeper.code == 7 {{ \
+                 let Keeper {{ output, code }} = move keeper; \
+                 output.value = code; \
+             }} \
+             machine observe(keeper: @Keeper) {{}} \
+             machine check(output: @Counter) {{}} \
+             machine main() {{ \
+                 let mutable output: Counter = Counter {{ value: 0 }}; \
+                 observe(@Keeper {{ output: @mutable output, code: {code} }}); \
+                 check(@output); \
+             }}"
+        )
+    };
+    Program::of(&program(7)).judged(|_| {}).accepted();
+    let rejection = Program::of(&program(6)).judged(|_| {}).rejected();
+    assert!(
+        rejection
+            .unproved
+            .iter()
+            .any(|item| item.starts_with("CallRequirement")),
+        "{rejection:?}"
+    );
+}

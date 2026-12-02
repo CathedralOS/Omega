@@ -391,16 +391,21 @@ impl<'t> Program<'t> {
                 }
             } else {
                 // A reference produced here (including the inner @ in @@x) or a
-                // fresh structural call result (such as `@make_choice()`) has
-                // its own owned storage. Borrowing that complete value gives it
-                // an invocation-owned home, with the normal temporary lifetime.
+                // fresh owned structural value (such as `@make_choice()` or
+                // `@Keeper { ... }`) has its own owned storage. Borrowing that
+                // complete value gives it an invocation-owned home, with the
+                // normal temporary lifetime.
                 let is_root = std::ptr::eq(root, &place);
                 let temporary_reference = self.reference_referent(id, expected)?.is_some();
-                let temporary_call = matches!(place.kind, ExpressionKind::Call { .. })
-                    && matches!(place.result, Some(ValueType::Record(..)));
+                let temporary_structural = matches!(
+                    place.kind,
+                    ExpressionKind::Call { .. }
+                        | ExpressionKind::Record { .. }
+                        | ExpressionKind::Case { .. }
+                ) && matches!(place.result, Some(ValueType::Record(..)));
                 if !explicit
                     || !is_root
-                    || (!temporary_reference && !temporary_call)
+                    || (!temporary_reference && !temporary_structural)
                     || !self.same_type(place.result, expected)
                 {
                     return unserved("borrow of a value that is not a place");

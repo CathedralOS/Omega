@@ -574,6 +574,7 @@ impl Lowering<'_> {
                 }
                 let has_later_argument = Some(position) != last_runtime_argument;
                 let lent = continuing!(self.lend(place, *access, has_later_argument));
+                let lent_root = lent.argument.0;
                 evaluated.actuals.push(Actual::Place(lent.place));
                 evaluated.structural.push(lent.argument);
                 evaluated.loans.push(CallLoan {
@@ -583,6 +584,14 @@ impl Lowering<'_> {
                     lender: lent.lender,
                 });
                 evaluated.homes.extend(lent.temporary);
+                if lent.temporary.is_none()
+                    && matches!(place.kind, ExpressionKind::OwnedTemporary { .. })
+                    && signature
+                        .result
+                        .is_none_or(|result| matches!(result, ValueType::Scalar(..)))
+                {
+                    evaluated.homes.push(lent_root);
+                }
                 continue;
             }
             match argument.result {
