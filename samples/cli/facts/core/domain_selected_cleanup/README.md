@@ -10,6 +10,22 @@ reference through transport, then writes 7 to the original backing exactly once.
 Every standard place copies this sentence. The observer traps unless the original
 Counter contains value 7 and invocation count 1 after normal cleanup.
 
+## Qualifying the current family
+
+The nine positive programs check the original `Counter` after the selected
+`release_keeper<'storage>` runs. Each must observe value 7 and invocation
+count 1, then exit 0 in both the native executable and Psi. Each matching
+`invalid_*` directory pins the diagnostic fragments for its own refusal in
+`sample.json`. The source check must exit 1 and report every pinned fragment.
+
+Run the gate from the checkout root on a matching host:
+
+```sh
+mbx xtask sample-gate --filter samples/cli/facts/core/domain_selected_cleanup --out build/domain-selected-cleanup.json < /dev/null
+```
+
+## Historical results
+
 Candidate 33, built from `f2fcf548c9e66e4499ecd5621ede1ad010624262` with
 optimization level 1, passes all nine positive places with native exit 0 and
 Terminal interpreter exit 0 on Linux x86-64. Each corresponding invalid twin
