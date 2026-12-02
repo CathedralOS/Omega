@@ -40,6 +40,8 @@ must remain distinguished from fresh reference-chain execution.
 
 [The compiled VM peer](compiled-alpha.md) explicitly reuses these retained
 sources. That reuse grants this architecture no preferred or selected status.
+[Windows x64 gate observations](windows-x64.md) record measured Git Bash execution
+across Alpha, Beta, Gamma, Delta, Epsilon, and `omega-*` customers.
 [Optional proof research](../../../tests/bootstrap/proofs/README.md) does not gate construction.
 
 ## Earlier Delta compiler measurements

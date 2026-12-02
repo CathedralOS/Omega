@@ -129,6 +129,7 @@ do
   rmdir "$FIXTURE_ROOT/bootstrap/$rung/nested"
 done
 git -C "$FIXTURE_ROOT" init -q
+git -C "$FIXTURE_ROOT" config core.longpaths true
 git -C "$FIXTURE_ROOT" add .
 expect_result accepted 'checkout with empty owner directories'
 reject_list_member epsilon/compiler/runtime/pure.parts runtime/absent.delta \

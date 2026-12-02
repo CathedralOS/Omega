@@ -34,13 +34,18 @@ file offset 32,768.
 
 The Windows PE listing keeps the same file offsets.
 The semantic memory section is gone entirely: `.data` shrinks to the registers
-and I/O scratch page (`VirtualSize` and `SizeOfUninitializedData` are
+and host scratch page (`VirtualSize` and `SizeOfUninitializedData` are
 `0x1000`), the tape section returns to RVA `0x4000`, the loader's absolute tape
-address is `0x140004000`, and `SizeOfImage` is `0x1004000`. The loader calls
-`kernel32!VirtualAlloc(NULL, 0x2000000000, MEM_COMMIT|MEM_RESERVE,
-PAGE_READWRITE)` through a fourth import entry, traps on a null return, and
-keeps `MEMSIZE`/`MEMSIZE-8` in callee-saved `r13`/`r14` because `imm32` cannot
-encode the extent. The tape hole still begins at file offset `0x1400`.
+address is `0x140004000`, and `SizeOfImage` is `0x1004000`. The loader reserves
+the 128 GiB extent with `kernel32!VirtualAlloc(NULL, 0x2000000000, MEM_RESERVE,
+PAGE_NOACCESS)` without charging the system commit limit upfront, installs a
+vectored exception handler via `kernel32!AddVectoredExceptionHandler` that
+demand-commits touched 1 MiB chunks (`PAGE_READONLY` in a two-slot zero ring
+released with `kernel32!VirtualFree(..., MEM_DECOMMIT)` for read-only scans, and
+permanent `PAGE_READWRITE` on write), traps on any allocation or registration
+failure, and keeps `MEMSIZE`/`MEMSIZE-8` in callee-saved `r13`/`r14` because
+`imm32` cannot encode the extent. The tape hole still begins at file offset
+`0x1400`.
 Windows execution is measured: the container reconstructs exactly and executes,
 and its divide/remainder handlers carry the same divisor pre-check as the other
 seeds — this host would deliver a hardware `#DE` as `0xC0000094`/`0xC0000095`,
@@ -163,7 +168,7 @@ repository bytes, separate from their realization/conformance obligations:
 | Container | Bytes | SHA-256 |
 | --- | ---: | --- |
 | `alpha_arm64_macos` | 16,844,016 | `a8a198082d00458c2645ca388e07dc814166f4380f2a42104724e6185763624b` |
-| `alpha_x64_windows.exe` | 16,782,336 | `e2556e507167f75ce2bb276e855d5f9c77823a69585f3d30c16e1cdfbbb6eb66` |
+| `alpha_x64_windows.exe` | 16,782,336 | `4bf1f4ebc5d5daf4f4ad5636d8778650c88bc439940223f143e072f8d657fe60` |
 | `alpha_x64_linux` | 16,789,856 | `39ccffa0303d07c0c1fee7dc40ded00e0e667b311836cdbced2768f868b775b1` |
 
 | Retained files | Direct role | Deletion condition |
