@@ -396,6 +396,17 @@ impl TypedTrees {
         }
         let matches_actual = |actual| -> Result<bool, &'static str> {
             let table = &self.type_reference_table;
+            // type_symbol peels references. While visiting @T we also visit T;
+            // the pointee cannot be a copy of the supplied reference operand.
+            let is_reference = |handle| {
+                matches!(
+                    table.type_reference(table.unconstrained_type_reference(handle)),
+                    crate::source_state::types::TypeReferenceNode::Reference { .. }
+                )
+            };
+            if is_reference(actual) != is_reference(reference) {
+                return Ok(false);
+            }
             let same_alias_applications = table.type_alias_applications(actual).count()
                 == table.type_alias_applications(reference).count()
                 && table
