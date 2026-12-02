@@ -338,7 +338,7 @@ Running the 256-byte input through the direct Delta interpreter exceeded a
 used the same Delta and Epsilon sources. The portable Omega compilation request reached the 300-second limit with empty output on this direct route. [Lexer source](../../../bootstrap/omega/compiler/source-to-tokens/byte_classes.epsilon) ·
 [Test entry](../../../tests/bootstrap/independent/epsilon/lexical_main.epsilon)
 
-The [interpreted route](interpreted.md), [compiled Alpha route](compiled-alpha.md) and [native route](native.md) record the construction steps and limits. The [Gamma host comparison](gamma-hosts.md) gives commands to reproduce the four host/target combinations.
+The [interpreted route](interpreted.md), [compiled Alpha route](compiled-alpha.md), [native route](native.md), and [Windows x64 gate observations](windows-x64.md) record the construction steps, host prerequisites, and limits. The [Gamma host comparison](gamma-hosts.md) gives commands to reproduce the four host/target combinations.
 
 ## What the comparisons exercise
 

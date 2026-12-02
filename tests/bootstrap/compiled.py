@@ -35,10 +35,14 @@ def invoke(command, data, seconds, *, cwd=None, env=None):
         try:
             stdout, stderr = proc.communicate(data, timeout=seconds)
         except (subprocess.TimeoutExpired, KeyboardInterrupt):
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+            else:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
             proc.communicate()
             raise
     if proc.returncode or stderr:
@@ -47,8 +51,14 @@ def invoke(command, data, seconds, *, cwd=None, env=None):
 
 
 def shell(script, *args, seconds=None):
-    command = ["sh", "-eu", "-c", script, "compiled-vm", *map(str, args)]
-    env = {**os.environ, "OMEGA_REPO_ROOT": str(ROOT)}
+    def _arg(value):
+        if os.name == "nt" and isinstance(value, Path):
+            return value.as_posix()
+        return str(value)
+
+    command = ["sh", "-eu", "-c", script, "compiled-vm", *(_arg(a) for a in args)]
+    repo_root = ROOT.as_posix() if os.name == "nt" else str(ROOT)
+    env = {**os.environ, "OMEGA_REPO_ROOT": repo_root}
     if seconds is None:
         subprocess.run(command, cwd=ROOT, env=env, check=True)
     else:
@@ -188,7 +198,10 @@ def controls(work, evaluator, compiler, realize=stamp, invalid=Invalid, *, secon
 
 
 def pack(manifest, output, prefix=None):
-    binary = os.environ.get("OMEGA_XTASK_BIN") or str(ROOT / "target" / "debug" / "xtask")
+    default_name = "xtask.exe" if os.name == "nt" else "xtask"
+    binary = os.environ.get("OMEGA_XTASK_BIN") or str(ROOT / "target" / "debug" / default_name)
+    if os.name == "nt" and not os.access(binary, os.X_OK) and os.access(binary + ".exe", os.X_OK):
+        binary = binary + ".exe"
     if not os.access(binary, os.X_OK):
         raise SystemExit(f"bootstrap artifact: xtask binary is not executable at {binary}")
     command = [binary, "source-closure", str(ROOT / manifest), str(output)]
@@ -317,7 +330,7 @@ def omega_control_customer(work, timeout):
     """Compile the repository lexer predicates and execute scalar controls."""
     closure = pack("bootstrap/omega/compiler/omega_compiler.epsilon.sources", work / "bootstrap-compiler.epsilon")
     gate = ROOT / "tests/bootstrap/conformance/omega"
-    frontend = ROOT / "source/subsystems/compiler/source_to_psi"
+    frontend = ROOT / "source/subsystems/compiler/source-to-psi"
     stage = frontend / "pipeline/source_files_to_tokens"
     lexer = (stage / "lexer.omg").read_bytes()
     digits = (stage / "digits.omg").read_bytes()
@@ -362,7 +375,7 @@ def omega_control_customer(work, timeout):
 
 def omega_storage_program():
     gate = ROOT / "tests/bootstrap/conformance/omega"
-    source_files = ROOT / "source/subsystems/compiler/source_to_psi/representations/source_files/source.omg"
+    source_files = ROOT / "source/subsystems/compiler/source-to-psi/representations/source_files/source.omg"
     construction = (ROOT / "source/application/construction/main.omg").read_bytes()
     start = construction.index(b"data ConstructionInput {")
     end = construction.index(b"\n}", start) + 2
@@ -412,8 +425,8 @@ def omega_utf8_customer(work, timeout, batch=None):
     """Compile the real UTF-8 decoder and execute arithmetic/trap boundaries."""
     closure = pack("bootstrap/omega/compiler/omega_compiler.epsilon.sources", work / "bootstrap-compiler.epsilon")
     gate = ROOT / "tests/bootstrap/conformance/omega"
-    unit = (ROOT / "source/subsystems/compiler/source_to_psi/representations/source_files/source.omg").read_bytes()
-    lexer = (ROOT / "source/subsystems/compiler/source_to_psi/pipeline/source_files_to_tokens/lexer.omg").read_bytes()
+    unit = (ROOT / "source/subsystems/compiler/source-to-psi/representations/source_files/source.omg").read_bytes()
+    lexer = (ROOT / "source/subsystems/compiler/source-to-psi/pipeline/source_files_to_tokens/lexer.omg").read_bytes()
     declarations = []
     for source, markers in ((unit, (b"public data SourceId ", b"public data SourceUnit\n",
                                     b"machine source_unit_append(", b"machine source_unit_byte_or_nul(")),
@@ -429,10 +442,10 @@ def omega_utf8_customer(work, timeout, batch=None):
     # Fresh evaluator processes bound cumulative immutable allocation without
     # changing compiler inputs or the lifetime of any refusal/reset sequence.
     # Batch 13 exercises the hex conversion used by the product lexer.
-    digits = (ROOT / "source/subsystems/compiler/source_to_psi/pipeline/source_files_to_tokens/digits.omg").read_bytes()
+    digits = (ROOT / "source/subsystems/compiler/source-to-psi/pipeline/source_files_to_tokens/digits.omg").read_bytes()
     start = digits.index(b"machine hex_digit_value(")
     end = digits.index(b"\n}", start) + 2
-    loans = (ROOT / "source/subsystems/compiler/source_to_psi/pipeline/typed_trees_to_checked_trees/loans.omg").read_bytes()
+    loans = (ROOT / "source/subsystems/compiler/source-to-psi/pipeline/typed_trees_to_checked_trees/loans.omg").read_bytes()
     entry = loans.index(b"public machine holds_references(")
     traversal = loans.index(b"machine walk_reference_types(", entry)
     end_traversal = loans.index(b"\n}", traversal) + 2
@@ -476,8 +489,9 @@ def omega_utf8_customer(work, timeout, batch=None):
         assert status == 0 and observation[:5] == bytes(5), (selected, status, observation[:80])
         offset = 5
         first = sum(map(len, expected_batches[:selected]))
-        # -4 is Alpha's Linux SIGILL Trap, not an authored process exit.
-        # Wire marker zero requires independent observation of the signal.
+        # -4 is Alpha's Linux SIGILL Trap (0xC000001D / -1073741795 on Windows),
+        # not an authored process exit. Wire marker zero requires independent
+        # observation of the signal.
         for index, expected in enumerate(expected_batches[selected], first):
             assert offset + 5 <= len(observation), ("truncated artifact frame", index)
             code = observation[offset]
@@ -490,7 +504,11 @@ def omega_utf8_customer(work, timeout, batch=None):
             tape.write_bytes(observation[offset:offset + length])
             offset += length
             stamp(tape, executable)
-            assert execute(executable, timeout=timeout) == (expected, b""), index
+            status_out, stdout_out = execute(executable, timeout=timeout)
+            if expected == -4 and os.name == "nt":
+                assert status_out in (0xC000001D, -1073741795) and stdout_out == b"", (index, status_out, stdout_out)
+            else:
+                assert (status_out, stdout_out) == (expected, b""), (index, status_out, stdout_out)
         assert offset == len(observation), "unexpected publication after the final artifact"
         print(f"Omega UTF-8 batch {selected}: {len(expected_batches[selected])} executables passed; {time.monotonic()-started:.3f}s", flush=True)
     if batch is None:

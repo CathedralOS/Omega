@@ -48,6 +48,8 @@ REQUIRED_KERNEL32_IMPORTS = {
     b"readfile": b"ReadFile",
     b"writefile": b"WriteFile",
     b"virtualalloc": b"VirtualAlloc",
+    b"virtualfree": b"VirtualFree",
+    b"addvectoredexceptionhandler": b"AddVectoredExceptionHandler",
 }
 
 MACHO_MAGIC_64 = 0xFEEDFACF

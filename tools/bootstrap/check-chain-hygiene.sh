@@ -64,7 +64,7 @@ for required in \
   "$OMEGA_PATH_OMEGA_D" \
   "$OMEGA_PATH_OMEGA_COMPILER" \
   "$OMEGA_REPO_ROOT/source/library" \
-  "$OMEGA_REPO_ROOT/source/subsystems/compiler/source_to_psi"
+  "$OMEGA_REPO_ROOT/source/subsystems/compiler/source-to-psi"
 do
   [ -d "$required" ] || fail "required owner is absent: $required"
 done
