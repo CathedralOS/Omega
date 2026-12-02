@@ -331,9 +331,12 @@ impl<'p> Converter<'p, '_> {
             IntegerMathTerm::Multiply(left, right) => {
                 binary(self, vocabulary.multiply, left, right)
             }
-            IntegerMathTerm::ShiftLeft { .. } => {
-                Err(unserved(id, "clause over indexed data with a shift"))
-            }
+            IntegerMathTerm::ShiftLeft { .. }
+            | IntegerMathTerm::Quotient(..)
+            | IntegerMathTerm::Remainder(..) => Err(unserved(
+                id,
+                "clause over indexed data with a shift, quotient, or remainder",
+            )),
         }
     }
 

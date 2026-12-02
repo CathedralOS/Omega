@@ -156,3 +156,19 @@ ensures result == (carrier::<T>().integer && carrier::<T>().fixed_width)
 {
     carrier::<T>().integer && carrier::<T>().fixed_width
 }
+
+// Checked mathematical truncating-toward-zero integer quotient and remainder
+// (`wiki/spec/proofs/contracts.md`, "Total arithmetic"). Only these exact
+// toolchain declarations are elaborated by Psi as mathematical integer terms;
+// their bodies are never their answers.
+public machine quotient(dividend: Int, divisor: Int) -> Int
+requires divisor != 0
+{
+    dividend
+}
+
+public machine remainder(dividend: Int, divisor: Int) -> Int
+requires divisor != 0
+{
+    dividend
+}

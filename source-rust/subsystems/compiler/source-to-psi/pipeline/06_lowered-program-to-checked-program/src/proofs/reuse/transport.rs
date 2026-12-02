@@ -364,6 +364,12 @@ impl Transport<'_> {
                 value: Box::new(self.math(value)?),
                 count: Box::new(self.math(count)?),
             },
+            IntegerMathTerm::Quotient(left, right) => {
+                IntegerMathTerm::Quotient(Box::new(self.math(left)?), Box::new(self.math(right)?))
+            }
+            IntegerMathTerm::Remainder(left, right) => {
+                IntegerMathTerm::Remainder(Box::new(self.math(left)?), Box::new(self.math(right)?))
+            }
             IntegerMathTerm::Embed(_) => return None,
         })
     }

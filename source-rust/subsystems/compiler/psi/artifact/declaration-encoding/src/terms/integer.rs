@@ -30,6 +30,8 @@ impl TermEncoding for IntegerMathTable {
             IntegerMathTerm::Add(left, right)
             | IntegerMathTerm::Subtract(left, right)
             | IntegerMathTerm::Multiply(left, right)
+            | IntegerMathTerm::Quotient(left, right)
+            | IntegerMathTerm::Remainder(left, right)
             | IntegerMathTerm::ShiftLeft {
                 value: left,
                 count: right,
@@ -60,6 +62,8 @@ impl TermEncoding for IntegerMathTable {
             IntegerMathTerm::Subtract(_, _) => writer.u8(4),
             IntegerMathTerm::Multiply(_, _) => writer.u8(5),
             IntegerMathTerm::ShiftLeft { .. } => writer.u8(6),
+            IntegerMathTerm::Quotient(_, _) => writer.u8(8),
+            IntegerMathTerm::Remainder(_, _) => writer.u8(9),
         }
         Ok(())
     }
@@ -107,6 +111,14 @@ impl TermEncoding for IntegerMathTable {
             6 => {
                 let (value, count) = pair(reader)?;
                 IntegerMathTerm::ShiftLeft { value, count }
+            }
+            8 => {
+                let (left, right) = pair(reader)?;
+                IntegerMathTerm::Quotient(left, right)
+            }
+            9 => {
+                let (left, right) = pair(reader)?;
+                IntegerMathTerm::Remainder(left, right)
             }
             tag => return Err(CodecError::InvalidTag("IntegerMathTerm", tag)),
         })

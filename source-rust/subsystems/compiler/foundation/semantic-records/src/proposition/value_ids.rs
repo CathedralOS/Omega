@@ -20,6 +20,7 @@ impl Proposition {
             },
             || true,
             |_| false,
+            |_| false,
         )
         .1
     }
@@ -46,12 +47,20 @@ impl Proposition {
                 }
             },
             |_| false,
+            |_| false,
         );
         (!exhausted).then_some(result.1)
     }
 
     pub fn any_value_id(&self, predicate: impl FnMut(ValueId) -> bool) -> bool {
-        walk(Pending::Proposition(self), predicate, || true, |_| false).0
+        walk(
+            Pending::Proposition(self),
+            predicate,
+            || true,
+            |_| false,
+            |_| false,
+        )
+        .0
     }
 
     /// Visit every scalar computation, including terms embedded in
@@ -62,6 +71,22 @@ impl Proposition {
             Pending::Proposition(self),
             |_| false,
             || true,
+            |term| {
+                visit(term);
+                false
+            },
+            |_| false,
+        );
+    }
+
+    /// Visit every mathematical integer term in the proposition in authored
+    /// occurrence order.
+    pub fn visit_integer_math_terms(&self, mut visit: impl FnMut(&IntegerMathTerm)) {
+        walk(
+            Pending::Proposition(self),
+            |_| false,
+            || true,
+            |_| false,
             |term| {
                 visit(term);
                 false
@@ -82,6 +107,7 @@ impl ScalarTerm {
                 visit(term);
                 false
             },
+            |_| false,
         );
     }
 }
@@ -91,6 +117,7 @@ fn walk(
     mut visit: impl FnMut(ValueId) -> bool,
     mut step: impl FnMut() -> bool,
     mut scalar: impl FnMut(&ScalarTerm) -> bool,
+    mut math: impl FnMut(&IntegerMathTerm) -> bool,
 ) -> (bool, bool) {
     let mut complete = true;
     let mut pending = vec![start];
@@ -172,23 +199,28 @@ fn walk(
                     pending.push(Pending::Proposition(premise));
                 }
             },
-            Pending::IntegerMath(term) => match term {
-                IntegerMathTerm::Embed(term) => pending.push(Pending::Scalar(term)),
-                IntegerMathTerm::IntegerLiteral(_) => {}
-                IntegerMathTerm::MathValue { value, source_type } => {
-                    if scalar(&ScalarTerm::value(
-                        *value,
-                        crate::ScalarType::Integer(*source_type),
-                    )) || visit(*value)
-                    {
-                        return (true, complete);
+            Pending::IntegerMath(term) => {
+                if math(term) {
+                    return (true, complete);
+                }
+                match term {
+                    IntegerMathTerm::Embed(term) => pending.push(Pending::Scalar(term)),
+                    IntegerMathTerm::IntegerLiteral(_) => {}
+                    IntegerMathTerm::MathValue { value, source_type } => {
+                        if scalar(&ScalarTerm::value(
+                            *value,
+                            crate::ScalarType::Integer(*source_type),
+                        )) || visit(*value)
+                        {
+                            return (true, complete);
+                        }
+                    }
+                    term => {
+                        term.append_operands(&mut math_operands);
+                        pending.extend(math_operands.drain(..).rev().map(Pending::IntegerMath));
                     }
                 }
-                term => {
-                    term.append_operands(&mut math_operands);
-                    pending.extend(math_operands.drain(..).rev().map(Pending::IntegerMath));
-                }
-            },
+            }
             Pending::Scalar(term) => {
                 if scalar(term) {
                     return (true, complete);

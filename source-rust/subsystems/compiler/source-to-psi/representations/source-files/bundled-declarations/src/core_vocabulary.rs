@@ -212,6 +212,26 @@ mod tests {
                 IntegerCarrierDeclaration::Query
             ))
         );
+        assert_eq!(
+            CoreVocabularyCatalog::classify(site(
+                "integer/integer.omg",
+                "integer::quotient",
+                crate::bytes(BundledFile::CoreInteger)
+            )),
+            Some(CoreVocabulary::IntegerMath(
+                IntegerMathDeclaration::Quotient
+            ))
+        );
+        assert_eq!(
+            CoreVocabularyCatalog::classify(site(
+                "integer/integer.omg",
+                "integer::remainder",
+                crate::bytes(BundledFile::CoreInteger)
+            )),
+            Some(CoreVocabulary::IntegerMath(
+                IntegerMathDeclaration::Remainder
+            ))
+        );
         for unrecognized in ["carrier", "integer::is_integer", "integer::is_signed"] {
             assert_eq!(
                 CoreVocabularyCatalog::classify(site(

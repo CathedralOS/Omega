@@ -190,7 +190,10 @@ fn parse_math_term(term: &IntegerMathTerm) -> Option<OrderTerm> {
                 offset: left.offset.sub(&right.offset),
             })
         }
-        IntegerMathTerm::Multiply(..) | IntegerMathTerm::ShiftLeft { .. } => None,
+        IntegerMathTerm::Multiply(..)
+        | IntegerMathTerm::ShiftLeft { .. }
+        | IntegerMathTerm::Quotient(..)
+        | IntegerMathTerm::Remainder(..) => None,
     }
 }
 
@@ -447,6 +450,18 @@ fn eval_math_term(
                 return None;
             }
             Some(v.mul(&big_int_pow2(shift)))
+        }
+        IntegerMathTerm::Quotient(l, r) => {
+            let lv = eval_math_term(l, lookup_value, lookup_read)?;
+            let rv = eval_math_term(r, lookup_value, lookup_read)?;
+            let (q, _) = lv.div_rem(&rv)?;
+            Some(q)
+        }
+        IntegerMathTerm::Remainder(l, r) => {
+            let lv = eval_math_term(l, lookup_value, lookup_read)?;
+            let rv = eval_math_term(r, lookup_value, lookup_read)?;
+            let (_, rem) = lv.div_rem(&rv)?;
+            Some(rem)
         }
     }
 }

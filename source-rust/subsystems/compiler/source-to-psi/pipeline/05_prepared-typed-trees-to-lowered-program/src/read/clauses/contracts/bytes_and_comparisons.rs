@@ -439,7 +439,11 @@ impl Program<'_> {
                 continue;
             }
             match table.expression(expression) {
-                ExpressionNode::Call(call) if self.embeds(call) => return true,
+                ExpressionNode::Call(call)
+                    if self.embeds(call) || self.integer_math_operation(call).is_some() =>
+                {
+                    return true;
+                }
                 ExpressionNode::Binary(binary) => pending.extend([binary.left, binary.right]),
                 _ => {}
             }

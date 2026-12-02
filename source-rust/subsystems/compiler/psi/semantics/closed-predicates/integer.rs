@@ -119,6 +119,8 @@ impl ClosedIntegerEvaluator {
             IntegerMathTerm::Add(left, right)
             | IntegerMathTerm::Subtract(left, right)
             | IntegerMathTerm::Multiply(left, right)
+            | IntegerMathTerm::Quotient(left, right)
+            | IntegerMathTerm::Remainder(left, right)
             | IntegerMathTerm::ShiftLeft {
                 value: left,
                 count: right,
@@ -140,6 +142,16 @@ impl ClosedIntegerEvaluator {
                 2 * left_limbs * right_limbs + 2 * (left_limbs + right_limbs + 1),
                 0,
             ),
+            IntegerMathTerm::Quotient(_, _) | IntegerMathTerm::Remainder(_, _) => {
+                if right.is_zero() {
+                    return Ok(None);
+                }
+                (
+                    left_bits.max(right_bits) + 1,
+                    2 * left_limbs * right_limbs + 2 * (left_limbs + right_limbs + 1),
+                    0,
+                )
+            }
             IntegerMathTerm::ShiftLeft { .. } => {
                 if right.is_negative() {
                     return Ok(None);
@@ -173,6 +185,18 @@ impl ClosedIntegerEvaluator {
             IntegerMathTerm::Subtract(_, _) => left.sub(&right),
             IntegerMathTerm::Multiply(_, _) => left.mul(&right),
             IntegerMathTerm::ShiftLeft { .. } => left.shl_bits(shift_count),
+            IntegerMathTerm::Quotient(_, _) => {
+                let Some((quotient, _)) = left.div_rem(&right) else {
+                    return Ok(None);
+                };
+                quotient
+            }
+            IntegerMathTerm::Remainder(_, _) => {
+                let Some((_, remainder)) = left.div_rem(&right) else {
+                    return Ok(None);
+                };
+                remainder
+            }
             IntegerMathTerm::MathValue { .. }
             | IntegerMathTerm::IntegerLiteral(_)
             | IntegerMathTerm::Embed(_) => {

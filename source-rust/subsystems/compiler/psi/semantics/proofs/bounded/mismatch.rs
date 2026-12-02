@@ -133,6 +133,8 @@ fn math_term(out: &mut Excerpt, term: &IntegerMathTerm, depth: usize) -> fmt::Re
         IntegerMathTerm::Subtract(left, right) => (left, " - ", right),
         IntegerMathTerm::Multiply(left, right) => (left, " * ", right),
         IntegerMathTerm::ShiftLeft { value, count } => (value, " << ", count),
+        IntegerMathTerm::Quotient(left, right) => (left, " / ", right),
+        IntegerMathTerm::Remainder(left, right) => (left, " % ", right),
     };
     out.write_char('(')?;
     math_term(out, left, depth + 1)?;

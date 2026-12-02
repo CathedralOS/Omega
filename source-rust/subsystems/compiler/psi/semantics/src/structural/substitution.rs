@@ -472,6 +472,14 @@ fn substitute_integer_math_term_values<'input>(
             value: Box::new(substitute_integer_math_term_values(value, substitutions)),
             count: Box::new(substitute_integer_math_term_values(count, substitutions)),
         },
+        IntegerMathTerm::Quotient(left, right) => IntegerMathTerm::Quotient(
+            Box::new(substitute_integer_math_term_values(left, substitutions)),
+            Box::new(substitute_integer_math_term_values(right, substitutions)),
+        ),
+        IntegerMathTerm::Remainder(left, right) => IntegerMathTerm::Remainder(
+            Box::new(substitute_integer_math_term_values(left, substitutions)),
+            Box::new(substitute_integer_math_term_values(right, substitutions)),
+        ),
     }
 }
 

@@ -947,6 +947,8 @@ an embedded scalar term (tag 7) is a scalar term table inside the row.
 | 5 | Multiply | integer math term + integer math term |
 | 6 | ShiftLeft | integer math term + integer math term |
 | 7 | Embed | scalar term table |
+| 8 | Quotient | integer math term + integer math term |
+| 9 | Remainder | integer math term + integer math term |
 
 ## Proof terms
 

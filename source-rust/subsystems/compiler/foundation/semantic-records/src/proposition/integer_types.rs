@@ -1605,15 +1605,21 @@ pub enum IntegerMathTerm {
         value: Box<Self>,
         count: Box<Self>,
     },
+    /// Truncating-toward-zero integer quotient (`|integer|::quotient`).
+    Quotient(Box<Self>, Box<Self>),
+    /// Corresponding integer remainder (`|integer|::remainder` / `%`).
+    Remainder(Box<Self>, Box<Self>),
 }
 
 impl IntegerMathTerm {
     pub(super) fn append_operands<'a>(&'a self, operands: &mut Vec<&'a Self>) {
         match self {
             Self::MathValue { .. } | Self::IntegerLiteral(_) | Self::Embed(_) => {}
-            Self::Add(left, right) | Self::Subtract(left, right) | Self::Multiply(left, right) => {
-                operands.extend([left.as_ref(), right.as_ref()])
-            }
+            Self::Add(left, right)
+            | Self::Subtract(left, right)
+            | Self::Multiply(left, right)
+            | Self::Quotient(left, right)
+            | Self::Remainder(left, right) => operands.extend([left.as_ref(), right.as_ref()]),
             Self::ShiftLeft { value, count } => operands.extend([value.as_ref(), count.as_ref()]),
         }
     }
@@ -1627,7 +1633,11 @@ impl IntegerMathTerm {
     pub fn operands_mut(&mut self) -> Vec<&mut IntegerMathTerm> {
         match self {
             Self::MathValue { .. } | Self::IntegerLiteral(_) | Self::Embed(_) => Vec::new(),
-            Self::Add(left, right) | Self::Subtract(left, right) | Self::Multiply(left, right) => {
+            Self::Add(left, right)
+            | Self::Subtract(left, right)
+            | Self::Multiply(left, right)
+            | Self::Quotient(left, right)
+            | Self::Remainder(left, right) => {
                 vec![left.as_mut(), right.as_mut()]
             }
             Self::ShiftLeft { value, count } => vec![value.as_mut(), count.as_mut()],
@@ -1742,7 +1752,9 @@ impl IntegerMathTerm {
                 }
                 Self::Add(left, right)
                 | Self::Subtract(left, right)
-                | Self::Multiply(left, right) => {
+                | Self::Multiply(left, right)
+                | Self::Quotient(left, right)
+                | Self::Remainder(left, right) => {
                     pending.push(right);
                     pending.push(left);
                 }

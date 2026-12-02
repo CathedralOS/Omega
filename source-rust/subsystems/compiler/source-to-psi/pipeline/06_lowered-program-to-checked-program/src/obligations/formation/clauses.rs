@@ -334,4 +334,22 @@ impl ClauseBindings for Scope<'_, '_> {
         }
         Ok(value)
     }
+
+    fn computed_integer_math(
+        &mut self,
+        term: semantic_vocabulary::IntegerMathTerm,
+    ) -> Result<semantic_vocabulary::IntegerMathTerm, BindingError> {
+        use semantic_vocabulary::{IntegerMathTerm, IntegerValue};
+        if let IntegerMathTerm::Quotient(_, divisor) | IntegerMathTerm::Remainder(_, divisor) =
+            &term
+        {
+            let zero = IntegerMathTerm::literal(IntegerValue::Unsigned(0));
+            let nonzero = Proposition::Disjunction(vec![
+                Proposition::IntegerMathLessThan((**divisor).clone(), zero.clone()),
+                Proposition::IntegerMathLessThan(zero, (**divisor).clone()),
+            ]);
+            self.prove(&nonzero)?;
+        }
+        Ok(term)
+    }
 }

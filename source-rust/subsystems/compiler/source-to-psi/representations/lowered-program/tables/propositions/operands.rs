@@ -19,6 +19,8 @@ enum Math {
     Subtract(u32, u32),
     Multiply(u32, u32),
     ShiftLeft(u32, u32),
+    Quotient(u32, u32),
+    Remainder(u32, u32),
 }
 
 #[derive(Debug, Clone, Default)]
@@ -37,6 +39,8 @@ impl Mathematics {
                 T::Add(a, b)
                 | T::Subtract(a, b)
                 | T::Multiply(a, b)
+                | T::Quotient(a, b)
+                | T::Remainder(a, b)
                 | T::ShiftLeft { value: a, count: b } => children.extend([a.as_ref(), b.as_ref()]),
                 _ => {}
             },
@@ -51,6 +55,8 @@ impl Mathematics {
                     T::Subtract(..) => Math::Subtract(ids[0], ids[1]),
                     T::Multiply(..) => Math::Multiply(ids[0], ids[1]),
                     T::ShiftLeft { .. } => Math::ShiftLeft(ids[0], ids[1]),
+                    T::Quotient(..) => Math::Quotient(ids[0], ids[1]),
+                    T::Remainder(..) => Math::Remainder(ids[0], ids[1]),
                 };
                 output.truncate(start);
                 self.0.intern(node)
@@ -66,7 +72,9 @@ impl Mathematics {
                 Math::Add(a, b)
                 | Math::Subtract(a, b)
                 | Math::Multiply(a, b)
-                | Math::ShiftLeft(a, b) => children.extend([a, b]),
+                | Math::ShiftLeft(a, b)
+                | Math::Quotient(a, b)
+                | Math::Remainder(a, b) => children.extend([a, b]),
                 _ => {}
             },
             |id, output, count| {
@@ -84,6 +92,8 @@ impl Mathematics {
                         value: operand(),
                         count: operand(),
                     },
+                    Math::Quotient(..) => T::Quotient(operand(), operand()),
+                    Math::Remainder(..) => T::Remainder(operand(), operand()),
                 }
             },
         )

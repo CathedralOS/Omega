@@ -18,6 +18,8 @@ impl Drop for IntegerMathTerm {
             Add(left, right)
             | Subtract(left, right)
             | Multiply(left, right)
+            | Quotient(left, right)
+            | Remainder(left, right)
             | ShiftLeft {
                 value: left,
                 count: right,
@@ -100,6 +102,8 @@ const fn integer_math_rank(term: &IntegerMathTerm) -> u8 {
         IntegerMathTerm::Subtract(_, _) => 4,
         IntegerMathTerm::Multiply(_, _) => 5,
         IntegerMathTerm::ShiftLeft { .. } => 6,
+        IntegerMathTerm::Quotient(_, _) => 7,
+        IntegerMathTerm::Remainder(_, _) => 8,
     }
 }
 
@@ -126,6 +130,8 @@ impl PartialEq for IntegerMathTerm {
                 (Add(l1, r1), Add(l2, r2))
                 | (Subtract(l1, r1), Subtract(l2, r2))
                 | (Multiply(l1, r1), Multiply(l2, r2))
+                | (Quotient(l1, r1), Quotient(l2, r2))
+                | (Remainder(l1, r1), Remainder(l2, r2))
                 | (
                     ShiftLeft {
                         value: l1,
@@ -188,6 +194,8 @@ impl Ord for IntegerMathTerm {
                 (Add(l1, r1), Add(l2, r2))
                 | (Subtract(l1, r1), Subtract(l2, r2))
                 | (Multiply(l1, r1), Multiply(l2, r2))
+                | (Quotient(l1, r1), Quotient(l2, r2))
+                | (Remainder(l1, r1), Remainder(l2, r2))
                 | (
                     ShiftLeft {
                         value: l1,
@@ -232,6 +240,8 @@ impl Hash for IntegerMathTerm {
                 Add(left, right)
                 | Subtract(left, right)
                 | Multiply(left, right)
+                | Quotient(left, right)
+                | Remainder(left, right)
                 | ShiftLeft {
                     value: left,
                     count: right,
