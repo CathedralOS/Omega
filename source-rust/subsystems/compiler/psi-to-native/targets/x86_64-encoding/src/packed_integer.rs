@@ -48,6 +48,22 @@ pub enum Instruction {
         destination_xmm: u8,
         source_xmm: u8,
     },
+    CompareEqualBytes {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
+    CompareGreaterBytesSigned {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
+    MoveMaskBytes {
+        destination_gpr: u8,
+        source_xmm: u8,
+    },
+    StoreDwordFromGpr {
+        base: u8,
+        source_gpr: u8,
+    },
     BitwiseAndPacked {
         destination_xmm: u8,
         source_xmm: u8,
@@ -176,6 +192,16 @@ pub enum Instruction {
         right_xmm: u8,
     },
     Vpcmpgtw {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
+    Vpcmpeqb {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
+    Vpcmpgtb {
         destination_xmm: u8,
         left_xmm: u8,
         right_xmm: u8,
@@ -401,6 +427,16 @@ impl Instruction {
                 left_xmm,
                 right_xmm,
             } => reg_bin(1, 0x65, destination_xmm, left_xmm, right_xmm),
+            Self::Vpcmpeqb {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0x74, destination_xmm, left_xmm, right_xmm),
+            Self::Vpcmpgtb {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0x64, destination_xmm, left_xmm, right_xmm),
             Self::Vpand {
                 destination_xmm,
                 left_xmm,
@@ -737,6 +773,22 @@ impl Instruction {
                     },
                     after_modrm,
                 ),
+                (1, 1, false, 0x74) => (
+                    Self::Vpcmpeqb {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0x64) => (
+                    Self::Vpcmpgtb {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
                 (1, 1, false, 0xdb) => (
                     Self::Vpand {
                         destination_xmm: reg,
@@ -939,6 +991,24 @@ impl Instruction {
         if let Some(vex) = self.vex_spec() {
             return Self::encode_vex(vex, output);
         }
+        if let Self::StoreDwordFromGpr { base, source_gpr } = self {
+            if base >= 16 || source_gpr >= 16 {
+                return None;
+            }
+            let rex = 0x40 | ((source_gpr >> 3) << 2) | (base >> 3);
+            if rex != 0x40 {
+                output.push(rex);
+            }
+            let low_rm = base & 7;
+            let mode = u8::from(low_rm == 5);
+            output.extend([0x89, (mode << 6) | ((source_gpr & 7) << 3) | low_rm]);
+            match low_rm {
+                4 => output.push(0x24),
+                5 => output.push(0),
+                _ => {}
+            }
+            return Some(());
+        }
         if let Self::AbsWordsSigned {
             destination_xmm,
             source_xmm,
@@ -998,6 +1068,18 @@ impl Instruction {
                 destination_xmm,
                 source_xmm,
             } => (0x66, 0x65, destination_xmm, source_xmm, true, None),
+            Self::CompareEqualBytes {
+                destination_xmm,
+                source_xmm,
+            } => (0x66, 0x74, destination_xmm, source_xmm, true, None),
+            Self::CompareGreaterBytesSigned {
+                destination_xmm,
+                source_xmm,
+            } => (0x66, 0x64, destination_xmm, source_xmm, true, None),
+            Self::MoveMaskBytes {
+                destination_gpr,
+                source_xmm,
+            } => (0x66, 0xd7, destination_gpr, source_xmm, true, None),
             Self::BitwiseAndPacked {
                 destination_xmm,
                 source_xmm,
@@ -1105,6 +1187,40 @@ impl Instruction {
         if matches!(prefix, 0xc4 | 0xc5) {
             return Self::decode_vex(bytes);
         }
+        if matches!(prefix, 0x41 | 0x44 | 0x45 | 0x89) {
+            let (reg_high, rm_high, rest) = match bytes {
+                [rex @ (0x41 | 0x44 | 0x45), rest @ ..] => ((rex & 4) << 1, (rex & 1) << 3, rest),
+                _ => (0, 0, bytes),
+            };
+            let [0x89, modrm, after_modrm @ ..] = rest else {
+                return None;
+            };
+            let mode = modrm >> 6;
+            let source_gpr = reg_high | ((modrm >> 3) & 7);
+            let base = rm_high | (modrm & 7);
+            let low_rm = base & 7;
+            if mode != u8::from(low_rm == 5) {
+                return None;
+            }
+            let tail = match low_rm {
+                4 => {
+                    let (&sib, tail) = after_modrm.split_first()?;
+                    if sib != 0x24 {
+                        return None;
+                    }
+                    tail
+                }
+                5 => {
+                    let (&disp, tail) = after_modrm.split_first()?;
+                    if disp != 0 {
+                        return None;
+                    }
+                    tail
+                }
+                _ => after_modrm,
+            };
+            return Some((Self::StoreDwordFromGpr { base, source_gpr }, tail));
+        }
         let bytes = rest_after_prefix;
         let (reg_high, rm_high, bytes) = match bytes {
             [rex @ (0x41 | 0x44 | 0x45), rest @ ..] => ((rex & 4) << 1, (rex & 1) << 3, rest),
@@ -1153,6 +1269,27 @@ impl Instruction {
                 0xea => Some((
                     Self::MinWordsSigned {
                         destination_xmm: reg,
+                        source_xmm: rm,
+                    },
+                    rest,
+                )),
+                0x74 => Some((
+                    Self::CompareEqualBytes {
+                        destination_xmm: reg,
+                        source_xmm: rm,
+                    },
+                    rest,
+                )),
+                0x64 => Some((
+                    Self::CompareGreaterBytesSigned {
+                        destination_xmm: reg,
+                        source_xmm: rm,
+                    },
+                    rest,
+                )),
+                0xd7 => Some((
+                    Self::MoveMaskBytes {
+                        destination_gpr: reg,
                         source_xmm: rm,
                     },
                     rest,
@@ -1755,6 +1892,117 @@ mod tests {
         ] {
             for bytes_target in [encode_check(sse2), encode_check(vex)] {
                 assert!(!bytes_target.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn byte_compare_movemask_and_store_dword_round_trip() {
+        use Instruction::*;
+        assert_eq!(
+            encode_check(CompareEqualBytes {
+                destination_xmm: 0,
+                source_xmm: 1,
+            }),
+            [0x66, 0x0f, 0x74, 0xc1]
+        );
+        assert_eq!(
+            encode_check(CompareGreaterBytesSigned {
+                destination_xmm: 0,
+                source_xmm: 1,
+            }),
+            [0x66, 0x0f, 0x64, 0xc1]
+        );
+        assert_eq!(
+            encode_check(MoveMaskBytes {
+                destination_gpr: 0,
+                source_xmm: 0,
+            }),
+            [0x66, 0x0f, 0xd7, 0xc0]
+        );
+        assert_eq!(
+            encode_check(MoveMaskBytes {
+                destination_gpr: 8,
+                source_xmm: 0,
+            }),
+            [0x66, 0x44, 0x0f, 0xd7, 0xc0]
+        );
+        assert_eq!(
+            encode_check(StoreDwordFromGpr {
+                base: 6, // rsi
+                source_gpr: 0,
+            }),
+            [0x89, 0x06]
+        );
+        assert_eq!(
+            encode_check(StoreDwordFromGpr {
+                base: 4, // rsp needs SIB
+                source_gpr: 0,
+            }),
+            [0x89, 0x04, 0x24]
+        );
+        assert_eq!(
+            encode_check(StoreDwordFromGpr {
+                base: 5, // rbp needs disp8=0
+                source_gpr: 8,
+            }),
+            [0x44, 0x89, 0x45, 0x00]
+        );
+        assert_eq!(
+            encode_check(Vpcmpeqb {
+                destination_xmm: 0,
+                left_xmm: 1,
+                right_xmm: 2,
+            }),
+            [0xc5, 0xf1, 0x74, 0xc2]
+        );
+        assert_eq!(
+            encode_check(Vpcmpgtb {
+                destination_xmm: 0,
+                left_xmm: 1,
+                right_xmm: 2,
+            }),
+            [0xc5, 0xf1, 0x64, 0xc2]
+        );
+        for r0 in 0..16u8 {
+            for r1 in [0u8, 4, 5, 7, 8, 12, 13, 15] {
+                for instruction in [
+                    CompareEqualBytes {
+                        destination_xmm: r0,
+                        source_xmm: r1,
+                    },
+                    CompareGreaterBytesSigned {
+                        destination_xmm: r0,
+                        source_xmm: r1,
+                    },
+                    MoveMaskBytes {
+                        destination_gpr: r0,
+                        source_xmm: r1,
+                    },
+                    StoreDwordFromGpr {
+                        base: r1,
+                        source_gpr: r0,
+                    },
+                    Vpcmpeqb {
+                        destination_xmm: r0,
+                        left_xmm: r1,
+                        right_xmm: (r0 + 3) & 15,
+                    },
+                    Vpcmpgtb {
+                        destination_xmm: r0,
+                        left_xmm: r1,
+                        right_xmm: (r0 + 5) & 15,
+                    },
+                ] {
+                    let mut bytes = Vec::new();
+                    instruction.encode(&mut bytes).unwrap();
+                    bytes.push(0xcc);
+                    assert_eq!(
+                        Instruction::decode(&bytes),
+                        Some((instruction, &[0xcc][..])),
+                        "{instruction:?}"
+                    );
+                }
             }
         }
     }

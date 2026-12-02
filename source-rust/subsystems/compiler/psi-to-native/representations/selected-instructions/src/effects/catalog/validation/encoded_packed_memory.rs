@@ -92,6 +92,9 @@ pub(super) fn matches_hosted_packed_or_byte_memory(
                 | MachineSemanticKind::PackedMulI16x8
                 | MachineSemanticKind::PackedTblU8x16
                 | MachineSemanticKind::PackedBitOrU8x16
+                | MachineSemanticKind::PackedCmpEqU8x16
+                | MachineSemanticKind::PackedCmpGtI8x16
+                | MachineSemanticKind::PackedBitAndU8x16
                 | MachineSemanticKind::PackedMulI32x4
                 | MachineSemanticKind::PackedSubI32x4
                 | MachineSemanticKind::PackedPackI32x4PairToI16x8Saturating
@@ -254,6 +257,24 @@ pub(super) fn matches_hosted_packed_or_byte_memory(
             && encoded.external_operand_reads == [0, 1]
             && encoded.external_operand_writes.is_empty()
             && positional_roster(constraint, 2, 2)
+            && implicit_roster_matches(encoded, constraint) =>
+        {
+            true
+        }
+        (
+            MachineEncodedMemoryEffect::PackedUnary16To4BytesV1 {
+                source_pointer_operand: 0,
+                destination_pointer_operand: 1,
+            },
+            MachineEncodedStackEffect::UnchangedV1,
+            MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
+        ) if declaration.semantic == MachineSemanticKind::PackedMovemaskU8x16
+            && declaration.memory == crate::MachineMemoryEffect::PackedUnary16To4BytesV1
+            && declaration.trap == MayArchitecturalFaultV1
+            && encoded.control == MachineEncodedControlEffect::FallThroughV1
+            && encoded.external_operand_reads == [0, 1]
+            && encoded.external_operand_writes == [2]
+            && positional_roster(constraint, 2, 3)
             && implicit_roster_matches(encoded, constraint) =>
         {
             true

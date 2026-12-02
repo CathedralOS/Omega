@@ -178,6 +178,13 @@ fn keys() -> SelectedConstraintKeys {
             packed_rounding_shift_right_i32x4_reg: Some(instruction(1009)),
             packed_widen_low_i16x8_to_i32x4_reg: Some(instruction(1010)),
             packed_widen_high_i16x8_to_i32x4_reg: Some(instruction(1011)),
+            packed_cmpeq_u8x16: Some(instruction(1012)),
+            packed_cmpgt_i8x16: Some(instruction(1013)),
+            packed_bit_and_u8x16: Some(instruction(1014)),
+            packed_movemask_u8x16: Some(instruction(1015)),
+            packed_cmpeq_u8x16_reg: Some(instruction(1016)),
+            packed_cmpgt_i8x16_reg: Some(instruction(1017)),
+            packed_bit_and_u8x16_reg: Some(instruction(1018)),
             copy_bytes: Some(instruction(40)),
             zero_bytes: Some(instruction(60)),
             scan_byte_sequence: Some(instruction(41)),
@@ -855,7 +862,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 249] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 256] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::InvokeNoNormal, 258),
@@ -1033,6 +1040,13 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 249] = [
         MachineAlternativeFamily::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg,
         372,
     ),
+    (MachineAlternativeFamily::PackedCmpEqU8x16, 373),
+    (MachineAlternativeFamily::PackedCmpGtI8x16, 374),
+    (MachineAlternativeFamily::PackedBitAndU8x16, 375),
+    (MachineAlternativeFamily::PackedMovemaskU8x16, 376),
+    (MachineAlternativeFamily::PackedCmpEqU8x16Reg, 377),
+    (MachineAlternativeFamily::PackedCmpGtI8x16Reg, 378),
+    (MachineAlternativeFamily::PackedBitAndU8x16Reg, 379),
     (MachineAlternativeFamily::CopyBytes, 59),
     (MachineAlternativeFamily::BitwiseAndI64, 51),
     (MachineAlternativeFamily::BitwiseXorI64, 52),

@@ -771,7 +771,11 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::BitXorU64x2
             | PackedIntegerPrimitive::ClmulStepU64x2
             | PackedIntegerPrimitive::ShuffleBytesU8x16
-            | PackedIntegerPrimitive::BitOrU8x16 => (u8_atom, 16),
+            | PackedIntegerPrimitive::BitOrU8x16
+            | PackedIntegerPrimitive::CmpEqU8x16
+            | PackedIntegerPrimitive::CmpGtI8x16
+            | PackedIntegerPrimitive::BitAndU8x16
+            | PackedIntegerPrimitive::MovemaskU8x16 => (u8_atom, 16),
             PackedIntegerPrimitive::ConcatU8x8 => (u8_atom, 8),
             PackedIntegerPrimitive::Deinterleave3U8x16
             | PackedIntegerPrimitive::Interleave3U8x16 => (u8_atom, 48),
@@ -804,8 +808,12 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::ClmulStepU64x2
             | PackedIntegerPrimitive::ShuffleBytesU8x16
             | PackedIntegerPrimitive::BitOrU8x16
+            | PackedIntegerPrimitive::CmpEqU8x16
+            | PackedIntegerPrimitive::CmpGtI8x16
+            | PackedIntegerPrimitive::BitAndU8x16
             | PackedIntegerPrimitive::ConcatU8x8
             | PackedIntegerPrimitive::NarrowPairI16x8ToU8x16Saturating => (u8_atom, 16),
+            PackedIntegerPrimitive::MovemaskU8x16 => (u32_atom, 1),
             PackedIntegerPrimitive::Deinterleave3U8x16
             | PackedIntegerPrimitive::Interleave3U8x16 => (u8_atom, 48),
             PackedIntegerPrimitive::Deinterleave4U8x16

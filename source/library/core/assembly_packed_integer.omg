@@ -253,3 +253,23 @@ reaches none
 public machine vwiden_high_i16x8<'input>(input: @'input [i16; 8]) -> [i32; 4]
 reaches none
 ;
+
+// Lane-wise byte equality mask: 0xFF when left[i] == right[i], else 0x00.
+public machine vpcmpeqb<'left, 'right>(left: @'left [u8; 16], right: @'right [u8; 16]) -> [u8; 16]
+reaches none
+;
+
+// Lane-wise signed 8-bit greater-than mask: 0xFF when (left[i] as i8) > (right[i] as i8), else 0x00.
+public machine vpcmpgtb<'left, 'right>(left: @'left [u8; 16], right: @'right [u8; 16]) -> [u8; 16]
+reaches none
+;
+
+// Bitwise AND across 16 packed byte lanes.
+public machine vpand_u8x16<'left, 'right>(left: @'left [u8; 16], right: @'right [u8; 16]) -> [u8; 16]
+reaches none
+;
+
+// Extract the sign bit (bit 7) of each of the 16 byte lanes into bits 0..15 of a u32 (bits 16..31 are 0).
+public machine vpmovmskb<'input>(source: @'input [u8; 16]) -> [u32; 1]
+reaches none
+;

@@ -64,6 +64,57 @@ fn packed_forms_match_golden_bytes_and_reject_corruptions() {
             &["xmm1", "xmm2", "xmm0"],
             &[0xc5, 0xf1, 0xfd, 0xc2],
         ),
+        (
+            Kind::PackedCmpEqU8x16,
+            Family::PackedCmpEqU8x16,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0x66, 0x0f, 0x74, 0xc1, 0xf3, 0x0f,
+                0x7f, 0x02,
+            ],
+        ),
+        (
+            Kind::PackedCmpGtI8x16,
+            Family::PackedCmpGtI8x16,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0x66, 0x0f, 0x64, 0xc1, 0xf3, 0x0f,
+                0x7f, 0x02,
+            ],
+        ),
+        (
+            Kind::PackedBitAndU8x16,
+            Family::PackedBitAndU8x16,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0x66, 0x0f, 0xdb, 0xc1, 0xf3, 0x0f,
+                0x7f, 0x02,
+            ],
+        ),
+        (
+            Kind::PackedMovemaskU8x16,
+            Family::PackedMovemaskU8x16,
+            &["rdi", "rsi", "rax"],
+            &[0xf3, 0x0f, 0x6f, 0x07, 0x66, 0x0f, 0xd7, 0xc0, 0x89, 0x06],
+        ),
+        (
+            Kind::PackedCmpEqU8x16Reg,
+            Family::PackedCmpEqU8x16Reg,
+            &["xmm1", "xmm2", "xmm0"],
+            &[0xc5, 0xf1, 0x74, 0xc2],
+        ),
+        (
+            Kind::PackedCmpGtI8x16Reg,
+            Family::PackedCmpGtI8x16Reg,
+            &["xmm1", "xmm2", "xmm0"],
+            &[0xc5, 0xf1, 0x64, 0xc2],
+        ),
+        (
+            Kind::PackedBitAndU8x16Reg,
+            Family::PackedBitAndU8x16Reg,
+            &["xmm1", "xmm2", "xmm0"],
+            &[0xc5, 0xf1, 0xdb, 0xc2],
+        ),
     ];
     for &(kind, family, names, expected) in cases {
         let ops: Vec<_> = names.iter().map(|n| v(n)).collect();

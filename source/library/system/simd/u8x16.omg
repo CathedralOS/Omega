@@ -38,6 +38,30 @@ public machine bit_or(left: @|simd|::Lanes<u8, 16>, right: @|simd|::Lanes<u8, 16
     |simd|::Lanes { values: values }
 }
 
+public machine eq_mask(left: @|simd|::Lanes<u8, 16>, right: @|simd|::Lanes<u8, 16>) -> |simd|::Lanes<u8, 16> {
+    let mutable values: [u8; 16];
+    asm { vpcmpeqb values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}
+
+public machine gt_signed_mask(left: @|simd|::Lanes<u8, 16>, right: @|simd|::Lanes<u8, 16>) -> |simd|::Lanes<u8, 16> {
+    let mutable values: [u8; 16];
+    asm { vpcmpgtb values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}
+
+public machine bit_and(left: @|simd|::Lanes<u8, 16>, right: @|simd|::Lanes<u8, 16>) -> |simd|::Lanes<u8, 16> {
+    let mutable values: [u8; 16];
+    asm { vpand_u8x16 values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}
+
+public machine movemask(source: @|simd|::Lanes<u8, 16>) -> u32 {
+    let mutable mask: [u32; 1];
+    asm { vpmovmskb mask, source.values }
+    mask[0]
+}
+
 public machine deinterleave3_u8x16(source: @[u8; 48], destination: @mutable [u8; 48]) {
     asm { vdeinterleave3_u8x16 destination, source }
 }

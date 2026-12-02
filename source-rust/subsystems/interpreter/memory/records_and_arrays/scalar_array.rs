@@ -651,7 +651,10 @@ impl TerminalExecution<'_> {
                 | PackedIntegerBinaryOperation::BitXorU64x2
                 | PackedIntegerBinaryOperation::ClmulStepU64x2
                 | PackedIntegerBinaryOperation::ShuffleBytesU8x16
-                | PackedIntegerBinaryOperation::BitOrU8x16),
+                | PackedIntegerBinaryOperation::BitOrU8x16
+                | PackedIntegerBinaryOperation::CmpEqU8x16
+                | PackedIntegerBinaryOperation::CmpGtI8x16
+                | PackedIntegerBinaryOperation::BitAndU8x16),
             left,
             right,
         } = &operation.kind
@@ -701,6 +704,37 @@ impl TerminalExecution<'_> {
                     let l: [u64; 16] = self.packed_input_u64_lanes(left, input_check)?;
                     let r: [u64; 16] = self.packed_input_u64_lanes(right, input_check)?;
                     (0..16).map(|i| (l[i] | r[i]) & 0xff).collect()
+                }
+                PackedIntegerBinaryOperation::CmpEqU8x16 => {
+                    let l: [u64; 16] = self.packed_input_u64_lanes(left, input_check)?;
+                    let r: [u64; 16] = self.packed_input_u64_lanes(right, input_check)?;
+                    (0..16)
+                        .map(|i| {
+                            if (l[i] as u8) == (r[i] as u8) {
+                                0xff
+                            } else {
+                                0
+                            }
+                        })
+                        .collect()
+                }
+                PackedIntegerBinaryOperation::CmpGtI8x16 => {
+                    let l: [u64; 16] = self.packed_input_u64_lanes(left, input_check)?;
+                    let r: [u64; 16] = self.packed_input_u64_lanes(right, input_check)?;
+                    (0..16)
+                        .map(|i| {
+                            if (l[i] as u8 as i8) > (r[i] as u8 as i8) {
+                                0xff
+                            } else {
+                                0
+                            }
+                        })
+                        .collect()
+                }
+                PackedIntegerBinaryOperation::BitAndU8x16 => {
+                    let l: [u64; 16] = self.packed_input_u64_lanes(left, input_check)?;
+                    let r: [u64; 16] = self.packed_input_u64_lanes(right, input_check)?;
+                    (0..16).map(|i| (l[i] & r[i]) & 0xff).collect()
                 }
                 PackedIntegerBinaryOperation::ShuffleBytesU8x16 => {
                     let l: [u64; 16] = self.packed_input_u64_lanes(left, input_check)?;
@@ -913,6 +947,45 @@ impl TerminalExecution<'_> {
                 result.structural_type,
                 Vec::new(),
                 16,
+                elements,
+                self.account.as_ref(),
+            )?;
+            return self.scalar_array_values.publish(result.place, snapshot);
+        }
+        if let OperationKind::PackedIntegerUnary {
+            operation: op @ PackedIntegerUnaryOperation::MovemaskU8x16,
+            source,
+        } = &operation.kind
+        {
+            let result_int = terminal_semantics::packed_integer_unary_array_type(
+                types.values(),
+                result.structural_type,
+                *op,
+                PackedArrayRole::Result,
+            )
+            .ok_or(malformed())?;
+            let src: [u64; 16] = self.packed_input_u64_lanes(source, |ty| {
+                terminal_semantics::packed_integer_unary_array_type(
+                    types.values(),
+                    ty,
+                    *op,
+                    PackedArrayRole::Input,
+                )
+            })?;
+            let mut mask = 0u32;
+            for (i, &lane) in src.iter().enumerate() {
+                if ((lane as u8) & 0x80) != 0 {
+                    mask |= 1u32 << i;
+                }
+            }
+            let elements = [Ok(TerminalScalarValue::Integer {
+                scalar_type: result_int,
+                value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(mask)),
+            })];
+            let snapshot = TerminalScalarArrayValue::collect(
+                result.structural_type,
+                Vec::new(),
+                1,
                 elements,
                 self.account.as_ref(),
             )?;
@@ -1283,6 +1356,9 @@ fn packed_binary_lanes(
         | ClmulStepU64x2
         | ShuffleBytesU8x16
         | BitOrU8x16
+        | CmpEqU8x16
+        | CmpGtI8x16
+        | BitAndU8x16
         | WrappingAddI32x4
         | WrappingMulI32x4
         | WrappingSubI32x4
@@ -1344,6 +1420,7 @@ fn packed_unary_lanes(
         | Interleave3U8x16
         | Deinterleave4U8x16
         | Interleave4U8x16
-        | Interleave4U8x8 => return Err(malformed()),
+        | Interleave4U8x8
+        | MovemaskU8x16 => return Err(malformed()),
     })
 }

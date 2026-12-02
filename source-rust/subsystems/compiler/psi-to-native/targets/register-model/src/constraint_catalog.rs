@@ -177,6 +177,10 @@ pub struct TargetRegisterEnvironmentConstraintKeys {
     pub packed_rounding_shift_right_i32x4: Option<RegisterConstraintKey>,
     pub packed_widen_low_i16x8_to_i32x4: Option<RegisterConstraintKey>,
     pub packed_widen_high_i16x8_to_i32x4: Option<RegisterConstraintKey>,
+    pub packed_cmpeq_u8x16: Option<RegisterConstraintKey>,
+    pub packed_cmpgt_i8x16: Option<RegisterConstraintKey>,
+    pub packed_bit_and_u8x16: Option<RegisterConstraintKey>,
+    pub packed_movemask_u8x16: Option<RegisterConstraintKey>,
     pub packed_add_u8x16_reg: Option<RegisterConstraintKey>,
     pub packed_min_i16x8_reg: Option<RegisterConstraintKey>,
     pub packed_cmpgt_i16x8_reg: Option<RegisterConstraintKey>,
@@ -208,6 +212,9 @@ pub struct TargetRegisterEnvironmentConstraintKeys {
     pub packed_rounding_shift_right_i32x4_reg: Option<RegisterConstraintKey>,
     pub packed_widen_low_i16x8_to_i32x4_reg: Option<RegisterConstraintKey>,
     pub packed_widen_high_i16x8_to_i32x4_reg: Option<RegisterConstraintKey>,
+    pub packed_cmpeq_u8x16_reg: Option<RegisterConstraintKey>,
+    pub packed_cmpgt_i8x16_reg: Option<RegisterConstraintKey>,
+    pub packed_bit_and_u8x16_reg: Option<RegisterConstraintKey>,
     pub copy_bytes: Option<RegisterConstraintKey>,
     pub zero_bytes: Option<RegisterConstraintKey>, // Bulk zero fill: two preserved inputs and one early-clobber cursor scratch.
     pub scan_byte_sequence: Option<RegisterConstraintKey>, // Byte-sequence predicate scan: two preserved inputs, two early-clobber scratch, one 0/1 result.

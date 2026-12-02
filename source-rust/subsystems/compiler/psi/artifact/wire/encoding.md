@@ -1293,8 +1293,10 @@ absolute difference (12), wrapping 16-bit multiplication (13), 16-byte table
 shuffle (14), bitwise 128-bit or over 16 bytes (15), wrapping 32-bit signed
 addition (16), wrapping 32-bit signed multiplication (17), wrapping 32-bit
 signed subtraction (18), saturating narrowing of two `i32x4` inputs to
-`i16x8` (19), concatenation of two `u8x8` inputs to `u8x16` (20), or
-saturating narrowing of two `i16x8` inputs to `u8x16` (21).
+`i16x8` (19), concatenation of two `u8x8` inputs to `u8x16` (20), saturating
+narrowing of two `i16x8` inputs to `u8x16` (21), byte equality mask over 16
+bytes (22), signed byte greater-than mask over 16 bytes (23), or bitwise
+128-bit and over 16 bytes (24).
 A shuffle encodes eight index bytes in result order. Indices 0 through 7
 select from the left input and indices 8 through 15 select from the right.
 Tag 143 selects arithmetic right shift of `i16x8` (0, followed by a count byte
@@ -1308,8 +1310,8 @@ widening to `i32x4` (8), 4-dword saturating narrowing to `i16x4` (9), 3-channel
 SoA-to-AoS interleave (13), 4-byte widening with horizontal duplication to
 `i16x8` (14), rounding arithmetic right shift of `i32x4` (15, followed by a
 count byte from 0 through 31), low 4-word widening of `i16x8` to `i32x4` (16),
-high 4-word widening of `i16x8` to `i32x4` (17), or 4-channel 8-lane
-SoA-to-AoS interleave (18).
+high 4-word widening of `i16x8` to `i32x4` (17), 4-channel 8-lane SoA-to-AoS
+interleave (18), or 16-byte sign-bit movemask to `[u32; 1]` (19).
 
 An element descriptor source in tags 81 and 92 is encoded as the existing
 nonzero place ID when selecting a whole descriptor. A zero `u64` introduces

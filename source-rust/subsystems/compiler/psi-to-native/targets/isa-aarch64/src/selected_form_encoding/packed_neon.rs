@@ -72,6 +72,10 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedRoundingShiftRightArithmeticI32x4 { .. }
             | Kind::PackedWidenLowI16x8ToI32x4
             | Kind::PackedWidenHighI16x8ToI32x4
+            | Kind::PackedCmpEqU8x16
+            | Kind::PackedCmpGtI8x16
+            | Kind::PackedBitAndU8x16
+            | Kind::PackedMovemaskU8x16
             | Kind::PackedLoad128 { .. }
             | Kind::PackedStore128 { .. }
             | Kind::PackedLoad64ZeroExtend { .. }
@@ -118,6 +122,9 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedRoundingShiftRightArithmeticI32x4Reg { .. }
             | Kind::PackedWidenLowI16x8ToI32x4Reg
             | Kind::PackedWidenHighI16x8ToI32x4Reg
+            | Kind::PackedCmpEqU8x16Reg
+            | Kind::PackedCmpGtI8x16Reg
+            | Kind::PackedBitAndU8x16Reg
             | Kind::PackedMulAddI32x4Reg
             | Kind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { .. }
     )
@@ -290,7 +297,10 @@ fn encode(
         | Kind::PackedTblU8x16
         | Kind::PackedBitOrU8x16
         | Kind::PackedMulI32x4
-        | Kind::PackedSubI32x4 => {
+        | Kind::PackedSubI32x4
+        | Kind::PackedCmpEqU8x16
+        | Kind::PackedCmpGtI8x16
+        | Kind::PackedBitAndU8x16 => {
             let (family, op) = match kind {
                 Kind::PackedAddU8x16 => (Fam::PackedAddU8x16, 0x4e21_8400_u32),
                 Kind::PackedAddI16x8 => (Fam::PackedAddI16x8, 0x4e61_8400_u32),
@@ -308,6 +318,9 @@ fn encode(
                 Kind::PackedMulI16x8 => (Fam::PackedMulI16x8, 0x4e61_9c00_u32),
                 Kind::PackedTblU8x16 => (Fam::PackedTblU8x16, 0x4e01_0000_u32),
                 Kind::PackedBitOrU8x16 => (Fam::PackedBitOrU8x16, 0x4ea1_1c00_u32),
+                Kind::PackedCmpEqU8x16 => (Fam::PackedCmpEqU8x16, 0x6e21_8c00_u32),
+                Kind::PackedCmpGtI8x16 => (Fam::PackedCmpGtI8x16, 0x4e21_3400_u32),
+                Kind::PackedBitAndU8x16 => (Fam::PackedBitAndU8x16, 0x4e21_1c00_u32),
                 Kind::PackedMulI32x4 => (Fam::PackedMulI32x4, 0x4ea1_9c00_u32),
                 Kind::PackedSubI32x4 => (Fam::PackedSubI32x4, 0x6ea1_8400_u32),
                 _ => unreachable!(),
@@ -329,6 +342,41 @@ fn encode(
                 Vec::new(),
                 &["q0", "q1"],
                 BINARY_MEM,
+                Trap::MayArchitecturalFaultV1,
+            ))
+        }
+        Kind::PackedMovemaskU8x16 => {
+            check_alt(physical, alternative, Fam::PackedMovemaskU8x16)?;
+            let r: [u8; 3] = resolve_registers(physical, operands)?
+                .try_into()
+                .map_err(|_| Error::OperandCountMismatch)?;
+            let (src, dst, scratch) = (r[0], r[1], r[2]);
+            let s = u32::from(scratch);
+            let words = [
+                0x3dc0_0000 | (u32::from(src) << 5), // ldr q0, [src]
+                0x4f09_0400,                         // sshr v0.16b, v0.16b, #7
+                0xd280_0000 | (0x0201 << 5) | s,     // movz x_scr, #0x0201
+                0xf2a0_0000 | (0x0804 << 5) | s,     // movk x_scr, #0x0804, lsl #16
+                0xf2c0_0000 | (0x2010 << 5) | s,     // movk x_scr, #0x2010, lsl #32
+                0xf2e0_0000 | (0x8040 << 5) | s,     // movk x_scr, #0x8040, lsl #48
+                0x4e08_0c01 | (s << 5),              // dup v1.2d, x_scr
+                0x4e21_1c00,                         // and v0.16b, v0.16b, v1.16b
+                0x4f00_0401,                         // movi v1.4s, #0
+                0x4e21_bc00,                         // addp v0.16b, v0.16b, v1.16b
+                0x4e21_bc00,                         // addp v0.16b, v0.16b, v1.16b
+                0x4e21_bc00,                         // addp v0.16b, v0.16b, v1.16b
+                0xbd00_0000 | (u32::from(dst) << 5), // str s0, [dst]
+            ];
+            Ok(make_encoded(
+                &words,
+                operands,
+                vec![0, 1],
+                vec![2],
+                &["q0", "q1"],
+                MemEff::PackedUnary16To4BytesV1 {
+                    source_pointer_operand: 0,
+                    destination_pointer_operand: 1,
+                },
                 Trap::MayArchitecturalFaultV1,
             ))
         }
@@ -972,7 +1020,10 @@ fn encode(
         | Kind::PackedTblU8x16Reg
         | Kind::PackedBitOrU8x16Reg
         | Kind::PackedMulI32x4Reg
-        | Kind::PackedSubI32x4Reg => {
+        | Kind::PackedSubI32x4Reg
+        | Kind::PackedCmpEqU8x16Reg
+        | Kind::PackedCmpGtI8x16Reg
+        | Kind::PackedBitAndU8x16Reg => {
             let family = match kind {
                 Kind::PackedAddI16x8Reg => Fam::PackedAddI16x8Reg,
                 Kind::PackedSubI16x8Reg => Fam::PackedSubI16x8Reg,
@@ -989,6 +1040,9 @@ fn encode(
                 Kind::PackedMulI16x8Reg => Fam::PackedMulI16x8Reg,
                 Kind::PackedTblU8x16Reg => Fam::PackedTblU8x16Reg,
                 Kind::PackedBitOrU8x16Reg => Fam::PackedBitOrU8x16Reg,
+                Kind::PackedCmpEqU8x16Reg => Fam::PackedCmpEqU8x16Reg,
+                Kind::PackedCmpGtI8x16Reg => Fam::PackedCmpGtI8x16Reg,
+                Kind::PackedBitAndU8x16Reg => Fam::PackedBitAndU8x16Reg,
                 Kind::PackedMulI32x4Reg => Fam::PackedMulI32x4Reg,
                 Kind::PackedSubI32x4Reg => Fam::PackedSubI32x4Reg,
                 _ => Fam::PackedBitAndNotI16x8Reg,
@@ -1018,6 +1072,9 @@ fn encode(
                 Kind::PackedMulI16x8Reg => neon_rrr(0x4e60_9c00, d, l, r),
                 Kind::PackedTblU8x16Reg => neon_rrr(0x4e00_0000, d, l, r),
                 Kind::PackedBitOrU8x16Reg => neon_rrr(0x4ea0_1c00, d, l, r),
+                Kind::PackedCmpEqU8x16Reg => neon_rrr(0x6e20_8c00, d, l, r),
+                Kind::PackedCmpGtI8x16Reg => neon_rrr(0x4e20_3400, d, l, r),
+                Kind::PackedBitAndU8x16Reg => neon_rrr(0x4e20_1c00, d, l, r),
                 Kind::PackedMulI32x4Reg => neon_rrr(0x4ea0_9c00, d, l, r),
                 Kind::PackedSubI32x4Reg => neon_rrr(0x6ea0_8400, d, l, r),
                 _ => unreachable!(),
