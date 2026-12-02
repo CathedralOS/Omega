@@ -62,13 +62,15 @@ pub(super) fn needs_custody(
 }
 
 impl Analysis<'_> {
+    /// Returns false when the operation is an ordinary scalar access on
+    /// proven resident storage and must retain the ordinary call checks.
     pub(super) fn placed_operation(
         &mut self,
         state: &mut State,
         operation: &terminal_psi::Operation,
         accessor: StableAccessor,
         settled: bool,
-    ) -> Result<(), Error> {
+    ) -> Result<bool, Error> {
         let site = Site::Operation(operation.id);
         let (receiver, replacements) = terminal_psi::call_structural_arguments(&operation.kind)
             .split_first()
@@ -107,11 +109,30 @@ impl Analysis<'_> {
                 ));
             }
         }
+        let (place, path) =
+            match self.backings(state, receiver.place, &receiver.path, site, None)? {
+                WindowBacking::Exact(target) => target,
+                WindowBacking::Resident
+                    if matches!(accessor.kind, Kind::Read | Kind::Write)
+                        && replacements.is_empty()
+                        && operation.result.as_structural().is_none() =>
+                {
+                    // A resident scalar operation cannot open or fill a local
+                    // vacancy. Preserve its ordinary call fence and argument uses.
+                    let fenced = self.fenced(state, fences::operation(&operation.kind), site)?;
+                    self.unavailable.extend(fenced);
+                    return Ok(false);
+                }
+                WindowBacking::Resident | WindowBacking::Alternatives(_) => {
+                    return Err(Error::unsupported(
+                        "a stable field transfer has no exact live backing correspondence",
+                    ));
+                }
+            };
         for replacement in replacements {
             self.restore_reference_leaves(state, replacement.place, &replacement.path, site)?;
             self.argument(state, replacement, site, true)?;
         }
-        let (place, path) = self.backing(state, receiver.place, &receiver.path, site)?;
         let root = self.root(place)?.ok_or(Error::unsupported(
             "stable field transfer has no tracked lender",
         ))?;
@@ -183,7 +204,8 @@ impl Analysis<'_> {
             Kind::Write => {
                 let block = self.position.map(|(block, _)| block);
                 let Some(region) = &mut state.regions[index(place.get())?] else {
-                    return self.read(state, place, &selected, site);
+                    self.read(state, place, &selected, site)?;
+                    return Ok(true);
                 };
                 let mut rel = Self::relation_fn(&mut self.index_relations, self.body, block);
                 if !region.base || region.contains_partition_with(&selected, &mut rel) {
@@ -245,7 +267,7 @@ impl Analysis<'_> {
                 settled,
             )?;
         }
-        Ok(())
+        Ok(true)
     }
 }
 

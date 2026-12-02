@@ -550,12 +550,32 @@ crashes? Trap {
 
 #[test]
 fn resident_access_lifecycle_and_extent_views_agree_natively_and_in_psi() {
+    assert_resident_lifecycle(RESIDENT_LIFECYCLE_MAIN);
+}
+
+#[test]
+fn placed_stable_transfers_preserve_independent_resident_scalar_access() {
+    let source = RESIDENT_LIFECYCLE_MAIN
+        .replacen("write: true, swap: false", "write: true, swap: true", 1)
+        .replace(
+            "let before: u64 = view.value;\n        view.value = 29u64;",
+            r#"let mutable local_word: Word = Word { prefix: 7u64, value: 0u64, suffix: 0u64 };
+        let local: @mutable WordStorage in Word::Placed = |access|::view_mut::<Word, WordStorage in Word::Placed>(@mutable local_word);
+        let displaced: u64 = |layout|::swap::<|layout|::Accessor<u64>, u64>(@mutable local.prefix, 19u64);
+        let before: u64 = view.value;
+        view.value = displaced * 100u64 + local_word.prefix;"#,
+        )
+        .replace("value.value == 29", "value.value == 719");
+    assert_resident_lifecycle(&source);
+}
+
+fn assert_resident_lifecycle(source: &str) {
     let stage = || {
         program::project::stage(
             "omega-resident-lifecycle",
             &[
                 ("build.omg", RESIDENT_LIFECYCLE_BUILD),
-                ("main.omg", RESIDENT_LIFECYCLE_MAIN),
+                ("main.omg", source),
             ],
         )
     };

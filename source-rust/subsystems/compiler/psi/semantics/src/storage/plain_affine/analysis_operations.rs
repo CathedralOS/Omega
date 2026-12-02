@@ -70,8 +70,8 @@ impl<'a> Analysis<'a> {
             && let Some(accessor) = self
                 .module
                 .and_then(|module| placed::stable_accessor(module, &operation.kind))
+            && self.placed_operation(state, operation, accessor, settled)?
         {
-            self.placed_operation(state, operation, accessor, settled)?;
             if let Some(result) = operation.result.as_structural() {
                 self.establish(state, result.place, true)?;
             }

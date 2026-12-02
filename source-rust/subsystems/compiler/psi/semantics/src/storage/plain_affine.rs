@@ -377,6 +377,8 @@ type BackingPath = (PlaceId, Vec<StructuralPathSegment>);
 
 enum WindowBacking {
     Exact(BackingPath),
+    /// Every active origin addresses a placed extent outside this frame.
+    Resident,
     Alternatives(Vec<BackingPath>),
 }
 

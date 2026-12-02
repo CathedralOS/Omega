@@ -106,6 +106,12 @@ impl<'a> Analysis<'a> {
                 )
             })
         {
+            if family.iter().all(|origin| matches!(origin,
+                crate::descriptor_results::DescriptorCallOrigin::AccessFormation { projection, .. }
+                    if projection.is_resident_extent_view()
+            )) {
+                return Ok(WindowBacking::Resident);
+            }
             let mut targets = Vec::new();
             let unique = family.len() == 1;
             for origin in family {
@@ -219,7 +225,7 @@ impl<'a> Analysis<'a> {
     ) -> Result<(PlaceId, Vec<StructuralPathSegment>), Error> {
         match self.backings(state, root, path, site, None)? {
             WindowBacking::Exact(target) => Ok(target),
-            WindowBacking::Alternatives(_) => Err(Error::unsupported(
+            WindowBacking::Resident | WindowBacking::Alternatives(_) => Err(Error::unsupported(
                 "a borrowed window has no exact live backing correspondence",
             )),
         }
