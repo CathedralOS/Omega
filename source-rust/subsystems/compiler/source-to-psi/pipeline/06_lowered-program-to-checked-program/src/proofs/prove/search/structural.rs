@@ -57,6 +57,49 @@ impl<'a> Prover<'a> {
                 },
             ));
         }
+        // A recursive call's equality may use the successor operands at both
+        // endpoints. Substitute their checked definitions in the implication
+        // before asking the modular arithmetic kernel to compare the equations.
+        for index in 0..self.facts.len() {
+            let fact = self.facts[index].proposition();
+            if wrapping_equality_terms(fact).is_none() {
+                continue;
+            }
+            let implication = Proposition::Implication {
+                premise: Box::new(fact.clone()),
+                conclusion: Box::new(goal.clone()),
+            };
+            let Some(target) = self.transported_goal(&implication) else {
+                continue;
+            };
+            let Some(proof) = self.closed(target) else {
+                continue;
+            };
+            let proof = if proof.conclusion == implication {
+                proof
+            } else {
+                let equalities = self
+                    .transport
+                    .selected
+                    .iter()
+                    .map(|&position| self.facts[self.equations[position]].proof_arc(&self.facts))
+                    .collect();
+                node(
+                    implication,
+                    ProofRule::ValueEqualityTransport {
+                        premise: Arc::new(proof),
+                        equalities,
+                    },
+                )
+            };
+            return Some(node(
+                goal.clone(),
+                ProofRule::ImplicationElimination {
+                    implication: Box::new(proof),
+                    premise: Box::new(self.facts[index].proof(&self.facts)),
+                },
+            ));
+        }
         None
     }
 
