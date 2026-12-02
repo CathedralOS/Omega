@@ -120,6 +120,8 @@ pub enum CoreVocabulary {
     ExternalBinding(ExternalBindingVocabulary),
     /// Core `integer.omg`'s carrier metadata query or its result type.
     IntegerCarrier(IntegerCarrierDeclaration),
+    /// Core `integer.omg`'s checked mathematical quotient or remainder.
+    IntegerMath(IntegerMathDeclaration),
 }
 
 /// Specific Product opt-ins admitted by the memberless core Unsafe parent.
@@ -172,6 +174,16 @@ pub enum IntegerCarrierDeclaration {
     Query,
     /// `Carrier`, the record `carrier<T>()` describes a type with.
     Carrier,
+}
+
+/// The `integer.omg` checked mathematical quotient and remainder declarations
+/// (`wiki/spec/proofs/contracts.md`, "Total arithmetic").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum IntegerMathDeclaration {
+    /// `|integer|::quotient(dividend, divisor)`, truncating toward zero.
+    Quotient,
+    /// `|integer|::remainder(dividend, divisor)`, corresponding remainder.
+    Remainder,
 }
 
 /// The primitive propositions `assembly_model.omg` declares for instruction effects.
@@ -728,6 +740,18 @@ const ROWS: &[CoreVocabularyRow] = &[
         "integer::Carrier",
         BundledFile::CoreInteger,
         CoreVocabulary::IntegerCarrier(IntegerCarrierDeclaration::Carrier),
+    ),
+    row(
+        "integer/integer.omg",
+        "integer::quotient",
+        BundledFile::CoreInteger,
+        CoreVocabulary::IntegerMath(IntegerMathDeclaration::Quotient),
+    ),
+    row(
+        "integer/integer.omg",
+        "integer::remainder",
+        BundledFile::CoreInteger,
+        CoreVocabulary::IntegerMath(IntegerMathDeclaration::Remainder),
     ),
     row(
         "reflect/reflect.omg",

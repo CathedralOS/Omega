@@ -224,6 +224,13 @@ pub trait ClauseBindings {
     fn computed(&mut self, term: ScalarTerm) -> Result<ScalarTerm, Self::Error> {
         Ok(term)
     }
+
+    fn computed_integer_math(
+        &mut self,
+        term: IntegerMathTerm,
+    ) -> Result<IntegerMathTerm, Self::Error> {
+        Ok(term)
+    }
 }
 
 /// Substitute actual scalar and structural subjects from a callback result

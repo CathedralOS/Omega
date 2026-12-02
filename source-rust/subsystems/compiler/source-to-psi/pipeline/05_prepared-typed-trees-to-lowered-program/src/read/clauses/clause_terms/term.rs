@@ -160,6 +160,56 @@ impl Program<'_> {
                     IntegerMathTerm::embed(term)
                         .ok_or_else(|| unavailable("embed of a value that is not an integer"))?
                 }
+                ExpressionNode::Call(call) if self.integer_math_operation(call).is_some() => {
+                    let operation = self
+                        .integer_math_operation(call)
+                        .expect("guard matched integer_math_operation");
+                    if call.receiver.is_valid()
+                        || call.runtime_call.is_some()
+                        || call.requirement_application.is_valid()
+                        || call.exact_coercion_target.is_valid()
+                        || call.build_selection.is_valid()
+                        || call.operational_acknowledgement.acknowledges_suspend
+                        || call.operational_acknowledgement.acknowledges_block
+                        || !call.evidence_arguments.is_empty()
+                        || call.static_machine_parameter.is_valid()
+                        || call.static_requirement_dispatch.is_some()
+                        || call.quotient_operation.is_some()
+                        || call.private_layout_operation.is_some()
+                        || call.installed_interrupt_operation.is_some()
+                        || call.layout_query.is_some()
+                        || call.native_code_layout.is_some()
+                    {
+                        return Err(unavailable(
+                            "mathematical integer quotient or remainder has an unformed application",
+                        ));
+                    }
+                    self.applies_nothing(
+                        id,
+                        call.target_symbol,
+                        call.authored_machine_application,
+                        &call.machine_arguments,
+                    )?;
+                    let [dividend, divisor] = table.expression_handles(call.arguments) else {
+                        return Err(unavailable(
+                            "mathematical integer quotient or remainder requires two arguments",
+                        ));
+                    };
+                    let dividend = self
+                        .clause_term(id, scope, *dividend, ClauseUse::Integer)?
+                        .integer(id)?;
+                    let divisor = self
+                        .clause_term(id, scope, *divisor, ClauseUse::Integer)?
+                        .integer(id)?;
+                    match operation {
+                        language_core::core_vocabulary::IntegerMathDeclaration::Quotient => {
+                            IntegerMathTerm::Quotient(Box::new(dividend), Box::new(divisor))
+                        }
+                        language_core::core_vocabulary::IntegerMathDeclaration::Remainder => {
+                            IntegerMathTerm::Remainder(Box::new(dividend), Box::new(divisor))
+                        }
+                    }
+                }
                 ExpressionNode::Call(_) => return Err(unavailable("call in a mathematical term")),
                 // A proof integer has no runtime carrier. A literal with a
                 // carrier suffix enters the proof only through `embed`.
@@ -182,15 +232,31 @@ impl Program<'_> {
                 // acknowledgment". So `(7 / 2) * 2` is the integer 7 here,
                 // where a carrier landing would need an `as`.
                 ExpressionNode::Binary(_) if self.wholly_anonymous(expression) => {
+                    let mut operators = Vec::new();
                     let evaluated = closed_numeric::evaluate_anonymous_value::<true>(
                         typed,
                         expression,
                         &[],
                         &mut |expression| {
-                            closed_numeric::has_anonymous_operator_meaning(typed, expression)
+                            let admitted =
+                                closed_numeric::has_anonymous_operator_meaning(typed, expression);
+                            if admitted
+                                && typed
+                                    .expression_table
+                                    .authored_selection_occurrences(expression)
+                                    .next()
+                                    .is_some()
+                            {
+                                operators.push(expression);
+                            }
+                            admitted
                         },
                     )
                     .ok_or_else(|| unavailable("anonymous operation without an exact meaning"))?;
+                    if !operators.is_empty() {
+                        let owner = self.machine_symbol(id)?;
+                        self.complete_anonymous_operators(id, owner, &operators)?;
+                    }
                     let value = evaluated.value.to_integer_exact().ok_or_else(|| {
                         unavailable("fractional anonymous value in a mathematical term")
                     })?;
@@ -223,7 +289,8 @@ impl Program<'_> {
                         BinaryOperator::Add => IntegerMathTerm::Add,
                         BinaryOperator::Subtract => IntegerMathTerm::Subtract,
                         BinaryOperator::Multiply => IntegerMathTerm::Multiply,
-                        BinaryOperator::Divide | BinaryOperator::Modulo => {
+                        BinaryOperator::Modulo => IntegerMathTerm::Remainder,
+                        BinaryOperator::Divide => {
                             return Err(unavailable("mathematical division in a clause"));
                         }
                         _ => {

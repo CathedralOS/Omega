@@ -455,7 +455,9 @@ impl PropositionContext {
                 IntegerMathTerm::IntegerLiteral(_) => {}
                 IntegerMathTerm::Add(left, right)
                 | IntegerMathTerm::Subtract(left, right)
-                | IntegerMathTerm::Multiply(left, right) => {
+                | IntegerMathTerm::Multiply(left, right)
+                | IntegerMathTerm::Quotient(left, right)
+                | IntegerMathTerm::Remainder(left, right) => {
                     pending.push(right);
                     pending.push(left);
                 }

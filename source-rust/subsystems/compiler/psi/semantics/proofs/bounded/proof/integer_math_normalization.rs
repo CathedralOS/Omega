@@ -182,14 +182,67 @@ pub(crate) fn lift_exact_integer_term(term: &ScalarTerm) -> Option<IntegerMathTe
             value,
             count,
         } if value_type.carrier() == IntegerCarrier::Fixed
+<<<<<<< HEAD
             && count_type.carrier() == IntegerCarrier::Fixed =>
+=======
+            && count_type.carrier() == IntegerCarrier::Fixed
+            && !value_type.is_address()
+            && !count_type.is_address() =>
+>>>>>>> d6ac334f7cedf (psi: add checked integer quotient/remainder, math modulo, and division bridges)
         {
             Some(IntegerMathTerm::ShiftLeft {
                 value: Box::new(lift_exact_integer_term(value)?),
                 count: Box::new(lift_exact_integer_term(count)?),
             })
         }
+<<<<<<< HEAD
         ScalarTerm::Value { .. } | ScalarTerm::Integer { .. } | ScalarTerm::WideInteger { .. } => {
+=======
+        ScalarTerm::ExactIntegerDivide {
+            scalar_type,
+            left,
+            right,
+        } if exact_ring_carrier(scalar_type) => Some(IntegerMathTerm::Quotient(
+            Box::new(lift_exact_integer_term(left)?),
+            Box::new(lift_exact_integer_term(right)?),
+        )),
+        ScalarTerm::ExactIntegerRemainder {
+            scalar_type,
+            left,
+            right,
+        }
+        | ScalarTerm::WrappingIntegerRemainder {
+            scalar_type,
+            left,
+            right,
+        }
+        | ScalarTerm::SaturatingIntegerRemainder {
+            scalar_type,
+            left,
+            right,
+        } if exact_ring_carrier(scalar_type) => Some(IntegerMathTerm::Remainder(
+            Box::new(lift_exact_integer_term(left)?),
+            Box::new(lift_exact_integer_term(right)?),
+        )),
+        ScalarTerm::WrappingIntegerDivide {
+            scalar_type,
+            left,
+            right,
+        }
+        | ScalarTerm::SaturatingIntegerDivide {
+            scalar_type,
+            left,
+            right,
+        } if exact_ring_carrier(scalar_type)
+            && scalar_type.sign() == semantic_vocabulary::IntegerSign::Unsigned =>
+        {
+            Some(IntegerMathTerm::Quotient(
+                Box::new(lift_exact_integer_term(left)?),
+                Box::new(lift_exact_integer_term(right)?),
+            ))
+        }
+        ScalarTerm::Value { .. } | ScalarTerm::Integer { .. } => {
+>>>>>>> d6ac334f7cedf (psi: add checked integer quotient/remainder, math modulo, and division bridges)
             let integer = term.scalar_type().as_integer()?;
             (exact_ring_carrier(&integer) || integer.is_address())
                 .then(|| IntegerMathTerm::embed(term.clone()))

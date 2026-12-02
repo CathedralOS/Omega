@@ -254,7 +254,10 @@ fn covered(
                     }
                     _ => false,
                 },
-                IntegerMathTerm::ShiftLeft { .. } | IntegerMathTerm::MathValue { .. } => true,
+                IntegerMathTerm::ShiftLeft { .. }
+                | IntegerMathTerm::Quotient(..)
+                | IntegerMathTerm::Remainder(..)
+                | IntegerMathTerm::MathValue { .. } => true,
                 IntegerMathTerm::IntegerLiteral(_) | IntegerMathTerm::Embed(_) => false,
             };
             match (left, right) {
@@ -297,6 +300,8 @@ fn closed_mathematical(term: &IntegerMathTerm, fixed: &dyn Fn(ValueId) -> bool) 
         IntegerMathTerm::Add(..)
         | IntegerMathTerm::Subtract(..)
         | IntegerMathTerm::Multiply(..)
+        | IntegerMathTerm::Quotient(..)
+        | IntegerMathTerm::Remainder(..)
         | IntegerMathTerm::ShiftLeft { .. } => term
             .operands()
             .into_iter()

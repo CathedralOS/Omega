@@ -239,6 +239,17 @@ fn require_formed_integer_math(
             "the checked crash guard contains an undefined negative mathematical shift".into(),
         );
     }
+    if let IntegerMathTerm::Quotient(_, divisor) | IntegerMathTerm::Remainder(_, divisor) = term
+        && let Some(divisor) = integers
+            .evaluate_closed(divisor)
+            .map_err(|reason| format!("the checked crash guard could not be formed: {reason}"))?
+        && divisor.is_zero()
+    {
+        return Err(
+            "the checked crash guard contains an undefined zero-divisor mathematical operand"
+                .into(),
+        );
+    }
     if closed
         && integers
             .evaluate_closed(term)

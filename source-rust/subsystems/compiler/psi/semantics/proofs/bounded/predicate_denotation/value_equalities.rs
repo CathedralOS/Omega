@@ -269,6 +269,22 @@ impl<'input> ValueEqualities<'input> {
                     vc || cc,
                 )
             }
+            IntegerMathTerm::Quotient(left, right) => {
+                let (l, lc) = self.mathematical(left, budget, depth + 1, active)?;
+                let (r, rc) = self.mathematical(right, budget, depth + 1, active)?;
+                (
+                    IntegerMathTerm::Quotient(Box::new(l), Box::new(r)),
+                    lc || rc,
+                )
+            }
+            IntegerMathTerm::Remainder(left, right) => {
+                let (l, lc) = self.mathematical(left, budget, depth + 1, active)?;
+                let (r, rc) = self.mathematical(right, budget, depth + 1, active)?;
+                (
+                    IntegerMathTerm::Remainder(Box::new(l), Box::new(r)),
+                    lc || rc,
+                )
+            }
         })
     }
 

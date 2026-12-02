@@ -150,7 +150,7 @@ pub(super) fn bound_mathematical<Error: From<&'static str>>(
                         .pop()
                         .ok_or(Error::from("mathematical clause lost a resolved operand"))?;
                 }
-                term
+                bindings.computed_integer_math(term)?
             }
             Pending::Visit(term) => match term {
                 IntegerMathTerm::IntegerLiteral(_) => term,

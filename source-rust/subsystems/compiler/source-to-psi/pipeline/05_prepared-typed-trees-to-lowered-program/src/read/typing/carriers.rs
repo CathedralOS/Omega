@@ -330,6 +330,22 @@ impl Program<'_> {
         })
     }
 
+    /// Whether `call` is one of `core/integer/integer.omg`'s checked
+    /// mathematical integer operations (`quotient` or `remainder`), by its
+    /// exact toolchain declaration identity.
+    pub(in crate::read) fn integer_math_operation(
+        &self,
+        call: &TableCallExpression,
+    ) -> Option<language_core::core_vocabulary::IntegerMathDeclaration> {
+        use language_core::core_vocabulary::CoreVocabulary;
+        self.called_machine(call).and_then(|machine| {
+            match self.typed.core_vocabulary(machine.symbol) {
+                Some(CoreVocabulary::IntegerMath(operation)) => Some(operation),
+                _ => None,
+            }
+        })
+    }
+
     /// The type arguments a call gives its callee, by the callee's parameter
     /// symbol: the authored application, or the one stage 04 generated the
     /// callee from. An application whose bindings preparation did not record,

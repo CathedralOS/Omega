@@ -24,13 +24,21 @@ pub(super) fn owes(
 ) -> bool {
     let mut owes = false;
     for clause in clauses {
-        clause.borrow().visit_scalar_terms(|term| {
+        let clause = clause.borrow();
+        clause.visit_scalar_terms(|term| {
             // A total byte observation still owes its exact carrier and path.
             // Every declaration entrance must form it, even under Falsehood.
             owes |= matches!(
                 term,
                 ScalarTerm::ByteSequencePredicate { .. } | ScalarTerm::StructuralRead { .. }
             ) || !matches!(CanonicalScalarGoal::for_term(term), Ok(None));
+        });
+        clause.visit_integer_math_terms(|term| {
+            owes |= matches!(
+                term,
+                semantic_vocabulary::IntegerMathTerm::Quotient(..)
+                    | semantic_vocabulary::IntegerMathTerm::Remainder(..)
+            );
         });
     }
     owes

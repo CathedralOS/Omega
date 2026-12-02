@@ -253,11 +253,15 @@ fn encode_integer_math_term(bytes: &mut CanonicalBytes, term: &IntegerMathTerm) 
         }
         IntegerMathTerm::Add(left, right)
         | IntegerMathTerm::Subtract(left, right)
-        | IntegerMathTerm::Multiply(left, right) => {
+        | IntegerMathTerm::Multiply(left, right)
+        | IntegerMathTerm::Quotient(left, right)
+        | IntegerMathTerm::Remainder(left, right) => {
             bytes.u8(match term {
                 IntegerMathTerm::Add(_, _) => 3,
                 IntegerMathTerm::Subtract(_, _) => 4,
                 IntegerMathTerm::Multiply(_, _) => 5,
+                IntegerMathTerm::Quotient(_, _) => 8,
+                IntegerMathTerm::Remainder(_, _) => 9,
                 _ => unreachable!(),
             });
             encode_integer_math_term(bytes, left);

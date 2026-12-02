@@ -58,6 +58,8 @@ impl Clone for IntegerMathTerm {
                     value: take_operand(copies),
                     count: take_operand(copies),
                 },
+                Quotient(..) => Quotient(take_operand(copies), take_operand(copies)),
+                Remainder(..) => Remainder(take_operand(copies), take_operand(copies)),
             }
         })
     }
