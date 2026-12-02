@@ -169,6 +169,14 @@ pub(crate) fn prepare(
             )
         }
         (HostedEntryMode::Receiver | HostedEntryMode::OwnedStack, target)
+            if target == target::NativeTarget::macos_x64() =>
+        {
+            (
+                "omega_macos_x86_64_installed_entry_ram",
+                EntrySurface::DarwinReceiver,
+            )
+        }
+        (HostedEntryMode::Receiver | HostedEntryMode::OwnedStack, target)
             if target == target::NativeTarget::linux_arm64() =>
         {
             (
