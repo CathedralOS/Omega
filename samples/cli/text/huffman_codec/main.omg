@@ -68,14 +68,16 @@ data Main {
 
 machine lookup_symbol(alphabet: @[u8; 5], target: u8 in HuffmanSymbol) -> u64 {
     transition { _ -> check(alphabet, target, 0) }
-    machine check(alphabet: @[u8; 5], target: u8 in HuffmanSymbol, idx: u64) -> u64 {
+    machine check(alphabet: @[u8; 5], target: u8 in HuffmanSymbol, idx: u64) -> u64
+    terminates by idx -> Nat::IncreasingTo(5) {
         transition idx < 5 {
             true -> compare(alphabet, target, idx),
             _ -> 5
         }
     }
     machine compare(alphabet: @[u8; 5], target: u8 in HuffmanSymbol, idx: u64) -> u64
-    requires idx < 5 {
+    requires idx < 5
+    terminates by idx -> Nat::IncreasingTo(5) {
         transition alphabet[idx] == (target as -HuffmanSymbol) {
             true -> idx,
             _ -> check(alphabet, target, idx + 1)
@@ -84,7 +86,8 @@ machine lookup_symbol(alphabet: @[u8; 5], target: u8 in HuffmanSymbol) -> u64 {
 }
 
 machine record_frequency(frequencies: @mutable [u32 in |numeric_policy|::Wrapping; 5], slot: u64 in SymbolSlot) {
-    frequencies[slot] = frequencies[slot] + 1;
+    let index: u64 = slot as -SymbolSlot;
+    frequencies[index] = frequencies[index] + 1;
 }
 
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
@@ -123,10 +126,10 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     main.expected_lengths[4] = 3;
 
     // Hand-computed packed MSB-first bitstream (29 bits across 4 bytes)
-    main.expected_packed[0] = 138;
-    main.expected_packed[1] = 215;
-    main.expected_packed[2] = 139;
-    main.expected_packed[3] = 56;
+    main.expected_packed[0] = 138 as u8 + |numeric_policy|::Wrapping;
+    main.expected_packed[1] = 215 as u8 + |numeric_policy|::Wrapping;
+    main.expected_packed[2] = 139 as u8 + |numeric_policy|::Wrapping;
+    main.expected_packed[3] = 56 as u8 + |numeric_policy|::Wrapping;
 
     main.cursor = 0;
     transition { _ -> clear_freq(main) }
@@ -147,7 +150,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 
     machine write_zero_freq(main: @mutable Main)
     requires main.cursor < 5 {
-        main.frequencies[main.cursor] = 0;
+        main.frequencies[main.cursor] = 0 as u32 + |numeric_policy|::Wrapping;
         main.code_lengths[main.cursor] = 0;
         main.cursor = main.cursor + 1;
         transition { _ -> clear_freq(main) }
@@ -177,7 +180,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 
     machine count_valid_symbol(main: @mutable Main, byte: u8)
     requires byte == 65 || byte == 66 || byte == 67 || byte == 68 || byte == 82 {
-        let slot: u64 = lookup_symbol(@main.alphabet, byte);
+        let slot: u64 = lookup_symbol(@main.alphabet, byte as +HuffmanSymbol);
         transition slot < 5 {
             true -> bump_slot(main, slot),
             _ -> fail(main)
@@ -186,7 +189,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 
     machine bump_slot(main: @mutable Main, slot: u64)
     requires slot < 5 {
-        record_frequency(@mutable main.frequencies, slot);
+        record_frequency(@mutable main.frequencies, slot as +SymbolSlot);
         main.cursor = main.cursor + 1;
         transition { _ -> count_loop(main) }
     }
@@ -208,8 +211,8 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     requires main.cursor < 5 {
         main.nodes[main.cursor] = TreeNode {
             weight: main.frequencies[main.cursor],
-            parent: 9,
-            parent_bit: 0,
+            parent: 9 as u64 + |numeric_policy|::Wrapping,
+            parent_bit: 0 as u8 + |numeric_policy|::Wrapping,
             active: true,
             kind: TreeNode::Kind::Leaf { symbol: main.alphabet[main.cursor] },
         };
@@ -227,9 +230,9 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     machine write_empty_branch(main: @mutable Main)
     requires main.cursor < 9 {
         main.nodes[main.cursor] = TreeNode {
-            weight: 0,
-            parent: 9,
-            parent_bit: 0,
+            weight: 0 as u32 + |numeric_policy|::Wrapping,
+            parent: 9 as u64 + |numeric_policy|::Wrapping,
+            parent_bit: 0 as u8 + |numeric_policy|::Wrapping,
             active: false,
             kind: TreeNode::Kind::Empty,
         };
@@ -252,7 +255,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 
     machine start_find_first(main: @mutable Main) {
         main.first_min = 9;
-        main.best_weight = 1000;
+        main.best_weight = 1000 as u32 + |numeric_policy|::Wrapping;
         main.scan = 0;
         transition { _ -> find_first_loop(main) }
     }
@@ -298,7 +301,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     requires main.first_min < 9 {
         main.nodes[main.first_min].active = false;
         main.second_min = 9;
-        main.best_weight = 1000;
+        main.best_weight = 1000 as u32 + |numeric_policy|::Wrapping;
         main.scan = 0;
         transition { _ -> find_second_loop(main) }
     }
@@ -346,14 +349,14 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     requires main.first_min < 9 && main.second_min < 9 && branch_idx < 9 {
         main.nodes[main.second_min].active = false;
         main.nodes[main.first_min].parent = branch_idx as + |numeric_policy|::Wrapping;
-        main.nodes[main.first_min].parent_bit = 0;
+        main.nodes[main.first_min].parent_bit = 0 as u8 + |numeric_policy|::Wrapping;
         main.nodes[main.second_min].parent = branch_idx as + |numeric_policy|::Wrapping;
-        main.nodes[main.second_min].parent_bit = 1;
+        main.nodes[main.second_min].parent_bit = 1 as u8 + |numeric_policy|::Wrapping;
         let combined: u32 in |numeric_policy|::Wrapping = main.nodes[main.first_min].weight + main.nodes[main.second_min].weight;
         main.nodes[branch_idx] = TreeNode {
             weight: combined,
-            parent: 9,
-            parent_bit: 0,
+            parent: 9 as u64 + |numeric_policy|::Wrapping,
+            parent_bit: 0 as u8 + |numeric_policy|::Wrapping,
             active: true,
             kind: TreeNode::Kind::Branch {
                 left: main.first_min,
@@ -468,10 +471,10 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 
     // --- Step 5: Encode input bytes into packed bitstream ---
     machine encode_start(main: @mutable Main) {
-        main.packed[0] = 0;
-        main.packed[1] = 0;
-        main.packed[2] = 0;
-        main.packed[3] = 0;
+        main.packed[0] = 0 as u8 + |numeric_policy|::Wrapping;
+        main.packed[1] = 0 as u8 + |numeric_policy|::Wrapping;
+        main.packed[2] = 0 as u8 + |numeric_policy|::Wrapping;
+        main.packed[3] = 0 as u8 + |numeric_policy|::Wrapping;
         main.cursor = 0;
         main.bit_cursor = 0;
         transition { _ -> encode_byte_loop(main) }
@@ -495,7 +498,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 
     machine encode_valid_symbol(main: @mutable Main, sym: u8)
     requires sym == 65 || sym == 66 || sym == 67 || sym == 68 || sym == 82 {
-        let slot: u64 = lookup_symbol(@main.alphabet, sym);
+        let slot: u64 = lookup_symbol(@main.alphabet, sym as +HuffmanSymbol);
         transition slot < 5 {
             true -> encode_symbol_init(main, slot),
             _ -> fail(main)
