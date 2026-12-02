@@ -21,7 +21,7 @@ data Seed [copy] { code: u64; }
 data CapturedToken [linear] dropped by drop_captured_token { code: u64; }
 machine drop_captured_token(token: CapturedToken) requires token.code == 7 { let CapturedToken { code as _ } = move token; }
 data CapturedPair<'view> dropped by drop_captured_pair { first: CapturedToken; second: CapturedToken; counter: @'view mutable [u64; 1]; }
-machine drop_captured_pair(pair: CapturedPair) {
+machine drop_captured_pair(pair: CapturedPair) requires pair.first.code == 7 && pair.second.code == 7 {
     let CapturedPair { first as _, second as _, counter } = move pair;
     counter[0] = ((counter[0] as u64 + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping;
 }
@@ -32,7 +32,7 @@ machine capture_pair<'borrow, 'view>(pair: @'borrow CapturedPair<'view>) -> Capt
 data Receipt [linear] dropped by drop_receipt { code: u64; }
 machine drop_receipt(receipt: Receipt) requires receipt.code == 7 { let Receipt { code as _ } = move receipt; }
 data Pair dropped by drop_pair { first: Receipt; second: Receipt; }
-machine drop_pair(pair: Pair) { let Pair { first as _, second as _ } = move pair; }
+machine drop_pair(pair: Pair) requires pair.first.code == 7 && pair.second.code == 7 { let Pair { first as _, second as _ } = move pair; }
 machine observe(receipt: @Receipt) crashes? Trap {
     transition receipt.code == 7 { true -> done(), false -> bad() }
     machine done() {}
@@ -40,7 +40,7 @@ machine observe(receipt: @Receipt) crashes? Trap {
 }
 machine main() crashes? Trap {
     transition { _ -> next(Seed { code: 6 }) }
-    machine next(seed: Seed) requires seed.code == 6 { observe(@Pair { first: Receipt { code: 7 }, second: Receipt { code: seed.code } }.second);
+    machine next(seed: Seed) crashes? Trap requires seed.code == 6 { observe(@Pair { first: Receipt { code: 7 }, second: Receipt { code: seed.code } }.second);
     let mutable direct_drops: [u64; 1] = [0];
     let direct_code: u64 = capture(@CapturedReceipt { code: seed.code, counter: @mutable direct_drops }).receipt.code;
     verify_captured(direct_code, @direct_drops);

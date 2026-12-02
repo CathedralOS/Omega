@@ -529,6 +529,7 @@ impl<'a> Lowering<'a> {
                         actual.qualification(),
                         expression.source,
                     )?;
+                    self.statement_temporaries.push(root);
                     (root, Vec::new(), self.exact_root(root)?, actual)
                 } else {
                     let at = continuing!(self.located(value));
@@ -537,6 +538,7 @@ impl<'a> Lowering<'a> {
                             self.internal("a borrowed temporary did not produce its own storage")
                         );
                     }
+                    self.statement_temporaries.push(at.root);
                     (at.root, at.path, at.place, actual)
                 }
             }

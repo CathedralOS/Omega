@@ -802,12 +802,17 @@ impl Program<'_> {
                 if source.declaration.is_valid()
                     || !source.fields.is_empty()
                     || !source.cases.is_empty()
-                    || !source.application.as_ref().is_some_and(|application| {
-                        self.typed
-                            .type_reference_table
-                            .contains_type_reference(application.reference)
-                            && application.substitutions.is_empty()
-                    })
+                    || match (&declaration.shape, &source.application) {
+                        (crate::StorageShape::FixedArray { .. }, None) => false,
+                        (_, Some(application)) => {
+                            !self
+                                .typed
+                                .type_reference_table
+                                .contains_type_reference(application.reference)
+                                || !application.substitutions.is_empty()
+                        }
+                        (_, None) => true,
+                    }
                 {
                     return Err(malformed(
                         machine,

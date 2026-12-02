@@ -156,6 +156,11 @@ pub(super) fn prepare_disposition(
         crate::nominal_cleanup::owned_target(types.iter(), module.machines.iter(), &cleanup)
             .map_err(Error::unsupported)?;
         true
+    } else if !declaration.owns_linear_claim
+        && let StructuralTypeShape::FixedArray { element, length } = declaration.shape
+        && length.literal().is_some()
+    {
+        prepare_disposition(types, module, element, rows, visiting)?
     } else if declaration.multiplicity == terminal_psi::StructuralMultiplicity::Linear
         || declaration.owns_linear_claim
     {

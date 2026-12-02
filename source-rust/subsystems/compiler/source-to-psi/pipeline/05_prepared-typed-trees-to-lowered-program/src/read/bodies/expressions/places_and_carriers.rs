@@ -261,6 +261,30 @@ impl<'t> Program<'t> {
                 projection,
                 crate::read::arrays::ElementRead::Whole,
             )?,
+            ExpressionNode::StructLiteral(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Call(_)
+            | ExpressionNode::ZeroValue(_)
+                if access == Access::Borrow =>
+            {
+                let source = SourceOrigin::of(self.typed.expression_table.source_span(target));
+                let value = self.expression(id, slots, target, expected)?;
+                let scalar_home = value
+                    .result
+                    .and_then(ValueType::scalar)
+                    .map(|scalar| self.plain_scalar_storage(id, scalar))
+                    .transpose()?;
+                return Ok(Expression {
+                    call_context: None,
+                    result: value.result,
+                    source,
+                    kind: ExpressionKind::OwnedTemporary {
+                        occurrence: target,
+                        value: Box::new(value),
+                        scalar_home,
+                    },
+                });
+            }
             _ => return self.expression(id, slots, target, expected),
         };
         self.complete_formed_operator(id, target, &value)?;

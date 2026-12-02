@@ -350,12 +350,71 @@ impl Lowering<'_> {
         self.guarantee(edge, source)
     }
 
+    fn type_contains_reference(&self, value_type: Option<ValueType>) -> bool {
+        let Some(ValueType::Record(record, _, _)) = value_type else {
+            return false;
+        };
+        terminal_psi::structural_type_contains_reference_by(
+            |id| {
+                id.get()
+                    .checked_sub(1)
+                    .and_then(|index| self.structural_types.get(index as usize))
+            },
+            record,
+        )
+    }
+
+    fn statement_retains_temporary_reference(&self, statement: &Statement) -> bool {
+        match statement {
+            Statement::Bind { value, .. } | Statement::Observe { value, .. } => {
+                self.type_contains_reference(value.result)
+            }
+            Statement::Store { destination, .. } => {
+                self.type_contains_reference(destination.result)
+            }
+            _ => false,
+        }
+    }
+
+    fn statement_source(statement: &Statement) -> SourceOrigin {
+        match statement {
+            Statement::Bind { value, .. } | Statement::Observe { value, .. } => value.source,
+            Statement::Evaluate { expression, .. } => expression.source,
+            Statement::Store { source, .. }
+            | Statement::RegisterAccess { source, .. }
+            | Statement::GlobalDescriptorTable { source, .. }
+            | Statement::AssemblyAdjacent { source, .. }
+            | Statement::AssemblyGraph { source, .. }
+            | Statement::Declare { source, .. }
+            | Statement::Dispatch { source, .. }
+            | Statement::Arm { source, .. } => *source,
+            _ => SourceOrigin::Unpositioned(Unpositioned::ArgumentRetirement),
+        }
+    }
+
     pub(super) fn statement(&mut self, statement: &Statement) -> Evaluation<()> {
         if !self.open() {
             return Err(
                 self.internal("a statement follows an unconditional arm or a no-successor exit")
             );
         }
+        let outer_temporaries = std::mem::take(&mut self.statement_temporaries);
+        let result = self.statement_body(statement);
+        let mut local_temporaries =
+            std::mem::replace(&mut self.statement_temporaries, outer_temporaries);
+        let outcome = result?;
+        if matches!(outcome, Reached::Value(()))
+            && self.open()
+            && !local_temporaries.is_empty()
+            && !self.statement_retains_temporary_reference(statement)
+        {
+            local_temporaries.reverse();
+            self.retire_homes(&local_temporaries, Self::statement_source(statement))?;
+        }
+        Ok(outcome)
+    }
+
+    fn statement_body(&mut self, statement: &Statement) -> Evaluation<()> {
         match statement {
             Statement::RegisterAccess {
                 operation,
