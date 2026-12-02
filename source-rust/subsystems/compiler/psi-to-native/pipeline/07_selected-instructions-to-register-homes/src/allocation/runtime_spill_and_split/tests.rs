@@ -36,8 +36,9 @@ use crate::allocation::analyses::{
 };
 use crate::allocation::assignment::runtime_spill::recovery::candidates;
 use crate::allocation::{
-    RegisterHomeError, RuntimeRematerializationError, RuntimeSpillError, SelectedProgramView,
-    assign_register_homes, rematerialize_selected_runtime_value, spill_selected_runtime_value,
+    RegisterHomeError, RuntimeRematerializationError, RuntimeSpillError, RuntimeSpillSpanPolicy,
+    SelectedProgramView, assign_register_homes, rematerialize_selected_runtime_value,
+    spill_selected_runtime_value, spill_selected_runtime_value_with_crossing_status,
 };
 
 fn environment() -> ValidatedTargetRegisterEnvironment {
@@ -691,4 +692,198 @@ fn block_dominance_matches_paths_that_avoid_the_anchor() {
             );
         }
     }
+}
+
+/// On AArch64, `FrameAddress`, `Load64`, and `Store` have no unit-write
+/// clobbers, so shared reloads inside a straight-line basic block span from
+/// the first use all the way to the last use. When more values than allocatable
+/// GPRs are all used twice across the same block, shared-reload spills do not
+/// reduce peak pressure across the gap; retrying recovery with
+/// `RuntimeSpillSpanPolicy::PerUse` emits short per-use reloads and succeeds.
+#[test]
+fn aarch64_intra_block_shared_reload_pressure_recovers_via_per_use_spills() {
+    let environment = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
+    let keys = environment.selected_keys();
+    let frame_address = keys.frame_address.unwrap();
+    let load64 = keys.load64.unwrap();
+    let store = keys.store.unwrap();
+    let gpr_class = environment.constraint(frame_address).unwrap().operands[0].class;
+    let allocatable_gprs = homes_in(&environment, gpr_class);
+    let value_count = (allocatable_gprs + 2) as u32;
+
+    let src_slot = LocalStorageSlotId::Inlined {
+        call_site: 0,
+        slot_index: 0,
+    };
+    let dst_a_slot = LocalStorageSlotId::Inlined {
+        call_site: 0,
+        slot_index: 1,
+    };
+    let dst_b_slot = LocalStorageSlotId::Inlined {
+        call_site: 0,
+        slot_index: 2,
+    };
+    let mut body = Body {
+        environment: &environment,
+        instructions: Vec::new(),
+    };
+    let mut registers = Vec::new();
+    let src_ptr = 0u32;
+    let dst_a_ptr = 1u32;
+    let dst_b_ptr = 2u32;
+    for (reg, slot) in [
+        (src_ptr, src_slot),
+        (dst_a_ptr, dst_a_slot),
+        (dst_b_ptr, dst_b_slot),
+    ] {
+        body.push(
+            SelectedInstructionKind::FrameAddress {
+                slot: slot_of(slot),
+                byte_offset: 0,
+            },
+            frame_address,
+            &[reg],
+        );
+        registers.push(scratch(reg, gpr_class, unsigned(64)));
+    }
+    let first_val = 3u32;
+    for i in 0..value_count {
+        let reg = first_val + i;
+        let inst_id = body.instructions.len() as u32;
+        body.push(
+            SelectedInstructionKind::Load64 { byte_offset: 8 * i },
+            load64,
+            &[src_ptr, reg],
+        );
+        registers.push(VirtualRegister {
+            id: VirtualRegisterId(reg),
+            scalar_type: unsigned(64),
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::StructuralObservation {
+                instruction: SelectedInstructionId(inst_id),
+                place: PlaceId::new(1).unwrap(),
+                byte_offset: 8 * i,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        });
+    }
+    // First pass: store every loaded value to dst_a.
+    for i in 0..value_count {
+        body.push(
+            SelectedInstructionKind::Store {
+                byte_offset: 8 * i,
+                byte_size: 8,
+            },
+            store,
+            &[dst_a_ptr, first_val + i],
+        );
+    }
+    // Second pass: store every loaded value to dst_b (no unit-writes between passes).
+    for i in 0..value_count {
+        body.push(
+            SelectedInstructionKind::Store {
+                byte_offset: 8 * i,
+                byte_size: 8,
+            },
+            store,
+            &[dst_b_ptr, first_val + i],
+        );
+    }
+    let byte_size = 8 * value_count;
+    let slots = vec![
+        SelectedLocalStorageSlot {
+            id: src_slot,
+            byte_size,
+            alignment: 8,
+        },
+        SelectedLocalStorageSlot {
+            id: dst_a_slot,
+            byte_size,
+            alignment: 8,
+        },
+        SelectedLocalStorageSlot {
+            id: dst_b_slot,
+            byte_size,
+            alignment: 8,
+        },
+    ];
+    let selected = program(&environment, slots, registers, body, Vec::new());
+
+    // Initial assignment must refuse with NoCompatibleHome.
+    let initial_err = assign(&environment, &selected).unwrap_err();
+    assert!(matches!(
+        initial_err,
+        RegisterHomeError::NoCompatibleHome { function: 0, .. }
+    ));
+
+    // A PerUse spill emits two distinct reloads for the two uses (one before each store).
+    let victim = VirtualRegisterId(first_val);
+    let (per_use_spilled, _) = spill_selected_runtime_value_with_crossing_status(
+        &selected,
+        0,
+        victim,
+        &environment,
+        budget(),
+        RuntimeSpillSpanPolicy::PerUse,
+        &dominance(&selected),
+    )
+    .unwrap();
+    let spill_loads = per_use_spilled.selected_plan().functions[0].blocks[0]
+        .instructions
+        .iter()
+        .filter(|inst| {
+            matches!(
+                inst.kind,
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill { register }),
+                    ..
+                } if register == victim
+            )
+        })
+        .count();
+    assert_eq!(spill_loads, 2, "expected one dedicated reload per use");
+
+    // Full single-function recovery succeeds via the PerUse fallback pass.
+    let alloc_keys = environment.allocation_constraint_keys();
+    let availability = materialize_allocator_availability(
+        environment.identity(),
+        environment.target(),
+        environment.physical(),
+        environment.constraints(),
+        environment.reservations(),
+        &alloc_keys,
+        AllocatorAvailabilityPolicy::AllEnvironmentAllocatableViewsV1,
+    )
+    .unwrap();
+    let liveness = analyze_liveness(&selected).unwrap();
+    let ranges = analyze_live_ranges(&selected, &liveness).unwrap();
+    let legality = analyze_allocation_legality(
+        &ranges,
+        &availability,
+        environment.identity(),
+        environment.physical(),
+        environment.constraints(),
+        environment.reservations(),
+        &alloc_keys,
+    )
+    .unwrap();
+    let initial_facts = selected_instruction_analyses::UnsealedRecoveryFacts::from_validated(
+        &liveness, &ranges, &legality,
+    );
+    let recovered = crate::allocation::assignment::runtime_spill::recovery::recover_single_function(
+        0,
+        selected,
+        initial_facts,
+        initial_err,
+        Vec::new(),
+        &environment,
+        &availability,
+        budget(),
+    );
+    assert!(
+        recovered.is_ok(),
+        "expected PerUse fallback recovery to succeed on AArch64, got: {:?}",
+        recovered.err()
+    );
 }

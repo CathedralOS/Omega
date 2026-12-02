@@ -223,6 +223,39 @@ impl<'a> BlockCtx<'a> {
         [SymByte::Unknown; 8]
     }
 
+    /// Ensure `(base, offset)` is directly encodable for a `width`-byte packed
+    /// memory operation on the target architecture, emitting `AddressOffset`
+    /// when the offset exceeds the target's immediate addressing form.
+    pub(super) fn prepare_packed_mem_addr(
+        &mut self,
+        out: &mut Vec<SelectedInstruction>,
+        base: VirtualRegisterId,
+        offset: u32,
+        width: u32,
+    ) -> Result<(VirtualRegisterId, u32), StructuralRewriteError> {
+        if packed_mem_offset_supported(
+            self.environment.physical().model().architecture,
+            offset,
+            width,
+        ) {
+            return Ok((base, offset));
+        }
+        let Some(addr_off_key) = self.keys.address_offset else {
+            return Err(StructuralRewriteError::custody());
+        };
+        let (_, shifted) = self.emit_def_inst(
+            out,
+            SelectedInstructionKind::AddressOffset {
+                byte_offset: offset,
+            },
+            addr_off_key,
+            &[base],
+            false,
+            SelectedInstructionProvenance::default(),
+        )?;
+        Ok((shifted, 0))
+    }
+
     pub(super) fn flush_pending_overlap(
         &mut self,
         out: &mut Vec<SelectedInstruction>,
@@ -252,29 +285,9 @@ impl<'a> BlockCtx<'a> {
         *entries = kept;
 
         for entry in to_flush {
-            let mut addr = self.local_addr_vreg(out, slot)?;
-            let mut store_off = entry.offset;
-            if !packed_mem_offset_supported(
-                self.environment.physical().model().architecture,
-                store_off,
-                entry.len,
-            ) {
-                let Some(addr_off_key) = self.keys.address_offset else {
-                    return Err(StructuralRewriteError::custody());
-                };
-                let (_, shifted) = self.emit_def_inst(
-                    out,
-                    SelectedInstructionKind::AddressOffset {
-                        byte_offset: store_off,
-                    },
-                    addr_off_key,
-                    &[addr],
-                    false,
-                    SelectedInstructionProvenance::default(),
-                )?;
-                addr = shifted;
-                store_off = 0;
-            }
+            let base = self.local_addr_vreg(out, slot)?;
+            let (addr, store_off) =
+                self.prepare_packed_mem_addr(out, base, entry.offset, entry.len)?;
             let (kind, key) = match entry.len {
                 16 => (
                     SelectedInstructionKind::PackedStore128 {
@@ -446,24 +459,25 @@ impl<'a> BlockCtx<'a> {
         let p_pure = prov_for_only_op.as_ref().is_none_or(is_pure_provenance);
         match ptr {
             PtrOrigin::External { base, offset } => {
+                let (addr, load_off) = self.prepare_packed_mem_addr(out, base, offset, width)?;
                 let (kind, key, high_zero) = match width {
                     16 => (
                         SelectedInstructionKind::PackedLoad128 {
-                            byte_offset: offset,
+                            byte_offset: load_off,
                         },
                         self.packed_keys.load_128,
                         false,
                     ),
                     8 => (
                         SelectedInstructionKind::PackedLoad64ZeroExtend {
-                            byte_offset: offset,
+                            byte_offset: load_off,
                         },
                         self.packed_keys.load_64,
                         true,
                     ),
                     4 => (
                         SelectedInstructionKind::PackedLoad32ZeroExtend {
-                            byte_offset: offset,
+                            byte_offset: load_off,
                         },
                         self.packed_keys.load_32,
                         true,
@@ -474,7 +488,7 @@ impl<'a> BlockCtx<'a> {
                     out,
                     kind,
                     key,
-                    &[base],
+                    &[addr],
                     true,
                     prov_for_only_op.unwrap_or_default(),
                 )?;
@@ -607,6 +621,11 @@ impl<'a> BlockCtx<'a> {
                             self.ext_load8_origin.get(&g_hi),
                         ) && orig_lo.base == orig_hi.base
                             && orig_lo.offset.checked_add(8) == Some(orig_hi.offset)
+                            && packed_mem_offset_supported(
+                                self.environment.physical().model().architecture,
+                                orig_lo.offset,
+                                16,
+                            )
                         {
                             if p_pure && let Some(&v) = self.ext_load_pair_vec.get(&(g_lo, g_hi)) {
                                 return Ok((None, v));
@@ -647,25 +666,26 @@ impl<'a> BlockCtx<'a> {
 
                 // 4. Memory load from Local(slot): flush any deferred overlapping vec writes first.
                 self.flush_pending_overlap(out, slot, offset, width, false)?;
-                let addr = self.local_addr_vreg(out, slot)?;
+                let base = self.local_addr_vreg(out, slot)?;
+                let (addr, load_off) = self.prepare_packed_mem_addr(out, base, offset, width)?;
                 let (kind, key, high_zero) = match width {
                     16 => (
                         SelectedInstructionKind::PackedLoad128 {
-                            byte_offset: offset,
+                            byte_offset: load_off,
                         },
                         self.packed_keys.load_128,
                         false,
                     ),
                     8 => (
                         SelectedInstructionKind::PackedLoad64ZeroExtend {
-                            byte_offset: offset,
+                            byte_offset: load_off,
                         },
                         self.packed_keys.load_64,
                         true,
                     ),
                     4 => (
                         SelectedInstructionKind::PackedLoad32ZeroExtend {
-                            byte_offset: offset,
+                            byte_offset: load_off,
                         },
                         self.packed_keys.load_32,
                         true,

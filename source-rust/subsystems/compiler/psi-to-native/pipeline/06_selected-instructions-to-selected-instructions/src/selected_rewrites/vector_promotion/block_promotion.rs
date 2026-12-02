@@ -1296,11 +1296,13 @@ impl<'a> BlockCtx<'a> {
                         let _ = v_in;
                         if let Some(PtrOrigin::Local { slot, offset }) = ptr_origin {
                             self.flush_pending_overlap(out, slot, offset, 8, false)?;
-                            let addr = self.local_addr_vreg(out, slot)?;
+                            let base = self.local_addr_vreg(out, slot)?;
+                            let (addr, load_off) =
+                                self.prepare_packed_mem_addr(out, base, offset, 8)?;
                             self.emit_def_inst(
                                 out,
                                 SelectedInstructionKind::PackedLoad64ZeroExtend {
-                                    byte_offset: offset,
+                                    byte_offset: load_off,
                                 },
                                 self.packed_keys.load_64,
                                 &[addr],
@@ -1330,22 +1332,24 @@ impl<'a> BlockCtx<'a> {
                 self.record_local_vec_write(out, slot, offset, spec.out_bytes, v_out)?;
             }
             Some(PtrOrigin::External { base, offset }) => {
+                let (addr, store_off) =
+                    self.prepare_packed_mem_addr(out, base, offset, spec.out_bytes)?;
                 let (kind, key) = match spec.out_bytes {
                     16 => (
                         SelectedInstructionKind::PackedStore128 {
-                            byte_offset: offset,
+                            byte_offset: store_off,
                         },
                         self.packed_keys.store_128,
                     ),
                     8 => (
                         SelectedInstructionKind::PackedStore64 {
-                            byte_offset: offset,
+                            byte_offset: store_off,
                         },
                         self.packed_keys.store_64,
                     ),
                     4 => (
                         SelectedInstructionKind::PackedStore32 {
-                            byte_offset: offset,
+                            byte_offset: store_off,
                         },
                         self.packed_keys.store_32,
                     ),
@@ -1354,7 +1358,7 @@ impl<'a> BlockCtx<'a> {
                 let s_inst = self.make_inst(
                     kind,
                     key,
-                    &[base, v_out],
+                    &[addr, v_out],
                     if main_id_opt.is_none() && remapped_reads.is_empty() {
                         inst.provenance.clone()
                     } else {

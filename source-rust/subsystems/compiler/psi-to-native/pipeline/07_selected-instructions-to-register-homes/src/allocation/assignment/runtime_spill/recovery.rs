@@ -14,7 +14,11 @@ use selection::candidate_position;
 use selection::{
     FunctionRoster, admissible_split_indexed, select_roster_candidate, step_dominance,
 };
-use single_function::{SingleFunctionRecovered, recover_single_function};
+use single_function::SingleFunctionRecovered;
+#[cfg(test)]
+pub(crate) use single_function::recover_single_function;
+#[cfg(not(test))]
+use single_function::recover_single_function;
 
 use super::{
     RuntimeSpillAllocation, RuntimeSpillAllocationError, RuntimeSpillFacts,

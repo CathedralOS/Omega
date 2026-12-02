@@ -60,10 +60,16 @@ pub(super) fn coalesce_external_stores(
                     }
                     _ => None,
                 };
+                let low_off = info1.offset.min(info2.offset);
                 if let Some(vec_opt) = compatible
                     && is_pure_provenance(&mid.provenance)
+                    && packed_mem_offset_supported(
+                        environment.physical().model().architecture,
+                        low_off,
+                        16,
+                    )
                 {
-                    match_idx = Some((j, info1.offset.min(info2.offset), vec_opt));
+                    match_idx = Some((j, low_off, vec_opt));
                     break;
                 }
             }

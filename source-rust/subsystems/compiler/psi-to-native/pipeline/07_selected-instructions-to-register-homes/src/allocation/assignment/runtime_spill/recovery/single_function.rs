@@ -2,7 +2,7 @@
 
 use super::*;
 
-pub(super) struct SingleFunctionRecovered {
+pub(crate) struct SingleFunctionRecovered {
     pub(super) func_idx: usize,
     pub(super) function: std::sync::Arc<selected_instructions::SelectedFunction>,
     pub(super) liveness: std::sync::Arc<selected_instructions::FunctionLiveness>,
@@ -14,7 +14,53 @@ pub(super) struct SingleFunctionRecovered {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn recover_single_function(
+pub(crate) fn recover_single_function(
+    func_idx: usize,
+    initial_program: selected_instructions::SelectedProgram,
+    initial_facts: UnsealedRecoveryFacts,
+    initial_failure: crate::allocation::RegisterHomeError,
+    pending_pressure: Vec<crate::allocation::RegisterHomeError>,
+    environment: &register_environment::ValidatedTargetRegisterEnvironment,
+    availability: &ValidatedAllocatorAvailability,
+    budget: OptimizationWorkBudget,
+) -> Result<SingleFunctionRecovered, RuntimeSpillAllocationError> {
+    let mut performed_spill = false;
+    match recover_single_function_pass(
+        func_idx,
+        initial_program.clone(),
+        initial_facts.clone(),
+        initial_failure.clone(),
+        pending_pressure.clone(),
+        environment,
+        availability,
+        budget,
+        true,
+        &mut performed_spill,
+    ) {
+        Ok(recovered) => Ok(recovered),
+        Err(RuntimeSpillAllocationError::Homes(
+            crate::allocation::RegisterHomeError::NoCompatibleHome { .. },
+        )) if performed_spill => {
+            let mut retry_spilled = false;
+            recover_single_function_pass(
+                func_idx,
+                initial_program,
+                initial_facts,
+                initial_failure.clone(),
+                pending_pressure,
+                environment,
+                availability,
+                budget,
+                false,
+                &mut retry_spilled,
+            )
+        }
+        Err(error) => Err(error),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn recover_single_function_pass(
     func_idx: usize,
     initial_program: selected_instructions::SelectedProgram,
     initial_facts: UnsealedRecoveryFacts,
@@ -23,6 +69,8 @@ pub(super) fn recover_single_function(
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
     availability: &ValidatedAllocatorAvailability,
     budget: OptimizationWorkBudget,
+    allow_shared: bool,
+    performed_spill: &mut bool,
 ) -> Result<SingleFunctionRecovered, RuntimeSpillAllocationError> {
     let mut home_reuse = FunctionHomeReuse::default();
     let mut recorded = Vec::new();
@@ -220,7 +268,7 @@ pub(super) fn recover_single_function(
                 Ok(rewrite) => RuntimeSpillStepRewrite::Rematerialization(rewrite),
                 Err(_) => {
                     let mut bounded_already = None;
-                    if pending_pressure.is_empty() {
+                    if allow_shared && pending_pressure.is_empty() {
                         match spill_selected_runtime_value_with_crossing_status(
                             &selected,
                             function,
@@ -270,17 +318,35 @@ pub(super) fn recover_single_function(
                         }
                     }
                     if let Some(rewrite) = bounded_already {
+                        *performed_spill = true;
                         RuntimeSpillStepRewrite::Spill(rewrite)
                     } else {
-                        match spill_selected_runtime_value(
-                            &selected,
-                            function,
-                            register,
-                            environment,
-                            budget,
-                            dominance,
-                        ) {
-                            Ok(rewrite) => RuntimeSpillStepRewrite::Spill(rewrite),
+                        let spill_result = if allow_shared {
+                            spill_selected_runtime_value(
+                                &selected,
+                                function,
+                                register,
+                                environment,
+                                budget,
+                                dominance,
+                            )
+                        } else {
+                            spill_selected_runtime_value_with_crossing_status(
+                                &selected,
+                                function,
+                                register,
+                                environment,
+                                budget,
+                                RuntimeSpillSpanPolicy::PerUse,
+                                dominance,
+                            )
+                            .map(|(rewrite, _)| rewrite)
+                        };
+                        match spill_result {
+                            Ok(rewrite) => {
+                                *performed_spill = true;
+                                RuntimeSpillStepRewrite::Spill(rewrite)
+                            }
                             Err(error) if inadmissible(&error) => continue,
                             Err(error) => {
                                 return Err(RuntimeSpillAllocationError::Rewrite(error));

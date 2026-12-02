@@ -31,7 +31,8 @@ pub(super) fn plan_reload_spans(
     let load = constraints.load;
     let store = constraints.store;
     let bits_conversion = &constraints.bits_conversion;
-    let any_flexible = flexible_uses.iter().any(|&flexible| flexible);
+    let allow_shared = span_policy != RuntimeSpillSpanPolicy::PerUse;
+    let any_flexible = allow_shared && flexible_uses.iter().any(|&flexible| flexible);
     let mut implicit_use_units = BTreeSet::new();
     let mut pinned_units = BTreeSet::new();
     let mut base_excluded_mask = 0u128;
