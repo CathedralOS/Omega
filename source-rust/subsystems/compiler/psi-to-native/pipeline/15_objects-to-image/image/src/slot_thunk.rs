@@ -36,6 +36,13 @@ impl SlotThunkIsa {
         }
     }
 
+    pub const fn alignment(self) -> usize {
+        match self {
+            Self::X86_64 => 1,
+            Self::Aarch64 => 4,
+        }
+    }
+
     fn operands(self) -> Vec<ImportOperand> {
         let slot = |offset, kind| ImportOperand {
             offset,
@@ -96,6 +103,13 @@ impl FinalImage {
         text_offset: usize,
     ) -> Result<std::ops::Range<usize>, Diagnostic> {
         let isa = SlotThunkIsa::of(self.target.architecture);
+        if !text_offset.is_multiple_of(isa.alignment()) {
+            return Err(thunk_error(
+                format,
+                symbol,
+                "is not instruction-aligned in .text",
+            ));
+        }
         let end = text_offset
             .checked_add(isa.byte_count())
             .ok_or_else(|| thunk_error(format, symbol, "range overflows"))?;
@@ -113,6 +127,15 @@ impl FinalImage {
         symbol_handle: FinalImageSymbolHandle,
     ) -> Result<usize, Diagnostic> {
         let isa = SlotThunkIsa::of(self.target.architecture);
+        let text_offset = self.memory.text.len();
+        if !text_offset.is_multiple_of(isa.alignment()) {
+            let symbol_name = self.symbol_table.symbols.get(symbol_handle).name.as_str();
+            return Err(thunk_error(
+                format,
+                symbol_name,
+                "is not instruction-aligned in .text",
+            ));
+        }
         let body = self.encoded_import_body(symbol_handle)?;
         if body.bytes.len() != isa.byte_count() || body.operands != isa.operands() {
             return Err(Diagnostic::error(format!(
@@ -122,7 +145,6 @@ impl FinalImage {
         }
         let footprint = body.resources.effects.footprint().clone();
         let bytes = body.bytes.clone();
-        let text_offset = self.memory.text.len();
         self.memory.text.extend(bytes);
 
         let symbol = self.symbol_table.symbols.get_mut(symbol_handle);
