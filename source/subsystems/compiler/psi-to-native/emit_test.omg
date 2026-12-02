@@ -8,6 +8,7 @@ use {compiler_source_to_psi}/mono.omg as mono;
 use {compiler_source_to_psi}/lower.omg as lower;
 use {compiler_source_to_psi}/check.omg as chk;
 use emit.omg as emit;
+use emit_arm64.omg as a64;
 
 machine lower_plain(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, did: u64, ts: @mutable |lex|::TokenStream, ir: @mutable |fir|::FlatIR) -> bool terminates? {
     |mono|::reset_mono(mono);
@@ -169,6 +170,192 @@ machine test_emit_win64_and_sysv64_stack_args(ts: @mutable |lex|::TokenStream, p
     ok_s8 && ok_w6 && ok_neg
 }
 
+machine has_x64_seq4(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8, b3: u8) -> bool terminates? {
+    walk(out, b0, b1, b2, b3, 0)
+    machine walk(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8, b3: u8, i: u64) -> bool terminates? {
+        transition i <= 65532 && i + 3 < out.len {
+            true -> step(out, b0, b1, b2, b3, i),
+            _ -> false
+        }
+    }
+    machine step(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8, b3: u8, i: u64) -> bool
+    requires i <= 65532 terminates? {
+        transition out.bytes[i] == b0 && out.bytes[i + 1] == b1 && out.bytes[i + 2] == b2 && out.bytes[i + 3] == b3 {
+            true -> true,
+            _ -> walk(out, b0, b1, b2, b3, i + 1)
+        }
+    }
+}
+
+machine has_x64_seq5(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8, b3: u8, b4: u8) -> bool terminates? {
+    walk(out, b0, b1, b2, b3, b4, 0)
+    machine walk(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8, b3: u8, b4: u8, i: u64) -> bool terminates? {
+        transition i <= 65531 && i + 4 < out.len {
+            true -> step(out, b0, b1, b2, b3, b4, i),
+            _ -> false
+        }
+    }
+    machine step(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8, b3: u8, b4: u8, i: u64) -> bool
+    requires i <= 65531 terminates? {
+        transition out.bytes[i] == b0 && out.bytes[i + 1] == b1 && out.bytes[i + 2] == b2 && out.bytes[i + 3] == b3 && out.bytes[i + 4] == b4 {
+            true -> true,
+            _ -> walk(out, b0, b1, b2, b3, b4, i + 1)
+        }
+    }
+}
+
+machine read_u32_le_buf(out: @|emit|::OutputBuffer, i: u64) -> u32
+requires i <= 65532 terminates? {
+    (out.bytes[i] as u32)
+        | ((out.bytes[i + 1] as u32) << 8)
+        | ((out.bytes[i + 2] as u32) << 16)
+        | ((out.bytes[i + 3] as u32) << 24)
+}
+
+machine has_a64_masked(out: @|emit|::OutputBuffer, mask: u32, want: u32) -> bool terminates? {
+    walk(out, mask, want, 0)
+    machine walk(out: @|emit|::OutputBuffer, mask: u32, want: u32, i: u64) -> bool terminates? {
+        transition i <= 65532 && i + 3 < out.len {
+            true -> step(out, mask, want, i),
+            _ -> false
+        }
+    }
+    machine step(out: @|emit|::OutputBuffer, mask: u32, want: u32, i: u64) -> bool
+    requires i <= 65532 terminates? {
+        let w: u32 = read_u32_le_buf(out, i);
+        transition (w & mask) == want {
+            true -> true,
+            _ -> walk(out, mask, want, i + 4)
+        }
+    }
+}
+
+machine has_a64_mov_v16b(out: @|emit|::OutputBuffer) -> bool terminates? {
+    walk(out, 0)
+    machine walk(out: @|emit|::OutputBuffer, i: u64) -> bool terminates? {
+        transition i <= 65532 && i + 3 < out.len {
+            true -> step(out, i),
+            _ -> false
+        }
+    }
+    machine step(out: @|emit|::OutputBuffer, i: u64) -> bool
+    requires i <= 65532 terminates? {
+        let w: u32 = read_u32_le_buf(out, i);
+        let is_orr: bool = (w & 4292934656u32) == 1319115776u32;
+        let same_src: bool = ((w >> 16) & 31u32) == ((w >> 5) & 31u32);
+        transition is_orr && same_src {
+            true -> true,
+            _ -> walk(out, i + 4)
+        }
+    }
+}
+
+machine remap_u32x4_pks(ir: @mutable |fir|::FlatIR, shift_override: u64, use_override: bool) -> bool terminates? {
+    walk(ir, shift_override, use_override, 1)
+    machine walk(ir: @mutable |fir|::FlatIR, sh: u64, ov: bool, i: u64) -> bool terminates? {
+        transition i <= ir.inst_count && i < 1024 {
+            true -> step(ir, sh, ov, i),
+            _ -> true
+        }
+    }
+    machine step(ir: @mutable |fir|::FlatIR, sh: u64, ov: bool, i: u64) -> bool
+    requires i < 1024 terminates? {
+        let ins: |fir|::Inst = ir.insts[i];
+        transition ins.op == |fir|::OP_SIMD_PACKED {
+            true -> rewrite(ir, ins, sh, ov, i),
+            _ -> walk(ir, sh, ov, i + 1)
+        }
+    }
+    machine rewrite(ir: @mutable |fir|::FlatIR, ins: |fir|::Inst, sh: u64, ov: bool, i: u64) -> bool
+    requires i < 1024 terminates? {
+        let pk: u64 = ins.imm & 255;
+        let aux: u64 = match ov { true -> sh, _ -> (ins.imm >> 8) };
+        let new_pk: u64 = match pk {
+            15 -> 60, // vpslld
+            43 -> 61, // vpsrld
+            6  -> 62, // vpand_u32x4
+            7  -> 63, // vpandn_u32x4
+            35 -> 64, // vpxor_u32x4
+            12 -> 65, // vpor_u32x4
+            32 -> 66, // vload_le_u32x4
+            24 -> 67, // vpunpckldq_u32x4
+            25 -> 68, // vpunpckhdq_u32x4
+            26 -> 69, // vpunpcklqdq_u32x4
+            27 -> 70, // vpunpckhqdq_u32x4
+            _  -> pk
+        };
+        ir.insts[i] = |fir|::Inst {
+            op: ins.op,
+            type_id: ins.type_id,
+            dst: ins.dst,
+            arg0: ins.arg0,
+            arg1: ins.arg1,
+            imm: ((aux & 255) << 8) | (new_pk & 255),
+            src_tok: ins.src_tok
+        };
+        walk(ir, sh, ov, i + 1)
+    }
+}
+
+machine test_emit_u32x4_simd_packed(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    // 1. All 11 u32x4 packed SIMD sub-ops (60..=70) on x86-64 SSE2 and AArch64 NEON.
+    let src1: [u8; 386] = "machine main() -> u64 { let a: u32x4 = Simd::splat(1u32); let b: u32x4 = Simd::splat(2u32); let mutable c: u32x4 = a; asm { vpsrad c, a, 7 } asm { vsrshrd c, a, 11 } asm { vpand c, a, b } asm { vpandn c, a, b } asm { vpxor c, a, b } asm { vpor c, a, b } asm { vmovq c, a } asm { vpunpckldq c, a, b } asm { vpunpckhdq c, a, b } asm { vpunpcklqdq c, a, b } asm { vpunpckhqdq c, a, b } 0 }";
+    let ok_chk1: bool = |index|::scan_file(@src1[..], ts, prog)
+        && lower_plain(@src1[..], prog, mono, 1, ts, ir)
+        && |chk|::check_machine(prog, ir, cs)
+        && remap_u32x4_pks(ir, 0, false);
+
+    // x86-64 SSE2 exact byte assertions for all 11 sub-ops (60..=70):
+    let ok_x64: bool = ok_chk1
+        && |emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out)
+        && has_x64_seq5(out, 102, 15, 114, 240, 7)  // 66 0F 72 F0 07 = pslld xmm0, 7
+        && has_x64_seq5(out, 102, 15, 114, 208, 11) // 66 0F 72 D0 0B = psrld xmm0, 11
+        && has_x64_seq4(out, 102, 15, 219, 193)     // 66 0F DB C1 = pand xmm0, xmm1
+        && has_x64_seq4(out, 102, 15, 223, 193)     // 66 0F DF C1 = pandn xmm0, xmm1
+        && has_x64_seq4(out, 102, 15, 239, 193)     // 66 0F EF C1 = pxor xmm0, xmm1
+        && has_x64_seq4(out, 102, 15, 235, 193)     // 66 0F EB C1 = por xmm0, xmm1
+        && has_x64_seq4(out, 102, 15, 98, 193)      // 66 0F 62 C1 = punpckldq xmm0, xmm1
+        && has_x64_seq4(out, 102, 15, 106, 193)     // 66 0F 6A C1 = punpckhdq xmm0, xmm1
+        && has_x64_seq4(out, 102, 15, 108, 193)     // 66 0F 6C C1 = punpcklqdq xmm0, xmm1
+        && has_x64_seq4(out, 102, 15, 109, 193);    // 66 0F 6D C1 = punpckhqdq xmm0, xmm1
+
+    // AArch64 NEON exact 32-bit instruction word assertions for all 11 sub-ops (60..=70):
+    let ok_a64: bool = ok_x64
+        && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_MACOS_ARM64, out)
+        && (out.len & 3) == 0
+        && has_a64_masked(out, 4294966272u32, 1327977472u32) // 0x4F275400 = shl.4s vd, vn, #7
+        && has_a64_masked(out, 4294966272u32, 1865745408u32) // 0x6F350400 = ushr.4s vd, vn, #11
+        && has_a64_masked(out, 4292934656u32, 1310727168u32) // 0x4E201C00 = and.16b
+        && has_a64_masked(out, 4292934656u32, 1314921472u32) // 0x4E601C00 = bic.16b
+        && has_a64_masked(out, 4292934656u32, 1847598080u32) // 0x6E201C00 = eor.16b
+        && has_a64_masked(out, 4292934656u32, 1319115776u32) // 0x4EA01C00 = orr.16b
+        && has_a64_mov_v16b(out)                             // mov.16b vd, vn (vload_le_u32x4)
+        && has_a64_masked(out, 4292934656u32, 1317025792u32) // 0x4E803800 = zip1.4s
+        && has_a64_masked(out, 4292934656u32, 1317042176u32) // 0x4E807800 = zip2.4s
+        && has_a64_masked(out, 4292934656u32, 1321220096u32) // 0x4EC03800 = zip1.2d
+        && has_a64_masked(out, 4292934656u32, 1321236480u32); // 0x4EC07800 = zip2.2d
+
+    // 2. Shift-by-0 edge case (x86-64 emits imm 0; AArch64 emits mov.16b) + negative twin (count 32 refused).
+    let src2: [u8; 134] = "machine main() -> u64 { let a: u32x4 = Simd::splat(1u32); let mutable c: u32x4 = a; asm { vpsrad c, a, 0 } asm { vsrshrd c, a, 0 } 0 }";
+    let ok_sh0_chk: bool = |index|::scan_file(@src2[..], ts, prog)
+        && lower_plain(@src2[..], prog, mono, 1, ts, ir)
+        && |chk|::check_machine(prog, ir, cs)
+        && remap_u32x4_pks(ir, 0, true);
+    let ok_sh0: bool = ok_sh0_chk
+        && |emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out)
+        && has_x64_seq5(out, 102, 15, 114, 240, 0)
+        && has_x64_seq5(out, 102, 15, 114, 208, 0)
+        && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_MACOS_ARM64, out)
+        && has_a64_mov_v16b(out);
+
+    let ok_oob_chk: bool = remap_u32x4_pks(ir, 32, true);
+    let neg_oob: bool = ok_oob_chk
+        && !|emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out)
+        && !|a64|::emit_arm64(prog, ir, cs, |a64|::ABI_MACOS_ARM64, out);
+
+    ok_a64 && ok_sh0 && neg_oob
+}
+
 public machine run_all_diag(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> u8 terminates? {
     transition |emit|::lifecycle_example() { false -> 1, _ -> t2(ts, prog, mono, ir, cs, out) }
     machine t2(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> u8 terminates? {
@@ -202,7 +389,8 @@ public machine run_all_diag(ts: @mutable |lex|::TokenStream, prog: @mutable |are
         transition test_emit_shifts_and_logic(ts, prog, mono, ir, cs, out) { false -> 11, _ -> t12(ts, prog, mono, ir, cs, out) }
     }
     machine t12(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> u8 terminates? {
-        transition test_emit_win64_and_sysv64_stack_args(ts, prog, mono, ir, cs, out) { false -> 12, _ -> 0 }
+        transition test_emit_win64_and_sysv64_stack_args(ts, prog, mono, ir, cs, out)
+            && test_emit_u32x4_simd_packed(ts, prog, mono, ir, cs, out) { false -> 12, _ -> 0 }
     }
 }
 
