@@ -9,15 +9,19 @@ WindowsFilesystemPathIo satisfies FinalPath {
     machine final_path(handle: i64, output: @mutable [u16; 32768], capacity: u32, flags: u32) -> u32
     reaches |authority|::FilesystemMetadataQuery {
         transition handle == 1 && capacity == 32768 && flags == 0 {
-            true -> name(output, 0),
+            true -> name(output, 0, 5000),
             false -> 32769
         }
-        machine name(output: @mutable [u16; 32768], position: u64) -> u32 {
-            transition position < 5000 { true -> store(output, position), false -> 5000 }
+        machine name(output: @mutable [u16; 32768], position: u64, rem: u64) -> u32
+        requires position <= 5000 && rem == 5000 - position
+        terminates by rem {
+            transition position < 5000 && rem > 0 { true -> store(output, position, rem), false -> 5000 }
         }
-        machine store(output: @mutable [u16; 32768], position: u64) -> u32 requires position < 5000 {
+        machine store(output: @mutable [u16; 32768], position: u64, rem: u64) -> u32
+        requires position < 5000 && rem > 0 && rem == 5000 - position
+        terminates by rem {
             output[position] = unit(position);
-            transition { _ -> name(output, position + 1) }
+            transition { _ -> name(output, position + 1, rem - 1) }
         }
         machine unit(position: u64) -> u16 {
             transition position {
@@ -49,22 +53,25 @@ WindowsFilesystemUtf8Io satisfies Utf8 {
 }
 machine ascii(source: @[u16], output: @mutable [u8], count: u64) -> i32 {
     transition count <= source.length && count <= output.length && count <= 2147483647 {
-        true -> copy(source, output, count, 0),
+        true -> copy(source, output, count, 0, count),
         false -> 0
     }
-    machine copy(source: @[u16], output: @mutable [u8], count: u64, position: u64) -> i32
-    requires count <= source.length && count <= output.length && count <= 2147483647 {
-        transition position < count { true -> character(source, output, count, position), false -> (|numeric|::narrow_u64_to_i32_exact(count)) }
+    machine copy(source: @[u16], output: @mutable [u8], count: u64, position: u64, rem: u64) -> i32
+    requires count <= source.length && count <= output.length && count <= 2147483647 && position <= count && rem == count - position
+    terminates by rem {
+        transition position < count && rem > 0 { true -> character(source, output, count, position, rem), false -> (|numeric|::narrow_u64_to_i32_exact(count)) }
     }
-    machine character(source: @[u16], output: @mutable [u8], count: u64, position: u64) -> i32
-    requires count <= source.length && count <= output.length && count <= 2147483647 && position < count {
+    machine character(source: @[u16], output: @mutable [u8], count: u64, position: u64, rem: u64) -> i32
+    requires count <= source.length && count <= output.length && count <= 2147483647 && position < count && rem > 0 && rem == count - position
+    terminates by rem {
         let code: u16 = source[position];
-        transition code <= 127 { true -> store(source, output, count, position, code), false -> 0 }
+        transition code <= 127 { true -> store(source, output, count, position, rem, code), false -> 0 }
     }
-    machine store(source: @[u16], output: @mutable [u8], count: u64, position: u64, code: u16) -> i32
-    requires count <= source.length && count <= output.length && count <= 2147483647 && position < count && code <= 127 {
+    machine store(source: @[u16], output: @mutable [u8], count: u64, position: u64, rem: u64, code: u16) -> i32
+    requires count <= source.length && count <= output.length && count <= 2147483647 && position < count && rem > 0 && rem == count - position && code <= 127
+    terminates by rem {
         output[position] = |numeric|::narrow_u16_to_u8_exact(code);
-        transition { _ -> copy(source, output, count, position + 1) }
+        transition { _ -> copy(source, output, count, position + 1, rem - 1) }
     }
 }
 machine windows_filesystem_native_failure_i32() -> i32 { -31 }

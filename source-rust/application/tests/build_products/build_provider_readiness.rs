@@ -177,7 +177,7 @@ fn a_newly_installed_wait_runs_on_the_receivers_disjoint_private_cell() {
     );
     let source = r#"use main.omg as app;
 use {images}/main.omg as signals;
-machine build(builder: @mutable BuildPlan) suspends? {
+machine build(builder: @mutable BuildPlan) suspends? terminates? {
     builder.product = BuildProduct::Application { name: "deferred_wait" };
     let mutable signal: |signals|::Signal;
     signal.word.store(0, Publish);
