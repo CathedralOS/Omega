@@ -45,7 +45,7 @@ impl TerminalScalarArrayValue {
         self.elements().is_empty()
     }
 
-    fn collect(
+    pub(crate) fn collect(
         structural_type: StructuralTypeId,
         qualifications: Vec<semantic_vocabulary::StructuralDomainId>,
         count: u64,
@@ -177,7 +177,7 @@ impl PackedScalarArrayValue {
         Ok(())
     }
 
-    fn collect(
+    pub(crate) fn collect(
         structural_type: StructuralTypeId,
         qualifications: Vec<semantic_vocabulary::StructuralDomainId>,
         count: u64,

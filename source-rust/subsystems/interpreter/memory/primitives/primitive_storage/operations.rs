@@ -665,17 +665,49 @@ impl TerminalExecution<'_> {
         &mut self,
         target: semantic_vocabulary::BlockId,
     ) -> Result<(), TerminalInterpretError> {
-        let machine = self.program.verified_machine(self.current_machine)?;
-        let block = machine
-            .block(&target)
-            .ok_or(TerminalInterpretError::VerifiedBlockMissing)?;
+        let machine_id = self.current_machine;
+        let places = if let Some(cached) = self.retired_on_block_entry.get(&(machine_id, target)) {
+            std::sync::Arc::clone(cached)
+        } else {
+            let machine = self.program.verified_machine(machine_id)?;
+            machine
+                .block(&target)
+                .ok_or(TerminalInterpretError::VerifiedBlockMissing)?;
+            let dominators = terminal_semantics::control_graph::dominators(machine);
+            let mut retired_places = Vec::new();
+            for block in &machine.blocks {
+                if block.id == target {
+                    retired_places.extend(
+                        block
+                            .operations
+                            .iter()
+                            .filter_map(|operation| operation.result.structural())
+                            .map(|result| result.place),
+                    );
+                } else if !dominators.dominates(block.id, target) {
+                    retired_places.extend(
+                        block
+                            .structural_parameters
+                            .iter()
+                            .map(|parameter| parameter.place),
+                    );
+                    retired_places.extend(
+                        block
+                            .operations
+                            .iter()
+                            .filter_map(|operation| operation.result.structural())
+                            .map(|result| result.place),
+                    );
+                }
+            }
+            let cached: std::sync::Arc<[PlaceId]> = retired_places.into();
+            self.retired_on_block_entry
+                .insert((machine_id, target), std::sync::Arc::clone(&cached));
+            cached
+        };
+        let machine = self.program.verified_machine(machine_id)?;
         let mut retired = Vec::new();
-        for place in block
-            .operations
-            .iter()
-            .filter_map(|operation| operation.result.structural())
-            .map(|result| result.place)
-        {
+        for &place in places.iter() {
             if self.live_affine_discard_at(place).is_some()
                 || crate::engine::custody::place_is_claimed(&self.live_claims, place)
             {
@@ -691,6 +723,7 @@ impl TerminalExecution<'_> {
             if let Some(home) = self.linear_homes.remove(&place) {
                 retired.push(StructuralRuntimePlace::from(&home));
             }
+            self.aggregate_argument_backings.remove(&place);
             self.scalar_array_values.remove(&place);
             self.byte_sequence_values.remove(&place);
             self.primitive_loan_values.remove(&place);
