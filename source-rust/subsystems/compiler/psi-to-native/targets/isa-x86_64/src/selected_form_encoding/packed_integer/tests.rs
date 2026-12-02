@@ -56,7 +56,19 @@ fn packed_forms_match_golden_bytes_and_reject_corruptions() {
             Kind::PackedMaterializeZero,
             Family::PackedMaterializeZero,
             &["xmm0"],
-            &[0xc5, 0xf9, 0xef, 0xc0],
+            &[0x66, 0x0f, 0xef, 0xc0],
+        ),
+        (
+            Kind::PackedLoad128 { byte_offset: 16 },
+            Family::PackedLoad128,
+            &["rdi", "xmm0"],
+            &[0xf3, 0x0f, 0x6f, 0x47, 0x10],
+        ),
+        (
+            Kind::PackedStore128 { byte_offset: 32 },
+            Family::PackedStore128,
+            &["rsi", "xmm0"],
+            &[0xf3, 0x0f, 0x7f, 0x46, 0x20],
         ),
         (
             Kind::PackedAddI16x8Reg,
