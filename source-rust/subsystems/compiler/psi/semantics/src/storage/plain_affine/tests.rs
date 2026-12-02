@@ -3033,26 +3033,23 @@ fn copyable_home_retires_only_on_the_branch_that_establishes_it() {
                 when_false: edge(2, 3),
             },
         ),
-        Block::plain(
-            id(2),
-            vec![Operation::unsuspended(
-                id(1),
-                OperationResult::Structural(StructuralOperationResult {
-                    place,
-                    structural_type: ty,
-                    multiplicity: StructuralMultiplicity::Unrestricted,
-                    qualifications: vec![],
-                    projected_qualifications: vec![],
-                    additional_input_qualifications: vec![],
-                    qualification_establishments: vec![],
-                    claims: vec![],
-                }),
-                OperationKind::EstablishRecord { fields: vec![] },
-            )],
-            finish(3),
-        ),
+        Block::plain(id(2), vec![], finish(3)),
         Block::plain(id(3), vec![], finish(4)),
     ];
+    machine.blocks[1].operations.push(Operation::unsuspended(
+        id(1),
+        OperationResult::Structural(StructuralOperationResult {
+            place,
+            structural_type: ty,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            qualifications: vec![],
+            projected_qualifications: vec![],
+            additional_input_qualifications: vec![],
+            qualification_establishments: vec![],
+            claims: vec![],
+        }),
+        OperationKind::EstablishRecord { fields: vec![] },
+    ));
 
     let planned = plan(&machine, &types).unwrap();
     assert!(planned.scheduled_roots.contains(place));
