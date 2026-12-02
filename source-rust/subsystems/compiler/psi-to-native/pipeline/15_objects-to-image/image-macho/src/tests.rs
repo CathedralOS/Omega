@@ -374,32 +374,39 @@ fn code_signature_identifier(bytes: &[u8]) -> String {
 
 #[test]
 fn authored_identifier_is_bound_into_the_code_directory() {
-    let fallback =
-        super::emit_macho_executable(storage_image(13, 24, 16)).expect("emit leaf-fallback image");
-    assert_eq!(code_signature_identifier(&fallback.bytes), "omega-program");
-    assert_eq!(fallback.file_name, "omega-program");
-    let signed =
-        super::emit_macho_executable_signed(storage_image(13, 24, 16), "com.omega.window-app")
+    for (target, ret_instruction) in [
+        (
+            target::NativeTarget::macos_arm64(),
+            0xd65f_03c0u32.to_le_bytes().to_vec(),
+        ),
+        (target::NativeTarget::macos_x64(), vec![0xc3]),
+    ] {
+        let make_image = || storage_image_for(target, ret_instruction.clone(), 13, 24, 16);
+        let fallback =
+            super::emit_macho_executable(make_image()).expect("emit leaf-fallback image");
+        assert_eq!(code_signature_identifier(&fallback.bytes), "omega-program");
+        assert_eq!(fallback.file_name, "omega-program");
+        let signed = super::emit_macho_executable_signed(make_image(), "com.omega.window-app")
             .expect("emit authored-identifier image");
-    assert_eq!(
-        code_signature_identifier(&signed.bytes),
-        "com.omega.window-app"
-    );
-    assert_ne!(
-        fallback.bytes, signed.bytes,
-        "the signing identity is part of the emitted bytes"
-    );
-    let repeated =
-        super::emit_macho_executable_signed(storage_image(13, 24, 16), "com.omega.window-app")
+        assert_eq!(
+            code_signature_identifier(&signed.bytes),
+            "com.omega.window-app"
+        );
+        assert_ne!(
+            fallback.bytes, signed.bytes,
+            "the signing identity is part of the emitted bytes"
+        );
+        let repeated = super::emit_macho_executable_signed(make_image(), "com.omega.window-app")
             .expect("re-emit authored-identifier image");
-    assert_eq!(
-        signed.bytes, repeated.bytes,
-        "signed emission is deterministic for one bound identifier"
-    );
-    assert!(
-        super::emit_macho_executable_signed(storage_image(13, 24, 16), "").is_err(),
-        "an empty signing identifier rejects before image emission"
-    );
+        assert_eq!(
+            signed.bytes, repeated.bytes,
+            "signed emission is deterministic for one bound identifier"
+        );
+        assert!(
+            super::emit_macho_executable_signed(make_image(), "").is_err(),
+            "an empty signing identifier rejects before image emission"
+        );
+    }
 }
 
 #[test]
