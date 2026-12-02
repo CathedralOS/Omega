@@ -231,6 +231,23 @@ fn packed_forms_match_golden_bytes_and_reject_corruptions() {
             &["xmm1", "xmm2", "xmm0"],
             &[0xc5, 0xf1, 0xeb, 0xc2],
         ),
+        (
+            Kind::PackedAddU32x4,
+            Family::PackedAddU32x4,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, // movdqu xmm0, [rdi]
+                0xf3, 0x0f, 0x6f, 0x0e, // movdqu xmm1, [rsi]
+                0x66, 0x0f, 0xfe, 0xc1, // paddd xmm0, xmm1
+                0xf3, 0x0f, 0x7f, 0x02, // movdqu [rdx], xmm0
+            ],
+        ),
+        (
+            Kind::PackedAddU32x4Reg,
+            Family::PackedAddU32x4Reg,
+            &["xmm1", "xmm2", "xmm0"],
+            &[0xc5, 0xf1, 0xfe, 0xc2],
+        ),
     ];
     for &(kind, family, names, expected) in cases {
         let ops: Vec<_> = names.iter().map(|n| v(n)).collect();

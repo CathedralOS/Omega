@@ -276,7 +276,8 @@ fn spec(
         | Kind::PackedBitAndU32x4
         | Kind::PackedBitAndNotU32x4
         | Kind::PackedBitXorU32x4
-        | Kind::PackedBitOrU32x4 => {
+        | Kind::PackedBitOrU32x4
+        | Kind::PackedAddU32x4 => {
             let (family, op) = match kind {
                 Kind::PackedAddI16x8 => (
                     Family::PackedAddI16x8,
@@ -365,6 +366,13 @@ fn spec(
                 Kind::PackedBitOrU32x4 => (
                     Family::PackedBitOrU32x4,
                     Insn::BitwiseOrPacked {
+                        destination_xmm: 0,
+                        source_xmm: 1,
+                    },
+                ),
+                Kind::PackedAddU32x4 => (
+                    Family::PackedAddU32x4,
+                    Insn::AddDoublewords {
                         destination_xmm: 0,
                         source_xmm: 1,
                     },
@@ -927,7 +935,8 @@ fn spec(
         | Kind::PackedBitAndU32x4Reg
         | Kind::PackedBitAndNotU32x4Reg
         | Kind::PackedBitXorU32x4Reg
-        | Kind::PackedBitOrU32x4Reg => {
+        | Kind::PackedBitOrU32x4Reg
+        | Kind::PackedAddU32x4Reg => {
             let family = match kind {
                 Kind::PackedAddI16x8Reg => Family::PackedAddI16x8Reg,
                 Kind::PackedSubI16x8Reg => Family::PackedSubI16x8Reg,
@@ -945,6 +954,7 @@ fn spec(
                 Kind::PackedBitAndNotU32x4Reg => Family::PackedBitAndNotU32x4Reg,
                 Kind::PackedBitXorU32x4Reg => Family::PackedBitXorU32x4Reg,
                 Kind::PackedBitOrU32x4Reg => Family::PackedBitOrU32x4Reg,
+                Kind::PackedAddU32x4Reg => Family::PackedAddU32x4Reg,
                 _ => Family::PackedBitAndNotI16x8Reg,
             };
             check_alt(physical, alternative, family)?;
@@ -1008,6 +1018,11 @@ fn spec(
                     right_xmm: r,
                 },
                 Kind::PackedBitOrU32x4Reg => Insn::Vpor {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedAddU32x4Reg => Insn::Vpaddd {
                     destination_xmm: d,
                     left_xmm: l,
                     right_xmm: r,

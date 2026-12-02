@@ -40,6 +40,10 @@ pub enum Instruction {
         destination_xmm: u8,
         source_xmm: u8,
     },
+    AddDoublewords {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
     MinWordsSigned {
         destination_xmm: u8,
         source_xmm: u8,
@@ -194,6 +198,11 @@ pub enum Instruction {
         right_xmm: u8,
     },
     Vpaddb {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
+    Vpaddd {
         destination_xmm: u8,
         left_xmm: u8,
         right_xmm: u8,
@@ -444,6 +453,11 @@ impl Instruction {
                 left_xmm,
                 right_xmm,
             } => reg_bin(1, 0xfc, destination_xmm, left_xmm, right_xmm),
+            Self::Vpaddd {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xfe, destination_xmm, left_xmm, right_xmm),
             Self::Vpminsw {
                 destination_xmm,
                 left_xmm,
@@ -751,6 +765,14 @@ impl Instruction {
                 ),
                 (1, 1, false, 0xfd) => (
                     Self::Vpaddw {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0xfe) => (
+                    Self::Vpaddd {
                         destination_xmm: reg,
                         left_xmm: vvvv,
                         right_xmm: rm,
@@ -1159,6 +1181,10 @@ impl Instruction {
                 destination_xmm,
                 source_xmm,
             } => (0x66, 0xfc, destination_xmm, source_xmm, true, None),
+            Self::AddDoublewords {
+                destination_xmm,
+                source_xmm,
+            } => (0x66, 0xfe, destination_xmm, source_xmm, true, None),
             Self::MinWordsSigned {
                 destination_xmm,
                 source_xmm,
@@ -1376,6 +1402,13 @@ impl Instruction {
                 )),
                 0xfc => Some((
                     Self::AddBytes {
+                        destination_xmm: reg,
+                        source_xmm: rm,
+                    },
+                    rest,
+                )),
+                0xfe => Some((
+                    Self::AddDoublewords {
                         destination_xmm: reg,
                         source_xmm: rm,
                     },
@@ -2221,16 +2254,40 @@ mod tests {
             assert!(invalid.encode(&mut out).is_none(), "{invalid:?}");
             assert!(out.is_empty());
         }
+        assert_eq!(
+            encode_check(AddDoublewords {
+                destination_xmm: 0,
+                source_xmm: 1,
+            }),
+            [0x66, 0x0f, 0xfe, 0xc1]
+        );
+        assert_eq!(
+            encode_check(Vpaddd {
+                destination_xmm: 0,
+                left_xmm: 1,
+                right_xmm: 2,
+            }),
+            [0xc5, 0xf1, 0xfe, 0xc2]
+        );
         for r0 in 0..16u8 {
             for r1 in [0u8, 1, 7, 8, 15] {
                 for count in [0u8, 7, 18, 31] {
                     for instruction in [
+                        AddDoublewords {
+                            destination_xmm: r0,
+                            source_xmm: r1,
+                        },
                         BitwiseOrPacked {
                             destination_xmm: r0,
                             source_xmm: r1,
                         },
                         ShiftLeftDoublewords { xmm: r0, count },
                         ShiftRightLogicalDoublewords { xmm: r0, count },
+                        Vpaddd {
+                            destination_xmm: r0,
+                            left_xmm: r1,
+                            right_xmm: (r0 + 3) & 15,
+                        },
                         Vpor {
                             destination_xmm: r0,
                             left_xmm: r1,
