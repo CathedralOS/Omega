@@ -21,6 +21,25 @@ type CallingLocationRow = (
     CallingRelationshipLocation,
 );
 
+/// Relocation filling a `PrivateCallbackSlot` pointer field inside an exported
+/// immutable `CLayout`/`LayoutStorage` data object with a lowered machine address.
+#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
+pub struct ExportedDataRelocation {
+    pub offset: u64,
+    pub target_machine: semantic_vocabulary::MachineId,
+}
+
+/// Target-scoped evaluated bytes and callback relocations for an exported
+/// immutable `CLayout`/`LayoutStorage` constant declaration.
+#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
+pub struct ExportedDataObject {
+    pub target: String,
+    pub declaration_path: String,
+    pub bytes: Vec<u8>,
+    pub align: u64,
+    pub relocations: Vec<ExportedDataRelocation>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct PublishedEntryMetadata {
     provenance: crate::TerminalMachineProvenance,
@@ -28,6 +47,7 @@ pub struct PublishedEntryMetadata {
     entry_custody: Vec<DeclarationOwner>,
     calling_custody: Result<Vec<DeclarationOwner>, String>,
     calling_locations: Vec<CallingLocationRow>,
+    exported_data: Vec<ExportedDataObject>,
 }
 
 impl PublishedEntryMetadata {
@@ -50,7 +70,17 @@ impl PublishedEntryMetadata {
             entry_custody,
             calling_custody,
             calling_locations,
+            exported_data: Vec::new(),
         }
+    }
+
+    pub fn with_exported_data(mut self, exported_data: Vec<ExportedDataObject>) -> Self {
+        self.exported_data = exported_data;
+        self
+    }
+
+    pub fn exported_data(&self) -> &[ExportedDataObject] {
+        &self.exported_data
     }
 
     pub fn validate_declarations(&self, module: &terminal_psi::TerminalModule) -> bool {

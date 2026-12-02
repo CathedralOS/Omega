@@ -245,7 +245,7 @@ fn emit_foreign_shared_library_image(
         .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
     }
     super::require_ordinary_image_root(artifact)?;
-    let image = image::build_final_image(image::FinalImageInput {
+    let mut image = image::build_final_image(image::FinalImageInput {
         target: artifact.target(),
         import_program: &artifact.imports,
         object: artifact.object(),
@@ -253,29 +253,22 @@ fn emit_foreign_shared_library_image(
         text_bytes: artifact.text_bytes(),
         data_bytes: artifact.data_bytes(),
     });
-    let final_image_symbol_digest = image::final_image_symbol_digest(&image);
-    let mut exports = Vec::with_capacity(shared.exports.len());
-    for export in &shared.exports {
-        let machine_id = export.machine_id.ok_or_else(|| {
-            Diagnostic::error(format!(
-                "foreign shared library export `{}` lost its resolved machine identity",
-                export.declaration_path
-            ))
-            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed)
-        })?;
+    let resolve_text_symbol = |image: &image::FinalImage,
+                               machine_id: u64,
+                               label: &str|
+     -> Result<image::FinalImageSymbolHandle, Diagnostic> {
         let function = artifact
             .functions
             .iter()
             .find(|function| function.machine.get() == machine_id)
             .ok_or_else(|| {
                 Diagnostic::error(format!(
-                    "foreign shared library export `{}` (machine {machine_id}) was not emitted into the object",
-                    export.declaration_path
+                    "foreign shared library export `{label}` (machine {machine_id}) was not emitted into the object"
                 ))
                 .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed)
             })?;
         let expected_name = native_object::object_symbol_name(artifact.object(), function.symbol);
-        let (handle, _) = image
+        image
             .symbol_table
             .symbols
             .iter()
@@ -285,19 +278,105 @@ fn emit_foreign_shared_library_image(
                     && symbol.offset == function.text_offset
                     && symbol.size == function.byte_count
             })
+            .map(|(handle, _)| handle)
             .ok_or_else(|| {
                 Diagnostic::error(format!(
-                    "foreign shared library export `{}` has no final image symbol",
-                    export.declaration_path
+                    "foreign shared library export `{label}` has no final image symbol"
                 ))
                 .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed)
-            })?;
-        exports.push(image::SharedLibraryExport {
-            symbol: handle,
-            name: export.export_name.clone(),
-            ordinal: export.ordinal,
-        });
+            })
+    };
+    let mut exports = Vec::with_capacity(shared.exports.len());
+    for (index, export) in shared.exports.iter().enumerate() {
+        match &export.target {
+            target::ForeignSharedLibraryExportTarget::Unresolved => {
+                return Err(Diagnostic::error(format!(
+                    "foreign shared library export `{}` lost its resolved target",
+                    export.declaration_path
+                ))
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed));
+            }
+            target::ForeignSharedLibraryExportTarget::Function { machine_id } => {
+                let handle = resolve_text_symbol(&image, *machine_id, &export.declaration_path)?;
+                exports.push(image::SharedLibraryExport {
+                    symbol: handle,
+                    name: export.export_name.clone(),
+                    ordinal: export.ordinal,
+                });
+            }
+            target::ForeignSharedLibraryExportTarget::Data {
+                bytes,
+                align,
+                relocations,
+            } => {
+                let align = usize::try_from((*align).max(1)).map_err(|_| {
+                    Diagnostic::error(format!(
+                        "foreign shared library data export `{}` alignment overflows",
+                        export.declaration_path
+                    ))
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed)
+                })?;
+                let pad = (align - (image.memory.data.len() % align)) % align;
+                if pad > 0 {
+                    let pad_offset = image.memory.data.len();
+                    image.memory.data.resize(pad_offset + pad, 0);
+                    image.data_regions.push(image::FinalDataRegion {
+                        origin: image::FinalDataRegionOrigin::AlignmentPadding,
+                        section_offset: pad_offset,
+                        byte_count: pad,
+                        symbol: format!("omega_export_data_pad_{index}"),
+                    });
+                }
+                let data_offset = image.memory.data.len();
+                image.memory.data.extend_from_slice(bytes);
+                let symbol_name = format!("omega_export_data_{index}");
+                image.data_regions.push(image::FinalDataRegion {
+                    origin: image::FinalDataRegionOrigin::CompilerData,
+                    section_offset: data_offset,
+                    byte_count: bytes.len(),
+                    symbol: symbol_name.clone(),
+                });
+                let data_handle = image.symbol_table.symbols.insert(image::FinalImageSymbol {
+                    name: symbol_name,
+                    section: image::FinalImageSection::Data,
+                    offset: data_offset,
+                    size: bytes.len(),
+                    kind: native_object::SymbolKind::Object,
+                });
+                for reloc in relocations {
+                    let reloc_offset = usize::try_from(reloc.offset).map_err(|_| {
+                        Diagnostic::error(format!(
+                            "foreign shared library data export `{}` relocation offset overflows",
+                            export.declaration_path
+                        ))
+                        .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed)
+                    })?;
+                    let callback_handle = resolve_text_symbol(
+                        &image,
+                        reloc.target_machine_id,
+                        &export.declaration_path,
+                    )?;
+                    image
+                        .relocation_table
+                        .relocations
+                        .insert(image::FinalImageRelocation {
+                            section: image::FinalImageSection::Data,
+                            offset: data_offset + reloc_offset,
+                            byte_width: 8,
+                            kind: native_object::RelocationKind::Absolute64,
+                            symbol_handle: callback_handle,
+                            addend: 0,
+                        });
+                }
+                exports.push(image::SharedLibraryExport {
+                    symbol: data_handle,
+                    name: export.export_name.clone(),
+                    ordinal: export.ordinal,
+                });
+            }
+        }
     }
+    let final_image_symbol_digest = image::final_image_symbol_digest(&image);
     let container =
         crate::emit_foreign_shared_library_container(image, shared.library_name.clone(), exports)
             .map_err(|(_, diagnostic)| diagnostic)?;

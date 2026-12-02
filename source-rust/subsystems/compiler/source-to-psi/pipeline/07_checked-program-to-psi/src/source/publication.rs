@@ -174,8 +174,40 @@ impl SourcePublication {
                         )]
                     })
             })?;
-            let artifact =
-                produced.into_portable_publication().map_err(|error| {
+            let accepted = self.accepted()?;
+            let roster = self.roster()?;
+            let mut exported_data = Vec::with_capacity(roster.exported_data.len());
+            for data in &roster.exported_data {
+                let mut relocations = Vec::with_capacity(data.relocations.len());
+                for reloc in &data.relocations {
+                    let target_machine = accepted.machine_of(reloc.target_symbol).ok_or_else(|| {
+                        vec![
+                            Diagnostic::error(format!(
+                                "exported data `{}` callback target was not lowered into Terminal Psi",
+                                data.declaration_path
+                            ))
+                            .with_refusal_kind(
+                                PublicationRefusalKind::PortableArtifactPublicationFailed,
+                            ),
+                        ]
+                    })?;
+                    relocations.push(psi_publication_records::ExportedDataRelocation {
+                        offset: reloc.offset,
+                        target_machine,
+                    });
+                }
+                exported_data.push(psi_publication_records::ExportedDataObject {
+                    target: data.target.clone(),
+                    declaration_path: data.declaration_path.clone(),
+                    bytes: data.bytes.clone(),
+                    align: data.align,
+                    relocations,
+                });
+            }
+            let artifact = produced
+                .with_exported_data(exported_data)
+                .into_portable_publication()
+                .map_err(|error| {
                     vec![Diagnostic::error(error.to_string()).with_refusal_kind(
                         PublicationRefusalKind::PortableArtifactPublicationFailed,
                     )]

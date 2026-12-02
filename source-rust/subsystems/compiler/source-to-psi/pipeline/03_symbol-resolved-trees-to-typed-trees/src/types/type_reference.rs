@@ -739,12 +739,31 @@ pub(super) fn lower_named_type_reference(
     )?;
     // A machine-identity argument selects the declaration itself. In a type
     // position the same requirement supplies a runtime callable contract.
-    let names_declaration = matches!(
-        parameter.map(|parameter| &parameter.kind),
-        Some(resolved::data::TypeParameterKind::Machine {
+    let names_declaration = parameter.is_some_and(|parameter| match &parameter.kind {
+        resolved::data::TypeParameterKind::Machine {
             contract: resolved::data::MachineParameterContract::RequirementIdentity,
-        })
-    );
+        } => true,
+        resolved::data::TypeParameterKind::Const { type_reference } => {
+            let (param_symbol, param_name) = match type_reference {
+                resolved::types::TypeReference::Named { symbol, name, .. } => {
+                    (*symbol, name.as_str())
+                }
+                resolved::types::TypeReference::Generic(application) => {
+                    (application.base_symbol, application.base_name.as_str())
+                }
+                _ => return false,
+            };
+            if param_symbol.is_valid() {
+                source_trees.symbols.core_vocabulary(param_symbol)
+                    == Some(language_core::core_vocabulary::CoreVocabulary::Reflection(
+                        language_core::core_vocabulary::ReflectionDeclaration::CallableInfo,
+                    ))
+            } else {
+                param_name == "|reflect|::CallableInfo"
+            }
+        }
+        _ => false,
+    });
     if !names_declaration
         && source_trees.symbols.symbols().nodes().is_valid(symbol)
         && source_trees.symbols.get(symbol).kind == symbols::SymbolKind::State

@@ -1,7 +1,17 @@
 //! End-to-end compilation and native loading of `BuildProduct::SharedLibrary`
 //! with `Build::export_native` across PE (`.dll`), ELF (`.so`), and Mach-O (`.dylib`).
 
+use std::path::Path;
+use std::sync::OnceLock;
 use target::TargetProfile;
+
+fn configure_library() {
+    static CONFIGURED: OnceLock<()> = OnceLock::new();
+    CONFIGURED.get_or_init(|| {
+        let library = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../source/library");
+        package_compilation::toolchain_library::configure(&library).expect("configure library");
+    });
+}
 
 fn write_shared_library_project(dir: &std::path::Path, main_source: &str, build_source: &str) {
     std::fs::write(dir.join("main.omg"), main_source).expect("write main.omg");
@@ -13,6 +23,7 @@ fn compile_shared_library(
     profile: TargetProfile,
     output_dir: &std::path::Path,
 ) -> Result<std::path::PathBuf, Vec<diagnostics::Diagnostic>> {
+    configure_library();
     let planned = package_manager::project::open_product(
         &project_dir.join("build.omg"),
         profile,
@@ -376,5 +387,378 @@ machine build(builder: @mutable BuildPlan) {
         err.iter()
             .any(|diagnostic| diagnostic.message.contains("missing_fn")),
         "expected diagnostic naming `missing_fn`, got: {err:?}"
+    );
+}
+
+#[test]
+fn shared_library_exports_clayout_data_and_private_callback_slot_across_pe_elf_macho() {
+    let project_dir = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "foreign-shared-library-data-e2e-src",
+        false,
+    )
+    .expect("create source temp dir");
+    let main_source = r#"
+use {omega}/language/core/layout.omg;
+use {omega}/language/core/c_layout.omg;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+
+public data PluginInfo [copy] {
+    version_major: u32;
+    version_minor: u32;
+    magic: u64;
+}
+
+machine make_info() -> |c_layout|::CLayout<PluginInfo> reaches none {
+    let mutable info: |c_layout|::CLayout<PluginInfo>;
+    info.version_major = 1u32;
+    info.version_minor = 2u32;
+    info.magic = 0x1122_3344_5566_7788u64;
+    info
+}
+
+public const PLUGIN_INFO: |c_layout|::CLayout<PluginInfo> = make_info();
+
+public boundary trait PluginInit {
+    machine init(x: i32) -> i32
+        reaches none
+        requires x >= 0i32 && x <= 1000i32;
+}
+
+public InitProvider satisfies PluginInit {
+    machine init(x: i32) -> i32
+        reaches none
+        requires x >= 0i32 && x <= 1000i32
+    {
+        x + 100i32
+    }
+}
+
+public data ClapEntry [copy] {
+    major: u32;
+    minor: u32;
+}
+
+public InitSlot satisfies |layout|::PrivateCallbackSlot<ClapEntry, ClapEntryLayout, |reflect|::callable(PluginInit::init)> {}
+
+public ClapEntryLayout satisfies |layout|::FixedLayout<ClapEntry> {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
+        let mutable entries: [|layout|::FieldEntry; 64];
+        entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
+        entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 4 } };
+        let plan: |layout|::LayoutPlan = |layout|::LayoutPlan { entries: entries, entry_count: 2, size_fixed: 16, size_is_dynamic: false, align: 8 };
+        |layout|::layout_plan_place_private_field::<InitSlot>(plan, |layout|::FieldPlan::At { offset: 8 })
+    }
+}
+
+machine make_clap_entry() -> |layout|::LayoutStorage<ClapEntry, ClapEntryLayout> reaches none {
+    let mutable entry: |layout|::LayoutStorage<ClapEntry, ClapEntryLayout>;
+    entry.major = 1u32;
+    entry.minor = 2u32;
+    entry
+}
+
+public const CLAP_ENTRY: |layout|::LayoutStorage<ClapEntry, ClapEntryLayout> = make_clap_entry();
+"#;
+    let build_source = r#"
+use {omega}/language/core/external_binding.omg as native;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::SharedLibrary { name: "clap_plugin" };
+    Build::select_provider::<PluginInit, InitProvider>(builder, windows_x86_64);
+    Build::select_provider::<PluginInit, InitProvider>(builder, linux_x86_64);
+    Build::select_provider::<PluginInit, InitProvider>(builder, macos_arm64);
+
+    Build::export_native::<PLUGIN_INFO>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignExport::PeByName {
+            export: "plugin_info",
+            section: ".rdata",
+        },
+    );
+    Build::export_native::<CLAP_ENTRY>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignExport::PeByName {
+            export: "clap_entry",
+            section: ".rdata",
+        },
+    );
+
+    Build::export_native::<PLUGIN_INFO>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignExport::ElfVersioned {
+            symbol: "plugin_info",
+            version: "",
+            section: ".data.rel.ro",
+        },
+    );
+    Build::export_native::<CLAP_ENTRY>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignExport::ElfVersioned {
+            symbol: "clap_entry",
+            version: "",
+            section: ".data.rel.ro",
+        },
+    );
+
+    Build::export_native::<PLUGIN_INFO>(
+        builder,
+        macos_arm64,
+        |native|::ForeignExport::MachOSymbol {
+            symbol: "_plugin_info",
+            section: "",
+        },
+    );
+    Build::export_native::<CLAP_ENTRY>(
+        builder,
+        macos_arm64,
+        |native|::ForeignExport::MachOSymbol {
+            symbol: "_clap_entry",
+            section: "",
+        },
+    );
+}
+"#;
+    write_shared_library_project(project_dir.path(), main_source, build_source);
+
+    // 1. Windows x86-64 PE DLL
+    let win_out = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "foreign-shared-library-data-e2e-win",
+        false,
+    )
+    .expect("create windows out dir");
+    let dll_path = compile_shared_library(
+        project_dir.path(),
+        TargetProfile::WindowsX64,
+        win_out.path(),
+    )
+    .expect("compile windows_x86_64 data + callback shared library");
+    assert_eq!(
+        dll_path.file_name().and_then(|name| name.to_str()),
+        Some("clap_plugin.dll")
+    );
+    let dll_bytes = std::fs::read(&dll_path).expect("read clap_plugin.dll");
+    assert_eq!(&dll_bytes[0..2], b"MZ");
+
+    // 2. Linux x86-64 ELF .so
+    let linux_out = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "foreign-shared-library-data-e2e-linux",
+        false,
+    )
+    .expect("create linux out dir");
+    let so_path = compile_shared_library(
+        project_dir.path(),
+        TargetProfile::LinuxX64,
+        linux_out.path(),
+    )
+    .expect("compile linux_x86_64 data + callback shared library");
+    assert_eq!(
+        so_path.file_name().and_then(|name| name.to_str()),
+        Some("libclap_plugin.so")
+    );
+    let so_bytes = std::fs::read(&so_path).expect("read libclap_plugin.so");
+    assert_eq!(&so_bytes[0..4], b"\x7fELF");
+    assert_eq!(u16::from_le_bytes([so_bytes[16], so_bytes[17]]), 3);
+
+    // 3. macOS ARM64 Mach-O .dylib
+    let mac_out = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "foreign-shared-library-data-e2e-mac",
+        false,
+    )
+    .expect("create mac out dir");
+    let dylib_path = compile_shared_library(
+        project_dir.path(),
+        TargetProfile::MacosArm64,
+        mac_out.path(),
+    )
+    .expect("compile macos_arm64 data + callback shared library");
+    assert_eq!(
+        dylib_path.file_name().and_then(|name| name.to_str()),
+        Some("libclap_plugin.dylib")
+    );
+    let dylib_bytes = std::fs::read(&dylib_path).expect("read libclap_plugin.dylib");
+    assert_eq!(
+        u32::from_le_bytes([
+            dylib_bytes[0],
+            dylib_bytes[1],
+            dylib_bytes[2],
+            dylib_bytes[3]
+        ]),
+        0xfeed_facf
+    );
+
+    // 4. Live Windows loader verification: read CLayout struct AND invoke relocated PrivateCallbackSlot!
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    {
+        use std::ffi::{CString, c_void};
+
+        #[repr(C)]
+        struct PluginInfoRepr {
+            version_major: u32,
+            version_minor: u32,
+            magic: u64,
+        }
+
+        #[repr(C)]
+        struct ClapEntryRepr {
+            major: u32,
+            minor: u32,
+            init: extern "C" fn(i32) -> i32,
+        }
+
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn LoadLibraryA(lp_lib_file_name: *const i8) -> *mut c_void;
+            fn GetProcAddress(h_module: *mut c_void, lp_proc_name: *const i8) -> *const c_void;
+            fn FreeLibrary(h_lib_module: *mut c_void) -> i32;
+        }
+
+        let dll_c = CString::new(dll_path.to_str().expect("utf-8 dll path")).expect("cstr");
+        let info_c = CString::new("plugin_info").expect("cstr");
+        let entry_c = CString::new("clap_entry").expect("cstr");
+        unsafe {
+            let module = LoadLibraryA(dll_c.as_ptr());
+            assert!(
+                !module.is_null(),
+                "LoadLibraryA failed for {}",
+                dll_path.display()
+            );
+
+            let info_ptr = GetProcAddress(module, info_c.as_ptr()) as *const PluginInfoRepr;
+            assert!(!info_ptr.is_null(), "GetProcAddress(plugin_info) failed");
+            assert_eq!((*info_ptr).version_major, 1);
+            assert_eq!((*info_ptr).version_minor, 2);
+            assert_eq!((*info_ptr).magic, 0x1122_3344_5566_7788);
+
+            let entry_ptr = GetProcAddress(module, entry_c.as_ptr()) as *const ClapEntryRepr;
+            assert!(!entry_ptr.is_null(), "GetProcAddress(clap_entry) failed");
+            assert_eq!((*entry_ptr).major, 1);
+            assert_eq!((*entry_ptr).minor, 2);
+            assert_eq!(((*entry_ptr).init)(23), 123);
+
+            assert_ne!(FreeLibrary(module), 0, "FreeLibrary failed");
+        }
+    }
+}
+
+#[test]
+fn shared_library_refuses_non_layout_storage_const_export() {
+    let project_dir = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "foreign-shared-library-plain-const-neg",
+        false,
+    )
+    .expect("create source temp dir");
+    let main_source = r#"
+public const PLAIN_NUMBER: u32 = 7u32;
+"#;
+    let build_source = r#"
+use {omega}/language/core/external_binding.omg as native;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::SharedLibrary { name: "bad_plugin" };
+    Build::export_native::<PLAIN_NUMBER>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignExport::PeByName {
+            export: "plain_number",
+            section: "",
+        },
+    );
+}
+"#;
+    write_shared_library_project(project_dir.path(), main_source, build_source);
+    let out_dir = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "foreign-shared-library-plain-const-neg-out",
+        false,
+    )
+    .expect("create out dir");
+    let err = compile_shared_library(
+        project_dir.path(),
+        TargetProfile::WindowsX64,
+        out_dir.path(),
+    )
+    .expect_err("non-LayoutStorage const export must be refused");
+    assert!(
+        err.iter()
+            .any(|diagnostic| diagnostic.message.contains("CLayout`/`LayoutStorage")),
+        "expected LayoutStorage refusal, got: {err:?}"
+    );
+}
+
+#[test]
+fn shared_library_refuses_unbound_private_callback_slot_in_exported_data() {
+    let project_dir = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "foreign-shared-library-unbound-slot-neg",
+        false,
+    )
+    .expect("create source temp dir");
+    let main_source = r#"
+use {omega}/language/core/layout.omg;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+
+public boundary trait PluginInit {
+    machine init(x: i32) -> i32 reaches none;
+}
+
+public data ClapEntry [copy] {
+    major: u32;
+    minor: u32;
+}
+
+public InitSlot satisfies |layout|::PrivateCallbackSlot<ClapEntry, ClapEntryLayout, |reflect|::callable(PluginInit::init)> {}
+
+public ClapEntryLayout satisfies |layout|::FixedLayout<ClapEntry> {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
+        let mutable entries: [|layout|::FieldEntry; 64];
+        entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
+        entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 4 } };
+        let plan: |layout|::LayoutPlan = |layout|::LayoutPlan { entries: entries, entry_count: 2, size_fixed: 16, size_is_dynamic: false, align: 8 };
+        |layout|::layout_plan_place_private_field::<InitSlot>(plan, |layout|::FieldPlan::At { offset: 8 })
+    }
+}
+
+machine make_clap_entry() -> |layout|::LayoutStorage<ClapEntry, ClapEntryLayout> reaches none {
+    let mutable entry: |layout|::LayoutStorage<ClapEntry, ClapEntryLayout>;
+    entry.major = 1u32;
+    entry.minor = 2u32;
+    entry
+}
+
+public const CLAP_ENTRY: |layout|::LayoutStorage<ClapEntry, ClapEntryLayout> = make_clap_entry();
+"#;
+    let build_source = r#"
+use {omega}/language/core/external_binding.omg as native;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::SharedLibrary { name: "bad_plugin" };
+    Build::export_native::<CLAP_ENTRY>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignExport::PeByName {
+            export: "clap_entry",
+            section: ".rdata",
+        },
+    );
+}
+"#;
+    write_shared_library_project(project_dir.path(), main_source, build_source);
+    let out_dir = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "foreign-shared-library-unbound-slot-neg-out",
+        false,
+    )
+    .expect("create out dir");
+    let err = compile_shared_library(
+        project_dir.path(),
+        TargetProfile::WindowsX64,
+        out_dir.path(),
+    )
+    .expect_err("unbound PrivateCallbackSlot must be refused");
+    assert!(
+        err.iter()
+            .any(|diagnostic| diagnostic.message.contains("PrivateCallbackSlot")),
+        "expected PrivateCallbackSlot refusal, got: {err:?}"
     );
 }

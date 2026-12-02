@@ -154,6 +154,7 @@ impl PreparedTerminalPublication {
             build_filesystem,
             provenance,
             calling_locations: self.calling_locations,
+            exported_data: Vec::new(),
             source_records: self.source_records,
             source_selections: Some(Arc::new(source_selections)),
         })

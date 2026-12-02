@@ -90,6 +90,21 @@ impl SourceNormalizationInputs {
 /// produced because provider settlement extends it: the supply chosen for a
 /// requirement the accepted module reaches is a further root of the same
 /// compilation, known only after the first judgment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreparedExportedDataRelocation {
+    pub offset: u64,
+    pub target_symbol: symbols::SymbolHandle,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreparedExportedDataObject {
+    pub target: String,
+    pub declaration_path: String,
+    pub bytes: Vec<u8>,
+    pub align: u64,
+    pub relocations: Vec<PreparedExportedDataRelocation>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct SourceCompilationRoster {
     /// Canonical declaration descriptors required by this product.
@@ -111,6 +126,9 @@ pub struct SourceCompilationRoster {
     /// selections first, then what settlement chose for reached requirements.
     pub supplies: Vec<crate::source_state::trait_definition::Supply>,
     pub normalization: Arc<SourceNormalizationInputs>,
+    /// Target-scoped evaluated immutable `CLayout`/`LayoutStorage` data exports
+    /// requested via `Build::export_native`, with `PrivateCallbackSlot` symbols.
+    pub exported_data: Vec<PreparedExportedDataObject>,
 }
 
 impl SourceCompilationRoster {

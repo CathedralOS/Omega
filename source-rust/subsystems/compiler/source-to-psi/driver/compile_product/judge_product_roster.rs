@@ -59,6 +59,24 @@ pub(super) fn prepare_roster(
         scope
             .provider_declarations
             .extend(pass.exported_providers.iter().cloned());
+        for export in &pass.native_export_constants {
+            if scope.target == export.target.canonical_name() {
+                if !scope.entry_declarations.contains(&export.symbol) {
+                    scope.entry_declarations.push(export.symbol);
+                }
+                if let Some(decl) = typed
+                    .const_declarations()
+                    .iter()
+                    .find(|decl| decl.symbol == export.symbol)
+                    && typed.tables.machines.is_valid(decl.evaluation_entry)
+                {
+                    let eval_symbol = typed.tables.machines.get(decl.evaluation_entry).symbol;
+                    if !scope.entry_declarations.contains(&eval_symbol) {
+                        scope.entry_declarations.push(eval_symbol);
+                    }
+                }
+            }
+        }
     }
     let direct = pass.roots.direct();
     let external_roots = program_roots(direct);
@@ -70,7 +88,10 @@ pub(super) fn prepare_roster(
     // The normalized provider application below carries the selected trait arguments.
     let mut selected = Vec::new();
     for scope in &layout_scopes {
-        selected.extend(scope.entry_declarations.iter().copied());
+        selected.extend(scope.entry_declarations.iter().copied().filter(|&symbol| {
+            !typed.symbols.symbols().nodes().is_valid(symbol)
+                || typed.symbols.get(symbol).kind != symbols::SymbolKind::Const
+        }));
     }
     let subject = pass.inputs.subject;
     let claimed_declarations = || {
@@ -165,6 +186,7 @@ pub(super) fn prepare_roster(
         bindings,
         supplies: Vec::new(),
         normalization: Default::default(),
+        exported_data: Vec::new(),
     };
     let preparation_compilation = roster.preparation_compilation()?;
     let mut details = if pass.timings.is_enabled() {
@@ -195,6 +217,15 @@ pub(super) fn prepare_roster(
         }
     };
     let program = prepared.trees();
+    if !pass.native_export_constants.is_empty() {
+        let (exported_data, _callback_roots) =
+            crate::compile_product::bindings::native_export_data::materialize_exported_constants(
+                program,
+                &pass.native_export_constants,
+                &pass.explicit_providers,
+            )?;
+        roster.exported_data = exported_data;
+    }
     let specialized = pass.roots.specialized(&prepared)?;
     let root_bindings = if let Some(entry) = &specialized {
         // Preparation needs both authored bodies' constants and layouts. The

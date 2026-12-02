@@ -19,6 +19,7 @@ pub struct ProducedTerminalProgram {
         terminal_psi::TerminalIdentityIndex,
         psi_publication_records::CallingRelationshipLocation,
     )>,
+    pub(crate) exported_data: Vec<psi_publication_records::ExportedDataObject>,
     pub(crate) source_records: Vec<crate::source_state::SourceRecordCorrespondence>,
     pub(crate) source_selections: Option<Arc<crate::TerminalSourceSelections>>,
 }
@@ -34,6 +35,13 @@ impl ProducedTerminalProgram {
     }
     pub fn source_selections(&self) -> Option<&Arc<crate::TerminalSourceSelections>> {
         self.source_selections.as_ref()
+    }
+    pub fn with_exported_data(
+        mut self,
+        exported_data: Vec<psi_publication_records::ExportedDataObject>,
+    ) -> Self {
+        self.exported_data = exported_data;
+        self
     }
     /// Seal source publication metadata into the artifact.
     pub fn into_portable_publication(
@@ -54,7 +62,8 @@ impl ProducedTerminalProgram {
             owners.as_ref(),
             self.provenance,
             self.calling_locations,
-        );
+        )
+        .with_exported_data(self.exported_data);
         artifact.with_publication(Arc::new(entry_metadata), self.evidence)
     }
     pub const fn build_filesystem(&self) -> &TerminalBuildFilesystem {
