@@ -3398,6 +3398,16 @@ requires i < 4092 terminates? {
     lower_inline_sum_case_by_did(src, prog, mono, prov, ts, did, i + 2, pos, base, expected_ty, ir)
 }
 
+machine stub_arg_pti(ts: @|lex|::TokenStream, i: u64) -> ParamTypeInfo terminates? {
+    let is_at: bool = tok_kind(ts, i) == |lex|::TOK_AT;
+    let is_mut: bool = is_at && i < 4094 && tok_kind(ts, i + 1) == |lex|::TOK_MUTABLE;
+    transition {
+        is_mut -> ParamTypeInfo { type_id: |fir|::TY_BORROW_MUT, elem_type: |fir|::TY_NONE, is_mut: 1 },
+        is_at  -> ParamTypeInfo { type_id: |fir|::TY_BORROW, elem_type: |fir|::TY_NONE, is_mut: 0 },
+        _      -> ParamTypeInfo { type_id: |fir|::TY_NONE, elem_type: |fir|::TY_NONE, is_mut: 0 }
+    }
+}
+
 // Standalone acyclic non-call single-argument lowerer (returns ExprResult without touching `ir.call_args[]`).
 machine lower_one_simple_arg(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, i: u64, pti: ParamTypeInfo, base: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
     let is_rec_lit: bool = i < 4092 && tok_kind(ts, i) == |lex|::TOK_IDENT
@@ -3528,9 +3538,12 @@ requires i < 4094 terminates? {
         let cur_d: u64 = mono.cur_depth;
         let saved_fid: u64 = prog.mods.active_fid;
         prog.mods.active_fid = d.file_id;
-        let rty: u16 = match fast_rty != |fir|::TY_NONE {
-            true -> fast_rty,
-            _ -> resolve_type_subst(src, prog, mono, d.ret_type_start, d.ret_type_len, @c_sub, cur_d).type_id
+        let rty: u16 = match d.body_len == 0 && d.ret_type_len == 0 && d.byte_size > 0 && d.byte_size < 65536 {
+            true -> (d.byte_size as u16),
+            _ -> match fast_rty != |fir|::TY_NONE {
+                true -> fast_rty,
+                _ -> resolve_type_subst(src, prog, mono, d.ret_type_start, d.ret_type_len, @c_sub, cur_d).type_id
+            }
         };
         prog.mods.active_fid = saved_fid;
         let mutable arg_vals: [u64; 16];
@@ -3553,9 +3566,12 @@ requires i < 4094 terminates? {
         prog.mods.active_fid = cfid;
         let pti: ParamTypeInfo = resolve_param_type_info(src, prog, mono, first_p, arg_idx, c_sub);
         prog.mods.active_fid = saved_fid;
-        let a: ExprResult = match pti.type_id != |fir|::TY_NONE {
-            true -> lower_one_simple_arg(src, prog, mono, prov, ts, cur, pti, base, ir),
-            _ -> err_expr(ir, pos)
+        let a: ExprResult = match first_p == 0 {
+            true -> lower_one_simple_arg(src, prog, mono, prov, ts, cur, stub_arg_pti(ts, cur), base, ir),
+            _ -> match pti.type_id != |fir|::TY_NONE {
+                true -> lower_one_simple_arg(src, prog, mono, prov, ts, cur, pti, base, ir),
+                _ -> err_expr(ir, pos)
+            }
         };
         let next_i: u64 = match tok_kind(ts, a.next_tok) == |lex|::TOK_COMMA && a.next_tok < 4095 {
             true -> a.next_tok + 1,
@@ -3583,11 +3599,14 @@ machine lower_one_call_arg(src: @[u8], prog: @mutable |arena|::ProgramArena, mon
         _ -> {}
     };
     let is_call: bool = i < 4094 && tok_kind(ts, i) == |lex|::TOK_IDENT && tok_kind(ts, i + 1) == |lex|::TOK_LPAREN;
-    let res: ExprResult = match pti.type_id == |fir|::TY_NONE {
-        true -> err_expr(ir, pos),
-        _ -> match is_call {
-            true -> lower_nested_arg_call(src, prog, mono, prov, ts, i, tok_abs_start(ts, i, base), base, pti.type_id, ir),
-            _ -> lower_one_simple_arg(src, prog, mono, prov, ts, i, pti, base, ir)
+    let res: ExprResult = match first_p == 0 {
+        true -> lower_one_simple_arg(src, prog, mono, prov, ts, i, stub_arg_pti(ts, i), base, ir),
+        _ -> match pti.type_id == |fir|::TY_NONE {
+            true -> err_expr(ir, pos),
+            _ -> match is_call {
+                true -> lower_nested_arg_call(src, prog, mono, prov, ts, i, tok_abs_start(ts, i, base), base, pti.type_id, ir),
+                _ -> lower_one_simple_arg(src, prog, mono, prov, ts, i, pti, base, ir)
+            }
         }
     };
     ir.erased_mode = old_em;
@@ -3618,9 +3637,12 @@ machine lower_call_by_id_ex(src: @[u8], prog: @mutable |arena|::ProgramArena, mo
         let cur_d: u64 = mono.cur_depth;
         let saved_fid: u64 = prog.mods.active_fid;
         prog.mods.active_fid = d.file_id;
-        let rty: u16 = match fast_rty != |fir|::TY_NONE {
-            true -> fast_rty,
-            _ -> resolve_type_subst(src, prog, mono, d.ret_type_start, d.ret_type_len, @c_sub, cur_d).type_id
+        let rty: u16 = match d.body_len == 0 && d.ret_type_len == 0 && d.byte_size > 0 && d.byte_size < 65536 {
+            true -> (d.byte_size as u16),
+            _ -> match fast_rty != |fir|::TY_NONE {
+                true -> fast_rty,
+                _ -> resolve_type_subst(src, prog, mono, d.ret_type_start, d.ret_type_len, @c_sub, cur_d).type_id
+            }
         };
         prog.mods.active_fid = saved_fid;
         let mutable arg_vals: [u64; 16];
@@ -5682,8 +5704,12 @@ data DomCastScan [copy] {
 }
 
 machine scan_domain_path_end(ts: @|lex|::TokenStream, i: u64) -> u64 terminates? {
-    transition i < 4094 && tok_kind(ts, i) == |lex|::TOK_IDENT {
-        true -> walk(ts, i),
+    let is_mod_qual: bool = i < 4090 && tok_kind(ts, i) == |lex|::TOK_PIPE
+        && tok_kind(ts, i + 1) == |lex|::TOK_IDENT && tok_kind(ts, i + 2) == |lex|::TOK_PIPE
+        && tok_kind(ts, i + 3) == |lex|::TOK_COLON2 && tok_kind(ts, i + 4) == |lex|::TOK_IDENT;
+    transition {
+        is_mod_qual -> walk(ts, i + 4),
+        i < 4094 && tok_kind(ts, i) == |lex|::TOK_IDENT -> walk(ts, i),
         _ -> 0
     }
     machine walk(ts: @|lex|::TokenStream, cur: u64) -> u64
@@ -5754,7 +5780,7 @@ machine scan_domain_cast_ops(
         let k: u16 = tok_kind(ts, cur);
         let is_sign: bool = k == |lex|::TOK_EQ || k == |lex|::TOK_MINUS || k == |lex|::TOK_PLUS;
         transition {
-            is_sign && cur < 4093 && tok_kind(ts, cur + 1) == |lex|::TOK_IDENT
+            is_sign && cur < 4093 && (tok_kind(ts, cur + 1) == |lex|::TOK_IDENT || tok_kind(ts, cur + 1) == |lex|::TOK_PIPE)
                 -> step(src, prog, ts, cur, k, base_ty, src_mask, base, keep_m, rem_m, add_m, imp_keep_m, seen_m, add_seen),
             is_sign -> fail_d(|arena|::CHK_DOMAIN_MISMATCH, tok_abs_start(ts, cur, base)),
             _ -> DomCastScan { ok: true, err_code: 0, err_pos: 0, keep_mask: keep_m, rem_mask: rem_m, add_mask: add_m, imp_keep_mask: imp_keep_m, next_tok: cur }
@@ -5997,7 +6023,7 @@ requires lhs.next_tok < 4093 terminates? {
         let dst_ty: u16 = resolve_builtin_type(src, t_pos, t_len);
         let after_t: u64 = lhs.next_tok + 2;
         let k_after: u16 = match after_t < 4094 { true -> tok_kind(ts, after_t), _ -> |lex|::TOK_EOF };
-        let has_trail_dom: bool = after_t < 4093 && k_after == |lex|::TOK_PLUS && tok_kind(ts, after_t + 1) == |lex|::TOK_IDENT;
+        let has_trail_dom: bool = after_t < 4093 && k_after == |lex|::TOK_PLUS && (tok_kind(ts, after_t + 1) == |lex|::TOK_IDENT || tok_kind(ts, after_t + 1) == |lex|::TOK_PIPE);
         let bad_trail: bool = k_after == |lex|::TOK_IN || k_after == |lex|::TOK_COLON2
             || k_after == |lex|::TOK_EQ || k_after == |lex|::TOK_MINUS
             || (k_after == |lex|::TOK_PLUS && !has_trail_dom);

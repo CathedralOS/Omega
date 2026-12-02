@@ -1426,17 +1426,41 @@ public machine domain_carrier_matches(prog: @|arena|::ProgramArena, dom_carrier:
 }
 
 public machine lookup_domain_bit(src: @[u8], prog: @|arena|::ProgramArena, carrier_ty: u16, ns: u64, nl: u64) -> u8 terminates? {
+    // Strip leading module qualifier `|alias|::` (e.g. `|numeric_policy|::Saturating`) before lookup.
+    let q_end: u64 = strip_qual_prefix(src, ns, nl);
+    let eff_s: u64 = match q_end > ns && ns <= src.length && nl <= src.length - ns && q_end < ns + nl { true -> q_end, _ -> ns };
+    let eff_l: u64 = match q_end > ns && ns <= src.length && nl <= src.length - ns && q_end < ns + nl { true -> (ns + nl) - q_end, _ -> nl };
     let k_wrap: [u8; 8] = "Wrapping";
     let k_sat: [u8; 10] = "Saturating";
     let k_trap: [u8; 8] = "Trapping";
     let k_fin: [u8; 6] = "Finite";
     transition {
-        span_eq_lit_ir(src, ns, nl, @k_wrap[..]) -> |arena|::DOM_BIT_WRAPPING,
-        span_eq_lit_ir(src, ns, nl, @k_sat[..])  -> |arena|::DOM_BIT_SATURATING,
-        span_eq_lit_ir(src, ns, nl, @k_trap[..]) -> |arena|::DOM_BIT_TRAPPING,
-        span_eq_lit_ir(src, ns, nl, @k_fin[..])  -> |arena|::DOM_BIT_FINITE,
-        prog.domain_count >= 4 -> walk(src, prog, carrier_ty, ns, nl, 4, 0),
+        span_eq_lit_ir(src, eff_s, eff_l, @k_wrap[..]) -> |arena|::DOM_BIT_WRAPPING,
+        span_eq_lit_ir(src, eff_s, eff_l, @k_sat[..])  -> |arena|::DOM_BIT_SATURATING,
+        span_eq_lit_ir(src, eff_s, eff_l, @k_trap[..]) -> |arena|::DOM_BIT_TRAPPING,
+        span_eq_lit_ir(src, eff_s, eff_l, @k_fin[..])  -> |arena|::DOM_BIT_FINITE,
+        prog.domain_count >= 4 -> walk(src, prog, carrier_ty, eff_s, eff_l, 4, 0),
         _ -> 0
+    }
+    machine strip_qual_prefix(src: @[u8], s: u64, l: u64) -> u64 terminates? {
+        transition l >= 5 && s < 1000000000 && l < 1000000000 && s + l <= src.length && src[s] == 124 {
+            true -> find_bar(src, s + 1, s + l),
+            _ -> s
+        }
+        machine find_bar(src: @[u8], i: u64, e: u64) -> u64
+        requires i <= e, e <= 2000000000, e <= src.length terminates? {
+            transition i + 3 < e {
+                true -> chk_bar(src, i, e),
+                _ -> 0
+            }
+        }
+        machine chk_bar(src: @[u8], i: u64, e: u64) -> u64
+        requires i <= e, e <= 2000000000, i + 3 < e, e <= src.length terminates? {
+            transition src[i] == 124 {
+                true -> match src[i + 1] == 58 && src[i + 2] == 58 { true -> i + 3, _ -> 0 },
+                _ -> find_bar(src, i + 1, e)
+            }
+        }
     }
     machine walk(src: @[u8], prog: @|arena|::ProgramArena, cty: u16, ns: u64, nl: u64, bit: u64, fallback: u8) -> u8 terminates? {
         transition bit >= 4 && bit <= prog.domain_count && bit < 64 {
