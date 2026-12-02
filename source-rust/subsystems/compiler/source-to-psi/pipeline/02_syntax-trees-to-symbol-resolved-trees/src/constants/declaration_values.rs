@@ -9,7 +9,6 @@ use crate::source_resolved::SymbolResolvedTrees;
 use crate::source_resolved::expression::ExpressionHandle;
 use crate::source_symbols::JoinedPath;
 use crate::tables::syntax_expressions;
-use crate::tables::syntax_items;
 use crate::tables::syntax_type_references;
 use diagnostics::Diagnostic;
 use numeric_literals::EvaluatedConstant;
@@ -18,7 +17,7 @@ use source_text::{SourceSpan, Span};
 use symbols::SymbolKind;
 use syntax_trees::SyntaxTrees;
 use syntax_trees::expression::ExpressionNode;
-use syntax_trees::item::{ConstDefinition, DataMember};
+use syntax_trees::item::ConstDefinition;
 use syntax_trees::types::TypeConstraintNode;
 use syntax_trees::types::TypeReferenceNode;
 
@@ -474,29 +473,7 @@ fn validate_literal_initializer(
             members: path,
             application: path_application,
         } if path_application.is_none() => {
-            let members = syntax_trees
-                .expressions
-                .identifier_path_members(path.to_owned());
-            let [type_name, case_name] = members else {
-                return invalid_literal_initializer(syntax_trees, definition, value);
-            };
-            let is_payloadless_case = syntax_trees.root_items().any(|item| {
-            let Some(data) = item.as_data() else {
-                return false;
-            };
-            data.name.as_str(syntax_trees) == type_name.as_str(syntax_trees)
-                && syntax_items(syntax_trees).data_members(data.members)
-                    .iter()
-                    .any(|member| {
-                        matches!(
-                            member,
-                            DataMember::Variant(variant)
-                                if variant.name.as_str(syntax_trees) == case_name.as_str(syntax_trees)
-                                    && variant.payload.is_empty()
-                        )
-                    })
-        });
-            if is_payloadless_case {
+            if super::is_payloadless_case_literal(syntax_trees, path.to_owned()) {
                 Ok(())
             } else {
                 invalid_literal_initializer(syntax_trees, definition, value)

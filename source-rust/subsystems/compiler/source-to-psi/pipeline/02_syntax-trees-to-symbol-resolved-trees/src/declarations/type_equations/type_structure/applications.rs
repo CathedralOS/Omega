@@ -536,7 +536,10 @@ impl Solver<'_, '_> {
             parameter_type,
             Some(selection),
         )
-        .map_err(|reason| self.type_structure_error(&reason, span))
+        .map_err(|reason| {
+            self.type_structure_error(&reason, span)
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidConstGenericArgument)
+        })
     }
 
     fn integer_constructor_parameter(&self, reference: TypeReferenceHandle) -> bool {

@@ -82,11 +82,57 @@ use uses::bind_constant_uses;
 
 use crate::lowering::lowerer::Lowerer;
 use crate::names::assign_constant_expression_symbols;
-use crate::tables::syntax_expressions;
+use crate::tables::{syntax_expressions, syntax_items};
 use diagnostics::{Diagnostic, ResolutionRefusalKind};
 use initializer_dependencies::bind_named_implementation_const_calls;
 use syntax_trees::SyntaxTrees;
-use syntax_trees::item::ConstDefinition;
+use syntax_trees::item::{ConstDefinition, DataMember, Item};
+
+/*
+    A two-segment `Type::Case` path with no application is a nullary structural
+    literal when a predicate-free data declaration defines that payloadless case
+    and no constant declaration shares the case name (so a module- or type-scoped
+    constant reference always stays on the evaluation route).
+*/
+pub(super) fn is_payloadless_case_literal(
+    syntax: &SyntaxTrees,
+    path: arena::HandleSpan<syntax_trees::identifier::Identifier>,
+) -> bool {
+    let members = syntax.expressions.identifier_path_members(path);
+    let [type_name, case_name] = members else {
+        return false;
+    };
+    let type_text = type_name.as_str(syntax);
+    let case_text = case_name.as_str(syntax);
+    let has_matching_const = syntax.root_items().any(|item| {
+        matches!(
+            item,
+            Item::Const(constant) if constant.name.as_str(syntax) == case_text
+        )
+    });
+    if has_matching_const {
+        return false;
+    }
+    syntax.root_items().any(|item| {
+        let Some(data) = item.as_data() else {
+            return false;
+        };
+        data.name.as_str(syntax) == type_text
+            && data.requires_facts.is_empty()
+            && syntax_items(syntax)
+                .data_members(data.members)
+                .iter()
+                .any(|member| {
+                    matches!(
+                        member,
+                        DataMember::Variant(variant)
+                            if variant.name.as_str(syntax) == case_text
+                                && variant.payload.is_empty()
+                                && variant.requires_facts.is_empty()
+                    )
+                })
+    })
+}
 
 /*
     Find unfinished values without claiming a carrier or constructor selection.
@@ -111,6 +157,10 @@ pub fn requires_const_initializer_evaluation(
                 if text
                     .literal(syntax)
                     .is_some_and(|literal| literal.landing().is_some()) => {}
+            ExpressionNode::Name {
+                members: path,
+                application: None,
+            } if is_payloadless_case_literal(syntax, path.to_owned()) => {}
             ExpressionNode::ArrayLiteral(elements) => {
                 pending.extend(
                     syntax_expressions(syntax)
