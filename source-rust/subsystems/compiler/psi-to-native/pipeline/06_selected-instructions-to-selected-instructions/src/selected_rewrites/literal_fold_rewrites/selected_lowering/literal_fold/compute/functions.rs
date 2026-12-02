@@ -1,9 +1,6 @@
 use selected_instructions::{SelectedFunction, SelectedInstructionPlan};
 
-use crate::selected_rewrites::{
-    FunctionLiteralFold, LiteralFoldError, ValidatedRecoveryClassifications,
-    ValidatedSelectedAnalysis,
-};
+use crate::selected_rewrites::{FunctionLiteralFold, LiteralFoldError, ValidatedSelectedAnalysis};
 
 use super::actions::derive_actions;
 use super::constraints::AdmittedPairs;
@@ -12,7 +9,6 @@ use crate::selected_rewrites::rewrites::block_edges::block_instruction_ids;
 
 pub(crate) fn derive_function_folds(
     selected: &impl ValidatedSelectedAnalysis,
-    recovery: &ValidatedRecoveryClassifications,
     rows: &AdmittedPairs<'_>,
 ) -> Result<(Vec<FunctionLiteralFold>, SelectedInstructionPlan), LiteralFoldError> {
     let source_plan = selected.selected_plan();
@@ -20,16 +16,6 @@ pub(crate) fn derive_function_folds(
     let mut functions = Vec::with_capacity(source_plan.functions.len());
 
     for (function_index, source) in source_plan.functions.iter().enumerate() {
-        let recovery_function = recovery.plan().functions.get(function_index).ok_or(
-            LiteralFoldError::FunctionMismatch {
-                function: function_index,
-            },
-        )?;
-        if source.machine != recovery_function.machine {
-            return Err(LiteralFoldError::FunctionMismatch {
-                function: function_index,
-            });
-        }
         validate_dense_identifiers(function_index, source)?;
 
         let actions = derive_actions(source, rows);

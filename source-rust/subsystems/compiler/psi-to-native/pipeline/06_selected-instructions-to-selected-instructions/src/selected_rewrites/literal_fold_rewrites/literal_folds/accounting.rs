@@ -1,24 +1,13 @@
-use super::{
-    OptimizationSelections, OptimizationWorkBudget, OptimizationWorkUsage,
-    RecoveryClassificationPolicy, SpillChoicePolicy,
-};
+use super::{OptimizationSelections, OptimizationWorkBudget, OptimizationWorkUsage};
 use crate::selected_rewrites::{
     LiteralFoldPolicy, OptimizedLiteralFoldCustodyError, StagedOptimizedAllocationLegality,
     StagedOptimizedAllocationLegalityCustodyReceipt, StagedOptimizedLiteralFoldAttempt,
     StagedOptimizedLiteralFoldAttemptReceipt, StagedOptimizedLiteralFoldIterationReceipt,
     StagedOptimizedLiteralFoldStep, StagedSelectedLoweringOptimizationCustodyReceipt,
-    ValidatedLiteralFold, ValidatedRecoveryClassifications, ValidatedSpillChoices,
+    ValidatedLiteralFold,
 };
-fn fold_evidence(
-    choices: &ValidatedSpillChoices,
-    recovery: &ValidatedRecoveryClassifications,
-    fold: &ValidatedLiteralFold,
-) -> StagedOptimizedLiteralFoldAttemptReceipt {
+fn fold_evidence(fold: &ValidatedLiteralFold) -> StagedOptimizedLiteralFoldAttemptReceipt {
     StagedOptimizedLiteralFoldAttemptReceipt {
-        choice_policy: choices.receipt().policy(),
-        choice_usage: choices.receipt().usage(),
-        recovery_policy: recovery.receipt().policy(),
-        recovery_usage: recovery.receipt().usage(),
         fold_policy: fold.receipt().policy(),
         fold_usage: fold.receipt().usage(),
         applied_count: fold.receipt().applied_count(),
@@ -29,7 +18,7 @@ pub(crate) fn iteration_receipt(
     step: &StagedOptimizedLiteralFoldStep,
 ) -> StagedOptimizedLiteralFoldIterationReceipt {
     StagedOptimizedLiteralFoldIterationReceipt {
-        evidence: fold_evidence(&step.choices, &step.recovery, &step.fold),
+        evidence: fold_evidence(&step.fold),
     }
 }
 
@@ -56,7 +45,7 @@ pub(crate) fn selected_lowering_custody_receipt(
         action_count,
         initial_virtual_register_count: source.legality().receipt().virtual_register_count(),
         iterations: steps.iter().map(iteration_receipt).collect(),
-        attempt: fold_evidence(&attempt.choices, &attempt.recovery, &attempt.fold),
+        attempt: fold_evidence(&attempt.fold),
         final_virtual_register_count: steps
             .last()
             .map(|step| step.legality.receipt().virtual_register_count())
@@ -64,14 +53,8 @@ pub(crate) fn selected_lowering_custody_receipt(
     }
 }
 
-pub(crate) fn step_usage(
-    step: &StagedOptimizedLiteralFoldStep,
-) -> Result<OptimizationWorkUsage, OptimizedLiteralFoldCustodyError> {
-    let choices_and_recovery = add_usage(
-        step.choices.receipt().usage(),
-        step.recovery.receipt().usage(),
-    )?;
-    add_usage(choices_and_recovery, step.fold.receipt().usage())
+pub(crate) fn step_usage(step: &StagedOptimizedLiteralFoldStep) -> OptimizationWorkUsage {
+    step.fold.receipt().usage()
 }
 
 pub(crate) fn applied_action_count(
@@ -84,14 +67,8 @@ pub(crate) fn applied_action_count(
     })
 }
 
-pub(crate) fn attempt_usage(
-    attempt: &StagedOptimizedLiteralFoldAttempt,
-) -> Result<OptimizationWorkUsage, OptimizedLiteralFoldCustodyError> {
-    let choices_and_recovery = add_usage(
-        attempt.choices.receipt().usage(),
-        attempt.recovery.receipt().usage(),
-    )?;
-    add_usage(choices_and_recovery, attempt.fold.receipt().usage())
+pub(crate) fn attempt_usage(attempt: &StagedOptimizedLiteralFoldAttempt) -> OptimizationWorkUsage {
+    attempt.fold.receipt().usage()
 }
 
 pub(crate) fn add_usage(
@@ -112,20 +89,11 @@ pub(crate) fn ensure_selected_lowering_budget(
 }
 
 pub(crate) fn validate_selected_lowering_policies(
-    choices: &ValidatedSpillChoices,
-    recovery: &ValidatedRecoveryClassifications,
     fold: &ValidatedLiteralFold,
     budget: OptimizationWorkBudget,
     fold_policy: LiteralFoldPolicy,
 ) -> Result<(), OptimizedLiteralFoldCustodyError> {
-    if choices.receipt().policy() != SpillChoicePolicy::SingleBlockFarthestEndThenHighestVregV1
-        || recovery.receipt().policy()
-            != RecoveryClassificationPolicy::SelectedVictimImmediateU64EligibilityV1
-        || fold.receipt().policy() != fold_policy
-        || choices.plan().budget != budget
-        || recovery.plan().budget != budget
-        || fold.plan().budget != budget
-    {
+    if fold.receipt().policy() != fold_policy || fold.plan().budget != budget {
         return Err(OptimizedLiteralFoldCustodyError::SelectionProjectionMismatch);
     }
     Ok(())

@@ -11,15 +11,119 @@ use super::constraints::AdmittedPairs;
 use super::function_rewrite::rewritten_consumer;
 use crate::selected_rewrites::rewrites::operand_probes::effect_declaration;
 
+#[derive(Clone, Copy)]
 struct SoleUse {
     consumer_index: usize,
     operand: u16,
+}
+
+#[derive(Clone, Copy, Default)]
+struct RegUseSummary {
+    defs: u32,
+    use_site: Option<(usize, bool, usize, u16)>,
+    disqualified: bool,
+}
+
+fn build_reg_use_summaries(function: &SelectedFunction) -> Vec<RegUseSummary> {
+    let mut summaries = vec![RegUseSummary::default(); function.virtual_registers.len()];
+    let mark_disqualified = |summaries: &mut [RegUseSummary], reg: VirtualRegisterId| {
+        if let Some(entry) = summaries.get_mut(reg.0 as usize) {
+            entry.disqualified = true;
+        }
+    };
+    for (block_index, block) in function.blocks.iter().enumerate() {
+        let terminator = selected_instructions::terminator_instruction(&block.terminator);
+        for (instruction_index, (instruction, in_block_body)) in block
+            .instructions
+            .iter()
+            .map(|instruction| (instruction, true))
+            .chain(std::iter::once((terminator, false)))
+            .enumerate()
+        {
+            for operand in &instruction.operands {
+                let Some(entry) = summaries.get_mut(operand.virtual_register.0 as usize) else {
+                    continue;
+                };
+                match operand.access {
+                    RegisterOperandAccess::Def => {
+                        entry.defs = entry.defs.saturating_add(1);
+                        if entry.defs > 1 {
+                            entry.disqualified = true;
+                        }
+                    }
+                    RegisterOperandAccess::UseDef => {
+                        entry.disqualified = true;
+                    }
+                    RegisterOperandAccess::Use => {
+                        if entry.use_site.is_some() {
+                            entry.disqualified = true;
+                        } else {
+                            entry.use_site = Some((
+                                block_index,
+                                in_block_body,
+                                instruction_index,
+                                operand.operand,
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        for successor in terminator_successors(&block.terminator) {
+            for binding in &successor.structural_bindings {
+                match binding.transport {
+                    selected_instructions::SelectedStructuralTransport::WholeValue {
+                        argument,
+                        ..
+                    }
+                    | selected_instructions::SelectedStructuralTransport::ScalarReference {
+                        base: selected_instructions::SelectedAddressBase::Register(argument),
+                        ..
+                    }
+                    | selected_instructions::SelectedStructuralTransport::Address {
+                        base: selected_instructions::SelectedAddressBase::Register(argument),
+                        ..
+                    } => mark_disqualified(&mut summaries, argument),
+                    _ => {}
+                }
+            }
+            if let Some(case) = &successor.structural_case {
+                for payload in &case.payloads {
+                    match payload.transport {
+                        selected_instructions::SelectedCasePayloadTransport::Unused => {}
+                        selected_instructions::SelectedCasePayloadTransport::Unmaterialized {
+                            parameter,
+                        } => mark_disqualified(&mut summaries, parameter),
+                        selected_instructions::SelectedCasePayloadTransport::Registers {
+                            argument,
+                            parameter,
+                        } => {
+                            mark_disqualified(&mut summaries, argument);
+                            mark_disqualified(&mut summaries, parameter);
+                        }
+                    }
+                }
+            }
+            for binding in &successor.bindings {
+                if let selected_instructions::SelectedValueTransport::Registers {
+                    argument,
+                    parameter,
+                } = binding.transport
+                {
+                    mark_disqualified(&mut summaries, argument);
+                    mark_disqualified(&mut summaries, parameter);
+                }
+            }
+        }
+    }
+    summaries
 }
 
 pub(crate) fn derive_actions(
     function: &SelectedFunction,
     rows: &AdmittedPairs<'_>,
 ) -> Vec<LiteralFoldAction> {
+    let summaries = build_reg_use_summaries(function);
     let mut actions = Vec::new();
     for (block_index, block) in function.blocks.iter().enumerate() {
         for (literal_index, literal) in block.instructions.iter().enumerate() {
@@ -40,7 +144,7 @@ pub(crate) fn derive_actions(
             {
                 continue;
             }
-            let Some(site) = sole_use(function, block_index, literal_index, literal, victim) else {
+            let Some(site) = sole_use(&summaries, block_index, literal_index, victim) else {
                 continue;
             };
             let consumer = &block.instructions[site.consumer_index];
@@ -125,96 +229,16 @@ fn register_admits(
 }
 
 fn sole_use(
-    function: &SelectedFunction,
+    summaries: &[RegUseSummary],
     block_index: usize,
     literal_index: usize,
-    literal: &SelectedInstruction,
     victim: VirtualRegisterId,
 ) -> Option<SoleUse> {
-    let mut site = None;
-    for (candidate_block_index, block) in function.blocks.iter().enumerate() {
-        let terminator = selected_instructions::terminator_instruction(&block.terminator);
-        for (instruction_index, (instruction, in_block_body)) in block
-            .instructions
-            .iter()
-            .map(|instruction| (instruction, true))
-            .chain(std::iter::once((terminator, false)))
-            .enumerate()
-        {
-            for operand in &instruction.operands {
-                if operand.virtual_register != victim {
-                    continue;
-                }
-                match operand.access {
-                    RegisterOperandAccess::Def | RegisterOperandAccess::UseDef => {
-                        if candidate_block_index != block_index
-                            || instruction.id != literal.id
-                            || operand.access != RegisterOperandAccess::Def
-                        {
-                            return None;
-                        }
-                    }
-                    RegisterOperandAccess::Use => {
-                        if site.is_some() {
-                            return None;
-                        }
-                        site = Some((
-                            candidate_block_index,
-                            in_block_body,
-                            instruction_index,
-                            operand.operand,
-                        ));
-                    }
-                }
-            }
-        }
-        let successors = terminator_successors(&block.terminator);
-        for successor in successors {
-            let carried = successor.structural_bindings.iter().any(|binding| {
-                matches!(
-                    binding.transport,
-                    selected_instructions::SelectedStructuralTransport::WholeValue {
-                        argument,
-                        ..
-                    }
-                    | selected_instructions::SelectedStructuralTransport::ScalarReference {
-                        base: selected_instructions::SelectedAddressBase::Register(argument),
-                        ..
-                    }
-                    | selected_instructions::SelectedStructuralTransport::Address {
-                        base: selected_instructions::SelectedAddressBase::Register(argument),
-                        ..
-                    } if argument == victim
-                )
-            }) || successor.structural_case.iter().any(|case| {
-                case.payloads
-                    .iter()
-                    .any(|payload| match &payload.transport {
-                        selected_instructions::SelectedCasePayloadTransport::Unused => false,
-                        selected_instructions::SelectedCasePayloadTransport::Unmaterialized {
-                            parameter,
-                        } => *parameter == victim,
-                        selected_instructions::SelectedCasePayloadTransport::Registers {
-                            argument,
-                            parameter,
-                        } => *argument == victim || *parameter == victim,
-                    })
-            }) || successor
-                .bindings
-                .iter()
-                .any(|binding| match &binding.transport {
-                    selected_instructions::SelectedValueTransport::Unused => false,
-                    selected_instructions::SelectedValueTransport::Registers {
-                        argument,
-                        parameter,
-                    } => *argument == victim || *parameter == victim,
-                });
-            if carried {
-                return None;
-            }
-        }
+    let entry = summaries.get(victim.0 as usize)?;
+    if entry.disqualified || entry.defs != 1 {
+        return None;
     }
-    let (site_block, in_block_body, instruction_index, operand) = site?;
+    let (site_block, in_block_body, instruction_index, operand) = entry.use_site?;
     (site_block == block_index && in_block_body && instruction_index > literal_index).then_some(
         SoleUse {
             consumer_index: instruction_index,

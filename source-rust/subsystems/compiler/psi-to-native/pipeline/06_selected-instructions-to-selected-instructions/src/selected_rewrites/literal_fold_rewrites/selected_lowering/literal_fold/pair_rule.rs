@@ -166,12 +166,14 @@ impl PairMachineEffects {
     };
 
     pub(crate) fn admits_producer(self, declaration: &MachineEffectDeclaration) -> bool {
+        // Eliminating the literal producer removes any implicit clobbers it
+        // carries (for example x86-64 `xor r, r` zero materialization clobbering
+        // condition flags), so clobbers on the producer do not block folding.
         isolated_declaration(declaration)
             && declaration.alternatives.iter().all(|alternative| {
                 isolated_alternative(alternative)
                     && alternative.encoded.implicit_unit_uses.is_empty()
                     && alternative.encoded.implicit_unit_defs.is_empty()
-                    && alternative.encoded.implicit_unit_clobbers.is_empty()
             })
     }
 

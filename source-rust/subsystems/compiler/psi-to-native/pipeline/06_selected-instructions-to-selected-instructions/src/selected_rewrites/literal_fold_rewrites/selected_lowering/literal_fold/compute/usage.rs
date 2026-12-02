@@ -1,6 +1,5 @@
 use optimization_core::{OptimizationWorkBudget, OptimizationWorkUsage};
 use register_model::RegisterOperandAccess;
-use selected_instructions::SelectedInstructionKind;
 
 use crate::selected_rewrites::rewrites::block_edges::terminator_successors;
 use crate::selected_rewrites::{
@@ -53,16 +52,7 @@ pub(crate) fn fold_usage(
         })
         .ok_or(LiteralFoldError::WorkOverflow)?;
     for function in &plan.functions {
-        let producers = function
-            .instructions()
-            .filter(|instruction| {
-                matches!(
-                    instruction.kind,
-                    SelectedInstructionKind::MaterializeI64 { .. }
-                )
-            })
-            .count();
-        let per_producer = function
+        let per_function = function
             .blocks
             .iter()
             .try_fold(0_u64, |count, block| {
@@ -71,12 +61,7 @@ pub(crate) fn fold_usage(
             .and_then(|sites| sites.checked_add(successor_sites(function)))
             .ok_or(LiteralFoldError::WorkOverflow)?;
         validation_steps = validation_steps
-            .checked_add(
-                u64::try_from(producers)
-                    .map_err(|_| LiteralFoldError::WorkOverflow)?
-                    .checked_mul(per_producer)
-                    .ok_or(LiteralFoldError::WorkOverflow)?,
-            )
+            .checked_add(per_function)
             .ok_or(LiteralFoldError::WorkOverflow)?;
     }
     let mut applied = 0_u64;
