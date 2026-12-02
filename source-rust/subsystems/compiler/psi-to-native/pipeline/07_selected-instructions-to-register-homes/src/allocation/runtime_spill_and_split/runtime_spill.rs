@@ -27,6 +27,9 @@ use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RuntimeSpillSpanPolicy {
+    /// Emit a dedicated reload immediately before each use without sharing
+    /// a reload register across multiple uses in the same block.
+    PerUse,
     UnitWriteBounded,
     UnitWriteCrossing,
 }

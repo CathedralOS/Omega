@@ -2496,3 +2496,127 @@ fn does_not_invert_boolean_branch_when_taken_target_is_entry_block() {
     assert_eq!(when_nonzero.block, SelectedBlockId(0));
     assert_eq!(when_zero.block, SelectedBlockId(1));
 }
+
+#[test]
+fn aarch64_does_not_coalesce_unaligned_external_stores_above_255() {
+    let env =
+        register_environment::baseline_target_register_environment(NativeTarget::linux_arm64())
+            .unwrap();
+    let keys = env.selected_keys();
+    let mat_key = keys.materialize_i64;
+    let store_key = keys.store.unwrap();
+    let ret_key = keys.return_unit;
+    let mat_row = env.constraint(mat_key).unwrap();
+    let store_row = env.constraint(store_key).unwrap();
+    let gpr_class = mat_row.operands[0].class;
+
+    let ext_ptr = VirtualRegisterId(0);
+    let zero = VirtualRegisterId(1);
+    let vregs = vec![
+        VirtualRegister {
+            id: ext_ptr,
+            scalar_type: i64_ty(),
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::EntryParameter {
+                parameter_index: 0,
+                source_value: ValueId::new(1).unwrap(),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: zero,
+            scalar_type: i64_ty(),
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(0),
+                source_value: ValueId::new(2).unwrap(),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+    ];
+    let mk = |id: u32,
+              kind: SelectedInstructionKind,
+              constraint: register_model::RegisterConstraintKey,
+              row: &RegisterInstructionConstraint,
+              ops: &[VirtualRegisterId]| SelectedInstruction {
+        id: SelectedInstructionId(id),
+        kind,
+        constraint,
+        operands: ops
+            .iter()
+            .enumerate()
+            .map(|(i, &v)| op_from(row, i, v))
+            .collect(),
+        implicit_uses: row.implicit_uses.clone(),
+        implicit_defs: row.implicit_defs.clone(),
+        clobbers: row.clobbers.clone(),
+        provenance: SelectedInstructionProvenance::default(),
+    };
+    let insts = vec![
+        mk(
+            0,
+            SelectedInstructionKind::MaterializeI64 {
+                value: IntegerValue::Unsigned(0),
+            },
+            mat_key,
+            mat_row,
+            &[zero],
+        ),
+        // Offset 504 is 8-byte aligned (> 255, not 16-byte aligned): must NOT coalesce.
+        mk(
+            1,
+            SelectedInstructionKind::Store {
+                byte_offset: 504,
+                byte_size: 8,
+            },
+            store_key,
+            store_row,
+            &[ext_ptr, zero],
+        ),
+        mk(
+            2,
+            SelectedInstructionKind::Store {
+                byte_offset: 512,
+                byte_size: 8,
+            },
+            store_key,
+            store_row,
+            &[ext_ptr, zero],
+        ),
+        // Offset 528 is 16-byte aligned (528 / 16 == 33 <= 4095): MAY coalesce into PackedStore128.
+        mk(
+            3,
+            SelectedInstructionKind::Store {
+                byte_offset: 528,
+                byte_size: 8,
+            },
+            store_key,
+            store_row,
+            &[ext_ptr, zero],
+        ),
+        mk(
+            4,
+            SelectedInstructionKind::Store {
+                byte_offset: 536,
+                byte_size: 8,
+            },
+            store_key,
+            store_row,
+            &[ext_ptr, zero],
+        ),
+    ];
+    let mut func = base_function(vec![], vregs, insts, SelectedInstructionId(5), ret_key);
+    promote_and_simplify(std::slice::from_mut(&mut func), &env).unwrap();
+
+    let kinds: Vec<_> = func.blocks[0].instructions.iter().map(|i| i.kind).collect();
+    assert!(
+        !kinds.contains(&SelectedInstructionKind::PackedStore128 { byte_offset: 504 }),
+        "unaligned offset 504 > 255 cannot be encoded on AArch64: kinds={kinds:?}"
+    );
+    assert!(
+        kinds.contains(&SelectedInstructionKind::PackedStore128 { byte_offset: 528 }),
+        "16-byte aligned offset 528 should still coalesce on AArch64: kinds={kinds:?}"
+    );
+}

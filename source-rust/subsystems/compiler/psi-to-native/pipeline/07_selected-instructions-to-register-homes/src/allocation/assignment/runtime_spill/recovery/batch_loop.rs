@@ -226,7 +226,7 @@ pub(super) fn recover_over(
             &recorded,
         );
     }
-    let mut failure = match home_reuse.probe_all(
+    let initial_failure = match home_reuse.probe_all(
         environment.identity(),
         initial_facts.legality_functions(),
         initial_facts.range_functions(),
@@ -238,12 +238,18 @@ pub(super) fn recover_over(
         Err(error) if error.admits_runtime_recovery() => error,
         Err(error) => return Err(RuntimeSpillAllocationError::Homes(error)),
     };
-    let mut current = rewrite;
+    let initial_rewrite = rewrite;
+    let mut initial_pending_pressure = home_reuse.take_pressure();
+    initial_pending_pressure.reverse();
+    initial_pending_pressure.pop();
+    let initial_recorded_len = recorded.len();
+    let mut allow_shared = true;
+    let mut performed_spill = false;
+    let mut failure = initial_failure.clone();
+    let mut current = initial_rewrite.clone();
     let mut analysis_source = current.clone();
-    let mut pending_pressure = home_reuse.take_pressure();
-    pending_pressure.reverse();
-    pending_pressure.pop();
-    let mut current_facts = initial_facts;
+    let mut pending_pressure = initial_pending_pressure.clone();
+    let mut current_facts = initial_facts.clone();
     let mut batch_indices: std::collections::BTreeMap<usize, BatchFunctionIndex> =
         std::collections::BTreeMap::new();
     let mut rosters: std::collections::BTreeMap<usize, FunctionRoster> =
@@ -389,6 +395,26 @@ pub(super) fn recover_over(
                         }
                     }
                 }
+                if allow_shared
+                    && performed_spill
+                    && matches!(
+                        failure,
+                        crate::allocation::RegisterHomeError::NoCompatibleHome { .. }
+                    )
+                {
+                    drop(domain);
+                    allow_shared = false;
+                    performed_spill = false;
+                    failure = initial_failure.clone();
+                    current = initial_rewrite.clone();
+                    analysis_source = current.clone();
+                    pending_pressure = initial_pending_pressure.clone();
+                    current_facts = initial_facts.clone();
+                    batch_indices.clear();
+                    rosters.clear();
+                    recorded.truncate(initial_recorded_len);
+                    continue;
+                }
                 break;
             };
             roster.remove_register(register);
@@ -406,7 +432,7 @@ pub(super) fn recover_over(
                 Ok(rewrite) => RuntimeSpillStepRewrite::Rematerialization(rewrite),
                 Err(_) => {
                     let mut bounded_already = None;
-                    if pending_pressure.is_empty() {
+                    if allow_shared && pending_pressure.is_empty() {
                         match spill_selected_runtime_value_with_crossing_status(
                             &selected,
                             function,
@@ -460,17 +486,35 @@ pub(super) fn recover_over(
                         }
                     }
                     if let Some(rewrite) = bounded_already {
+                        performed_spill = true;
                         RuntimeSpillStepRewrite::Spill(rewrite)
                     } else {
-                        match spill_selected_runtime_value(
-                            &selected,
-                            function,
-                            register,
-                            environment,
-                            budget,
-                            dominance,
-                        ) {
-                            Ok(rewrite) => RuntimeSpillStepRewrite::Spill(rewrite),
+                        let spill_result = if allow_shared {
+                            spill_selected_runtime_value(
+                                &selected,
+                                function,
+                                register,
+                                environment,
+                                budget,
+                                dominance,
+                            )
+                        } else {
+                            spill_selected_runtime_value_with_crossing_status(
+                                &selected,
+                                function,
+                                register,
+                                environment,
+                                budget,
+                                RuntimeSpillSpanPolicy::PerUse,
+                                dominance,
+                            )
+                            .map(|(rewrite, _)| rewrite)
+                        };
+                        match spill_result {
+                            Ok(rewrite) => {
+                                performed_spill = true;
+                                RuntimeSpillStepRewrite::Spill(rewrite)
+                            }
                             Err(error) if inadmissible(&error) => continue,
                             Err(error) => {
                                 return Err(RuntimeSpillAllocationError::Rewrite(error));
