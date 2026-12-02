@@ -352,4 +352,19 @@ impl ClauseBindings for Scope<'_, '_> {
         }
         Ok(term)
     }
+
+    fn push_implication_premise(&mut self, premise: &Proposition) -> usize {
+        let before = self.facts.premises.len();
+        let mut flat = Vec::new();
+        super::scope::conjuncts(premise, &mut flat);
+        for item in flat {
+            self.facts.premises.push(item.clone());
+        }
+        self.facts.premises.len() - before
+    }
+
+    fn pop_implication_premise(&mut self, count: usize) {
+        let new_len = self.facts.premises.len().saturating_sub(count);
+        self.facts.premises.truncate(new_len);
+    }
 }

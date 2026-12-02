@@ -16,6 +16,7 @@ use std::cmp::Ordering;
 pub use terminal_psi::PrimitiveJudgment;
 
 mod additive_comparison;
+mod quotient_remainder;
 pub use additive_comparison::{MAX_GUARDED_WORD_GUARDS, MAX_GUARDED_WORD_INPUTS};
 mod bitwise_relation;
 
@@ -106,8 +107,22 @@ pub fn decide_primitive(
         {
             additive_comparison::establishes(proposition) == Some(true)
         }
+        (
+            PrimitiveJudgment::ClosedIntegerRelation,
+            Proposition::Implication {
+                premise,
+                conclusion,
+            },
+        ) if matches!(
+            **conclusion,
+            Proposition::IntegerMathLessThan(..) | Proposition::IntegerMathLessOrEqual(..)
+        ) =>
+        {
+            quotient_remainder::quotient_or_remainder_implication(premise, conclusion)?
+        }
         (PrimitiveJudgment::ClosedIntegerRelation, relation) => {
             closed_mathematical_relation(relation)? == Some(true)
+                || quotient_remainder::unconditional_remainder_bound(relation)?
         }
         (
             PrimitiveJudgment::ClosedIeeeFloatRelation,

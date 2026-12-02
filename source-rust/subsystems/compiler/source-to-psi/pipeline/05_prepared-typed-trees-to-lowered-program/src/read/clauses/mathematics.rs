@@ -244,11 +244,19 @@ impl<'t> Program<'t> {
                     .symbols
                     .builtin_function_for_symbol(call.target_symbol)
                     == Some(BuiltinFunction::IntegerEmbed)
+                    || self.integer_math_operation(call).is_some()
                     || self.mathematical_definition(call.target_symbol).is_some()
             }
+            ExpressionNode::Unary(unary) => self.is_mathematical_term(unary.operand),
             ExpressionNode::Binary(binary) => {
                 self.is_mathematical_term(binary.left) || self.is_mathematical_term(binary.right)
             }
+            ExpressionNode::Match(matched) => self
+                .typed
+                .expression_table
+                .match_arms(matched.arms)
+                .iter()
+                .any(|arm| self.is_mathematical_term(arm.value)),
             ExpressionNode::Name(name) => self.mathematical_definition(name.symbol).is_some(),
             _ => false,
         }

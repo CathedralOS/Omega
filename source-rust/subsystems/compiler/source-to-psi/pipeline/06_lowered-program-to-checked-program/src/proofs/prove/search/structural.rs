@@ -384,6 +384,15 @@ impl<'a> Prover<'a> {
                 if arithmetic::widths::mentions_parameter_width(left, &width)
                     || arithmetic::widths::mentions_parameter_width(right, &width)
                 {
+                    if let Ok(proof) = self.width_goal(left, right) {
+                        return Ok(proof);
+                    }
+                    if let Some(proof) = self
+                        .by_transport(goal)
+                        .or_else(|| self.quotient_or_remainder_order(goal))
+                    {
+                        return Ok(proof);
+                    }
                     return self.width_goal(left, right);
                 }
                 if let Some(proof) = self.carrier_order(goal) {
@@ -396,6 +405,13 @@ impl<'a> Prover<'a> {
                     return Ok(proof);
                 }
                 if let Some(proof) = self.translated_exact_math_order(goal, left, right) {
+                    return Ok(proof);
+                }
+                if let Some(proof) = self
+                    .by_transport(goal)
+                    .or_else(|| self.lifted_scalar_math_relation(goal))
+                    .or_else(|| self.quotient_or_remainder_order(goal))
+                {
                     return Ok(proof);
                 }
                 self.arithmetic(left, right).or_else(|detail| {
@@ -413,6 +429,7 @@ impl<'a> Prover<'a> {
                     .reflexive(goal.clone())
                     .or_else(|| self.closed(goal.clone()))
                     .or_else(|| self.by_transport(goal))
+                    .or_else(|| self.lifted_scalar_math_relation(goal))
                     .or_else(|| {
                         (!self.floor_only())
                             .then(|| self.linear_equality(goal))
@@ -434,6 +451,9 @@ impl<'a> Prover<'a> {
             }
             Proposition::IntegerMathLessThan(left, right) => self
                 .closed(goal.clone())
+                .or_else(|| self.by_transport(goal))
+                .or_else(|| self.lifted_scalar_math_relation(goal))
+                .or_else(|| self.quotient_or_remainder_order(goal))
                 .or_else(|| {
                     (!self.floor_only())
                         .then(|| self.strict_sum_bound(left, right))

@@ -1,0 +1,107 @@
+//! Prover rules for mathematical integer quotient/remainder bounds and
+//! scalar-to-math order lifting.
+
+use semantic_vocabulary::{IntegerMathTerm, Proposition};
+
+use super::super::*;
+
+fn combine_premises(mut premises: Vec<ProofNode>) -> ProofNode {
+    match premises.len() {
+        0 => primitive(Proposition::Truth, PrimitiveJudgment::Truth),
+        1 => premises.pop().expect("one premise"),
+        _ => {
+            let conclusions = premises.iter().map(|p| p.conclusion.clone()).collect();
+            node(
+                Proposition::Conjunction(conclusions),
+                ProofRule::ConjunctionIntroduction(premises),
+            )
+        }
+    }
+}
+
+impl Prover<'_> {
+    /// Lift a scalar integer comparison proof into the corresponding
+    /// mathematical integer comparison via `restate_integer_relation`.
+    pub(in crate::proofs::prove) fn lifted_scalar_math_relation(
+        &mut self,
+        goal: &Proposition,
+    ) -> Option<ProofNode> {
+        let scalar_goal = lower_integer_math_relation(goal)?;
+        let scalar_proof = self.prove_direct_subgoal(&scalar_goal).ok()?;
+        Some(proof_admission::restate_integer_relation(
+            goal.clone(),
+            scalar_proof,
+            self.assumptions.len(),
+        ))
+    }
+
+    /// Prove a mathematical integer bound on `Quotient(dividend, divisor)` or
+    /// `Remainder(dividend, divisor)` from proved lower/upper bounds on
+    /// `dividend`, checked by the kernel's `ClosedIntegerRelation`.
+    pub(in crate::proofs::prove) fn quotient_or_remainder_order(
+        &mut self,
+        goal: &Proposition,
+    ) -> Option<ProofNode> {
+        let (left, right) = match goal {
+            Proposition::IntegerMathLessOrEqual(l, r) | Proposition::IntegerMathLessThan(l, r) => {
+                (l, r)
+            }
+            _ => return None,
+        };
+        let dividend = match (left, right) {
+            (IntegerMathTerm::Quotient(x, _) | IntegerMathTerm::Remainder(x, _), _)
+            | (_, IntegerMathTerm::Quotient(x, _) | IntegerMathTerm::Remainder(x, _)) => {
+                x.as_ref().clone()
+            }
+            _ => return None,
+        };
+        let lower = self.mathematical_term_bound(&dividend, Direction::Lower);
+        let upper = self.mathematical_term_bound(&dividend, Direction::Upper);
+        let mut candidates: Vec<ProofNode> = Vec::new();
+        if let Some(ref lo) = lower {
+            candidates.push(lo.clone());
+        }
+        if let Some(ref hi) = upper {
+            candidates.push(hi.clone());
+        }
+        if let (Some(lo), Some(hi)) = (lower, upper) {
+            candidates.push(combine_premises(vec![lo, hi]));
+        }
+        for premise in candidates {
+            let implication = Proposition::Implication {
+                premise: Box::new(premise.conclusion.clone()),
+                conclusion: Box::new(goal.clone()),
+            };
+            if let Some(imp_proof) = self.closed(implication) {
+                return Some(node(
+                    goal.clone(),
+                    ProofRule::ImplicationElimination {
+                        implication: Box::new(imp_proof),
+                        premise: Box::new(premise),
+                    },
+                ));
+            }
+        }
+        None
+    }
+
+    fn mathematical_term_bound(
+        &mut self,
+        term: &IntegerMathTerm,
+        direction: Direction,
+    ) -> Option<ProofNode> {
+        if let IntegerMathTerm::MathValue { value, .. } = term
+            && let Some(bound) = self.bound(*value, direction)
+            && let Some(lifted) =
+                proof_admission::lift_fixed_integer_relation(&bound.proof.conclusion)
+        {
+            return Some(proof_admission::restate_integer_relation(
+                lifted,
+                bound.proof,
+                self.assumptions.len(),
+            ));
+        }
+        self.mathematical_relation_image(term, direction, None)
+            .or_else(|| self.arithmetic_image(term, direction).ok())
+    }
+}
