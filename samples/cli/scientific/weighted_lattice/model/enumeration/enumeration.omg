@@ -14,28 +14,51 @@ public data Lattice {
 }
 
 public machine enumerate(lattice: @mutable Lattice) {
-    let sites: u64 = lattice.sites;
-    visit(lattice, sites, 0, false, false, 1 as u64 + |numeric_policy|::Trapping);
+    let count: u64 = capacity(lattice.sites, 1);
+    configurations(lattice, count);
 }
 
-// Each branch fixes one site. The occupied branch contributes its activity
-// and its bond to the previous site. Close the ring once at the leaf.
-machine visit(lattice: @mutable Lattice, remaining: u64, occupied: u64,
+machine capacity(remaining: u64, count: u64) -> u64
+terminates by remaining -> Nat::Descending {
+    transition remaining > 0 {
+        true -> capacity(remaining - 1, count * 2),
+        false -> (count)
+    }
+}
+
+machine configurations(lattice: @mutable Lattice, remaining: u64)
+terminates by remaining -> Nat::Descending {
+    transition remaining > 0 {
+        true -> step(lattice, remaining),
+        false -> done()
+    }
+    machine step(lattice: @mutable Lattice, remaining: u64) requires remaining > 0
+    terminates by remaining -> Nat::Descending {
+        let code: u64 = remaining - 1;
+        let sites: u64 = lattice.sites;
+        visit(lattice, sites, code, 0, code % 2 == 1, false, 1 as u64 + |numeric_policy|::Trapping);
+        transition { _ -> configurations(lattice, code) }
+    }
+    machine done() { }
+}
+
+machine visit(lattice: @mutable Lattice, remaining: u64, code: u64, occupied: u64,
               first: bool, previous: bool, weight: u64 in |numeric_policy|::Trapping)
 terminates by remaining -> Nat::Descending {
     transition remaining > 0 {
-        true -> branch(lattice, remaining, occupied, first, previous, weight),
+        true -> site(lattice, remaining, code, occupied, first, previous, weight),
         false -> finish(lattice, occupied, first, previous, weight)
     }
-    machine branch(lattice: @mutable Lattice, remaining: u64, occupied: u64,
-                   first: bool, previous: bool, weight: u64 in |numeric_policy|::Trapping)
+    machine site(lattice: @mutable Lattice, remaining: u64, code: u64, occupied: u64,
+                 first: bool, previous: bool, weight: u64 in |numeric_policy|::Trapping)
     requires remaining > 0
     terminates by remaining -> Nat::Descending {
-        let starts_chain: bool = remaining == lattice.sites;
         let active: u64 in |numeric_policy|::Trapping = weight * lattice.activity;
         let joined: u64 in |numeric_policy|::Trapping = bond_weight(active, previous, lattice.bond);
-        visit(lattice, remaining - 1, occupied, first, false, weight);
-        visit(lattice, remaining - 1, occupied + 1, first || starts_chain, true, joined);
+        transition code % 2 == 1 {
+            true -> visit(lattice, remaining - 1, code / 2, occupied + 1, first, true, joined),
+            false -> visit(lattice, remaining - 1, code / 2, occupied, first, false, weight)
+        }
     }
     machine finish(lattice: @mutable Lattice, occupied: u64, first: bool, previous: bool,
                    weight: u64 in |numeric_policy|::Trapping) {
