@@ -297,7 +297,7 @@ fn authored_build_returns_its_application_and_target_bindings() {
             .terminal_code,
         checked.custody_identity().semantic()
     );
-    assert_eq!(computed.root_binding_requests.len(), 5);
+    assert_eq!(computed.root_binding_requests.len(), 6);
     assert!(
         computed
             .root_binding_requests
