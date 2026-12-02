@@ -239,20 +239,20 @@ fn selected_provider_generic_evidence_method_is_specialized() {
 
     let source = r#"
 trait Step {
-    machine next(x: u64) -> u64 reaches none crashes none;
+    machine next(x: u64) -> u64 reaches none;
 }
 AddOne satisfies Step {
-    machine next(x: u64) -> u64 reaches none crashes none { x }
+    machine next(x: u64) -> u64 reaches none { x }
 }
 boundary trait Runner {
-    machine twice<const S: Step>(x: u64) -> u64 reaches none crashes none;
+    machine twice<const S: Step>(x: u64) -> u64 reaches none;
 }
 TwiceRunner satisfies Runner {
-    machine twice<const S: Step>(x: u64) -> u64 reaches none crashes none {
+    machine twice<const S: Step>(x: u64) -> u64 reaches none {
         S::next(S::next(x))
     }
 }
-machine entry() reaches Runner invokes Runner crashes none {
+machine entry() reaches Runner invokes Runner {
     let c: u64 = Runner::twice::<AddOne>(5u64);
 }
 "#;

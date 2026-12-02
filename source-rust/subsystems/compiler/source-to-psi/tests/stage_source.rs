@@ -40,7 +40,7 @@ fn captured(package: PackageKeyIdentity, text: &str) -> (SourceMap, SourceId) {
     (files, id)
 }
 
-fn product<'a>(
+fn product_raw<'a>(
     files: SourceMap,
     root: SourceId,
     package: PackageKeyIdentity,
@@ -50,6 +50,59 @@ fn product<'a>(
         parsed: Box::new(source_compiler::ParsedStageSources::parse(
             Arc::new(files),
             vec![root],
+            vec![],
+        )?),
+        product: ProductSourceInputs {
+            reach_policy: Default::default(),
+            build_accounting: None,
+            declaration_scope: None,
+            build_host: ProductTarget::LinuxX86_64,
+            targets: &[],
+            realization_targets: &[],
+            calling_targets: &[],
+            subject: Some(package),
+            root_binding_requests: selections,
+            policy: Default::default(),
+            default_provider_selections: &[],
+            native_bindings: Default::default(),
+            optimizations: Default::default(),
+            proof_index_expansion_terms:
+                lowered_program_to_checked_program::DEFAULT_PROOF_INDEX_EXPANSION_TERMS as u64,
+            automatic_discharge: source_compiler::AutomaticDischargeMode::Default,
+        },
+    })
+}
+
+fn product<'a>(
+    mut files: SourceMap,
+    root: SourceId,
+    package: PackageKeyIdentity,
+    selections: &'a [ProductEntryBinding],
+) -> Result<StageSource<'a>, Vec<diagnostics::Diagnostic>> {
+    let mut roots = vec![root];
+    if !files
+        .files()
+        .any(|file| file.path.ends_with("indexing/indexing.omg"))
+    {
+        const INDEXING: &str =
+            include_str!("../../../../../source/library/core/indexing/indexing.omg");
+        let id = files
+            .add_checked_instance(
+                Path::new("core/indexing/indexing.omg").to_path_buf(),
+                INDEXING,
+                "core".into(),
+                None,
+                SourceOrigin::Toolchain,
+                SourceResolutionStratum::Base,
+                DependencyScope::Product,
+            )
+            .source_id;
+        roots.push(id);
+    }
+    Ok(StageSource {
+        parsed: Box::new(source_compiler::ParsedStageSources::parse(
+            Arc::new(files),
+            roots,
             vec![],
         )?),
         product: ProductSourceInputs {
@@ -262,13 +315,13 @@ fn a_recursive_view_must_reborrow_its_last_live_carrier() {
     assert_eq!(reopened.to_bytes(), bytes);
 
     let independent = r#"
-        public machine walk(source: @mutable [i32], prior: @mutable [i32]) {
+        public machine walk(source: @mutable [i32], prior: @mutable [i32]) terminates? {
             transition source.length > 0 && prior.length > 0 {
                 true -> step(source, prior),
                 _ -> done()
             }
             machine step(source: @mutable [i32], prior: @mutable [i32])
-            requires source.length > 0 && prior.length > 0 {
+            requires source.length > 0 && prior.length > 0 terminates? {
                 let next: @mutable [i32] = @mutable source[..];
                 prior[0] = 7;
                 walk(source, next)
@@ -318,7 +371,7 @@ fn a_copied_record_does_not_keep_its_slice_cursor_live() {
             let sum: u64 = total(@rows[..], 0u64);
             transition sum == 15 { true -> done(), _ -> wrong() }
             machine done() {}
-            machine wrong() { crash Trap; }
+            machine wrong() crashes Trap { crash Trap; }
         }"#;
     let (files, root) = captured(package, source);
     let artifact = compile(product(files, root, package, &[]).unwrap(), None).unwrap();
@@ -484,8 +537,8 @@ fn an_indexed_generic_borrow_can_end_before_the_next_suffix() {
     let package = PackageKeyIdentity::from_digest([0x78; 32]).unwrap();
     let (files, root) = captured(
         package,
-        "machine observe<T>(item: @mutable T) terminates {}
-        machine walk<T>(items: @mutable [T]) terminates terminates by items -> Slice::Length {
+        "machine observe<T>(item: @mutable T) {}
+        machine walk<T>(items: @mutable [T]) terminates by items -> Slice::Length {
             transition items.length > 0 { true -> head(items), _ -> done() }
             machine head(items: @mutable [T]) requires items.length > 0 {
                 observe::<T>(@mutable items[0]);
@@ -554,7 +607,7 @@ fn a_nominal_callback_uses_the_values_of_its_closed_trait_indices() {
         let (files, root) = captured(package, &source);
         compile(product(files, root, package, &[]).unwrap(), None)
     };
-    let seven = "reaches none terminates { 7u64 }";
+    let seven = "reaches none { 7u64 }";
     for (supplied, required) in [("size()", "7u64"), ("7u64", "size()"), ("size()", "size()")] {
         check("const N: u64", supplied, required, seven)
             .expect("equal closed arguments select the same requirement");
@@ -614,7 +667,7 @@ fn the_callback_contract_owns_its_dependency_on_an_unsubstituted_type() {
         library,
         "callback.omg",
         "public trait Step<T> {
-            machine apply(item: @mutable T, stamp: |types|::Token) terminates;
+            machine apply(item: @mutable T, stamp: |types|::Token);
         }
         public machine reset(item: @mutable i32, stamp: |types|::Token)
             satisfies Step<i32>::apply {}",
@@ -667,9 +720,9 @@ fn a_nested_generic_callback_can_update_a_plain_record() {
 fn a_static_callback_requirement_reads_the_type_supplied_by_its_generic_machine() {
     let package = PackageKeyIdentity::from_digest([0x75; 32]).unwrap();
     let source = "data Item { value: i32; }
-        trait Modify<T> { machine apply(value: @mutable T) terminates; }
+        trait Modify<T> { machine apply(value: @mutable T); }
         machine mark(value: @mutable Item) satisfies Modify<Item>::apply { value.value = 42; }
-        machine modify<T, const F: Modify<T>::apply>(value: @mutable T) terminates { F(value); }
+        machine modify<T, const F: Modify<T>::apply>(value: @mutable T) { F(value); }
         public machine run() -> i32 {
             let mutable item: Item = Item { value: 1 };
             modify::<Item, mark>(@mutable item);
@@ -713,9 +766,9 @@ fn a_nested_machine_uses_the_applied_callback_from_its_lexical_scope() {
 fn a_nested_callback_reads_its_argument_type_in_the_supplying_machine() {
     let package = PackageKeyIdentity::from_digest([0x59; 32]).unwrap();
     let source = "data Item { value: i32; }
-        trait Get<T> { machine receive(value: @T) -> i32 terminates; }
+        trait Get<T> { machine receive(value: @T) -> i32; }
         machine get(value: @Item) -> i32 satisfies Get<Item>::receive { value.value }
-        machine read<T, const F: Get<T>::receive>(value: @T) -> i32 terminates {
+        machine read<T, const F: Get<T>::receive>(value: @T) -> i32 {
             child(value)
             machine child(value: @T) -> i32 { F(value) }
         }
@@ -989,10 +1042,10 @@ fn applied_service_reaches_none_and_transitive_parent_closure() {
 #[test]
 fn recursion_substitutes_a_forwarded_callbacks_published_reach() {
     let package = PackageKeyIdentity::from_digest([0x7a; 32]).unwrap();
-    let source = "boundary trait Feed { machine load() -> u32 reaches Feed terminates; }
-        trait Number { machine answer() -> u32 terminates; }
+    let source = "boundary trait Feed { machine load() -> u32 reaches Feed; }
+        trait Number { machine answer() -> u32; }
         machine seven() -> u32 satisfies Number::answer reaches none { 7u32 }
-        machine repeat<const F: Number::answer>(count: u32) -> u32 {
+        machine repeat<const F: Number::answer>(count: u32) -> u32 terminates by count {
             transition count > 0u32 {
                 true -> repeat::<F>(count - 1u32),
                 false -> F()
@@ -1021,11 +1074,11 @@ fn recursion_substitutes_a_forwarded_callbacks_published_reach() {
 #[test]
 fn a_forwarded_static_callback_keeps_its_declared_requirement() {
     let package = PackageKeyIdentity::from_digest([0x73; 32]).unwrap();
-    let source = "trait Number { machine number() -> i32 terminates; }
-        trait Other { machine number() -> i32 terminates; }
+    let source = "trait Number { machine number() -> i32; }
+        trait Other { machine number() -> i32; }
         machine answer() -> i32 satisfies Number::number { 42 }
-        machine inner<const G: Number::number>() -> i32 terminates { G() }
-        machine outer<const F: Number::number>() -> i32 terminates { inner::<F>() }
+        machine inner<const G: Number::number>() -> i32 { G() }
+        machine outer<const F: Number::number>() -> i32 { inner::<F>() }
         public machine run() -> i32 { outer::<answer>() }";
     let (files, root) = captured(package, source);
     compile(product(files, root, package, &[]).unwrap(), None).unwrap();
@@ -1648,7 +1701,7 @@ fn parser_output_must_cover_the_exact_captured_files() {
     let original = "machine main() -> u32 { 3 }";
     let (files, root) = captured(package, original);
 
-    let mut edited = product(files.clone(), root, package, &[]).unwrap();
+    let mut edited = product_raw(files.clone(), root, package, &[]).unwrap();
     let (replacement, _) = captured(package, "machine main() -> u32 { 4 }");
     edited.parsed.files = Arc::new(replacement);
     let errors = compile(edited, None).unwrap_err();
@@ -1659,7 +1712,7 @@ fn parser_output_must_cover_the_exact_captured_files() {
         "{errors:?}"
     );
 
-    let mut missing = product(files.clone(), root, package, &[]).unwrap();
+    let mut missing = product_raw(files.clone(), root, package, &[]).unwrap();
     let mut expanded = files;
     capture_file(
         &mut expanded,
@@ -2174,7 +2227,7 @@ fn transparent_aliases_check_their_const_arguments_even_when_expansion_erases_th
             Some("requires a static value"),
         ),
         (
-            "machine missing() -> u8 { crash Trap; } machine f(x: Plain<missing()>) {}",
+            "machine missing() -> u8 crashes Trap { crash Trap; } machine f(x: Plain<missing()>) {}",
             Some("checked Trap crash route can occur"),
         ),
     ] {
