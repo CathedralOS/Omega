@@ -148,6 +148,22 @@ pub(super) fn walk(
     // Copyable storage joins the region walk when a disposition affects it.
     // Borrowed names without a release keep their existing arrival semantics.
     let mut descriptor_releases = IdSet::new();
+    // An explicit retirement of a copyable home needs the same per-edge
+    // frontier as a release: the home may exist on only one branch.
+    let mut explicit_retirements = IdSet::new();
+    for block in &machine.blocks {
+        for (edge, actions) in block.terminator.cleanup_rosters() {
+            for action in actions {
+                if let terminal_psi::TerminalAffineCleanupAction::RetireHome(place) = action {
+                    if index(place.get())? >= machine.structural_places.len() {
+                        return Err(Error::malformed("retired place is outside the machine")
+                            .at(Site::Edge(edge)));
+                    }
+                    explicit_retirements.insert(*place);
+                }
+            }
+        }
+    }
     if let Some(candidates) = reference_candidates {
         for candidate in candidates.values().flatten() {
             descriptor_releases.insert(candidate.argument.place);
@@ -402,22 +418,23 @@ pub(super) fn walk(
         // A shared descriptor may be copied, but releasing one copy
         // still vacates its own storage region.
         let descriptor_region = owned && descriptor_releases.contains(place.id);
-        roots.push(
-            (tracked || observe_copyable || descriptor_region).then_some(Root {
-                structural_type: ty,
-                owned,
-                affine: tracked,
-                multiplicity,
-                whole_restoration: owned && whole_restoration[roots.len()],
-                decomposition: if owned {
-                    std::mem::take(&mut qualified[roots.len()])
-                } else {
-                    Decomposition::QualifiedRoot
-                },
-                parameter,
-                exclusive,
-            }),
-        );
+        let retirement_region =
+            copyable_owned_roots.contains(place.id) && explicit_retirements.contains(place.id);
+        let needs_region = tracked || observe_copyable || descriptor_region || retirement_region;
+        roots.push(needs_region.then_some(Root {
+            structural_type: ty,
+            owned,
+            affine: tracked,
+            multiplicity,
+            whole_restoration: owned && whole_restoration[roots.len()],
+            decomposition: if owned {
+                std::mem::take(&mut qualified[roots.len()])
+            } else {
+                Decomposition::QualifiedRoot
+            },
+            parameter,
+            exclusive,
+        }));
     }
     // Prepare disposition facts for the actual affine type family once,
     // before transfer replay. Consumers read the completed dense rows; they
