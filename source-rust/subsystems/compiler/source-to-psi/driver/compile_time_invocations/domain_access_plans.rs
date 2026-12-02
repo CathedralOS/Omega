@@ -34,6 +34,7 @@
 mod reflection;
 use reflection::{
     Description, authenticated_route, callable_descriptions, core_reflection_data, subject_schema,
+    symbol_dependency_scope,
 };
 
 mod returned_plan;
@@ -360,12 +361,13 @@ fn evaluate_domain(
     }
     let normalized =
         returned_plan::normalize_for_schema(&entry, receipt, schema_graph, &schema, &revision)?;
+    let domain_scope = symbol_dependency_scope(accepted, domain);
     let issuance = match &normalized.issuance {
         None => CheckedIssuance::Unrestricted,
         Some(routes) => {
             let mut checked = Vec::with_capacity(routes.len());
             for route in routes {
-                let route = authenticated_route(descriptions, route)?;
+                let route = authenticated_route(descriptions, domain_scope, route)?;
                 if !checked.contains(&route) {
                     checked.push(route);
                 }

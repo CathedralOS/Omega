@@ -51,6 +51,7 @@ pub(super) fn multiplicity_retained(
     structural_type: StructuralTypeId,
     multiplicity: StructuralMultiplicity,
     reference: TypeReferenceHandle,
+    private_owner: Option<PackageKeyIdentity>,
 ) -> bool {
     if multiplicity == StructuralMultiplicity::Unrestricted {
         return true;
@@ -64,7 +65,14 @@ pub(super) fn multiplicity_retained(
     let Some(data) = declared_data(accepted, structural_type, reference) else {
         return false;
     };
-    data.is_public
+    let readable = data.is_public
+        || (private_owner.is_some()
+            && accepted
+                .source()
+                .symbols
+                .symbol_package_identity(data.symbol)
+                == private_owner);
+    readable
         && matches!(
             data.supply_mode,
             language_core::DataSupplyMode::CheckedShape
@@ -90,12 +98,14 @@ pub(super) fn result_multiplicity_retained(
     accepted: &AcceptedTerminalSource,
     result: &BoundaryStructuralResultDeclaration,
     reference: TypeReferenceHandle,
+    private_owner: Option<PackageKeyIdentity>,
 ) -> bool {
     multiplicity_retained(
         accepted,
         result.structural_type,
         result.multiplicity,
         reference,
+        private_owner,
     )
 }
 

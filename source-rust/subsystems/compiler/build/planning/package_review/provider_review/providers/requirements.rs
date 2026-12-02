@@ -355,6 +355,7 @@ impl PolicySource<'_> {
                             parameter.structural_type,
                             parameter.multiplicity,
                             declared.type_reference,
+                            private_owner,
                         )
                     }));
             unretained!(parameter.multiplicity, !parameter_multiplicity_ok);
@@ -414,6 +415,7 @@ impl PolicySource<'_> {
                         declarations.accepted,
                         result,
                         review_signature.return_type,
+                        private_owner,
                     )
             );
             let result_domains_ok = if completes_normally {
