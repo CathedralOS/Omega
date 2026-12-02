@@ -58,11 +58,13 @@ unrelated or ambiguous base history is an error; fetch the needed history or
 name an ancestor commit. Worktree-wide ratchets and title/body checks keep
 their inputs.
 
-Open the PR ready when the work is complete. Reuse an existing PR for the same
-branch; mark an existing draft ready with `gh pr ready NUMBER` when it is
-finished. Record the submitted revision, commands and results, known limits and the
-claim ticket. Keep evidence in the PR and existing artifacts;
-do not create releases or tags for it.
+Open a draft PR on `work/NAME` when you claim a task, citing the claim ticket
+and planned scope, and push WIP checkpoint commits as soon as real changes
+exist—before long test or Clippy runs—so the live diff is visible to humans and
+other agents. Reuse that PR for the branch and mark it ready with
+`gh pr ready NUMBER` when verification finishes. Record the submitted revision,
+commands and results, known limits and the claim ticket. Keep evidence in the
+PR and existing artifacts; do not create releases or tags for it.
 
 ## Squash-merge after admission
 
@@ -150,7 +152,7 @@ Next step: <exact next action for the next agent>
 
 To run a slot from any host:
 
-1. **Pick up:** Run `gh pr list --draft --label "slot:idle" --label "track:N"` and claim an unblocked draft PR in your track. If none is open, pick the next unblocked `TASKS.md` item for your track and open a draft PR on your first WIP push.
+1. **Pick up:** Run `gh pr list --draft --label "slot:idle" --label "track:N"` and claim an unblocked draft PR in your track. If none is open, pick the next unblocked `TASKS.md` item for your track, open a draft PR when you claim it, and push WIP checkpoint commits as soon as real changes exist.
 2. **Claim:** Swap `slot:idle` for `slot:claimed`, update the `Slot:` line with your host and UTC timestamp, and check out `origin/<branch>` into a `worker-N` worktree. If a `slot:claimed` PR has no push or update for 2+ hours, another host may take it over.
 3. **Yield early:** Before stopping (CPU budget, quota, or end of session), push your WIP commits, update `Current state:` and `Next step:`, and swap `slot:claimed` back to `slot:idle`.
 4. **Land:** When acceptance passes, remove the temporary `Slot:` block, remove `slot:*` labels, run `gh pr ready NUMBER`, and squash-merge after `admission` passes.
