@@ -655,7 +655,10 @@ impl TypedTrees {
         {
             return Ok(None);
         }
-        self.compiler_primitive_schema(machine.symbol)
+        let template = self
+            .machine_specialization(machine.symbol)
+            .map_or(machine.symbol, |row| row.template);
+        self.compiler_primitive_schema(template)
             .map_err(|_| "invalid sealed bodyless declaration")?
             .ok_or("sealed bodyless call has no checked declaration")?;
         self.bodyless_machine_signature_for(machine, target)
