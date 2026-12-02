@@ -155,7 +155,7 @@ pub fn x86_64_selected_constraint_keys(target: NativeTarget) -> Option<SelectedC
             packed_mul_i16x8: None,
             packed_tbl_u8x16: Some(crate::X86_64_PACKED_TBL_U8X16),
             packed_bit_or_u8x16: None,
-            packed_mul_i32x4: None,
+            packed_mul_i32x4: Some(crate::X86_64_PACKED_MUL_I32X4),
             packed_shift_right_i32x4: None,
             packed_widen_i16x4_to_i32x4: Some(crate::X86_64_PACKED_WIDEN_I16X4_TO_I32X4),
             packed_narrow_i32x4_to_i16x4_saturating: Some(
@@ -210,7 +210,7 @@ pub fn x86_64_selected_constraint_keys(target: NativeTarget) -> Option<SelectedC
             packed_mul_i16x8_reg: None,
             packed_tbl_u8x16_reg: Some(crate::X86_64_PACKED_TBL_U8X16_REG),
             packed_bit_or_u8x16_reg: None,
-            packed_mul_i32x4_reg: None,
+            packed_mul_i32x4_reg: Some(crate::X86_64_PACKED_MUL_I32X4_REG),
             packed_shift_right_i32x4_reg: None,
             packed_widen_i16x4_to_i32x4_reg: Some(crate::X86_64_PACKED_WIDEN_I16X4_TO_I32X4_REG),
             packed_narrow_i32x4_to_i16x4_saturating_reg: Some(

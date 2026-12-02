@@ -10,6 +10,30 @@ fn packed_forms_match_golden_bytes_and_reject_corruptions() {
     let v = |name| physical.model().view_named(name).unwrap().id;
     let cases: &[(Kind, Family, &[&str], &[u8])] = &[
         (
+            Kind::PackedMulI32x4,
+            Family::PackedMulI32x4,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0xf, 0x6f, 0x7, 0xf3, 0xf, 0x6f, 0xe, 0xc4, 0xe2, 0x79, 0x40, 0xc1, 0xf3,
+                0xf, 0x7f, 0x2,
+            ],
+        ),
+        (
+            Kind::PackedMulI32x4,
+            Family::PackedMulI32x4,
+            &["r12", "r13", "r12"],
+            &[
+                0xf3, 0x41, 0xf, 0x6f, 0x4, 0x24, 0xf3, 0x41, 0xf, 0x6f, 0x4d, 0x0, 0xc4, 0xe2,
+                0x79, 0x40, 0xc1, 0xf3, 0x41, 0xf, 0x7f, 0x4, 0x24,
+            ],
+        ),
+        (
+            Kind::PackedMulI32x4Reg,
+            Family::PackedMulI32x4Reg,
+            &["xmm9", "xmm15", "xmm15"],
+            &[0xc4, 0x42, 0x31, 0x40, 0xff],
+        ),
+        (
             Kind::PackedUdotU8x16ToU32x4,
             Family::PackedUdotU8x16ToU32x4,
             &["rdi", "rsi", "rdx"],

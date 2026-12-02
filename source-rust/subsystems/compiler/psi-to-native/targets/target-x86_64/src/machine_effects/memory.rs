@@ -177,6 +177,8 @@ pub(super) fn declaration(
             // its three memory operands can also need a longer VEX or address.
             if semantic == Semantic::PackedTblU8x16 {
                 crate::encoder_resolved(42, Some(48))
+            } else if semantic == Semantic::PackedMulI32x4 {
+                crate::encoder_resolved(17, Some(23))
             } else if semantic == Semantic::PackedUdotU8x16ToU32x4 {
                 crate::encoder_resolved(53, Some(59))
             } else if semantic == Semantic::PackedClmulStepU64x2 {

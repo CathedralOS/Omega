@@ -314,6 +314,11 @@ pub enum Instruction {
         left_xmm: u8,
         right_xmm: u8,
     },
+    Vpmulld {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
     Vphaddd {
         destination_xmm: u8,
         left_xmm: u8,
@@ -680,6 +685,21 @@ impl Instruction {
                 left_xmm,
                 right_xmm,
             } => reg_bin(1, 0xf5, destination_xmm, left_xmm, right_xmm),
+            Self::Vpmulld {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: left_xmm,
+                opcode: 0x40,
+                reg: destination_xmm,
+                rm: right_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
             Self::Vphaddd {
                 destination_xmm,
                 left_xmm,
@@ -1100,6 +1120,14 @@ impl Instruction {
                 ),
                 (1, 1, false, 0xf5) => (
                     Self::Vpmaddwd {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (2, 1, false, 0x40) => (
+                    Self::Vpmulld {
                         destination_xmm: reg,
                         left_xmm: vvvv,
                         right_xmm: rm,
