@@ -42,11 +42,20 @@ pub fn inspect_terminal(
 ) -> Result<TerminalInspection, InspectTerminalError> {
     let profile = target::TargetProfile::from_omega_target_name(request.target_name.as_deref())
         .map_err(|error| InspectTerminalError::Diagnostics(vec![error]))?;
+    // Keep inspection independent of the project's persistent build directory.
+    let scratch =
+        platform_custody::temporary_directory::TemporaryDirectory::create("inspect", false)
+            .map_err(|error| {
+                InspectTerminalError::Diagnostics(vec![
+                    Diagnostic::error(format!("cannot prepare inspection workspace: {error}"))
+                        .with_refusal_kind(diagnostics::CliRefusalKind::BuildCommandFailed),
+                ])
+            })?;
     let product = package_manager::project::open_product(
         &request.root_path,
         profile,
         false,
-        &product_publication::output_directory::base(&request.root_path, None),
+        scratch.path(),
         None,
     )
     .map_err(InspectTerminalError::Diagnostics)?;

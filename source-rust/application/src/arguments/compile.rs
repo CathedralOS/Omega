@@ -97,7 +97,7 @@ pub(super) fn parse_arguments(
         }
 
         if argument == "--check" {
-            check_only = true;
+            super::set_flag(&mut check_only, "--check")?;
             continue;
         }
 
@@ -257,23 +257,12 @@ pub(super) fn parse_arguments(
             continue;
         }
 
-        if argument.to_string_lossy().starts_with("--") {
-            return Err(format!(
-                "unrecognized option `{}`",
-                argument.to_string_lossy()
-            ));
-        }
-
-        if root_path.is_some() {
-            return Err(format!(
-                "unexpected extra argument `{}`",
-                argument.to_string_lossy()
-            ));
-        }
-
-        root_path = Some(PathBuf::from(argument));
+        super::positional(argument, &mut root_path, |path| Ok(PathBuf::from(path)))?;
     }
 
+    if help {
+        return Ok(None);
+    }
     let optimization_rollback =
         OptimizationRollback::from_exact_names(disabled_optimizations.iter().map(String::as_str))
             .map_err(|error| error.to_string())?;
@@ -294,9 +283,6 @@ pub(super) fn parse_arguments(
     }
     if verify && !check_only {
         return Err("--verify requires --check".into());
-    }
-    if help {
-        return Ok(None);
     }
     let root_path = match root_path {
         Some(path) => path,

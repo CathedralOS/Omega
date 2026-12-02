@@ -1000,3 +1000,38 @@ fn authored_getpid_build_runs_and_reopens_its_published_psi() {
         "{stdout}"
     );
 }
+
+#[test]
+fn source_psi_inspect_uses_isolated_workspace_and_rejects_saved_psi() {
+    let scratch = TemporaryDirectory::create("psi-inspect-isolation", false).unwrap();
+    let source = scratch.path().join("main.omg");
+    std::fs::write(&source, "machine main() {}\n").unwrap();
+
+    let inspected = omega(scratch.path())
+        .args([
+            "psi",
+            "inspect",
+            "--machine",
+            "main",
+            "--output",
+            "main.psi",
+            "main.omg",
+        ])
+        .output()
+        .unwrap();
+    assert!(inspected.status.success(), "{inspected:?}");
+    let stdout = String::from_utf8(inspected.stdout).unwrap();
+    assert!(stdout.contains("psi program_fingerprint="), "{stdout}");
+    assert!(
+        !scratch.path().join("build").exists(),
+        "omega psi inspect should not create or touch the project's persistent build/ directory"
+    );
+
+    let rejected = omega(scratch.path())
+        .args(["psi", "inspect", "--machine", "main", "main.psi"])
+        .output()
+        .unwrap();
+    assert_eq!(rejected.status.code(), Some(64), "{rejected:?}");
+    let stderr = String::from_utf8(rejected.stderr).unwrap();
+    assert!(stderr.contains("omega psi inspect --artifact"), "{stderr}");
+}

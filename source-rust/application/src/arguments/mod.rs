@@ -806,4 +806,63 @@ mod tests {
             Invocation::Compile(_)
         ));
     }
+
+    #[test]
+    fn compile_rejects_single_dash_options_and_duplicate_check() {
+        for (invocation, expected) in [
+            (&["-x"][..], "unrecognized option `-x`"),
+            (&["-x", "main.omg"][..], "unrecognized option `-x`"),
+            (&["--check", "-x"][..], "unrecognized option `-x`"),
+            (&["--check", "--check", "main.omg"][..], "duplicate --check"),
+        ] {
+            let error = parse(invocation.iter().map(OsString::from))
+                .err()
+                .expect("invalid compile option should fail");
+            assert_eq!(error.exit, super::USAGE_ERROR_EXIT, "{invocation:?}");
+            assert!(
+                error.message.contains(expected),
+                "{invocation:?}: {}",
+                error.message
+            );
+        }
+    }
+
+    #[test]
+    fn help_succeeds_alongside_partial_or_conflicting_subcommand_flags() {
+        for invocation in [
+            &["--floor-only", "--help"][..],
+            &["--verify", "--help"][..],
+            &["run", "--inputs", "cases", "--help"][..],
+            &[
+                "packages",
+                "install",
+                "--discard-review",
+                "--allow",
+                "Network",
+                "--help",
+            ][..],
+        ] {
+            assert!(
+                matches!(parse_slice(invocation), Ok(Invocation::Help(_))),
+                "{invocation:?} should return Help"
+            );
+        }
+    }
+
+    #[test]
+    fn source_psi_inspect_rejects_saved_psi_files() {
+        let error = parse(
+            ["psi", "inspect", "--machine", "main", "product.psi"]
+                .into_iter()
+                .map(OsString::from),
+        )
+        .err()
+        .expect("source-mode psi inspect should reject .psi inputs");
+        assert_eq!(error.exit, super::USAGE_ERROR_EXIT);
+        assert!(
+            error.message.contains("omega psi inspect --artifact"),
+            "{}",
+            error.message
+        );
+    }
 }

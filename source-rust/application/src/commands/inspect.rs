@@ -66,14 +66,8 @@ pub(crate) fn run(arguments: InspectTerminalArguments, diagnostics: DiagnosticOu
     let inspection = match result {
         Ok(inspection) => inspection,
         Err(error) => {
-            use crate::inspection::InspectTerminalError;
-            match &error {
-                InspectTerminalError::Diagnostics(rows) => {
-                    eprintln!("{}", diagnostics.diagnostics(rows))
-                }
-                InspectTerminalError::Artifact(_) => eprintln!("{error}"),
-            }
-            std::process::exit(1);
+            let exit = inspection_error_exit_status(&error, diagnostics);
+            std::process::exit(exit);
         }
     };
     if let Some(path) = output
@@ -138,5 +132,48 @@ fn inspect_profile(
                 .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
             module.verify_observation_profile(&bytes)
         }
+    }
+}
+
+fn inspection_error_exit_status(
+    error: &crate::inspection::InspectTerminalError,
+    diagnostics: DiagnosticOutput,
+) -> i32 {
+    use crate::inspection::InspectTerminalError;
+    match error {
+        InspectTerminalError::Diagnostics(rows) => {
+            eprintln!("{}", diagnostics.diagnostics(rows));
+            i32::from(compiler::CompilerRequestOutcome::of_refusal(rows).halt_value())
+        }
+        InspectTerminalError::Artifact(_) => {
+            eprintln!("{error}");
+            1
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::inspection_error_exit_status;
+    use crate::diagnostic_output::DiagnosticOutput;
+    use crate::inspection::InspectTerminalError;
+    use diagnostics::Diagnostic;
+
+    #[test]
+    fn diagnostic_refusals_preserve_compiler_request_exit_statuses() {
+        let output = DiagnosticOutput { verbose: false };
+        let reject = InspectTerminalError::Diagnostics(vec![Diagnostic::error("bad source")]);
+        assert_eq!(inspection_error_exit_status(&reject, output), 1);
+
+        let incomplete_row = Diagnostic {
+            exceeded_provision: Some(diagnostics::CoverageForm::ProofGoalSteps.exceeded_at(1, 100)),
+            ..Diagnostic::error("search bound reached")
+        };
+        let incomplete = InspectTerminalError::Diagnostics(vec![incomplete_row.clone()]);
+        assert_eq!(inspection_error_exit_status(&incomplete, output), 2);
+
+        let mixed =
+            InspectTerminalError::Diagnostics(vec![incomplete_row, Diagnostic::error("bad")]);
+        assert_eq!(inspection_error_exit_status(&mixed, output), 1);
     }
 }
