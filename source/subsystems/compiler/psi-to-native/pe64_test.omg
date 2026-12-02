@@ -36,9 +36,10 @@ machine images_equal(a: @|pe64|::Pe64Image, b: @|pe64|::Pe64Image) -> bool termi
             && a.bytes[i + 2] == b.bytes[i + 2] && a.bytes[i + 3] == b.bytes[i + 3]
             && a.bytes[i + 4] == b.bytes[i + 4] && a.bytes[i + 5] == b.bytes[i + 5]
             && a.bytes[i + 6] == b.bytes[i + 6] && a.bytes[i + 7] == b.bytes[i + 7];
-        transition eq {
-            true -> walk(a, b, i + 8, end_i),
-            _ -> false
+        transition {
+            !eq -> false,
+            i + 8 <= 66552 && i + 16 <= end_i -> step8(a, b, i + 8, end_i),
+            _ -> walk(a, b, i + 8, end_i)
         }
     }
     machine step(a: @|pe64|::Pe64Image, b: @|pe64|::Pe64Image, i: u64, end_i: u64) -> bool
@@ -1205,9 +1206,10 @@ machine slice_bytes_eq(a: @[u8], b: @[u8], len: u64) -> bool terminates? {
             && a[i + 2] == b[i + 2] && a[i + 3] == b[i + 3]
             && a[i + 4] == b[i + 4] && a[i + 5] == b[i + 5]
             && a[i + 6] == b[i + 6] && a[i + 7] == b[i + 7];
-        transition eq {
-            true -> walk(a, b, i + 8, len),
-            _ -> false
+        transition {
+            !eq -> false,
+            i + 8 <= 99992 && i + 16 <= len -> step8(a, b, i + 8, len),
+            _ -> walk(a, b, i + 8, len)
         }
     }
     machine step1(a: @[u8], b: @[u8], i: u64, len: u64) -> bool
