@@ -55,7 +55,7 @@ data OmegaConstructionDirectory {
     parameter_cells: i32;
 }
 
-machine OmegaScalarCompiler::prepare_construction(&mut self, source: &[u8], entry: &[u8]) {
+machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], entry: @[u8]) {
     self.construction.active = 0;
     self.construction.total.machine_count = 0;
     self.construction.total.state_count = 0;
@@ -313,7 +313,7 @@ machine OmegaScalarCompiler::prepare_construction(&mut self, source: &[u8], entr
 // Machine/state/parameter ordinal ranges are disjoint across units. Checking
 // another file may use those rows' names, typed signatures or assigned labels.
 // All expression, type, statement and path rows belong to the current file.
-machine OmegaScalarCompiler::load_construction_unit(&mut self, source: &[u8], unit: i32) {
+machine OmegaScalarCompiler::load_construction_unit(@mutable self, source: @[u8], unit: i32) {
     let first: OmegaConstructionUnit = self.construction.units[unit];
     let end: OmegaConstructionUnit = self.construction.units[unit + 1];
     self.parser.reset_syntax();
@@ -415,7 +415,7 @@ machine OmegaScalarCompiler::load_construction_unit(&mut self, source: &[u8], un
 // imports and type references are loaded. The layout checker can then follow
 // a nested or forward type, including a by-value cycle, from any other file.
 // Direct fields and case payloads have separate, disjoint checked field IDs.
-machine OmegaScalarCompiler::retain_construction_field_types(&mut self, source: &[u8], unit: i32) {
+machine OmegaScalarCompiler::retain_construction_field_types(@mutable self, source: @[u8], unit: i32) {
     transition true { true -> fields(self.construction.units[unit].field_count, self.construction.units[unit + 1].field_count) }
     machine fields(index: i32, limit: i32) {
         transition index < limit {
@@ -442,7 +442,7 @@ machine OmegaScalarCompiler::retain_construction_field_types(&mut self, source: 
 // An array stored in a nominal field receives a persistent row. Local
 // arrays still use the current file's type references. Nested array headers
 // require a further retained row and continue through the pooled checker.
-machine OmegaScalarCompiler::construction_field_array(&mut self, source: &[u8], index: i32) -> i32 {
+machine OmegaScalarCompiler::construction_field_array(@mutable self, source: @[u8], index: i32) -> i32 {
     let row: OmegaTypeReferenceSyntax = self.parser.type_references[index];
     transition row.kind {
         OmegaTypeReferenceKind::FixedArray -> return index
@@ -463,7 +463,7 @@ machine OmegaScalarCompiler::construction_field_array(&mut self, source: &[u8], 
     }
 }
 
-machine OmegaScalarCompiler::construction_field_type_supported(&mut self, source: &[u8], index: i32) -> i32 {
+machine OmegaScalarCompiler::construction_field_type_supported(@mutable self, source: @[u8], index: i32) -> i32 {
     let array: i32 = self.construction_field_array(source, index);
     transition array >= 0 {
         true -> return self.construction_value_type(source, self.parser.type_references[array].payload0)
@@ -471,7 +471,7 @@ machine OmegaScalarCompiler::construction_field_type_supported(&mut self, source
     }
 }
 
-machine OmegaScalarCompiler::retain_construction_field(&mut self, source: &[u8], slot: i32, index: i32) {
+machine OmegaScalarCompiler::retain_construction_field(@mutable self, source: @[u8], slot: i32, index: i32) {
     let array: i32 = self.construction_field_array(source, index);
     transition array >= 0 {
         true -> retain(array)
@@ -487,7 +487,7 @@ machine OmegaScalarCompiler::retain_construction_field(&mut self, source: &[u8],
 
 // Named data types are resolved by their declaring package and imports during
 // signature checking. An unresolved spelling still receives the normal error.
-machine OmegaScalarCompiler::construction_value_type(&mut self, source: &[u8], index: i32) -> i32 {
+machine OmegaScalarCompiler::construction_value_type(@mutable self, source: @[u8], index: i32) -> i32 {
     transition self.parser.type_references[index].kind {
         OmegaTypeReferenceKind::Named -> return 1
         _ -> return self.primitive_type(source, index) > 0
@@ -496,7 +496,7 @@ machine OmegaScalarCompiler::construction_value_type(&mut self, source: &[u8], i
 
 // Type-reference handles belong to the unit that wrote them. Revisiting an
 // interface or layout restores that file before following its type references.
-machine OmegaScalarCompiler::select_construction_unit(&mut self, source: &[u8], unit: i32) -> i32 {
+machine OmegaScalarCompiler::select_construction_unit(@mutable self, source: @[u8], unit: i32) -> i32 {
     transition (self.construction.active == 1) && (self.parser.unit_index != unit) {
         true -> load()
         _ -> return 1
@@ -513,60 +513,60 @@ machine OmegaScalarCompiler::select_construction_unit(&mut self, source: &[u8], 
 
 // Global signatures and effect proofs use retained state facts. Body, source
 // type and statement rows are read only while that state's unit is loaded.
-machine OmegaScalarCompiler::program_state_count(&mut self) -> i32 {
+machine OmegaScalarCompiler::program_state_count(@mutable self) -> i32 {
     transition self.construction.active {
         1 -> return self.construction.total.state_count
         _ -> return self.parser.machine_state_count
     }
 }
 
-machine OmegaScalarCompiler::local_state_row(&mut self, index: i32) -> i32 {
+machine OmegaScalarCompiler::local_state_row(@mutable self, index: i32) -> i32 {
     transition self.construction.active {
         1 -> return index - self.construction.state_first
         _ -> return index
     }
 }
 
-machine OmegaScalarCompiler::state_first_parameter(&mut self, index: i32) -> i32 {
+machine OmegaScalarCompiler::state_first_parameter(@mutable self, index: i32) -> i32 {
     transition self.construction.active {
         1 -> return self.construction.states[index].first_parameter
         _ -> return self.parser.machine_states[index].first_parameter
     }
 }
 
-machine OmegaScalarCompiler::state_parameter_count(&mut self, index: i32) -> i32 {
+machine OmegaScalarCompiler::state_parameter_count(@mutable self, index: i32) -> i32 {
     transition self.construction.active {
         1 -> return self.construction.states[index].parameter_count
         _ -> return self.parser.machine_states[index].parameter_count
     }
 }
 
-machine OmegaScalarCompiler::state_block_bound(&mut self, index: i32) -> i32 {
+machine OmegaScalarCompiler::state_block_bound(@mutable self, index: i32) -> i32 {
     transition self.construction.active {
         1 -> return self.construction.states[index].block_bound
         _ -> return self.parser.machine_states[index].block_bound
     }
 }
 
-machine OmegaScalarCompiler::state_crash_bound(&mut self, index: i32) -> i32 {
+machine OmegaScalarCompiler::state_crash_bound(@mutable self, index: i32) -> i32 {
     transition self.construction.active {
         1 -> return self.construction.states[index].crash_bound
         _ -> return self.parser.machine_states[index].crash_bound
     }
 }
 
-machine OmegaScalarCompiler::state_name_start(&mut self, index: i32) -> i32 {
+machine OmegaScalarCompiler::state_name_start(@mutable self, index: i32) -> i32 {
     transition self.construction.active {
         1 -> return self.construction.states[index].name_start
         _ -> return self.parser.machine_states[index].name.start
     }
 }
 
-machine OmegaScalarCompiler::parameter_row_base(&mut self, previous: i32) -> i32 {
+machine OmegaScalarCompiler::parameter_row_base(@mutable self, previous: i32) -> i32 {
     transition self.construction.compact_parameters { 1 -> return 0 _ -> return previous }
 }
 
-machine OmegaScalarCompiler::parameter_syntax_row(&mut self, slot: i32) -> i32 {
+machine OmegaScalarCompiler::parameter_syntax_row(@mutable self, slot: i32) -> i32 {
     transition self.construction.compact_parameters {
         1 -> return self.construction.parameter_rows[slot]
         _ -> return slot
@@ -576,7 +576,7 @@ machine OmegaScalarCompiler::parameter_syntax_row(&mut self, slot: i32) -> i32 {
 // Restore nested signatures while their syntax is loaded. Physical offsets
 // survive in the emitted tape, so a nested caller cannot alias the next file's
 // arguments even though both use the same temporary parameter slot numbers.
-machine OmegaScalarCompiler::prepare_nested_parameters(&mut self, source: &[u8], unit: i32) -> i32 {
+machine OmegaScalarCompiler::prepare_nested_parameters(@mutable self, source: @[u8], unit: i32) -> i32 {
     transition self.construction.compact_parameters {
         1 -> slots(self.construction.total.root_parameters,
             self.construction.total.root_parameters + self.parser.machine_parameter_count -

@@ -2,7 +2,7 @@ data Inner {
     total: i32;
 }
 
-machine Inner::add(&mut self, delta: i32) -> i32 {
+machine Inner::add(@mutable self, delta: i32) -> i32 {
     self.total = self.total + delta;
     return self.total;
 }
@@ -13,12 +13,12 @@ data Slot {
     inner: Inner;
 }
 
-machine Slot::bump(&mut self, delta: i32) -> i32 {
+machine Slot::bump(@mutable self, delta: i32) -> i32 {
     self.value = self.value + delta;
     return self.value;
 }
 
-machine Slot::set_tag(&mut self, value: i32) -> i32 {
+machine Slot::set_tag(@mutable self, value: i32) -> i32 {
     self.tag = value;
     return self.tag;
 }
@@ -45,7 +45,7 @@ data Main {
     grid: [[Slot; 2]; 2];
 }
 
-machine Main::pick_and_log(&mut self, byte: i32, index: i32) -> i32 {
+machine Main::pick_and_log(@mutable self, byte: i32, index: i32) -> i32 {
     self.console.write_byte(byte);
     transition index {
         1 -> bump_one()
@@ -57,12 +57,12 @@ machine Main::pick_and_log(&mut self, byte: i32, index: i32) -> i32 {
     }
 }
 
-machine Main::log_and_val(&mut self, byte: i32, value: i32) -> i32 {
+machine Main::log_and_val(@mutable self, byte: i32, value: i32) -> i32 {
     self.console.write_byte(byte);
     return value;
 }
 
-machine Main::main(&mut self) {
+machine Main::main(@mutable self) {
     let mode: i32 = self.console.read_byte();
     transition mode {
         0 -> run_positive()

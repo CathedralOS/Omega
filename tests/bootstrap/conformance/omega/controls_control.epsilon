@@ -4,10 +4,10 @@ boundary trait Console {
     machine exit_process(return_code: i32) -> never;
     machine write_byte(value: i32);
     machine read_byte() -> i32;
-    machine write_line(text: &[u8]);
+    machine write_line(text: @[u8]);
 }
 data Main { console: Console; compiler: OmegaScalarCompiler; source: [u8; 65536]; length: i32; }
-machine Main::main(&mut self) {
+machine Main::main(@mutable self) {
     self.length = 0;
     transition true { true -> read() }
     machine read() {
@@ -117,12 +117,12 @@ machine Main::main(&mut self) {
     }
 }
 
-machine Main::positive(&mut self, source: &[u8], expected: i32, failure: i32) {
+machine Main::positive(@mutable self, source: @[u8], expected: i32, failure: i32) {
     self.compiler.compile(source, "main");
     self.publish(expected, failure);
 }
 
-machine Main::publish(&mut self, expected: i32, failure: i32) {
+machine Main::publish(@mutable self, expected: i32, failure: i32) {
     transition self.compiler.status {
         OmegaScalarCompilationStatus::Complete -> publish()
         _ -> self.console.exit_process(failure)
@@ -148,7 +148,7 @@ machine Main::publish(&mut self, expected: i32, failure: i32) {
         transition true { true -> byte(index + 1) }
     }
 }
-machine Main::refusal(&mut self, source: &[u8], expected: i32, failure: i32) {
+machine Main::refusal(@mutable self, source: @[u8], expected: i32, failure: i32) {
     self.compiler.compile(source, "main");
     transition self.compiler.status {
         OmegaScalarCompilationStatus::Reject -> check(1)
@@ -165,8 +165,8 @@ machine Main::refusal(&mut self, source: &[u8], expected: i32, failure: i32) {
 // Two exact source units exercise a declaration import across one supplied edge.
 // Removing that edge must refuse, even after the successful lookup; restoring
 // it must rebuild rather than inheriting a partial failed invocation.
-machine Main::source_sets(&mut self) {
-    let source: &[u8] = "appdepmain.omganswer.omguse {dep}/answer.omg; machine main()->u8 {|answer|::answer()}public machine answer()->u8 {let mutable s:Score;s.points=42;read_score(@s)}machine read_score(s:@Score)->u8{s.points}data Score requires points<=42,{points:u8;}";
+machine Main::source_sets(@mutable self) {
+    let source: @[u8] = "appdepmain.omganswer.omguse {dep}/answer.omg; machine main()->u8 {|answer|::answer()}public machine answer()->u8 {let mutable s:Score;s.points=42;read_score(@s)}machine read_score(s:@Score)->u8{s.points}data Score requires points<=42,{points:u8;}";
     self.compiler.parser.sources.package_count = 2;
     self.compiler.parser.sources.packages[0].name.start = 0;
     self.compiler.parser.sources.packages[0].name.end = 3;
@@ -200,7 +200,7 @@ machine Main::source_sets(&mut self) {
         OmegaScalarCompilationStatus::Reject -> restore(source)
         _ -> self.console.exit_process(142)
     }
-    machine restore(source: &[u8]) {
+    machine restore(source: @[u8]) {
         assert self.compiler.tape.finalized == 0;
         assert self.compiler.tape.payload_length() == 0;
         self.compiler.parser.sources.dependency_count = 1;
@@ -210,7 +210,7 @@ machine Main::source_sets(&mut self) {
             _ -> self.console.exit_process(142)
         }
     }
-    machine retry(source: &[u8]) {
+    machine retry(source: @[u8]) {
         assert self.compiler.outcome_code == 11;
         assert self.compiler.tape.finalized == 0;
         assert self.compiler.tape.payload_length() == 0;
@@ -221,7 +221,7 @@ machine Main::source_sets(&mut self) {
 
 // Each selection tests the original field name. Only the binding to its
 // right is visible in that arm's target.
-machine Main::payload_bindings(&mut self) {
+machine Main::payload_bindings(@mutable self) {
     self.positive("data M [copy]{case P(a:u8,b:u8);}machine pick(s:M)->u8{transition s{M::P{b as answer,a as _}->done(answer)}machine done(x:u8)->u8{x}}machine main()->u8{let p:M=M::P{b:42,a:7};pick(p)}",42,151);
     // Missing original field.
     self.rejected_at("data M [copy]{case P(a:u8);}machine pick(s:M)->u8{transition s{M::P{bad as x}->done(x)}machine done(x:u8)->u8{x}}machine main()->u8{42}", 68, 152);
@@ -246,13 +246,13 @@ machine Main::payload_bindings(&mut self) {
     self.positive("data C { bytes:[u8;2]; length:u64; } data S [copy] {case First(v:u8);case Last;} machine change(c:@mutable C)->u8 {c.length=2;0} machine choose(c:@mutable C,s:S)->u8 { transition c.length<2 {true->pick(c,s),_->miss()} machine pick(c:@mutable C,s:S)->u8 requires c.length<2 { transition s {S::First {v as _}->done(change(c)),S::Last->done(c.bytes[c.length])} } machine done(x:u8)->u8 {x} machine miss()->u8 {1} } machine main()->u8 {let mutable c:C;c.bytes[0]=42;choose(@mutable c,S::Last)}",42,163);
 }
 
-machine Main::rejected_at(&mut self, source: &[u8], coordinate: i32, failure: i32) {
+machine Main::rejected_at(@mutable self, source: @[u8], coordinate: i32, failure: i32) {
     self.refusal(source, 1, failure);
     assert self.compiler.outcome_coordinate == coordinate;
 }
 
 // A literal's final marker authorizes zero for fields of that literal.
-machine Main::payload_omissions(&mut self) {
+machine Main::payload_omissions(@mutable self) {
     self.positive("data Box [copy]{value:u8;zero:u8;}data M [copy]{case Empty;case P(box:Box,unused:u8);}machine read(s:M)->u8{transition s{M::P{box as b,unused as n}->check(b.value,b.zero,n),_->no()}machine check(x:u8,y:u8,z:u8)->u8{transition y==0&&z==0{true->done(x),_->no()}}machine done(x:u8)->u8{x}machine no()->u8{1}}machine main()->u8{let p:M=M::P{box:Box{value:42,..},..};read(p)}", 42, 164);
     self.positive("data M [copy]{case Empty;case P(a:u8,b:u8);}machine main()->u8{let p:M=M::P{..};transition p{M::P{a as x,b as _}->done(x),_->bad()}machine done(x:u8)->u8{x}machine bad()->u8{1}}", 0, 165);
     self.rejected_at("data M [copy]{case Empty;case P(a:u8,b:u8);}machine main()->u8{let p:M=M::P{..,a:42};42}", 79, 166);
@@ -261,7 +261,7 @@ machine Main::payload_omissions(&mut self) {
     self.rejected_at("data B [copy]{x:u8;y:u8;}data M [copy]{case P(b:B,z:u8);}machine main()->u8{let p:M=M::P{b:B{x:42},..};42}", 91, 169);
 }
 
-machine Main::named_terminal_values(&mut self) {
+machine Main::named_terminal_values(@mutable self) {
     self.refusal("data Hidden [copy]{value:u8;}public data Visible [copy]{case One(item:Hidden);}machine main()->u8{42}", 1, 218);
     self.positive("data Value [copy]{case Missing;case Found(value:u8);} machine pick(x:bool)->Value{transition x{false->Value::Missing,_->Value::Found{value:42}}} machine score(v:Value)->u8{transition v{Value::Found{value as n}->n,_->0}} machine main()->u8{transition score(pick(false))==0 && score(pick(true))==42{true->42,_->7}}", 42, 216);
     self.positive("machine select(take:bool, matched:u8, other:u8)->u8 { transition take { true -> matched, false -> other } } machine main()->u8 { transition select(true, 42, 7)==42 && select(false, 7, 42)==42 {true->pass(),_->fail()} machine pass()->u8{42} machine fail()->u8{7} }", 42, 171);
@@ -273,7 +273,7 @@ machine Main::named_terminal_values(&mut self) {
 }
 
 // Helpers with the same name in separate branches resolve at their own calls.
-machine Main::nested_machines(&mut self) {
+machine Main::nested_machines(@mutable self) {
     self.positive("machine choose(left:bool)->u8{transition left{true->a(),_->b()}machine a()->u8{transition{_->leaf()}machine leaf()->u8{42}}machine b()->u8{transition{_->leaf()}machine leaf()->u8{7}}}machine main()->u8{transition choose(true)==42 && choose(false)==7{true->yes(),_->no()}machine yes()->u8{42}machine no()->u8{7}}", 42, 201);
     self.positive("machine main()->u8{transition{_->outer()}machine outer()->u8{transition{_->inner()}machine inner()->u8{transition{_->common()}}}machine common()->u8{42}}", 42, 202);
     self.positive("machine main()->u8{transition{_->outer()}machine leaf()->u8{7}machine outer()->u8{transition{_->leaf()}machine leaf()->u8{42}}}", 42, 203);
@@ -293,7 +293,7 @@ machine Main::nested_machines(&mut self) {
 
 // The first and second labels have the same low word. A truncated comparison
 // selects the first arm. The last label also sets every bit of the high word.
-machine Main::integer_patterns(&mut self) {
+machine Main::integer_patterns(@mutable self) {
     self.positive("machine which(n:u64)->u8{transition n{1->7,0x1_0000_0001->42,_->0}} machine main()->u8{which(4294967297)}", 42, 222);
     self.positive("machine which(n:u64)->u8{transition n{4294967295->7,18_446_744_073_709_551_615->42,_->0}} machine main()->u8{which(0xffff_ffff_ffff_ffff)}", 42, 223);
     self.refusal("machine which(n:u8)->u8{transition n{0x100->7,_->42}} machine main()->u8{which(0)}", 1, 224);

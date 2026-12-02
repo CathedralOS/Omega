@@ -1,7 +1,7 @@
 // This internal construction API is deliberately smaller than OCREQ admission.
 // It validates immutable source ranges and requester-local package edges. It
 // does not obtain source bytes, infer packages from paths, or resolve imports.
-machine OmegaSourceSet::single(&mut self, length: i32) {
+machine OmegaSourceSet::single(@mutable self, length: i32) {
     self.package_count = 1;
     self.packages[0].role = 0;
     self.packages[0].name.start = 0;
@@ -16,7 +16,7 @@ machine OmegaSourceSet::single(&mut self, length: i32) {
 }
 
 machine OmegaSourceSet::equal_name(
-    &mut self, source: &[u8], left: OmegaRelativeSpan, right: OmegaRelativeSpan
+    @mutable self, source: @[u8], left: OmegaRelativeSpan, right: OmegaRelativeSpan
 ) -> i32 {
     transition left.end - left.start == right.end - right.start {
         true -> byte(0)
@@ -36,11 +36,11 @@ machine OmegaSourceSet::equal_name(
     }
 }
 
-machine OmegaSourceSet::identifier(&mut self, source: &[u8], name: OmegaRelativeSpan) -> i32 {
+machine OmegaSourceSet::identifier(@mutable self, source: @[u8], name: OmegaRelativeSpan) -> i32 {
     return self.identifier_range(source, name.start, name.end);
 }
 
-machine OmegaSourceSet::identifier_range(&mut self, source: &[u8], start: i32, end: i32) -> i32 {
+machine OmegaSourceSet::identifier_range(@mutable self, source: @[u8], start: i32, end: i32) -> i32 {
     transition (start >= 0) && (start < end) && (end <= source.len) {
         true -> first()
         _ -> return 0
@@ -65,7 +65,7 @@ machine OmegaSourceSet::identifier_range(&mut self, source: &[u8], start: i32, e
     }
 }
 
-machine OmegaSourceSet::valid(&mut self, source: &[u8]) -> i32 {
+machine OmegaSourceSet::valid(@mutable self, source: @[u8]) -> i32 {
     transition (self.package_count > 0) && (self.package_count <= 64) &&
         (self.unit_count > 0) && (self.unit_count <= 512) &&
         (self.dependency_count >= 0) && (self.dependency_count <= 256) {
@@ -159,7 +159,7 @@ machine OmegaSourceSet::valid(&mut self, source: &[u8]) -> i32 {
 
 // Source ranges, rather than parser visitation order, retain the owner of every
 // type, call, field and import. A byte at a unit's end belongs to no token.
-machine OmegaSourceSet::unit_at(&mut self, offset: i32) -> i32 {
+machine OmegaSourceSet::unit_at(@mutable self, offset: i32) -> i32 {
     transition true { true -> unit(0) }
     machine unit(index: i32) {
         transition index < self.unit_count {

@@ -1,6 +1,6 @@
 // Relative filenames start at the requesting package. A braced root names
 // one of its direct dependencies or the toolchain's designated core files.
-machine OmegaScalarCompiler::imported_file(&mut self, source: &[u8], row: OmegaUseSyntax, owner: i32) -> i32 {
+machine OmegaScalarCompiler::imported_file(@mutable self, source: @[u8], row: OmegaUseSyntax, owner: i32) -> i32 {
     let requester: i32 = self.parser.sources.units[owner].package;
     transition row.package_root.end > row.package_root.start {
         true -> root(requester)
@@ -72,7 +72,7 @@ machine OmegaScalarCompiler::imported_file(&mut self, source: &[u8], row: OmegaU
 // A file alias is local to the source that imported it. Import validation
 // rejects duplicates in that source before any declaration is selected.
 machine OmegaScalarCompiler::file_import_named(
-    &mut self, source: &[u8], owner: i32, alias: OmegaRelativeSpan
+    @mutable self, source: @[u8], owner: i32, alias: OmegaRelativeSpan
 ) -> i32 {
     transition true { true -> imports(0) }
     machine imports(index: i32) {
@@ -91,7 +91,7 @@ machine OmegaScalarCompiler::file_import_named(
 }
 
 machine OmegaScalarCompiler::file_declaration(
-    &mut self, source: &[u8], owner: i32, alias: OmegaRelativeSpan, member: OmegaRelativeSpan, kind: OmegaDeclarationKind
+    @mutable self, source: @[u8], owner: i32, alias: OmegaRelativeSpan, member: OmegaRelativeSpan, kind: OmegaDeclarationKind
 ) -> i32 {
     let index: i32 = self.file_import_named(source, owner, alias);
     transition index >= 0 {
@@ -107,7 +107,7 @@ machine OmegaScalarCompiler::file_declaration(
 }
 
 machine OmegaScalarCompiler::unit_declaration(
-    &mut self, source: &[u8], owner: i32, unit: i32, start: i32, end: i32, kind: OmegaDeclarationKind
+    @mutable self, source: @[u8], owner: i32, unit: i32, start: i32, end: i32, kind: OmegaDeclarationKind
 ) -> i32 {
     transition true { true -> declarations(0, -1) }
     machine declarations(index: i32, selected: i32) {

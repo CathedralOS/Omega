@@ -2,7 +2,7 @@
 // Each alternative names one resolved case of the declaration being checked.
 // Every case must occur once. The supported payload interval includes zero,
 // which also validates zero-initialized fields and the first default case.
-machine OmegaScalarCompiler::check_case_requirement(&mut self, source: &[u8], declaration: i32) -> i32 {
+machine OmegaScalarCompiler::check_case_requirement(@mutable self, source: @[u8], declaration: i32) -> i32 {
     let item: OmegaDataSyntax = self.parser.data_items[declaration];
     transition item.requirement_count {
         0 -> return 1
@@ -48,7 +48,7 @@ machine OmegaScalarCompiler::check_case_requirement(&mut self, source: &[u8], de
 }
 
 machine OmegaScalarCompiler::check_case_alternative(
-    &mut self, source: &[u8], declaration: i32, expression: i32
+    @mutable self, source: @[u8], declaration: i32, expression: i32
 ) -> i32 {
     let row: OmegaExpressionSyntax = self.parser.expressions[expression];
     transition row.kind {
@@ -90,7 +90,7 @@ machine OmegaScalarCompiler::check_case_alternative(
 }
 
 machine OmegaScalarCompiler::required_case(
-    &mut self, source: &[u8], declaration: i32, row: OmegaExpressionSyntax
+    @mutable self, source: @[u8], declaration: i32, row: OmegaExpressionSyntax
 ) -> i32 {
     transition row.kind {
         OmegaExpressionKind::Membership -> subject(self.parser.expressions[row.payload0])
@@ -125,7 +125,7 @@ machine OmegaScalarCompiler::required_case(
 // The supported interval is spelled self.field >= 0 && self.field <= high.
 // Resolve the field separately on both sides under this particular case.
 machine OmegaScalarCompiler::check_case_interval(
-    &mut self, source: &[u8], slot: i32, predicate: OmegaExpressionSyntax
+    @mutable self, source: @[u8], slot: i32, predicate: OmegaExpressionSyntax
 ) -> i32 {
     transition predicate.kind {
         OmegaExpressionKind::Binary -> conjunction(self.parser.binary_expressions[predicate.payload0])
@@ -157,7 +157,7 @@ machine OmegaScalarCompiler::check_case_interval(
 }
 
 machine OmegaScalarCompiler::case_endpoint_field(
-    &mut self, source: &[u8], slot: i32, predicate: OmegaExpressionSyntax, lower: i32
+    @mutable self, source: @[u8], slot: i32, predicate: OmegaExpressionSyntax, lower: i32
 ) -> i32 {
     transition predicate.kind {
         OmegaExpressionKind::Binary -> relation(self.parser.binary_expressions[predicate.payload0])
@@ -207,7 +207,7 @@ machine OmegaScalarCompiler::case_endpoint_field(
     }
 }
 
-machine OmegaScalarCompiler::inhabited_sum(&mut self, kind: i32) -> i32 {
+machine OmegaScalarCompiler::inhabited_sum(@mutable self, kind: i32) -> i32 {
     transition (kind >= 100000) && (kind - 100000 < self.parser.data_count) {
         true -> sum(kind - 100000)
         _ -> return 0
@@ -221,7 +221,7 @@ machine OmegaScalarCompiler::inhabited_sum(&mut self, kind: i32) -> i32 {
 // Ordinary by-value reads still require copy. Only the selected case's copy
 // payload is captured for the outgoing target.
 machine OmegaScalarCompiler::check_case_subject(
-    &mut self, source: &[u8], owner: i32, state_index: i32, before: i32, subject: i32, kind: i32
+    @mutable self, source: @[u8], owner: i32, state_index: i32, before: i32, subject: i32, kind: i32
 ) -> i32 {
     transition self.type_copy(source, kind) {
         1 -> value()

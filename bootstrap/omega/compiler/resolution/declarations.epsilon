@@ -1,7 +1,7 @@
 // Declarations retain their syntax-arena identity across source units. Lookup
 // uses exact file names, direct package edges and declaration visibility.
 // The admitted profile still has free machines and copy records: attached declarations and overload families remain unsupported.
-machine OmegaScalarCompiler::declaration_count(&mut self, kind: OmegaDeclarationKind) -> i32 {
+machine OmegaScalarCompiler::declaration_count(@mutable self, kind: OmegaDeclarationKind) -> i32 {
     transition kind {
         OmegaDeclarationKind::Data -> return self.parser.data_count
         OmegaDeclarationKind::Machine -> return self.parser.machine_count
@@ -12,7 +12,7 @@ machine OmegaScalarCompiler::declaration_count(&mut self, kind: OmegaDeclaration
 }
 
 machine OmegaScalarCompiler::declaration_name(
-    &mut self, kind: OmegaDeclarationKind, index: i32
+    @mutable self, kind: OmegaDeclarationKind, index: i32
 ) -> OmegaRelativeSpan {
     transition kind {
         OmegaDeclarationKind::Data -> record_name()
@@ -36,7 +36,7 @@ machine OmegaScalarCompiler::declaration_name(
 }
 
 machine OmegaScalarCompiler::declaration_public(
-    &mut self, kind: OmegaDeclarationKind, index: i32
+    @mutable self, kind: OmegaDeclarationKind, index: i32
 ) -> i32 {
     transition kind {
         OmegaDeclarationKind::Data -> record_visibility()
@@ -61,7 +61,7 @@ machine OmegaScalarCompiler::declaration_public(
 
 // Classify a parsed declaration reference for the construction Build checker.
 // A file-qualified name occupies a single member before any static selection.
-machine OmegaScalarCompiler::read_query(&mut self, source: &[u8], start: i32, end: i32) -> i32 {
+machine OmegaScalarCompiler::read_query(@mutable self, source: @[u8], start: i32, end: i32) -> i32 {
     transition (start >= 0) && (start < end) && (end <= source.len) {
         true -> first()
         _ -> return 0
@@ -99,7 +99,7 @@ machine OmegaScalarCompiler::read_query(&mut self, source: &[u8], start: i32, en
 // File qualifiers select from the exact imported file. A bare declaration
 // name belongs to the source unit containing that occurrence.
 machine OmegaScalarCompiler::resolve_declaration(
-    &mut self, source: &[u8], start: i32, end: i32, kind: OmegaDeclarationKind
+    @mutable self, source: @[u8], start: i32, end: i32, kind: OmegaDeclarationKind
 ) -> i32 {
     let unit: i32 = self.parser.sources.unit_at(start);
     transition (unit >= 0) && (start >= 0) && (start < end) && (end <= source.len) {
@@ -123,7 +123,7 @@ machine OmegaScalarCompiler::resolve_declaration(
     }
 }
 
-machine OmegaScalarCompiler::validate_imports(&mut self, source: &[u8], build_unit: i32) -> i32 {
+machine OmegaScalarCompiler::validate_imports(@mutable self, source: @[u8], build_unit: i32) -> i32 {
     transition true { true -> import(0) }
     machine import(index: i32) {
         transition index < self.parser.use_count {
@@ -157,7 +157,7 @@ machine OmegaScalarCompiler::validate_imports(&mut self, source: &[u8], build_un
     machine fail(offset: i32) { self.record_reject(-1, 4, offset); return 0; }
 }
 
-machine OmegaScalarCompiler::call_has_static_target(&mut self, call: OmegaCallExpressionSyntax) -> i32 {
+machine OmegaScalarCompiler::call_has_static_target(@mutable self, call: OmegaCallExpressionSyntax) -> i32 {
     transition call.has_receiver {
         0 -> return 1
         _ -> receiver(self.parser.expressions[call.receiver])
@@ -171,7 +171,7 @@ machine OmegaScalarCompiler::call_has_static_target(&mut self, call: OmegaCallEx
 }
 
 machine OmegaScalarCompiler::resolve_call_machine(
-    &mut self, source: &[u8], call: OmegaCallExpressionSyntax
+    @mutable self, source: @[u8], call: OmegaCallExpressionSyntax
 ) -> i32 {
     transition call.has_receiver {
         0 -> return self.resolve_machine(source, call.target.start, call.target.end)
@@ -195,7 +195,7 @@ machine OmegaScalarCompiler::resolve_call_machine(
 // Exported signatures cannot make private nominal declarations into a public
 // naming surface. Qualifier/body proof machinery is still checked in its owner;
 // this additional boundary concerns structural field and call-interface types.
-machine OmegaScalarCompiler::public_type(&mut self, source: &[u8], index: i32) -> i32 {
+machine OmegaScalarCompiler::public_type(@mutable self, source: @[u8], index: i32) -> i32 {
     let row: OmegaTypeReferenceSyntax = self.parser.type_references[index];
     transition row.kind {
         OmegaTypeReferenceKind::Named -> named(row)
@@ -220,7 +220,7 @@ machine OmegaScalarCompiler::public_type(&mut self, source: &[u8], index: i32) -
     }
 }
 
-machine OmegaScalarCompiler::check_public_interfaces(&mut self, source: &[u8]) -> i32 {
+machine OmegaScalarCompiler::check_public_interfaces(@mutable self, source: @[u8]) -> i32 {
     transition true { true -> record(0) }
     machine record(index: i32) {
         transition index < self.parser.data_count {
@@ -321,7 +321,7 @@ machine OmegaScalarCompiler::check_public_interfaces(&mut self, source: &[u8]) -
 
 // Explicit field lifetimes belong to the declaring data, including those in
 // sum payloads. Match the target's arity separately from each tag's owner.
-machine OmegaScalarCompiler::check_data_lifetimes(&mut self, source: &[u8]) -> i32 {
+machine OmegaScalarCompiler::check_data_lifetimes(@mutable self, source: @[u8]) -> i32 {
     transition true { true -> item(0) }
     machine item(index: i32) {
         transition index < self.parser.data_count {
@@ -362,7 +362,7 @@ machine OmegaScalarCompiler::check_data_lifetimes(&mut self, source: &[u8]) -> i
 }
 
 machine OmegaScalarCompiler::check_field_lifetimes(
-    &mut self, source: &[u8], owner: OmegaDataSyntax, type_index: i32
+    @mutable self, source: @[u8], owner: OmegaDataSyntax, type_index: i32
 ) -> i32 {
     transition true { true -> visit(self.parser.type_references[type_index]) }
     machine visit(row: OmegaTypeReferenceSyntax) {
@@ -432,7 +432,7 @@ machine OmegaScalarCompiler::check_field_lifetimes(
 }
 
 machine OmegaScalarCompiler::field_lifetime_bound(
-    &mut self, source: &[u8], owner: OmegaDataSyntax, start: i32, end: i32
+    @mutable self, source: @[u8], owner: OmegaDataSyntax, start: i32, end: i32
 ) -> i32 {
     transition true { true -> binder(0) }
     machine binder(offset: i32) {

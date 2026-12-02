@@ -2,7 +2,7 @@ boundary trait Console {
     machine exit_process(return_code: i32) -> never;
     machine write_byte(value: i32);
     machine read_byte() -> i32;
-    machine write_line(text: &[u8]);
+    machine write_line(text: @[u8]);
 }
 
 data Main {
@@ -19,7 +19,7 @@ data Main {
     end_at: i32;
 }
 
-machine Main::req_u32(&mut self, value: i32) {
+machine Main::req_u32(@mutable self, value: i32) {
     self.req[self.req_cursor] = value & 255;
     self.req[self.req_cursor + 1] = (value >> 8) & 255;
     self.req[self.req_cursor + 2] = (value >> 16) & 255;
@@ -28,7 +28,7 @@ machine Main::req_u32(&mut self, value: i32) {
     return;
 }
 
-machine Main::req_poke_u32(&mut self, offset: i32, value: i32) {
+machine Main::req_poke_u32(@mutable self, offset: i32, value: i32) {
     self.req[offset] = value & 255;
     self.req[offset + 1] = (value >> 8) & 255;
     self.req[offset + 2] = (value >> 16) & 255;
@@ -36,7 +36,7 @@ machine Main::req_poke_u32(&mut self, offset: i32, value: i32) {
     return;
 }
 
-machine Main::req_raw(&mut self, text: &[u8]) {
+machine Main::req_raw(@mutable self, text: @[u8]) {
     transition true { true -> byte(0) }
 
     machine byte(index: i32) {
@@ -53,7 +53,7 @@ machine Main::req_raw(&mut self, text: &[u8]) {
     }
 }
 
-machine Main::req_bytes(&mut self, text: &[u8]) {
+machine Main::req_bytes(@mutable self, text: @[u8]) {
     self.req_u32(text.len);
     self.req_raw(text);
     return;
@@ -63,7 +63,7 @@ machine Main::req_bytes(&mut self, text: &[u8]) {
 // with an empty snapshot table, no edges, the package root role, and an
 // alpha_bootstrap_tape invocation with an empty admission table and a 32-byte
 // commitment.
-machine Main::build_request(&mut self) {
+machine Main::build_request(@mutable self) {
     self.req_cursor = 0;
     self.req_raw("OCREQ\x01\x00\x00");
     self.req_u32(0);
@@ -95,7 +95,7 @@ machine Main::build_request(&mut self) {
     return;
 }
 
-machine Main::emit_i32(&mut self, value: i32) {
+machine Main::emit_i32(@mutable self, value: i32) {
     self.console.write_byte(value & 255);
     self.console.write_byte((value >> 8) & 255);
     self.console.write_byte((value >> 16) & 255);
@@ -103,7 +103,7 @@ machine Main::emit_i32(&mut self, value: i32) {
     return;
 }
 
-machine Main::emit_frame(&mut self) {
+machine Main::emit_frame(@mutable self) {
     transition true { true -> byte(0) }
 
     machine byte(index: i32) {
@@ -121,7 +121,7 @@ machine Main::emit_frame(&mut self) {
 
 // The six-tuple omits the canonical ordinals this single-unit adapter always
 // leaves zero; asserting them here pins that adapter invariant.
-machine Main::emit_tuple(&mut self) {
+machine Main::emit_tuple(@mutable self) {
     assert self.compiler.outcome_package_ordinal == 0;
     assert self.compiler.outcome_unit_ordinal == 0;
     self.emit_i32(self.compiler.outcome_tag);
@@ -137,7 +137,7 @@ machine Main::emit_tuple(&mut self) {
 // emits the resulting frame, asserting the expected canonical extent. Only
 // tuples carrying assigned codes reach this helper; unassigned-inventory
 // tuples are asserted unencodable at their recording sites.
-machine Main::encode_outcome(&mut self, length: i32) {
+machine Main::encode_outcome(@mutable self, length: i32) {
     assert self.frame.encode(
         self.compiler.outcome_tag, self.compiler.outcome_space,
         self.compiler.outcome_code, self.compiler.outcome_coordinate,
@@ -150,7 +150,7 @@ machine Main::encode_outcome(&mut self, length: i32) {
     return;
 }
 
-machine Main::main(&mut self) {
+machine Main::main(@mutable self) {
     // Embedded scalar-resource projection: every assigned code pairs its
     // selected limit with its fixed coordinate space.
     assert omega_compiler_resource_limit(1) == 67108864;

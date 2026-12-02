@@ -112,7 +112,7 @@
       (if (eq code 33)
         (EpsilonMachineInputsParsed
           (NoEpsilonMachineInputs openStart (epsilon_token_end source start)) start)
-        (if (eq code 40)
+        (if (eq code 62)
           (EpsilonMachineInputsParseRejected UnexpectedToken start)
           (let parametersOutcome EpsilonParameterListParseOutcome
             (epsilon_parse_parameters_acc source start 33 NoEpsilonParameters)
@@ -128,7 +128,7 @@
 (def epsilon_parse_qualified_machine_inputs ((source EpsilonSourceView) (openStart Int)
   (cursor Int)) EpsilonMachineInputsParseOutcome
   (let start Int (epsilon_token_start source cursor)
-    (if (eq (epsilon_token_code source start) 40)
+    (if (eq (epsilon_token_code source start) 62)
       (epsilon_parse_receiver_inputs source openStart start)
       (epsilon_machine_inputs_reject_at source start))))
 

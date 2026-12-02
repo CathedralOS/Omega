@@ -2,7 +2,7 @@ boundary trait Console {
     machine exit_process(return_code: i32) -> never;
     machine write_byte(value: i32);
     machine read_byte() -> i32;
-    machine write_line(text: &[u8]);
+    machine write_line(text: @[u8]);
 }
 
 data Main {
@@ -10,7 +10,7 @@ data Main {
     compiler: OmegaScalarCompiler;
 }
 
-machine Main::main(&mut self) {
+machine Main::main(@mutable self) {
     self.check_literal_partition();
     self.compiler.compile("machine helper() -> u8 { 1 } machine answer() -> u8 { self.helper(); 2 }", "answer");
     self.incomplete();
@@ -54,7 +54,7 @@ machine Main::main(&mut self) {
     }
 }
 
-machine Main::complete(&mut self, length: i32) {
+machine Main::complete(@mutable self, length: i32) {
     transition self.compiler.status {
         OmegaScalarCompilationStatus::Complete -> check()
         _ -> self.console.exit_process(1)
@@ -70,7 +70,7 @@ machine Main::complete(&mut self, length: i32) {
     }
 }
 
-machine Main::rejected(&mut self) {
+machine Main::rejected(@mutable self) {
     transition self.compiler.status {
         OmegaScalarCompilationStatus::Reject -> check()
         _ -> self.console.exit_process(2)
@@ -82,7 +82,7 @@ machine Main::rejected(&mut self) {
     }
 }
 
-machine Main::incomplete(&mut self) {
+machine Main::incomplete(@mutable self) {
     transition self.compiler.status {
         OmegaScalarCompilationStatus::Incomplete -> check()
         _ -> self.console.exit_process(3)
@@ -96,7 +96,7 @@ machine Main::incomplete(&mut self) {
 
 // Literal payload bytes can spell arbitrary opcodes. A branch may land only
 // on code, and a literal span must have an unconditional jump around it.
-machine Main::check_literal_partition(&mut self) {
+machine Main::check_literal_partition(@mutable self) {
     self.literal_partition();
     assert self.compiler.tape.finalize() == 1;
 
@@ -111,7 +111,7 @@ machine Main::check_literal_partition(&mut self) {
     assert self.compiler.tape.failure_offset == 9;
 }
 
-machine Main::literal_partition(&mut self) {
+machine Main::literal_partition(@mutable self) {
     self.compiler.tape.initialize();
     assert self.compiler.tape.emit_jump(12, 11) == 1;
     self.compiler.tape.literal_span_count = 1;

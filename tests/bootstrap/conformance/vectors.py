@@ -92,7 +92,7 @@ machine Main::main(%s) {
 
 
 def epsilon_observations(closure):
-    return _epsilon_observations(closure, _epsilon_console(b"&[u8]", b"&mut self"))
+    return _epsilon_observations(closure, _epsilon_console(b"@[u8]", b"@mutable self"))
 
 
 def epsilon_historical_at_observations(closure):
@@ -101,17 +101,17 @@ def epsilon_historical_at_observations(closure):
 
 
 def epsilon_input_view_cases():
-    console = _epsilon_console(b"&[u8]", b"&mut self")
-    source = console + b"""let original: &[u8] = self.console.remaining_input;
+    console = _epsilon_console(b"@[u8]", b"@mutable self")
+    source = console + b"""let original: @[u8] = self.console.remaining_input;
 let first: i32 = self.console.read_byte();
-let tail: &[u8] = self.console.remaining_input;
+let tail: @[u8] = self.console.remaining_input;
 transition original.len { 0 -> empty(first, tail) _ -> report(original, first, tail) }
-machine empty(first: i32, tail: &[u8]) {
+machine empty(first: i32, tail: @[u8]) {
     transition (first == -1) && (tail.len == 0) {
         true -> self.console.exit_process(42) _ -> self.console.exit_process(9)
     }
 }
-machine report(original: &[u8], first: i32, tail: &[u8]) {
+machine report(original: @[u8], first: i32, tail: @[u8]) {
     self.console.write_byte(original[0]);
     self.console.write_byte(first);
     self.console.write_line(tail);
@@ -138,14 +138,14 @@ def epsilon_input_view_observations(closure):
 
 def epsilon_syntax_controls(closure):
     for name, view, receiver in [
-        ("invalid @ in view type", b"@[u8]", b"&mut self"),
-        ("invalid @ in receiver", b"&[u8]", b"@mut self"),
+        ("invalid @ in view type", b"@[u8]", b"@mutable self"),
+        ("invalid @ in receiver", b"@[u8]", b"@mut self"),
     ]:
         source = _epsilon_console(view, receiver) + b"self.console.exit_process(42); }"
         invalid_token = b"\x02\x02" + struct.pack("<I", source.index(b"@"))
         yield name, epsilon_request(closure, source, b""), (0, invalid_token)
 
-    console = _epsilon_console(b"&[u8]", b"&mut self")
+    console = _epsilon_console(b"@[u8]", b"@mutable self")
     body = br'''self.console.write_byte(('\x42' >> 1) << 1); // ! outside a token
     self.console.write_line("\x41");
     self.console.exit_process(('a' != 'b') && (2 <= 3)); }'''
@@ -230,7 +230,7 @@ def epsilon_envelope_observations(closure):
 
 def epsilon_program_cases(console=None):
     if console is None:
-        console = _epsilon_console(b"&[u8]", b"&mut self")
+        console = _epsilon_console(b"@[u8]", b"@mutable self")
     return [
         ("empty source", b"", b"", b"\x02\x08\x00\x00\x00\x00"),
         ("exit", console + b"self.console.write_byte(65); self.console.exit_process(42); }", b"", b"\x00" + struct.pack("<i", 42) + b"A"),

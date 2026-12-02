@@ -72,10 +72,10 @@ boundary trait Console {
     machine exit_process(return_code: i32) -> never;
     machine write_byte(value: i32);
     machine read_byte() -> i32;
-    machine write_line(text: &[u8]);
+    machine write_line(text: @[u8]);
 }
 data Main { console: Console; }
-machine Main::main(&mut self) {
+machine Main::main(@mutable self) {
     self.console.write_byte(90);
     self.console.exit_process(42);
 }

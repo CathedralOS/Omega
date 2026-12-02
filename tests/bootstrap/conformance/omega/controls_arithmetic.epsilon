@@ -6,10 +6,10 @@ boundary trait Console {
     machine exit_process(return_code: i32) -> never;
     machine write_byte(value: i32);
     machine read_byte() -> i32;
-    machine write_line(text: &[u8]);
+    machine write_line(text: @[u8]);
 }
 data Main { console: Console; compiler: OmegaScalarCompiler; source: [u8; 65536]; length: i32; selection: i32; }
-machine Main::main(&mut self) {
+machine Main::main(@mutable self) {
     self.selection=self.console.read_byte();
     self.length=0;
     transition true {true->read()}
@@ -331,7 +331,7 @@ machine Main::main(&mut self) {
     machine loan_traversal() {
         // The supplied file starts after its logical path, main.omg. The
         // loan checker can refer to the fixture's tables through file aliases.
-        let path: &[u8] = "main.omg";
+        let path: @[u8] = "main.omg";
         self.compiler.parser.sources.single(self.length);
         self.compiler.parser.sources.units[0].path.end = path.len;
         self.compiler.parser.sources.units[0].start = path.len;
@@ -357,11 +357,11 @@ machine Main::main(&mut self) {
         self.positive("machine read(x:@[u8;2])->u8{x[1]} machine via(x:@[u8;2])->u8{read(x)} machine main()->u8{let x:[u8;2]=[1,42];via(@x)}",42,51);
     }
 }
-machine Main::positive(&mut self, source: &[u8], expected: i32, failure: i32) {
+machine Main::positive(@mutable self, source: @[u8], expected: i32, failure: i32) {
     self.compiler.compile(source, "main");
     self.publish_positive(expected, failure);
 }
-machine Main::publish_positive(&mut self, expected: i32, failure: i32) {
+machine Main::publish_positive(@mutable self, expected: i32, failure: i32) {
     transition self.compiler.status {
         OmegaScalarCompilationStatus::Complete -> publish()
         _ -> self.console.exit_process(failure)
@@ -387,7 +387,7 @@ machine Main::publish_positive(&mut self, expected: i32, failure: i32) {
         transition true { true -> byte(index + 1) }
     }
 }
-machine Main::refusal(&mut self, source: &[u8], expected: i32, failure: i32) {
+machine Main::refusal(@mutable self, source: @[u8], expected: i32, failure: i32) {
     self.compiler.compile(source, "main");
     transition self.compiler.status {
         OmegaScalarCompilationStatus::Reject -> check(1)

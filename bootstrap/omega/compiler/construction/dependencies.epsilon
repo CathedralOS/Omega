@@ -1,7 +1,7 @@
 // These names identify operations of the construction Build prelude only
 // when the activated file has no Build-local declaration, import, or formal
 // shadowing them. The path registration has default alias and Product purpose.
-machine OmegaScalarCompiler::build_prelude_name(&mut self, source: &[u8], name: OmegaRelativeSpan) -> i32 {
+machine OmegaScalarCompiler::build_prelude_name(@mutable self, source: @[u8], name: OmegaRelativeSpan) -> i32 {
     return (self.build_spelling(source, name, "Build") == 1) ||
         (self.build_spelling(source, name, "BuildPlan") == 1) ||
         (self.build_spelling(source, name, "BuildProduct") == 1) ||
@@ -11,12 +11,12 @@ machine OmegaScalarCompiler::build_prelude_name(&mut self, source: &[u8], name: 
 
 // The construction Build interpreter supplies this one installed file. Its
 // selected name may vary, but its package root and filename must match.
-machine OmegaScalarCompiler::build_dependency_import(&mut self, source: &[u8], row: OmegaUseSyntax) -> i32 {
+machine OmegaScalarCompiler::build_dependency_import(@mutable self, source: @[u8], row: OmegaUseSyntax) -> i32 {
     return (self.build_spelling(source, row.package_root, "omega") == 1) &&
         (self.build_spelling(source, row.file_path, "build/dependency.omg") == 1);
 }
 
-machine OmegaScalarCompiler::build_dependency_description(&mut self, source: &[u8], expression: i32) -> i32 {
+machine OmegaScalarCompiler::build_dependency_description(@mutable self, source: @[u8], expression: i32) -> i32 {
     let row: OmegaExpressionSyntax = self.parser.expressions[expression];
     transition row.kind { OmegaExpressionKind::Call -> call(row.payload0) _ -> return -1 }
     machine call(index: i32) {
@@ -45,7 +45,7 @@ machine OmegaScalarCompiler::build_dependency_description(&mut self, source: &[u
 // Match the scoped receiver and separator, arity and absence of any static
 // argument before consuming the call. A value projection, alternate namespace
 // or same-spelled method on an ordinary receiver cannot issue a registration.
-machine OmegaScalarCompiler::build_dependency_call(&mut self, source: &[u8], expression: i32) -> i32 {
+machine OmegaScalarCompiler::build_dependency_call(@mutable self, source: @[u8], expression: i32) -> i32 {
     let row: OmegaExpressionSyntax = self.parser.expressions[expression];
     transition row.kind { OmegaExpressionKind::Call -> call(row.payload0) _ -> return -1 }
     machine call(index: i32) {
@@ -76,7 +76,7 @@ machine OmegaScalarCompiler::build_dependency_call(&mut self, source: &[u8], exp
 // Build::dependency takes the canonical from_source description with no
 // explicit alias. Source::Path supplies the location; Build::build_dependency
 // is a separate operation and cannot produce this Product edge.
-machine OmegaScalarCompiler::check_path_registration(&mut self, source: &[u8], handle: OmegaRelativeSpan,
+machine OmegaScalarCompiler::check_path_registration(@mutable self, source: @[u8], handle: OmegaRelativeSpan,
     row: OmegaLocalDataStatementSyntax) -> i32 {
     let declared: OmegaTypeReferenceSyntax = self.parser.type_references[row.type_reference];
     transition declared.kind { OmegaTypeReferenceKind::Named -> annotation(declared) _ -> return 0 }

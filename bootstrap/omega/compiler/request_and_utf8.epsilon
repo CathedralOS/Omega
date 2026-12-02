@@ -1,5 +1,5 @@
 // Callers check the four-byte extent and the high bit before reading.
-machine omega_request_u32(request: &[u8], at: i32) -> i32 {
+machine omega_request_u32(request: @[u8], at: i32) -> i32 {
     return request[at] + (request[at + 1] * 256) +
         (request[at + 2] * 65536) + (request[at + 3] * 16777216);
 }
@@ -15,8 +15,8 @@ machine omega_request_u32(request: &[u8], at: i32) -> i32 {
 // byte of a length field whose value is invalid), or the first trailing byte
 // (the declared end when extra bytes follow).
 machine OmegaRequestEnvelope::frame_ocreq(
-    &mut self,
-    request: &[u8]
+    @mutable self,
+    request: @[u8]
 ) {
     self.complete = 0;
     self.error_offset = 0;
@@ -113,7 +113,7 @@ machine OmegaRequestEnvelope::frame_ocreq(
 // walk. Failure anchors follow the malformed_request coordinate rule: a
 // missing byte reports the section end, an invalid field value reports the
 // field's first byte, and trailing bytes report the first one.
-machine OmegaRequestStructure::fail(&mut self, offset: i32) -> i32 {
+machine OmegaRequestStructure::fail(@mutable self, offset: i32) -> i32 {
     transition self.malformed_offset < 0 {
         true -> record(offset)
         _ -> return -1
@@ -125,7 +125,7 @@ machine OmegaRequestStructure::fail(&mut self, offset: i32) -> i32 {
     }
 }
 
-machine OmegaRequestStructure::take_u32(&mut self, request: &[u8]) -> i32 {
+machine OmegaRequestStructure::take_u32(@mutable self, request: @[u8]) -> i32 {
     transition self.section_end - self.cursor >= 4 {
         true -> read()
         _ -> missing()
@@ -157,8 +157,8 @@ machine OmegaRequestStructure::take_u32(&mut self, request: &[u8]) -> i32 {
 // row's minimum byte width; a count that cannot fit is malformed at the
 // count field rather than a resource report.
 machine OmegaRequestStructure::take_count(
-    &mut self,
-    request: &[u8],
+    @mutable self,
+    request: @[u8],
     minimum_row: i32
 ) -> i32 {
     let count: i32 = self.take_u32(request);
@@ -178,8 +178,8 @@ machine OmegaRequestStructure::take_count(
 // A u32 tag whose value must sit inside the assigned inclusive range; an
 // empty range (low above high) refuses every value.
 machine OmegaRequestStructure::take_tag(
-    &mut self,
-    request: &[u8],
+    @mutable self,
+    request: @[u8],
     low: i32,
     high: i32
 ) -> i32 {
@@ -199,7 +199,7 @@ machine OmegaRequestStructure::take_tag(
 
 // A length-framed byte field; returns the content's first offset and leaves
 // the cursor past it.
-machine OmegaRequestStructure::take_bytes(&mut self, request: &[u8]) -> i32 {
+machine OmegaRequestStructure::take_bytes(@mutable self, request: @[u8]) -> i32 {
     let length: i32 = self.take_u32(request);
     transition length >= 0 {
         true -> room(length)
@@ -221,7 +221,7 @@ machine OmegaRequestStructure::take_bytes(&mut self, request: &[u8]) -> i32 {
 }
 
 // A fixed-width byte field; only presence is checked here.
-machine OmegaRequestStructure::take_fixed(&mut self, width: i32) -> i32 {
+machine OmegaRequestStructure::take_fixed(@mutable self, width: i32) -> i32 {
     transition self.section_end - self.cursor >= width {
         true -> take()
         _ -> missing()
@@ -239,7 +239,7 @@ machine OmegaRequestStructure::take_fixed(&mut self, width: i32) -> i32 {
 }
 
 // The framed lineage uses the same one-byte discriminants as package acquisition.
-machine OmegaRequestStructure::take_octet(&mut self, request: &[u8], high: i32) -> i32 {
+machine OmegaRequestStructure::take_octet(@mutable self, request: @[u8], high: i32) -> i32 {
     let at: i32 = self.take_fixed(1);
     transition at >= 0 {
         true -> member(at)
@@ -255,7 +255,7 @@ machine OmegaRequestStructure::take_octet(&mut self, request: &[u8], high: i32) 
     }
 }
 
-machine OmegaRequestStructure::take_lineage(&mut self, request: &[u8]) -> i32 {
+machine OmegaRequestStructure::take_lineage(@mutable self, request: @[u8]) -> i32 {
     let outer_end: i32 = self.section_end;
     let start: i32 = self.take_bytes(request);
     transition start >= 0 {
@@ -339,7 +339,7 @@ machine OmegaRequestStructure::take_lineage(&mut self, request: &[u8]) -> i32 {
     }
 }
 
-machine OmegaRequestStructure::check(&mut self, request: &[u8]) {
+machine OmegaRequestStructure::check(@mutable self, request: @[u8]) {
     self.complete = 0;
     self.malformed_offset = -1;
     self.cursor = 0;
@@ -734,7 +734,7 @@ machine OmegaRequestStructure::check(&mut self, request: &[u8]) {
 // Validate one exact source byte view. On failure error_offset is the lead byte
 // of the malformed scalar, matching LEXICAL-PROFILE-V1's one-byte diagnostic
 // span. This does not decide where non-ASCII scalars are permitted by the lexer.
-machine OmegaUtf8Validation::validate(&mut self, source: &[u8]) {
+machine OmegaUtf8Validation::validate(@mutable self, source: @[u8]) {
     self.valid = 1;
     self.error_offset = 0;
     transition source.len {

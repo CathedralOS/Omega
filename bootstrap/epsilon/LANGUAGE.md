@@ -75,7 +75,7 @@ The universally reserved words are:
 
 ```text
 boundary trait data case machine transition
-let return assert true false self mut i32 u8 never
+let return assert true false self mutable i32 u8 never
 ```
 
 There are no contextual keywords. In particular, `use`, `in`, `requires`,
@@ -171,14 +171,14 @@ only as the operand spelling of `-2147483648`; every other integer token must be
 within nonnegative `i32` range. Binary levels associate left. Postfix and unary
 bind more tightly than every binary level.
 
-Every owner-qualified data machine begins with `&mut self`; a receiverless
+Every owner-qualified data machine begins with `@mutable self`; a receiverless
 owner-qualified machine is not a Epsilon declaration. An unqualified declaration
 accepts ordinary parameters only, so `&` in its input list is
 `UnexpectedToken` at that byte. Conversely, `)` or an ordinary parameter where
 a qualified declaration requires its receiver is `UnexpectedToken` at that
 token.
 
-For `machine Buffer::clear(&mut self)`, the first input is exactly the mutable
+For `machine Buffer::clear(@mutable self)`, the first input is exactly the mutable
 `Buffer` instance. `self` is its fixed reserved binding symbol: it has the
 owner's nominal type and storage place, remains active in the machine's states,
 and lowers as that receiver rather than as a distinct runtime value. The parser
@@ -340,7 +340,7 @@ sequence are not executable successors.
 The permitted occurrence is the exact outer machine-return type. Every other
 authored `never` occurrence rejects as `TypeMismatch` at the `never` token.
 
-A `&[T]` is an immutable bounded view. Views may be parameters and locals and
+A `@[T]` is an immutable bounded view. Views may be parameters and locals and
 may be passed onward. They cannot occur in stored data, sums, arrays, or return
 types. There is no lifetime syntax. Static checking rejects every escaping
 view. A forbidden view rejects as `EscapingView` at its outermost forbidden
@@ -369,7 +369,7 @@ boundary trait Console {
     machine exit_process(return_code: i32) -> never;
     machine write_byte(value: i32);
     machine read_byte() -> i32;
-    machine write_line(text: &[u8]);
+    machine write_line(text: @[u8]);
 }
 ```
 
@@ -378,7 +378,7 @@ exactly one `console: Console` field and any finite program-owned fields. The
 entry is exactly:
 
 ```text
-machine Main::main(&mut self)
+machine Main::main(@mutable self)
 ```
 
 `Console` is a sealed entry capability, not an ordinary named value type. Its
@@ -410,7 +410,7 @@ operations and no implicit sugar for the receiver-qualified calls.
 
 The execution adapter supplies the one `Console` capability and sealed input.
 `read_byte` returns the next byte as `0..255`, then returns stable `-1` at EOF.
-`console.remaining_input` yields an immutable `&[u8]` over the bytes from the
+`console.remaining_input` yields an immutable `@[u8]` over the bytes from the
 current cursor through the end of the sealed guest input. Evaluating this
 field leaves the cursor in place. Later reads advance the cursor and earlier
 views retain their original bounds and bytes. At EOF the view is empty.
@@ -421,7 +421,7 @@ on the sealed `Console` capability without an authored member declaration.
 `exit_process` terminates after all earlier writes with the exact semantic
 `i32` code.
 
-String literals have type `&[u8]` and immutable program-lifetime backing. Their
+String literals have type `@[u8]` and immutable program-lifetime backing. Their
 decoded bytes may be passed directly to `write_line` or any matching parameter.
 Character literals have type `i32` and denote their decoded byte.
 
@@ -462,7 +462,7 @@ An array or view access evaluates its base and then its index. An index outside
 
 `.as_slice` is a field-like contextual postfix admitted only on a complete
 fixed-array value that carries a place. It evaluates that receiver exactly once
-and returns a non-place immutable `&[T]` view over the array's exact full range
+and returns a non-place immutable `@[T]` view over the array's exact full range
 `0..N`; it performs no allocation, copy, or bounds check and cannot trap. A
 fixed-array value without a place contributes `InvalidPlace` at the receiver
 expression's start. Every other complete receiver type, including an existing
@@ -525,7 +525,7 @@ not use the old nullable-return probe to inspect the following pattern.
 
 Unqualified calls bind value parameters. Every owner-qualified data-machine
 call additionally binds its first input to the receiver's mutable data place;
-the declaration spelling `&mut self` has exactly the owning data type. All
+the declaration spelling `@mutable self` has exactly the owning data type. All
 effects are committed before return. Recursion and state cycles are permitted;
 Epsilon v1 does not require a termination annotation.
 

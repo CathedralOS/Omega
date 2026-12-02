@@ -52,7 +52,7 @@ def identity(data):
 def keyword_codes(closure, compile_delta, observe):
     probe = compile_delta(closure + (FIXTURES / 'keyword_codes.delta').read_bytes(), 'keyword-codes')
     words = (b'boundary trait data case machine transition let return '
-             b'assert true false self mut i32 u8 never').split()
+             b'assert true false self mutable i32 u8 never').split()
     for code, word in enumerate(words, 10):
         # The first and last input bytes fall outside the source window. Its
         # final keyword ends at EOF even though the backing has an identifier suffix.

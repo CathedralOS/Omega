@@ -11,7 +11,7 @@ boundary trait Console {
     machine exit_process(return_code: i32) -> never;
     machine write_byte(value: i32);
     machine read_byte() -> i32;
-    machine write_line(text: &[u8]);
+    machine write_line(text: @[u8]);
 }
 
 // A Build source is retained in its supplying package's separate scope.
@@ -36,7 +36,7 @@ data Main {
     package_roots: [OmegaRelativeSpan; 64];
 }
 
-machine Main::word(&mut self) -> i32 {
+machine Main::word(@mutable self) -> i32 {
     transition true { true -> byte(0, 1, 0) }
     machine byte(index: i32, scale: i32, value: i32) {
         let next: i32 = self.console.read_byte();
@@ -54,7 +54,7 @@ machine Main::word(&mut self) -> i32 {
 }
 
 // The product's ModulePath holds 256 bytes. A long basename uses no namespace space.
-machine Main::namespace_fits(&mut self, source: &[u8], path: OmegaRelativeSpan) -> i32 {
+machine Main::namespace_fits(@mutable self, source: @[u8], path: OmegaRelativeSpan) -> i32 {
     transition true { true -> suffix(path.end - 1) }
     machine suffix(index: i32) {
         transition index - path.start > 256 {
@@ -70,7 +70,7 @@ machine Main::namespace_fits(&mut self, source: &[u8], path: OmegaRelativeSpan) 
     }
 }
 
-machine Main::main(&mut self) {
+machine Main::main(@mutable self) {
     self.construct_standalone("");
 }
 
@@ -79,13 +79,13 @@ machine Main::main(&mut self) {
 // immutable request as this argument, separate from the guest input stream.
 // Compare the entire frame before reading its header. This rejoins every
 // owner, source, path, Build selection and root and preserves their custody.
-machine Main::construct_standalone(&mut self, deployment: &[u8]) {
+machine Main::construct_standalone(@mutable self, deployment: @[u8]) {
     self.construct_deployment(deployment, "");
 }
 
 // Roots are supplied by the embedding alongside the exact deployment. Each
 // root owns its verified Product and Build source bytes in the fixed snapshot.
-machine Main::construct_deployment(&mut self, deployment: &[u8], roots: &[u8]) {
+machine Main::construct_deployment(@mutable self, deployment: @[u8], roots: @[u8]) {
     self.has_builds = 0;
     self.build_count = 0;
     self.compiler.build.location_length = 0;
@@ -96,7 +96,7 @@ machine Main::construct_deployment(&mut self, deployment: &[u8], roots: &[u8]) {
     machine guest_only() {
         transition roots.len == 0 { true -> frame() _ -> self.console.exit_process(3) }
     }
-    machine custody(request: &[u8]) {
+    machine custody(request: @[u8]) {
         transition self.compiler.span_equals(request, 0, request.len, deployment) {
             1 -> frame()
             _ -> self.console.exit_process(3)
@@ -231,49 +231,49 @@ machine Main::construct_deployment(&mut self, deployment: &[u8], roots: &[u8]) {
             _ -> self.console.exit_process(3)
         }
     }
-    machine arena(source: &[u8]) {
+    machine arena(source: @[u8]) {
         transition source.len == self.length {
             true -> entry(source)
             _ -> self.console.exit_process(3)
         }
     }
-    machine entry(source: &[u8]) {
+    machine entry(source: @[u8]) {
         transition self.compiler.parser.sources.identifier(source, self.entry_name) {
             1 -> path_limit(source, 0)
             _ -> self.console.exit_process(3)
         }
     }
-    machine path_limit(source: &[u8], index: i32) {
+    machine path_limit(source: @[u8], index: i32) {
         transition index < self.compiler.parser.sources.unit_count {
             true -> unit_path(source, index)
             _ -> scoped(source)
         }
     }
-    machine scoped(source: &[u8]) {
+    machine scoped(source: @[u8]) {
         transition self.has_builds {
             1 -> check_builds(source)
             _ -> product_entry(source)
         }
     }
-    machine product_entry(source: &[u8]) {
+    machine product_entry(source: @[u8]) {
         transition deployment.len == 0 {
             true -> compile(source)
             _ -> self.console.exit_process(3)
         }
     }
-    machine check_builds(source: &[u8]) {
+    machine check_builds(source: @[u8]) {
         transition (self.compiler.parser.sources.valid(source) == 1) && (self.valid_builds(source) == 1) {
             true -> replay(source, self.compiler.parser.sources.units[self.entry_unit].package)
             _ -> self.console.exit_process(3)
         }
     }
-    machine replay(source: &[u8], requester: i32) {
+    machine replay(source: @[u8], requester: i32) {
         transition self.replay_deployment(source, requester, roots) {
             1 -> resolved(source, self.compiler.build.entry_definition)
             _ -> pending(requester)
         }
     }
-    machine resolved(source: &[u8], entry: OmegaRelativeSpan) {
+    machine resolved(source: @[u8], entry: OmegaRelativeSpan) {
         self.entry_unit = self.compiler.parser.sources.unit_at(entry.start);
         self.entry_name = entry;
         transition deployment.len == 0 {
@@ -281,7 +281,7 @@ machine Main::construct_deployment(&mut self, deployment: &[u8], roots: &[u8]) {
             _ -> process(source)
         }
     }
-    machine process(source: &[u8]) {
+    machine process(source: @[u8]) {
         self.compiler.compile_process_entry(source, self.entry_unit);
         transition true { true -> result() }
     }
@@ -290,13 +290,13 @@ machine Main::construct_deployment(&mut self, deployment: &[u8], roots: &[u8]) {
         // missing coverage at this entry package's selected Build source.
         transition true { true -> refusal(2, self.build_units[self.build_entries[requester]].start, 0) }
     }
-    machine unit_path(source: &[u8], index: i32) {
+    machine unit_path(source: @[u8], index: i32) {
         transition self.namespace_fits(source, self.compiler.parser.sources.units[index].path) {
             1 -> path_limit(source, index + 1)
             _ -> self.console.exit_process(3)
         }
     }
-    machine compile(source: &[u8]) {
+    machine compile(source: @[u8]) {
         self.compiler.compile_set(source, self.entry_unit,
             source[self.entry_name.start..self.entry_name.end]);
         transition true { true -> result() }
@@ -335,7 +335,7 @@ machine Main::construct_deployment(&mut self, deployment: &[u8], roots: &[u8]) {
 // This is a canonical package-relative file path, not a runtime module name.
 // Each component is nonempty and cannot be a traversal. NUL and backslash
 // cannot enter the captured path. Source acquisition supplies its exact bytes.
-machine Main::valid_build_path(&mut self, path: &[u8]) -> i32 {
+machine Main::valid_build_path(@mutable self, path: @[u8]) -> i32 {
     transition true { true -> scan(0, 0) }
     machine scan(start: i32, cursor: i32) {
         transition cursor < path.len {
@@ -363,7 +363,7 @@ machine Main::valid_build_path(&mut self, path: &[u8]) -> i32 {
     }
 }
 
-machine Main::has_build_file(&mut self, source: &[u8], limit: i32, supplier: i32, path: &[u8]) -> i32 {
+machine Main::has_build_file(@mutable self, source: @[u8], limit: i32, supplier: i32, path: @[u8]) -> i32 {
     transition true { true -> scan(0) }
     machine scan(index: i32) {
         transition index < limit {
@@ -379,7 +379,7 @@ machine Main::has_build_file(&mut self, source: &[u8], limit: i32, supplier: i32
     }
 }
 
-machine Main::valid_builds(&mut self, source: &[u8]) -> i32 {
+machine Main::valid_builds(@mutable self, source: @[u8]) -> i32 {
     transition true { true -> unit(0) }
     machine unit(index: i32) {
         transition index < self.build_count {
@@ -388,7 +388,7 @@ machine Main::valid_builds(&mut self, source: &[u8]) -> i32 {
         }
     }
     machine file(index: i32, row: ConstructionBuildSource) {
-        let path: &[u8] = source[row.path.start..row.path.end];
+        let path: @[u8] = source[row.path.start..row.path.end];
         transition (self.valid_build_path(path) == 1) && (self.has_build_file(source, index, row.supplier, path) == 0) {
             true -> unit(index + 1)
             _ -> return 0
@@ -419,7 +419,7 @@ machine Main::valid_builds(&mut self, source: &[u8]) -> i32 {
 // The supported graph has one authored application. Other packages can
 // contribute the ordinary, empty core default. Check each selected Build
 // and require complete scope coverage before publishing any Product code.
-machine Main::checked_application_build(&mut self, source: &[u8], owner: i32) -> i32 {
+machine Main::checked_application_build(@mutable self, source: @[u8], owner: i32) -> i32 {
     transition (self.compiler.parser.sources.dependency_count == 0) &&
         (self.compiler.parser.sources.packages[owner].role == 0) &&
         (self.compiler.parser.sources.unit_count < 512) {
@@ -473,7 +473,7 @@ machine Main::checked_application_build(&mut self, source: &[u8], owner: i32) ->
 
 // One registered Product dependency is covered. The other activated package is
 // the trusted core's empty default. Each authored Build runs in its own scope.
-machine Main::replay_deployment(&mut self, source: &[u8], owner: i32, roots: &[u8]) -> i32 {
+machine Main::replay_deployment(@mutable self, source: @[u8], owner: i32, roots: @[u8]) -> i32 {
     transition self.compiler.parser.sources.dependency_count {
         0 -> return self.checked_application_build(source, owner)
         1 -> graph(self.compiler.parser.sources.dependencies[0])
@@ -556,7 +556,7 @@ machine Main::replay_deployment(&mut self, source: &[u8], owner: i32, roots: &[u
     }
 }
 
-machine Main::chosen_targets(&mut self) -> i32 {
+machine Main::chosen_targets(@mutable self) -> i32 {
     transition true { true -> next(0, 1, 0) }
     machine next(target: i32, bit: i32, chosen: i32) {
         transition target < 6 {
@@ -566,7 +566,7 @@ machine Main::chosen_targets(&mut self) -> i32 {
     }
 }
 
-machine Main::run_scoped_build(&mut self, source: &[u8], row: ConstructionBuildSource, application: i32) -> i32 {
+machine Main::run_scoped_build(@mutable self, source: @[u8], row: ConstructionBuildSource, application: i32) -> i32 {
     let count: i32 = self.compiler.parser.sources.unit_count;
     self.compiler.parser.sources.units[count].package = row.supplier;
     self.compiler.parser.sources.units[count].path = row.path;
@@ -580,7 +580,7 @@ machine Main::run_scoped_build(&mut self, source: &[u8], row: ConstructionBuildS
 
 // External roots use one NUL-terminated canonical relative path per package,
 // in the approved request's package order. An empty or repeated root refuses.
-machine Main::read_package_roots(&mut self, roots: &[u8]) -> i32 {
+machine Main::read_package_roots(@mutable self, roots: @[u8]) -> i32 {
     transition true { true -> root(0, 0) }
     machine root(index: i32, start: i32) {
         transition index == self.compiler.parser.sources.package_count {
@@ -629,7 +629,7 @@ machine Main::read_package_roots(&mut self, roots: &[u8]) -> i32 {
     }
 }
 
-machine Main::root_component_end(&mut self, roots: &[u8], start: i32, end: i32) -> i32 {
+machine Main::root_component_end(@mutable self, roots: @[u8], start: i32, end: i32) -> i32 {
     transition true { true -> next(start) }
     machine next(cursor: i32) {
         transition (cursor < end) && (roots[cursor] != '/') {
@@ -642,7 +642,7 @@ machine Main::root_component_end(&mut self, roots: &[u8], start: i32, end: i32) 
 // The canonical relative locator traverses the remaining requester components
 // with ".." and then copies the supplier suffix. The spelling must agree with
 // the authored path. Other valid path normalizations remain outside this subset.
-machine Main::relative_location(&mut self, roots: &[u8], from: OmegaRelativeSpan, to: OmegaRelativeSpan) -> i32 {
+machine Main::relative_location(@mutable self, roots: @[u8], from: OmegaRelativeSpan, to: OmegaRelativeSpan) -> i32 {
     self.compiler.build.location_length = 0;
     transition true { true -> common(from.start, to.start) }
     machine common(a: i32, b: i32) {
@@ -668,7 +668,7 @@ machine Main::relative_location(&mut self, roots: &[u8], from: OmegaRelativeSpan
     }
 }
 
-machine Main::location_component(&mut self, bytes: &[u8]) -> i32 {
+machine Main::location_component(@mutable self, bytes: @[u8]) -> i32 {
     let count: i32 = self.compiler.build.location_length;
     transition (bytes.len > 0) && (bytes.len <= 4096 - count) { true -> separator(count) _ -> return 0 }
     machine separator(count: i32) {

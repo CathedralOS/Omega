@@ -31,7 +31,7 @@ machine diagnostic_tag(code: OmegaLexDiagnosticCode) -> i32 {
     }
 }
 
-machine Main::observe(&mut self) {
+machine Main::observe(@mutable self) {
     self.console.write_byte(self.scanner.accepted);
     self.console.write_byte(self.scanner.has_token);
     self.console.write_byte(self.scanner.internal_failure);
@@ -57,7 +57,7 @@ machine Main::observe(&mut self) {
 }
 
 // Each input record contains length, cursor, and that many source bytes.
-machine Main::main(&mut self) {
+machine Main::main(@mutable self) {
     transition true { true -> record() }
     machine record() {
         let length: i32 = self.console.read_byte();
@@ -79,7 +79,7 @@ machine Main::main(&mut self) {
         transition true { true -> read(length, offset, index + 1) }
     }
     machine scan(length: i32, offset: i32) {
-        let source: &[u8] = self.bytes[0..length];
+        let source: @[u8] = self.bytes[0..length];
         self.inspect(source, offset);
         transition true { true -> record() }
     }

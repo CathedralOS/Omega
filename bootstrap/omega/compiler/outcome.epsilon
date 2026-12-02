@@ -263,7 +263,7 @@ machine omega_saturating_i32_sum(left: i32, right: i32) -> i32 {
 // fixed header's own section extents. Returns the Incomplete resource code
 // to publish, 0 when both declared extents fit, and -1 when no frame
 // completed admission.
-machine OmegaRequestEnvelope::extent_resource(&mut self) -> i32 {
+machine OmegaRequestEnvelope::extent_resource(@mutable self) -> i32 {
     transition self.complete {
         1 -> check_subject()
         _ -> return -1
@@ -294,7 +294,7 @@ data OmegaOutcomeFrame {
     encoded: i32;
 }
 
-machine OmegaOutcomeFrame::write_u32(&mut self, offset: i32, value: i32) {
+machine OmegaOutcomeFrame::write_u32(@mutable self, offset: i32, value: i32) {
     self.bytes[offset] = value & 255;
     self.bytes[offset + 1] = (value >> 8) & 255;
     self.bytes[offset + 2] = (value >> 16) & 255;
@@ -302,7 +302,7 @@ machine OmegaOutcomeFrame::write_u32(&mut self, offset: i32, value: i32) {
     return;
 }
 
-machine OmegaOutcomeFrame::write_u64(&mut self, offset: i32, value: i32) {
+machine OmegaOutcomeFrame::write_u64(@mutable self, offset: i32, value: i32) {
     self.write_u32(offset, value);
     self.write_u32(offset + 4, 0);
     return;
@@ -317,7 +317,7 @@ machine OmegaOutcomeFrame::write_u64(&mut self, offset: i32, value: i32) {
 // carries canonical package/source-unit ordinals. Public quantities are
 // nonnegative i32 values, so their physical u64 high words are zero.
 machine OmegaOutcomeFrame::encode(
-    &mut self,
+    @mutable self,
     tag: i32,
     space: i32,
     code: i32,
@@ -422,7 +422,7 @@ machine OmegaOutcomeFrame::encode(
         }
     }
 
-    machine write_identity(index: i32, identity: &[u8]) {
+    machine write_identity(index: i32, identity: @[u8]) {
         self.bytes[index] = identity[index];
         transition index + 1 < identity.len {
             true -> write_identity(index + 1, identity)

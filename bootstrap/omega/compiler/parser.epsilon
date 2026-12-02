@@ -18,8 +18,8 @@
 // Rich valid syntax stops as Incomplete rather than becoming a false Omega
 // rejection. Later grammar slices extend this machine.
 machine OmegaParser::parse_view(
-    &mut self,
-    source: &[u8]
+    @mutable self,
+    source: @[u8]
 ) {
     self.sources.single(source.len);
     self.parse_set(source);
@@ -27,7 +27,7 @@ machine OmegaParser::parse_view(
 
 // A lexer keyword can name an ordinary declaration. The self forms retain
 // their separate receiver/type meaning wherever a machine name is required.
-machine OmegaParser::ordinary_name_token(&mut self) -> i32 {
+machine OmegaParser::ordinary_name_token(@mutable self) -> i32 {
     transition self.scan.token_kind {
         OmegaTokenKind::Identifier -> return 1
         OmegaTokenKind::Keyword -> keyword()
@@ -44,7 +44,7 @@ machine OmegaParser::ordinary_name_token(&mut self) -> i32 {
 
 // Only live row counts confer access to parser storage. The sealed source set
 // and its package graph survive a reset between construction units.
-machine OmegaParser::reset_syntax(&mut self) {
+machine OmegaParser::reset_syntax(@mutable self) {
     self.root_count = 0;
     self.domain_count = 0;
     self.implementation_count = 0;
@@ -98,7 +98,7 @@ machine OmegaParser::reset_syntax(&mut self) {
 // Unit parsing appends into the same arenas only after independent lexical
 // preflight. All retained spans stay absolute; lookup recovers their exact
 // source owner from the admitted disjoint ranges.
-machine OmegaParser::parse_set(&mut self, source: &[u8]) {
+machine OmegaParser::parse_set(@mutable self, source: @[u8]) {
     self.reset_syntax();
     transition self.sources.valid(source) {
         1 -> unit(0)
@@ -136,7 +136,7 @@ machine OmegaParser::parse_set(&mut self, source: &[u8]) {
 
 // The request supplies the complete logical filename. Directory components
 // identify a file and never enter its source name table.
-machine OmegaParser::retain_unit_namespace(&mut self, source: &[u8], index: i32,
+machine OmegaParser::retain_unit_namespace(@mutable self, source: @[u8], index: i32,
     path: OmegaRelativeSpan) {
     self.sources.units[index].is_root_file = 1;
     self.status = OmegaParserStatus::Complete;
@@ -191,7 +191,7 @@ machine OmegaParser::retain_unit_namespace(&mut self, source: &[u8], index: i32,
 
 // File aliases and declarations share the namespace of builtin types. The integer family
 // includes bare i/u and every decimal width, even an unsupported width.
-machine OmegaParser::reserved_namespace(&mut self, source: &[u8], start: i32, end: i32) -> i32 {
+machine OmegaParser::reserved_namespace(@mutable self, source: @[u8], start: i32, end: i32) -> i32 {
     transition (source[start] == 'i') || (source[start] == 'u') {
         true -> digits(start + 1)
         _ -> fixed()
@@ -230,7 +230,7 @@ machine OmegaParser::reserved_namespace(&mut self, source: &[u8], start: i32, en
 
 // Keep the first coordinate so construction can report the source obligation
 // while the bootstrap compiler lacks stored-loan evidence.
-machine OmegaParser::mark_data_lifetime(&mut self, coordinate: i32) {
+machine OmegaParser::mark_data_lifetime(@mutable self, coordinate: i32) {
     transition self.first_data_lifetime < 0 {
         true -> mark()
         _ -> return
@@ -238,7 +238,7 @@ machine OmegaParser::mark_data_lifetime(&mut self, coordinate: i32) {
     machine mark() { self.first_data_lifetime = coordinate; }
 }
 
-machine OmegaParser::append_unit(&mut self, source: &[u8], unit_start: i32) {
+machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) {
     self.cursor = unit_start;
     self.item_start = unit_start;
     self.first_member = 0;
@@ -11888,7 +11888,7 @@ machine OmegaParser::append_unit(&mut self, source: &[u8], unit_start: i32) {
 }
 
 machine OmegaParser::write_path_expression(
-    &mut self, first_member: i32, member_count: i32, kind: OmegaPathExpressionKind,
+    @mutable self, first_member: i32, member_count: i32, kind: OmegaPathExpressionKind,
     starts_at_self: i32, name_member_count: i32
 ) {
     self.expressions[self.expression_count].kind = OmegaExpressionKind::Path;
@@ -11903,7 +11903,7 @@ machine OmegaParser::write_path_expression(
 
 // Both expression frames and direct transition results retain the same Boolean
 // syntax node. Callers check the expression arena before entering this writer.
-machine OmegaParser::append_boolean_expression(&mut self, value: i32) {
+machine OmegaParser::append_boolean_expression(@mutable self, value: i32) {
     self.expression_result = self.expression_count;
     self.expression_result_start = self.scan.token_start;
     self.expression_end = self.scan.token_end;
@@ -11926,7 +11926,7 @@ data OmegaParserScanResult {
 
 // append_unit has validated this source view. Advance the cursor past trivia
 // and leave the next token in self.scan for the active grammar continuation.
-machine OmegaParser::scan_significant_token(&mut self, source: &[u8]) -> OmegaParserScanResult {
+machine OmegaParser::scan_significant_token(@mutable self, source: @[u8]) -> OmegaParserScanResult {
     transition true { true -> scan() }
     machine scan() {
         self.scan.scan_preflighted_stage(source, self.cursor);
@@ -12009,7 +12009,7 @@ machine OmegaParser::scan_significant_token(&mut self, source: &[u8]) -> OmegaPa
 
 // A concrete carrier spells a sign letter followed by a canonical positive
 // decimal u64 width. The bare letters denote unbounded integer carriers.
-machine omega_integer_suffix(spelling: &[u8], maximum_width: &[u8]) -> i32 {
+machine omega_integer_suffix(spelling: @[u8], maximum_width: @[u8]) -> i32 {
     transition (spelling.len >= 1) && (spelling.len <= maximum_width.len + 1) {
         true -> sign()
         _ -> return 0

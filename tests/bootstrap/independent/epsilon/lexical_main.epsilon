@@ -1,4 +1,4 @@
-machine Main::main(&mut self) {
+machine Main::main(@mutable self) {
     transition true {
         true -> step(self.console.read_byte())
         _ -> return

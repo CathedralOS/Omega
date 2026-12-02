@@ -1,4 +1,4 @@
-machine Main::inspect(&mut self, source: &[u8], offset: i32) {
+machine Main::inspect(@mutable self, source: @[u8], offset: i32) {
     self.scanner.scan_at(source, offset);
     transition self.scanner.has_token {
         1 -> check_kind()
