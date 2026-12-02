@@ -124,6 +124,7 @@ fn scope(module: TerminalModule, target: &str) -> Result<TargetReach, NativeExec
         entry_call: None,
         adapters: &[],
         callbacks: &[],
+        extra_roots: &[],
     })
 }
 
@@ -455,6 +456,7 @@ fn emission_records_a_callback_only_when_its_registrar_runs() {
             entry_call: None,
             adapters: &[],
             callbacks: &occurrences,
+            extra_roots: &[],
         })
         .unwrap();
         let expected = if reached {
