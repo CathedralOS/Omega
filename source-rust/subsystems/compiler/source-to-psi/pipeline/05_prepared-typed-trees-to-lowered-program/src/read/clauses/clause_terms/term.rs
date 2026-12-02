@@ -2480,6 +2480,50 @@ impl Program<'_> {
             }
             return Ok(selected);
         }
+        if let ExpressionNode::StructLiteral(literal) = table.expression(expression)
+            && literal.case_symbol.is_none()
+            && matches!(usage, ClauseUse::Value(_))
+        {
+            let application = [
+                literal.application_type,
+                table.constructed_value_type_reference(expression),
+            ]
+            .into_iter()
+            .find(|reference| reference.is_valid());
+            let constructed = match application {
+                Some(reference) => self.value_type(id, reference)?,
+                None => self.record(id, literal.type_symbol)?,
+            };
+            let ValueType::Record(record, ..) = constructed else {
+                return Err(unavailable("clause record literal of a scalar type"));
+            };
+            let declared: Vec<ValueType> = self
+                .data_type(id, record)?
+                .fields()
+                .iter()
+                .map(|field| field.value_type)
+                .collect();
+            let mut fields: Vec<Option<ClauseTerm>> = (0..declared.len()).map(|_| None).collect();
+            for authored in table.struct_fields(literal.fields) {
+                let position = self.field_position(
+                    id,
+                    record,
+                    authored.field_symbol,
+                    Unserved::Contract("record literal names a field outside the record"),
+                )?;
+                let expected = declared.get(position).copied();
+                let term =
+                    self.clause_term(id, scope, authored.value, ClauseUse::Value(expected))?;
+                if fields[position].replace(term).is_some() {
+                    return Err(unavailable("clause record literal names a field twice"));
+                }
+            }
+            let fields = fields
+                .into_iter()
+                .collect::<Option<Vec<_>>>()
+                .ok_or_else(|| unavailable("clause record literal misses a field"))?;
+            return Ok(ClauseTerm::Constructed(constructed, fields));
+        }
         let ExpressionNode::Call(call) = table.expression(expression) else {
             return Err(unavailable("clause application lost its selected call"));
         };

@@ -70,6 +70,7 @@ use typed_trees::data_applications;
 use typed_trees::static_operand_binding::{Identity, Served, Stop, unserved};
 
 mod application;
+mod applied_conformances;
 mod callable_binder;
 mod copy;
 mod finite_families;
@@ -144,6 +145,21 @@ pub(crate) fn prepare_selected(
     // Each closed quotient application selects its relation and conformance
     // first, so the rows generated for it are visited in turn below.
     quotients::close(program, &mut generated_propositions);
+    applied_conformances::close_declared_applications(program, &mut generated).map_err(
+        |reason| {
+            let detail = match reason {
+                Stop::Unserved(reason) => reason.into_owned(),
+                Stop::Rejected(reason) => reason,
+                Stop::Defect(reason) => reason.to_owned(),
+            };
+            vec![
+                Diagnostic::error(format!(
+                    "cannot prepare applied implementation argument: {detail}"
+                ))
+                .with_refusal_kind(PreparationRefusalKind::SelectedProviderPreparationFailed),
+            ]
+        },
+    )?;
     let mut captures = crate::source_state::NamedConformanceCaptureIndex::new(program);
     for (holder, site) in type_expressions::call_sites(program) {
         prepare_site(program, holder, site, &mut generated, &mut captures, true)?;
@@ -370,6 +386,7 @@ struct Generated {
 #[derive(Default)]
 struct GeneratedMachines {
     applications: std::collections::BTreeMap<std::cmp::Reverse<ApplicationKey>, Generated>,
+    conformances: std::collections::BTreeMap<std::cmp::Reverse<ApplicationKey>, SymbolHandle>,
 }
 
 impl GeneratedMachines {
@@ -389,6 +406,24 @@ impl GeneratedMachines {
         match self.applications.entry(key) {
             Entry::Occupied(entry) => Ok(entry.into_mut()),
             Entry::Vacant(entry) => Ok(entry.insert(generate()?)),
+        }
+    }
+
+    fn get_or_generate_conformance(
+        &mut self,
+        template: SymbolHandle,
+        arguments: Vec<Identity>,
+        generate: impl FnOnce() -> Served<SymbolHandle>,
+    ) -> Served<SymbolHandle> {
+        use std::collections::btree_map::Entry;
+        let key = std::cmp::Reverse(ApplicationKey {
+            template: symbol_order(template),
+            requirement: None,
+            arguments,
+        });
+        match self.conformances.entry(key) {
+            Entry::Occupied(entry) => Ok(*entry.get()),
+            Entry::Vacant(entry) => Ok(*entry.insert(generate()?)),
         }
     }
 }

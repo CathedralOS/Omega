@@ -217,6 +217,23 @@ pub(super) fn serve(
             ));
         }
     }
+    let supplying_owner = program
+        .expression_table
+        .static_machine_application(applied.application)
+        .lexical_owner;
+    if super::applied_conformances::close_static_arguments(
+        program,
+        &mut arguments,
+        supplying_owner,
+        generated,
+    )? {
+        program
+            .expression_table
+            .set_static_machine_application_arguments(applied.application, &arguments);
+        if let Some(call) = site.static_fields_mut(program) {
+            *call.arguments = arguments.clone().into_boxed_slice();
+        }
+    }
     let allow_runtime_values = !matches!(site, Site::MachineValue(_));
     match specialize_application_with_mode(
         program,
@@ -311,13 +328,27 @@ fn specialize_application_with_mode(
         .expression_table
         .static_machine_application(application)
         .lexical_owner;
+    let supplying_is_generic = program
+        .machine_by_symbol(supplying_owner)
+        .is_some_and(|machine| !program.machine_callable_parameters(machine).is_empty());
     let mut operands = Vec::with_capacity(parameters.len());
     for (parameter, argument) in parameters.iter().zip(arguments.iter()) {
         if matches!(parameter.kind, TypeParameterKind::Proof { .. }) {
             continue;
         }
         let operand =
-            Operand::read_after(program, parameter, argument, supplying_owner, &operands)?;
+            match Operand::read_after(program, parameter, argument, supplying_owner, &operands) {
+                Ok(operand) => operand,
+                Err(Stop::Unserved(_))
+                    if supplying_is_generic
+                        && !crate::source_state::domain::static_argument_is_closed(
+                            program, argument,
+                        ) =>
+                {
+                    return Ok(None);
+                }
+                Err(stop) => return Err(stop),
+            };
         if !allow_runtime_values
             && matches!(
                 operand.value,

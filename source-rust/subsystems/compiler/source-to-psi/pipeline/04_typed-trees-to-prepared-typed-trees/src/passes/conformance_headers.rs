@@ -1,5 +1,40 @@
 use crate::source_state::{TypedTrees, signature, trait_definition::AppliedTraitScope};
 
+/// Prepare closed requirement headers for a single concrete conformance right
+/// after it is synthesized, so static-record operands referencing it during
+/// specialization can immediately resolve its applied member signatures.
+pub(crate) fn prepare_for_conformance(
+    program: &mut TypedTrees,
+    symbol: symbols::SymbolHandle,
+) -> Result<(), &'static str> {
+    let mut requests = Vec::new();
+    if let Some(conformance) = program.conformance_by_symbol(symbol)
+        && conformance.type_parameters.is_empty()
+        && conformance.lifetime_parameters.is_empty()
+        && let Some(root) = AppliedTraitScope::from_conformance(program, conformance)
+    {
+        for row in &conformance.rows {
+            let Some(receiver) = root.declaring_scope(program, row.declaring_trait) else {
+                continue;
+            };
+            if let Some((owner, required)) = program.trait_machine_signature(row.requirement)
+                && owner.symbol == receiver.declaration.symbol
+                && required.type_parameters.is_empty()
+                && !receiver.keeps_declared_signatures(program)
+                && program.require_receiving_trait_operands(&receiver).is_ok()
+            {
+                requests.push((
+                    receiver.environment(),
+                    receiver.argument_owner,
+                    required.symbol,
+                    required.name.clone(),
+                ));
+            }
+        }
+    }
+    instantiate_requests(program, requests)
+}
+
 /// A concrete conformance supplies its required header even when no
 /// source call enters the member. Close the same requirement as an
 /// explicit call using the row's declaring (possibly inherited) scope.
@@ -32,7 +67,6 @@ pub(crate) fn prepare(program: &mut TypedTrees) -> Result<(), &'static str> {
             };
             if let Some((owner, required)) = program.trait_machine_signature(row.requirement)
                 && owner.symbol == receiver.declaration.symbol
-                && (owner.is_boundary || root.declaration.is_boundary)
             {
                 request(receiver, required);
             }
@@ -53,6 +87,18 @@ pub(crate) fn prepare(program: &mut TypedTrees) -> Result<(), &'static str> {
             }
         }
     }
+    instantiate_requests(program, requests)
+}
+
+fn instantiate_requests(
+    program: &mut TypedTrees,
+    requests: Vec<(
+        crate::source_state::trait_definition::TraitApplicationEnvironment,
+        symbols::SymbolHandle,
+        symbols::SymbolHandle,
+        crate::source_state::name::Identifier,
+    )>,
+) -> Result<(), &'static str> {
     for (environment, supplying_owner, required, name) in requests {
         let receiver = environment
             .scope(program)

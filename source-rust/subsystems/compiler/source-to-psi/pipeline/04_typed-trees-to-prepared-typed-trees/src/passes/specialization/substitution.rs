@@ -143,6 +143,47 @@ pub(super) fn substitute_values(
         let node = value.expression(program)?;
         *program.expression_table.expression_mut(handle) = node;
     }
+    // Fold field projections over newly materialized struct literals (such as
+    // `Setting.minimum` after `Setting` becomes `Configuration { minimum: 7 }`)
+    // so both contract clauses and bodies see the projected field value directly.
+    loop {
+        let projections = program
+            .expression_table
+            .iter_expressions_from(expression_start)
+            .filter_map(|(handle, node)| {
+                let ExpressionNode::Member(member) = node else {
+                    return None;
+                };
+                let ExpressionNode::StructLiteral(literal) =
+                    program.expression_table.expression(member.receiver)
+                else {
+                    return None;
+                };
+                if literal.case_symbol.is_some() {
+                    return None;
+                }
+                let field_symbol = member.selection.field_symbol();
+                let field_name = member.member.as_str();
+                let field = program
+                    .expression_table
+                    .struct_fields(literal.fields)
+                    .iter()
+                    .find(|field| {
+                        (field_symbol.is_valid() && field.field_symbol == field_symbol)
+                            || (!field_name.is_empty() && field.name.as_str() == field_name)
+                    })?;
+                Some((handle, field.value))
+            })
+            .collect::<Vec<_>>();
+        if projections.is_empty() {
+            break;
+        }
+        for (handle, field_value) in projections {
+            let copied = program.expression_table.copy_graph(None, field_value);
+            let node = program.expression_table.expression(copied.root).clone();
+            *program.expression_table.expression_mut(handle) = node;
+        }
+    }
     Ok(())
 }
 
@@ -223,6 +264,64 @@ pub(super) fn substituted_const_int(
             program.expression_table.display_name(expression)
         ))),
     }
+}
+
+/// Folds a struct literal const expression (such as `Configuration { minimum: Base + 4 }`)
+/// once enclosing value parameters are supplied, producing a new struct literal
+/// whose fields carry their closed values.
+pub(super) fn substituted_const_struct(
+    program: &mut TypedTrees,
+    expression: ExpressionHandle,
+    operands: &[Operand],
+) -> Served<Option<ExpressionHandle>> {
+    use crate::source_state::expression::TableStructLiteralField;
+    if !program.expression_table.expression_is_valid(expression) {
+        return Ok(None);
+    }
+    let ExpressionNode::StructLiteral(literal) =
+        program.expression_table.expression(expression).clone()
+    else {
+        return Ok(None);
+    };
+    let written_fields = program
+        .expression_table
+        .struct_fields(literal.fields)
+        .to_vec();
+    let mut folded_fields = Vec::with_capacity(written_fields.len());
+    let mut changed = false;
+    for field in written_fields {
+        let value = if let Some(integer) = substituted_const_int(program, field.value, operands)? {
+            changed = true;
+            program
+                .expression_table
+                .insert(ExpressionNode::Integer(integer))
+        } else if let Some(nested) = substituted_const_struct(program, field.value, operands)? {
+            changed = true;
+            nested
+        } else if matches!(
+            program.expression_table.expression(field.value),
+            ExpressionNode::Boolean(_)
+        ) {
+            field.value
+        } else {
+            return Ok(None);
+        };
+        folded_fields.push(TableStructLiteralField {
+            name: field.name,
+            field_symbol: field.field_symbol,
+            value,
+        });
+    }
+    if !changed {
+        return Ok(None);
+    }
+    let mut folded = literal;
+    folded.fields = program.expression_table.insert_struct_fields(folded_fields);
+    Ok(Some(
+        program
+            .expression_table
+            .insert(ExpressionNode::StructLiteral(folded)),
+    ))
 }
 
 /// Points each copied call through an implementation parameter at the
@@ -531,16 +630,26 @@ fn replace_static_arguments(
             && let TypeReferenceNode::ConstExpression(expression) = *program
                 .type_reference_table
                 .type_reference(argument.type_reference)
-            && let Some(literal) = substituted_const_int(program, expression, operands)?
         {
-            argument.type_reference = TypeReferenceHandle::invalid();
-            argument.const_literal = Some(literal);
-            argument.symbol = SymbolHandle::invalid();
-            argument.path = Box::default();
-            argument.type_reference = program
-                .static_operand_type_reference(argument)
-                .map_err(Stop::Defect)?;
-            continue;
+            if let Some(literal) = substituted_const_int(program, expression, operands)? {
+                argument.type_reference = TypeReferenceHandle::invalid();
+                argument.const_literal = Some(literal);
+                argument.symbol = SymbolHandle::invalid();
+                argument.path = Box::default();
+                argument.type_reference = program
+                    .static_operand_type_reference(argument)
+                    .map_err(Stop::Defect)?;
+                continue;
+            }
+            if let Some(folded) = substituted_const_struct(program, expression, operands)? {
+                argument.symbol = SymbolHandle::invalid();
+                argument.path = Box::default();
+                argument.const_literal = None;
+                argument.type_reference = program
+                    .type_reference_table
+                    .insert(TypeReferenceNode::ConstExpression(folded));
+                continue;
+            }
         }
         if let Some(application) = &mut argument.application {
             replace_static_arguments(program, &mut application.arguments, operands, substitutions)?;
