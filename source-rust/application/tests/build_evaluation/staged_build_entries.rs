@@ -550,7 +550,7 @@ machine main() crashes? Trap {
         _ -> fail()
     }
     machine ok() {}
-    machine fail() { crash Trap; }
+    machine fail() crashes Trap { crash Trap; }
 }"#,
             ),
         ],

@@ -213,7 +213,7 @@ machine emit(value: u8) reaches |process_authority|::StandardOutput {{
 data ObserveRegisterTest = machine(view: @mutable Registers) -> u8 reaches none crashes? Trap;
 machine observe_value_and_field<const Test: ObserveRegisterTest>()
 reaches |process_authority|::StandardOutput
-crashes Trap
+crashes? Trap
 {{
     let mutable fixture: Registers = Registers {{ status: 41u32, transmit: 3u8 }};
     let returned: u8 = Test(@mutable fixture);

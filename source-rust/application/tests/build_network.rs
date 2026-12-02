@@ -177,7 +177,7 @@ fn consumer(name: &str, children: &[(&str, bool)]) -> String {
         };
         body.push_str(&format!(r#"
     let child{index}: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path {{ location: "../{child}" }}){option});
-    suspend Build::prepare_dependency(builder, child{index});"#));
+    suspends? Build::prepare_dependency(builder, child{index});"#));
     }
     format!(
         r#"use {{omega}}/build/dependency.omg as dependency;
@@ -726,12 +726,12 @@ fn a_missing_network_grant_names_the_denied_registration_of_the_same_source() {
         let fixture = Fixture::new();
         fixture.package("shared", &sender("shared"));
         let await_board = if prepare {
-            "suspend Build::prepare_dependency(b, board);"
+            "suspends? Build::prepare_dependency(b, board);"
         } else {
             ""
         };
         let await_preview = if prepare {
-            "suspend Build::prepare_dependency(b, preview);"
+            "suspends? Build::prepare_dependency(b, preview);"
         } else {
             ""
         };

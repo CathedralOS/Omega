@@ -110,7 +110,7 @@ machine build(builder: @mutable BuildPlan) blocks? crashes? Trap {
         std::fs::write(
             root.join("main.omg"),
             format!(
-                "use {import};\npublic machine main() crashes Trap {{\n\
+                "use {import};\npublic machine main() crashes? Trap {{\n\
                    transition |api|::value() == 37 {{ true -> passed(), _ -> failed() }}\n\
                    machine passed() {{}}\n\
                    machine failed() crashes Trap {{ crash Trap; }}\n}}"

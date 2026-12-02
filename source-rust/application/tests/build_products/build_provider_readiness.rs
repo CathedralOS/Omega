@@ -120,7 +120,7 @@ fn the_installed_provider_survives_a_product_dependency_wait() {
     let read = "    let observed: address = |image|::ProgramImage::retained_suffix_start();";
     let wait = r#"    let request: DependencyDescription = |dependency|::from_source(Source::Path { location: "product" });
     let registration: DependencyRegistration = Build::dependency(builder, request);
-    suspend Build::prepare_dependency(builder, registration);"#;
+    suspends? Build::prepare_dependency(builder, registration);"#;
     for read_first in [false, true] {
         let (prior, guard) = if read_first {
             (

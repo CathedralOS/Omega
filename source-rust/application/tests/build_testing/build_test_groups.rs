@@ -20,12 +20,12 @@ use super::project;
 
 const TESTS: &str = "trait Tests {
     machine arithmetic()
-        crashes Trap;
+        crashes? Trap;
 }
 
 machine addition_is_correct()
 satisfies Tests::arithmetic
-crashes Trap
+crashes? Trap
 {
     transition 2u32 + 3u32 != EXPECTED {
         true -> failed(),
@@ -41,7 +41,7 @@ crashes Trap
 
 machine subtraction_is_correct()
 satisfies Tests::arithmetic
-crashes Trap
+crashes? Trap
 {
     transition 5u32 - 3u32 != 2u32 {
         true -> failed(),

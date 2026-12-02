@@ -1,7 +1,7 @@
 trait Checks { machine modify(view: @mutable Registers) crashes? Trap; }
 data Registers { status: u32; transmit: u8; }
 
-machine edit(view: @mutable Registers) satisfies Checks::modify {
+machine edit(view: @mutable Registers) satisfies Checks::modify crashes? Trap {
     transition view.status == 41u32 && view.transmit == 3u8 {
         true -> write_value(view),
         _ -> fail()
@@ -10,7 +10,7 @@ machine edit(view: @mutable Registers) satisfies Checks::modify {
     machine fail() crashes? Trap { crash Trap; }
 }
 
-machine second(view: @mutable Registers) satisfies Checks::modify {
+machine second(view: @mutable Registers) satisfies Checks::modify crashes? Trap {
     transition view.status == 41u32 && view.transmit == 3u8 {
         true -> write_value(view),
         _ -> fail()
@@ -21,7 +21,7 @@ machine second(view: @mutable Registers) satisfies Checks::modify {
 
 data RegisterTest = machine(view: @mutable Registers) crashes? Trap;
 machine registers_fixture<const Test: RegisterTest>()
-crashes Trap
+crashes? Trap
 {
     let mutable fixture: Registers = Registers { status: 41u32, transmit: 3u8 };
     Test(@mutable fixture);

@@ -31,12 +31,12 @@ machine read_case(kind: cell) -> i32 {
     read(local, item, kind)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition read_case(cell::Stored) == 7 && read_case(cell::Supplied) == 9 {
         true -> done(), _ -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 "#,
     );
