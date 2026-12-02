@@ -37,7 +37,7 @@ machine main() reaches |process_exit|::ProcessExit + |process_authority|::Standa
             false -> calculate(sites, activity, bond, topology)
         }
     }
-    machine trailing(sites: i32, activity: i32, bond: i32, topology: i32) blocks? {
+    machine trailing(sites: i32, activity: i32, bond: i32, topology: i32) blocks? terminates? {
         let extra: i32 = blocks? input_byte();
         transition extra == -1 {
             true -> calculate(sites, activity, bond, topology),
