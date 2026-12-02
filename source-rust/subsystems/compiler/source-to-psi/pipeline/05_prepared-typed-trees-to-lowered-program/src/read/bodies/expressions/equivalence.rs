@@ -82,6 +82,16 @@ fn same_under_captures(
             (ExpressionKind::Not(a), ExpressionKind::Not(b))
             | (ExpressionKind::BitwiseNot(a), ExpressionKind::BitwiseNot(b))
             | (ExpressionKind::Requalify(a), ExpressionKind::Requalify(b)) => both(a, b),
+            (
+                ExpressionKind::CheckIndexCompatibility {
+                    operand: a,
+                    equalities: a_eq,
+                },
+                ExpressionKind::CheckIndexCompatibility {
+                    operand: b,
+                    equalities: b_eq,
+                },
+            ) => a_eq == b_eq && both(a, b),
             // The same operand converted to the same carrier.
             (ExpressionKind::Cast(a), ExpressionKind::Cast(b)) => both(a, b),
             (
@@ -271,6 +281,7 @@ fn same_under_captures(
                 | ExpressionKind::BitwiseNot(_)
                 | ExpressionKind::Cast(_)
                 | ExpressionKind::Requalify(_)
+                | ExpressionKind::CheckIndexCompatibility { .. }
                 | ExpressionKind::Establish { .. }
                 | ExpressionKind::RequireValueIndices { .. }
                 | ExpressionKind::ShortCircuit { .. }

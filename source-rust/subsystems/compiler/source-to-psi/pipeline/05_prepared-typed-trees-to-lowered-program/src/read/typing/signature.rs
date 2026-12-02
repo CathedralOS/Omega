@@ -445,7 +445,10 @@ impl Program<'_> {
                 use terminal_check_tables::mathematics::OperandLaw;
                 let over = match law {
                     OperandLaw::Distributes { over, .. } => Some(over),
-                    OperandLaw::Commutes | OperandLaw::Associates { .. } => None,
+                    OperandLaw::Commutes
+                    | OperandLaw::Associates { .. }
+                    | OperandLaw::Identity { .. }
+                    | OperandLaw::ConstantAlias { .. } => None,
                 };
                 if conforms(operation) && over.is_none_or(conforms) {
                     licenses.push(OperandLicense {

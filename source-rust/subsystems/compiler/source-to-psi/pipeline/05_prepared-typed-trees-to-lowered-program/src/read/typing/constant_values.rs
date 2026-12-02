@@ -386,8 +386,9 @@ impl Program<'_> {
         // Each declared domain was added by an `as +D` entry that the cast
         // reader judged; the value is the operand beneath those entries.
         let mut leaf = materialized;
-        while let ExpressionKind::Requalify(operand) | ExpressionKind::Establish { operand, .. } =
-            &leaf.kind
+        while let ExpressionKind::Requalify(operand)
+        | ExpressionKind::Establish { operand, .. }
+        | ExpressionKind::CheckIndexCompatibility { operand, .. } = &leaf.kind
         {
             leaf = operand;
         }

@@ -838,16 +838,21 @@ impl Program<'_> {
         }
         let mut elements = Vec::with_capacity(supplied.len());
         for handle in supplied {
-            let element = self.expression(machine, slots, *handle, Some(declared))?;
+            let mut element = self.expression(machine, slots, *handle, Some(declared))?;
             if !self.agrees(element.result, Some(declared)) {
-                return Err(self.mistyped(
-                    machine,
-                    element.source,
-                    crate::read::rejections::Destination::ArrayElement,
-                    Some(declared),
-                    element.result,
-                    "array literal element",
-                ));
+                match self.transport_record_expression(machine, element, declared) {
+                    Ok(transported) => element = transported,
+                    Err(element) => {
+                        return Err(self.mistyped(
+                            machine,
+                            element.source,
+                            crate::read::rejections::Destination::ArrayElement,
+                            Some(declared),
+                            element.result,
+                            "array literal element",
+                        ));
+                    }
+                }
             }
             elements.push(element);
         }

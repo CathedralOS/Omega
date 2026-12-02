@@ -378,27 +378,43 @@ impl Program<'_> {
             }
             ArmsDeliver::Expected(earlier) => {
                 let Some(joined) = self.join_match_arm_type(id, earlier, value_type, false) else {
-                    return Err(self.mistyped(
-                        id,
-                        delivered_at(&value),
-                        crate::read::rejections::Destination::MatchArm,
-                        Some(earlier),
-                        value.result,
-                        "match arm value type",
-                    ));
+                    match self.transport_record_expression(id, value, earlier) {
+                        Ok(transported) => {
+                            *result = ArmsDeliver::Expected(earlier);
+                            return Ok(transported);
+                        }
+                        Err(value) => {
+                            return Err(self.mistyped(
+                                id,
+                                delivered_at(&value),
+                                crate::read::rejections::Destination::MatchArm,
+                                Some(earlier),
+                                value.result,
+                                "match arm value type",
+                            ));
+                        }
+                    }
                 };
                 ArmsDeliver::Expected(joined)
             }
             ArmsDeliver::Inferred(earlier) => {
                 let Some(joined) = self.join_match_arm_type(id, earlier, value_type, true) else {
-                    return Err(self.mistyped(
-                        id,
-                        delivered_at(&value),
-                        crate::read::rejections::Destination::MatchArm,
-                        Some(earlier),
-                        value.result,
-                        "match arm value type",
-                    ));
+                    match self.transport_record_expression(id, value, earlier) {
+                        Ok(transported) => {
+                            *result = ArmsDeliver::Inferred(earlier);
+                            return Ok(transported);
+                        }
+                        Err(value) => {
+                            return Err(self.mistyped(
+                                id,
+                                delivered_at(&value),
+                                crate::read::rejections::Destination::MatchArm,
+                                Some(earlier),
+                                value.result,
+                                "match arm value type",
+                            ));
+                        }
+                    }
                 };
                 ArmsDeliver::Inferred(joined)
             }

@@ -28,7 +28,7 @@ impl Program<'_> {
             .find(|row| {
                 row.source.owns_realization()
                     && row.realization_machine == member
-                    && row.requirement == selected
+                    && (row.requirement == selected || row.realization_machine == selected)
             })
             .map(|row| (row.requirement, conformance.symbol))
     }
@@ -142,7 +142,7 @@ impl Program<'_> {
     /// (contracts.md, "Equality bridges and comparison facts": "Recognize
     /// the checked law's form and exact applied equality row, not its name
     /// or another visible implementation for the same `T`").
-    pub(super) fn closed_conformance_requirement(
+    pub(in crate::read) fn closed_conformance_requirement(
         &self,
         supplier: SymbolHandle,
         requirement: SymbolHandle,
@@ -299,7 +299,7 @@ impl Program<'_> {
         Ok(Some(Proposition::DeclarationIdentity(identity)))
     }
 
-    pub(super) fn selected_clause_declaration(
+    pub(in crate::read) fn selected_clause_declaration(
         &self,
         id: MachineId,
         supplier: SymbolHandle,
@@ -344,7 +344,7 @@ impl Program<'_> {
     /// operation, what a call of the row's member returns: the operation
     /// applied to the member's own formals. Use the member's entry values
     /// for scalar inputs and its places for shared loans.
-    pub(super) fn record_applied_operation(
+    pub(in crate::read) fn record_applied_operation(
         &mut self,
         id: MachineId,
         (supplier, requirement, member): (SymbolHandle, SymbolHandle, SymbolHandle),

@@ -53,6 +53,19 @@ impl<'t> Program<'t> {
             .domain_application(domain.declaration, domain.identity)
             && !application.is_closed
             && !scope.is_some_and(|scope| {
+                let pure_tag = (self.is_generic_check_form() || self.reading_schema)
+                    && self
+                        .typed
+                        .domain_definition(domain.declaration)
+                        .is_some_and(|definition| {
+                            definition.facts.is_empty()
+                                && definition.access_policy.is_none()
+                                && definition.alias.is_none()
+                                && definition.classification.is_none()
+                        });
+                if pure_tag {
+                    return true;
+                }
                 let invariant_theory = self
                     .typed
                     .domain_definition(domain.declaration)

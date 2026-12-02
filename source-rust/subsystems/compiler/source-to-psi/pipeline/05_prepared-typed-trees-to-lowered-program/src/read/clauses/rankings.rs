@@ -807,6 +807,13 @@ fn substitute_measure_slot(expression: &Expression, subject: &Expression) -> Opt
         ExpressionKind::Requalify(inner) => {
             ExpressionKind::Requalify(Box::new(substitute_measure_slot(inner, subject)?))
         }
+        ExpressionKind::CheckIndexCompatibility {
+            operand: inner,
+            equalities,
+        } => ExpressionKind::CheckIndexCompatibility {
+            operand: Box::new(substitute_measure_slot(inner, subject)?),
+            equalities: equalities.clone(),
+        },
         ExpressionKind::Cast(inner) => {
             ExpressionKind::Cast(Box::new(substitute_measure_slot(inner, subject)?))
         }

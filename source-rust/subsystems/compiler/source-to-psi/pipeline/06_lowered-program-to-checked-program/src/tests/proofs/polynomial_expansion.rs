@@ -436,6 +436,7 @@ fn expansion_is_counted_before_it_is_built_and_each_mutual_law_still_applies() {
             Licenses {
                 operations: &[] as &[License],
                 distributions: &distributions,
+                aliases: &[],
                 index_expansion_terms: MAX_SUMMANDS,
             },
             search_steps,
@@ -537,5 +538,474 @@ fn the_recovered_unlicensed_program_is_refused_for_its_three_reasons() {
         "cannot prove ensures contract for `needs_rearrange` in the case `Peano::Succ`: \
          core\\Identity::<Peano>(plus(b, plus(Peano::Succ(pred), c)), \
          plus(Peano::Succ(pred), plus(b, c)))"
+    );
+}
+
+#[test]
+fn open_index_distributivity_proves_and_carries_and_rejects_unlicensed_twin() {
+    let positive = r#"
+domain<T, const I: u64> T::Indexed<I>;
+
+trait IndexSemiring {
+    machine + add(a: u64, b: u64) -> u64 reaches none;
+    machine * multiply(a: u64, b: u64) -> u64 reaches none;
+    machine distribute(a: u64, b: u64, c: u64) reaches none
+    ensures multiply(a, add(b, c)) == add(multiply(a, b), multiply(a, c));
+}
+
+machine plus_index(a: u64, b: u64) -> u64
+ensures result == 3
+{
+    transition { _ -> 3 }
+}
+
+machine times_index(a: u64, b: u64) -> u64
+ensures result == 3
+{
+    transition { _ -> 3 }
+}
+
+Canonical satisfies IndexSemiring {
+    machine add(a: u64, b: u64) -> u64 reaches none
+    ensures result == 3
+    {
+        plus_index(a, b)
+    }
+    machine multiply(a: u64, b: u64) -> u64 reaches none
+    ensures result == 3
+    {
+        times_index(a, b)
+    }
+    machine distribute(a: u64, b: u64, c: u64) reaches none
+    ensures multiply(a, add(b, c)) == add(multiply(a, b), multiply(a, c)) {
+        let s: u64 = add(b, c);
+        let lhs: u64 = multiply(a, s);
+        let ab: u64 = multiply(a, b);
+        let ac: u64 = multiply(a, c);
+        let rhs: u64 = add(ab, ac);
+    }
+}
+
+machine rearrange<const A: u64, const B: u64, const C: u64, const Algebra: IndexSemiring>(
+    raw: i64
+) -> i64 {
+    let source: i64 in Indexed<A * (B + C)> = raw as +Indexed<A * (B + C)>;
+    let moved: i64 in Indexed<A * B + A * C> = source;
+    moved as -Indexed<A * B + A * C>
+}
+
+machine main() crashes? Trap {
+    let raw: i64 = 41;
+    let moved: i64 = rearrange::<2, 3, 4, Canonical>(raw);
+    transition moved == 41 {
+        true -> done(),
+        _ -> bad()
+    }
+    machine done() {}
+    machine bad() crashes? Trap { crash Trap; }
+}
+"#;
+    let verdicts = compile(positive, &[]);
+    assert!(
+        verdicts
+            .iter()
+            .all(|verdict| matches!(verdict, RouteVerdict::Accepted(_) | RouteVerdict::Laws(_))),
+        "expected open index distributivity to be accepted, got: {verdicts:?}"
+    );
+
+    let negative = r#"
+domain<T, const I: u64> T::Indexed<I>;
+
+trait IndexSemiring {
+    machine + add(a: u64, b: u64) -> u64 reaches none;
+    machine * multiply(a: u64, b: u64) -> u64 reaches none;
+}
+
+machine plus_index(a: u64, b: u64) -> u64
+ensures result == 3
+{
+    transition { _ -> 3 }
+}
+
+machine times_index(a: u64, b: u64) -> u64
+ensures result == 3
+{
+    transition { _ -> 3 }
+}
+
+Canonical satisfies IndexSemiring {
+    machine add(a: u64, b: u64) -> u64 reaches none
+    ensures result == 3
+    {
+        plus_index(a, b)
+    }
+    machine multiply(a: u64, b: u64) -> u64 reaches none
+    ensures result == 3
+    {
+        times_index(a, b)
+    }
+}
+
+machine rearrange<const A: u64, const B: u64, const C: u64, const Algebra: IndexSemiring>(
+    raw: i64
+) -> i64 {
+    let source: i64 in Indexed<A * (B + C)> = raw as +Indexed<A * (B + C)>;
+    let moved: i64 in Indexed<A * B + A * C> = source;
+    moved as -Indexed<A * B + A * C>
+}
+
+machine main() crashes? Trap {
+    let raw: i64 = 41;
+    let moved: i64 = rearrange::<2, 3, 4, Canonical>(raw);
+    transition moved == 41 {
+        true -> done(),
+        _ -> bad()
+    }
+    machine done() {}
+    machine bad() crashes? Trap { crash Trap; }
+}
+"#;
+    let neg_verdicts = compile(negative, &[]);
+    assert!(
+        neg_verdicts.iter().any(|verdict| matches!(
+            verdict,
+            RouteVerdict::Rejected { unproved, .. }
+                if unproved.iter().any(|failure| matches!(
+                    failure.kind,
+                    terminal_check_tables::obligations::ObligationKind::RecordIndexCompatibility { .. }
+                ))
+        )),
+        "expected unlicensed twin to be rejected for RecordIndexCompatibility, got: {neg_verdicts:?}"
+    );
+}
+
+#[test]
+fn literal_linked_identities_and_directional_units_work_and_refuse_wrong_side() {
+    let source = r#"
+domain<T, const I: u64> T::Indexed<I>;
+
+trait RightUnitAlgebra {
+    machine + add(a: u64, b: u64) -> u64 reaches none;
+    machine zero() -> u64 reaches none;
+    machine zero_is_literal() reaches none
+    ensures zero() == 0;
+    machine right_unit(x: u64) reaches none
+    ensures add(x, zero()) == x;
+}
+
+RightZero satisfies RightUnitAlgebra {
+    machine add(a: u64, b: u64) -> u64 reaches none
+    ensures result == a
+    {
+        a
+    }
+    machine zero() -> u64 reaches none
+    ensures result == 0
+    {
+        0
+    }
+    machine zero_is_literal() reaches none
+    ensures zero() == 0
+    {
+        let z: u64 = zero();
+    }
+    machine right_unit(x: u64) reaches none
+    ensures add(x, zero()) == x
+    {
+        let z: u64 = zero();
+        let sum: u64 = add(x, z);
+    }
+}
+
+machine drop_right_zero<const A: u64, const Alg: RightUnitAlgebra>(raw: i64) -> i64 {
+    let source: i64 in Indexed<A + 0> = raw as +Indexed<A + 0>;
+    let moved: i64 in Indexed<A> = source;
+    moved as -Indexed<A>
+}
+
+machine main() -> i64 {
+    drop_right_zero::<5, RightZero>(41)
+}
+"#;
+    let verdicts = compile(source, &[]);
+    assert!(
+        verdicts
+            .iter()
+            .all(|verdict| matches!(verdict, RouteVerdict::Accepted(_) | RouteVerdict::Laws(_))),
+        "expected literal-linked right unit to be accepted, got: {verdicts:?}"
+    );
+
+    // Left unit is NOT licensed when only right_unit is declared.
+    let wrong_side = source.replace("Indexed<A + 0>", "Indexed<0 + A>");
+    let wrong_verdicts = compile(&wrong_side, &[]);
+    assert!(
+        wrong_verdicts.iter().any(|verdict| matches!(
+            verdict,
+            RouteVerdict::Rejected { unproved, .. }
+                if unproved.iter().any(|failure| matches!(
+                    failure.kind,
+                    terminal_check_tables::obligations::ObligationKind::RecordIndexCompatibility { .. }
+                ))
+        )),
+        "expected unlicensed left unit to be rejected, got: {wrong_verdicts:?}"
+    );
+}
+
+#[test]
+fn noncommutative_associative_chain_and_computed_index_substitution() {
+    let source = r#"
+domain<T, const I: u64> T::Indexed<I>;
+
+trait AssocOnly {
+    machine * combine(a: u64, b: u64) -> u64 reaches none;
+    machine assoc(a: u64, b: u64, c: u64) reaches none
+    ensures combine(combine(a, b), c) == combine(a, combine(b, c));
+}
+
+ConstCombine satisfies AssocOnly {
+    machine combine(a: u64, b: u64) -> u64 reaches none
+    ensures result == 7
+    {
+        7
+    }
+    machine assoc(a: u64, b: u64, c: u64) reaches none
+    ensures combine(combine(a, b), c) == combine(a, combine(b, c))
+    {
+        let ab: u64 = combine(a, b);
+        let lhs: u64 = combine(ab, c);
+        let bc: u64 = combine(b, c);
+        let rhs: u64 = combine(a, bc);
+    }
+}
+
+machine regroup<const A: u64, const B: u64, const C: u64, const D: u64, const Alg: AssocOnly>(
+    raw: i64
+) -> i64 {
+    let source: i64 in Indexed<((A * B) * C) * D> = raw as +Indexed<((A * B) * C) * D>;
+    let moved: i64 in Indexed<A * (B * (C * D))> = source;
+    moved as -Indexed<A * (B * (C * D))>
+}
+
+machine main() -> i64 {
+    regroup::<1 + 5, 2, 3, 4, ConstCombine>(41)
+}
+"#;
+    let verdicts = compile(source, &[]);
+    assert!(
+        verdicts
+            .iter()
+            .all(|verdict| matches!(verdict, RouteVerdict::Accepted(_) | RouteVerdict::Laws(_))),
+        "expected noncommutative associative chain + computed substitution to be accepted, got: {verdicts:?}"
+    );
+
+    // Commuting B and C without a commutativity law must be rejected.
+    let commuted = source.replace("Indexed<A * (B * (C * D))>", "Indexed<A * (C * (B * D))>");
+    let commuted_verdicts = compile(&commuted, &[]);
+    assert!(
+        commuted_verdicts.iter().any(|verdict| matches!(
+            verdict,
+            RouteVerdict::Rejected { unproved, .. }
+                if unproved.iter().any(|failure| matches!(
+                    failure.kind,
+                    terminal_check_tables::obligations::ObligationKind::RecordIndexCompatibility { .. }
+                ))
+        )),
+        "expected unlicensed commutation to be rejected, got: {commuted_verdicts:?}"
+    );
+}
+
+#[test]
+fn local_theorem_citation_discharges_index_compatibility_without_automatic_law() {
+    let source = r#"
+domain<T, const I: u64> T::Indexed<I>;
+
+trait OpaqueOps {
+    machine + add(a: u64, b: u64) -> u64 reaches none;
+    machine swap(a: u64, b: u64) reaches none
+    requires a > 0
+    ensures add(a, b) == add(b, a);
+}
+
+machine opaque_add(a: u64, b: u64) -> u64
+ensures result == 1
+{
+    1
+}
+
+FixedOps satisfies OpaqueOps {
+    machine add(a: u64, b: u64) -> u64 reaches none
+    ensures result == 1
+    {
+        opaque_add(a, b)
+    }
+    machine swap(a: u64, b: u64) reaches none
+    requires a > 0
+    ensures add(a, b) == add(b, a)
+    {
+        let lhs: u64 = add(a, b);
+        let rhs: u64 = add(b, a);
+    }
+}
+
+machine use_conditional<const A: u64, const B: u64, const Alg: OpaqueOps>(raw: i64) -> i64
+requires A > 0
+{
+    Alg::swap(A, B);
+    let source: i64 in Indexed<A + B> = raw as +Indexed<A + B>;
+    let moved: i64 in Indexed<B + A> = source;
+    moved as -Indexed<B + A>
+}
+
+machine main() -> i64 {
+    use_conditional::<4, 5, FixedOps>(41)
+}
+"#;
+    let verdicts = compile(source, &[]);
+    assert!(
+        verdicts
+            .iter()
+            .all(|verdict| matches!(verdict, RouteVerdict::Accepted(_) | RouteVerdict::Laws(_))),
+        "expected cited conditional law to discharge index compatibility, got: {verdicts:?}"
+    );
+
+    // Without the citation (conditional law is NOT automatic), compatibility is refused.
+    let uncited = source.replace("    Alg::swap(A, B);\n", "");
+    let uncited_verdicts = compile(&uncited, &[]);
+    assert!(
+        uncited_verdicts.iter().any(|verdict| matches!(
+            verdict,
+            RouteVerdict::Rejected { unproved, .. }
+                if unproved.iter().any(|failure| matches!(
+                    failure.kind,
+                    terminal_check_tables::obligations::ObligationKind::RecordIndexCompatibility { .. }
+                ))
+        )),
+        "expected uncited conditional law not to apply automatically, got: {uncited_verdicts:?}"
+    );
+}
+
+#[test]
+fn index_compatibility_respects_budget_boundary_and_monotone_allowance() {
+    fn sum_doubling(depth: usize) -> String {
+        let mut expr = "(B + C)".to_owned();
+        for _ in 0..depth {
+            expr = format!("({expr} + {expr})");
+        }
+        expr
+    }
+    let thirty_two = sum_doubling(4);
+    let sixty_four_lhs = format!("A * ({thirty_two} + {thirty_two})");
+    let sixty_four_rhs = format!("A * {thirty_two} + A * {thirty_two}");
+    let sixty_five_lhs = format!("A * (({thirty_two} + {thirty_two}) + B)");
+    let sixty_five_rhs = format!("(A * {thirty_two} + A * {thirty_two}) + A * B");
+
+    let program = |lhs: &str, rhs: &str| {
+        format!(
+            r#"
+domain<T, const I: u64> T::Indexed<I>;
+
+trait IndexSemiring {{
+    machine + add(a: u64, b: u64) -> u64 reaches none;
+    machine * multiply(a: u64, b: u64) -> u64 reaches none;
+    machine add_assoc(a: u64, b: u64, c: u64) reaches none
+    ensures add(add(a, b), c) == add(a, add(b, c));
+    machine left_dist(a: u64, b: u64, c: u64) reaches none
+    ensures multiply(a, add(b, c)) == add(multiply(a, b), multiply(a, c));
+}}
+
+ConstRing satisfies IndexSemiring {{
+    machine add(a: u64, b: u64) -> u64 reaches none
+    ensures result == 1
+    {{
+        1
+    }}
+    machine multiply(a: u64, b: u64) -> u64 reaches none
+    ensures result == 1
+    {{
+        1
+    }}
+    machine add_assoc(a: u64, b: u64, c: u64) reaches none
+    ensures add(add(a, b), c) == add(a, add(b, c))
+    {{
+        let ab: u64 = add(a, b);
+        let lhs: u64 = add(ab, c);
+        let bc: u64 = add(b, c);
+        let rhs: u64 = add(a, bc);
+    }}
+    machine left_dist(a: u64, b: u64, c: u64) reaches none
+    ensures multiply(a, add(b, c)) == add(multiply(a, b), multiply(a, c))
+    {{
+        let bc: u64 = add(b, c);
+        let lhs: u64 = multiply(a, bc);
+        let ab: u64 = multiply(a, b);
+        let ac: u64 = multiply(a, c);
+        let rhs: u64 = add(ab, ac);
+    }}
+}}
+
+machine expand<const A: u64, const B: u64, const C: u64, const Alg: IndexSemiring>(raw: i64) -> i64 {{
+    let source: i64 in Indexed<{lhs}> = raw as +Indexed<{lhs}>;
+    let moved: i64 in Indexed<{rhs}> = source;
+    moved as -Indexed<{rhs}>
+}}
+
+machine main() -> i64 {{
+    expand::<2, 3, 4, ConstRing>(41)
+}}
+"#
+        )
+    };
+
+    // 64 summands succeed under default `index_expansion_terms = 64` AND under 128 (monotone).
+    let sixty_four_src = program(&sixty_four_lhs, &sixty_four_rhs);
+    let at_64_default = compile(&sixty_four_src, &[]);
+    assert!(
+        at_64_default
+            .iter()
+            .all(|v| matches!(v, RouteVerdict::Accepted(_) | RouteVerdict::Laws(_))),
+        "expected 64 summands to succeed at default allowance: {at_64_default:?}"
+    );
+    let at_64_raised = compile_with_policy(
+        &sixty_four_src,
+        &[],
+        crate::ProofWorkPolicy::with_index_expansion_terms(128),
+    );
+    assert!(
+        at_64_raised
+            .iter()
+            .all(|v| matches!(v, RouteVerdict::Accepted(_) | RouteVerdict::Laws(_))),
+        "expected monotone allowance 128 to preserve 64-summand success: {at_64_raised:?}"
+    );
+
+    // 65 summands exceed default 64 with `Incomplete` / `BudgetExhausted` naming
+    // `index_expansion_terms`, `65`, and `64` (never claiming inequality), and succeed at 128.
+    let sixty_five_src = program(&sixty_five_lhs, &sixty_five_rhs);
+    let at_65_default = compile(&sixty_five_src, &[]);
+    assert!(
+        at_65_default.iter().any(|verdict| matches!(
+            verdict,
+            RouteVerdict::Incomplete(unproved)
+                if unproved.iter().any(|failure| {
+                    matches!(
+                        failure.kind,
+                        terminal_check_tables::obligations::ObligationKind::RecordIndexCompatibility { .. }
+                    ) && failure.cause == UnprovedCause::BudgetExhausted
+                        && failure.detail.contains("index_expansion_terms")
+                        && failure.detail.contains("65")
+                        && failure.detail.contains("64")
+                })
+        )),
+        "expected 65 summands to hit default 64-term budget, got: {at_65_default:?}"
+    );
+    let at_65_raised = compile_with_policy(
+        &sixty_five_src,
+        &[],
+        crate::ProofWorkPolicy::with_index_expansion_terms(128),
+    );
+    assert!(
+        at_65_raised
+            .iter()
+            .all(|verdict| matches!(verdict, RouteVerdict::Accepted(_) | RouteVerdict::Laws(_))),
+        "expected 128-term budget to accept 65-summand index compatibility, got: {at_65_raised:?}"
     );
 }

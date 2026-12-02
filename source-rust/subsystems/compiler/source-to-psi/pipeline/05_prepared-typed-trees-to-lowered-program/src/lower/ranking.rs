@@ -476,7 +476,8 @@ impl Lowering<'_> {
                     OperationKind::IntegerConstant { value: *value },
                 )?
             }
-            ExpressionKind::Requalify(inner) => {
+            ExpressionKind::Requalify(inner)
+            | ExpressionKind::CheckIndexCompatibility { operand: inner, .. } => {
                 return self.rank_expression(inner, inputs);
             }
             ExpressionKind::Cast(operand) => {

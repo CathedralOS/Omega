@@ -669,8 +669,19 @@ fn carried(
                 if domain.subject == DomainConstraintSubject::Declared
                     && domain.symbol.is_valid() =>
             {
+                let semantic_id = if domain.arguments.is_empty() {
+                    domain.semantic_id
+                } else {
+                    let indices = crate::types::type_reference::canonical_domain_indices(
+                        program,
+                        domain.symbol,
+                        carrier,
+                        domain.arguments.as_slice().into(),
+                    )?;
+                    program.retain_domain_application(domain.symbol, carrier, &indices)?
+                };
                 (
-                    Atom::Declared(domain.symbol, domain.semantic_id),
+                    Atom::Declared(domain.symbol, semantic_id),
                     program.domain_definition(domain.symbol).map_or_else(
                         || domain.name.as_str().to_owned(),
                         |definition| domain_label(program, definition),

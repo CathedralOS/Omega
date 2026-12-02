@@ -390,6 +390,7 @@ impl FrameTypeMap {
             | ExpressionKind::BitwiseNot(base)
             | ExpressionKind::Cast(base)
             | ExpressionKind::Requalify(base)
+            | ExpressionKind::CheckIndexCompatibility { operand: base, .. }
             | ExpressionKind::Referent(base)
             | ExpressionKind::NativeBorrow { operand: base, .. }
             | ExpressionKind::Borrow { place: base, .. }

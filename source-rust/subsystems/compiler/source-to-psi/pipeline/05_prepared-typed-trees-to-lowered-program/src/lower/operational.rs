@@ -208,6 +208,7 @@ fn expression(machine: MachineId, value: &Expression) -> Checked<()> {
         | ExpressionKind::Referent(operand)
         | ExpressionKind::Cast(operand)
         | ExpressionKind::Requalify(operand)
+        | ExpressionKind::CheckIndexCompatibility { operand, .. }
         | ExpressionKind::Establish { operand, .. }
         | ExpressionKind::RequireValueIndices { operand, .. }
         | ExpressionKind::Field { base: operand, .. }

@@ -1629,6 +1629,7 @@ impl Lowering<'_> {
             },
         );
         self.parameter(established, result, scalar_type)?;
+        self.qualify(result, qualification)?;
         let original = self.declared_qualification(operand)?;
         let only_removes_qualifications = original != qualification
             && qualification.domains.is_subset_of(&original.domains)
@@ -1679,7 +1680,10 @@ impl Lowering<'_> {
         Ok(result)
     }
 
-    fn declared_qualification(&self, value: ValueId) -> Checked<crate::body::Qualification> {
+    pub(super) fn declared_qualification(
+        &self,
+        value: ValueId,
+    ) -> Checked<crate::body::Qualification> {
         self.value_qualifications
             .get((value.get() - 1) as usize)
             .copied()

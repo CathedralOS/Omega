@@ -28,18 +28,37 @@ pub fn equal(left: ScalarTerm, right: ScalarTerm) -> Result<Proposition, String>
             .any(|term| matches!(term, ScalarTerm::DeclarationApplication { .. }))
     {
         use semantic_vocabulary::{ClauseCarrier, ClauseIdentity, ClauseOperand, ClauseValue};
-        let carrier = ClauseCarrier::Scalar(left.scalar_type());
-        let values = [left, right]
-            .into_iter()
-            .map(|term| ClauseValue {
-                carrier,
-                operand: ClauseOperand::Scalar(term),
-            })
-            .collect();
+        fn push_scalar(term: &ScalarTerm, values: &mut Vec<ClauseValue>) -> Result<u32, String> {
+            let carrier = ClauseCarrier::Scalar(term.scalar_type());
+            let operand = match term {
+                ScalarTerm::DeclarationApplication {
+                    declaration,
+                    arguments,
+                    ..
+                } => {
+                    let mut arg_indices = Vec::with_capacity(arguments.len());
+                    for argument in arguments {
+                        arg_indices.push(push_scalar(argument, values)?);
+                    }
+                    ClauseOperand::Application {
+                        declaration: *declaration,
+                        arguments: arg_indices,
+                    }
+                }
+                other => ClauseOperand::Scalar(other.clone()),
+            };
+            let index = u32::try_from(values.len())
+                .map_err(|_| String::from("clause term table overflow"))?;
+            values.push(ClauseValue { carrier, operand });
+            Ok(index)
+        }
+        let mut values = Vec::new();
+        let left = push_scalar(&left, &mut values)?;
+        let right = push_scalar(&right, &mut values)?;
         return Ok(Proposition::DeclarationIdentity(ClauseIdentity {
             values,
-            left: 0,
-            right: 1,
+            left,
+            right,
         }));
     }
 

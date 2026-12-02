@@ -942,6 +942,47 @@ impl<'a> Lowering<'a> {
             // or geometry"), but the result is a distinct place of a distinct
             // type, reached through the cast's own edge.
             ExpressionKind::Requalify(operand) => self.requalify(operand, expression, &[], None),
+            ExpressionKind::CheckIndexCompatibility {
+                operand,
+                equalities,
+            } => {
+                self.record_index_compatibility(equalities, expression.source)?;
+                let Some(ValueType::Record(record, target, regions)) = expression.result else {
+                    return Err(
+                        self.internal("index compatibility transport has no record result")
+                    );
+                };
+                let original = operand
+                    .result
+                    .map_or(Qualification::NONE, ValueType::qualification);
+                if original == target {
+                    self.located(operand)
+                } else {
+                    let mut common_domains = crate::body::DomainSet::EMPTY;
+                    for domain in original.domains.members() {
+                        if target.domains.contains(domain) {
+                            common_domains = common_domains.with(domain).ok_or_else(|| {
+                                self.internal("qualification domain set overflow")
+                            })?;
+                        }
+                    }
+                    let common = Qualification {
+                        policy: original.policy,
+                        domains: common_domains,
+                    };
+                    if original != common && common != target {
+                        let intermediate = Expression {
+                            call_context: None,
+                            kind: ExpressionKind::Requalify(operand.clone()),
+                            result: Some(ValueType::Record(record, common, regions)),
+                            source: expression.source,
+                        };
+                        self.requalify(&intermediate, expression, &[], None)
+                    } else {
+                        self.requalify(operand, expression, &[], None)
+                    }
+                }
+            }
             ExpressionKind::Establish {
                 operand,
                 clauses,

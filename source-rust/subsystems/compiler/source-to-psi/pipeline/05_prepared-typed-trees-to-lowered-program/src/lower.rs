@@ -1560,6 +1560,28 @@ impl<'a> Lowering<'a> {
         obligation
     }
 
+    /// Record point-scoped `RecordIndexCompatibility` obligations at the
+    /// current program point so entry premises, earlier theorem citations,
+    /// and enclosing branch guards all dominate the transport.
+    pub(super) fn record_index_compatibility(
+        &mut self,
+        equalities: &[Proposition],
+        source: SourceOrigin,
+    ) -> Checked<()> {
+        let point = self.here()?;
+        for proposition in equalities {
+            let index = u32::try_from(self.tables.record_index_equalities.len())
+                .map_err(|_| self.internal("too many record index compatibility obligations"))?;
+            self.tables.record_index_equalities.push(proposition.clone());
+            self.obligation(
+                ObligationKind::RecordIndexCompatibility { index },
+                point,
+                source,
+            );
+        }
+        Ok(())
+    }
+
     /// Record one core collection operation contract and mint one
     /// `CollectionRequirement` obligation per `requires` clause at `point`.
     /// Returns the first requirement obligation (the Terminal Psi bound

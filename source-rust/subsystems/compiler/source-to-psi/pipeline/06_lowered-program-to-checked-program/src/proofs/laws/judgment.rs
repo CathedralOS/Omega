@@ -265,6 +265,7 @@ pub(super) fn judge_laws(
         families,
         // Each generic check form's tables are checked with its module.
         identities: _,
+        closure_identities: _,
     } = signature;
     let extras = Extras {
         integers,

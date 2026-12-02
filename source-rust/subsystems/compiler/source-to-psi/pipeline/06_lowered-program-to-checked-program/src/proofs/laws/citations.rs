@@ -73,20 +73,44 @@ pub(super) fn licenses(
     declarations: &[Declaration],
     granted: &[OperandLicense],
     law: &Law,
-) -> (Vec<License>, Vec<Distribution>) {
+) -> (Vec<License>, Vec<Distribution>, Vec<ConstantAlias>) {
     let mut found: Vec<(u32, License)> = Vec::new();
     let mut distributions: Vec<(u32, u32, bool, Distribution)> = Vec::new();
+    let mut aliases: Vec<ConstantAlias> = Vec::new();
     for grant in granted
         .iter()
         .filter(|grant| grant.statement < law.statement)
     {
-        let Term::Pi {
-            domain: carrier, ..
-        } = arena.get(declarations[grant.statement as usize].ty)
-        else {
+        let mut body = declarations[grant.statement as usize].ty;
+        while let Term::Pi { codomain, .. } = arena.get(body) {
+            body = codomain;
+        }
+        let Term::Id { ty: carrier, .. } = arena.get(body) else {
             continue;
         };
         let proved = constant(arena, grant.statement);
+        if let OperandLaw::ConstantAlias {
+            other,
+            dummy_formals,
+        } = grant.law
+        {
+            let from = constant(arena, grant.operation);
+            if !aliases.iter().any(|known| {
+                (arena.structurally_equal(known.from, from)
+                    && arena.structurally_equal(known.to, other))
+                    || (arena.structurally_equal(known.from, other)
+                        && arena.structurally_equal(known.to, from))
+            }) {
+                aliases.push(ConstantAlias {
+                    carrier,
+                    from,
+                    to: other,
+                    law: proved,
+                    dummy_formals,
+                });
+            }
+            continue;
+        }
         if let OperandLaw::Distributes {
             over,
             from_left,
@@ -130,6 +154,8 @@ pub(super) fn licenses(
                         carrier,
                         associates: None,
                         commutes: None,
+                        left_identity: None,
+                        right_identity: None,
                     },
                 ));
                 found.len() - 1
@@ -145,12 +171,29 @@ pub(super) fn licenses(
                     .associates
                     .get_or_insert((proved, left_nested_first));
             }
-            OperandLaw::Distributes { .. } => {}
+            OperandLaw::Identity {
+                unit,
+                from_left,
+                applied_first,
+            } => {
+                let slot = if from_left {
+                    &mut license.left_identity
+                } else {
+                    &mut license.right_identity
+                };
+                slot.get_or_insert(UnitLaw {
+                    unit,
+                    law: proved,
+                    applied_first,
+                });
+            }
+            OperandLaw::Distributes { .. } | OperandLaw::ConstantAlias { .. } => {}
         }
     }
     (
         found.into_iter().map(|(_, license)| license).collect(),
         distributions.into_iter().map(|(.., law)| law).collect(),
+        aliases,
     )
 }
 

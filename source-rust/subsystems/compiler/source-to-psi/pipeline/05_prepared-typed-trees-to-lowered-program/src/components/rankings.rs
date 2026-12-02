@@ -214,6 +214,13 @@ fn substitute(
         ExpressionKind::Requalify(inner) => {
             ExpressionKind::Requalify(Box::new(substitute(inner, owner, caller, actuals)?))
         }
+        ExpressionKind::CheckIndexCompatibility {
+            operand: inner,
+            equalities,
+        } => ExpressionKind::CheckIndexCompatibility {
+            operand: Box::new(substitute(inner, owner, caller, actuals)?),
+            equalities: equalities.clone(),
+        },
         ExpressionKind::Cast(inner) => {
             ExpressionKind::Cast(Box::new(substitute(inner, owner, caller, actuals)?))
         }
@@ -326,7 +333,10 @@ fn integer_input(value: &Expression, caller: &Signature) -> bool {
             right,
             ..
         } => integer_input(left, caller) && integer_input(right, caller),
-        ExpressionKind::Requalify(inner) => integer_input(inner, caller),
+        ExpressionKind::Requalify(inner)
+        | ExpressionKind::CheckIndexCompatibility { operand: inner, .. } => {
+            integer_input(inner, caller)
+        }
         ExpressionKind::Field { base, .. } => formal_place(base, caller),
         _ => false,
     }

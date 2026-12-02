@@ -303,6 +303,7 @@ fn check_prepared_machine(
         };
         if can_parallelize_obligations
             && let Ok(goal) = &formed_goal
+            && !matches!(row.kind, ObligationKind::RecordIndexCompatibility { .. })
             && !matches!(goal, Proposition::DeclarationIdentity(clause) if !clause.is_float_meaning())
         {
             parallel_obligations.push((index, obligation, discharge_point, goal.clone()));
@@ -347,6 +348,7 @@ fn check_prepared_machine(
                             clause,
                             law_instances.instances,
                             law_instances.identities,
+                            None,
                             &mut at_exit,
                         )
                         .map(Discharged::Identity)
@@ -362,23 +364,60 @@ fn check_prepared_machine(
                         clause,
                         law_instances.instances,
                         law_instances.identities,
+                        None,
                         &mut storage.at_entry(references, tables),
                     )
                     .map(Discharged::Identity),
                 });
             }
-            if let Some(carry) = &carrier
-                && let Ok(evidence) = carry.certify(
+            if let Some(carry) = &carrier {
+                if let Ok(evidence) = carry.certify(
                     context,
                     graph,
                     obligation,
                     &row.kind,
                     discharge_point,
                     goal.clone(),
-                )
-            {
-                return Ok(Discharged::Certificate(evidence));
+                ) {
+                    return Ok(Discharged::Certificate(evidence));
+                }
+                if let Ok(judgment) = carry.carry_identity(obligation, &row.kind, &goal) {
+                    return Ok(Discharged::Identity(judgment));
+                }
             }
+            // Same-family index compatibility (`Indexed<...>`, `Bucket<...>`,
+            // operation records): discharge algebraic equalities over selected
+            // operations under the admitted `index_expansion_terms` policy when
+            // the bounded arithmetic prover cannot close them directly.
+            let direct_index_compatibility = if matches!(
+                row.kind,
+                ObligationKind::RecordIndexCompatibility { .. }
+            ) && let Proposition::Equal(left, right) = &goal
+                && left.scalar_type() == right.scalar_type()
+                && (matches!(left.scalar_type(), ScalarType::Boolean)
+                    || matches!(left.scalar_type(), ScalarType::Integer(int) if !int.is_address()))
+                && (law_instances.identities.is_some()
+                    || equality::contains_declaration_application(left)
+                    || equality::contains_declaration_application(right))
+            {
+                let scalar_type = left.scalar_type();
+                Some(ClauseIdentity {
+                    values: vec![
+                        ClauseValue {
+                            carrier: ClauseCarrier::Scalar(scalar_type),
+                            operand: ClauseOperand::Scalar(left.clone()),
+                        },
+                        ClauseValue {
+                            carrier: ClauseCarrier::Scalar(scalar_type),
+                            operand: ClauseOperand::Scalar(right.clone()),
+                        },
+                    ],
+                    left: 0,
+                    right: 1,
+                })
+            } else {
+                None
+            };
             // A truth value an earlier call of a user comparison returned is
             // that comparison's application, which an equality over the same
             // application proves (`contracts.md#equality-bridges-and-comparison-facts`).
@@ -465,6 +504,29 @@ fn check_prepared_machine(
             match decided {
                 Err(unproved)
                     if matches!(unproved.reason, RefusalReason::Unproved(_))
+                        && direct_index_compatibility.is_some() =>
+                {
+                    let clause = direct_index_compatibility.expect("checked above");
+                    match equality::discharge(
+                        module,
+                        lowered,
+                        tables,
+                        graph,
+                        storage,
+                        discharge_point,
+                        obligation,
+                        &clause,
+                        law_instances.instances,
+                        law_instances.identities,
+                        Some(activity.index_expansion_terms()),
+                        &mut storage.at_entry(references, tables),
+                    ) {
+                        Ok(judgment) => Ok(Discharged::Identity(judgment)),
+                        Err(refused) => Err(refused),
+                    }
+                }
+                Err(unproved)
+                    if matches!(unproved.reason, RefusalReason::Unproved(_))
                         && !comparisons.is_empty() =>
                 {
                     let mut identities = Vec::with_capacity(comparisons.len());
@@ -488,6 +550,7 @@ fn check_prepared_machine(
                                     clause,
                                     law_instances.instances,
                                     law_instances.identities,
+                                    None,
                                     &mut at_exit,
                                 )
                             }
@@ -502,6 +565,7 @@ fn check_prepared_machine(
                                 clause,
                                 law_instances.instances,
                                 law_instances.identities,
+                                None,
                                 &mut storage.at_entry(references, tables),
                             ),
                         };

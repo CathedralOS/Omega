@@ -409,6 +409,10 @@ impl<'source> PreparedClosure<'source> {
             .mutable_stubs
             .is_some_and(|used| used.into_inner());
         mathematics.identities = crate::identity_tables::of_forms(&forms);
+        mathematics.closure_identities = closure
+            .as_ref()
+            .ok()
+            .and_then(|closure| crate::identity_tables::of_closure(closure, &witnesses));
         LoweredCompilationWithSource {
             source,
             program: TerminalCompilation::Prepared(PreparedCompilation {

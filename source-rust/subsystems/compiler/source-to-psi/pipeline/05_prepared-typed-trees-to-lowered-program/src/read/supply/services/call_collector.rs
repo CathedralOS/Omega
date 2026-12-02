@@ -317,7 +317,9 @@ impl<'a> CallCollector<'a> {
                 true
             }
             E::MachineValue { .. } => true,
-            E::Requalify(value) => self.traced(value, found),
+            E::Requalify(value) | E::CheckIndexCompatibility { operand: value, .. } => {
+                self.traced(value, found)
+            }
             _ => match Self::slot(expression).and_then(|slot| self.parameters.get(slot)) {
                 Some(parameters) if !parameters.is_empty() => {
                     found.extend_from_slice(parameters);
@@ -331,7 +333,9 @@ impl<'a> CallCollector<'a> {
     fn slot(expression: &Expression) -> Option<usize> {
         match &expression.kind {
             E::Slot(slot) => Some(*slot),
-            E::Requalify(value) => Self::slot(value),
+            E::Requalify(value) | E::CheckIndexCompatibility { operand: value, .. } => {
+                Self::slot(value)
+            }
             _ => None,
         }
     }
@@ -506,6 +510,7 @@ fn collect_expression<'a>(expression: &'a Expression, calls: &mut CallCollector<
         | E::BitwiseNot(base)
         | E::Cast(base)
         | E::Requalify(base)
+        | E::CheckIndexCompatibility { operand: base, .. }
         | E::Referent(base) => collect_expression(base, calls),
         E::Borrow { place, access, .. } | E::EstablishAccessReference { place, access, .. } => {
             collect_expression(place, calls);

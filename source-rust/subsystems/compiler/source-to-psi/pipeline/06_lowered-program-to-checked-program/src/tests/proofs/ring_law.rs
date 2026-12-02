@@ -601,6 +601,8 @@ fn operands_are_reordered_only_under_a_commutativity_law() {
         carrier,
         associates,
         commutes,
+        left_identity: None,
+        right_identity: None,
     };
     let both = license(Some((associates, true)), Some(commutes));
     let regrouping = license(Some((associates, true)), None);

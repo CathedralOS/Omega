@@ -301,6 +301,7 @@ pub(super) fn rewritten(
         Licenses {
             operations: &[],
             distributions: &[],
+            aliases: &[],
             index_expansion_terms: 0,
         },
         SEARCH_STEPS,

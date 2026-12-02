@@ -200,10 +200,11 @@ pub(super) fn prove_law(
     policy: crate::ProofWorkPolicy,
     law: &Law,
 ) -> Result<LawJudgment, Failure> {
-    let (operations, distributions) = licenses(arena, declarations, granted, law);
+    let (operations, distributions, aliases) = licenses(arena, declarations, granted, law);
     let licenses = Licenses {
         operations: &operations,
         distributions: &distributions,
+        aliases: &aliases,
         index_expansion_terms: if policy.floor_only() {
             0
         } else {

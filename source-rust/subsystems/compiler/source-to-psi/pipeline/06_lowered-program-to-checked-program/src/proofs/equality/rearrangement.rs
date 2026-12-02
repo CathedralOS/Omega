@@ -1,5 +1,24 @@
 use super::*;
 
+/// A proved directional identity law for a binary operation: `op(unit, x) = x`
+/// or `op(x, unit) = x` (or its mirror when `applied_first` is false).
+#[derive(Clone, Copy)]
+pub(crate) struct UnitLaw {
+    pub unit: TermHandle,
+    pub law: TermHandle,
+    pub applied_first: bool,
+}
+
+/// A proved closed constant equality `from = to` (such as `zero() = 0`).
+#[derive(Clone, Copy)]
+pub(crate) struct ConstantAlias {
+    pub carrier: TermHandle,
+    pub from: TermHandle,
+    pub to: TermHandle,
+    pub law: TermHandle,
+    pub dummy_formals: u32,
+}
+
 /// A binary operation with the proved laws that let the search regroup and
 /// reorder its operands. Each law is a closed term of the signature; using
 /// it puts it in the proof, so the certificate names what it relied on.
@@ -12,6 +31,10 @@ pub(crate) struct License {
     pub associates: Option<(TermHandle, bool)>,
     /// `op(x, y) = op(y, x)` for all operands.
     pub commutes: Option<TermHandle>,
+    /// `op(unit, x) = x` for all operands.
+    pub left_identity: Option<UnitLaw>,
+    /// `op(x, unit) = x` for all operands.
+    pub right_identity: Option<UnitLaw>,
 }
 
 /// A proved law that one binary operation distributes over another. Using
@@ -32,12 +55,14 @@ pub(crate) struct Distribution {
 }
 
 /// The laws a proof may rearrange under without citing them: each licensed
-/// operation's associativity and commutativity, and distributivity of one
-/// licensed operation over another.
+/// operation's associativity, commutativity, directional neutral elements,
+/// closed constant connections, and distributivity of one licensed operation
+/// over another.
 #[derive(Clone, Copy)]
 pub(crate) struct Licenses<'l> {
     pub operations: &'l [License],
     pub distributions: &'l [Distribution],
+    pub aliases: &'l [ConstantAlias],
     pub index_expansion_terms: usize,
 }
 
@@ -46,6 +71,7 @@ impl Default for Licenses<'_> {
         Self {
             operations: &[],
             distributions: &[],
+            aliases: &[],
             index_expansion_terms: MAX_SUMMANDS,
         }
     }
@@ -372,21 +398,216 @@ pub(super) fn commutativity(
     })
 }
 
+pub(super) fn alias_equality(arena: &mut TermArena, alias: &ConstantAlias) -> Equality {
+    let proof = if alias.dummy_formals == 0 {
+        alias.law
+    } else {
+        let dummies = vec![alias.from; alias.dummy_formals as usize];
+        arena.apply_arguments(alias.law, &dummies)
+    };
+    Equality {
+        carrier: alias.carrier,
+        from: alias.from,
+        to: alias.to,
+        proof,
+    }
+}
+
+/// Match `operand` against a neutral element `unit`, either structurally or
+/// via one proved `ConstantAlias` connecting `operand` to `unit`.
+pub(super) fn match_unit(
+    arena: &mut TermArena,
+    aliases: &[ConstantAlias],
+    operand: TermHandle,
+    unit: TermHandle,
+) -> Option<Option<Equality>> {
+    if arena.structurally_equal(operand, unit) {
+        return Some(None);
+    }
+    for alias in aliases {
+        if arena.structurally_equal(alias.from, operand)
+            && arena.structurally_equal(alias.to, unit)
+        {
+            return Some(Some(alias_equality(arena, alias)));
+        }
+        if arena.structurally_equal(alias.to, operand)
+            && arena.structurally_equal(alias.from, unit)
+        {
+            return Some(Some(alias_equality(arena, alias).reversed(arena)));
+        }
+    }
+    None
+}
+
+pub(super) fn unit_elimination(
+    arena: &mut TermArena,
+    license: &License,
+    unit_law: UnitLaw,
+    from_left: bool,
+    subject: TermHandle,
+) -> Equality {
+    let applied = if from_left {
+        arena.apply_binary(license.operation, unit_law.unit, subject)
+    } else {
+        arena.apply_binary(license.operation, subject, unit_law.unit)
+    };
+    let proof = arena.apply_arguments(unit_law.law, &[subject]);
+    let stated = Equality {
+        carrier: license.carrier,
+        from: if unit_law.applied_first {
+            applied
+        } else {
+            subject
+        },
+        to: if unit_law.applied_first {
+            subject
+        } else {
+            applied
+        },
+        proof,
+    };
+    if unit_law.applied_first {
+        stated
+    } else {
+        stated.reversed(arena)
+    }
+}
+
 /// The next rewrites toward the canonical form of a licensed operation's
-/// chains: products expanded under the distributivity laws in
-/// `distributions`, then each chain nested to the right and, where the
-/// operation also commutes, with operands in `order`. One call returns one
-/// expansion, one regrouping, or the three rewrites that swap two
-/// neighbours. `None` means the term is canonical.
+/// chains: directional neutral-element removal, products expanded under the
+/// distributivity laws in `distributions`, then each chain nested to the right
+/// and, where the operation also commutes, with operands in `order`, plus
+/// canonical orientation of closed constant aliases. `None` means the term is
+/// canonical.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn next_rearrangement(
     arena: &mut TermArena,
     licenses: &[License],
     distributions: &[Distribution],
+    aliases: &[ConstantAlias],
     index_expansion_terms: usize,
     term: TermHandle,
     slots: &mut Vec<usize>,
 ) -> Result<Option<Vec<Step>>, SearchError> {
     use std::cmp::Ordering::Greater;
+    if let Some((license, first, second)) = licensed(arena, licenses, term) {
+        let license = *license;
+        if let Some(unit_law) = license.left_identity
+            && let Some(alias_step) = match_unit(arena, aliases, first, unit_law.unit)
+        {
+            let mut steps = Vec::with_capacity(2);
+            if let Some(rule) = alias_step {
+                let mut left_slots = slots.clone();
+                left_slots.extend([0, 1]);
+                steps.push(Step {
+                    slots: left_slots,
+                    rule,
+                });
+            }
+            steps.push(Step {
+                slots: slots.clone(),
+                rule: unit_elimination(arena, &license, unit_law, true, second),
+            });
+            return Ok(Some(steps));
+        }
+        if let Some(unit_law) = license.right_identity
+            && let Some(alias_step) = match_unit(arena, aliases, second, unit_law.unit)
+        {
+            let mut steps = Vec::with_capacity(2);
+            if let Some(rule) = alias_step {
+                let mut right_slots = slots.clone();
+                right_slots.push(1);
+                steps.push(Step {
+                    slots: right_slots,
+                    rule,
+                });
+            }
+            steps.push(Step {
+                slots: slots.clone(),
+                rule: unit_elimination(arena, &license, unit_law, false, first),
+            });
+            return Ok(Some(steps));
+        }
+        if license.commutes.is_some() {
+            if license.left_identity.is_none()
+                && let Some(unit_law) = license.right_identity
+                && let Some(alias_step) = match_unit(arena, aliases, first, unit_law.unit)
+                && let Some(swap) = commutativity(arena, &license, first, second)
+            {
+                let mut steps = Vec::with_capacity(3);
+                steps.push(Step {
+                    slots: slots.clone(),
+                    rule: swap,
+                });
+                if let Some(rule) = alias_step {
+                    let mut right_slots = slots.clone();
+                    right_slots.push(1);
+                    steps.push(Step {
+                        slots: right_slots,
+                        rule,
+                    });
+                }
+                steps.push(Step {
+                    slots: slots.clone(),
+                    rule: unit_elimination(arena, &license, unit_law, false, second),
+                });
+                return Ok(Some(steps));
+            }
+            if license.right_identity.is_none()
+                && let Some(unit_law) = license.left_identity
+                && let Some(alias_step) = match_unit(arena, aliases, second, unit_law.unit)
+                && let Some(swap) = commutativity(arena, &license, first, second)
+            {
+                let mut steps = Vec::with_capacity(3);
+                steps.push(Step {
+                    slots: slots.clone(),
+                    rule: swap,
+                });
+                if let Some(rule) = alias_step {
+                    let mut left_slots = slots.clone();
+                    left_slots.extend([0, 1]);
+                    steps.push(Step {
+                        slots: left_slots,
+                        rule,
+                    });
+                }
+                steps.push(Step {
+                    slots: slots.clone(),
+                    rule: unit_elimination(arena, &license, unit_law, true, first),
+                });
+                return Ok(Some(steps));
+            }
+        }
+        // In a right-nested associative chain with a right-only identity,
+        // `op(first, op(unit, rest))` regroups left so `op(first, unit)` reduces.
+        if let Some(unit_law) = license.right_identity
+            && let Some((inner, mid, rest)) = licensed(arena, licenses, second)
+            && arena.structurally_equal(inner.operation, license.operation)
+            && let Some(alias_step) = match_unit(arena, aliases, mid, unit_law.unit)
+            && let Some(regroup) = associativity(arena, &license, first, mid, rest)
+        {
+            let mut steps = Vec::with_capacity(3);
+            steps.push(Step {
+                slots: slots.clone(),
+                rule: regroup.reversed(arena),
+            });
+            if let Some(rule) = alias_step {
+                let mut mid_slots = slots.clone();
+                mid_slots.extend([0, 1, 1]);
+                steps.push(Step {
+                    slots: mid_slots,
+                    rule,
+                });
+            }
+            let mut left_slots = slots.clone();
+            left_slots.extend([0, 1]);
+            steps.push(Step {
+                slots: left_slots,
+                rule: unit_elimination(arena, &license, unit_law, false, first),
+            });
+            return Ok(Some(steps));
+        }
+    }
     if let Some(steps) = next_expansion(
         arena,
         licenses,
@@ -467,6 +688,7 @@ pub(super) fn next_rearrangement(
                 arena,
                 licenses,
                 distributions,
+                aliases,
                 index_expansion_terms,
                 child,
                 slots,
@@ -475,6 +697,22 @@ pub(super) fn next_rearrangement(
             if !matches!(found, Ok(None)) {
                 return found;
             }
+        }
+    }
+    for alias in aliases {
+        if arena.structurally_equal(term, alias.from) && order(arena, alias.from, alias.to) == Greater
+        {
+            return Ok(Some(vec![Step {
+                slots: slots.clone(),
+                rule: alias_equality(arena, alias),
+            }]));
+        }
+        if arena.structurally_equal(term, alias.to) && order(arena, alias.to, alias.from) == Greater
+        {
+            return Ok(Some(vec![Step {
+                slots: slots.clone(),
+                rule: alias_equality(arena, alias).reversed(arena),
+            }]));
         }
     }
     Ok(None)
@@ -507,18 +745,20 @@ pub(super) fn rearrange(
     arena: &mut TermArena,
     licenses: &[License],
     distributions: &[Distribution],
+    aliases: &[ConstantAlias],
     index_expansion_terms: usize,
     mut term: TermHandle,
     search_steps: &mut usize,
 ) -> Result<(TermHandle, Vec<Step>), SearchError> {
     let mut taken = Vec::new();
-    if licenses.is_empty() && distributions.is_empty() {
+    if licenses.is_empty() && distributions.is_empty() && aliases.is_empty() {
         return Ok((term, taken));
     }
     while let Some(steps) = next_rearrangement(
         arena,
         licenses,
         distributions,
+        aliases,
         index_expansion_terms,
         term,
         &mut Vec::new(),
@@ -801,6 +1041,7 @@ pub(super) fn exchange(
     definitions: &Definitions,
     licenses: &[License],
     distributions: &[Distribution],
+    aliases: &[ConstantAlias],
     index_expansion_terms: usize,
     current: Rewriting,
     rules: &[(Equality, TermHandle)],
@@ -811,6 +1052,7 @@ pub(super) fn exchange(
         arena,
         licenses,
         distributions,
+        aliases,
         index_expansion_terms,
         current.term,
         search_steps,
@@ -849,6 +1091,7 @@ pub(super) fn exchange(
                     arena,
                     licenses,
                     distributions,
+                    aliases,
                     index_expansion_terms,
                     arranged,
                     search_steps,
@@ -873,6 +1116,7 @@ pub(super) fn exchange(
                     arena,
                     licenses,
                     distributions,
+                    aliases,
                     index_expansion_terms,
                     rewriting.term,
                     search_steps,

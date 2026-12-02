@@ -221,8 +221,13 @@ pub(super) fn visit_applied_domain_application(
     retained: &mut impl TypedReferences,
     application: &crate::source_state::domain::AppliedDomainApplication,
 ) {
-    for argument in &application.arguments {
-        visit_type_reference(program, retained, *argument);
+    // Caller-supplied domain arguments belong to the use site's lexical scope,
+    // not to the domain declaration. Reachability collectors still walk them
+    // here; lexical-owner walks already visit them at each type/cast/membership.
+    if retained.collects_symbols() {
+        for argument in &application.arguments {
+            visit_type_reference(program, retained, *argument);
+        }
     }
     let Some(Ok(theory)) = &application.theory else {
         return;

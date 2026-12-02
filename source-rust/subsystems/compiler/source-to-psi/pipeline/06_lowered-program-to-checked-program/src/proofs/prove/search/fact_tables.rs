@@ -313,6 +313,7 @@ impl BoundFacts {
 #[derive(Debug, Default)]
 pub struct ProofSearchActivity {
     pub(in crate::proofs::prove) mode: crate::AutomaticDischargeMode,
+    pub(in crate::proofs::prove) index_expansion_terms: Option<usize>,
     #[cfg(test)]
     pub(in crate::proofs::prove) normalization_checks: usize,
     pub(in crate::proofs::prove) started: usize,
@@ -362,8 +363,18 @@ impl ProofSearchActivity {
         self.mode
     }
 
-    pub(crate) fn set_mode(&mut self, mode: crate::AutomaticDischargeMode) {
-        self.mode = mode;
+    pub(crate) fn set_policy(&mut self, policy: crate::ProofWorkPolicy) {
+        self.mode = policy.automatic_discharge;
+        self.index_expansion_terms = Some(policy.index_expansion_terms);
+    }
+
+    pub(crate) fn index_expansion_terms(&self) -> usize {
+        if matches!(self.mode, crate::AutomaticDischargeMode::FloorOnly) {
+            0
+        } else {
+            self.index_expansion_terms
+                .unwrap_or(crate::DEFAULT_PROOF_INDEX_EXPANSION_TERMS)
+        }
     }
 
     /// True whenever every independent search in a parallel batch sees the same
@@ -379,6 +390,7 @@ impl ProofSearchActivity {
     pub(crate) fn continuation(&self) -> Self {
         Self {
             mode: self.mode,
+            index_expansion_terms: self.index_expansion_terms,
             exhausted_steps: self.exhausted_steps,
             ..Self::default()
         }
@@ -390,6 +402,7 @@ impl ProofSearchActivity {
         let mut work = std::mem::take(searched);
         searched.exhausted_steps = std::mem::take(&mut work.exhausted_steps);
         searched.mode = work.mode;
+        searched.index_expansion_terms = work.index_expansion_terms;
         self.merge(work);
     }
 

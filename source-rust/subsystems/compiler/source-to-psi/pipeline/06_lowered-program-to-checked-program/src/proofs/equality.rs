@@ -238,7 +238,9 @@ use declarations::bridged_integer;
 use declarations::{Declarations, FieldCarrier, Named, Unproved};
 pub(crate) use declarations::{IdentityTables, LawScope, check_identity_table};
 pub(crate) use normalization::{Definitions, normal, spine};
-pub(crate) use rearrangement::{Distribution, License, Licenses, MAX_SUMMANDS};
+pub(crate) use rearrangement::{
+    ConstantAlias, Distribution, License, Licenses, MAX_SUMMANDS, UnitLaw,
+};
 use rearrangement::{Rewriting, exchange, mentions, order, paired, rearrange, rewrite};
 #[cfg(test)]
 pub(crate) use search::prove_under;
@@ -256,6 +258,7 @@ pub(crate) fn discharge(
     goal: &ClauseIdentity,
     law_instances: &[MachineId],
     identities: Option<&IdentityTables>,
+    automatic_algebra: Option<usize>,
     entry: &mut dyn crate::Bindings<Error = crate::Unbound>,
 ) -> Checked<Judgment> {
     let known = hypotheses(graph, tables, machine.id, obligation, point)?;
@@ -403,19 +406,29 @@ pub(crate) fn discharge(
             }
             continue;
         }
-        if !declarations
-            .contents
-            .iter()
-            .any(|held| held == left || held == right)
+        let same_scalar_carrier = left.scalar_type() == right.scalar_type()
+            && (matches!(left.scalar_type(), ScalarType::Boolean)
+                || matches!(left.scalar_type(), ScalarType::Integer(int) if !int.is_address()));
+        let algebraic_premise = same_scalar_carrier
+            && (mentions_declared_scalar(&declarations.entries, left)
+                || mentions_declared_scalar(&declarations.entries, right)
+                || (automatic_algebra.is_some()
+                    && (contains_declaration_application(left)
+                        || contains_declaration_application(right))));
+        if !algebraic_premise
+            && !declarations
+                .contents
+                .iter()
+                .any(|held| held == left || held == right)
         {
             continue;
         }
-        premises.push(
-            declarations
-                .scalar_identity(left, right)
-                .map_err(unavailable)?,
-        );
-        citations.push(row);
+        if let Ok(premise) = declarations.scalar_identity(left, right) {
+            premises.push(premise);
+            citations.push(row);
+        } else if !algebraic_premise {
+            return Err(unavailable("an equality between two scalar types"));
+        }
     }
     // An operation that copies a scalar or loads a literal preserves its
     // exact identity, including the bits of a floating-point value.
@@ -477,7 +490,12 @@ pub(crate) fn discharge(
         }
         None => None,
     };
-    let mut budget = Budget::default();
+    let mut budget = if let Some(limit) = automatic_algebra {
+        let factor = u32::try_from((limit / 8).clamp(1, 64)).unwrap_or(64);
+        Budget::new(proof_admission::DEFAULT_CONVERSION_STEPS.saturating_mul(factor))
+    } else {
+        Budget::default()
+    };
     let field_name = |identity: TerminalIdentityIndex| {
         let text = module.identities.text(identity).unwrap_or("?");
         text.rsplit(['.', ':', '\\'])
@@ -566,6 +584,7 @@ pub(crate) fn discharge(
         left,
         right,
         &proofs,
+        automatic_algebra,
         &mut budget,
     );
     let proof = match proved {
@@ -581,7 +600,15 @@ pub(crate) fn discharge(
                 unreachable!("an Identity denotes kernel Id")
             };
             let evidence = declarations
-                .prove_identity(&context, carrier, left, right, &proofs, &mut budget)
+                .prove_identity(
+                    &context,
+                    carrier,
+                    left,
+                    right,
+                    &proofs,
+                    automatic_algebra,
+                    &mut budget,
+                )
                 .map_err(refused)?;
             declarations.arena.apply_arguments(sound, &[evidence])
         }
@@ -600,6 +627,38 @@ pub(crate) fn discharge(
         decision: MathematicalCoreDecision::Judged(receipt),
         certificate: bytes,
     })
+}
+
+pub(crate) fn contains_declaration_application(term: &ScalarTerm) -> bool {
+    match term {
+        ScalarTerm::DeclarationApplication { .. } => true,
+        ScalarTerm::ExactIntegerAdd { left, right, .. }
+        | ScalarTerm::ExactIntegerSubtract { left, right, .. }
+        | ScalarTerm::ExactIntegerMultiply { left, right, .. }
+        | ScalarTerm::IntegerEqual { left, right, .. } => {
+            contains_declaration_application(left) || contains_declaration_application(right)
+        }
+        _ => false,
+    }
+}
+
+fn mentions_declared_scalar(entries: &[(Named, TermHandle)], term: &ScalarTerm) -> bool {
+    match term {
+        ScalarTerm::DeclarationApplication { arguments, .. } => {
+            arguments
+                .iter()
+                .any(|arg| mentions_declared_scalar(entries, arg))
+        }
+        ScalarTerm::ExactIntegerAdd { left, right, .. }
+        | ScalarTerm::ExactIntegerSubtract { left, right, .. }
+        | ScalarTerm::ExactIntegerMultiply { left, right, .. } => {
+            mentions_declared_scalar(entries, left) || mentions_declared_scalar(entries, right)
+        }
+        ScalarTerm::Value { .. } => entries
+            .iter()
+            .any(|(name, _)| matches!(name, Named::Scalar(held) if held == term)),
+        _ => false,
+    }
 }
 
 #[cfg(test)]

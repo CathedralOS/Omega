@@ -515,7 +515,7 @@ impl<'t> Program<'t> {
         let mut nominal_types = Vec::new();
         let mut structural_ordinal = 0;
         for (((declared, erased, borrowed), actual), emitted_result) in
-            formals.iter().zip(&read).zip(&emitted_results)
+            formals.iter().zip(&mut read).zip(&emitted_results)
         {
             let formal = self.substitute(*declared, &bound);
             let mut nominal_agrees = false;
@@ -551,19 +551,101 @@ impl<'t> Program<'t> {
                     const_values,
                     slots,
                 );
-            if !agrees
-                && self.admit_same_family_record_transport_with_substitutions(
+            if !agrees {
+                if borrowed.is_none()
+                    && let (
+                        Some(ValueType::Scalar(src_scalar, src_qual)),
+                        ValueType::Scalar(dst_scalar, dst_qual),
+                    ) = (actual.result, formal)
+                    && src_scalar == dst_scalar
+                    && src_qual != dst_qual
+                    && let Some(equalities) = self.same_family_domain_equalities(
+                        id,
+                        src_qual,
+                        dst_qual,
+                        const_sources,
+                    )
+                {
+                    let source = actual.source;
+                    let inner = actual.clone();
+                    *actual = Expression {
+                        call_context: None,
+                        kind: ExpressionKind::CheckIndexCompatibility {
+                            operand: Box::new(inner),
+                            equalities,
+                        },
+                        result: Some(formal),
+                        source,
+                    };
+                    agrees = true;
+                } else if borrowed.is_none()
+                    && let (
+                        Some(ValueType::Record(src, aq, ar)),
+                        ValueType::Record(dst, eq, er),
+                    ) = (actual.result, formal)
+                    && src == dst
+                    && aq != eq
+                {
+                    let saved_regions = self.region_variables.clone();
+                    let regions_ok = ar == er
+                        || self.same_type(
+                            Some(ValueType::Record(dst, eq, ar)),
+                            ValueType::Record(dst, eq, er),
+                        );
+                    if regions_ok
+                        && let Some(equalities) =
+                            self.same_family_domain_equalities(id, aq, eq, const_sources)
+                    {
+                        let source = actual.source;
+                        let inner = actual.clone();
+                        *actual = Expression {
+                            call_context: None,
+                            kind: ExpressionKind::CheckIndexCompatibility {
+                                operand: Box::new(inner),
+                                equalities,
+                            },
+                            result: Some(formal),
+                            source,
+                        };
+                        agrees = true;
+                    } else {
+                        self.region_variables = saved_regions;
+                    }
+                } else if let Some(equalities) = self.same_family_record_equalities(
                     id,
                     actual.result,
                     formal,
                     const_sources,
-                    argument_source(actual),
-                )
-            {
-                if let Some(entry) = nominal_entry.as_mut() {
-                    entry.same_family_transport = true;
+                ) {
+                    if borrowed.is_none()
+                        && let (
+                            Some(ValueType::Record(_, aq, _)),
+                            ValueType::Record(_, eq, _),
+                        ) = (actual.result, formal)
+                        && aq == eq
+                    {
+                        let source = actual.source;
+                        let actual_result = actual.result;
+                        let inner = actual.clone();
+                        *actual = Expression {
+                            call_context: None,
+                            kind: ExpressionKind::CheckIndexCompatibility {
+                                operand: Box::new(inner),
+                                equalities,
+                            },
+                            result: actual_result,
+                            source,
+                        };
+                    } else {
+                        let source = argument_source(actual);
+                        self.record_index_compatibilities
+                            .extend(equalities.into_iter().map(|prop| (id, prop, source)));
+                    }
+                    if let Some(entry) = nominal_entry.as_mut() {
+                        entry.same_family_transport = true;
+                    }
+                    agrees = true;
                 }
-                agrees = true;
             }
             if let Some(entry) = nominal_entry {
                 nominal_types.push(entry);

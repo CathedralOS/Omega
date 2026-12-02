@@ -1163,6 +1163,62 @@ impl Lowering<'_> {
                 )
                 .map(|value| Reached::Value(Value::Scalar(value)))
             }
+            ExpressionKind::CheckIndexCompatibility {
+                operand,
+                equalities,
+            } => {
+                let scalar_type = self.result_type(operand)?;
+                let operand_value = continuing!(self.scalar(operand));
+                self.record_index_compatibility(equalities, source)?;
+                let original = self.declared_qualification(operand_value)?;
+                let target = expression
+                    .result
+                    .ok_or_else(|| {
+                        self.internal("index compatibility transport has no result type")
+                    })?
+                    .qualification();
+                let value = if original == target {
+                    operand_value
+                } else {
+                    let mut common_domains = crate::body::DomainSet::EMPTY;
+                    for domain in original.domains.members() {
+                        if target.domains.contains(domain) {
+                            common_domains = common_domains.with(domain).ok_or_else(|| {
+                                self.internal("qualification domain set overflow")
+                            })?;
+                        }
+                    }
+                    let common = Qualification {
+                        policy: original.policy,
+                        domains: common_domains,
+                    };
+                    let mut current = operand_value;
+                    if original != common {
+                        current = self.establish_predicates(
+                            current,
+                            scalar_type,
+                            common,
+                            &[],
+                            &[],
+                            None,
+                            source,
+                        )?;
+                    }
+                    if common != target {
+                        current = self.establish_predicates(
+                            current,
+                            scalar_type,
+                            target,
+                            &[],
+                            &[],
+                            None,
+                            source,
+                        )?;
+                    }
+                    current
+                };
+                Ok(Reached::Value(Value::Scalar(value)))
+            }
             ExpressionKind::RequireValueIndices { .. } => {
                 Err(self.internal("a value-index check has a scalar type"))
             }

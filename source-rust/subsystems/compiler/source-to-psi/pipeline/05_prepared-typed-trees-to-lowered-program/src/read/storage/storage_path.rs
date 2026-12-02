@@ -71,6 +71,7 @@ pub(in crate::read) fn walk<'a, E>(
             | ExpressionKind::BitwiseNot(_)
             | ExpressionKind::Cast(_)
             | ExpressionKind::Requalify(_)
+            | ExpressionKind::CheckIndexCompatibility { .. }
             | ExpressionKind::Establish { .. }
             | ExpressionKind::RequireValueIndices { .. }
             | ExpressionKind::ShortCircuit { .. }

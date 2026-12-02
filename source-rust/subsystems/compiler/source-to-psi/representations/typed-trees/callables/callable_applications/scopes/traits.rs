@@ -53,6 +53,24 @@ impl TypedTrees {
             // A Build may close a provider's entire public contract without
             // a source call ever requesting a separate applied signature.
             .or_else(|| self.closed_requirement_in_scope(application, requirement))
+            // A non-generic trait requirement with no substitutions or
+            // refinement clauses is already applied on its declaration.
+            .or_else(|| {
+                if !application.substitutions.is_empty() {
+                    return None;
+                }
+                let signature =
+                    self.trait_machine_signature_by_symbol(application.declaration, requirement)?;
+                if signature.type_parameters.is_empty()
+                    && application
+                        .callable_refinement_clauses(self, signature.name.as_str())
+                        .is_empty()
+                {
+                    Some(signature)
+                } else {
+                    None
+                }
+            })
     }
 
     /// The already closed header of a requirement with no local arguments

@@ -38,6 +38,10 @@ pub struct MathematicalSignature {
     /// checks each table once, and every Identity obligation of the form
     /// starts from it.
     pub identities: Vec<IdentityTable>,
+    /// What the Identity goals of closed machines in the main closure may
+    /// use from proved conformance laws over `ClauseDeclaration::Selected`
+    /// operations.
+    pub closure_identities: Option<IdentityTable>,
 }
 
 /// The Identity table of one generic check form. Its carriers and law
@@ -114,6 +118,21 @@ pub enum OperandLaw {
         from_left: bool,
         product_first: bool,
     },
+    /// `op(unit, x) = x` when `from_left` is true, or `op(x, unit) = x` when
+    /// false, over one formal `x`. When `applied_first` is false the sides
+    /// are exchanged. Left and right identities stay separate; annihilation
+    /// (`op(x, unit) = unit`) is never matched.
+    Identity {
+        unit: TermHandle,
+        from_left: bool,
+        applied_first: bool,
+    },
+    /// A closed constant equality `left = right` (with `dummy_formals` unused
+    /// formals of the same carrier), such as `index_zero() = 0`.
+    ConstantAlias {
+        other: TermHandle,
+        dummy_formals: u32,
+    },
 }
 
 /// A law that satisfies a requirement of a trait application and states
@@ -172,6 +191,68 @@ pub fn operand_law(arena: &TermArena, statement: TermHandle) -> Option<(u32, Ope
         }
     };
     let is = |term, index| arena.get(term) == Term::Variable(index);
+    let closed_term = |root: TermHandle| {
+        let mut stack = vec![root];
+        while let Some(node) = stack.pop() {
+            match arena.get(node) {
+                Term::Variable(_) => return false,
+                term => stack.extend(term.children()),
+            }
+        }
+        true
+    };
+    if let (
+        Term::Constant {
+            declaration: left_decl,
+            levels: left_levels,
+        },
+        Term::Constant {
+            declaration: right_decl,
+            levels: right_levels,
+        },
+    ) = (arena.get(left), arena.get(right))
+        && left_levels.is_empty()
+        && right_levels.is_empty()
+        && left_decl != right_decl
+        && let Ok(dummy_formals) = u32::try_from(formals.len())
+    {
+        return Some((
+            left_decl,
+            OperandLaw::ConstantAlias {
+                other: right,
+                dummy_formals,
+            },
+        ));
+    }
+    if formals.len() == 1 {
+        for (applied_side, formal_side, applied_first) in [(left, right, true), (right, left, false)]
+        {
+            if is(formal_side, 0)
+                && let Some((operation, first, second)) = applied(applied_side)
+            {
+                if is(second, 0) && closed_term(first) {
+                    return Some((
+                        operation,
+                        OperandLaw::Identity {
+                            unit: first,
+                            from_left: true,
+                            applied_first,
+                        },
+                    ));
+                }
+                if is(first, 0) && closed_term(second) {
+                    return Some((
+                        operation,
+                        OperandLaw::Identity {
+                            unit: second,
+                            from_left: false,
+                            applied_first,
+                        },
+                    ));
+                }
+            }
+        }
+    }
     // `op(first, second)` over two formals, for a given operation.
     let over_formals = |term, op, first, second| {
         applied(term).is_some_and(|(head, a, b)| head == op && is(a, first) && is(b, second))

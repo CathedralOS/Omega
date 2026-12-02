@@ -658,6 +658,7 @@ impl<'b> Walk<'b> {
             | ExpressionKind::BitwiseNot(operand)
             | ExpressionKind::Cast(operand)
             | ExpressionKind::Requalify(operand)
+            | ExpressionKind::CheckIndexCompatibility { operand, .. }
             | ExpressionKind::NativeBorrow { operand, .. }
             | ExpressionKind::Referent(operand)
             | ExpressionKind::Establish { operand, .. }

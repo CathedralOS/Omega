@@ -41,6 +41,6 @@ use terminal_check_tables::mathematics::{
 };
 
 use super::equality::{
-    BudgetLimit, Definitions, Distribution, License, Licenses, SearchError, abstracted, normal,
-    prove_licensed,
+    BudgetLimit, ConstantAlias, Definitions, Distribution, License, Licenses, SearchError, UnitLaw,
+    abstracted, normal, prove_licensed,
 };

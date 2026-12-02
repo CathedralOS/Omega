@@ -44,6 +44,7 @@ pub(crate) fn prove_under(
         Licenses {
             operations: licenses,
             distributions: &[],
+            aliases: &[],
             index_expansion_terms: MAX_SUMMANDS,
         },
         search_steps,
@@ -353,7 +354,7 @@ pub(super) fn prove_as(
     goal: TermHandle,
     citations: &[TermHandle],
     licenses: Licenses<'_>,
-    mut search_steps: usize,
+    search_steps: usize,
     conversion: &mut Budget,
 ) -> Result<TermHandle, SearchError> {
     let Term::Id { ty, left, right } = arena.get(goal) else {
@@ -387,8 +388,8 @@ pub(super) fn prove_as(
         reflexivity,
     };
     let mut rules = None;
-    // What the search may spend, kept for the rewriting that takes over when
-    // the search has spent it.
+    // What each attempt may spend, kept independent across expansion attempts
+    // so increasing `index_expansion_terms` preserves smaller-budget successes.
     let allowance = search_steps;
     let mut exhausted: Option<BudgetLimit> = None;
     for distributions in expansion_attempts(arena, licenses.distributions) {
@@ -406,32 +407,38 @@ pub(super) fn prove_as(
                 continue;
             }
         }
-        if exhausted.is_none() {
-            match search(
-                arena,
-                context,
-                definitions,
-                goal,
-                citations,
-                &mut rules,
-                licenses.operations,
-                &distributions,
-                licenses.index_expansion_terms,
-                &mut search_steps,
-                conversion,
-            ) {
-                Err(SearchError::NoProof) => continue,
-                Err(SearchError::Budget(limit)) => exhausted = Some(limit),
-                found => return found,
+        let mut attempt_steps = allowance;
+        let search_limit = match search(
+            arena,
+            context,
+            definitions,
+            goal,
+            citations,
+            &mut rules,
+            licenses.operations,
+            &distributions,
+            licenses.aliases,
+            licenses.index_expansion_terms,
+            &mut attempt_steps,
+            conversion,
+        ) {
+            Err(SearchError::NoProof) => continue,
+            Err(SearchError::Budget(limit)) => {
+                exhausted.get_or_insert(limit);
+                limit
             }
+            found => return found,
+        };
+        if matches!(search_limit, BudgetLimit::IndexExpansionTerms { .. }) {
+            // Try any remaining expansion directions (e.g. mutual distributivity)
+            // before reporting expansion exhaustion.
+            continue;
         }
         // The search tries every order of every rewrite, which a long
         // argument over large terms outgrows. Rewriting both sides to one
         // normal form tries one order.
         let Some(rules) = rules.as_deref() else {
-            return Err(SearchError::Budget(
-                exhausted.unwrap_or(BudgetLimit::SearchSteps),
-            ));
+            continue;
         };
         let stated: Vec<Equality> = rules.iter().copied().step_by(2).collect();
         let mut steps = allowance;
@@ -443,12 +450,16 @@ pub(super) fn prove_as(
             &stated,
             licenses.operations,
             &distributions,
+            licenses.aliases,
             licenses.index_expansion_terms,
             &mut steps,
             conversion,
         ) {
             Ok(Some(proof)) => return Ok(proof),
             Ok(None) | Err(SearchError::NoProof) => {}
+            Err(SearchError::Budget(limit)) => {
+                exhausted.get_or_insert(limit);
+            }
             Err(error) => return Err(error),
         }
     }
@@ -584,6 +595,7 @@ pub(super) fn settled(
     definitions: &Definitions,
     licenses: &[License],
     distributions: &[Distribution],
+    aliases: &[ConstantAlias],
     index_expansion_terms: usize,
     rules: &[Equality],
     mut at: Rewriting,
@@ -597,6 +609,7 @@ pub(super) fn settled(
             arena,
             licenses,
             distributions,
+            aliases,
             index_expansion_terms,
             at.term,
             steps,
@@ -632,6 +645,7 @@ pub(super) fn completed(
     stated: &[Equality],
     licenses: &[License],
     distributions: &[Distribution],
+    aliases: &[ConstantAlias],
     index_expansion_terms: usize,
     steps: &mut usize,
     conversion: &mut Budget,
@@ -649,6 +663,7 @@ pub(super) fn completed(
             definitions,
             licenses,
             distributions,
+            aliases,
             index_expansion_terms,
             rules,
             at,
@@ -784,6 +799,7 @@ pub(super) fn search(
     rules: &mut Option<Vec<Equality>>,
     licenses: &[License],
     distributions: &[Distribution],
+    aliases: &[ConstantAlias],
     index_expansion_terms: usize,
     search_steps: &mut usize,
     conversion: &mut Budget,
@@ -799,6 +815,7 @@ pub(super) fn search(
         arena,
         licenses,
         distributions,
+        aliases,
         index_expansion_terms,
         right,
         search_steps,
@@ -813,13 +830,14 @@ pub(super) fn search(
         if arena.structurally_equal(term, right) {
             return Ok(Some(base));
         }
-        if licenses.is_empty() && distributions.is_empty() {
+        if licenses.is_empty() && distributions.is_empty() && aliases.is_empty() {
             return Ok(None);
         }
         let (reached, forward) = rearrange(
             arena,
             licenses,
             distributions,
+            aliases,
             index_expansion_terms,
             term,
             search_steps,
@@ -904,6 +922,7 @@ pub(super) fn search(
                 arena,
                 licenses,
                 distributions,
+                aliases,
                 index_expansion_terms,
                 rule.from,
                 search_steps,
@@ -976,6 +995,7 @@ pub(super) fn search(
                 definitions,
                 licenses,
                 distributions,
+                aliases,
                 index_expansion_terms,
                 rewriting,
                 &arranged,

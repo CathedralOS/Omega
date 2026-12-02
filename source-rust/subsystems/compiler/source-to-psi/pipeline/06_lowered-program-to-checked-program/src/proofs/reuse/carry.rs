@@ -117,6 +117,241 @@ impl<'a> Carry<'a> {
             },
         )
     }
+
+    /// Carry a checked generic index-compatibility kernel judgment into a
+    /// specialization without re-running algebraic proof search.
+    ///
+    /// The generic check form already proved the equality under its abstract
+    /// const/value parameters and trait operations. This checks that the
+    /// specialization's goal is the exact substitution of that generic goal
+    /// under `self.instantiation` and consistent operation selections, then
+    /// verifies the retained kernel certificate once.
+    pub(crate) fn carry_identity(
+        &self,
+        obligation: ObligationId,
+        kind: &ObligationKind,
+        goal: &Proposition,
+    ) -> Checked<crate::proofs::equality::Judgment> {
+        let concerns = Construct::Obligation(obligation);
+        let ObligationKind::RecordIndexCompatibility { index } = *kind else {
+            return Err(self.refuse(
+                RefusalReason::Unsupported,
+                concerns,
+                "carried identity is only supported for index compatibility obligations",
+            ));
+        };
+        let mut picked = self
+            .template
+            .obligations
+            .iter()
+            .filter(|(_, row)| row.kind == *kind)
+            .map(|(ob, _)| ob);
+        let (Some(generic_ob), None) = (picked.next(), picked.next()) else {
+            return Err(self.refuse(
+                RefusalReason::Unsupported,
+                concerns,
+                "no single generic index compatibility obligation to carry",
+            ));
+        };
+        let Some(Ok(Discharged::Identity(judgment))) = self.found.get(generic_ob) else {
+            return Err(self.refuse(
+                RefusalReason::Unproved(UnprovedCause::NoDerivation),
+                concerns,
+                "generic index compatibility obligation has no identity judgment to carry",
+            ));
+        };
+        if !judgment.citations.is_empty() {
+            return Err(self.refuse(
+                RefusalReason::Unsupported,
+                concerns,
+                "generic identity judgment with local citations requires local discharge",
+            ));
+        }
+        let Some(generic_goal) = self.template.record_index_equalities.get(index as usize) else {
+            return Err(self.refuse(
+                RefusalReason::ForeignIdentity,
+                concerns,
+                "generic index compatibility obligation lost its proposition",
+            ));
+        };
+        let (
+            Proposition::Equal(gen_left, gen_right),
+            Proposition::Equal(spec_left, spec_right),
+        ) = (generic_goal, goal)
+        else {
+            return Err(self.refuse(
+                RefusalReason::Unsupported,
+                concerns,
+                "index compatibility goal is not a scalar equality",
+            ));
+        };
+        let mut op_map = Vec::new();
+        let mut var_map = Vec::new();
+        if !self.matches_instantiated_scalar(gen_left, spec_left, &mut op_map, &mut var_map)
+            || !self.matches_instantiated_scalar(gen_right, spec_right, &mut op_map, &mut var_map)
+        {
+            return Err(self.refuse(
+                RefusalReason::Unsupported,
+                concerns,
+                "specialization index equality is not an instance of the generic proof",
+            ));
+        }
+        let mut checked =
+            terminal_codec::decode_mathematical_certificate(&judgment.certificate).map_err(
+                |_| {
+                    self.refuse(
+                        RefusalReason::ForeignIdentity,
+                        concerns,
+                        "carried generic identity certificate could not be decoded",
+                    )
+                },
+            )?;
+        proof_admission::verify_mathematical_certificate(
+            &mut checked.arena,
+            &checked.certificate,
+            &mut proof_admission::Budget::new(
+                proof_admission::DEFAULT_CONVERSION_STEPS.saturating_mul(64),
+            ),
+        )
+        .map_err(|_| {
+            self.refuse(
+                RefusalReason::Unproved(UnprovedCause::KernelRefused),
+                concerns,
+                "mathematical kernel refused carried generic identity certificate",
+            )
+        })?;
+        Ok(judgment.clone())
+    }
+
+    fn matches_instantiated_scalar<'t>(
+        &self,
+        generic: &ScalarTerm,
+        specialized: &'t ScalarTerm,
+        op_map: &mut Vec<(
+            semantic_vocabulary::ClauseDeclaration,
+            semantic_vocabulary::ClauseDeclaration,
+        )>,
+        var_map: &mut Vec<(ValueId, &'t ScalarTerm)>,
+    ) -> bool {
+        if self.instantiation.scalar_type(generic.scalar_type()) != Some(specialized.scalar_type())
+        {
+            return false;
+        }
+        match (generic, specialized) {
+            (ScalarTerm::Value { id, scalar_type }, actual) => {
+                if let Some(moved) = self.instantiation.moved_as(self.tables, *id, *scalar_type) {
+                    let expected = match (moved, self.instantiation.scalar_type(*scalar_type)) {
+                        (Moved::Value(v), Some(st)) => ScalarTerm::value(v, st),
+                        (Moved::Literal(val), Some(ScalarType::Integer(int_ty))) => {
+                            ScalarTerm::Integer {
+                                scalar_type: int_ty,
+                                value: val,
+                            }
+                        }
+                        _ => return false,
+                    };
+                    return actual == &expected;
+                }
+                // A const parameter substituted by a computed index expression
+                // must map consistently to the exact same specialized subterm.
+                if !self.template.values.get(*id).is_some_and(|row| {
+                    matches!(
+                        row.origin,
+                        terminal_check_tables::values::ValueOrigin::MachineParameter { .. }
+                    )
+                }) {
+                    return false;
+                }
+                if let Some((_, bound)) = var_map.iter().find(|(known, _)| known == id) {
+                    *bound == actual
+                } else {
+                    var_map.push((*id, actual));
+                    true
+                }
+            }
+            (
+                ScalarTerm::DeclarationApplication {
+                    declaration: gen_decl,
+                    arguments: gen_args,
+                    ..
+                },
+                ScalarTerm::DeclarationApplication {
+                    declaration: spec_decl,
+                    arguments: spec_args,
+                    ..
+                },
+            ) => {
+                if gen_args.len() != spec_args.len() {
+                    return false;
+                }
+                if let Some((_, mapped)) = op_map.iter().find(|(g, _)| g == gen_decl) {
+                    if mapped != spec_decl {
+                        return false;
+                    }
+                } else {
+                    match (gen_decl, spec_decl) {
+                        (
+                            semantic_vocabulary::ClauseDeclaration::Source {
+                                supplier: Some(_),
+                                ..
+                            },
+                            semantic_vocabulary::ClauseDeclaration::Selected(_),
+                        ) => {
+                            op_map.push((*gen_decl, *spec_decl));
+                        }
+                        (g, s) if g == s => {
+                            op_map.push((*g, *s));
+                        }
+                        _ => return false,
+                    }
+                }
+                gen_args
+                    .iter()
+                    .zip(spec_args)
+                    .all(|(g, s)| self.matches_instantiated_scalar(g, s, op_map, var_map))
+            }
+            (
+                ScalarTerm::ExactIntegerAdd {
+                    left: gl,
+                    right: gr,
+                    ..
+                },
+                ScalarTerm::ExactIntegerAdd {
+                    left: sl,
+                    right: sr,
+                    ..
+                },
+            )
+            | (
+                ScalarTerm::ExactIntegerSubtract {
+                    left: gl,
+                    right: gr,
+                    ..
+                },
+                ScalarTerm::ExactIntegerSubtract {
+                    left: sl,
+                    right: sr,
+                    ..
+                },
+            )
+            | (
+                ScalarTerm::ExactIntegerMultiply {
+                    left: gl,
+                    right: gr,
+                    ..
+                },
+                ScalarTerm::ExactIntegerMultiply {
+                    left: sl,
+                    right: sr,
+                    ..
+                },
+            ) => {
+                self.matches_instantiated_scalar(gl, sl, op_map, var_map)
+                    && self.matches_instantiated_scalar(gr, sr, op_map, var_map)
+            }
+            (g, s) => g == s,
+        }
+    }
 }
 
 impl Carry<'_> {
@@ -373,7 +608,8 @@ impl Carry<'_> {
             }),
             ObligationKind::OperationSafety { .. }
             | ObligationKind::CollectionRequirement { .. }
-            | ObligationKind::DataDomain { .. } => {
+            | ObligationKind::DataDomain { .. }
+            | ObligationKind::RecordIndexCompatibility { .. } => {
                 let kind = *kind;
                 Box::new(move |other| *other == kind)
             }

@@ -56,7 +56,7 @@ fn judge_compilation_with_activity_and_policy(
     policy: crate::ProofWorkPolicy,
 ) -> Vec<Result<RouteVerdict, CompilationRefusal>> {
     use terminal_check_tables::compilation::TerminalCompilation;
-    activity.set_mode(policy.automatic_discharge);
+    activity.set_policy(policy);
     let prepared = match input {
         TerminalCompilation::FormationFailures(formations) => {
             return vec![Ok(reject_formations(formations))];
@@ -73,6 +73,7 @@ fn judge_compilation_with_activity_and_policy(
     // Judge the compilation-wide laws before checking machines that cite them.
     let mut mathematics = prepared.mathematics;
     let identities = std::mem::take(&mut mathematics.identities);
+    let closure_identities = mathematics.closure_identities.take();
     let signature =
         (!mathematics.is_empty()).then(|| crate::laws::judge_with_policy(mathematics, policy));
     let laws = signature
@@ -99,7 +100,14 @@ fn judge_compilation_with_activity_and_policy(
                 &examined_witnesses,
             );
             let carried = carried(&closure, &forms, &witnesses, &prepared.specializations);
-            match examine(Ok(closure), &carried, laws, None, activity, &mut further) {
+            match examine(
+                Ok(closure),
+                &carried,
+                laws,
+                closure_identities.as_ref(),
+                activity,
+                &mut further,
+            ) {
                 Ok(examined) => conclude(
                     examined,
                     AppliedContracts::Undecided,
@@ -253,10 +261,9 @@ fn examine_forms_and_witnesses(
             let examined = examine_witnesses(witnesses, laws, activity);
             (forms, examined)
         } else {
-            let mode = activity.mode();
             let mut forms_further = Vec::new();
-            let mut forms_activity = crate::ProofSearchActivity::with_mode(mode);
-            let mut witness_activity = crate::ProofSearchActivity::with_mode(mode);
+            let mut forms_activity = activity.continuation();
+            let mut witness_activity = activity.continuation();
             let (forms, examined) = rayon::join(
                 || {
                     examine_generic_forms(

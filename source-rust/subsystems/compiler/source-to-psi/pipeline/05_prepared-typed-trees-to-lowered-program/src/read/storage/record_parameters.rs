@@ -108,6 +108,29 @@ impl Program<'_> {
             }
             Ok(())
         }).map_err(|reason| crate::read::unavailable(id, reason))?;
+        let law_signatures: Vec<(usize, StateSignature)> = signatures
+            .iter()
+            .enumerate()
+            .filter_map(|(position, signature)| {
+                if !signature.type_parameters.is_empty() {
+                    return None;
+                }
+                let contracts = typed.signature_contracts.span(signature.contracts)?;
+                let has_requires = contracts.iter().any(|contract| {
+                    matches!(
+                        contract.kind,
+                        crate::source_state::signature::SignatureContractKind::Requires
+                    )
+                });
+                let has_ensures = contracts.iter().any(|contract| {
+                    matches!(
+                        contract.kind,
+                        crate::source_state::signature::SignatureContractKind::Ensures
+                    )
+                });
+                (!has_requires && has_ensures).then(|| (position, signature.clone()))
+            })
+            .collect();
         self.static_contracts
             .insert_record_binding(
                 root.declaration.symbol,
@@ -123,6 +146,13 @@ impl Program<'_> {
                 },
             )
             .map_err(|reason| crate::read::unavailable(id, reason))?;
+        // Materialize unconditional law members so the form's IdentityTable
+        // exposes proved trait algebra laws (such as distributivity, AC,
+        // neutral elements and literal connections) even when the body does
+        // not cite them explicitly.
+        for (position, signature) in law_signatures {
+            let _ = self.record_requirement(parameter.symbol, position, &signature, &[]);
+        }
         Ok(true)
     }
 

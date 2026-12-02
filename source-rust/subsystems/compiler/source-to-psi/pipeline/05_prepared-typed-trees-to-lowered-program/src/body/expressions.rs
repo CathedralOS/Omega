@@ -490,6 +490,14 @@ pub enum ExpressionKind {
     /// policy, so no operation is emitted and the operand keeps the
     /// operations its own type chose.
     Requalify(Box<Expression>),
+    /// Same-family record or parameterized-domain transport whose index
+    /// equalities must hold at this expression's program point. Computes no
+    /// runtime operation; when the qualification changes, transitions the
+    /// domain set across a common subset without changing bits or geometry.
+    CheckIndexCompatibility {
+        operand: Box<Expression>,
+        equalities: Vec<Proposition>,
+    },
     /// Establish predicates of this operand before continuing. A domain
     /// addition proves its declared conditions; exact narrowing proves a
     /// same-format conversion roundtrip. Clauses name one formal ValueId(1)
