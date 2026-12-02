@@ -395,9 +395,13 @@ pub(crate) fn settle_native_accessors<'execution>(
                     .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
             ]
         })?;
-        if demand.operation == terminal_psi::TerminalAccessorKind::Take {
+        if matches!(
+            demand.operation,
+            terminal_psi::TerminalAccessorKind::Take | terminal_psi::TerminalAccessorKind::Swap
+        ) && !demand.uses_stable_observation()
+        {
             return Err(vec![
-                Diagnostic::error("placed scalar native access does not support destructive take")
+                Diagnostic::error("native accessor custody transfer requires stable storage")
                     .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
             ]);
         }

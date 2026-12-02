@@ -428,6 +428,55 @@ impl<'program> AppliedTraitScope<'program> {
         Some(scope)
     }
 
+    /// Instantiate a conformance's trait scope from a type reference that
+    /// either names a plain conformance (`Named`) or applies a generic
+    /// conformance (`Generic`), validating lifetime and static-argument arity.
+    pub fn from_conformance_type_reference(
+        program: &'program TypedTrees,
+        reference: TypeReferenceHandle,
+        lexical_owner: SymbolHandle,
+    ) -> Option<Self> {
+        if !program
+            .type_reference_table
+            .contains_type_reference(reference)
+        {
+            return None;
+        }
+        match program.type_reference_table.type_reference(reference) {
+            TypeReferenceNode::Named { symbol, .. } => {
+                let conformance = program.conformance_by_symbol(*symbol)?;
+                if !program.implementation_is_closed_value(*symbol)
+                    && (!conformance.lifetime_parameters.is_empty()
+                        || !program.conformance_type_parameters(conformance).is_empty())
+                {
+                    return None;
+                }
+                Self::from_conformance(program, conformance)
+            }
+            TypeReferenceNode::Generic {
+                base_symbol,
+                lifetime_arguments,
+                arguments,
+                ..
+            } => {
+                let conformance = program.conformance_by_symbol(*base_symbol)?;
+                Self::from_conformance_application(
+                    program,
+                    conformance,
+                    TraitApplicationArguments {
+                        lexical_owner,
+                        enclosing_data_applications: &[],
+                        arguments: program
+                            .type_reference_table
+                            .type_reference_handles(*arguments),
+                        lifetimes: lifetime_arguments,
+                    },
+                )
+            }
+            _ => None,
+        }
+    }
+
     pub fn from_conformance(
         program: &'program TypedTrees,
         conformance: &super::Conformance,

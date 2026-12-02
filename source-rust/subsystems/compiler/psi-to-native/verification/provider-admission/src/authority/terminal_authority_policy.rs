@@ -44,11 +44,10 @@ pub(crate) use external_mechanisms::{
 pub(crate) use host_cohorts::darwin_clock_mechanism_row;
 pub use host_cohorts::{filesystem_host_permission_rows, time_host_permission_rows};
 
-pub(crate) const TERMINAL_AUTHORITY_POLICY_VERSION: u32 = 15;
+pub(crate) const TERMINAL_AUTHORITY_POLICY_VERSION: u32 = 16;
 const POLICY_COMMITMENT_DOMAIN: &[u8] = b"omega.terminal-authority.policy.v3\0";
 const PARAMETERIZED_POLICY_FAMILY_COUNT: u32 = 3;
-const ACCESS_CALLER_RAM_SCALAR_POLICY_V1: &[u8] =
-    b"omega.compiler-policy.placed-caller-ram-scalar.v1\0";
+const ACCESS_CALLER_RAM_POLICY_V2: &[u8] = b"omega.compiler-policy.placed-caller-ram.v2\0";
 const INTEGER_COMPARISON_POLICY_V1: &[u8] = b"omega.compiler-policy.integer-width-comparison.v1\0";
 const FLOAT_CONVERSION_POLICY_V1: &[u8] =
     b"omega.compiler-policy.integer-width-float-conversion.v1\0";
@@ -337,7 +336,10 @@ fn classify_parameterized_intrinsic(
             contract,
             placement_commitment,
             operation:
-                CompilerAccessorScalarOperation::Read | CompilerAccessorScalarOperation::Write,
+                CompilerAccessorScalarOperation::Read
+                | CompilerAccessorScalarOperation::Take
+                | CompilerAccessorScalarOperation::Write
+                | CompilerAccessorScalarOperation::Swap,
             ..
         } if contract != [0; 32] && placement_commitment != [0; 32] => {
             Some(TerminalAuthorityDisposition::from_classes([]))
@@ -347,9 +349,9 @@ fn classify_parameterized_intrinsic(
 }
 
 fn encode_parameterized_commitment(hasher: &mut DomainDigestEncoder) {
-    hasher.raw(&(ACCESS_CALLER_RAM_SCALAR_POLICY_V1.len() as u32).to_be_bytes());
-    hasher.raw(ACCESS_CALLER_RAM_SCALAR_POLICY_V1);
-    hasher.raw(&[32, 32, 4, 2, 0, 2]);
+    hasher.raw(&(ACCESS_CALLER_RAM_POLICY_V2.len() as u32).to_be_bytes());
+    hasher.raw(ACCESS_CALLER_RAM_POLICY_V2);
+    hasher.raw(&[32, 32, 4, 4, 0, 1, 2, 3]);
     hasher.raw(&0_u32.to_be_bytes());
     // Numeric families classify exact checked signatures; arbitrary widths do not
     // imply that a target can execute them or supply any object authority.

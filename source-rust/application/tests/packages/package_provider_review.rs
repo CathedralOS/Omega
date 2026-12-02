@@ -667,8 +667,8 @@ machine build(builder: @mutable BuildPlan) {
     .unwrap();
     let valid = r#"public boundary trait ReadCapability {}
 public boundary trait Operations {
-    machine read(value: i32) -> i32 reaches ReadCapability crashes none;
-    machine identity(value: i32) -> i32 reaches none crashes none;
+    machine read(value: i32) -> i32 reaches ReadCapability;
+    machine identity(value: i32) -> i32 reaches none;
 }
 Reader satisfies Operations {
     machine read(value: i32) -> i32 reaches ReadCapability { value }

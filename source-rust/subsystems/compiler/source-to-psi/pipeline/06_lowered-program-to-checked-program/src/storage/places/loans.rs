@@ -510,6 +510,14 @@ impl<'a> super::Storage<'a> {
                         unavailable.message(),
                     )
                 }
+                terminal_semantics::plain_affine::Error::LinearReplacement(operation) => {
+                    crate::refusal(
+                        RefusalReason::Violation,
+                        self.machine,
+                        Construct::Operation(operation),
+                        terminal_semantics::plain_affine::Error::linear_replacement_message(),
+                    )
+                }
                 terminal_semantics::plain_affine::Error::Unconsumed { at_join, site, .. } => {
                     let concerns = match site {
                         Some(terminal_semantics::plain_affine::Site::Operation(at)) => {

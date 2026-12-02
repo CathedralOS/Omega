@@ -576,6 +576,7 @@ impl WindowBacking {
     pub(super) fn targets(&self) -> &[BackingPath] {
         match self {
             Self::Exact(target) => std::slice::from_ref(target),
+            Self::Resident => &[],
             Self::Alternatives(targets) => targets,
         }
     }

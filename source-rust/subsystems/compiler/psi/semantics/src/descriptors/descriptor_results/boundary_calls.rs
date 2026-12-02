@@ -235,7 +235,9 @@ pub fn boundary_call_write_effect(
                     return ProviderWriteEffect::None;
                 }
             }
-            terminal_psi::TerminalAccessorKind::Write => {
+            terminal_psi::TerminalAccessorKind::Write
+            | terminal_psi::TerminalAccessorKind::Swap
+            | terminal_psi::TerminalAccessorKind::Take => {
                 let value_arg_is_plain = match structural_arguments.as_slice() {
                     [_] => true,
                     [_, value] => {
@@ -259,13 +261,23 @@ pub fn boundary_call_write_effect(
                 ) && argument.access == StructuralAccess::MutableBorrow
                     && parameter.access == StructuralAccess::MutableBorrow
                     && value_arg_is_plain
-                    && matches!(declaration.result, BoundaryMachineResult::Unit)
+                    && match &declaration.result {
+                        BoundaryMachineResult::Unit => {
+                            kind == terminal_psi::TerminalAccessorKind::Write
+                        }
+                        BoundaryMachineResult::Scalar(_) => {
+                            kind != terminal_psi::TerminalAccessorKind::Write
+                        }
+                        BoundaryMachineResult::Structural(result) => {
+                            kind != terminal_psi::TerminalAccessorKind::Write
+                                && plain_owned_shape(types.iter(), result.structural_type)
+                        }
+                    }
                     && plain_owned_shape(types.iter(), plan.carrier)
                 {
                     return ProviderWriteEffect::AccessViewWrite;
                 }
             }
-            _ => {}
         }
     }
 

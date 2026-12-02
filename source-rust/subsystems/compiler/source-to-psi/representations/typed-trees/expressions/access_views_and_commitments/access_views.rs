@@ -170,6 +170,8 @@ pub(crate) mod primitive_selection {
     pub enum AccessorPrimitive {
         Read,
         Write,
+        Take,
+        Swap,
     }
 
     impl AccessorPrimitive {
@@ -177,6 +179,8 @@ pub(crate) mod primitive_selection {
             match self {
                 Self::Read => "read",
                 Self::Write => "write",
+                Self::Take => "take",
+                Self::Swap => "swap",
             }
         }
 
@@ -200,6 +204,12 @@ pub(crate) mod primitive_selection {
                 }
                 Some(SealedIntrinsic::PlacedPrimitive(PlacedPrimitiveOperation::Write)) => {
                     Self::Write
+                }
+                Some(SealedIntrinsic::PlacedPrimitive(PlacedPrimitiveOperation::Take)) => {
+                    Self::Take
+                }
+                Some(SealedIntrinsic::PlacedPrimitive(PlacedPrimitiveOperation::Swap)) => {
+                    Self::Swap
                 }
                 _ => return Ok(None),
             };
@@ -279,8 +289,14 @@ pub(crate) mod primitive_selection {
                 return Err(invalid());
             }
             let signature_matches = match operation {
-                Self::Read => {
+                Self::Read | Self::Take => {
                     parameters.len() == 1 && names_parameter(state.return_type, value.symbol)
+                }
+                Self::Swap => {
+                    parameters.len() == 2
+                        && !parameters[1].is_mutable
+                        && names_parameter(parameters[1].type_reference, value.symbol)
+                        && names_parameter(state.return_type, value.symbol)
                 }
                 Self::Write => {
                     parameters.len() == 2
@@ -301,6 +317,8 @@ pub(crate) mod primitive_selection {
             let expected_trait = match operation {
                 Self::Read => "Readable",
                 Self::Write => "Writable",
+                Self::Take => "DestructiveRead",
+                Self::Swap => "Swappable",
             };
             let trait_source = program
                 .symbols
@@ -354,7 +372,7 @@ pub(crate) mod primitive_selection {
             if fields.next().is_some() {
                 return Err(invalid("accessor identity belongs to more than one field"));
             }
-            let (value_leaf, accessor_leaf) = field.scalar_projection_leaf(program)?;
+            let (value_leaf, accessor_leaf) = field.projection_leaf(program)?;
             if program.normalized_type_identity(accessor_leaf)
                 != program.normalized_type_identity(accessor)
             {
@@ -408,6 +426,7 @@ pub(crate) mod sealed_accessors {
         Read,
         Take,
         Write,
+        Swap,
     }
 
     impl ScalarAccessorDeclaration {
@@ -501,7 +520,7 @@ pub(crate) mod sealed_accessors {
             {
                 return Ok(None);
             }
-            let (value_leaf, accessor_leaf) = field.scalar_projection_leaf(typed)?;
+            let (value_leaf, accessor_leaf) = field.projection_leaf(typed)?;
             let data = typed
                 .data_definition_by_symbol(view.data_symbol)
                 .ok_or_else(|| invalid("view definition is absent"))?;
@@ -551,6 +570,7 @@ pub(crate) mod sealed_accessors {
                 "read" => ScalarAccessorOperation::Read,
                 "take" => ScalarAccessorOperation::Take,
                 "write" => ScalarAccessorOperation::Write,
+                "swap" => ScalarAccessorOperation::Swap,
                 _ => return Ok(None),
             };
             if !field
@@ -603,6 +623,12 @@ pub(crate) mod sealed_accessors {
             let signature_matches = match operation {
                 ScalarAccessorOperation::Read | ScalarAccessorOperation::Take => {
                     parameters.len() == 1
+                        && typed.normalized_type_identity(state.return_type) == value_identity
+                }
+                ScalarAccessorOperation::Swap => {
+                    parameters.len() == 2
+                        && typed.normalized_type_identity(parameters[1].type_reference)
+                            == value_identity
                         && typed.normalized_type_identity(state.return_type) == value_identity
                 }
                 ScalarAccessorOperation::Write => {
@@ -756,7 +782,7 @@ pub struct AccessFieldPlan {
 }
 
 impl AccessFieldPlan {
-    pub fn scalar_projection_leaf(
+    pub fn projection_leaf(
         &self,
         program: &crate::source_state::TypedTrees,
     ) -> Result<(TypeReferenceHandle, TypeReferenceHandle), diagnostics::Diagnostic> {
@@ -788,13 +814,26 @@ impl AccessFieldPlan {
                 }
                 (_, TypeReferenceNode::Named { symbol, .. })
                     if *symbol == self.accessor_data_symbol
-                        && program.primitive_type_reference(value).is_some() =>
+                        && (program.primitive_type_reference(value).is_some()
+                            || (matches!(
+                                self.access,
+                                access_vocabulary::FieldAccess::Region {
+                                    observation: access_vocabulary::ObservationModel::Stable,
+                                    ..
+                                }
+                            ) && program
+                                .data_definition_by_symbol(
+                                    program.type_reference_table.type_symbol(value),
+                                )
+                                .is_some_and(|data| {
+                                    data.supply_mode == language_core::DataSupplyMode::CheckedShape
+                                }))) =>
                 {
                     return Ok((value, accessor));
                 }
                 _ => {
                     return Err(diagnostics::Diagnostic::error(format!(
-                        "access field `{}` requires corresponding fixed-array dimensions with one exact scalar accessor leaf",
+                        "access field `{}` requires corresponding fixed-array dimensions with one exact accessor value",
                         self.field_name,
                     ))
                     .with_refusal_kind(diagnostics::TypingRefusalKind::AccessViewInvalid));

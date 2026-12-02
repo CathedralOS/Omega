@@ -143,12 +143,11 @@ impl<'a> Analysis<'a> {
             .map(|(raw, _)| raw)
             .or_else(|| {
                 self.roots.iter().enumerate().find_map(|(raw, root)| {
-                    (root
+                    (root.as_ref().is_some_and(|root| {
+                        root.parameter && !root.owned && (root.affine || self.placed_transfers)
+                    }) && state.regions[raw]
                         .as_ref()
-                        .is_some_and(|root| root.parameter && !root.owned && root.affine)
-                        && state.regions[raw]
-                            .as_ref()
-                            .is_some_and(|region| !region.available(&[])))
+                        .is_some_and(|region| !region.available(&[])))
                     .then_some(raw)
                 })
             });
@@ -418,7 +417,15 @@ impl<'a> Analysis<'a> {
             }
             // Judged on the frontier the call starts from, reported after
             // the call's own argument uses, which name the storage directly.
-            let fenced = self.fenced(&state, fences::operation(&operation.kind), site)?;
+            let fence = if self.placed_transfers
+                && self.module.is_some_and(|module| {
+                    placed::stable_accessor(module, &operation.kind).is_some()
+                }) {
+                fences::Reach::Plain
+            } else {
+                fences::operation(&operation.kind)
+            };
+            let fenced = self.fenced(&state, fence, site)?;
             self.operation(&mut state, operation, pass.settled())
                 .map_err(|error| error.at(site))?;
             self.unavailable.extend(fenced);
@@ -622,9 +629,9 @@ impl<'a> Analysis<'a> {
             // the frontier of a join is what every arrival holds.
             if target.is_none() {
                 for (raw, root) in self.roots.iter().enumerate() {
-                    let lent = root
-                        .as_ref()
-                        .is_some_and(|root| root.parameter && !root.owned && root.affine);
+                    let lent = root.as_ref().is_some_and(|root| {
+                        root.parameter && !root.owned && (root.affine || self.placed_transfers)
+                    });
                     if lent
                         && outgoing.regions[raw]
                             .as_ref()
@@ -693,10 +700,9 @@ impl<'a> Analysis<'a> {
             // target in lent storage is outside what this schedule serves.
             if let Some(there) = owned_there {
                 for (raw, root) in self.roots.iter().enumerate() {
-                    if root
-                        .as_ref()
-                        .is_some_and(|root| root.parameter && !root.owned && root.affine)
-                        && outgoing.regions[raw] != there.regions[raw]
+                    if root.as_ref().is_some_and(|root| {
+                        root.parameter && !root.owned && (root.affine || self.placed_transfers)
+                    }) && outgoing.regions[raw] != there.regions[raw]
                     {
                         return Err(Error::unsupported(
                             "arrivals that disagree on a window open in borrowed storage",

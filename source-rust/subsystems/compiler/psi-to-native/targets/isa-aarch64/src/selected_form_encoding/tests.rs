@@ -1235,3 +1235,54 @@ fn u32x4_shift_and_bitwise_neon_words_match_golden() {
         );
     }
 }
+
+#[test]
+fn packed_memory_offsets_match_aarch64_scaled_and_unscaled_boundaries() {
+    let p = phys();
+    let operands = vs(p, &["x3", "q1"]);
+    // LLVM's AArch64 assembler supplies the words for these five displacements.
+    for (kind, family, word) in [
+        (
+            Kind::PackedLoad128 { byte_offset: 255 },
+            Fam::PackedLoad128,
+            0x3ccf_f061u32,
+        ),
+        (
+            Kind::PackedStore128 { byte_offset: 256 },
+            Fam::PackedStore128,
+            0x3d80_4061,
+        ),
+        (
+            Kind::PackedLoad128 { byte_offset: 65520 },
+            Fam::PackedLoad128,
+            0x3dff_fc61,
+        ),
+        (
+            Kind::PackedStore64 { byte_offset: 32760 },
+            Fam::PackedStore64,
+            0xfd3f_fc61,
+        ),
+        (
+            Kind::PackedLoad32ZeroExtend { byte_offset: 16380 },
+            Fam::PackedLoad32ZeroExtend,
+            0xbd7f_fc61,
+        ),
+    ] {
+        let encoded = encode_aarch64_selected_form(p, kind, key(family), &operands).unwrap();
+        assert_eq!(encoded.bytes(), word.to_le_bytes(), "{kind:?}");
+    }
+
+    for offset in [257, 65536] {
+        assert_eq!(
+            encode_aarch64_selected_form(
+                p,
+                Kind::PackedLoad128 {
+                    byte_offset: offset
+                },
+                key(Fam::PackedLoad128),
+                &operands
+            ),
+            Err(Aarch64SelectedFormEncodingError::EncodedFormMismatch),
+        );
+    }
+}

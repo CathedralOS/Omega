@@ -1,0 +1,326 @@
+use super::super::request_validation::byte_loop_registers;
+use super::*;
+
+#[derive(Clone, Copy)]
+enum Unary {
+    Widen,
+    WidenHigh,
+    DuplicateBytes,
+    Narrow,
+    Round(u8),
+}
+
+fn unary(family: Family, kind: Kind) -> Result<Unary, Error> {
+    Ok(match family {
+        Family::PackedWidenI16x4ToI32x4
+        | Family::PackedWidenI16x4ToI32x4Reg
+        | Family::PackedWidenLowI16x8ToI32x4
+        | Family::PackedWidenLowI16x8ToI32x4Reg => Unary::Widen,
+        Family::PackedWidenHighI16x8ToI32x4 | Family::PackedWidenHighI16x8ToI32x4Reg => {
+            Unary::WidenHigh
+        }
+        Family::PackedWidenDupU8x4ToI16x8 | Family::PackedWidenDupU8x4ToI16x8Reg => {
+            Unary::DuplicateBytes
+        }
+        Family::PackedNarrowI32x4ToI16x4Saturating
+        | Family::PackedNarrowI32x4ToI16x4SaturatingReg => Unary::Narrow,
+        _ => match kind {
+            Kind::PackedRoundingShiftRightArithmeticI32x4 { count: n @ 0..=31 }
+            | Kind::PackedRoundingShiftRightArithmeticI32x4Reg { count: n @ 0..=31 } => {
+                Unary::Round(n)
+            }
+            _ => return Err(Error::EncodedFormMismatch),
+        },
+    })
+}
+
+fn instructions(op: Unary, src: u8, dst: u8, scratch: u8) -> Vec<Insn> {
+    match op {
+        Unary::Widen => vec![Insn::Vpmovsxwd {
+            destination_xmm: dst,
+            source_xmm: src,
+        }],
+        Unary::WidenHigh => vec![
+            Insn::Vpunpckhqdq {
+                destination_xmm: dst,
+                left_xmm: src,
+                right_xmm: src,
+            },
+            Insn::Vpmovsxwd {
+                destination_xmm: dst,
+                source_xmm: dst,
+            },
+        ],
+        Unary::DuplicateBytes => vec![
+            Insn::Vpmovzxbw {
+                destination_xmm: dst,
+                source_xmm: src,
+            },
+            Insn::Vpunpcklwd {
+                destination_xmm: dst,
+                left_xmm: dst,
+                right_xmm: dst,
+            },
+        ],
+        Unary::Narrow => vec![Insn::Vpackssdw {
+            destination_xmm: dst,
+            left_xmm: src,
+            right_xmm: src,
+        }],
+        Unary::Round(0) => vec![Insn::VmovapsReg {
+            destination_xmm: dst,
+            source_xmm: src,
+        }],
+        Unary::Round(count) => {
+            // Rounding adds the highest discarded bit to the signed quotient.
+            // Biasing the input first would wrap at i32::MAX.
+            let quotient = Insn::VpsradImm {
+                destination_xmm: dst,
+                source_xmm: src,
+                count,
+            };
+            let extract = Insn::VpslldImm {
+                destination_xmm: scratch,
+                source_xmm: src,
+                count: 32 - count,
+            };
+            let bit = Insn::VpsrldImm {
+                destination_xmm: scratch,
+                source_xmm: scratch,
+                count: 31,
+            };
+            let sum = Insn::Vpaddd {
+                destination_xmm: dst,
+                left_xmm: dst,
+                right_xmm: scratch,
+            };
+            if dst == src {
+                vec![extract, bit, quotient, sum]
+            } else {
+                vec![quotient, extract, bit, sum]
+            }
+        }
+    }
+}
+
+fn pack(family: Family, dst: u8, left: u8, right: u8) -> Insn {
+    match family {
+        Family::PackedPackI32x4PairToI16x8Saturating
+        | Family::PackedPackI32x4PairToI16x8SaturatingReg => Insn::Vpackssdw {
+            destination_xmm: dst,
+            left_xmm: left,
+            right_xmm: right,
+        },
+        _ => Insn::Vpackuswb {
+            destination_xmm: dst,
+            left_xmm: left,
+            right_xmm: right,
+        },
+    }
+}
+
+pub(super) fn memory(
+    physical: &ValidatedPhysicalRegisterModel,
+    kind: Kind,
+    alternative: MachineAlternativeKey,
+    operands: &[RegisterViewId],
+) -> Result<PackedSpec, Error> {
+    let family = match kind {
+        Kind::PackedWidenI16x4ToI32x4 => Family::PackedWidenI16x4ToI32x4,
+        Kind::PackedWidenLowI16x8ToI32x4 => Family::PackedWidenLowI16x8ToI32x4,
+        Kind::PackedWidenHighI16x8ToI32x4 => Family::PackedWidenHighI16x8ToI32x4,
+        Kind::PackedWidenDupU8x4ToI16x8 => Family::PackedWidenDupU8x4ToI16x8,
+        Kind::PackedNarrowI32x4ToI16x4Saturating => Family::PackedNarrowI32x4ToI16x4Saturating,
+        Kind::PackedRoundingShiftRightArithmeticI32x4 { .. } => {
+            Family::PackedRoundingShiftRightArithmeticI32x4
+        }
+        Kind::PackedPackI32x4PairToI16x8Saturating
+        | Kind::PackedNarrowPairI16x8ToU8x16Saturating => {
+            let family = if kind == Kind::PackedPackI32x4PairToI16x8Saturating {
+                Family::PackedPackI32x4PairToI16x8Saturating
+            } else {
+                Family::PackedNarrowPairI16x8ToU8x16Saturating
+            };
+            let [left, right, dst] =
+                byte_loop_registers::<3>(physical, alternative, family, operands, 3)?;
+            return Ok(mem_spec(
+                vec![
+                    Insn::VmovdquLoad {
+                        destination_xmm: 0,
+                        base: left,
+                        disp: 0,
+                    },
+                    Insn::VmovdquLoad {
+                        destination_xmm: 1,
+                        base: right,
+                        disp: 0,
+                    },
+                    pack(family, 0, 0, 1),
+                    Insn::VmovdquStore {
+                        base: dst,
+                        disp: 0,
+                        source_xmm: 0,
+                    },
+                ],
+                operands,
+                &["xmm0", "xmm1"],
+                MemEff::PackedBinary16BytesV1 {
+                    left_pointer_operand: 0,
+                    right_pointer_operand: 1,
+                    destination_pointer_operand: 2,
+                },
+            ));
+        }
+        _ => return Err(Error::EncodedFormMismatch),
+    };
+    let [src, dst] = byte_loop_registers::<2>(physical, alternative, family, operands, 2)?;
+    let op = unary(family, kind)?;
+    let (load, eff) = match kind {
+        Kind::PackedWidenI16x4ToI32x4 => (
+            Insn::VmovqLoad {
+                destination_xmm: 0,
+                base: src,
+                disp: 0,
+            },
+            MemEff::PackedUnary8To16BytesV1 {
+                source_pointer_operand: 0,
+                destination_pointer_operand: 1,
+            },
+        ),
+        Kind::PackedWidenDupU8x4ToI16x8 => (
+            Insn::VmovdLoad {
+                destination_xmm: 0,
+                base: src,
+                disp: 0,
+            },
+            MemEff::PackedUnary4To16BytesV1 {
+                source_pointer_operand: 0,
+                destination_pointer_operand: 1,
+            },
+        ),
+        Kind::PackedNarrowI32x4ToI16x4Saturating => (
+            Insn::VmovdquLoad {
+                destination_xmm: 0,
+                base: src,
+                disp: 0,
+            },
+            MemEff::PackedUnary16To8BytesV1 {
+                source_pointer_operand: 0,
+                destination_pointer_operand: 1,
+            },
+        ),
+        _ => (
+            Insn::VmovdquLoad {
+                destination_xmm: 0,
+                base: src,
+                disp: 0,
+            },
+            MemEff::PackedUnary16To16BytesV1 {
+                source_pointer_operand: 0,
+                destination_pointer_operand: 1,
+            },
+        ),
+    };
+    let mut ops = vec![load];
+    ops.extend(instructions(op, 0, 0, 1));
+    ops.push(if matches!(op, Unary::Narrow) {
+        Insn::VmovqStore {
+            base: dst,
+            disp: 0,
+            source_xmm: 0,
+        }
+    } else {
+        Insn::VmovdquStore {
+            base: dst,
+            disp: 0,
+            source_xmm: 0,
+        }
+    });
+    Ok(mem_spec(
+        ops,
+        operands,
+        if matches!(op, Unary::Round(_)) {
+            &["xmm0", "xmm1"]
+        } else {
+            &["xmm0"]
+        },
+        eff,
+    ))
+}
+
+pub(super) fn register(
+    physical: &ValidatedPhysicalRegisterModel,
+    kind: Kind,
+    alternative: MachineAlternativeKey,
+    operands: &[RegisterViewId],
+) -> Result<PackedSpec, Error> {
+    let family = match kind {
+        Kind::PackedWidenI16x4ToI32x4Reg => Family::PackedWidenI16x4ToI32x4Reg,
+        Kind::PackedWidenLowI16x8ToI32x4Reg => Family::PackedWidenLowI16x8ToI32x4Reg,
+        Kind::PackedWidenHighI16x8ToI32x4Reg => Family::PackedWidenHighI16x8ToI32x4Reg,
+        Kind::PackedWidenDupU8x4ToI16x8Reg => Family::PackedWidenDupU8x4ToI16x8Reg,
+        Kind::PackedNarrowI32x4ToI16x4SaturatingReg => {
+            Family::PackedNarrowI32x4ToI16x4SaturatingReg
+        }
+        Kind::PackedRoundingShiftRightArithmeticI32x4Reg { .. } => {
+            Family::PackedRoundingShiftRightArithmeticI32x4Reg
+        }
+        Kind::PackedPackI32x4PairToI16x8SaturatingReg
+        | Kind::PackedNarrowPairI16x8ToU8x16SaturatingReg => {
+            let family = if kind == Kind::PackedPackI32x4PairToI16x8SaturatingReg {
+                Family::PackedPackI32x4PairToI16x8SaturatingReg
+            } else {
+                Family::PackedNarrowPairI16x8ToU8x16SaturatingReg
+            };
+            check_alt(physical, alternative, family)?;
+            let &[l, r, d] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            return Ok(pure_spec(
+                vec![pack(
+                    family,
+                    resolve_xmm(physical, d)?,
+                    resolve_xmm(physical, l)?,
+                    resolve_xmm(physical, r)?,
+                )],
+                operands,
+                2,
+            ));
+        }
+        _ => return Err(Error::EncodedFormMismatch),
+    };
+    check_alt(physical, alternative, family)?;
+    let &[s, d] = operands else {
+        return Err(Error::OperandCountMismatch);
+    };
+    let (src, dst) = (resolve_xmm(physical, s)?, resolve_xmm(physical, d)?);
+    let op = unary(family, kind)?;
+    if matches!(op, Unary::Narrow) {
+        if src == dst {
+            return Err(Error::EncodedFormMismatch);
+        }
+        return Ok(pure_spec(
+            vec![
+                Insn::Vpxor {
+                    destination_xmm: dst,
+                    left_xmm: src,
+                    right_xmm: src,
+                },
+                Insn::Vpackssdw {
+                    destination_xmm: dst,
+                    left_xmm: src,
+                    right_xmm: dst,
+                },
+            ],
+            operands,
+            1,
+        ));
+    }
+    // Keep the result allocatable even across overlapping rounded live ranges.
+    let scratch = u8::from(dst == 0);
+    let mut spec = pure_spec(instructions(op, src, dst, scratch), operands, 1);
+    if matches!(op, Unary::Round(_)) {
+        spec.clobbers = &["xmm0", "xmm1"];
+    }
+    Ok(spec)
+}

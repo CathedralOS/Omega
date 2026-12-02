@@ -514,18 +514,40 @@ pub(super) fn substitute_record_receivers(
                 ))?;
             TypeReferenceHandle::invalid()
         } else {
+            let binder_owner = program.symbols.get(binder).parent;
+            if matches!(
+                program.type_reference_table.type_reference(reference),
+                crate::source_state::types::TypeReferenceNode::Generic { base_symbol, .. }
+                    if *base_symbol == selected
+            ) {
+                program
+                    .prepare_applied_callable_signatures_for_application(binder_owner, reference)
+                    .map_err(unserved)?;
+            }
+            let applied_scope =
+                crate::source_state::trait_definition::AppliedTraitScope::from_conformance_type_reference(
+                    program,
+                    reference,
+                    binder_owner,
+                );
             program
-                .named_conformance_member(selected, target)
+                .named_conformance_member_at(selected, target, applied_scope)
                 .map_err(unserved)?
                 .ok_or(unserved(
                     "a static record call lost its exact declared requirement",
                 ))?;
             // If the caller supplied a `const` alias of a named conformance,
             // point `requirement_application` at the resolved conformance itself.
+            // Preserve applied generic conformances (`Selected<7>`) with their
+            // explicit arguments so member specialization closes them.
             if matches!(
                 program.type_reference_table.type_reference(reference),
                 crate::source_state::types::TypeReferenceNode::Named { symbol, .. }
                     if *symbol == selected
+            ) || matches!(
+                program.type_reference_table.type_reference(reference),
+                crate::source_state::types::TypeReferenceNode::Generic { base_symbol, .. }
+                    if *base_symbol == selected
             ) {
                 reference
             } else {
@@ -673,6 +695,14 @@ fn replace_static_arguments(
                     .ok_or(Stop::Defect(
                         "qualified static member lost its owning expression record",
                     ))? = member;
+            } else if argument.type_reference.is_valid()
+                && argument.symbol.is_valid()
+                && program.conformance_by_symbol(argument.symbol).is_some()
+            {
+                argument.type_reference = TypeReferenceHandle::invalid();
+                argument.type_reference = program
+                    .static_operand_type_reference(argument)
+                    .map_err(Stop::Defect)?;
             }
         }
     }

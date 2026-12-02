@@ -1,3 +1,5 @@
+use record_storage::{Record, RecordError, RecordReader, RecordWriter};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub enum ObservationModel {
     Stable,
@@ -80,19 +82,109 @@ impl AtomicPermissions {
     }
 }
 
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record,
-)]
+/// Independent ownership-aware operations offered by stable storage.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct StablePermissions {
+    pub read: bool,
+    pub take: bool,
+    pub write: bool,
+    pub swap: bool,
+}
+
+impl StablePermissions {
+    /// Displacing an old value needs mutable backing that can supply its contents.
+    pub const fn supply_requirements(self) -> (bool, bool) {
+        let transfer = self.take || self.swap;
+        (self.read || transfer, self.write || transfer)
+    }
+
+    /// Keep the original read and write bytes for read/write-only fields.
+    pub const fn stored_flags(self) -> [u8; 2] {
+        [
+            self.read as u8 | (self.take as u8) << 1,
+            self.write as u8 | (self.swap as u8) << 1,
+        ]
+    }
+
+    pub const fn from_stored_flags(reads: u8, writes: u8) -> Option<Self> {
+        if reads > 3 || writes > 3 {
+            return None;
+        }
+        Some(Self {
+            read: reads & 1 != 0,
+            take: reads & 2 != 0,
+            write: writes & 1 != 0,
+            swap: writes & 2 != 0,
+        })
+    }
+}
+
+impl Record for StablePermissions {
+    fn write(&self, output: &mut RecordWriter) -> Result<(), RecordError> {
+        let [reads, writes] = self.stored_flags();
+        reads.write(output)?;
+        writes.write(output)
+    }
+    fn read<C>(input: &mut RecordReader<'_, C>) -> Result<Self, RecordError> {
+        Self::from_stored_flags(u8::read(input)?, u8::read(input)?)
+            .ok_or_else(|| input.error("unknown stable field operation"))
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct AccessPermissions {
     pub read: bool,
     pub take: bool,
     pub write: bool,
+    pub swap: bool,
     pub atomic: AtomicPermissions,
 }
 
 impl AccessPermissions {
     pub const fn any(self) -> bool {
-        self.read || self.take || self.write || self.atomic.any()
+        self.read || self.take || self.write || self.swap || self.atomic.any()
+    }
+
+    pub const fn ordinary(self) -> StablePermissions {
+        StablePermissions {
+            read: self.read,
+            take: self.take,
+            write: self.write,
+            swap: self.swap,
+        }
+    }
+
+    /// Region and policy records already carry a separate take byte.
+    pub fn from_region_flags(read: bool, take: bool, writes: u8) -> Option<Self> {
+        StablePermissions::from_stored_flags(read as u8 | (take as u8) << 1, writes).map(Self::from)
+    }
+}
+
+impl From<StablePermissions> for AccessPermissions {
+    fn from(value: StablePermissions) -> Self {
+        Self {
+            read: value.read,
+            take: value.take,
+            write: value.write,
+            swap: value.swap,
+            ..Self::default()
+        }
+    }
+}
+
+impl Record for AccessPermissions {
+    fn write(&self, output: &mut RecordWriter) -> Result<(), RecordError> {
+        self.read.write(output)?;
+        self.take.write(output)?;
+        self.ordinary().stored_flags()[1].write(output)?;
+        self.atomic.write(output)
+    }
+    fn read<C>(input: &mut RecordReader<'_, C>) -> Result<Self, RecordError> {
+        let mut permissions =
+            Self::from_region_flags(bool::read(input)?, bool::read(input)?, u8::read(input)?)
+                .ok_or_else(|| input.error("unknown field operation"))?;
+        permissions.atomic = AtomicPermissions::read(input)?;
+        Ok(permissions)
     }
 }
 
@@ -109,8 +201,7 @@ pub enum FieldAccess {
     },
     Stable {
         transfer_width_bits: u16,
-        read: bool,
-        write: bool,
+        operations: StablePermissions,
         exposure: AccessExposure,
     },
     External {
@@ -130,24 +221,29 @@ impl FieldAccess {
     pub fn operation_names(&self) -> Vec<&'static str> {
         match self {
             FieldAccess::Inaccessible | FieldAccess::Atomic { .. } => Vec::new(),
-            FieldAccess::Region { permissions, .. } => {
-                ordinary_operation_names(permissions.read, permissions.take, permissions.write)
+            FieldAccess::Region { permissions, .. } => permissions.ordinary().operation_names(),
+            FieldAccess::Stable { operations, .. } => operations.operation_names(),
+            FieldAccess::External { read, write, .. } => StablePermissions {
+                read: *read == ExternalRead::Read,
+                take: *read == ExternalRead::Take,
+                write: *write,
+                swap: false,
             }
-            FieldAccess::Stable { read, write, .. } => {
-                ordinary_operation_names(*read, false, *write)
-            }
-            FieldAccess::External { read, write, .. } => ordinary_operation_names(
-                *read == ExternalRead::Read,
-                *read == ExternalRead::Take,
-                *write,
-            ),
+            .operation_names(),
         }
     }
 }
 
-fn ordinary_operation_names(read: bool, take: bool, write: bool) -> Vec<&'static str> {
-    [("read", read), ("take", take), ("write", write)]
+impl StablePermissions {
+    fn operation_names(self) -> Vec<&'static str> {
+        [
+            ("read", self.read),
+            ("take", self.take),
+            ("write", self.write),
+            ("swap", self.swap),
+        ]
         .into_iter()
         .filter_map(|(name, admitted)| admitted.then_some(name))
         .collect()
+    }
 }

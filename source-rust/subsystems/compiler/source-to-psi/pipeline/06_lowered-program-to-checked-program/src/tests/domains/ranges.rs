@@ -324,8 +324,13 @@ fn a_quotient_by_a_positive_value_is_at_most_its_nonnegative_dividend() {
     }
     let (elaboration, result) = run(vec![program(0, fits + 1)]);
     assert_unproved(verdicts(&elaboration, &result, 1, safety).last().unwrap().1);
-    // A dividend that may be negative is outside the rule.
+    // A signed dividend in [-1, 1000] divided by b >= 1 still has quotient in
+    // [-1, 1000], so adding `fits` stays in i32 range while `fits + 1` does not.
     let (elaboration, result) = run(vec![program(-1, fits)]);
+    for (obligation, verdict) in verdicts(&elaboration, &result, 1, safety) {
+        assert_kernel_accepted(&elaboration, 1, obligation, certificate(verdict));
+    }
+    let (elaboration, result) = run(vec![program(-1, fits + 1)]);
     assert_unproved(verdicts(&elaboration, &result, 1, safety).last().unwrap().1);
 }
 

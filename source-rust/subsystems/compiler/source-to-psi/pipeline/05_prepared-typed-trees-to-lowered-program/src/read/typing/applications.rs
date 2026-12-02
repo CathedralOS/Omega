@@ -41,6 +41,11 @@ pub(in crate::read) struct ApplicationArguments<'source> {
         SymbolHandle,
         &'source crate::source_state::expression::StaticMachineArgument,
     )>,
+    pub(in crate::read) records: Vec<(
+        SymbolHandle,
+        SymbolHandle,
+        crate::source_state::types::TypeReferenceHandle,
+    )>,
 }
 
 /// Source-only authentication is shared with static partition discovery,
@@ -328,6 +333,7 @@ impl<'source> Program<'source> {
         let mut values = Vec::new();
         let mut const_sources = Vec::new();
         let mut callables = Vec::new();
+        let mut records = Vec::new();
         let mut proofs = Vec::new();
         for parameter in parameters {
             if matches!(
@@ -453,42 +459,45 @@ impl<'source> Program<'source> {
                     continue;
                 } // The exact same source value, already formed above.
                 let expected_application = record.account.application.clone();
+                let actual_ref =
+                    reference.ok_or_else(|| unavailable("record actual lost its reference"))?;
                 let operand = typed
-                    .static_operand_from_type_reference(
-                        reference.ok_or_else(|| unavailable("record actual lost its reference"))?,
-                    )
+                    .static_operand_from_type_reference(actual_ref)
                     .map_err(unavailable)?;
-                let (actual, actual_scope) = if let Some(binding) =
-                    self.record_parameter(operand.symbol)
-                {
-                    if !typed
-                        .declaration_type_parameters(caller)
-                        .iter()
-                        .any(|parameter| parameter.symbol == operand.symbol)
-                    {
-                        return Err(unavailable(
-                            "forwarded record is outside the caller's exact telescope",
-                        ));
-                    }
-                    let scope = typed
-                        .static_record_parameter_schema(caller, operand.symbol)
-                        .ok()
-                        .flatten();
-                    (binding.account.application.clone(), scope)
-                } else {
-                    let value = typed.conformance_by_symbol(operand.symbol).ok_or_else(|| {
-                        unavailable("record actual has no represented complete schema construction")
-                    })?;
-                    let scope = AppliedTraitScope::from_conformance(typed, value);
-                    let identity = scope
-                        .as_ref()
-                        .and_then(|scope| scope.portable_application_identity(typed))
-                        .and_then(|identity| typed.type_identity_text(identity))
-                        .ok_or_else(|| {
-                            unavailable("record actual lost its exact schema application")
-                        })?;
-                    (identity, scope)
-                };
+                let (actual, actual_scope) =
+                    if let Some(binding) = self.record_parameter(operand.symbol) {
+                        if !typed
+                            .declaration_type_parameters(caller)
+                            .iter()
+                            .any(|parameter| parameter.symbol == operand.symbol)
+                        {
+                            return Err(unavailable(
+                                "forwarded record is outside the caller's exact telescope",
+                            ));
+                        }
+                        let scope = typed
+                            .static_record_parameter_schema(caller, operand.symbol)
+                            .ok()
+                            .flatten();
+                        (binding.account.application.clone(), scope)
+                    } else {
+                        let scope = AppliedTraitScope::from_conformance_type_reference(
+                            typed, actual_ref, caller,
+                        );
+                        if scope.is_none() {
+                            return Err(unavailable(
+                                "record actual has no represented complete schema construction",
+                            ));
+                        }
+                        let identity = scope
+                            .as_ref()
+                            .and_then(|scope| scope.portable_application_identity(typed))
+                            .and_then(|identity| typed.type_identity_text(identity))
+                            .ok_or_else(|| {
+                                unavailable("record actual lost its exact schema application")
+                            })?;
+                        (identity, scope)
+                    };
                 if actual != expected_application {
                     let required_scope = typed
                         .static_record_schema(type_reference, target)
@@ -535,6 +544,7 @@ impl<'source> Program<'source> {
                         ));
                     }
                 }
+                records.push((parameter.symbol, operand.symbol, actual_ref));
             } else {
                 if let Some(reference) = reference {
                     const_sources.push((parameter.symbol, reference));
@@ -556,6 +566,7 @@ impl<'source> Program<'source> {
             proofs,
             const_sources,
             callables,
+            records,
         })
     }
 }
