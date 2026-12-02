@@ -61,7 +61,8 @@ machine main() reaches |process_exit|::ProcessExit + |process_authority|::Standa
         |console|::Console::write_line("histogram: occupied weighted_count");
         transition { _ -> row(@lattice, 0) }
     }
-    machine row(lattice: @|enumeration|::Lattice, occupied: u64) requires occupied < 9 {
+    machine row(lattice: @|enumeration|::Lattice, occupied: u64) requires occupied < 9
+    terminates by occupied -> Nat::IncreasingTo(9) {
         |numbers|::decimal(occupied);
         |console|::Console::write(" ");
         |numbers|::decimal(lattice.histogram[occupied] as - |numeric_policy|::Trapping);

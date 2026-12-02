@@ -2,12 +2,14 @@ use {omega}/language/core/numeric_conversion.omg;
 use {omega}/language/core/process_authority.omg;
 use {system}/console.omg;
 
-public machine decimal(value: u64) reaches |process_authority|::StandardOutput {
+public machine decimal(value: u64) reaches |process_authority|::StandardOutput
+terminates by value -> Nat::Descending {
     transition value >= 10 {
         true -> prefix(value),
         false -> digit(value)
     }
-    machine prefix(value: u64) {
+    machine prefix(value: u64) requires value >= 10
+    terminates by value -> Nat::Descending {
         decimal(value / 10);
         transition { _ -> digit(value) }
     }
