@@ -18,6 +18,7 @@ machine build(builder: @mutable BuildPlan) {
     Build::select_provider::<|left|::Reader, |left|::ProviderReaderImplementation>(builder, local_unchecked);
     Build::select_provider::<|left|::Reader, |left|::ProviderReaderImplementation>(builder, alpha_bootstrap);
     Build::bind(builder, macos_arm64::ProgramEntry, choose(builder, "macos_arm64::ProgramEntry"));
+    Build::bind(builder, macos_x86_64::ProgramEntry, choose(builder, "macos_x86_64::ProgramEntry"));
     Build::bind(builder, linux_arm64::ProgramEntry, choose(builder, "linux_arm64::ProgramEntry"));
     Build::bind(builder, linux_x86_64::ProgramEntry, choose(builder, "linux_x86_64::ProgramEntry"));
     Build::bind(builder, windows_x86_64::ProgramEntry, choose(builder, "windows_x86_64::ProgramEntry"));

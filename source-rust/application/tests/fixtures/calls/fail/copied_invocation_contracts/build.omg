@@ -7,7 +7,9 @@ machine build(builder: @mutable BuildPlan) {
     Build::select_provider::<|app|::Registrar, |app|::Runner>(builder, linux_x86_64);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
     Build::select_provider::<|app|::Registrar, |app|::Runner>(builder, macos_arm64);
+    Build::select_provider::<|app|::Registrar, |app|::Runner>(builder, macos_x86_64);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
     Build::select_provider::<|app|::Registrar, |app|::Runner>(builder, linux_arm64);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
 }

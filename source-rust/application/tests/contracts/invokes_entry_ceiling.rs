@@ -22,8 +22,11 @@ machine build(builder: @mutable BuildPlan) {
     Build::select_provider::<|app|::PortableService, |app|::PortableServiceImpl>(builder, linux_arm64);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::entry_start);
     Build::select_provider::<|app|::RawHost, |app|::LocalRawHost>(builder, macos_arm64);
+    Build::select_provider::<|app|::RawHost, |app|::LocalRawHost>(builder, macos_x86_64);
     Build::select_provider::<|app|::PortableService, |app|::PortableServiceImpl>(builder, macos_arm64);
+    Build::select_provider::<|app|::PortableService, |app|::PortableServiceImpl>(builder, macos_x86_64);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::entry_start);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::entry_start);
 }
 "#;
     let main = r#"
@@ -131,7 +134,9 @@ machine build(builder: @mutable BuildPlan) {
     Build::select_provider::<|app|::Dispatcher, |app|::LocalDispatcher>(builder, linux_arm64);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::entry_start);
     Build::select_provider::<|app|::Dispatcher, |app|::LocalDispatcher>(builder, macos_arm64);
+    Build::select_provider::<|app|::Dispatcher, |app|::LocalDispatcher>(builder, macos_x86_64);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::entry_start);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::entry_start);
 }
 "#;
     let positive = r#"

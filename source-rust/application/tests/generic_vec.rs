@@ -40,10 +40,15 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind_native::<|process|::ProcessExit::exit_process>(builder, linux_arm64, |binding|::ForeignBinding::DllImport { import: |binding|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "exit", version: "GLIBC_2.17" } });
 
     Build::select_provider::<|extent|::ExtentRootProvider, |app|::TestRoots>(builder, macos_arm64);
+    Build::select_provider::<|extent|::ExtentRootProvider, |app|::TestRoots>(builder, macos_x86_64);
     Build::select_provider::<|extent|::VacantContentTransfer, |app|::TestVacant>(builder, macos_arm64);
+    Build::select_provider::<|extent|::VacantContentTransfer, |app|::TestVacant>(builder, macos_x86_64);
     Build::select_provider::<|layout|::ResourceProfileSupply<|app|::RwMemory>, |app|::RwMemorySupply>(builder, macos_arm64);
+    Build::select_provider::<|layout|::ResourceProfileSupply<|app|::RwMemory>, |app|::RwMemorySupply>(builder, macos_x86_64);
     Build::select_provider::<|layout|::ResourceProfileSupply<|app|::RoMemory>, |app|::RoMemorySupply>(builder, macos_arm64);
+    Build::select_provider::<|layout|::ResourceProfileSupply<|app|::RoMemory>, |app|::RoMemorySupply>(builder, macos_x86_64);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
     Build::bind_native::<|app|::NativeAllocation::allocate>(builder, macos_arm64, |binding|::ForeignBinding::DllImport { import: |binding|::DllImport::MachODylibSymbol { install_name: "libSystem.B.dylib", symbol: "_calloc" } });
     Build::bind_native::<|process|::ProcessExit::exit_process>(builder, macos_arm64, |binding|::ForeignBinding::DllImport { import: |binding|::DllImport::MachODylibSymbol { install_name: "libSystem.B.dylib", symbol: "_exit" } });
 

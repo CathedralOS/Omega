@@ -6,8 +6,10 @@ machine build(build: @mutable BuildPlan) {
     Build::select_provider::<|app|::Dispatch, |app|::LocalDispatcher>(build, linux_x86_64);
     Build::select_provider::<|app|::Dispatch, |app|::LocalDispatcher>(build, linux_arm64);
     Build::select_provider::<|app|::Dispatch, |app|::LocalDispatcher>(build, macos_arm64);
+    Build::select_provider::<|app|::Dispatch, |app|::LocalDispatcher>(build, macos_x86_64);
     Build::bind(build, windows_x86_64::ProgramEntry, |app|::main);
     Build::bind(build, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind(build, linux_arm64::ProgramEntry, |app|::main);
     Build::bind(build, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(build, macos_x86_64::ProgramEntry, |app|::main);
 }
