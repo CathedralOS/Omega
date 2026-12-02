@@ -13,8 +13,9 @@ To compare the published native program with the interpreter, run
 `mbx xtask sample-gate --filter samples/cli/simulation/traffic_light` from the repository root.
 
 The machine starts in `Red` (zero-initialized) and calls `advance(main)` four
-times. After Red→Green→Yellow→Red→Green the advance count is 4 and the phase
-is `Green`. A two-level guard ladder checks both conditions before exiting 70.
+times. The third advance must return the light to `Red` or the sample exits 73.
+After the fourth advance it checks the count (exit 71 on failure) and the final
+`Green` phase (exit 72 on failure) before exiting 70.
 
 Features exercised:
 - `data Phase [copy] { case Red; case Green; case Yellow; }`
@@ -29,11 +30,10 @@ This `CANONICALIZE-SCALAR-RANGE-CONTRACTS` customer retains its original
 
 `Light.advances`: `0 <= self.advances && self.advances <= 100`.
 
-The original endpoints, guards and operations remain; 4 terminal calls
-acknowledge the existing blocking-input path. `input.txt` supplies one newline
+The sample waits for Enter on each exit path. `input.txt` supplies one newline
 and then EOF. `expected_stdout.txt` pins the complete independently derived
-142-byte transcript; native and Terminal execution must both produce it and
-exit 70. Other hosted targets retain their entry bindings and need
+142-byte transcript. Native and Psi must each produce it with empty stderr
+and exit 70. Other hosted targets retain their entry bindings and need
 matching-host execution.
 
 The original `(counter + 1) % 101` expression replaces the redundant inner
