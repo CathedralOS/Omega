@@ -1,0 +1,241 @@
+use cpu_topology.omg as cpu_topology;
+use {omega}/language/core/wait_wake.omg as core_wait;
+
+// Windows host CPU and cache topology provider over `kernel32.dll`, shared by
+// `windows_x86_64` and `windows_arm64`.
+//
+// `SYSTEM_LOGICAL_PROCESSOR_INFORMATION` on 64-bit Windows (x64 and ARM64) is
+// a fixed-size 32-byte (4 x u64) record:
+//   word 0 (bytes  0.. 8): ULONG_PTR ProcessorMask
+//   word 1 (bytes  8..12): LOGICAL_PROCESSOR_RELATIONSHIP Relationship
+//                          (0 = RelationProcessorCore, 2 = RelationCache)
+//   word 2 (bytes 16..24): CACHE_DESCRIPTOR low 64 bits:
+//                          bits  0.. 7 = Level (1=L1, 2=L2, 3=L3)
+//                          bits  8..15 = Associativity
+//                          bits 16..31 = LineSize (bytes)
+//                          bits 32..63 = Size (bytes)
+//   word 3 (bytes 24..28): CACHE_DESCRIPTOR.Type
+//                          (0 = Unified, 1 = Instruction, 2 = Data, 3 = Trace)
+//
+// A stack buffer of 1024 x u64 (8192 bytes) holds up to 256 records with zero
+// heap allocation. If `GetLogicalProcessorInformation` returns 0 (for example,
+// on systems with >256 topology records), we fall back cleanly to
+// `GetSystemInfo` for `logical_cores` and safe defaults.
+
+boundary trait WindowsCpuTopologyIo {
+    machine get_logical_processor_information(
+        buffer: @mutable [u64; 1024],
+        returned_length: @mutable u32
+    ) -> i32
+    reaches |core_wait|::WaitWake
+    crashes? Trap crashes? Abort;
+
+    // 64-bit Windows SYSTEM_INFO is 48 bytes (8-byte aligned); `dwNumberOfProcessors`
+    // occupies bytes 32..36 (low 32 bits of element 4 in `[u64; 6]`).
+    machine get_system_info(info: @mutable [u64; 6])
+    reaches |core_wait|::WaitWake
+    crashes? Trap crashes? Abort;
+}
+
+public WindowsCpuTopologyHost satisfies |cpu_topology|::CpuTopologyHost {
+    machine query() -> |cpu_topology|::CpuTopology
+    reaches |core_wait|::WaitWake
+    crashes? Trap crashes? Abort {
+        let mutable buf: [u64; 1024];
+        zero_buf(@mutable buf, 0u64, 1024u64);
+        let mutable returned_len: u32 = 8192u32;
+        let ok: i32 = WindowsCpuTopologyIo::get_logical_processor_information(
+            @mutable buf,
+            @mutable returned_len
+        );
+        transition ok != 0i32 && returned_len >= 32u32 {
+            true -> parse_records(@buf, returned_len),
+            false -> fallback_system_info()
+        }
+
+        machine zero_buf(buf: @mutable [u64; 1024], idx: u64, rem: u64)
+        requires idx <= 1024u64, rem <= 1024u64, idx + rem == 1024u64
+        terminates by rem
+        reaches none {
+            transition rem > 0u64 {
+                true -> zero_one(buf, idx, rem),
+                false -> done()
+            }
+        }
+
+        machine zero_one(buf: @mutable [u64; 1024], idx: u64, rem: u64)
+        requires idx < 1024u64, rem <= 1024u64, rem > 0u64, idx + rem == 1024u64
+        terminates by rem
+        reaches none {
+            buf[idx] = 0u64;
+            zero_buf(buf, idx + 1u64, rem - 1u64)
+        }
+
+        machine done() reaches none {}
+
+        machine fallback_system_info() -> |cpu_topology|::CpuTopology
+        reaches |core_wait|::WaitWake
+        crashes? Trap crashes? Abort {
+            let mutable info: [u64; 6];
+            info[0] = 0u64;
+            info[1] = 0u64;
+            info[2] = 0u64;
+            info[3] = 0u64;
+            info[4] = 0u64;
+            info[5] = 0u64;
+            WindowsCpuTopologyIo::get_system_info(@mutable info);
+            let count: u64 = info[4] & 4294967295u64;
+            let logical: u64 = match count == 0u64 { true -> 1u64, false -> count };
+            |cpu_topology|::CpuTopology {
+                physical_cores: logical,
+                logical_cores: logical,
+                cache_line_bytes: 64u64,
+                l1d_cache_bytes: 32768u64,
+                l2_cache_bytes: 524288u64
+            }
+        }
+
+        machine parse_records(buf: @[u64; 1024], returned_len: u32) -> |cpu_topology|::CpuTopology
+        reaches none {
+            let raw_count: u64 = (returned_len as u64) / 32u64;
+            let count: u64 = clamp_256(raw_count);
+            scan_records(buf, 0u64, count, 0u64, 0u64, 0u64, 0u64, 0u64)
+        }
+
+        machine clamp_256(n: u64) -> u64
+        ensures result <= 256u64
+        reaches none {
+            transition n > 256u64 {
+                true -> 256u64,
+                false -> n
+            }
+        }
+
+        machine popcount_u64(mask: u64, bits_left: u64, acc: u64) -> u64
+        requires bits_left <= 64u64
+        terminates by bits_left
+        reaches none {
+            transition bits_left > 0u64 {
+                true -> popcount_u64(mask >> 1u64, bits_left - 1u64, acc +% (mask & 1u64)),
+                false -> acc
+            }
+        }
+
+        machine scan_records(
+            buf: @[u64; 1024],
+            idx: u64,
+            rem: u64,
+            phys: u64,
+            log: u64,
+            line: u64,
+            l1d: u64,
+            l2: u64
+        ) -> |cpu_topology|::CpuTopology
+        requires idx <= 256u64, rem <= 256u64
+        terminates by rem
+        reaches none {
+            transition rem > 0u64 && idx < 256u64 {
+                true -> scan_one(buf, idx, rem, phys, log, line, l1d, l2),
+                false -> |cpu_topology|::CpuTopology {
+                    physical_cores: phys,
+                    logical_cores: log,
+                    cache_line_bytes: line,
+                    l1d_cache_bytes: l1d,
+                    l2_cache_bytes: l2
+                }
+            }
+        }
+
+        machine scan_one(
+            buf: @[u64; 1024],
+            idx: u64,
+            rem: u64,
+            phys: u64,
+            log: u64,
+            line: u64,
+            l1d: u64,
+            l2: u64
+        ) -> |cpu_topology|::CpuTopology
+        requires idx < 256u64, rem <= 256u64, rem > 0u64
+        terminates by rem
+        reaches none {
+            let base: u64 = idx * 4u64;
+            let w0: u64 = buf[base];
+            let w1: u64 = buf[base + 1u64];
+            let w2: u64 = buf[base + 2u64];
+            let w3: u64 = buf[base + 3u64];
+            let rel: u64 = w1 & 4294967295u64;
+            transition rel == 0u64 {
+                true -> scan_records(
+                    buf,
+                    idx + 1u64,
+                    rem - 1u64,
+                    phys +% 1u64,
+                    log +% popcount_u64(w0, 64u64, 0u64),
+                    line,
+                    l1d,
+                    l2
+                ),
+                false -> check_cache(buf, idx, rem, phys, log, line, l1d, l2, rel, w2, w3)
+            }
+        }
+
+        machine check_cache(
+            buf: @[u64; 1024],
+            idx: u64,
+            rem: u64,
+            phys: u64,
+            log: u64,
+            line: u64,
+            l1d: u64,
+            l2: u64,
+            rel: u64,
+            w2: u64,
+            w3: u64
+        ) -> |cpu_topology|::CpuTopology
+        requires idx < 256u64, rem <= 256u64, rem > 0u64
+        terminates by rem
+        reaches none {
+            transition rel == 2u64 {
+                true -> apply_cache(buf, idx, rem, phys, log, line, l1d, l2, w2, w3),
+                false -> scan_records(buf, idx + 1u64, rem - 1u64, phys, log, line, l1d, l2)
+            }
+        }
+
+        machine apply_cache(
+            buf: @[u64; 1024],
+            idx: u64,
+            rem: u64,
+            phys: u64,
+            log: u64,
+            line: u64,
+            l1d: u64,
+            l2: u64,
+            w2: u64,
+            w3: u64
+        ) -> |cpu_topology|::CpuTopology
+        requires idx < 256u64, rem <= 256u64, rem > 0u64
+        terminates by rem
+        reaches none {
+            let level: u64 = w2 & 255u64;
+            let line_size: u64 = (w2 >> 16u64) & 65535u64;
+            let cache_size: u64 = (w2 >> 32u64) & 4294967295u64;
+            let cache_type: u64 = w3 & 4294967295u64;
+            // CacheUnified = 0, CacheInstruction = 1, CacheData = 2.
+            let is_data_or_unified: bool = cache_type == 0u64 || cache_type == 2u64;
+            let next_line: u64 = match line == 0u64 && line_size > 0u64 {
+                true -> line_size,
+                false -> line
+            };
+            let next_l1d: u64 = match l1d == 0u64 && level == 1u64 && is_data_or_unified && cache_size > 0u64 {
+                true -> cache_size,
+                false -> l1d
+            };
+            let next_l2: u64 = match l2 == 0u64 && level == 2u64 && is_data_or_unified && cache_size > 0u64 {
+                true -> cache_size,
+                false -> l2
+            };
+            scan_records(buf, idx + 1u64, rem - 1u64, phys, log, next_line, next_l1d, next_l2)
+        }
+    }
+}
