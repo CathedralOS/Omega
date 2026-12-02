@@ -149,6 +149,7 @@ fn worker_pool_builds_across_hosted_targets_and_runs_natively_on_host() {
 
     for target in [
         "windows_x86_64",
+        "windows_arm64",
         "linux_x86_64",
         "linux_arm64",
         "macos_arm64",
@@ -169,6 +170,8 @@ fn worker_pool_builds_across_hosted_targets_and_runs_natively_on_host() {
 
         let is_current_host = (cfg!(all(target_os = "windows", target_arch = "x86_64"))
             && target == "windows_x86_64")
+            || (cfg!(all(target_os = "windows", target_arch = "aarch64"))
+                && target == "windows_arm64")
             || (cfg!(all(target_os = "linux", target_arch = "x86_64")) && target == "linux_x86_64")
             || (cfg!(all(target_os = "linux", target_arch = "aarch64")) && target == "linux_arm64")
             || (cfg!(all(target_os = "macos", target_arch = "aarch64")) && target == "macos_arm64")

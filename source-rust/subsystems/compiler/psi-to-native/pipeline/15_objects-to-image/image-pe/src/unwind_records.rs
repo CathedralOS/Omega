@@ -426,7 +426,7 @@ fn arm64_codes(codes: &[u8], start: usize) -> Result<Arm64Frame, String> {
                 } else {
                     MachineRegister::Aarch64V(8 + ((byte & 1) << 2 | low >> 6))
                 };
-                saved.push((register, offset));
+                saved.push((register, frame_bytes + offset));
                 2
             }
             0xe0 => {

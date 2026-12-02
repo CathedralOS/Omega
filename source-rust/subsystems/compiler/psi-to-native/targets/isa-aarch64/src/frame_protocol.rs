@@ -28,6 +28,8 @@ pub fn encode_planned_aapcs64_frame_protocol(
         return Err(Aarch64FrameProtocolError::PhysicalRegisterModelMismatch);
     }
     let frame_size_bytes = plan.frame_size_bytes();
+    let lower_bytes = plan.split_lower_bytes();
+    let upper_bytes = frame_size_bytes - lower_bytes;
     let probe = plan.probe();
     let slots = plan.slots();
     let scratch = plan.address_scratch();
@@ -35,52 +37,69 @@ pub fn encode_planned_aapcs64_frame_protocol(
     let mut epilogue = Vec::new();
     let mut prologue_steps = FrameProtocolSteps::default();
     let mut epilogue_steps = FrameProtocolSteps::default();
-    if probe.touches == 0 {
-        append_stack_adjust(&mut prologue, &mut prologue_steps, frame_size_bytes, true)?;
-    } else {
-        let mut remaining = frame_size_bytes;
-        loop {
-            let chunk = remaining.min(probe.interval_bytes);
-            append_stack_adjust(&mut prologue, &mut prologue_steps, chunk, true)?;
-            append_probe_touch(&mut prologue);
-            record(
-                &mut prologue_steps,
-                &prologue,
-                FrameProtocolEffect::Unchanged,
-            )?;
-            remaining -= chunk;
-            if remaining == 0 {
-                break;
-            }
-        }
-    }
+    append_frame_allocation(&mut prologue, &mut prologue_steps, upper_bytes, probe)?;
     for slot in slots {
+        let relative = Aarch64FrameSlot {
+            offset_bytes: slot.offset_bytes - lower_bytes,
+            ..*slot
+        };
         append_slot(
             &mut prologue,
             &mut prologue_steps,
             model,
-            slot,
+            &relative,
             scratch,
             false,
         )?;
     }
+    if lower_bytes != 0 {
+        append_frame_allocation(&mut prologue, &mut prologue_steps, lower_bytes, probe)?;
+        append_stack_adjust(&mut epilogue, &mut epilogue_steps, lower_bytes, false)?;
+    }
     for slot in slots.iter().rev() {
+        let relative = Aarch64FrameSlot {
+            offset_bytes: slot.offset_bytes - lower_bytes,
+            ..*slot
+        };
         append_slot(
             &mut epilogue,
             &mut epilogue_steps,
             model,
-            slot,
+            &relative,
             scratch,
             true,
         )?;
     }
-    append_stack_adjust(&mut epilogue, &mut epilogue_steps, frame_size_bytes, false)?;
+    append_stack_adjust(&mut epilogue, &mut epilogue_steps, upper_bytes, false)?;
     Ok(EncodedFrameProtocol {
         prologue,
         epilogue,
         prologue_steps: prologue_steps.into_steps(),
         epilogue_steps: epilogue_steps.into_steps(),
     })
+}
+
+fn append_frame_allocation(
+    prologue: &mut Vec<u8>,
+    prologue_steps: &mut FrameProtocolSteps,
+    bytes: u64,
+    probe: Aarch64StackProbe,
+) -> Result<(), Aarch64FrameProtocolError> {
+    if probe.touches == 0 {
+        return append_stack_adjust(prologue, prologue_steps, bytes, true);
+    }
+    let mut remaining = bytes;
+    loop {
+        let chunk = remaining.min(probe.interval_bytes);
+        append_stack_adjust(prologue, prologue_steps, chunk, true)?;
+        append_probe_touch(prologue);
+        record(prologue_steps, prologue, FrameProtocolEffect::Unchanged)?;
+        remaining -= chunk;
+        if remaining == 0 {
+            break;
+        }
+    }
+    Ok(())
 }
 
 pub fn encode_aapcs64_frame_protocol(
