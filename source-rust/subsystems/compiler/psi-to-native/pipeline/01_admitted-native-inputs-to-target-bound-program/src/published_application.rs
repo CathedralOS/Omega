@@ -74,60 +74,101 @@ fn prepare_published_application<Publisher>(
         };
         for export in &mut shared.exports {
             let path = export.declaration_path.as_str();
-            if let Some(data) = publication
+            let lookup_path = path
+                .strip_prefix('|')
+                .and_then(|rest| rest.split_once("|::").map(|(_, tail)| tail))
+                .unwrap_or(path);
+            let leaf = lookup_path.rsplit("::").next().unwrap_or(lookup_path);
+
+            let matching_data = publication
                 .exported_data()
                 .iter()
-                .find(|row| row.target == target_name && row.declaration_path == path)
-            {
-                let mut relocations = Vec::with_capacity(data.relocations.len());
-                for reloc in &data.relocations {
-                    register_machine(&mut export_machines, &mut roots, reloc.target_machine, path)?;
-                    relocations.push(target::ForeignSharedLibraryDataRelocation {
-                        offset: reloc.offset,
-                        target_machine_id: reloc.target_machine.get(),
-                    });
-                }
-                export.target = target::ForeignSharedLibraryExportTarget::Data {
-                    bytes: data.bytes.clone(),
-                    align: data.align,
-                    relocations,
-                };
-                continue;
-            }
-            let leaf = path.rsplit("::").next().unwrap_or(path);
+                .filter(|row| {
+                    row.target == target_name
+                        && (row.declaration_path == path
+                            || (!path.contains("::")
+                                && row.declaration_path.rsplit("::").next() == Some(leaf)))
+                })
+                .collect::<Vec<_>>();
+
             let mut exact = Vec::new();
             let mut by_leaf = Vec::new();
             for machine in &module.machines {
                 let Some(name) = provenance.exact_name(machine.id) else {
                     continue;
                 };
-                if name == path {
+                if name == path || name == lookup_path {
                     exact.push(machine.id);
-                } else if !path.contains("::") && name.rsplit("::").next() == Some(leaf) {
+                } else if !lookup_path.contains("::") && name.rsplit("::").next() == Some(leaf) {
                     by_leaf.push(machine.id);
                 }
             }
-            let candidates = if !exact.is_empty() { exact } else { by_leaf };
-            let [machine_id] = candidates.as_slice() else {
-                return Err(refuse(format!(
-                    "shared library export `{path}` did not resolve to one lowered machine or data object for target `{target_name}`"
-                )));
-            };
-            export.target = target::ForeignSharedLibraryExportTarget::Function {
-                machine_id: machine_id.get(),
-            };
-            register_machine(&mut export_machines, &mut roots, *machine_id, path)?;
+            let matching_machines = if !exact.is_empty() { exact } else { by_leaf };
+
+            match (matching_data.as_slice(), matching_machines.as_slice()) {
+                ([data], []) => {
+                    let mut relocations = Vec::with_capacity(data.relocations.len());
+                    for reloc in &data.relocations {
+                        register_machine(
+                            &mut export_machines,
+                            &mut roots,
+                            reloc.target_machine,
+                            path,
+                        )?;
+                        relocations.push(target::ForeignSharedLibraryDataRelocation {
+                            offset: reloc.offset,
+                            target_machine_id: reloc.target_machine.get(),
+                        });
+                    }
+                    export.target = target::ForeignSharedLibraryExportTarget::Data {
+                        bytes: data.bytes.clone(),
+                        align: data.align,
+                        relocations,
+                    };
+                }
+                ([], [machine_id]) => {
+                    export.target = target::ForeignSharedLibraryExportTarget::Function {
+                        machine_id: machine_id.get(),
+                    };
+                    register_machine(&mut export_machines, &mut roots, *machine_id, path)?;
+                }
+                ([_, ..], [_, ..]) => {
+                    return Err(refuse(format!(
+                        "shared library export `{path}` matches both a lowered machine and a data object for target `{target_name}`"
+                    )));
+                }
+                _ => {
+                    return Err(refuse(format!(
+                        "shared library export `{path}` did not resolve to one lowered machine or data object for target `{target_name}`"
+                    )));
+                }
+            }
         }
-        if export_machines.is_empty()
-            && !shared.exports.is_empty()
-            && let Some(machine) = module.machines.first()
-        {
-            register_machine(
-                &mut export_machines,
-                &mut roots,
-                machine.id,
-                "<data-only-library>",
-            )?;
+        if export_machines.is_empty() && !shared.exports.is_empty() {
+            let anchor = module
+                .machines
+                .iter()
+                .find(|machine| {
+                    provenance
+                        .exact_name(machine.id)
+                        .is_some_and(|name| name == "@foreign-shared-library-data-anchor")
+                })
+                .or_else(|| {
+                    module.machines.iter().find(|machine| {
+                        machine.parameters.is_empty()
+                            && machine.structural_parameters.is_empty()
+                            && machine.result == terminal_psi::TerminalMachineResult::Unit
+                    })
+                })
+                .or_else(|| module.machines.first());
+            if let Some(machine) = anchor {
+                register_machine(
+                    &mut export_machines,
+                    &mut roots,
+                    machine.id,
+                    "<data-only-library>",
+                )?;
+            }
         }
         let (&entry, rest) = export_machines.split_first().ok_or_else(|| {
             refuse(format!(

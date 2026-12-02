@@ -178,6 +178,7 @@ pub(crate) fn seed_entry_contracts(
     packages: Option<&crate::PackageCompilationInputs>,
     bindings: &[ProductEntryBinding],
     has_target_selected_entry: bool,
+    allow_non_entry_slots: bool,
 ) -> Result<(), Vec<Diagnostic>> {
     let mut contracts = Vec::new();
     if has_target_selected_entry {
@@ -189,13 +190,19 @@ pub(crate) fn seed_entry_contracts(
         );
     }
     for binding in bindings {
-        let slot = target::ProgramEntrySlots::resolve(&binding.slot).map_err(|error| {
-            vec![
-                Diagnostic::error(error)
-                    .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
-            ]
-        })?;
-        contracts.extend(slot.physical_contract_package);
+        match target::ProgramEntrySlots::resolve(&binding.slot) {
+            Ok(slot) => contracts.extend(slot.physical_contract_package),
+            Err(_) if allow_non_entry_slots => {
+                // `BuildProduct::SharedLibrary` binds `PrivateCallbackSlot`
+                // conformances via `Build::bind`; source compilation validates
+                // every non-entry slot against the Product's declarations.
+            }
+            Err(error) => {
+                return Err(vec![Diagnostic::error(error).with_refusal_kind(
+                    diagnostics::BuildRefusalKind::SourceImportInvalid,
+                )]);
+            }
+        }
     }
     if contracts.is_empty() {
         return Ok(());

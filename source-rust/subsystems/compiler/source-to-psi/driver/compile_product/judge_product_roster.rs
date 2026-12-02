@@ -59,27 +59,28 @@ pub(super) fn prepare_roster(
         scope
             .provider_declarations
             .extend(pass.exported_providers.iter().cloned());
+        let mut target_has_native_export = false;
         for export in &pass.native_export_machines {
-            if scope.target == export.target.canonical_name()
-                && !scope.entry_declarations.contains(&export.symbol)
-            {
-                scope.entry_declarations.push(export.symbol);
+            if scope.target == export.target.canonical_name() {
+                target_has_native_export = true;
+                if !scope.entry_declarations.contains(&export.symbol) {
+                    scope.entry_declarations.push(export.symbol);
+                }
             }
         }
         for export in &pass.native_export_constants {
             if scope.target == export.target.canonical_name() {
+                target_has_native_export = true;
                 if !scope.entry_declarations.contains(&export.symbol) {
                     scope.entry_declarations.push(export.symbol);
                 }
-                if let Some(decl) = typed
-                    .const_declarations()
-                    .iter()
-                    .find(|decl| decl.symbol == export.symbol)
-                    && typed.tables.machines.is_valid(decl.evaluation_entry)
-                {
-                    let eval_symbol = typed.tables.machines.get(decl.evaluation_entry).symbol;
-                    if !scope.entry_declarations.contains(&eval_symbol) {
-                        scope.entry_declarations.push(eval_symbol);
+            }
+        }
+        if target_has_native_export {
+            for binding in &pass.callback_bindings {
+                for symbol in [binding.slot_symbol, binding.implementation_symbol] {
+                    if !scope.entry_declarations.contains(&symbol) {
+                        scope.entry_declarations.push(symbol);
                     }
                 }
             }
@@ -111,6 +112,18 @@ pub(super) fn prepare_roster(
         if !selected.contains(&export.symbol) {
             selected.push(export.symbol);
         }
+    }
+    for binding in &pass.callback_bindings {
+        for symbol in [binding.slot_symbol, binding.implementation_symbol] {
+            if !selected.contains(&symbol) {
+                selected.push(symbol);
+            }
+        }
+    }
+    if let Some(anchor) = pass.data_export_anchor
+        && !selected.contains(&anchor)
+    {
+        selected.push(anchor);
     }
     for exclusion in &pass.exclusions {
         if let build_model::behavior_exclusions::AuthoredBehaviorExclusionKind::Service {
@@ -190,6 +203,11 @@ pub(super) fn prepare_roster(
             exported_machines.push(export.symbol);
         }
     }
+    for binding in &pass.callback_bindings {
+        if !exported_machines.contains(&binding.implementation_symbol) {
+            exported_machines.push(binding.implementation_symbol);
+        }
+    }
     let mut roster = source_roster::SourceCompilationRoster {
         declaration_metadata,
         entries: external_roots,
@@ -237,9 +255,13 @@ pub(super) fn prepare_roster(
                 program,
                 &pass.native_export_constants,
                 &pass.explicit_providers,
+                &pass.callback_bindings,
             )?;
         roster.exported_data = exported_data;
         for callback in callback_roots {
+            if !roster.selected.contains(&callback) {
+                roster.selected.push(callback);
+            }
             if !roster.exported_machines.contains(&callback) {
                 roster.exported_machines.push(callback);
             }

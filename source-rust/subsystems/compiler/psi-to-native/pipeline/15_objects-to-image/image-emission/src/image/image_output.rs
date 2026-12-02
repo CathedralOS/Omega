@@ -233,6 +233,40 @@ pub(crate) fn emit_direct_executable_image_signed(
     })
 }
 
+fn validate_foreign_export_section(
+    object_format: ObjectFormat,
+    section: &[u8],
+    is_data: bool,
+    has_relocations: bool,
+    declaration_path: &str,
+) -> Result<(), Diagnostic> {
+    if section.is_empty() {
+        return Ok(());
+    }
+    let supported = match (object_format, is_data) {
+        (ObjectFormat::Coff, false) => matches!(section, b".text"),
+        (ObjectFormat::Coff, true) => matches!(section, b".data" | b".rdata"),
+        (ObjectFormat::Elf, false) => matches!(section, b".text"),
+        (ObjectFormat::Elf, true) => {
+            matches!(section, b".data" | b".data.rel.ro")
+                || (!has_relocations && matches!(section, b".rodata"))
+        }
+        (ObjectFormat::MachO, false) => matches!(section, b"__TEXT,__text"),
+        (ObjectFormat::MachO, true) => {
+            matches!(section, b"__DATA,__data" | b"__DATA_CONST,__const")
+                || (!has_relocations && matches!(section, b"__TEXT,__const"))
+        }
+    };
+    if !supported {
+        let rendered = String::from_utf8_lossy(section);
+        return Err(Diagnostic::error(format!(
+            "foreign shared library export `{declaration_path}` names unsupported target section `{rendered}` for {object_format:?}"
+        ))
+        .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed));
+    }
+    Ok(())
+}
+
 fn emit_foreign_shared_library_image(
     artifact: &ObjectArtifact,
     shared: target::ForeignSharedLibraryRequest,
@@ -297,6 +331,13 @@ fn emit_foreign_shared_library_image(
                 .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed));
             }
             target::ForeignSharedLibraryExportTarget::Function { machine_id } => {
+                validate_foreign_export_section(
+                    artifact.target.object_format,
+                    &export.section,
+                    false,
+                    false,
+                    &export.declaration_path,
+                )?;
                 let handle = resolve_text_symbol(&image, *machine_id, &export.declaration_path)?;
                 exports.push(image::SharedLibraryExport {
                     symbol: handle,
@@ -309,6 +350,20 @@ fn emit_foreign_shared_library_image(
                 align,
                 relocations,
             } => {
+                validate_foreign_export_section(
+                    artifact.target.object_format,
+                    &export.section,
+                    true,
+                    !relocations.is_empty(),
+                    &export.declaration_path,
+                )?;
+                if bytes.is_empty() {
+                    return Err(Diagnostic::error(format!(
+                        "foreign shared library data export `{}` cannot be zero-sized",
+                        export.declaration_path
+                    ))
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed));
+                }
                 let align = usize::try_from((*align).max(1)).map_err(|_| {
                     Diagnostic::error(format!(
                         "foreign shared library data export `{}` alignment overflows",
@@ -316,6 +371,13 @@ fn emit_foreign_shared_library_image(
                     ))
                     .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed)
                 })?;
+                if !align.is_power_of_two() {
+                    return Err(Diagnostic::error(format!(
+                        "foreign shared library data export `{}` alignment {} is not a power of two",
+                        export.declaration_path, align
+                    ))
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed));
+                }
                 let pad = (align - (image.memory.data.len() % align)) % align;
                 if pad > 0 {
                     let pad_offset = image.memory.data.len();
@@ -351,6 +413,20 @@ fn emit_foreign_shared_library_image(
                         ))
                         .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed)
                     })?;
+                    let reloc_end = reloc_offset.checked_add(8).ok_or_else(|| {
+                        Diagnostic::error(format!(
+                            "foreign shared library data export `{}` relocation end overflows",
+                            export.declaration_path
+                        ))
+                        .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed)
+                    })?;
+                    if reloc_end > bytes.len() || bytes[reloc_offset..reloc_end] != [0u8; 8] {
+                        return Err(Diagnostic::error(format!(
+                            "foreign shared library data export `{}` relocation at +{reloc_offset} is out of bounds or non-zero",
+                            export.declaration_path
+                        ))
+                        .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed));
+                    }
                     let callback_handle = resolve_text_symbol(
                         &image,
                         reloc.target_machine_id,

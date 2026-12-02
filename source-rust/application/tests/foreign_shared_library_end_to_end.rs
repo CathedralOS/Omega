@@ -173,6 +173,39 @@ machine build(builder: @mutable BuildPlan) {
     assert_eq!(&so_bytes[0..4], b"\x7fELF");
     assert_eq!(u16::from_le_bytes([so_bytes[16], so_bytes[17]]), 3); // ET_DYN
 
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        use std::ffi::{CStr, CString, c_char, c_int, c_void};
+
+        unsafe extern "C" {
+            fn dlopen(path: *const c_char, mode: c_int) -> *mut c_void;
+            fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+            fn dlclose(handle: *mut c_void) -> c_int;
+            fn dlerror() -> *const c_char;
+        }
+
+        const RTLD_NOW: c_int = 2;
+        let so_c = CString::new(so_path.to_str().expect("utf-8 so path")).expect("cstr");
+        let get_magic_c = CString::new("get_magic").expect("cstr");
+        unsafe {
+            let handle = dlopen(so_c.as_ptr(), RTLD_NOW);
+            if handle.is_null() {
+                let err = dlerror();
+                let msg = if err.is_null() {
+                    "unknown dlopen error".to_string()
+                } else {
+                    CStr::from_ptr(err).to_string_lossy().into_owned()
+                };
+                panic!("dlopen failed for {}: {msg}", so_path.display());
+            }
+            let get_magic_ptr = dlsym(handle, get_magic_c.as_ptr());
+            assert!(!get_magic_ptr.is_null(), "dlsym(get_magic) failed");
+            let get_magic: extern "C" fn() -> i32 = std::mem::transmute(get_magic_ptr);
+            assert_eq!(get_magic(), 42);
+            assert_eq!(dlclose(handle), 0, "dlclose failed");
+        }
+    }
+
     // 3. macOS ARM64 Mach-O .dylib
     let mac_out = platform_custody::temporary_directory::TemporaryDirectory::create(
         "foreign-shared-library-e2e-mac",
@@ -563,6 +596,62 @@ machine build(builder: @mutable BuildPlan) {
     assert_eq!(&so_bytes[0..4], b"\x7fELF");
     assert_eq!(u16::from_le_bytes([so_bytes[16], so_bytes[17]]), 3);
 
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        use std::ffi::{CStr, CString, c_char, c_int, c_void};
+
+        #[repr(C)]
+        struct PluginInfoRepr {
+            version_major: u32,
+            version_minor: u32,
+            magic: u64,
+        }
+
+        #[repr(C)]
+        struct ClapEntryRepr {
+            major: u32,
+            minor: u32,
+            init: extern "C" fn(i32) -> i32,
+        }
+
+        unsafe extern "C" {
+            fn dlopen(path: *const c_char, mode: c_int) -> *mut c_void;
+            fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+            fn dlclose(handle: *mut c_void) -> c_int;
+            fn dlerror() -> *const c_char;
+        }
+
+        const RTLD_NOW: c_int = 2;
+        let so_c = CString::new(so_path.to_str().expect("utf-8 so path")).expect("cstr");
+        let info_c = CString::new("plugin_info").expect("cstr");
+        let entry_c = CString::new("clap_entry").expect("cstr");
+        unsafe {
+            let handle = dlopen(so_c.as_ptr(), RTLD_NOW);
+            if handle.is_null() {
+                let err = dlerror();
+                let msg = if err.is_null() {
+                    "unknown dlopen error".to_string()
+                } else {
+                    CStr::from_ptr(err).to_string_lossy().into_owned()
+                };
+                panic!("dlopen failed for {}: {msg}", so_path.display());
+            }
+            let info_ptr = dlsym(handle, info_c.as_ptr()) as *const PluginInfoRepr;
+            assert!(!info_ptr.is_null(), "dlsym(plugin_info) failed");
+            assert_eq!((*info_ptr).version_major, 1);
+            assert_eq!((*info_ptr).version_minor, 2);
+            assert_eq!((*info_ptr).magic, 0x1122_3344_5566_7788);
+
+            let entry_ptr = dlsym(handle, entry_c.as_ptr()) as *const ClapEntryRepr;
+            assert!(!entry_ptr.is_null(), "dlsym(clap_entry) failed");
+            assert_eq!((*entry_ptr).major, 1);
+            assert_eq!((*entry_ptr).minor, 2);
+            assert_eq!(((*entry_ptr).init)(23), 123);
+
+            assert_eq!(dlclose(handle), 0, "dlclose failed");
+        }
+    }
+
     // 3. macOS ARM64 Mach-O .dylib
     let mac_out = platform_custody::temporary_directory::TemporaryDirectory::create(
         "foreign-shared-library-data-e2e-mac",
@@ -838,6 +927,803 @@ machine build(builder: @mutable BuildPlan) {
             .unwrap_or_else(|err| panic!("compile {label} shared library with CLayout: {err:?}"));
         assert!(path.is_file(), "expected emitted library at {path:?}");
     }
+}
+
+#[test]
+fn shared_library_binds_private_callback_slots_with_nested_clayout_and_saved_psi_roundtrip() {
+    let project_dir = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "foreign-shared-library-bind-slots-e2e-src",
+        false,
+    )
+    .expect("create source temp dir");
+    let main_source = r#"
+use {omega}/language/core/layout.omg;
+use {omega}/language/core/c_layout.omg;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+
+public boundary trait ClapInit {
+    machine init(seed: u64) -> u64 reaches none;
+}
+
+public boundary trait ClapCombine {
+    machine combine(left: i32, right: i32) -> i32
+        reaches none
+        requires left >= 0i32 && left <= 1000i32 && right >= 0i32 && right <= 1000i32;
+}
+
+public data SubHeader [copy] {
+    tag_a: u16;
+    tag_b: u16;
+}
+
+public data ClapEntry [copy] {
+    kind: u8;
+    flags: u8;
+    abi_minor: u32;
+    header: |c_layout|::CLayout<SubHeader>;
+    magic: [u8; 4];
+}
+
+public InitSlot satisfies |layout|::PrivateCallbackSlot<ClapEntry, ClapEntryLayout, |reflect|::callable(ClapInit::init)> {}
+public CombineSlot satisfies |layout|::PrivateCallbackSlot<ClapEntry, ClapEntryLayout, |reflect|::callable(ClapCombine::combine)> {}
+
+public ClapEntryLayout satisfies |layout|::FixedLayout<ClapEntry> {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
+        let mutable entries: [|layout|::FieldEntry; 64];
+        entries[0] = |layout|::FieldEntry {
+            key: schema.fields[0].key,
+            representation: |layout|::FieldPlan::At { offset: 0 },
+        };
+        entries[1] = |layout|::FieldEntry {
+            key: schema.fields[1].key,
+            representation: |layout|::FieldPlan::At { offset: 1 },
+        };
+        entries[2] = |layout|::FieldEntry {
+            key: schema.fields[2].key,
+            representation: |layout|::FieldPlan::At { offset: 4 },
+        };
+        entries[3] = |layout|::FieldEntry {
+            key: schema.fields[3].key,
+            representation: |layout|::FieldPlan::At { offset: 8 },
+        };
+        entries[4] = |layout|::FieldEntry {
+            key: schema.fields[4].key,
+            representation: |layout|::FieldPlan::At { offset: 12 },
+        };
+        let base: |layout|::LayoutPlan = |layout|::LayoutPlan {
+            entries: entries,
+            entry_count: 5,
+            size_fixed: 32,
+            size_is_dynamic: false,
+            align: 8,
+        };
+        let with_init: |layout|::LayoutPlan =
+            |layout|::layout_plan_place_private_field::<InitSlot>(base, |layout|::FieldPlan::At { offset: 16 });
+        |layout|::layout_plan_place_private_field::<CombineSlot>(with_init, |layout|::FieldPlan::At { offset: 24 })
+    }
+}
+
+machine plugin_init(seed: u64) -> u64
+    satisfies ClapInit::init
+    reaches none
+{
+    match seed < 18446744073709551600u64 {
+        true -> seed + 10u64,
+        _ -> 0u64
+    }
+}
+
+machine plugin_combine(left: i32, right: i32) -> i32
+    satisfies ClapCombine::combine
+    reaches none
+    requires left >= 0i32 && left <= 1000i32 && right >= 0i32 && right <= 1000i32
+{
+    left + right
+}
+
+machine make_sub_header() -> |c_layout|::CLayout<SubHeader> reaches none {
+    let mutable header: |c_layout|::CLayout<SubHeader>;
+    header.tag_a = 0x1234u16;
+    header.tag_b = 0x5678u16;
+    header
+}
+
+machine make_clap_entry() -> |layout|::LayoutStorage<ClapEntry, ClapEntryLayout> reaches none {
+    let mutable entry: |layout|::LayoutStorage<ClapEntry, ClapEntryLayout>;
+    entry.kind = 0x5au8;
+    entry.flags = 0xa5u8;
+    entry.abi_minor = 0x0000_0402u32;
+    entry.header = make_sub_header();
+    entry.magic = [67u8, 76u8, 65u8, 80u8];
+    entry
+}
+
+public const CLAP_ENTRY: |layout|::LayoutStorage<ClapEntry, ClapEntryLayout> = make_clap_entry();
+"#;
+    let build_source = r#"
+use {omega}/language/core/external_binding.omg as native;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::SharedLibrary { name: "clap_bound_plugin" };
+    Build::bind(builder, InitSlot, plugin_init);
+    Build::bind(builder, CombineSlot, plugin_combine);
+
+    Build::export_native::<CLAP_ENTRY>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignExport::PeByName {
+            export: "clap_entry",
+            section: ".rdata",
+        },
+    );
+    Build::export_native::<CLAP_ENTRY>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignExport::ElfVersioned {
+            symbol: "clap_entry",
+            version: "",
+            section: ".data.rel.ro",
+        },
+    );
+    Build::export_native::<CLAP_ENTRY>(
+        builder,
+        linux_arm64,
+        |native|::ForeignExport::ElfVersioned {
+            symbol: "clap_entry",
+            version: "",
+            section: "",
+        },
+    );
+    Build::export_native::<CLAP_ENTRY>(
+        builder,
+        macos_arm64,
+        |native|::ForeignExport::MachOSymbol {
+            symbol: "_clap_entry",
+            section: "__DATA_CONST,__const",
+        },
+    );
+}
+"#;
+    write_shared_library_project(project_dir.path(), main_source, build_source);
+
+    // 1. Saved-Psi roundtrip: exported_data and callback relocations survive wire encoding!
+    configure_library();
+    let psi_out = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "foreign-shared-library-bind-slots-psi",
+        false,
+    )
+    .expect("create psi out dir");
+    {
+        let planned = package_manager::project::open_product(
+            &project_dir.path().join("build.omg"),
+            TargetProfile::LinuxX64,
+            false,
+            psi_out.path(),
+            None,
+        )
+        .expect("open clap_bound_plugin for psi");
+        let stage = planned
+            .product_stage(&[TargetProfile::LinuxX64])
+            .expect("product stage for psi");
+        let psi_artifact = match compiler::compile(
+            compiler::CompileRequest::Psi(stage.source()),
+            Default::default(),
+        )
+        .expect("compile shared library to Psi")
+        .artifact
+        {
+            compiler::Artifact::Psi(artifact) => artifact,
+            _ => panic!("expected Psi artifact"),
+        };
+        let wire_bytes = psi_artifact.to_bytes();
+        let reloaded = terminal_codec::CanonicalTerminalArtifact::from_bytes(&wire_bytes)
+            .expect("reload canonical Psi artifact");
+        let metadata = reloaded
+            .publication_metadata()
+            .expect("published entry metadata");
+        let linux_exports = metadata
+            .exported_data()
+            .iter()
+            .filter(|entry| entry.target == "linux_x86_64")
+            .collect::<Vec<_>>();
+        assert_eq!(linux_exports.len(), 1, "expected CLAP_ENTRY in saved Psi");
+        let clap = linux_exports[0];
+        assert_eq!(clap.declaration_path, "CLAP_ENTRY");
+        assert_eq!(clap.bytes.len(), 32);
+        assert_eq!(clap.align, 8);
+        assert_eq!(clap.relocations.len(), 2);
+        assert_eq!(clap.relocations[0].offset, 16);
+        assert_eq!(clap.relocations[1].offset, 24);
+        // Verify exact encoded payload bytes before relocation patching.
+        assert_eq!(clap.bytes[0], 0x5a);
+        assert_eq!(clap.bytes[1], 0xa5);
+        assert_eq!(&clap.bytes[4..8], &0x0000_0402u32.to_le_bytes());
+        assert_eq!(&clap.bytes[8..10], &0x1234u16.to_le_bytes());
+        assert_eq!(&clap.bytes[10..12], &0x5678u16.to_le_bytes());
+        assert_eq!(&clap.bytes[12..16], b"CLAP");
+        assert_eq!(&clap.bytes[16..32], &[0u8; 16]);
+    }
+
+    // 2. Windows x86-64 PE DLL with IMAGE_EXPORT_DIRECTORY and non-empty .reloc base relocations
+    let win_out = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "foreign-shared-library-bind-slots-win",
+        false,
+    )
+    .expect("create win out dir");
+    let dll_path = compile_shared_library(
+        project_dir.path(),
+        TargetProfile::WindowsX64,
+        win_out.path(),
+    )
+    .expect("compile windows_x86_64 Build::bind shared library");
+    let dll_bytes = std::fs::read(&dll_path).expect("read clap_bound_plugin.dll");
+    assert_eq!(&dll_bytes[0..2], b"MZ");
+    let pe_offset = u32::from_le_bytes(dll_bytes[0x3c..0x40].try_into().unwrap()) as usize;
+    assert_eq!(&dll_bytes[pe_offset..pe_offset + 4], b"PE\0\0");
+    let data_dirs = pe_offset + 24 + 112;
+    let export_dir_size =
+        u32::from_le_bytes(dll_bytes[data_dirs + 4..data_dirs + 8].try_into().unwrap());
+    let basereloc_dir_size = u32::from_le_bytes(
+        dll_bytes[data_dirs + 5 * 8 + 4..data_dirs + 5 * 8 + 8]
+            .try_into()
+            .unwrap(),
+    );
+    assert!(export_dir_size > 0, "PE DLL must have export directory");
+    assert!(
+        basereloc_dir_size > 0,
+        "PE DLL with PrivateCallbackSlot relocations must have non-empty .reloc directory"
+    );
+
+    // 3. Linux x86-64 ELF .so + live dlopen/dlsym verification of fields AND both callbacks!
+    let linux_out = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "foreign-shared-library-bind-slots-linux",
+        false,
+    )
+    .expect("create linux out dir");
+    let so_path = compile_shared_library(
+        project_dir.path(),
+        TargetProfile::LinuxX64,
+        linux_out.path(),
+    )
+    .expect("compile linux_x86_64 Build::bind shared library");
+    let so_bytes = std::fs::read(&so_path).expect("read libclap_bound_plugin.so");
+    assert_eq!(&so_bytes[0..4], b"\x7fELF");
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        use std::ffi::{CStr, CString, c_char, c_int, c_void};
+
+        #[repr(C)]
+        struct SubHeaderRepr {
+            tag_a: u16,
+            tag_b: u16,
+        }
+
+        #[repr(C)]
+        struct ClapEntryRepr {
+            kind: u8,
+            flags: u8,
+            _pad: [u8; 2],
+            abi_minor_u32: u32,
+            header: SubHeaderRepr,
+            magic: [u8; 4],
+            init: extern "C" fn(u64) -> u64,
+            combine: extern "C" fn(i32, i32) -> i32,
+        }
+
+        unsafe extern "C" {
+            fn dlopen(path: *const c_char, mode: c_int) -> *mut c_void;
+            fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+            fn dlclose(handle: *mut c_void) -> c_int;
+            fn dlerror() -> *const c_char;
+        }
+
+        const RTLD_NOW: c_int = 2;
+        let so_c = CString::new(so_path.to_str().expect("utf-8 so path")).expect("cstr");
+        let entry_c = CString::new("clap_entry").expect("cstr");
+        unsafe {
+            let handle = dlopen(so_c.as_ptr(), RTLD_NOW);
+            if handle.is_null() {
+                let err = dlerror();
+                let msg = if err.is_null() {
+                    "unknown dlopen error".to_string()
+                } else {
+                    CStr::from_ptr(err).to_string_lossy().into_owned()
+                };
+                panic!("dlopen failed for {}: {msg}", so_path.display());
+            }
+            let entry_ptr = dlsym(handle, entry_c.as_ptr()) as *const ClapEntryRepr;
+            assert!(!entry_ptr.is_null(), "dlsym(clap_entry) failed");
+            assert_eq!((*entry_ptr).kind, 0x5a);
+            assert_eq!((*entry_ptr).flags, 0xa5);
+            assert_eq!((*entry_ptr).abi_minor_u32, 0x0000_0402);
+            assert_eq!((*entry_ptr).header.tag_a, 0x1234);
+            assert_eq!((*entry_ptr).header.tag_b, 0x5678);
+            assert_eq!(&(*entry_ptr).magic, b"CLAP");
+            assert_eq!(((*entry_ptr).init)(32), 42);
+            assert_eq!(((*entry_ptr).combine)(19, 23), 42);
+            assert_eq!(dlclose(handle), 0, "dlclose failed");
+        }
+    }
+
+    // 4. Linux ARM64 ELF .so & macOS ARM64 Mach-O .dylib
+    for (label, profile) in [
+        ("linux-arm64", TargetProfile::LinuxArm64),
+        ("macos-arm64", TargetProfile::MacosArm64),
+    ] {
+        let out_dir = platform_custody::temporary_directory::TemporaryDirectory::create(
+            &format!("foreign-shared-library-bind-slots-{label}"),
+            false,
+        )
+        .expect("create out dir");
+        let path = compile_shared_library(project_dir.path(), profile, out_dir.path())
+            .unwrap_or_else(|err| panic!("compile {label} Build::bind shared library: {err:?}"));
+        assert!(path.is_file(), "expected emitted library at {path:?}");
+    }
+}
+
+#[test]
+fn shared_library_exports_pure_data_without_functions_or_callbacks() {
+    let project_dir = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "foreign-shared-library-pure-data-src",
+        false,
+    )
+    .expect("create source temp dir");
+    let main_source = r#"
+use {omega}/language/core/c_layout.omg;
+
+public data Constants [copy] {
+    version: u32;
+    checksum: u32;
+    magic: u64;
+}
+
+machine make_constants() -> |c_layout|::CLayout<Constants> reaches none {
+    let mutable value: |c_layout|::CLayout<Constants>;
+    value.version = 3u32;
+    value.checksum = 0xfeed_faceu32;
+    value.magic = 0x0102_0304_0506_0708u64;
+    value
+}
+
+public const PLUGIN_CONSTANTS: |c_layout|::CLayout<Constants> = make_constants();
+"#;
+    let build_source = r#"
+use {omega}/language/core/external_binding.omg as native;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::SharedLibrary { name: "pure_data_plugin" };
+    Build::export_native::<PLUGIN_CONSTANTS>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignExport::PeByName {
+            export: "plugin_constants",
+            section: ".rdata",
+        },
+    );
+    Build::export_native::<PLUGIN_CONSTANTS>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignExport::ElfVersioned {
+            symbol: "plugin_constants",
+            version: "",
+            section: ".rodata",
+        },
+    );
+    Build::export_native::<PLUGIN_CONSTANTS>(
+        builder,
+        macos_arm64,
+        |native|::ForeignExport::MachOSymbol {
+            symbol: "_plugin_constants",
+            section: "__TEXT,__const",
+        },
+    );
+}
+"#;
+    write_shared_library_project(project_dir.path(), main_source, build_source);
+
+    for (label, profile) in [
+        ("win", TargetProfile::WindowsX64),
+        ("macos", TargetProfile::MacosArm64),
+    ] {
+        let out_dir = platform_custody::temporary_directory::TemporaryDirectory::create(
+            &format!("foreign-shared-library-pure-data-{label}"),
+            false,
+        )
+        .expect("create out dir");
+        let path = compile_shared_library(project_dir.path(), profile, out_dir.path())
+            .unwrap_or_else(|err| panic!("compile pure-data {label} shared library: {err:?}"));
+        assert!(path.is_file(), "expected emitted library at {path:?}");
+    }
+
+    let linux_out = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "foreign-shared-library-pure-data-linux",
+        false,
+    )
+    .expect("create linux out dir");
+    let so_path = compile_shared_library(
+        project_dir.path(),
+        TargetProfile::LinuxX64,
+        linux_out.path(),
+    )
+    .expect("compile pure-data linux_x86_64 shared library");
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        use std::ffi::{CStr, CString, c_char, c_int, c_void};
+
+        #[repr(C)]
+        struct ConstantsRepr {
+            version: u32,
+            checksum: u32,
+            magic: u64,
+        }
+
+        unsafe extern "C" {
+            fn dlopen(path: *const c_char, mode: c_int) -> *mut c_void;
+            fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+            fn dlclose(handle: *mut c_void) -> c_int;
+            fn dlerror() -> *const c_char;
+        }
+
+        const RTLD_NOW: c_int = 2;
+        let so_c = CString::new(so_path.to_str().expect("utf-8 so path")).expect("cstr");
+        let sym_c = CString::new("plugin_constants").expect("cstr");
+        let anchor_c = CString::new("@foreign-shared-library-data-anchor").expect("cstr");
+        unsafe {
+            let handle = dlopen(so_c.as_ptr(), RTLD_NOW);
+            if handle.is_null() {
+                let err = dlerror();
+                let msg = if err.is_null() {
+                    "unknown dlopen error".to_string()
+                } else {
+                    CStr::from_ptr(err).to_string_lossy().into_owned()
+                };
+                panic!("dlopen failed for {}: {msg}", so_path.display());
+            }
+            let ptr = dlsym(handle, sym_c.as_ptr()) as *const ConstantsRepr;
+            assert!(!ptr.is_null(), "dlsym(plugin_constants) failed");
+            assert_eq!((*ptr).version, 3);
+            assert_eq!((*ptr).checksum, 0xfeed_face);
+            assert_eq!((*ptr).magic, 0x0102_0304_0506_0708);
+            assert!(
+                dlsym(handle, anchor_c.as_ptr()).is_null(),
+                "internal pure-data anchor machine must never be exported"
+            );
+            assert_eq!(dlclose(handle), 0, "dlclose failed");
+        }
+    }
+}
+
+#[test]
+fn shared_library_refuses_invalid_callback_bindings_trap_routes_and_bad_sections() {
+    let assert_refused = |label: &str, main_source: &str, build_source: &str, needle: &str| {
+        let project_dir = platform_custody::temporary_directory::TemporaryDirectory::create(
+            &format!("foreign-shared-library-neg-{label}-src"),
+            false,
+        )
+        .expect("create source temp dir");
+        let out_dir = platform_custody::temporary_directory::TemporaryDirectory::create(
+            &format!("foreign-shared-library-neg-{label}-out"),
+            false,
+        )
+        .expect("create out dir");
+        write_shared_library_project(project_dir.path(), main_source, build_source);
+        let err = match compile_shared_library(
+            project_dir.path(),
+            TargetProfile::LinuxX64,
+            out_dir.path(),
+        ) {
+            Ok(path) => panic!("case `{label}` must be refused, but emitted {path:?}"),
+            Err(err) => err,
+        };
+        assert!(
+            err.iter()
+                .any(|diagnostic| diagnostic.message.contains(needle)),
+            "case `{label}` expected diagnostic containing `{needle}`, got: {err:?}"
+        );
+    };
+
+    // 1. Structural signature coincidence without explicit `satisfies`
+    assert_refused(
+        "structural-coincidence",
+        r#"
+use {omega}/language/core/layout.omg;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+
+public boundary trait PluginInit {
+    machine init(x: i32) -> i32 reaches none;
+}
+
+public data Entry [copy] { major: u32; }
+public InitSlot satisfies |layout|::PrivateCallbackSlot<Entry, EntryLayout, |reflect|::callable(PluginInit::init)> {}
+public EntryLayout satisfies |layout|::FixedLayout<Entry> {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
+        let mutable entries: [|layout|::FieldEntry; 64];
+        entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
+        let base: |layout|::LayoutPlan = |layout|::LayoutPlan { entries: entries, entry_count: 1, size_fixed: 16, size_is_dynamic: false, align: 8 };
+        |layout|::layout_plan_place_private_field::<InitSlot>(base, |layout|::FieldPlan::At { offset: 8 })
+    }
+}
+
+machine matching_shape_only(x: i32) -> i32 reaches none { x }
+machine make_entry() -> |layout|::LayoutStorage<Entry, EntryLayout> reaches none {
+    let mutable e: |layout|::LayoutStorage<Entry, EntryLayout>;
+    e.major = 1u32;
+    e
+}
+public const ENTRY: |layout|::LayoutStorage<Entry, EntryLayout> = make_entry();
+"#,
+        r#"
+use {omega}/language/core/external_binding.omg as native;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::SharedLibrary { name: "bad" };
+    Build::bind(builder, InitSlot, matching_shape_only);
+    Build::export_native::<ENTRY>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignExport::ElfVersioned { symbol: "entry", version: "", section: "" },
+    );
+}
+"#,
+        "satisfies",
+    );
+
+    // 2. Callback satisfying the wrong boundary requirement
+    assert_refused(
+        "wrong-requirement",
+        r#"
+use {omega}/language/core/layout.omg;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+
+public boundary trait PluginInit {
+    machine init(x: i32) -> i32 reaches none;
+}
+public boundary trait OtherBoundary {
+    machine other(x: i32) -> i32 reaches none;
+}
+
+public data Entry [copy] { major: u32; }
+public InitSlot satisfies |layout|::PrivateCallbackSlot<Entry, EntryLayout, |reflect|::callable(PluginInit::init)> {}
+public EntryLayout satisfies |layout|::FixedLayout<Entry> {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
+        let mutable entries: [|layout|::FieldEntry; 64];
+        entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
+        let base: |layout|::LayoutPlan = |layout|::LayoutPlan { entries: entries, entry_count: 1, size_fixed: 16, size_is_dynamic: false, align: 8 };
+        |layout|::layout_plan_place_private_field::<InitSlot>(base, |layout|::FieldPlan::At { offset: 8 })
+    }
+}
+
+machine wrong_callback(x: i32) -> i32 satisfies OtherBoundary::other reaches none { x }
+machine make_entry() -> |layout|::LayoutStorage<Entry, EntryLayout> reaches none {
+    let mutable e: |layout|::LayoutStorage<Entry, EntryLayout>;
+    e.major = 1u32;
+    e
+}
+public const ENTRY: |layout|::LayoutStorage<Entry, EntryLayout> = make_entry();
+"#,
+        r#"
+use {omega}/language/core/external_binding.omg as native;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::SharedLibrary { name: "bad" };
+    Build::bind(builder, InitSlot, wrong_callback);
+    Build::export_native::<ENTRY>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignExport::ElfVersioned { symbol: "entry", version: "", section: "" },
+    );
+}
+"#,
+        "requires",
+    );
+
+    // 3. Callback bound via `Build::bind` with unwinding `crashes? Trap`
+    assert_refused(
+        "bind-trap-callback",
+        r#"
+use {omega}/language/core/layout.omg;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+
+public boundary trait PluginInit {
+    machine init(x: i32) -> i32 reaches none crashes? Trap;
+}
+
+public data Entry [copy] { major: u32; }
+public InitSlot satisfies |layout|::PrivateCallbackSlot<Entry, EntryLayout, |reflect|::callable(PluginInit::init)> {}
+public EntryLayout satisfies |layout|::FixedLayout<Entry> {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
+        let mutable entries: [|layout|::FieldEntry; 64];
+        entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
+        let base: |layout|::LayoutPlan = |layout|::LayoutPlan { entries: entries, entry_count: 1, size_fixed: 16, size_is_dynamic: false, align: 8 };
+        |layout|::layout_plan_place_private_field::<InitSlot>(base, |layout|::FieldPlan::At { offset: 8 })
+    }
+}
+
+machine trapping_init(x: i32) -> i32 satisfies PluginInit::init reaches none crashes? Trap {
+    match x == 0i32 {
+        true -> { crash Trap; },
+        _ -> x
+    }
+}
+machine make_entry() -> |layout|::LayoutStorage<Entry, EntryLayout> reaches none {
+    let mutable e: |layout|::LayoutStorage<Entry, EntryLayout>;
+    e.major = 1u32;
+    e
+}
+public const ENTRY: |layout|::LayoutStorage<Entry, EntryLayout> = make_entry();
+"#,
+        r#"
+use {omega}/language/core/external_binding.omg as native;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::SharedLibrary { name: "bad" };
+    Build::bind(builder, InitSlot, trapping_init);
+    Build::export_native::<ENTRY>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignExport::ElfVersioned { symbol: "entry", version: "", section: "" },
+    );
+}
+"#,
+        "Trap",
+    );
+
+    // 4. Callback bound via `Build::select_provider` with unwinding `crashes? Trap`
+    assert_refused(
+        "provider-trap-callback",
+        r#"
+use {omega}/language/core/layout.omg;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+
+public boundary trait PluginInit {
+    machine init(x: i32) -> i32 reaches none crashes? Trap;
+}
+
+public TrapProvider satisfies PluginInit {
+    machine init(x: i32) -> i32 reaches none crashes? Trap {
+        match x == 0i32 {
+            true -> { crash Trap; },
+            _ -> x
+        }
+    }
+}
+
+public data Entry [copy] { major: u32; }
+public InitSlot satisfies |layout|::PrivateCallbackSlot<Entry, EntryLayout, |reflect|::callable(PluginInit::init)> {}
+public EntryLayout satisfies |layout|::FixedLayout<Entry> {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
+        let mutable entries: [|layout|::FieldEntry; 64];
+        entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
+        let base: |layout|::LayoutPlan = |layout|::LayoutPlan { entries: entries, entry_count: 1, size_fixed: 16, size_is_dynamic: false, align: 8 };
+        |layout|::layout_plan_place_private_field::<InitSlot>(base, |layout|::FieldPlan::At { offset: 8 })
+    }
+}
+machine make_entry() -> |layout|::LayoutStorage<Entry, EntryLayout> reaches none {
+    let mutable e: |layout|::LayoutStorage<Entry, EntryLayout>;
+    e.major = 1u32;
+    e
+}
+public const ENTRY: |layout|::LayoutStorage<Entry, EntryLayout> = make_entry();
+"#,
+        r#"
+use {omega}/language/core/external_binding.omg as native;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::SharedLibrary { name: "bad" };
+    Build::select_provider::<PluginInit, TrapProvider>(builder, linux_x86_64);
+    Build::export_native::<ENTRY>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignExport::ElfVersioned { symbol: "entry", version: "", section: "" },
+    );
+}
+"#,
+        "Trap",
+    );
+
+    // 5. Exported foreign function with unwinding `crashes? Trap`
+    assert_refused(
+        "exported-function-trap",
+        r#"
+public machine trapping_export(x: i32) -> i32 reaches none crashes? Trap {
+    match x == 0i32 {
+        true -> { crash Trap; },
+        _ -> x
+    }
+}
+"#,
+        r#"
+use {omega}/language/core/external_binding.omg as native;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::SharedLibrary { name: "bad" };
+    Build::export_native::<trapping_export>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignExport::ElfVersioned { symbol: "trapping_export", version: "", section: "" },
+    );
+}
+"#,
+        "Trap",
+    );
+
+    // 6. Duplicate `Build::bind` on the same `PrivateCallbackSlot`
+    assert_refused(
+        "duplicate-slot-bind",
+        r#"
+use {omega}/language/core/layout.omg;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+
+public boundary trait PluginInit {
+    machine init(x: i32) -> i32 reaches none;
+}
+
+public data Entry [copy] { major: u32; }
+public InitSlot satisfies |layout|::PrivateCallbackSlot<Entry, EntryLayout, |reflect|::callable(PluginInit::init)> {}
+public EntryLayout satisfies |layout|::FixedLayout<Entry> {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
+        let mutable entries: [|layout|::FieldEntry; 64];
+        entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
+        let base: |layout|::LayoutPlan = |layout|::LayoutPlan { entries: entries, entry_count: 1, size_fixed: 16, size_is_dynamic: false, align: 8 };
+        |layout|::layout_plan_place_private_field::<InitSlot>(base, |layout|::FieldPlan::At { offset: 8 })
+    }
+}
+machine init_a(x: i32) -> i32 satisfies PluginInit::init reaches none { x }
+machine init_b(x: i32) -> i32 satisfies PluginInit::init reaches none { x }
+machine make_entry() -> |layout|::LayoutStorage<Entry, EntryLayout> reaches none {
+    let mutable e: |layout|::LayoutStorage<Entry, EntryLayout>;
+    e.major = 1u32;
+    e
+}
+public const ENTRY: |layout|::LayoutStorage<Entry, EntryLayout> = make_entry();
+"#,
+        r#"
+use {omega}/language/core/external_binding.omg as native;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::SharedLibrary { name: "bad" };
+    Build::bind(builder, InitSlot, init_a);
+    Build::bind(builder, InitSlot, init_b);
+    Build::export_native::<ENTRY>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignExport::ElfVersioned { symbol: "entry", version: "", section: "" },
+    );
+}
+"#,
+        "already bound",
+    );
+
+    // 7. Unsupported custom target section name
+    assert_refused(
+        "unsupported-section",
+        r#"
+use {omega}/language/core/c_layout.omg;
+
+public data Info [copy] { version: u32; }
+machine make_info() -> |c_layout|::CLayout<Info> reaches none {
+    let mutable info: |c_layout|::CLayout<Info>;
+    info.version = 1u32;
+    info
+}
+public const INFO: |c_layout|::CLayout<Info> = make_info();
+"#,
+        r#"
+use {omega}/language/core/external_binding.omg as native;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::SharedLibrary { name: "bad" };
+    Build::export_native::<INFO>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignExport::ElfVersioned { symbol: "info", version: "", section: ".bogus" },
+    );
+}
+"#,
+        "section",
+    );
 }
 
 #[test]

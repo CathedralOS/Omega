@@ -14,10 +14,12 @@ use symbols::SymbolHandle;
 use symbols::root_grants::AuthoredRootGrant;
 use typed_trees::TypedTrees;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub(crate) struct AdmittedNativeExportMachine {
     pub symbol: SymbolHandle,
+    pub declaration_path: String,
     pub target: semantic_vocabulary::source_selections::ProductTarget,
+    pub source_span: source_text::SourceSpan,
 }
 
 pub(crate) struct AdmittedProductPolicy {
@@ -215,8 +217,19 @@ fn resolve_native_exports(
     ),
     Vec<Diagnostic>,
 > {
-    let mut machines = Vec::new();
-    let mut constants = Vec::new();
+    enum ResolvedExport {
+        Machine(SymbolHandle),
+        Const(SymbolHandle),
+    }
+
+    let candidate_symbol = |candidate: &ResolvedExport| match *candidate {
+        ResolvedExport::Machine(symbol) | ResolvedExport::Const(symbol) => symbol,
+    };
+
+    let mut machines: Vec<AdmittedNativeExportMachine> = Vec::new();
+    let mut constants: Vec<
+        crate::compile_product::bindings::native_export_data::AdmittedNativeExportConstant,
+    > = Vec::new();
     let mut diagnostics = Vec::new();
     for export in exports {
         let [operand] = export.request.operands.as_ref() else {
@@ -228,9 +241,9 @@ fn resolve_native_exports(
             continue;
         };
         let path = operand.path.as_str();
-        let leaf = path.rsplit("::").next().unwrap_or(path);
-        let mut exact_machines = Vec::new();
-        let mut leaf_machines = Vec::new();
+        let occurrence = typed.symbols.rejoin_product_occurrence(operand.source_span);
+        let scope = super::declaration_lookup::ProductScope::new(typed, occurrence, path);
+        let mut candidates = Vec::new();
         for machine in typed.machines() {
             let symbol = machine.symbol;
             if !typed.symbols.symbol_source_is_selected(symbol)
@@ -238,41 +251,10 @@ fn resolve_native_exports(
             {
                 continue;
             }
-            let display = typed.symbols.display_path(symbol, "::");
-            if display == path {
-                exact_machines.push(symbol);
-            } else if typed.symbols.name(symbol) == leaf && !path.contains("::") {
-                leaf_machines.push(symbol);
+            if scope.contains(typed, symbol, machine.is_public) {
+                candidates.push(ResolvedExport::Machine(symbol));
             }
         }
-        let machine_candidates = if !exact_machines.is_empty() {
-            exact_machines
-        } else {
-            leaf_machines
-        };
-        if let [symbol] = machine_candidates.as_slice() {
-            let entry = AdmittedNativeExportMachine {
-                symbol: *symbol,
-                target: export.target,
-            };
-            if !machines.contains(&entry) {
-                machines.push(entry);
-            }
-            continue;
-        }
-        if machine_candidates.len() > 1 {
-            diagnostics.push(
-                Diagnostic::error(format!(
-                    "native export operand `{path}` is ambiguous within this Product"
-                ))
-                .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)
-                .with_source_span(operand.source_span),
-            );
-            continue;
-        }
-
-        let mut exact_consts = Vec::new();
-        let mut leaf_consts = Vec::new();
         for declaration in typed.const_declarations() {
             let symbol = declaration.symbol;
             if !typed.symbols.symbol_source_is_selected(symbol)
@@ -280,33 +262,103 @@ fn resolve_native_exports(
             {
                 continue;
             }
-            let display = typed.symbols.display_path(symbol, "::");
-            if display == path {
-                exact_consts.push(declaration);
-            } else if typed.symbols.name(symbol) == leaf && !path.contains("::") {
-                leaf_consts.push(declaration);
+            if scope.contains(typed, symbol, declaration.is_public) {
+                candidates.push(ResolvedExport::Const(symbol));
             }
         }
-        let const_candidates = if !exact_consts.is_empty() {
-            exact_consts
-        } else {
-            leaf_consts
-        };
-        match const_candidates.as_slice() {
-            [declaration] => {
-                constants.push(
-                    crate::compile_product::bindings::native_export_data::AdmittedNativeExportConstant {
-                        symbol: declaration.symbol,
+        if candidates.iter().any(|candidate| {
+            typed
+                .symbols
+                .display_path(candidate_symbol(candidate), "::")
+                == scope.path
+        }) {
+            candidates.retain(|candidate| {
+                typed
+                    .symbols
+                    .display_path(candidate_symbol(candidate), "::")
+                    == scope.path
+            });
+        }
+        // Fallback only for synthetic Build occurrences whose span has no rejoined source file.
+        if candidates.is_empty()
+            && !path.starts_with('|')
+            && occurrence.span.start == occurrence.span.end
+        {
+            let leaf = path.rsplit("::").next().unwrap_or(path);
+            let mut exact = Vec::new();
+            let mut by_leaf = Vec::new();
+            for machine in typed.machines() {
+                let symbol = machine.symbol;
+                if !typed.symbols.symbol_source_is_selected(symbol)
+                    || typed.symbols.authored_origin(symbol) != symbol
+                {
+                    continue;
+                }
+                if typed.symbols.display_path(symbol, "::") == path {
+                    exact.push(ResolvedExport::Machine(symbol));
+                } else if typed.symbols.name(symbol) == leaf && !path.contains("::") {
+                    by_leaf.push(ResolvedExport::Machine(symbol));
+                }
+            }
+            for declaration in typed.const_declarations() {
+                let symbol = declaration.symbol;
+                if !typed.symbols.symbol_source_is_selected(symbol)
+                    || typed.symbols.authored_origin(symbol) != symbol
+                {
+                    continue;
+                }
+                if typed.symbols.display_path(symbol, "::") == path {
+                    exact.push(ResolvedExport::Const(symbol));
+                } else if typed.symbols.name(symbol) == leaf && !path.contains("::") {
+                    by_leaf.push(ResolvedExport::Const(symbol));
+                }
+            }
+            candidates = if !exact.is_empty() { exact } else { by_leaf };
+        }
+
+        match candidates.as_slice() {
+            [ResolvedExport::Machine(symbol)] => {
+                if !machines
+                    .iter()
+                    .any(|entry| entry.symbol == *symbol && entry.target == export.target)
+                {
+                    machines.push(AdmittedNativeExportMachine {
+                        symbol: *symbol,
                         declaration_path: path.to_owned(),
                         target: export.target,
                         source_span: operand.source_span,
-                    },
-                );
+                    });
+                }
+            }
+            [ResolvedExport::Const(symbol)] => {
+                match crate::compile_product::bindings::native_export_data::validate_exported_data_const(
+                    typed,
+                    *symbol,
+                    path,
+                    operand.source_span,
+                ) {
+                    Ok(()) => {
+                        if !constants
+                            .iter()
+                            .any(|entry| entry.symbol == *symbol && entry.target == export.target)
+                        {
+                            constants.push(
+                                crate::compile_product::bindings::native_export_data::AdmittedNativeExportConstant {
+                                    symbol: *symbol,
+                                    declaration_path: path.to_owned(),
+                                    target: export.target,
+                                    source_span: operand.source_span,
+                                },
+                            );
+                        }
+                    }
+                    Err(diagnostic) => diagnostics.push(diagnostic),
+                }
             }
             [] => {
                 diagnostics.push(
                     Diagnostic::error(format!(
-                        "native export operand `{path}` does not resolve to a visible Product machine or `LayoutStorage` constant"
+                        "native export operand `{path}` does not resolve to a visible Product machine or immutable `CLayout`/`LayoutStorage` constant"
                     ))
                     .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)
                     .with_source_span(operand.source_span),
