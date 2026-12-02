@@ -149,7 +149,7 @@ fn literal_value(literal: &IntegerLiteral) -> ExactInteger {
     ExactInteger::Value { value, landing }
 }
 
-fn apply(
+pub(crate) fn apply(
     operator: BinaryOperator,
     (left, left_landing): (BigInt, Option<IntegerLanding>),
     (right, right_landing): (BigInt, Option<IntegerLanding>),

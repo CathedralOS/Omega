@@ -3,9 +3,13 @@ use crate::source_state::type_system::type_identity::constraint_identity::atom;
 use crate::source_state::type_system::type_identity::constraint_identity::bare;
 use crate::source_state::type_system::type_identity::constraint_identity::compound;
 use crate::source_state::type_system::type_identity::identity_context::TypeIdentityContext;
+use crate::source_state::type_system::type_identity::identity_context::normalize_canonical_index;
 use crate::source_state::type_system::type_identity::identity_context::normalize_const_or_nominal_name;
 use crate::source_state::type_system::type_identity::identity_context::normalize_index_expression;
 use crate::source_state::type_system::type_identity::identity_context::normalize_type_reference;
+use crate::source_state::type_system::type_identity::open_index_identity::{
+    self, CanonicalIndex, CoreOperandCarrier,
+};
 
 use crate::source_state::{
     TypedTrees,
@@ -657,6 +661,193 @@ fn const_expression_scalar_matches(
     }
 }
 
+pub(crate) fn index_argument_canonical(
+    program: &TypedTrees,
+    argument: IndexIdentityArgument<'_>,
+    context: &TypeIdentityContext<'_>,
+) -> CanonicalIndex {
+    match argument {
+        IndexIdentityArgument::Expression(expression) => {
+            if !program.expression_table.expression_is_valid(expression) {
+                return CanonicalIndex::rejected(context);
+            }
+            normalize_canonical_index(program, expression, context)
+        }
+        IndexIdentityArgument::TypeReference(reference) => {
+            if !program.contains_type_reference(reference) {
+                return CanonicalIndex::rejected(context);
+            }
+            index_reference_canonical(program, reference, context)
+        }
+        IndexIdentityArgument::Subject(symbol) => {
+            if !symbol.is_valid() {
+                return CanonicalIndex::rejected(context);
+            }
+            index_name_canonical(program, symbol, program.symbols.name(symbol), context)
+        }
+        IndexIdentityArgument::StaticArgument(argument) => {
+            if argument
+                .application
+                .as_ref()
+                .is_some_and(|application| application.member.is_valid())
+            {
+                return CanonicalIndex::rejected(context);
+            }
+            if argument.type_reference.is_valid() {
+                if !program.contains_type_reference(argument.type_reference) {
+                    return CanonicalIndex::rejected(context);
+                }
+                let selected = program
+                    .static_operand_from_type_reference(argument.type_reference)
+                    .ok();
+                if context.invalid_application.is_some()
+                    && let Some(selected) = &selected
+                    && selected.symbol.is_valid()
+                    && matches!(
+                        program.symbols.get(selected.symbol).kind,
+                        symbols::SymbolKind::Machine | symbols::SymbolKind::State
+                    )
+                {
+                    return index_argument_canonical(
+                        program,
+                        IndexIdentityArgument::StaticArgument(selected),
+                        context,
+                    );
+                }
+                if matches!(
+                    program.type_reference_node(argument.type_reference),
+                    TypeReferenceNode::ConstExpression(_)
+                ) || selected.as_ref().is_some_and(|selected| {
+                    crate::source_state::static_const_argument_value(program, selected).is_some()
+                        || (selected.symbol.is_valid()
+                            && program.conformance_by_symbol(selected.symbol).is_some())
+                }) {
+                    return index_reference_canonical(program, argument.type_reference, context);
+                }
+                return CanonicalIndex::opaque(
+                    normalize_type_reference(program, argument.type_reference, context),
+                    CoreOperandCarrier::Other,
+                );
+            }
+            if let Some(literal) = &argument.const_literal {
+                return CanonicalIndex::from_integer_literal(literal, context);
+            }
+            if !argument.symbol.is_valid()
+                && argument.application.is_none()
+                && argument.evidence_projection.is_none()
+                && let [spelling] = argument.path.as_ref()
+                && CanonicalConstValue::from_atom(spelling.as_str())
+                    .and_then(|value| value.decode_encoding())
+                    .is_some()
+            {
+                return index_name_canonical(program, argument.symbol, spelling.as_str(), context);
+            }
+            CanonicalIndex::opaque(
+                index_argument(
+                    program,
+                    IndexIdentityArgument::StaticArgument(argument),
+                    context,
+                ),
+                CoreOperandCarrier::Other,
+            )
+        }
+        other => CanonicalIndex::opaque(
+            index_argument(program, other, context),
+            CoreOperandCarrier::Other,
+        ),
+    }
+}
+
+pub(crate) fn index_name_canonical(
+    program: &TypedTrees,
+    symbol: SymbolHandle,
+    spelling: &str,
+    context: &TypeIdentityContext<'_>,
+) -> CanonicalIndex {
+    if let Some(canonical) = index_canonical(program, symbol, spelling, context) {
+        return canonical;
+    }
+    if let Some(value) = integer(program, symbol, spelling) {
+        let carrier = if symbol.is_valid() {
+            open_index_identity::carrier_for_symbol(program, symbol)
+        } else {
+            CoreOperandCarrier::ExactInteger(None)
+        };
+        let landing = open_index_identity::landing_for_carrier(carrier);
+        let effective = match carrier {
+            CoreOperandCarrier::ExactInteger(_) | CoreOperandCarrier::PolicyInteger(_, _) => {
+                carrier
+            }
+            _ => CoreOperandCarrier::ExactInteger(None),
+        };
+        return CanonicalIndex::from_closed_integer(value, landing, effective);
+    }
+    if let Some(value) = boolean(program, symbol, spelling) {
+        return CanonicalIndex::from_closed_boolean(value);
+    }
+    let identity = index_name(program, symbol, spelling, context);
+    CanonicalIndex::opaque(
+        identity,
+        open_index_identity::carrier_for_symbol(program, symbol),
+    )
+}
+
+pub(crate) fn index_canonical(
+    program: &TypedTrees,
+    symbol: SymbolHandle,
+    _spelling: &str,
+    context: &TypeIdentityContext<'_>,
+) -> Option<CanonicalIndex> {
+    selected_index(
+        program,
+        symbol,
+        context,
+        index_argument_canonical,
+        CanonicalIndex::rejected,
+    )
+}
+
+fn index_reference_canonical(
+    program: &TypedTrees,
+    reference: TypeReferenceHandle,
+    context: &TypeIdentityContext<'_>,
+) -> CanonicalIndex {
+    if context.invalid_application.is_some()
+        && let Ok(selected) = program.static_operand_from_type_reference(reference)
+        && selected.symbol.is_valid()
+        && matches!(
+            program.symbols.get(selected.symbol).kind,
+            symbols::SymbolKind::Machine
+                | symbols::SymbolKind::State
+                | symbols::SymbolKind::Conformance
+        )
+    {
+        return index_argument_canonical(
+            program,
+            IndexIdentityArgument::StaticArgument(&selected),
+            context,
+        );
+    }
+    match program.type_reference_table.type_reference(reference) {
+        TypeReferenceNode::Named { symbol, name } => {
+            index_name_canonical(program, *symbol, name.as_str(), context)
+        }
+        TypeReferenceNode::Generic { base_symbol, .. }
+            if context.identifies_constructed_values()
+                && program.implementation_is_closed_value(*base_symbol) =>
+        {
+            index_name_canonical(program, *base_symbol, "", context)
+        }
+        TypeReferenceNode::ConstExpression(expression) => {
+            normalize_canonical_index(program, *expression, context)
+        }
+        _ => CanonicalIndex::opaque(
+            normalize_type_reference(program, reference, context),
+            CoreOperandCarrier::Other,
+        ),
+    }
+}
+
 pub(crate) fn index(
     program: &TypedTrees,
     symbol: SymbolHandle,
@@ -770,10 +961,13 @@ pub(crate) fn array_length_expression(
             |value| literal_array_length(value, context),
         );
     }
-    compound(
-        ArrayLengthForm::ConstExpression,
-        [normalize_index_expression(program, expression, context)],
-    )
+    let canonical = normalize_canonical_index(program, expression, context);
+    if !canonical.rejected
+        && let Some(value) = canonical.closed_integer_value()
+    {
+        return literal_array_length(value.clone(), context);
+    }
+    compound(ArrayLengthForm::ConstExpression, [canonical.identity])
 }
 
 fn array_length_reference(
