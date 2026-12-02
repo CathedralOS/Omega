@@ -597,25 +597,44 @@ impl<'a> BlockCtx<'a> {
                         let start = offset
                             .checked_add(*byte_offset)
                             .ok_or_else(StructuralRewriteError::custody)?;
+                        let value = inst.operands[1].virtual_register;
+                        if writes
+                            && is_pure_provenance(&inst.provenance)
+                            && !self.multi_def_vregs.contains(&value)
+                        {
+                            self.record_local_vec_write(&mut out, slot, start, 16, value)?;
+                            self.mem_delete.insert(inst.id);
+                            continue;
+                        }
+                        if !writes
+                            && is_pure_provenance(&inst.provenance)
+                            && let Some(key) = self.packed_keys.copy_128_reg
+                            && let Some(source) = match_vec_lanes(
+                                &self.slot_bytes[&slot][start as usize..start as usize + 16],
+                                0,
+                            )
+                        {
+                            let row = constraint_row(self.environment, key)?;
+                            out.push(SelectedInstruction {
+                                id: inst.id,
+                                kind: SelectedInstructionKind::PackedCopy128Reg,
+                                constraint: key,
+                                operands: make_operands(row, &[source, value]),
+                                implicit_uses: row.implicit_uses.clone(),
+                                implicit_defs: row.implicit_defs.clone(),
+                                clobbers: row.clobbers.clone(),
+                                provenance: inst.provenance.clone(),
+                            });
+                            self.mem_delete.insert(inst.id);
+                            continue;
+                        }
                         self.flush_pending_overlap(&mut out, slot, start, 16, writes)?;
                         if writes {
-                            let source = inst.operands[1].virtual_register;
-                            let bytes = self
-                                .slot_bytes
+                            self.slot_bytes
                                 .get_mut(&slot)
-                                .and_then(|bytes| bytes.get_mut(start as usize..))
-                                .and_then(|bytes| bytes.get_mut(..16))
-                                .ok_or_else(StructuralRewriteError::custody)?;
-                            for (lane, byte) in bytes.iter_mut().enumerate() {
-                                *byte = if self.multi_def_vregs.contains(&source) {
-                                    SymByte::Unknown
-                                } else {
-                                    SymByte::VecLaneByte {
-                                        vreg: source,
-                                        byte_index: lane as u8,
-                                    }
-                                };
-                            }
+                                .ok_or_else(StructuralRewriteError::custody)?
+                                [start as usize..start as usize + 16]
+                                .fill(SymByte::Unknown);
                         }
                     } else if writes {
                         self.invalidate_ext_loads();
