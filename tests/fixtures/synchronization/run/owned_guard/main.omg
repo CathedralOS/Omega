@@ -1,7 +1,7 @@
 // Leaving use_once consumes the guard and releases the flag before main acquires it again.
 data Flag { held: AtomicU32; }
 
-machine acquire(flag: @Flag) {
+machine acquire(flag: @Flag) terminates? {
     let prior: u32 = flag.held.swap(1, ReceivePublish);
     transition prior == 1 {
         true -> acquire(flag),
@@ -17,16 +17,16 @@ machine unlock<'storage>(guard: Guard<'storage>) {
     flag.held.store(0, Publish);
 }
 
-machine lock<'storage>(flag: @'storage Flag) -> Guard<'storage> {
+machine lock<'storage>(flag: @'storage Flag) -> Guard<'storage> terminates? {
     acquire(flag);
     Guard { flag: flag }
 }
 
-machine use_once<'storage>(flag: @'storage Flag) {
+machine use_once<'storage>(flag: @'storage Flag) terminates? {
     let guard: Guard<'storage> = lock(flag);
 }
 
-machine main() {
+machine main() terminates? {
     let mutable flag: Flag;
     use_once(@flag);
     acquire(@flag);

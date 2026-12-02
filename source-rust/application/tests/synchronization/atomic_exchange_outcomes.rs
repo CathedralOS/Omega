@@ -47,11 +47,11 @@ fn an_outcome_with_another_resident_cannot_receive_the_event() {
 fn an_authored_record_can_require_a_copyable_type_argument() {
     let source = "data Envelope<T [copy]> [copy] { value: T; }
         machine read(envelope: Envelope<u32>) -> u32 { envelope.value }
-        machine main() crashes Trap {
+        machine main() crashes? Trap {
             let envelope: Envelope<u32>;
             transition read(envelope) == 0 { true -> done(), _ -> bad() }
             machine done() {}
-            machine bad() { crash Trap; }
+            machine bad() crashes Trap { crash Trap; }
         }";
     let (output, report) = program::invoke(source, &["--check"]);
     assert!(output.status.success(), "{report}");
@@ -73,11 +73,11 @@ machine attempt(cells: @Cells) -> bool {
         |layout|::AtomicCompareExchangeOnceOutcome::Uncommitted { observed } -> (observed == 0 && cells.value.load(NoOrdering) == 0)
     }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let cells: Cells;
     transition attempt(@cells) && cells.calls.load(NoOrdering) == 2 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }";
 
 #[test]
@@ -117,7 +117,7 @@ fn a_decisive_non_observing_exchange_returns_only_the_owned_operand() {
                     (expected == 17 && displaced == 17 && state.word.load(Receive) == 83)
             }
         }
-        machine main() crashes Trap {
+        machine main() crashes? Trap {
             let mutable state: State;
             transition check(@state, 17) && check(@state, 19) {
                 true -> done(), _ -> failed()

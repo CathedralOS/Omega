@@ -24,7 +24,7 @@ machine main() crashes? Trap {
     let mutable pair: Pair in Restricted = Pair { visible: 1u32, hidden: 17u32 } as +Restricted;
     transition select(@mutable pair) == 42u32 { true -> done(), _ -> fail() }
     machine done() {}
-    machine fail() { crash Trap; }
+    machine fail() crashes Trap { crash Trap; }
 }
 "#;
 
@@ -76,7 +76,7 @@ machine make() -> Storage crashes? Trap {
     let bytes: @[u8; 8] = @value as @[u8; 8];
     transition bytes[0] == 17u8 && bytes[4] == 1u8 { true -> done(value), _ -> bad() }
     machine done(value: Storage) -> Storage { value }
-    machine bad() -> Storage { crash Trap; }
+    machine bad() -> Storage crashes Trap { crash Trap; }
 }
 machine select(pair: @mutable Storage"#;
     let source = SOURCE
@@ -134,7 +134,7 @@ machine main() crashes? Trap {
     pair.second = 17u32;
     transition observe(@pair) { true -> done(), _ -> wrong() }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }
 "#,
     );
@@ -179,7 +179,7 @@ machine main() crashes? Trap {
         false -> wrong()
     }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }
 "#,
     );
@@ -247,7 +247,7 @@ machine main() crashes? Trap {
         false -> wrong()
     }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }
 "#;
 
@@ -436,7 +436,7 @@ TestRoots satisfies |extent|::ExtentRootProvider {
         requires root.length <= 1048576, root.base <= 18446744073708503039
         ensures |extent|::no_wrap(result.base, result.length)
         { root }
-        machine reject_wrap(root: |extent|::Extent) -> |extent|::Extent { crash Trap; }
+        machine reject_wrap(root: |extent|::Extent) -> |extent|::Extent crashes Trap { crash Trap; }
     }
 }
 
@@ -460,7 +460,7 @@ machine main() crashes? Trap crashes? Abort {
         true -> allocated(addr),
         false -> bad()
     }
-    machine allocated(addr: address) requires addr != 0, addr <= MAX_BASE {
+    machine allocated(addr: address) requires addr != 0, addr <= MAX_BASE crashes? Trap crashes? Abort {
         let granted: |extent|::Extent in |extent|::Extent::Granted =
             |extent|::ExtentRootProvider::grant(|extent|::Extent { base: addr, length: CAPACITY })
                 as + |extent|::Extent::Granted;
@@ -469,7 +469,7 @@ machine main() crashes? Trap crashes? Abort {
                 as + |extent|::Extent::Granted + |extent|::Extent::Vacant;
         transition vacant.length == CAPACITY { true -> partition(vacant), false -> bad() }
     }
-    machine partition(vacant: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant) requires vacant.length == CAPACITY {
+    machine partition(vacant: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant) requires vacant.length == CAPACITY crashes? Trap {
         let parts: |extent|::VacantExtentParts = |extent|::split_vacant_extent(vacant, 32);
         let first: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = exercise(parts.taken);
         let second: |extent|::Extent in |extent|::Extent::Granted = exercise_borrow(parts.rest as = |extent|::Extent::Granted - |extent|::Extent::Vacant);
@@ -479,7 +479,7 @@ machine main() crashes? Trap crashes? Abort {
         }
     }
     machine done(first: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, second: |extent|::Extent in |extent|::Extent::Granted) { |process|::ProcessExit::exit_process(0); }
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 machine exercise(vacant: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant)
@@ -492,7 +492,7 @@ crashes? Trap {
 
     machine extract(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<WordPlacement, Word>)
         -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
-    {
+    crashes? Trap {
         let mutable retained: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<WordPlacement, Word> = storage;
         let view: @mutable WordStorage in Word::Placed =
             |access|::view_resident_mut::<WordPlacement, Word, WordStorage in Word::Placed>(@mutable retained);
@@ -505,13 +505,13 @@ crashes? Trap {
 
     machine finish(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, value: Word, before: u64)
         -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
-    {
+    crashes? Trap {
         transition before == 17 && value.value == 29 && value.prefix == 101 && value.suffix == 103 {
             true -> storage,
             false -> bad()
         }
     }
-    machine bad() -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant { crash Trap; }
+    machine bad() -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant crashes Trap { crash Trap; }
 }
 
 machine write_through(storage: @mutable |extent|::Extent in |extent|::Extent::Granted) -> bool {
@@ -544,7 +544,7 @@ crashes? Trap {
         true -> kept,
         false -> bad()
     }
-    machine bad() -> |extent|::Extent in |extent|::Extent::Granted { crash Trap; }
+    machine bad() -> |extent|::Extent in |extent|::Extent::Granted crashes Trap { crash Trap; }
 }
 "#;
 
@@ -605,7 +605,7 @@ fn resident_access_lifecycle_refuses_forged_vacancy_and_unproved_no_wrap() {
         ),
         (
             "unproved Extent::Granted no_wrap in ExtentRootProvider",
-            "TestRoots satisfies |extent|::ExtentRootProvider {\n    machine grant(root: |extent|::Extent) -> |extent|::Extent\n    reaches none\n    ensures |extent|::no_wrap(result.base, result.length)\n    crashes Trap\n    {\n        transition root.length <= 1048576 && root.base <= 18446744073708503039 {\n            true -> ok(root),\n            false -> reject_wrap(root)\n        }\n        machine ok(root: |extent|::Extent) -> |extent|::Extent\n        requires root.length <= 1048576, root.base <= 18446744073708503039\n        ensures |extent|::no_wrap(result.base, result.length)\n        { root }\n        machine reject_wrap(root: |extent|::Extent) -> |extent|::Extent { crash Trap; }\n    }\n}",
+            "TestRoots satisfies |extent|::ExtentRootProvider {\n    machine grant(root: |extent|::Extent) -> |extent|::Extent\n    reaches none\n    ensures |extent|::no_wrap(result.base, result.length)\n    crashes? Trap\n    {\n        transition root.length <= 1048576 && root.base <= 18446744073708503039 {\n            true -> ok(root),\n            false -> reject_wrap(root)\n        }\n        machine ok(root: |extent|::Extent) -> |extent|::Extent\n        requires root.length <= 1048576, root.base <= 18446744073708503039\n        ensures |extent|::no_wrap(result.base, result.length)\n        { root }\n        machine reject_wrap(root: |extent|::Extent) -> |extent|::Extent crashes Trap { crash Trap; }\n    }\n}",
             "TestRoots satisfies |extent|::ExtentRootProvider {\n    machine grant(root: |extent|::Extent) -> |extent|::Extent { root }\n}",
             "cannot prove ensures contract for exit from TestRoots::grant",
         ),

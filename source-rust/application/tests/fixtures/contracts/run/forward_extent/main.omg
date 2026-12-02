@@ -7,5 +7,5 @@ machine main() crashes? Trap {
     let { base, length } = retained;
     transition length == 3u64 { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

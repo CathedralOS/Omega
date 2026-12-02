@@ -44,11 +44,11 @@ fn cleaning_up_another_lock_does_not_release_the_held_flag() {
     let declarations = GUARD.split_once("machine main()").unwrap().0;
     let source = format!(
         "{declarations}
-        machine protect_other<'storage>(held: @'storage Flag, other: @'storage Flag) {{
+        machine protect_other<'storage>(held: @'storage Flag, other: @'storage Flag) terminates? {{
             acquire(held);
             let guard: Guard<'storage> = Guard {{ flag: other }};
         }}
-        machine main() {{
+        machine main() terminates? {{
             let mutable held: Flag;
             let mutable other: Flag;
             protect_other(@held, @other);

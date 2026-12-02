@@ -1,7 +1,7 @@
 // This participant is the only writer. Releasing its flag allows its next acquisition to return.
 data Flag { held: AtomicU32; }
 
-machine acquire(flag: @Flag) {
+machine acquire(flag: @Flag) terminates? {
     let prior: u32 = flag.held.swap(1, ReceivePublish);
     transition prior == 1 {
         true -> acquire(flag),
@@ -10,7 +10,7 @@ machine acquire(flag: @Flag) {
     machine acquired() {}
 }
 
-machine main() {
+machine main() terminates? {
     let mutable flag: Flag;
     acquire(@flag);
     flag.held.store(0, Publish);
