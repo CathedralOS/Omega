@@ -144,6 +144,15 @@ pub(crate) struct CheckedIdentityTable {
     pub(super) entries: Vec<(Named, TermHandle)>,
     pub(super) products: Vec<Product>,
     pub(super) sums: Vec<FiniteSum>,
+    /// Licensed algebraic laws extracted from the form's const record
+    /// parameters, each bound to the exact supplier that declared both the
+    /// law and its operation(s). Consumed only by automatic index-compatibility
+    /// proving (`RecordIndexCompatibility`).
+    pub(super) licenses: Vec<License>,
+    pub(super) distributions: Vec<Distribution>,
+    /// Unconditional unary/nullary identity laws of a supplier (such as
+    /// neutral-element and literal-connection laws).
+    pub(super) unit_laws: Vec<TermHandle>,
 }
 
 /// A generic check form's Identity table, checked, or the reason it could
@@ -202,6 +211,135 @@ pub(crate) fn check_identity_table(
     .map_err(|error| {
         format!("mathematical kernel refused the machine's Identity table: {error:?}")
     })?;
+    let mut licenses: Vec<License> = Vec::new();
+    let mut distributions: Vec<Distribution> = Vec::new();
+    let mut unit_laws: Vec<TermHandle> = Vec::new();
+    let operation_supplier = |entries: &[(Named, TermHandle)],
+                              arena: &TermArena,
+                              decl_index: u32|
+     -> Option<(u32, u32)> {
+        entries.iter().find_map(|(named, term)| {
+            let Named::Operation(ClauseDeclaration::Source {
+                supplier: Some(supplier),
+                ..
+            }) = named
+            else {
+                return None;
+            };
+            matches!(
+                arena.get(*term),
+                Term::Constant { declaration, .. } if declaration == decl_index
+            )
+            .then_some(*supplier)
+        })
+    };
+    let constant_for = |arena: &mut TermArena, declaration: u32| {
+        arena.insert(Term::Constant {
+            declaration,
+            levels: vec![],
+        })
+    };
+    let carrier_of =
+        |arena: &TermArena, decls: &[Declaration], law_decl: u32| -> Option<TermHandle> {
+            let mut body = decls.get(law_decl as usize)?.ty;
+            while let Term::Pi { codomain, .. } = arena.get(body) {
+                body = codomain;
+            }
+            match arena.get(body) {
+                Term::Id { ty, .. } => Some(ty),
+                _ => None,
+            }
+        };
+    for law in &table.laws {
+        let Some(law_supplier) = law.supplier.map(|s| (s.arena_index(), s.generation())) else {
+            continue;
+        };
+        let Some(entry_pos) = declarations.known(&Named::Law(law.instance, law.clause)) else {
+            continue;
+        };
+        let law_term = declarations.entries[entry_pos].1;
+        let Term::Constant {
+            declaration: law_decl,
+            ..
+        } = declarations.arena.get(law_term)
+        else {
+            continue;
+        };
+        let stated = declarations.signature[law_decl as usize].ty;
+        if let Some((operation_decl, shape)) =
+            terminal_check_tables::mathematics::operand_law(&declarations.arena, stated)
+        {
+            if operation_supplier(&declarations.entries, &declarations.arena, operation_decl)
+                != Some(law_supplier)
+            {
+                continue;
+            }
+            let Some(carrier) = carrier_of(&declarations.arena, &declarations.signature, law_decl)
+            else {
+                continue;
+            };
+            let operation = constant_for(&mut declarations.arena, operation_decl);
+            use terminal_check_tables::mathematics::OperandLaw;
+            match shape {
+                OperandLaw::Commutes => {
+                    if let Some(existing) = licenses.iter_mut().find(|l| {
+                        declarations
+                            .arena
+                            .structurally_equal(l.operation, operation)
+                    }) {
+                        existing.commutes.get_or_insert(law_term);
+                    } else {
+                        licenses.push(License {
+                            operation,
+                            carrier,
+                            associates: None,
+                            commutes: Some(law_term),
+                        });
+                    }
+                }
+                OperandLaw::Associates { left_nested_first } => {
+                    if let Some(existing) = licenses.iter_mut().find(|l| {
+                        declarations
+                            .arena
+                            .structurally_equal(l.operation, operation)
+                    }) {
+                        existing
+                            .associates
+                            .get_or_insert((law_term, left_nested_first));
+                    } else {
+                        licenses.push(License {
+                            operation,
+                            carrier,
+                            associates: Some((law_term, left_nested_first)),
+                            commutes: None,
+                        });
+                    }
+                }
+                OperandLaw::Distributes {
+                    over,
+                    from_left,
+                    product_first,
+                } => {
+                    if operation_supplier(&declarations.entries, &declarations.arena, over)
+                        != Some(law_supplier)
+                    {
+                        continue;
+                    }
+                    let inner = constant_for(&mut declarations.arena, over);
+                    distributions.push(Distribution {
+                        outer: operation,
+                        inner,
+                        carrier,
+                        law: law_term,
+                        from_left,
+                        product_first,
+                    });
+                }
+            }
+        } else if law.formals.len() <= 1 {
+            unit_laws.push(law_term);
+        }
+    }
     Ok(CheckedIdentityTable {
         suppliers: table
             .suppliers
@@ -217,6 +355,9 @@ pub(crate) fn check_identity_table(
         entries: declarations.entries,
         products: declarations.products,
         sums: declarations.sums,
+        licenses,
+        distributions,
+        unit_laws,
     })
 }
 
@@ -1050,13 +1191,24 @@ impl<'a> Declarations<'a> {
         left: TermHandle,
         right: TermHandle,
         citations: &[TermHandle],
+        licenses: Licenses<'_>,
         budget: &mut Budget,
     ) -> Result<TermHandle, Unproved> {
         let ty = self
             .field_carrier(carrier)
             .map_err(|_| SearchError::NoProof)?;
         let goal = self.arena.insert(Term::Id { ty, left, right });
-        let whole = prove(&mut self.arena, context, goal, citations, 65_536, budget);
+        let definitions = Definitions::plain(context);
+        let whole = prove_licensed(
+            &mut self.arena,
+            context,
+            &definitions,
+            goal,
+            citations,
+            licenses,
+            65_536,
+            budget,
+        );
         let Err(SearchError::NoProof) = whole else {
             return whole.map_err(Unproved::from);
         };
@@ -1092,6 +1244,7 @@ impl<'a> Declarations<'a> {
                     lefts[position],
                     rights[position],
                     citations,
+                    licenses,
                     budget,
                 )
                 .map_err(|mut unproved| {

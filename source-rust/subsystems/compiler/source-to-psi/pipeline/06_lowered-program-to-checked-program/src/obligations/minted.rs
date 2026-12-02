@@ -1172,8 +1172,10 @@ pub(crate) fn follow_the_lowered_form(
             )?;
         } else if let ObligationKind::RecordIndexCompatibility { index } = row.kind {
             let concerns = Construct::Obligation(obligation);
-            let Some(semantic_vocabulary::Proposition::Equal(..)) =
-                tables.record_index_equalities.get(index as usize)
+            let Some(
+                semantic_vocabulary::Proposition::Equal(..)
+                | semantic_vocabulary::Proposition::DeclarationIdentity(..),
+            ) = tables.record_index_equalities.get(index as usize)
             else {
                 return Err(minted.foreign(
                     concerns,

@@ -156,7 +156,10 @@ pub(crate) fn stated_goal<'a>(
                         "record index compatibility obligation lost its proposition",
                     )
                 })?;
-            if !matches!(goal, Proposition::Equal(..)) {
+            if !matches!(
+                goal,
+                Proposition::Equal(..) | Proposition::DeclarationIdentity(..)
+            ) {
                 return Err(refusal(
                     RefusalReason::ForeignIdentity,
                     id,

@@ -376,3 +376,8 @@ required-features = ["test-support"]
 name = "checking_explicit_identity"
 path = "pipeline/06_lowered-program-to-checked-program/tests/explicit_identity.rs"
 required-features = ["test-support"]
+
+[[test]]
+name = "checking_index_identity_compatibility"
+path = "pipeline/06_lowered-program-to-checked-program/tests/index_identity_compatibility.rs"
+required-features = ["test-support"]

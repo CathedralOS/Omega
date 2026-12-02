@@ -309,6 +309,7 @@ fn check_prepared_machine(
             continue;
         }
         let verdict = formed_goal.and_then(|goal| {
+            let expansion_terms = activity.index_expansion_terms();
             let mut certify = |goal| {
                 decide_indexed(
                     context,
@@ -328,6 +329,15 @@ fn check_prepared_machine(
             if let Proposition::DeclarationIdentity(clause) = &goal
                 && !clause.is_float_meaning()
             {
+                if let Some(carry) = &carrier
+                    && matches!(row.kind, ObligationKind::RecordIndexCompatibility { .. })
+                    && let Ok(judgment) = carry.carry_identity(obligation, &row.kind, clause)
+                {
+                    return Ok(Discharged::Identity(judgment));
+                }
+                let auto_licenses =
+                    matches!(row.kind, ObligationKind::RecordIndexCompatibility { .. })
+                        .then_some(expansion_terms);
                 return decide_identity(clause, certify, || match row.kind {
                     ObligationKind::NormalGuarantee { exit, .. } => {
                         let mut at_exit = storage.at_return(
@@ -347,6 +357,7 @@ fn check_prepared_machine(
                             clause,
                             law_instances.instances,
                             law_instances.identities,
+                            None,
                             &mut at_exit,
                         )
                         .map(Discharged::Identity)
@@ -362,6 +373,7 @@ fn check_prepared_machine(
                         clause,
                         law_instances.instances,
                         law_instances.identities,
+                        auto_licenses,
                         &mut storage.at_entry(references, tables),
                     )
                     .map(Discharged::Identity),
@@ -488,6 +500,7 @@ fn check_prepared_machine(
                                     clause,
                                     law_instances.instances,
                                     law_instances.identities,
+                                    None,
                                     &mut at_exit,
                                 )
                             }
@@ -502,6 +515,7 @@ fn check_prepared_machine(
                                 clause,
                                 law_instances.instances,
                                 law_instances.identities,
+                                None,
                                 &mut storage.at_entry(references, tables),
                             ),
                         };

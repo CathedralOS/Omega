@@ -256,6 +256,7 @@ pub(crate) fn discharge(
     goal: &ClauseIdentity,
     law_instances: &[MachineId],
     identities: Option<&IdentityTables>,
+    auto_licenses: Option<usize>,
     entry: &mut dyn crate::Bindings<Error = crate::Unbound>,
 ) -> Checked<Judgment> {
     let known = hypotheses(graph, tables, machine.id, obligation, point)?;
@@ -384,17 +385,31 @@ pub(crate) fn discharge(
     // instantiated requirement `a.x == b.x`, is a field identity the goal
     // may rebuild a record from. Other scalar equalities stay with the
     // arithmetic prover.
+    let value_or_literal = |term: &ScalarTerm| {
+        matches!(
+            term,
+            ScalarTerm::Value { .. }
+                | ScalarTerm::Boolean(_)
+                | semantic_vocabulary::scalar_integer_literal!()
+                | ScalarTerm::IeeeFloatLiteral(_)
+        )
+    };
     for (&row, premise) in known.assumption_rows.iter().zip(&known.assumptions) {
         let Proposition::Equal(left, right) = premise else {
             continue;
         };
-        // What a sibling member of the implementation ensures of a call's
-        // Boolean result, such as `ensures result`, is an identity the
-        // repeated comparison's result joins (`RealizedGuarantee`).
-        let realized = left.scalar_type() == semantic_vocabulary::ScalarType::Boolean
+        // What a sibling member or callee ensures of a call's scalar result
+        // (such as `ensures result` or `ensures result == 3u64`) is an identity
+        // that joins the call's congruence fact (`CallCongruence`).
+        let realized = left.scalar_type() == right.scalar_type()
+            && value_or_literal(left)
+            && value_or_literal(right)
             && matches!(
                 tables.knowledge.get(row).map(|known| &known.justification),
-                Some(Justification::RealizationGuarantee { .. })
+                Some(
+                    Justification::RealizationGuarantee { .. }
+                        | Justification::CalleeGuarantee { .. }
+                )
             );
         if realized {
             if let Ok(premise) = declarations.scalar_identity(left, right) {
@@ -423,15 +438,6 @@ pub(crate) fn discharge(
     for (&row, axiom) in known.axiom_rows.iter().zip(&known.axioms) {
         let Proposition::Equal(left, right) = axiom else {
             continue;
-        };
-        let value_or_literal = |term: &ScalarTerm| {
-            matches!(
-                term,
-                ScalarTerm::Value { .. }
-                    | ScalarTerm::Boolean(_)
-                    | semantic_vocabulary::scalar_integer_literal!()
-                    | ScalarTerm::IeeeFloatLiteral(_)
-            )
         };
         if left.scalar_type() != right.scalar_type()
             || !value_or_literal(left)
@@ -557,6 +563,17 @@ pub(crate) fn discharge(
         .integer_bridges(&context, &proofs, &mut budget)
         .map_err(unavailable)?;
     proofs.extend(bridged);
+    let licenses = match (auto_licenses, table) {
+        (Some(index_expansion_terms), Some(table)) => {
+            proofs.extend(table.unit_laws.iter().copied());
+            Licenses {
+                operations: &table.licenses,
+                distributions: &table.distributions,
+                index_expansion_terms,
+            }
+        }
+        _ => Licenses::default(),
+    };
     let Term::Id { left, right, .. } = declarations.arena.get(expected) else {
         unreachable!("an Identity denotes kernel Id")
     };
@@ -566,6 +583,7 @@ pub(crate) fn discharge(
         left,
         right,
         &proofs,
+        licenses,
         &mut budget,
     );
     let proof = match proved {
@@ -581,7 +599,15 @@ pub(crate) fn discharge(
                 unreachable!("an Identity denotes kernel Id")
             };
             let evidence = declarations
-                .prove_identity(&context, carrier, left, right, &proofs, &mut budget)
+                .prove_identity(
+                    &context,
+                    carrier,
+                    left,
+                    right,
+                    &proofs,
+                    licenses,
+                    &mut budget,
+                )
                 .map_err(refused)?;
             declarations.arena.apply_arguments(sound, &[evidence])
         }
