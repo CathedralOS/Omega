@@ -1430,19 +1430,37 @@ machine main() reaches none {
 "#;
     let twin = source.replace("F::ensures(x, result)", "F::ensures(y, result)");
     let (output, report) = program::invoke(&twin, &["--check"]);
-    assert!(!output.status.success() && report.contains("cannot prove ensures contract"), "{report}");
+    assert!(
+        !output.status.success() && report.contains("cannot prove ensures contract"),
+        "{report}"
+    );
 
     let directory = platform_custody::temporary_directory::TemporaryDirectory::create(
-        "borrowed-callback-result", false,
-    ).unwrap();
+        "borrowed-callback-result",
+        false,
+    )
+    .unwrap();
     let path = directory.path().join("forward.psi");
     let (output, report) = program::invoke(source, &["--emit-psi", path.to_str().unwrap()]);
     assert!(output.status.success(), "{report}");
-    let saved = terminal_codec::CanonicalTerminalArtifact::from_bytes(&std::fs::read(path).unwrap()).unwrap();
+    let saved =
+        terminal_codec::CanonicalTerminalArtifact::from_bytes(&std::fs::read(path).unwrap())
+            .unwrap();
     let module = saved.semantic_module();
-    let forward = module.machines.iter().find(|m| m.contract.parameter_order.len() == 2).unwrap();
-    let read = module.machines.iter().find(|m| m.contract.parameter_order.len() == 1 && !m.contract.ensures.is_empty()).unwrap();
+    let forward = module
+        .machines
+        .iter()
+        .find(|m| m.contract.parameter_order.len() == 2)
+        .unwrap();
+    let read = module
+        .machines
+        .iter()
+        .find(|m| m.contract.parameter_order.len() == 1 && !m.contract.ensures.is_empty())
+        .unwrap();
     assert_eq!(forward.contract.ensures.len(), 1);
-    assert_eq!(forward.contract.ensures[0].proposition, read.contract.ensures[0].proposition);
+    assert_eq!(
+        forward.contract.ensures[0].proposition,
+        read.contract.ensures[0].proposition
+    );
     program::assert_silent_return(source);
 }

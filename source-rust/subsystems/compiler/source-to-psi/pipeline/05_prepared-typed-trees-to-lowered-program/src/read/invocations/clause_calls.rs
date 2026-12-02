@@ -328,7 +328,11 @@ impl Program<'_> {
                 )
             {
                 let (slot, actual_place) = self.bind_shared_borrowed_clause_argument(
-                    id, scope, parameter, value_type, argument,
+                    id,
+                    scope,
+                    parameter.symbol,
+                    value_type,
+                    argument,
                 )?;
                 callee_slots.push(slot);
                 actual_places.push(actual_place);
@@ -460,11 +464,11 @@ impl Program<'_> {
         })
     }
 
-    fn bind_shared_borrowed_clause_argument(
+    pub(in crate::read) fn bind_shared_borrowed_clause_argument(
         &mut self,
         id: MachineId,
         scope: &ClauseScope<'_>,
-        parameter: &crate::source_state::signature::StateParameter,
+        symbol: symbols::SymbolHandle,
         formal_type: ValueType,
         argument: crate::source_state::expression::ExpressionHandle,
     ) -> Checked<(
@@ -527,7 +531,7 @@ impl Program<'_> {
             let place = crate::read::contracts::formal_place(id, scope.slots, slot_index)?;
             return Ok((
                 crate::read::Slot {
-                    symbol: parameter.symbol,
+                    symbol,
                     ..slot.clone()
                 },
                 (place, Vec::new()),
@@ -621,7 +625,7 @@ impl Program<'_> {
             }
             return Ok((
                 crate::read::Slot {
-                    symbol: parameter.symbol,
+                    symbol,
                     value_type: actual_type,
                     assignable: false,
                     homed: false,
@@ -665,7 +669,7 @@ impl Program<'_> {
         }
         Ok((
             crate::read::Slot {
-                symbol: parameter.symbol,
+                symbol,
                 value_type: actual_type,
                 assignable: false,
                 homed: false,
