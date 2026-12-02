@@ -684,7 +684,17 @@ impl Instruction {
                 destination_xmm,
                 left_xmm,
                 right_xmm,
-            } => reg_bin(2, 0x02, destination_xmm, left_xmm, right_xmm),
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: left_xmm,
+                opcode: 0x02,
+                reg: destination_xmm,
+                rm: right_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
             Self::Vpackssdw {
                 destination_xmm,
                 left_xmm,
