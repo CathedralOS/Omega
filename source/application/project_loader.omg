@@ -1337,9 +1337,10 @@ machine inspect_build_tokens(
     }
     machine check_buse_pkg(buf: @[u8; 262144], ts: @|lex|::TokenStream, i: u64, uses: @mutable BuildUseMap, info: @mutable BuildParseInfo)
     requires i < 4092 terminates? {
-        let is_omega: bool = ts.tokens[i].kind == |lex|::TOK_IDENT
-            && buf_span_eq_lit(buf, ts.tokens[i].start, ts.tokens[i].len, "omega");
-        match !is_omega {
+        let is_bundled: bool = ts.tokens[i].kind == |lex|::TOK_IDENT
+            && (buf_span_eq_lit(buf, ts.tokens[i].start, ts.tokens[i].len, "omega")
+                || buf_span_eq_lit(buf, ts.tokens[i].start, ts.tokens[i].len, "system"));
+        match !is_bundled {
             true -> { info.has_bad_build_pkg_use = true; },
             _ -> {}
         };
