@@ -951,6 +951,13 @@ fn promote_function(
         return Ok(());
     }
 
+    if function.local_storage_slots.iter().any(|slot| {
+        slot.byte_size == 8
+            && matches!(slot.id, LocalStorageSlotId::StructuralBlockParameter { .. })
+    }) && let Some(row) = environment.constraint(keys.copy_i64)
+    {
+        invariant_addresses::forward(function, &analyze_cfg(function), row);
+    }
     let multi_def_vregs_pre = collect_multi_def_vregs(function);
     cleanup::fold_scalar_immediates(function, environment, keys, &multi_def_vregs_pre);
     if cleanup::fold_boolean_branches(function, &multi_def_vregs_pre) {
@@ -1507,6 +1514,7 @@ mod block_promotion;
 mod block_state;
 mod cleanup;
 mod external_coalescing;
+mod invariant_addresses;
 mod invariant_materializations;
 mod slot_analysis;
 

@@ -4,6 +4,9 @@ use super::*;
 /// insert. Move the whole construction to a loop's unique entering edge. Keep
 /// instruction identities so allocation still sees the live range across calls.
 pub(super) fn hoist(function: &mut SelectedFunction, cfg: &CfgInfo) {
+    if !function.boundary_settlements.is_empty() {
+        return;
+    }
     let multiple_defs = collect_multi_def_vregs(function);
     let mut memory: Vec<_> = function
         .memory_accesses

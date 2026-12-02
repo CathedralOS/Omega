@@ -4203,3 +4203,100 @@ fn aarch64_does_not_coalesce_unaligned_external_stores_above_255() {
         "16-byte aligned offset 528 should still coalesce on AArch64: kinds={kinds:?}"
     );
 }
+
+#[test]
+fn hoists_packed_literal_construction_but_keeps_loads_inside_the_loop() {
+    use selected_instruction_analyses::rewriting::instruction;
+    use selected_instructions::{SelectedSuccessor, SelectedSuccessorRole};
+
+    for target in [NativeTarget::linux_arm64(), NativeTarget::linux_x64()] {
+        let env = register_environment::baseline_target_register_environment(target).unwrap();
+        let keys = env.selected_keys();
+        let literal = VirtualRegisterId(0);
+        let vector = VirtualRegisterId(1);
+        let loaded = VirtualRegisterId(2);
+        let row = |key| env.constraint(key).unwrap();
+        let literal_inst = instruction(
+            SelectedInstructionId(0),
+            SelectedInstructionKind::MaterializeI64 {
+                value: IntegerValue::Unsigned(0x00ff_00ff),
+            },
+            row(keys.materialize_i64),
+            &[literal],
+        );
+        let vector_inst = instruction(
+            SelectedInstructionId(1),
+            SelectedInstructionKind::PackedFromGpr64ZeroExtend,
+            row(keys.packed_from_gpr64_zero_extend.unwrap()),
+            &[literal, vector],
+        );
+        let load_inst = instruction(
+            SelectedInstructionId(2),
+            SelectedInstructionKind::Load64 { byte_offset: 0 },
+            row(keys.load64.unwrap()),
+            &[literal, loaded],
+        );
+
+        let registers = [&literal_inst, &vector_inst, &load_inst]
+            .into_iter()
+            .map(|inst| {
+                let def = inst.operands.last().unwrap();
+                VirtualRegister {
+                    id: def.virtual_register,
+                    class: def.class,
+                    scalar_type: if def.virtual_register == vector {
+                        super::packed_vector_scalar_type()
+                    } else {
+                        i64_ty()
+                    },
+                    origin: VirtualRegisterOrigin::InstructionScratch {
+                        instruction: inst.id,
+                        operand: def.operand,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                }
+            })
+            .collect();
+        let mut function = base_function(
+            Vec::new(),
+            registers,
+            Vec::new(),
+            SelectedInstructionId(3),
+            keys.return_unit,
+        );
+        let jump = |id| SelectedTerminator::Jump {
+            instruction: instruction(
+                SelectedInstructionId(id),
+                SelectedInstructionKind::Jump,
+                row(keys.jump),
+                &[],
+            ),
+            successor: SelectedSuccessor {
+                role: SelectedSuccessorRole::Semantic,
+                psi_edge: Some(EdgeId::new(u64::from(id)).unwrap()),
+                block: SelectedBlockId(1),
+                source_target: BlockId::new(2).unwrap(),
+                bindings: Vec::new(),
+                structural_bindings: Vec::new(),
+                structural_case: None,
+                work: Vec::new(),
+            },
+        };
+        function.blocks[0].terminator = jump(3);
+        function.blocks.extend([SelectedBlock {
+            id: SelectedBlockId(1),
+            origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+            instructions: vec![literal_inst.clone(), vector_inst.clone(), load_inst.clone()],
+            terminator: jump(4),
+        }]);
+        let cfg = super::analyze_cfg(&function);
+        super::invariant_materializations::hoist(&mut function, &cfg);
+        assert_eq!(
+            function.blocks[0].instructions,
+            [literal_inst, vector_inst],
+            "{target:?}"
+        );
+        assert_eq!(function.blocks[1].instructions, [load_inst], "{target:?}");
+    }
+}
