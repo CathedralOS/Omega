@@ -71,6 +71,8 @@ pub fn typed(files: &[(&str, &str)]) -> TypedTrees {
 }
 
 fn typed_with_imports(files: &[(&str, &str)], imports: &[(&str, &str, &str)]) -> TypedTrees {
+    const INDEXING: &str =
+        include_str!("../../../../../../../../source/library/core/indexing/indexing.omg");
     let package = PackageKeyIdentity::from_digest(PACKAGE).unwrap();
     let mut sources = SourceMap::default();
     let mut syntax = None;
@@ -98,6 +100,32 @@ fn typed_with_imports(files: &[(&str, &str)], imports: &[(&str, &str, &str)]) ->
                         .unwrap_or_else(|error| panic!("{path} does not parse: {error:?}")),
                 )
             }
+        }
+    }
+    let indexing_id = sources
+        .add_checked_instance(
+            "core/indexing/indexing.omg".into(),
+            INDEXING,
+            "core".into(),
+            None,
+            source_admission::SourceOrigin::Toolchain,
+            source_admission::SourceResolutionStratum::Base,
+            DependencyScope::Product,
+        )
+        .source_id;
+    let indexing_tokens = frontend::Lexer::new(INDEXING).tokenize().unwrap();
+    match &mut syntax {
+        Some(syntax) => {
+            frontend::parse(syntax, indexing_id, &indexing_tokens).unwrap_or_else(|error| {
+                panic!("core/indexing/indexing.omg does not parse: {error:?}")
+            });
+        }
+        None => {
+            syntax = Some(
+                frontend::parse_syntax_trees_with_id(indexing_id, &indexing_tokens).unwrap_or_else(
+                    |error| panic!("core/indexing/indexing.omg does not parse: {error:?}"),
+                ),
+            )
         }
     }
     let mut request = resolution::ResolutionRequest::new(syntax.expect("at least one file"));

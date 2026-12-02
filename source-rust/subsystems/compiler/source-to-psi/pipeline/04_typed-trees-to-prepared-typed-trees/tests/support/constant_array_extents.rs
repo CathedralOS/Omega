@@ -117,24 +117,41 @@ pub fn prepare(east: u64, west: u64, initializer: Initializer, entries: &[&str])
     let package = PackageKeyIdentity::from_digest([0x58; 32]).unwrap();
     let eastern = initializer.module(east);
     let western = initializer.module(west);
+    const INDEXING: &str =
+        include_str!("../../../../../../../../source/library/core/indexing/indexing.omg");
     let mut sources = SourceMap::default();
     let mut syntax = None;
     for (path, text) in [
         ("product/main.omg", MAIN),
         ("product/east/value.omg", eastern.as_str()),
         ("product/west/value.omg", western.as_str()),
+        ("core/indexing/indexing.omg", INDEXING),
     ] {
-        let id = sources
-            .add_checked_instance(
-                path.into(),
-                text,
-                "product".into(),
-                Some(package),
-                source_admission::SourceOrigin::User,
-                source_admission::SourceResolutionStratum::Base,
-                DependencyScope::Product,
-            )
-            .source_id;
+        let id = if path.starts_with("core/") {
+            sources
+                .add_checked_instance(
+                    path.into(),
+                    text,
+                    "core".into(),
+                    None,
+                    source_admission::SourceOrigin::Toolchain,
+                    source_admission::SourceResolutionStratum::Base,
+                    DependencyScope::Product,
+                )
+                .source_id
+        } else {
+            sources
+                .add_checked_instance(
+                    path.into(),
+                    text,
+                    "product".into(),
+                    Some(package),
+                    source_admission::SourceOrigin::User,
+                    source_admission::SourceResolutionStratum::Base,
+                    DependencyScope::Product,
+                )
+                .source_id
+        };
         let tokens = frontend::Lexer::new(text).tokenize().unwrap();
         match &mut syntax {
             Some(syntax) => {
