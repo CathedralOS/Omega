@@ -379,10 +379,11 @@ macro_rules! for_constructor_tables {
     (@replace $storage:expr, $incoming:expr, $root:expr; $(($($l:ident).+, $($r:ident).+),)*) => {{
         $( $storage.$($l).+.validate_append(&$incoming.$($l).+)?; )*
         $(
-            $storage.$($l).+.retain(|key, _| {
-                let home = crate::storage::structural_storage::StorageKey::parent(key);
-                home.opaque_identity != $root.opaque_identity || !home.path.starts_with(&$root.path)
-            });
+            let replaced: Vec<_> = crate::storage::structural_storage::cells(&$storage.$($l).+, $root)
+                .map(|(key, _)| key.clone()).collect();
+            for key in replaced {
+                $storage.$($l).+.remove(&key);
+            }
             $storage.$($l).+.append(&mut $incoming.$($l).+)?;
         )*
     }};
@@ -679,6 +680,7 @@ impl ConstructorStorage {
             || self.completed_profiles.keys().any(overlaps)
             || self.host_atoms.keys().any(overlaps)
             || self.views.keys().any(overlaps)
+            || self.byte_descriptors.keys().any(overlaps)
             || self.references.keys().any(overlaps)
             || !self.owner_writes.is_empty()
     }

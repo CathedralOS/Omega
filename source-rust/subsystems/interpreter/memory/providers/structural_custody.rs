@@ -2,45 +2,37 @@ use super::{ProviderStorageBinding, ResidentStorageSlot};
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::{StructuralRuntimePlace, TerminalStructuralValue};
 use crate::engine::custody::{bind_result_claim, project_structural_value, whole_value_frontier};
-use crate::engine::execution::TerminalExecution;
+use crate::engine::execution::{LiveClaim, TerminalExecution};
 use crate::storage::record::owned_value::{OwnedAffineRegion, StagedOwnedValue};
 use crate::storage::record::storage::ConstructorStorage;
 use semantic_vocabulary::{ClaimId, StructuralTypeId};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use terminal_psi::{
     CompletionReceipt, Operation, OperationKind, OperationResult, StructuralAccess,
-    StructuralAffineDiscard, StructuralArgument, StructuralMultiplicity,
-    StructuralPathQualification, StructuralPathSegment, TerminalAccessorKind,
+    StructuralAffineDiscard, StructuralMultiplicity, StructuralPathQualification,
+    StructuralPathSegment, TerminalAccessorKind,
 };
 
 /// Only the owned replacement can surrender claims. The view's loan and
 /// every unrelated claim remain in the calling frame.
-fn consume_replacement_claims(
-    live: &BTreeMap<ClaimId, crate::engine::execution::LiveClaim>,
-    replacement: Option<&StructuralArgument>,
+fn validate_replacement_receipts(
+    projected: &[(ClaimId, LiveClaim)],
     receipts: &[CompletionReceipt],
-) -> Result<BTreeMap<ClaimId, crate::engine::execution::LiveClaim>, TerminalInterpretError> {
-    let mut remaining = live.clone();
-    let expected = replacement
-        .map(|argument| crate::engine::custody::projected_ownership_claims(live, argument))
-        .transpose()?
-        .unwrap_or_default();
-    let mut expected: BTreeMap<_, _> = expected
-        .into_iter()
-        .map(|(id, claim)| (id, claim.path))
-        .collect();
-    for receipt in receipts {
-        if receipt.argument_index != 1
-            || expected.remove(&receipt.claim).as_ref() != Some(&receipt.path)
-        {
-            return Err(TerminalInterpretError::CompletionReceiptMismatch);
-        }
-        remaining.remove(&receipt.claim);
-    }
-    if !expected.is_empty() {
+) -> Result<(), TerminalInterpretError> {
+    // The live claim projection follows the calling frame's claim identity order.
+    let mut supplied: Vec<_> = receipts.iter().collect();
+    supplied.sort_unstable_by_key(|receipt| receipt.claim);
+    if supplied.len() != projected.len()
+        || supplied
+            .into_iter()
+            .zip(projected)
+            .any(|(receipt, (id, claim))| {
+                receipt.argument_index != 1 || receipt.claim != *id || receipt.path != claim.path
+            })
+    {
         return Err(TerminalInterpretError::CompletionReceiptMismatch);
     }
-    Ok(remaining)
+    Ok(())
 }
 
 impl TerminalExecution<'_> {
@@ -108,8 +100,17 @@ impl TerminalExecution<'_> {
         {
             return Err(TerminalInterpretError::ClaimTransferMismatch);
         }
-        let mut claims =
-            consume_replacement_claims(&self.live_claims, incoming, completion_receipts)?;
+        let projected = incoming
+            .map(|source| {
+                crate::engine::custody::projected_ownership_claims(&self.live_claims, source)
+            })
+            .transpose()?
+            .unwrap_or_default();
+        validate_replacement_receipts(&projected, completion_receipts)?;
+        let mut claims = self.live_claims.clone();
+        for receipt in completion_receipts {
+            claims.remove(&receipt.claim);
+        }
         let mut frontier = self.live_affine_frontier.clone();
         let mut consumed = Vec::new();
         let returned = match (&operation.result, decoded) {
@@ -300,7 +301,6 @@ impl TerminalExecution<'_> {
 mod tests {
     use super::*;
     use crate::engine::calls::frames::tests::empty_program;
-    use crate::engine::execution::LiveClaim;
     use crate::storage::reference::ReferenceReferent;
     use semantic_vocabulary::PlaceId;
 
@@ -418,16 +418,15 @@ mod tests {
     #[test]
     fn replacement_requires_the_exact_active_claim_identity_and_path() {
         let place = PlaceId::new(1).unwrap();
-        let arg = StructuralArgument::whole(place, StructuralAccess::Owned);
         let first = ClaimId::new(1).unwrap();
         let second = ClaimId::new(2).unwrap();
         let path = vec![StructuralPathSegment::Field(
             terminal_psi::TerminalIdentityIndex(2),
         )];
-        let claims = BTreeMap::from([(
+        let claims = [(
             first,
             LiveClaim::at(place, path.clone(), StructuralMultiplicity::Linear),
-        )]);
+        )];
         let exact = CompletionReceipt {
             argument_index: 1,
             claim: first,
@@ -447,13 +446,9 @@ mod tests {
                 ..exact.clone()
             },
         ] {
-            assert!(consume_replacement_claims(&claims, Some(&arg), &[wrong]).is_err());
+            assert!(validate_replacement_receipts(&claims, &[wrong]).is_err());
         }
-        assert!(consume_replacement_claims(&claims, Some(&arg), &[]).is_err());
-        assert!(
-            consume_replacement_claims(&claims, Some(&arg), &[exact])
-                .unwrap()
-                .is_empty()
-        );
+        assert!(validate_replacement_receipts(&claims, &[]).is_err());
+        validate_replacement_receipts(&claims, &[exact]).unwrap();
     }
 }
