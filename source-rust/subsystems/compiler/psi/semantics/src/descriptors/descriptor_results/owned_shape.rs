@@ -18,6 +18,103 @@ pub(crate) fn owned_shared_byte_descriptor_shape<'a>(
     owned_shape(types, root, true)
 }
 
+/// Owned aggregate whose carried borrows cannot write descriptors into
+/// caller-visible storage: every mutable/write referent is `plain_owned_shape`,
+/// shared borrows cannot mutate, and byte views hold only bytes.
+pub(crate) fn owned_plain_referent_shape<'a>(
+    types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    root: StructuralTypeId,
+) -> bool {
+    fn visit<'a>(
+        types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+        root: StructuralTypeId,
+        active: &mut Vec<StructuralTypeId>,
+        complete: &mut Vec<StructuralTypeId>,
+    ) -> bool {
+        if complete.contains(&root) {
+            return true;
+        }
+        if active.contains(&root) {
+            return false;
+        }
+        let Some(declaration) = exactly_one(types.clone(), |declaration| declaration.id == root)
+        else {
+            return false;
+        };
+        active.push(root);
+        let mut field_ok = |field: &terminal_psi::StructuralFieldDeclaration| {
+            if field.relevance.is_erased() {
+                return matches!(field.field_type, StructuralFieldType::Erased { .. });
+            }
+            match &field.field_type {
+                StructuralFieldType::Scalar(_)
+                | StructuralFieldType::Atomic(_)
+                | StructuralFieldType::AtomicBoundedInteger(_)
+                | StructuralFieldType::BoundedInteger(_)
+                | StructuralFieldType::RefinedScalar(_)
+                | StructuralFieldType::IeeeFloat(_) => true,
+                StructuralFieldType::Structural(child) => {
+                    visit(types.clone(), *child, active, complete)
+                }
+                StructuralFieldType::ByteSequence(carrier)
+                | StructuralFieldType::PredicateByteSequence { carrier, .. } => {
+                    matches!(carrier, ByteSequenceCarrier::BoundedOwned { .. })
+                        || carrier.is_borrowed()
+                }
+                StructuralFieldType::Erased { .. } => false,
+            }
+        };
+        let supported = match &declaration.shape {
+            StructuralTypeShape::TypeParameter | StructuralTypeShape::BorrowingOpaque { .. } => {
+                false
+            }
+            StructuralTypeShape::Opaque => !declaration.has_erased_lifetimes,
+            StructuralTypeShape::PrimitiveScalar(_) | StructuralTypeShape::AtomicCell(_) => true,
+            StructuralTypeShape::ByteSequence(carrier) => {
+                matches!(carrier, ByteSequenceCarrier::BoundedOwned { .. }) || carrier.is_borrowed()
+            }
+            StructuralTypeShape::Reference { referent, access } => match access {
+                terminal_psi::StructuralAccess::SharedBorrow => {
+                    visit(types.clone(), *referent, active, complete)
+                }
+                terminal_psi::StructuralAccess::MutableBorrow
+                | terminal_psi::StructuralAccess::WriteOnlyBorrow => {
+                    plain_owned_shape(types.clone(), *referent)
+                }
+                terminal_psi::StructuralAccess::Owned => false,
+            },
+            StructuralTypeShape::ElementView { element, access } => match access {
+                Some(terminal_psi::StructuralAccess::SharedBorrow) => {
+                    visit(types.clone(), *element, active, complete)
+                }
+                Some(
+                    terminal_psi::StructuralAccess::MutableBorrow
+                    | terminal_psi::StructuralAccess::WriteOnlyBorrow,
+                ) => plain_owned_shape(types.clone(), *element),
+                Some(terminal_psi::StructuralAccess::Owned) | None => false,
+            },
+            StructuralTypeShape::Record { fields, .. } => fields.iter().all(&mut field_ok),
+            StructuralTypeShape::Sum { cases } => cases
+                .iter()
+                .flat_map(|case| &case.fields)
+                .all(&mut field_ok),
+            StructuralTypeShape::Mixed { fields, cases } => fields
+                .iter()
+                .chain(cases.iter().flat_map(|case| &case.fields))
+                .all(&mut field_ok),
+            StructuralTypeShape::FixedArray { element, .. } => {
+                visit(types.clone(), *element, active, complete)
+            }
+        };
+        active.pop();
+        if supported {
+            complete.push(root);
+        }
+        supported
+    }
+    visit(types, root, &mut Vec::new(), &mut Vec::new())
+}
+
 fn owned_shape<'a>(
     types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
     root: StructuralTypeId,
@@ -119,4 +216,135 @@ fn owned_shape<'a>(
         &mut BTreeSet::new(),
         shared_byte_slots,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::owned_plain_referent_shape;
+    use semantic_vocabulary::{ScalarType, StructuralFieldId, StructuralTypeId};
+    use terminal_psi::{
+        BindingRelevance, StructuralAccess, StructuralFieldDeclaration, StructuralFieldType,
+        StructuralMultiplicity, StructuralRecordStorage, StructuralTypeDeclaration,
+        StructuralTypeShape, TerminalIdentityIndex,
+    };
+
+    fn id(number: u64) -> StructuralTypeId {
+        StructuralTypeId::new(number).unwrap()
+    }
+
+    fn decl(number: u64, shape: StructuralTypeShape) -> StructuralTypeDeclaration {
+        StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            requires: Vec::new(),
+            quotient_carrier: None,
+            id: id(number),
+            identity: TerminalIdentityIndex(number as u32),
+            owns_linear_claim: false,
+            no_code_affine_cleanup: true,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            scalar_restriction: None,
+            shape,
+        }
+    }
+
+    fn structural_field(number: u32, member: u64) -> StructuralFieldDeclaration {
+        StructuralFieldDeclaration {
+            declaration_identity: Default::default(),
+            inline_carrier: None,
+            id: StructuralFieldId::new(u64::from(number)).unwrap(),
+            identity: TerminalIdentityIndex(number),
+            relevance: BindingRelevance::Relevant,
+            field_type: StructuralFieldType::Structural(id(member)),
+            storage: None,
+        }
+    }
+
+    #[test]
+    fn mutable_borrow_of_plain_record_is_accepted_while_mutable_borrow_of_descriptor_holder_is_refused()
+     {
+        let counter = decl(
+            1,
+            StructuralTypeShape::Record {
+                fields: vec![StructuralFieldDeclaration {
+                    declaration_identity: Default::default(),
+                    inline_carrier: None,
+                    id: StructuralFieldId::new(1).unwrap(),
+                    identity: TerminalIdentityIndex(1),
+                    relevance: BindingRelevance::Relevant,
+                    field_type: StructuralFieldType::Scalar(ScalarType::Boolean),
+                    storage: None,
+                }],
+                storage: StructuralRecordStorage::Packed,
+            },
+        );
+        let mut_counter = decl(
+            2,
+            StructuralTypeShape::Reference {
+                referent: id(1),
+                access: StructuralAccess::MutableBorrow,
+            },
+        );
+        let shared_counter = decl(
+            3,
+            StructuralTypeShape::Reference {
+                referent: id(1),
+                access: StructuralAccess::SharedBorrow,
+            },
+        );
+        let mut keeper = decl(
+            4,
+            StructuralTypeShape::Record {
+                fields: vec![structural_field(2, 2)],
+                storage: StructuralRecordStorage::Packed,
+            },
+        );
+        keeper.has_erased_lifetimes = true;
+
+        // Holder contains a borrowed reference; a mutable borrow of Holder
+        // could overwrite that descriptor, so owned_plain_referent_shape must refuse it.
+        let mut holder = decl(
+            5,
+            StructuralTypeShape::Record {
+                fields: vec![structural_field(3, 3)],
+                storage: StructuralRecordStorage::Packed,
+            },
+        );
+        holder.has_erased_lifetimes = true;
+        let mut_holder = decl(
+            6,
+            StructuralTypeShape::Reference {
+                referent: id(5),
+                access: StructuralAccess::MutableBorrow,
+            },
+        );
+        let mut escaping_keeper = decl(
+            7,
+            StructuralTypeShape::Record {
+                fields: vec![structural_field(4, 6)],
+                storage: StructuralRecordStorage::Packed,
+            },
+        );
+        escaping_keeper.has_erased_lifetimes = true;
+
+        let mut opaque_borrowing = decl(8, StructuralTypeShape::Opaque);
+        opaque_borrowing.has_erased_lifetimes = true;
+
+        let types = [
+            counter,
+            mut_counter,
+            shared_counter,
+            keeper,
+            holder,
+            mut_holder,
+            escaping_keeper,
+            opaque_borrowing,
+        ];
+
+        assert!(owned_plain_referent_shape(types.iter(), id(4)));
+        assert!(!owned_plain_referent_shape(types.iter(), id(7)));
+        assert!(!owned_plain_referent_shape(types.iter(), id(8)));
+    }
 }

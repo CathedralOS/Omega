@@ -390,34 +390,40 @@ impl Program<'_> {
                     |constant| constant.declared_type,
                 ),
         ];
-        let result = match applications
-            .iter()
-            .copied()
-            .find(|reference| reference.is_valid())
-        {
-            Some(reference) => {
-                // A layout storage application holds its semantic record's
-                // fields; the literal names that record and builds the
-                // storage representation.
-                let semantic = self.semantic_reference(reference, id)?;
-                let selected = self
-                    .typed
-                    .data_application_definition(semantic)
-                    .or_else(|| self.typed.closed_data_definition(semantic))
-                    .ok_or_else(|| {
-                        unserved("literal without its exact retained record application")
-                    })?;
-                if self
-                    .typed
-                    .data_constructor_definition(semantic, literal.type_symbol)
-                    != Some(selected)
-                {
-                    return Err(typing("literal application changed its declared owner"));
+        let elision =
+            std::mem::replace(&mut self.elision, crate::read::regions::Elision::Variables);
+        let result = (|| {
+            match applications
+                .iter()
+                .copied()
+                .find(|reference| reference.is_valid())
+            {
+                Some(reference) => {
+                    // A layout storage application holds its semantic record's
+                    // fields; the literal names that record and builds the
+                    // storage representation.
+                    let semantic = self.semantic_reference(reference, id)?;
+                    let selected = self
+                        .typed
+                        .data_application_definition(semantic)
+                        .or_else(|| self.typed.closed_data_definition(semantic))
+                        .ok_or_else(|| {
+                            unserved("literal without its exact retained record application")
+                        })?;
+                    if self
+                        .typed
+                        .data_constructor_definition(semantic, literal.type_symbol)
+                        != Some(selected)
+                    {
+                        return Err(typing("literal application changed its declared owner"));
+                    }
+                    self.record_at(id, reference)
                 }
-                self.record_at(id, reference)?
+                None => self.record(id, literal.type_symbol),
             }
-            None => self.record(id, literal.type_symbol)?,
-        };
+        })();
+        self.elision = elision;
+        let result = result?;
         // A literal constructs the bare carrier: "Constructing a fresh valid
         // carrier precedes establishing its qualification" (domains.md).
         let ValueType::Record(record, Qualification::NONE, _) = result else {
@@ -431,7 +437,15 @@ impl Program<'_> {
                 "opaque literal requires its checked representation and supplied contents",
             ));
         }
-        let result = literal_value_type(result, expected);
+        let mut result = literal_value_type(result, expected);
+        if result.regions() == crate::body::Regions::NONE {
+            let own = self.record_region_parameters(id, record)?;
+            if !own.is_empty() {
+                let regions: Vec<_> = (0..own.len()).map(|_| self.fresh_region()).collect();
+                let regions = self.intern_regions(regions);
+                result = crate::read::places::with_regions(result, regions);
+            }
+        }
         for (position, &reference) in applications.iter().enumerate() {
             if reference.is_valid() && !applications[..position].contains(&reference) {
                 self.record_application(id, record, reference)?;

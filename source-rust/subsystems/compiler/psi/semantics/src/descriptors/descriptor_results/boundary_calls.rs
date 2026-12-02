@@ -533,28 +533,37 @@ pub fn boundary_completion_preserves_descriptor_storage<'types>(
     arguments: &[StructuralArgument],
     place_type: impl Fn(PlaceId) -> Option<StructuralTypeId>,
 ) -> bool {
+    let Some(plain_result) = (match (&declaration.result, result) {
+        (BoundaryMachineResult::Unit, BoundaryCompletionResult::Unit) => Some(true),
+        (BoundaryMachineResult::Scalar(expected), BoundaryCompletionResult::Scalar(actual))
+            if expected.scalar_type == actual =>
+        {
+            Some(true)
+        }
+        (
+            BoundaryMachineResult::Structural(expected),
+            BoundaryCompletionResult::Structural(actual),
+        ) if expected.structural_type == actual => {
+            if plain_owned_shape(types.clone(), actual) {
+                Some(true)
+            } else if declaration.result_lifetimes.is_some()
+                && owned_shared_byte_descriptor_shape(types.clone(), actual)
+            {
+                Some(false)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }) else {
+        return false;
+    };
     if has_completion_receipts
         || declaration.structural_parameters.len() != arguments.len()
         || declaration
             .content_guarantees
             .iter()
             .any(|guarantee| matches!(guarantee, BoundaryContentGuarantee::RetainedBorrow(_)))
-        || !match (&declaration.result, result) {
-            (BoundaryMachineResult::Unit, BoundaryCompletionResult::Unit) => true,
-            (BoundaryMachineResult::Scalar(expected), BoundaryCompletionResult::Scalar(actual)) => {
-                expected.scalar_type == actual
-            }
-            (
-                BoundaryMachineResult::Structural(expected),
-                BoundaryCompletionResult::Structural(actual),
-            ) => {
-                expected.structural_type == actual
-                    && (plain_owned_shape(types.clone(), actual)
-                        || (declaration.result_lifetimes.is_some()
-                            && owned_shared_byte_descriptor_shape(types.clone(), actual)))
-            }
-            _ => false,
-        }
     {
         return false;
     }
@@ -578,11 +587,18 @@ pub fn boundary_completion_preserves_descriptor_storage<'types>(
             };
             if argument.access == StructuralAccess::Owned {
                 // A moved immutable descriptor aggregate carries its
-                // loans into the declared result frontier. With no
-                // retained-borrow outcome, moving its carrier does not
-                // make those loans escape beyond the result's use.
-                return declaration.result_lifetimes.is_some()
-                    && owned_shared_byte_descriptor_shape(types.clone(), selected.id);
+                // loans into the declared result frontier. When the call
+                // returns no borrowed storage and every mutable referent in
+                // the moved carrier holds no descriptors, no loan can escape
+                // past the call's return.
+                return (declaration.result_lifetimes.is_some()
+                    && owned_shared_byte_descriptor_shape(types.clone(), selected.id))
+                    || (plain_result
+                        && declaration.reference_outputs.is_empty()
+                        && super::owned_shape::owned_plain_referent_shape(
+                            types.clone(),
+                            selected.id,
+                        ));
             }
             if argument.path.is_empty() {
                 match &selected.shape {
