@@ -1399,3 +1399,273 @@ machine build(plan: @mutable BuildPlan) {{
         );
     }
 }
+
+#[test]
+fn mutable_loans_and_nested_reborrows_stay_valid_across_park_in_psi_and_native() {
+    let fixture = fixture();
+    let system_path = fixture
+        .join("../../../../../source/library/system")
+        .canonicalize()
+        .unwrap();
+    let system_raw = system_path.to_string_lossy();
+    let system_str = system_raw
+        .strip_prefix(r"\\?\")
+        .unwrap_or(&system_raw)
+        .replace('\\', "/");
+    let build = format!(
+        r#"use main.omg as app;
+use {{omega}}/build/dependency.omg;
+use {{omega}}/language/core/process_exit.omg;
+
+machine build(plan: @mutable BuildPlan) {{
+    plan.product = BuildProduct::Application {{ name: "mutable_loans_park" }};
+    let standard: DependencyDescription = |dependency|::from_source(Source::Path {{ location: "{system_str}" }});
+    let allowed: [BoundaryServiceReference; 1] = [Build::service::<|process_exit|::ProcessExit>(plan)];
+    _ = |dependency|::add(plan, standard, @allowed[..]);
+    Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(plan, macos_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(plan, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, windows_arm64::ProgramEntry, |app|::main);
+}}
+"#
+    );
+
+    // Positive: activation holds an exclusive `@mutable Counter` input across a
+    // nested suspending helper (`run_worker -> accumulate_step -> emit`), while
+    // keeping a local multi-hop field reborrow (`outer -> r1 -> r2`) and an
+    // aggregate-carried mutable borrow (`Holder { target }`) live across park,
+    // settling cleanly on both `Continue` completion and `Stop` cancellation.
+    let positive = r#"use {omega}/language/core/activation.omg;
+use {omega}/language/core/generator.omg;
+use {omega}/language/core/never.omg;
+use {omega}/language/core/option.omg;
+use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/reply.omg;
+use {omega}/language/core/task.omg;
+
+public data Mailbox { item: AtomicU32; full: AtomicU32; }
+public MailboxOps satisfies |generator|::Transport<Mailbox, u32> {
+    machine publish(box: @Mailbox, item: u32) reaches none {
+        box.item.store(item, Publish);
+        box.full.store(1u32, Publish);
+    }
+    machine take(box: @Mailbox) -> |option|::Optional<u32> reaches none {
+        match box.full.load(Receive) == 1u32 {
+            false -> |option|::Optional::None,
+            true -> take_full(box)
+        }
+        machine take_full(box: @Mailbox) -> |option|::Optional<u32> reaches none {
+            let item: u32 = box.item.load(Receive);
+            box.full.store(0u32, Publish);
+            |option|::Optional::Some { value: item }
+        }
+    }
+}
+
+data Counter { value: u32; }
+data Inner { mark: u32; }
+data Outer { inner: Inner; }
+data Holder<'a> { target: @'a mutable u32; }
+data Audit { cleanups: AtomicU32; }
+
+data MutWork<'slot> {
+    counter: @'slot mutable Counter;
+    emitter: |generator|::Emitter<'slot, Mailbox, u32, MailboxOps>;
+    audit: @'slot Audit;
+}
+
+machine accumulate_step<'slot>(
+    counter: @'slot mutable Counter,
+    emitter: |generator|::Emitter<'slot, Mailbox, u32, MailboxOps>,
+    delta: u32
+) -> |generator|::Decision reaches none suspends? {
+    let mutable outer: Outer = Outer { inner: Inner { mark: delta } };
+    let r1: @mutable Outer = @mutable outer;
+    let r2: @mutable u32 = @mutable r1.inner.mark;
+    let mutable acc: u32 = counter.value;
+    let holder: Holder = Holder { target: @mutable acc };
+    counter.value = counter.value +% delta;
+    let decision: |generator|::Decision =
+        suspends? |generator|::emit::<Mailbox, u32, MailboxOps>(move emitter, counter.value);
+    $r2 = $r2 +% 3u32;
+    $holder.target = $holder.target +% $r2;
+    counter.value = counter.value +% $holder.target;
+    decision
+}
+
+machine run_worker<'slot>(work: MutWork<'slot>) -> u32
+reaches none suspends? {
+    let decision: |generator|::Decision =
+        suspends? accumulate_step(work.counter, move work.emitter, 4u32);
+    work.audit.cleanups.store(work.audit.cleanups.load(Receive) +% 1u32, Publish);
+    match decision {
+        |generator|::Decision::Continue -> work.counter.value +% 10u32,
+        |generator|::Decision::Stop -> work.counter.value
+    }
+}
+
+data Ready<'back, 'slot> =
+    |activation|::ReadyActivation<'back, MutWork<'slot>, u32, run_worker, |task|::ActivationStorage::Fixed>;
+data Parked<'back, 'slot> =
+    |activation|::SuspendedActivation<'back, MutWork<'slot>, u32, run_worker, |task|::ActivationStorage::Fixed>;
+data Permit<'slot> =
+    |reply|::Publication<'slot> in |reply|::Issued<|reply|::AnswerRole, |generator|::Decision>;
+data Received<'slot> { item: u32; permit: Permit<'slot>; }
+
+machine failed() -> |never|::Never reaches none crashes? Trap { crash Trap; }
+machine expect(ok: bool) reaches none crashes? Trap {
+    transition ok { true -> done(), false -> failed() }
+    machine done() {}
+}
+machine prepare_work<'back, 'slot>(work: MutWork<'slot>, backing: @'back mutable [u8]) -> Ready<'back, 'slot> crashes? Trap {
+    match |activation|::prepare::<MutWork<'slot>, u32, run_worker, |task|::ActivationStorage::Fixed>(move work, backing) {
+        |activation|::ActivationPreparation::Ready { owner } -> move owner,
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> failed()
+    }
+}
+machine until_park<'back, 'slot>(ready: Ready<'back, 'slot>) -> Parked<'back, 'slot> blocks? crashes? Trap crashes? Abort terminates? {
+    match blocks? |activation|::step_fixed::<MutWork<'slot>, u32, run_worker>(move ready) {
+        |activation|::ActivationStep::Parked { owner } -> move owner,
+        |activation|::ActivationStep::Returned { value, retained } -> failed()
+    }
+}
+machine until_return<'back, 'slot>(ready: Ready<'back, 'slot>) -> u32 blocks? crashes? Trap crashes? Abort terminates? {
+    match blocks? |activation|::step_fixed::<MutWork<'slot>, u32, run_worker>(move ready) {
+        |activation|::ActivationStep::Parked { owner } -> failed(),
+        |activation|::ActivationStep::Returned { value, retained } -> check_backing(retained, value)
+    }
+    machine check_backing(retained: @mutable [u8], value: u32) -> u32 crashes? Trap {
+        expect(retained.length == 65536u64);
+        value
+    }
+}
+machine receive<'slot>(waiting: |generator|::Receiver<'slot, Mailbox, u32, MailboxOps>) -> Received<'slot> crashes? Trap {
+    match |generator|::try_receive::<Mailbox, u32, MailboxOps>(move waiting) {
+        |generator|::Reception::Pending { receiver } -> failed(),
+        |generator|::Reception::Received { item, permit } -> Received { item: item, permit: move permit }
+    }
+}
+machine answer<'back, 'work, 'permit>(parked: Parked<'back, 'work>, allowed: Permit<'permit>, decision: |generator|::Decision)
+    -> Ready<'back, 'work> crashes? Trap {
+    match |activation|::resume::<MutWork<'work>, u32, |generator|::Decision, run_worker, |task|::ActivationStorage::Fixed>(
+        move parked, move allowed, decision) {
+        |activation|::ResumeAttempt::Ready { owner } -> move owner,
+        |activation|::ResumeAttempt::Mismatch { owner, permit, value } -> failed()
+    }
+}
+
+machine drive_once<'back, 'slot>(
+    counter: @'slot mutable Counter,
+    slot: @'slot mutable |generator|::Slot<Mailbox>,
+    audit: @'slot Audit,
+    stack: @'back mutable [u8],
+    decision: |generator|::Decision,
+    expected_emit: u32,
+    expected_cleanups_before: u32
+) -> u32 blocks? crashes? Trap crashes? Abort terminates? {
+    let pair: |generator|::Pair<'slot, Mailbox, u32, MailboxOps> =
+        |generator|::open::<Mailbox, u32, MailboxOps>(slot);
+    let ready: Ready<'back, 'slot> = prepare_work(
+        MutWork { counter: counter, emitter: move pair.emitter, audit: audit },
+        stack
+    );
+    let parked: Parked<'back, 'slot> = blocks? until_park(move ready);
+    let received: Received<'slot> = receive(move pair.receiver);
+    expect(received.item == expected_emit && audit.cleanups.load(Receive) == expected_cleanups_before);
+    let resumed: Ready<'back, 'slot> = answer(move parked, move received.permit, decision);
+    blocks? until_return(move resumed)
+}
+
+public machine main() reaches |process_exit|::ProcessExit blocks? crashes? Trap crashes? Abort terminates? {
+    let mutable box: Mailbox;
+    box.full.store(0u32, Publish);
+    box.item.store(0u32, Publish);
+    let mutable slot: |generator|::Slot<Mailbox> = |generator|::Slot {
+        reply: |reply|::ReplySlot { anchor: 0u8 },
+        endpoint: move box
+    };
+    let mutable audit: Audit;
+    audit.cleanups.store(0u32, Publish);
+    let mutable counter: Counter = Counter { value: 1u32 };
+    let mutable stack: [u8; 65536];
+
+    // Run 1 (Continue): init=1, emit=5, r2=7, holder=8, counter=13, return=23
+    let first: u32 = blocks? drive_once(@mutable counter, @mutable slot, @audit, @mutable stack[..], |generator|::Decision::Continue, 5u32, 0u32);
+    expect(first == 23u32);
+    expect(counter.value == 13u32);
+    expect(audit.cleanups.load(Receive) == 1u32);
+
+    // Run 2 (Stop / cancellation): init=13, emit=17, r2=7, holder=20, counter=37, return=37
+    let second: u32 = blocks? drive_once(@mutable counter, @mutable slot, @audit, @mutable stack[..], |generator|::Decision::Stop, 17u32, 1u32);
+    expect(second == 37u32);
+    expect(counter.value == 37u32);
+    expect(audit.cleanups.load(Receive) == 2u32);
+
+    counter.value = 100u32;
+    expect(counter.value == 100u32);
+    |process_exit|::ProcessExit::exit_process(60);
+}
+"#;
+
+    let scratch = TemporaryDirectory::create("mutable-loans-park", false).unwrap();
+    std::fs::write(scratch.path().join("build.omg"), &build).unwrap();
+    std::fs::write(scratch.path().join("main.omg"), positive).unwrap();
+    std::fs::write(scratch.path().join("expected_native_exit.txt"), "60\n").unwrap();
+    declared_exit::assert_declared_exit(scratch.path(), "build.omg");
+
+    // Negative twin 1: caller reading an exclusively borrowed `@mutable Counter`
+    // while the activation is parked must be refused (exclusive stays exclusive).
+    let read_while_parked = positive.replace(
+        "let first: u32 = blocks? drive_once(@mutable counter, @mutable slot, @audit, @mutable stack[..], |generator|::Decision::Continue, 5u32, 0u32);",
+        "let pair: |generator|::Pair<'_, Mailbox, u32, MailboxOps> = |generator|::open::<Mailbox, u32, MailboxOps>(@mutable slot);\n\
+    let ready: Ready<'_, '_> = prepare_work(MutWork { counter: @mutable counter, emitter: move pair.emitter, audit: @audit }, @mutable stack[..]);\n\
+    let parked: Parked<'_, '_> = blocks? until_park(move ready);\n\
+    let peek: u32 = counter.value;\n\
+    let received: Received<'_> = receive(move pair.receiver);\n\
+    let resumed: Ready<'_, '_> = answer(move parked, move received.permit, |generator|::Decision::Continue);\n\
+    let first: u32 = blocks? until_return(move resumed) +% peek;",
+    );
+    let (accepted, report) = project::check(
+        "read-mut-borrowed-while-parked",
+        &[("main.omg", &read_while_parked)],
+        &["--check", "main.omg"],
+    );
+    assert!(
+        !accepted,
+        "reading an exclusively borrowed input while parked must be refused:\n{report}"
+    );
+
+    // Negative twin 2: caller writing to an exclusively borrowed `@mutable Counter`
+    // while the activation is parked must be refused.
+    let write_while_parked = read_while_parked.replace(
+        "let peek: u32 = counter.value;",
+        "counter.value = 99u32;\n    let peek: u32 = 0u32;",
+    );
+    let (accepted, report) = project::check(
+        "write-mut-borrowed-while-parked",
+        &[("main.omg", &write_while_parked)],
+        &["--check", "main.omg"],
+    );
+    assert!(
+        !accepted,
+        "writing an exclusively borrowed input while parked must be refused:\n{report}"
+    );
+
+    // Negative twin 3: reading `outer.inner.mark` while multi-hop reborrow `r2`
+    // is live across `emit` inside `accumulate_step` must be refused.
+    let conflict_reborrow = positive.replace(
+        "counter.value = counter.value +% delta;",
+        "counter.value = counter.value +% outer.inner.mark;",
+    );
+    let (accepted, report) = project::check(
+        "conflict-local-reborrow-across-park",
+        &[("main.omg", &conflict_reborrow)],
+        &["--check", "main.omg"],
+    );
+    assert!(
+        !accepted,
+        "conflicting read of reborrowed local backing across park must be refused:\n{report}"
+    );
+}

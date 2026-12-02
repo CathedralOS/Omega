@@ -674,8 +674,12 @@ pub(crate) fn judge(elaboration: &Elaboration) -> Checked<()> {
                     CallSite::Operation(operation) if !call.tail => {
                         crossings.push((machine.id, operation));
                     }
-                    // A crossing is a property of an operation. A call a
-                    // terminator makes, or one lowered to a jump, has none.
+                    // A folded intra-machine loop jump transfers control within the
+                    // same activation frame; any actual suspension occurs at a
+                    // checked call operation in the target block, not at the jump.
+                    CallSite::Edge(_) if call.tail => {}
+                    // A crossing is a property of an operation. A non-returning
+                    // terminator call (`InvokeNoNormal`) has none.
                     CallSite::Operation(_) | CallSite::Edge(_) => {
                         suspension.get_or_insert((machine.id, site));
                     }
