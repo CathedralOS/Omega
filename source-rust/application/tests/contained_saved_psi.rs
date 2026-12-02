@@ -17,8 +17,10 @@ use std::path::PathBuf;
 use std::process::Output;
 
 const PRINT: &str = "use {omega}/language/core/process_authority.omg;
+use {system}/calling.omg as abi;
+use {system}/posix_byte_view_calling.omg as byte_views;
 
-boundary trait Streams {
+boundary trait Streams: |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling> {
     machine write(fd: i32, byte: @u8, count: u64) -> i64 reaches |process_authority|::StandardOutput;
 }
 
@@ -34,11 +36,15 @@ machine main() reaches |process_authority|::StandardOutput crashes? Trap {
 }
 ";
 
-const PRINT_BUILD: &str = "use {omega}/language/core/external_binding.omg as native;
+const PRINT_BUILD: &str = "use {omega}/build/dependency.omg;
+use {omega}/language/core/external_binding.omg as native;
 use main.omg as app;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: \"contained_print\" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: \"system\" });
+    let allowed: [BoundaryServiceReference; 0] = [];
+    _ = |dependency|::add(builder, system, @allowed[..]);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind_native::<|app|::Streams::write>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 1 });
 }
@@ -48,8 +54,10 @@ machine build(builder: @mutable BuildPlan) {
 // new `/out`, then print both bytes read. A refused open leaves its byte zero.
 const FILES: &str = "use {omega}/language/core/filesystem_authority.omg as authority;
 use {omega}/language/core/process_authority.omg;
+use {system}/calling.omg as abi;
+use {system}/posix_byte_view_calling.omg as byte_views;
 
-public boundary trait Files {
+public boundary trait Files: |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling> {
     machine openat(dir: i32, path: @[u8; 4096], flags: i32, mode: i32) -> i32
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation;
     machine read(descriptor: i32, bytes: @mutable [u8; 1], count: u64) -> i64
@@ -61,7 +69,7 @@ public boundary trait Files {
     machine close(fd: i32) -> i32 reaches none;
 }
 
-public boundary trait Streams {
+public boundary trait Streams: |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling> {
     machine write(fd: i32, byte: @[u8; 1], count: u64) -> i64
     requires count <= 1u64
     reaches |process_authority|::StandardOutput;
@@ -103,10 +111,14 @@ public machine main() reaches |authority|::FilesystemContentRead + |authority|::
 ";
 
 const FILES_BUILD: &str = "use main.omg as app;
+use {omega}/build/dependency.omg;
 use {omega}/language/core/external_binding.omg as native;
 
 machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Application { name: \"contained_files\" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: \"system\" });
+    let allowed: [BoundaryServiceReference; 0] = [];
+    _ = |dependency|::add(plan, system, @allowed[..]);
     Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind_native::<|app|::Files::openat>(plan, linux_x86_64, |native|::ForeignBinding::Syscall { number: 257 });
     Build::bind_native::<|app|::Files::read>(plan, linux_x86_64, |native|::ForeignBinding::Syscall { number: 0 });
@@ -118,8 +130,10 @@ machine build(plan: @mutable BuildPlan) {
 
 // A socket is a live network endpoint, which a contained run never gets.
 const SOCKET: &str = "use {omega}/language/core/network_authority.omg as network;
+use {system}/calling.omg as abi;
+use {system}/posix_byte_view_calling.omg as byte_views;
 
-boundary trait Net {
+boundary trait Net: |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling> {
     machine socket(domain: i32, kind: i32, protocol: i32) -> i32 reaches |network|::NetworkInitiateContact;
 }
 
@@ -128,11 +142,15 @@ machine main() reaches |network|::NetworkInitiateContact {
 }
 ";
 
-const SOCKET_BUILD: &str = "use {omega}/language/core/external_binding.omg as native;
+const SOCKET_BUILD: &str = "use {omega}/build/dependency.omg;
+use {omega}/language/core/external_binding.omg as native;
 use main.omg as app;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: \"contained_socket\" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: \"system\" });
+    let allowed: [BoundaryServiceReference; 0] = [];
+    _ = |dependency|::add(builder, system, @allowed[..]);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind_native::<|app|::Net::socket>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 41 });
 }
@@ -140,8 +158,10 @@ machine build(builder: @mutable BuildPlan) {
 
 // `fork` starts a host process, which a contained run never gets.
 const LAUNCH: &str = "use {omega}/language/core/program_launch.omg as launch;
+use {system}/calling.omg as abi;
+use {system}/posix_byte_view_calling.omg as byte_views;
 
-boundary trait Process {
+boundary trait Process: |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling> {
     machine fork() -> i32 reaches |launch|::ProgramLaunch;
 }
 
@@ -150,11 +170,15 @@ machine main() reaches |launch|::ProgramLaunch {
 }
 ";
 
-const LAUNCH_BUILD: &str = "use {omega}/language/core/external_binding.omg as native;
+const LAUNCH_BUILD: &str = "use {omega}/build/dependency.omg;
+use {omega}/language/core/external_binding.omg as native;
 use main.omg as app;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: \"contained_launch\" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: \"system\" });
+    let allowed: [BoundaryServiceReference; 0] = [];
+    _ = |dependency|::add(builder, system, @allowed[..]);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind_native::<|app|::Process::fork>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 57 });
 }

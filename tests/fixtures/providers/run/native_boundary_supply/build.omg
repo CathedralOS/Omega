@@ -1,7 +1,11 @@
 use main.omg as product;
+use {omega}/build/dependency.omg;
 use {omega}/language/core/external_binding.omg as native;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "native_boundary_supply" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let allowed: [BoundaryServiceReference; 0] = [];
+    _ = |dependency|::add(builder, system, @allowed[..]);
     Build::bind(builder, alpha_bootstrap::ProgramEntry, |product|::main);
     Build::bind(builder, windows_x86_64::ProgramEntry, |product|::main);
     Build::bind(builder, linux_x86_64::ProgramEntry, |product|::main);
@@ -16,8 +20,10 @@ machine build(builder: @mutable BuildPlan) {
         |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol {
             install_name: "/usr/lib/libSystem.B.dylib", symbol: "_getpid"
         } });
-    Build::bind_native::<|product|::HostProcessId::get>(builder, linux_x86_64,
+    Build::select_provider::<|product|::HostProcessId, |product|::LinuxX86HostProcessIdProvider>(builder, linux_x86_64);
+    Build::bind_native::<|product|::LinuxX86HostProcessId::get>(builder, linux_x86_64,
         |native|::ForeignBinding::Syscall { number: 39 });
-    Build::bind_native::<|product|::HostProcessId::get>(builder, linux_arm64,
+    Build::select_provider::<|product|::HostProcessId, |product|::LinuxArm64HostProcessIdProvider>(builder, linux_arm64);
+    Build::bind_native::<|product|::LinuxArm64HostProcessId::get>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 172 });
 }

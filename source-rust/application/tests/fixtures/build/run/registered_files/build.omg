@@ -1,19 +1,27 @@
+use {omega}/build/dependency.omg;
 use {omega}/language/core/external_binding.omg as native;
 use main.omg as app;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "registered_files" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let allowed: [BoundaryServiceReference; 0] = [];
+    _ = |dependency|::add(builder, system, @allowed[..]);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
-    Build::bind_native::<|app|::FileCalls::open>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 257 });
-    Build::bind_native::<|app|::FileCalls::write>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 1 });
-    Build::bind_native::<|app|::FileCalls::read>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 0 });
-    Build::bind_native::<|app|::FileCalls::close>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 3 });
-    Build::bind_native::<|app|::FileCalls::open>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 56 });
-    Build::bind_native::<|app|::FileCalls::write>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 64 });
-    Build::bind_native::<|app|::FileCalls::read>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 63 });
-    Build::bind_native::<|app|::FileCalls::close>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 57 });
+    Build::select_provider::<|app|::FileCalls, |app|::LinuxX86FileCallsProvider>(builder, linux_x86_64);
+    Build::bind_native::<|app|::LinuxX86FileCalls::open>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 257 });
+    Build::bind_native::<|app|::LinuxX86FileCalls::write>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 1 });
+    Build::bind_native::<|app|::LinuxX86FileCalls::read>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 0 });
+    Build::bind_native::<|app|::LinuxX86FileCalls::close>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 3 });
+    Build::select_provider::<|app|::FileCalls, |app|::LinuxArm64FileCallsProvider>(builder, linux_arm64);
+    Build::bind_native::<|app|::LinuxArm64FileCalls::open>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 56 });
+    Build::bind_native::<|app|::LinuxArm64FileCalls::write>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 64 });
+    Build::bind_native::<|app|::LinuxArm64FileCalls::read>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 63 });
+    Build::bind_native::<|app|::LinuxArm64FileCalls::close>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 57 });
     let group: TestGroup = builder.tests.group::<|app|::Checks::file>();
+    Build::select_provider::<|app|::FileCalls, |app|::LinuxX86FileCallsProvider>(builder, linux_x86_64, group);
+    Build::select_provider::<|app|::FileCalls, |app|::LinuxArm64FileCallsProvider>(builder, linux_arm64, group);
     group.inputs.private_filesystem = true;
     let mutable seed: [u8; 1] = [254u8];
     TestGroup::seed_file(group, "sub/seed", @seed[..]);

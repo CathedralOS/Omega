@@ -1,4 +1,7 @@
 use {omega}/language/core/filesystem_authority.omg as authority;
+use {system}/calling.omg as abi;
+use {system}/posix_byte_view_calling.omg as byte_views;
+
 public boundary trait Files {
     machine openat(dir: i32, path: @[u8; 4096], flags: i32, mode: i32) -> i32
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation;
@@ -6,6 +9,54 @@ public boundary trait Files {
     requires count <= 1u64
     reaches |authority|::FilesystemContentRead;
     machine close(fd: i32) -> i32 reaches none;
+}
+
+public boundary trait LinuxX86Files: |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling> {
+    machine openat(dir: i32, path: @[u8; 4096], flags: i32, mode: i32) -> i32
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation;
+    machine read(descriptor: i32, bytes: @mutable [u8; 1], count: u64) -> i64
+    requires count <= 1u64
+    reaches |authority|::FilesystemContentRead;
+    machine close(fd: i32) -> i32 reaches none;
+}
+
+public boundary trait LinuxArm64Files: |abi|::Calling<|byte_views|::LinuxArm64ByteViewCalling> {
+    machine openat(dir: i32, path: @[u8; 4096], flags: i32, mode: i32) -> i32
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation;
+    machine read(descriptor: i32, bytes: @mutable [u8; 1], count: u64) -> i64
+    requires count <= 1u64
+    reaches |authority|::FilesystemContentRead;
+    machine close(fd: i32) -> i32 reaches none;
+}
+
+public LinuxX86FilesProvider satisfies Files {
+    machine openat(dir: i32, path: @[u8; 4096], flags: i32, mode: i32) -> i32
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
+        LinuxX86Files::openat(dir, path, flags, mode)
+    }
+    machine read(descriptor: i32, bytes: @mutable [u8; 1], count: u64) -> i64
+    requires count <= 1u64
+    reaches |authority|::FilesystemContentRead {
+        LinuxX86Files::read(descriptor, bytes, count)
+    }
+    machine close(fd: i32) -> i32 reaches none {
+        LinuxX86Files::close(fd)
+    }
+}
+
+public LinuxArm64FilesProvider satisfies Files {
+    machine openat(dir: i32, path: @[u8; 4096], flags: i32, mode: i32) -> i32
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
+        LinuxArm64Files::openat(dir, path, flags, mode)
+    }
+    machine read(descriptor: i32, bytes: @mutable [u8; 1], count: u64) -> i64
+    requires count <= 1u64
+    reaches |authority|::FilesystemContentRead {
+        LinuxArm64Files::read(descriptor, bytes, count)
+    }
+    machine close(fd: i32) -> i32 reaches none {
+        LinuxArm64Files::close(fd)
+    }
 }
 public machine main() reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
     let mutable path: [u8; 4096];
