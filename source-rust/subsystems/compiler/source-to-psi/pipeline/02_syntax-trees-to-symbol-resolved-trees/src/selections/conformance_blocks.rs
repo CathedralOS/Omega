@@ -1307,6 +1307,28 @@ fn collect_declared_result_dispatch(
         alias_stack.pop();
         return;
     }
+    if let Some((parent_name, _)) = definition.name.as_str().rsplit_once("::")
+        && let Some(parent_symbol) = program
+            .tables
+            .declarations
+            .proof_facts
+            .span_or_empty(definition.facts)
+            .iter()
+            .find_map(|fact| match fact {
+                crate::source_resolved::domain::ProofFact::Membership(membership)
+                    if program
+                        .domain_definition_by_symbol(membership.domain_symbol)
+                        .is_some_and(|parent| parent.name.as_str() == parent_name) =>
+                {
+                    Some(membership.domain_symbol)
+                }
+                _ => None,
+            })
+    {
+        alias_stack.push(definition.symbol);
+        collect_declared_result_dispatch(program, parent_symbol, parent_name, terms, alias_stack);
+        alias_stack.pop();
+    }
     terms.push(format!("declared:{}", definition.name));
 }
 
