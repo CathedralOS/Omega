@@ -251,6 +251,7 @@ fn validate_scalar_initializer(
             }
         }
         symbols::BuiltinTypeAtom::Integer(_)
+        | symbols::BuiltinTypeAtom::UnboundedInteger(_)
         | symbols::BuiltinTypeAtom::Address
         | symbols::BuiltinTypeAtom::Bool => {
             canonicalize_selected_declared_const_definition(syntax, constant, Some(selection))

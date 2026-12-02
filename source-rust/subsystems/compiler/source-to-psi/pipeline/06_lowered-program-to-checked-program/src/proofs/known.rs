@@ -24,8 +24,8 @@ use proof_admission::{
     ProofNode, ProofRule, check_value_equality_denotation, check_value_equality_substitution,
 };
 use semantic_vocabulary::{
-    IntegerCarrier, IntegerMathTerm, Proposition, PropositionContext, ScalarApplicationId,
-    ScalarTerm, ScalarType, ValueId,
+    IntegerMathTerm, Proposition, PropositionContext, ScalarApplicationId, ScalarTerm, ScalarType,
+    ValueId,
 };
 use terminal_check_tables::values::{ValueOrigin, ValueRow};
 use terminal_psi::PrimitiveJudgment;
@@ -510,7 +510,7 @@ fn integer_equality(proposition: &Proposition) -> Option<Proposition> {
     };
     for operand in [left, right] {
         let integer = operand.scalar_type().as_integer()?;
-        if integer.carrier() != IntegerCarrier::Fixed || integer.is_address() {
+        if !integer.is_computational() {
             return None;
         }
     }

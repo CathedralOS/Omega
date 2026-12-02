@@ -83,7 +83,7 @@ fn lift_fixed_integer_term(term: &ScalarTerm) -> Option<IntegerMathTerm> {
 }
 
 fn exact_ring_carrier(scalar_type: &IntegerType) -> bool {
-    scalar_type.carrier() == IntegerCarrier::Fixed && !scalar_type.is_address()
+    scalar_type.is_computational()
 }
 
 pub(crate) fn lift_exact_integer_relation(
@@ -181,13 +181,15 @@ pub(crate) fn lift_exact_integer_term(term: &ScalarTerm) -> Option<IntegerMathTe
             count_type,
             value,
             count,
-        } if exact_ring_carrier(value_type) && exact_ring_carrier(count_type) => {
+        } if value_type.carrier() == IntegerCarrier::Fixed
+            && count_type.carrier() == IntegerCarrier::Fixed =>
+        {
             Some(IntegerMathTerm::ShiftLeft {
                 value: Box::new(lift_exact_integer_term(value)?),
                 count: Box::new(lift_exact_integer_term(count)?),
             })
         }
-        ScalarTerm::Value { .. } | ScalarTerm::Integer { .. } => {
+        ScalarTerm::Value { .. } | ScalarTerm::Integer { .. } | ScalarTerm::WideInteger { .. } => {
             let integer = term.scalar_type().as_integer()?;
             (exact_ring_carrier(&integer) || integer.is_address())
                 .then(|| IntegerMathTerm::embed(term.clone()))

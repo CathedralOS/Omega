@@ -153,7 +153,7 @@ fn evaluate_value<const ALLOW_DECIMAL_LITERALS: bool>(
                 if let Some((value, type_reference)) = binding(expression) {
                     typed_owner?;
                     let primitive = program.primitive_type_reference(type_reference)?;
-                    land_integer(&value, primitive)?;
+                    land_integer_big(&value, primitive)?;
                     values.push(NumericValue {
                         value: BigRational::from_integer(value),
                         primitive: Some(primitive),
@@ -206,7 +206,7 @@ fn evaluate_value<const ALLOW_DECIMAL_LITERALS: bool>(
                             .type_reference_table
                             .find_arithmetic_result_type_reference(symbol, landing.domain)?;
                         let value = literal.value_bignum()?;
-                        land_integer(&value, primitive)?;
+                        land_integer_big(&value, primitive)?;
                         values.push(NumericValue {
                             value: BigRational::from_integer(value),
                             primitive: Some(primitive),
@@ -220,7 +220,10 @@ fn evaluate_value<const ALLOW_DECIMAL_LITERALS: bool>(
                         if !program.contains_type_reference(cast.result_type)
                             || !program
                                 .primitive_type_reference(cast.result_type)
-                                .is_some_and(PrimitiveType::is_fixed_integer)
+                                .is_some_and(|primitive| {
+                                    primitive.is_fixed_integer()
+                                        || matches!(primitive, PrimitiveType::UnboundedInteger(_))
+                                })
                         {
                             return None;
                         }
@@ -257,7 +260,7 @@ fn evaluate_value<const ALLOW_DECIMAL_LITERALS: bool>(
                 let source = values.pop()?;
                 let value = source.value.to_integer_exact()?;
                 let primitive = program.primitive_type_reference(reference)?;
-                land_integer(&value, primitive)?;
+                land_integer_big(&value, primitive)?;
                 values.push(NumericValue {
                     value: BigRational::from_integer(value),
                     primitive: Some(primitive),
@@ -368,60 +371,59 @@ fn apply_numeric(
     }
     let policy = left_policy.or(right_policy)?;
     let integer = integer_carrier(primitive)?;
-    let left_value = land_integer(&left.value.to_integer_exact()?, primitive)?;
-    let right_value = land_integer(&right.value.to_integer_exact()?, primitive)?;
+    if integer.is_unbounded() && policy != ArithmeticDomain::Exact {
+        return None;
+    }
+    let left_value = land_integer_big(&left.value.to_integer_exact()?, primitive)?;
+    let right_value = land_integer_big(&right.value.to_integer_exact()?, primitive)?;
     let result = match (policy, operator) {
         (ArithmeticDomain::Exact | ArithmeticDomain::Trapping, BinaryOperator::Add) => {
-            integer.exact_add(left_value, right_value)
+            integer.exact_add_big(integer, &left_value, integer, &right_value)
         }
         (ArithmeticDomain::Exact | ArithmeticDomain::Trapping, BinaryOperator::Subtract) => {
-            integer.exact_sub(left_value, right_value)
+            integer.exact_sub_big(integer, &left_value, integer, &right_value)
         }
         (ArithmeticDomain::Exact | ArithmeticDomain::Trapping, BinaryOperator::Multiply) => {
-            integer.exact_mul(left_value, right_value)
+            integer.exact_mul_big(&left_value, &right_value)
         }
         (ArithmeticDomain::Exact | ArithmeticDomain::Trapping, BinaryOperator::Divide) => {
-            integer.exact_div(left_value, right_value)
+            integer.exact_div_big(&left_value, &right_value)
         }
         (ArithmeticDomain::Exact | ArithmeticDomain::Trapping, BinaryOperator::Modulo) => {
-            integer.exact_rem(left_value, right_value)
+            integer.exact_rem_big(&left_value, &right_value)
         }
         (ArithmeticDomain::Wrapping, BinaryOperator::Add) => {
-            integer.wrapping_add(left_value, right_value)
+            integer.wrapping_add_big(&left_value, &right_value)
         }
         (ArithmeticDomain::Wrapping, BinaryOperator::Subtract) => {
-            integer.wrapping_sub(left_value, right_value)
+            integer.wrapping_sub_big(&left_value, &right_value)
         }
         (ArithmeticDomain::Wrapping, BinaryOperator::Multiply) => {
-            integer.wrapping_mul(left_value, right_value)
+            integer.wrapping_mul_big(&left_value, &right_value)
         }
         (ArithmeticDomain::Wrapping, BinaryOperator::Divide) => {
-            integer.wrapping_div(left_value, right_value)
+            integer.wrapping_div_big(&left_value, &right_value)
         }
         (ArithmeticDomain::Wrapping, BinaryOperator::Modulo) => {
-            integer.wrapping_rem(left_value, right_value)
+            integer.wrapping_rem_big(&left_value, &right_value)
         }
         (ArithmeticDomain::Saturating, BinaryOperator::Add) => {
-            integer.saturating_add(left_value, right_value)
+            integer.saturating_add_big(&left_value, &right_value)
         }
         (ArithmeticDomain::Saturating, BinaryOperator::Subtract) => {
-            integer.saturating_sub(left_value, right_value)
+            integer.saturating_sub_big(&left_value, &right_value)
         }
         (ArithmeticDomain::Saturating, BinaryOperator::Multiply) => {
-            integer.saturating_mul(left_value, right_value)
+            integer.saturating_mul_big(&left_value, &right_value)
         }
         (ArithmeticDomain::Saturating, BinaryOperator::Divide) => {
-            integer.saturating_div(left_value, right_value)
+            integer.saturating_div_big(&left_value, &right_value)
         }
         (ArithmeticDomain::Saturating, BinaryOperator::Modulo) => {
-            integer.saturating_rem(left_value, right_value)
+            integer.saturating_rem_big(&left_value, &right_value)
         }
         _ => return None,
     }?;
-    let result = match result {
-        IntegerValue::Signed(value) => BigInt::from_i128(value),
-        IntegerValue::Unsigned(value) => BigInt::from_u128(value),
-    };
     Some(NumericValue {
         value: BigRational::from_integer(result),
         primitive: Some(primitive),
@@ -431,16 +433,21 @@ fn apply_numeric(
 }
 
 pub fn land_integer(value: &BigInt, primitive: PrimitiveType) -> Option<IntegerValue> {
-    let value = if primitive.is_signed_integer() {
-        IntegerValue::Signed(i128::from(value.to_i64()?))
-    } else {
-        IntegerValue::Unsigned(u128::from(value.to_u64()?))
-    };
-    integer_carrier(primitive)?.admits(value).then_some(value)
+    integer_carrier(primitive)?.compact_literal(value)
+}
+
+fn land_integer_big(value: &BigInt, primitive: PrimitiveType) -> Option<BigInt> {
+    integer_carrier(primitive)?
+        .admits_big(value)
+        .then(|| value.clone())
 }
 
 fn integer_carrier(primitive: PrimitiveType) -> Option<IntegerType> {
-    IntegerType::from_fixed(primitive.fixed_integer()?)
+    match primitive {
+        PrimitiveType::Integer(fixed) => IntegerType::from_fixed(fixed),
+        PrimitiveType::UnboundedInteger(sign) => Some(IntegerType::unbounded(sign)),
+        _ => None,
+    }
 }
 
 fn literal_carrier(

@@ -13,7 +13,10 @@ use symbols::BuiltinTypeAtom;
 pub(crate) fn is_structural_scalar_carrier(atom: BuiltinTypeAtom) -> bool {
     matches!(
         atom,
-        BuiltinTypeAtom::Bool | BuiltinTypeAtom::Integer(_) | BuiltinTypeAtom::Address
+        BuiltinTypeAtom::Bool
+            | BuiltinTypeAtom::Integer(_)
+            | BuiltinTypeAtom::UnboundedInteger(_)
+            | BuiltinTypeAtom::Address
     )
 }
 

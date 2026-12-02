@@ -752,7 +752,7 @@ impl<'a> Prover<'a> {
             // First prove the expression's bound, then substitute this exact
             // equality. The kernel checks both premises and the carrier form.
             (Proposition::IntegerMathEqual(left, right), _) => {
-                if integer.carrier() != IntegerCarrier::Fixed || integer.is_address() {
+                if !integer.is_computational() {
                     return None;
                 }
                 let embedded = IntegerMathTerm::embed(subject.clone())?;
@@ -772,7 +772,7 @@ impl<'a> Prover<'a> {
                 )
             }
             (Proposition::IntegerMathLessOrEqual(left, right), _) => {
-                if integer.carrier() != IntegerCarrier::Fixed || integer.is_address() {
+                if !integer.is_computational() {
                     return None;
                 }
                 let embedded = IntegerMathTerm::embed(subject.clone())?;
@@ -1052,7 +1052,7 @@ impl<'a> Prover<'a> {
         direction: Direction,
         current: Option<IntegerValue>,
     ) -> Option<Bound> {
-        if integer.carrier() != IntegerCarrier::Fixed || integer.is_address() {
+        if !integer.is_computational() {
             return None;
         }
         let proposition = self.facts[index].proposition().clone();

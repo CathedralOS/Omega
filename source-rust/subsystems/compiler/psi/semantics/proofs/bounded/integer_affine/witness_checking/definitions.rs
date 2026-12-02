@@ -99,10 +99,18 @@ pub(super) fn apply_definition(
                     CheckedIntegerEndpointStep::Divide(literal)
                 }
                 ScalarTerm::WrappingIntegerDivide { .. } => {
-                    if integer_type.sign() == IntegerSign::Signed && literal == -1 {
+                    if integer_type.carrier() != IntegerCarrier::Fixed
+                        || (integer_type.sign() == IntegerSign::Signed && literal == -1)
+                    {
                         return None;
                     }
                     CheckedIntegerEndpointStep::Divide(literal)
+                }
+                ScalarTerm::WrappingIntegerRemainder { .. } => {
+                    if integer_type.carrier() != IntegerCarrier::Fixed {
+                        return None;
+                    }
+                    CheckedIntegerEndpointStep::Remainder(literal)
                 }
                 _ => CheckedIntegerEndpointStep::Remainder(literal),
             };
@@ -113,6 +121,7 @@ pub(super) fn apply_definition(
             left,
             right,
         } if *scalar_type == integer_type
+            && integer_type.carrier() == IntegerCarrier::Fixed
             && (left.as_ref() == current || right.as_ref() == current) =>
         {
             let sibling = if left.as_ref() == current {
@@ -136,6 +145,7 @@ pub(super) fn apply_definition(
             left,
             right,
         } if *scalar_type == integer_type
+            && integer_type.carrier() == IntegerCarrier::Fixed
             && (left.as_ref() == current || right.as_ref() == current) =>
         {
             let sibling_operand = if left.as_ref() == current {
@@ -164,6 +174,7 @@ pub(super) fn apply_definition(
             left,
             right,
         } if *scalar_type == integer_type
+            && integer_type.carrier() == IntegerCarrier::Fixed
             && (left.as_ref() == current || right.as_ref() == current) =>
         {
             let (sibling, current_operand) = if left.as_ref() == current {
@@ -188,7 +199,10 @@ pub(super) fn apply_definition(
             scalar_type,
             left,
             right,
-        } if *scalar_type == integer_type && left.as_ref() == current => {
+        } if *scalar_type == integer_type
+            && integer_type.carrier() == IntegerCarrier::Fixed
+            && left.as_ref() == current =>
+        {
             let (literal, used_landing) = signed_literal(right, integer_type, landed)?;
             (
                 Some(coefficient),

@@ -11,7 +11,7 @@ fn check_correlated_witness(
     let Some((scalar_type, left, right)) = outer(&witness.target) else {
         return Ok(None);
     };
-    if scalar_type.carrier() != IntegerCarrier::Fixed
+    if !scalar_type.is_computational()
         || direct_math_leaf(left, *scalar_type).is_none()
         || direct_math_leaf(right, *scalar_type).is_none()
         || witness.root.scalar_type() != ScalarType::Integer(*scalar_type)

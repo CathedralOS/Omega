@@ -46,8 +46,9 @@ pub fn check_integer_cast_chain_witness(
     let Some(root_type) = witness.root.scalar_type().as_integer() else {
         return Err(IntegerCastChainWitnessError::RootNotInteger);
     };
-    let mut interval = fixed_native_interval(root_type)
-        .ok_or(IntegerCastChainWitnessError::UnsupportedCarrier(root_type))?;
+    let Some((mut interval_min, mut interval_max)) = cast_chain_interval(root_type) else {
+        return Err(IntegerCastChainWitnessError::UnsupportedCarrier(root_type));
+    };
     if witness.definition_axioms.is_empty() {
         return Err(IntegerCastChainWitnessError::EmptyCastChain);
     }
@@ -94,14 +95,14 @@ pub fn check_integer_cast_chain_witness(
         {
             return Err(IntegerCastChainWitnessError::CastChainMismatch(index));
         }
-        if exact_cast && !partial_fixed_native_cast(*source_type, *target_type) {
+        if exact_cast && !partial_cast(*source_type, *target_type) {
             return Err(IntegerCastChainWitnessError::NonPartialCastEdge {
                 index,
                 source: *source_type,
                 target: *target_type,
             });
         }
-        if !exact_cast && !strict_fixed_native_widen(*source_type, *target_type) {
+        if !exact_cast && !strict_widen(*source_type, *target_type) {
             return Err(IntegerCastChainWitnessError::InvalidWidenEdge {
                 index,
                 source: *source_type,
@@ -123,11 +124,17 @@ pub fn check_integer_cast_chain_witness(
                 });
             }
         } else {
-            let target_interval = fixed_native_interval(*target_type).ok_or(
+            let (target_min, target_max) = cast_chain_interval(*target_type).ok_or(
                 IntegerCastChainWitnessError::UnsupportedCarrier(*target_type),
             )?;
-            interval.0 = interval.0.max(target_interval.0);
-            interval.1 = interval.1.min(target_interval.1);
+            interval_min = match (interval_min, target_min) {
+                (Some(current_min), Some(next_min)) => Some(current_min.max(next_min)),
+                (current_min, next_min) => current_min.or(next_min),
+            };
+            interval_max = match (interval_max, target_max) {
+                (Some(current_max), Some(next_max)) => Some(current_max.min(next_max)),
+                (current_max, next_max) => current_max.or(next_max),
+            };
         }
         current = next.clone();
         current_type = *target_type;
@@ -138,13 +145,31 @@ pub fn check_integer_cast_chain_witness(
         return Err(IntegerCastChainWitnessError::TargetMismatch);
     }
 
+    let surviving_root_interval = match (interval_min, interval_max) {
+        (Some(minimum), Some(maximum)) if minimum <= maximum => Some((minimum, maximum)),
+        _ => None,
+    };
+
     Ok(CheckedIntegerCastChain {
         root: witness.root.clone(),
         target: witness.target.clone(),
         carriers,
         definition_axioms: witness.definition_axioms.clone(),
-        surviving_root_interval: (interval.0 <= interval.1).then_some(interval),
+        surviving_root_interval,
     })
+}
+
+fn cast_chain_interval(integer_type: IntegerType) -> Option<(Option<i128>, Option<i128>)> {
+    if let Some((minimum, maximum)) = fixed_native_interval(integer_type) {
+        return Some((Some(minimum), Some(maximum)));
+    }
+    if integer_type.is_unbounded() {
+        return Some(match integer_type.sign() {
+            semantic_vocabulary::IntegerSign::Signed => (None, None),
+            semantic_vocabulary::IntegerSign::Unsigned => (Some(0), None),
+        });
+    }
+    None
 }
 
 /// An exact conversion from a fixed native carrier into a parameter
@@ -160,20 +185,20 @@ fn parameter_width_target(source: IntegerType, target: IntegerType) -> bool {
         && source.can_exact_cast_to(target)
 }
 
-fn partial_fixed_native_cast(source: IntegerType, target: IntegerType) -> bool {
+fn partial_cast(source: IntegerType, target: IntegerType) -> bool {
     if parameter_width_target(source, target) {
         return true;
     }
-    fixed_native_interval(source).is_some()
-        && fixed_native_interval(target).is_some()
+    cast_chain_interval(source).is_some()
+        && cast_chain_interval(target).is_some()
         && source != target
         && source.can_exact_cast_to(target)
         && !source.can_widen_to(target)
 }
 
-fn strict_fixed_native_widen(source: IntegerType, target: IntegerType) -> bool {
-    fixed_native_interval(source).is_some()
-        && fixed_native_interval(target).is_some()
+fn strict_widen(source: IntegerType, target: IntegerType) -> bool {
+    cast_chain_interval(source).is_some()
+        && cast_chain_interval(target).is_some()
         && source != target
         && source.can_widen_to(target)
 }

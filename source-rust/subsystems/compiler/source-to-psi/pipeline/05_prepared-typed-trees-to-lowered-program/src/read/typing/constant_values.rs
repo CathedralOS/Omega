@@ -413,6 +413,20 @@ impl Program<'_> {
                         IntegerValue::Unsigned(current) => *value == bignum::BigInt::from(*current),
                     }
             }
+            (
+                DecodedCanonicalConstValue::Integer {
+                    integer_type,
+                    value,
+                },
+                ExpressionKind::WideInteger(current),
+            ) => {
+                let Some(ValueType::Scalar(ScalarType::Integer(integer), _)) = materialized.result
+                else {
+                    return Ok(false);
+                };
+                crate::read::types::landed_type(*integer_type, id)? == ScalarType::Integer(integer)
+                    && value == current.as_ref()
+            }
             // Its exact selection is compared by `subject_constant`.
             (
                 DecodedCanonicalConstValue::StaticCallable { .. },

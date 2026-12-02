@@ -166,7 +166,7 @@ fn identity_ring_target(target: &ScalarTerm, root: &ScalarTerm) -> Option<Intege
         } if left.as_ref() == root => (*scalar_type, left, right),
         _ => return None,
     };
-    (integer_type.carrier() == IntegerCarrier::Fixed
+    (integer_type.is_computational()
         && direct_math_leaf(left, integer_type).is_some()
         && direct_math_leaf(right, integer_type).is_some())
     .then_some(integer_type)
@@ -218,7 +218,7 @@ pub fn check_integer_affine_witness(
             left,
             right,
         } = &witness.target
-        && scalar_type.carrier() == IntegerCarrier::Fixed
+        && scalar_type.is_computational()
         && matches!(witness.root, ScalarTerm::Value { .. })
         && left.as_ref() == &witness.root
         && matches!(right.as_ref(), ScalarTerm::Integer { .. })
@@ -250,7 +250,7 @@ pub fn check_integer_affine_witness(
             left,
             right,
         } = &witness.target
-        && scalar_type.carrier() == IntegerCarrier::Fixed
+        && scalar_type.is_computational()
         && scalar_type.sign() == IntegerSign::Unsigned
         && right.as_ref() == &witness.root
         && left.as_ref() != right.as_ref()
@@ -292,7 +292,7 @@ pub fn check_integer_affine_witness(
     let Some(integer_type) = witness.root.scalar_type().as_integer() else {
         return Err(IntegerAffineWitnessError::RootNotInteger);
     };
-    if integer_type.carrier() != IntegerCarrier::Fixed {
+    if !integer_type.is_computational() {
         return Err(IntegerAffineWitnessError::UnsupportedCarrier(integer_type));
     }
     if witness.target.scalar_type() != ScalarType::Integer(integer_type) {

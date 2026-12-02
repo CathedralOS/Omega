@@ -137,9 +137,9 @@ impl Program<'_> {
                 Some(_) => unserved("anonymous value without an expected integer type"),
             };
         };
-        let destination = semantic_vocabulary::fixed_integer_type(integer).map_or_else(
-            |_| "its integer type".to_owned(),
-            |fixed| format!("`{fixed}`"),
+        let destination = format!(
+            "`{}`",
+            crate::read::rejections::scalar_named(ScalarType::Integer(integer))
         );
         let at =
             |expression| crate::SourceOrigin::of(typed.expression_table.source_span(expression));
@@ -215,9 +215,9 @@ impl Program<'_> {
                 Some(_) => unserved("anonymous value without an expected integer type"),
             };
         };
-        let destination = semantic_vocabulary::fixed_integer_type(integer).map_or_else(
-            |_| "its integer type".to_owned(),
-            |fixed| format!("`{fixed}`"),
+        let destination = format!(
+            "`{}`",
+            crate::read::rejections::scalar_named(ScalarType::Integer(integer))
         );
         let at =
             |expression| crate::SourceOrigin::of(typed.expression_table.source_span(expression));
