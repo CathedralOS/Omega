@@ -32,12 +32,12 @@ pop       -> returns 40, head=3, size=3
 Final: `head=3`, `tail=6`, `size=3`.  
 Remaining elements: `slots[3]+slots[4]+slots[5] = 50+5+15 = 70`.
 
-## Capacity and wraparound test
+## Capacity and wraparound check
 
-The registered test fills the ring with 1 through 8, pops 1, and pushes 9 into
-the freed slot. It drains the ring in FIFO order and checks that the coincident
-head and tail have size 8 when full and size 0 when empty. Run it on Linux
-with `omega build --compare-tests build.omg` from this directory.
+After checking the sum, the program fills a fresh ring with 1 through 8,
+pops 1, and pushes 9 into the freed slot. It drains the ring in FIFO order
+and checks that the coincident head and tail have size 8 when full and size
+0 when empty. A failed check exits 74.
 
 ## Expected exit code
 

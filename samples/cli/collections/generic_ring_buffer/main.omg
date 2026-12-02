@@ -32,9 +32,7 @@ machine pop(ring: @mutable Ring) -> i32 in |numeric_policy|::Saturating {
     (value)
 }
 
-trait RingChecks { machine full_cycle() crashes? Trap; }
-
-machine wrap_at_capacity() satisfies RingChecks::full_cycle crashes? Trap {
+machine wrap_at_capacity() -> bool {
     let mutable ring: Ring;
     push_pair(@mutable ring, 1, 2);
     push_pair(@mutable ring, 3, 4);
@@ -49,12 +47,8 @@ machine wrap_at_capacity() satisfies RingChecks::full_cycle crashes? Trap {
     let b: bool = pop_pair(@mutable ring, 5, 6);
     let c: bool = pop_pair(@mutable ring, 7, 8);
     let last: i32 in |numeric_policy|::Saturating = pop(@mutable ring);
-    transition full && first == 1 && second == 2 && a && b && c && last == 9
-        && ring.head == 1 && ring.tail == 1 && ring.size == 0 {
-        true -> {},
-        _ -> failed()
-    }
-    machine failed() crashes? Trap { crash Trap; }
+    (full && first == 1 && second == 2 && a && b && c && last == 9
+        && ring.head == 1 && ring.tail == 1 && ring.size == 0)
 }
 
 machine push_pair(ring: @mutable Ring, first: i32, second: i32) {
@@ -95,9 +89,19 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     machine check_sum(ring: @Ring) terminates? blocks? {
         let sum: i32 in |numeric_policy|::Saturating = ring.slots[3] + ring.slots[4] + ring.slots[5];
         transition sum == 70 {
-            true -> blocks? good(),
+            true -> blocks? check_wrap(),
             _ -> blocks? bad_sum()
         }
+    }
+    machine check_wrap() terminates? blocks? {
+        transition wrap_at_capacity() {
+            true -> blocks? good(),
+            _ -> blocks? bad_wrap()
+        }
+    }
+    machine bad_wrap() terminates? blocks? {
+        |console|::Console::write_line("FAIL: wrong full, empty, or wraparound result (exit 74)");
+        transition { _ -> blocks? finish(74) }
     }
     machine good() terminates? blocks? {
         |console|::Console::write_line("PASS: size=3, last pop 40, remaining sum 70 (exit 70)");
