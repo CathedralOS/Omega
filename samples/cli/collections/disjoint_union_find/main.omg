@@ -26,7 +26,7 @@ requires length <= 64
 terminates by length {
     transition length > 0 {
         true -> inspect(sets, length),
-        _ -> (true)
+        false -> (true)
     }
     machine inspect(sets: @DisjointSet, length: u64) -> bool
     requires length > 0 && length <= 64
@@ -34,7 +34,7 @@ terminates by length {
         let index: u64 = length - 1;
         transition sets.parent[index] == index && sets.rank[index] == 0 {
             true -> singleton_prefix(sets, index),
-            _ -> (false)
+            false -> (false)
         }
     }
 }
@@ -45,7 +45,7 @@ requires length <= 64
 terminates by length {
     transition length > 0 {
         true -> inspect(sets, length),
-        _ -> (true)
+        false -> (true)
     }
     machine inspect(sets: @DisjointSet, length: u64) -> bool
     requires length > 0 && length <= 64
@@ -54,7 +54,7 @@ terminates by length {
         let parent: u64 = sets.parent[index];
         transition parent < 64 {
             true -> edge(sets, index, parent),
-            _ -> (false)
+            false -> (false)
         }
     }
     machine edge(sets: @DisjointSet, index: u64, parent: u64) -> bool
@@ -62,7 +62,7 @@ terminates by length {
     terminates by index {
         transition parent == index || sets.rank[index] < sets.rank[parent] {
             true -> ranked_prefix(sets, index),
-            _ -> (false)
+            false -> (false)
         }
     }
 }
