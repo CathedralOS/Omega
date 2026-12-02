@@ -62,19 +62,23 @@ pub(super) fn reference_backing_uses(
                     u32::try_from(ordinal)
                         .map_err(|_| Error::malformed("access formation position overflows"))?,
                 );
-                let source_type = machine
+                // Residence only needs a lender root. Use the same capture
+                // vocabulary as loan formation, including a runtime index's
+                // enclosing array, and keep the source home for opaque origins.
+                let lender = machine
                     .structural_place_type(source.place)
-                    .ok_or(Error::malformed("access formation has no lender type"))?;
-                let location = crate::descriptor_lifetimes::descriptor_location(
-                    types,
-                    source.place,
-                    source_type,
-                    &source.path,
-                    None,
-                )
-                .ok_or(Error::unsupported("access formation has no lender path"))?;
-                let lender = references
-                    .location(machine.id, position, &location)
+                    .and_then(|ty| {
+                        crate::descriptor_results::terminal_flow::captured_storage_source(
+                            types,
+                            source.place,
+                            &source.path,
+                            ty,
+                            position,
+                        )
+                    })
+                    .and_then(|(location, _, _)| {
+                        references.location(machine.id, position, &location)
+                    })
                     .map_or(source.place, |resolved| resolved.root);
                 local_formations.insert(operation.id, lender);
             }

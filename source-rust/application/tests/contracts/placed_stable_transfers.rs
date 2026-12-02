@@ -33,6 +33,22 @@ fn a_final_swap_keeps_its_lender_live_through_the_access() {
 }
 
 #[test]
+fn runtime_indexed_lenders_keep_their_existing_scalar_read() {
+    let (declarations, _) = PLACED_STABLE_ARRAY_TRANSFER
+        .split_once("machine main()")
+        .unwrap();
+    let source = declarations.to_owned()
+        + r#"machine main() crashes? Trap { examine(0u64); }
+machine examine(index: u64) requires index < 2u64 crashes? Trap {
+    let mutable rows: [Value; 2] = [Value { numbers: [2, 3] }, Value { numbers: [5, 7] }];
+    let view: @mutable ValueStorage in Value::Placed = |access|::view_mut::<Value, ValueStorage in Value::Placed>(@mutable rows[index]);
+    let received: u64 = view.numbers[0];
+}"#;
+    let (output, report) = program::invoke(&source, &["--check"]);
+    assert!(output.status.success(), "{report}");
+}
+
+#[test]
 fn placed_stable_transfer_refuses_an_empty_field_or_missing_permission() {
     let refill = "|layout|::write::<|layout|::Accessor<Token>, Token>(@mutable view.number, Token { id: 29, guard: 202 });";
     let duplicate = format!(
