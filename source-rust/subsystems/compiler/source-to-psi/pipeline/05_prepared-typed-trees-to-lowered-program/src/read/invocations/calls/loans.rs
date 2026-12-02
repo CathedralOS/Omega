@@ -185,13 +185,7 @@ impl<'t> Program<'t> {
                 } else {
                     formal.access == ReferenceAccess::Shared && self.is_borrowed_view(expected)
                 };
-                let anonymous_producer = matches!(
-                    self.node(id, operand)?,
-                    ExpressionNode::StructLiteral(_)
-                        | ExpressionNode::ArrayLiteral(_)
-                        | ExpressionNode::Call(_)
-                        | ExpressionNode::ZeroValue(_)
-                );
+                let anonymous_producer = Self::produces_borrow_temporary(self.node(id, operand)?);
                 let place = self.place(
                     id,
                     slots,
