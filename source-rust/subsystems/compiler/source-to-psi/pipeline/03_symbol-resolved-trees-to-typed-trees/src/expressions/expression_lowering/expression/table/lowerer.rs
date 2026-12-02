@@ -704,7 +704,14 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
             self.target()
                 .set_constructed_value_type_reference(lowered, carrier);
         }
-        self.target().set_source_span(lowered, source_span);
+        if self.target().source_span(lowered) == source_text::SourceSpan::default()
+            || !matches!(
+                self.source.expression(expression),
+                resolved::expression::ExpressionNode::Membership(_)
+            )
+        {
+            self.target().set_source_span(lowered, source_span);
+        }
         let unresolved_name = self.source.unresolved_name(expression);
         self.target().set_unresolved_name(lowered, unresolved_name);
         self.target()

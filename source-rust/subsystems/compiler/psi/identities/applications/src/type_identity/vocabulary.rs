@@ -147,6 +147,7 @@ vocabulary! {
         UndeterminedNan = "undetermined-nan",
         BitwiseNot = "bitwise-not",
         LogicalNot = "logical-not",
+        Dereference = "deref",
         Add = "add",
         And = "and",
         BitwiseAnd = "bitwise-and",

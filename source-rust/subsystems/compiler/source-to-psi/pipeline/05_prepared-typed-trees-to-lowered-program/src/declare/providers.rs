@@ -497,7 +497,13 @@ pub(super) fn application_bindings_commitment(
             // The record supplied to an implementation binder is an ordinary
             // static value. Both spellings publish its complete canonical value.
             StaticMachineBindingValue::Conformance(_) | StaticMachineBindingValue::Const(_) => {
-                let argument = const_argument(typed, sources, binding, bindings)?;
+                let argument = const_argument(
+                    typed,
+                    sources,
+                    identities.is_invocation_scoped(),
+                    binding,
+                    bindings,
+                )?;
                 commitment.const_argument(&argument)?;
                 if let Some(prepared) = prepared.as_mut() {
                     prepared.parameter_kinds.push(1);
@@ -737,6 +743,7 @@ pub(super) fn type_argument(
 pub(super) fn const_argument(
     typed: &TypedTrees,
     sources: &[(source_text::SourceId, [u8; 32])],
+    invocation_scoped: bool,
     binding: &crate::source_state::static_applications::StaticMachineBinding,
     bindings: &[crate::source_state::static_applications::StaticMachineBinding],
 ) -> Result<application_identity::const_value::CanonicalConstValue, &'static str> {
@@ -749,7 +756,11 @@ pub(super) fn const_argument(
             let selected = typed
                 .conformance_by_symbol(argument.symbol)
                 .ok_or("an application's implementation argument names no implementation")?;
-            return typed.canonical_operation_record_value(selected.symbol, sources);
+            return if invocation_scoped {
+                typed.invocation_operation_record_value(selected.symbol, sources)
+            } else {
+                typed.canonical_operation_record_value(selected.symbol, sources)
+            };
         }
         StaticMachineBindingValue::Const(reference) => *reference,
         _ => return Err("an application's value belongs to another binding kind"),
@@ -806,7 +817,14 @@ pub(super) fn const_argument(
         if !required.same_application(typed, &actual) {
             return Err("an application's record argument has another declared schema");
         }
-        return typed.canonical_static_record_target_value(target, sources);
+        return match target {
+            crate::source_state::trait_definition::StaticRecordTarget::Implementation(symbol)
+                if invocation_scoped =>
+            {
+                typed.invocation_operation_record_value(symbol, sources)
+            }
+            other => typed.canonical_static_record_target_value(other, sources),
+        };
     }
     let resolved_type = {
         let base = typed

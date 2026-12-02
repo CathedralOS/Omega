@@ -1208,12 +1208,25 @@ fn snapshot_boundaries_in(
     // Inference discovers a helper's condition after lowering. Every
     // demanded, readable field therefore needs its entry name, even
     // when no authored header clause named it. A selector must already
-    // be available when the formal receives its incoming storage.
+    // be available when the formal receives its incoming storage, and a
+    // referent crossing beneath a dynamic selector has no statically fixed
+    // entry descriptor coordinate.
+    let mut crossed_dynamic = false;
+    let mut referent_after_dynamic = false;
+    for &step in segments.iter().rev() {
+        if matches!(step, Segment::RuntimeIndex { .. } | Segment::Extent) {
+            crossed_dynamic = true;
+        } else if crossed_dynamic && step == Segment::Referent {
+            referent_after_dynamic = true;
+            break;
+        }
+    }
     let owner = root_kind_of(root);
     let named_entry = match owner.filter(|kind| {
-        segments.iter().all(|&step| {
-            terminal_check_tables::bindings::entry_snapshot_segment(step, *kind, values)
-        })
+        !referent_after_dynamic
+            && segments.iter().all(|&step| {
+                terminal_check_tables::bindings::entry_snapshot_segment(step, *kind, values)
+            })
     }) {
         Some(StructuralPlaceKind::Parameter { .. }) => true,
         Some(StructuralPlaceKind::BlockParameter { block, position }) => {

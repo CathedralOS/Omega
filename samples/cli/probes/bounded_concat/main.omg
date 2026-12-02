@@ -12,11 +12,13 @@ machine live(buffer: @TextBuffer) -> @[u8] in Ascii {
 machine copy(buffer: @mutable [u8; 16] in Ascii, bytes: @[u8] in Ascii, start: u64)
 requires start <= 16, bytes.length <= 16 - start
 ensures buffer in Ascii
+terminates?
 {
     transition { _ -> copying(buffer, bytes, start, 0) }
     machine copying(buffer: @mutable [u8; 16] in Ascii, bytes: @[u8] in Ascii, start: u64, index: u64)
     requires start <= 16, index <= 16
     ensures buffer in Ascii
+    terminates?
     {
         transition index < bytes.length && start + index < 16 {
             true -> writing(buffer, bytes, start, index),
@@ -26,6 +28,7 @@ ensures buffer in Ascii
     machine writing(buffer: @mutable [u8; 16] in Ascii, bytes: @[u8] in Ascii, start: u64, index: u64)
     requires start <= 16, index < 16, index < bytes.length, start + index < 16
     ensures buffer in Ascii
+    terminates?
     {
         (buffer as -Ascii)[start + index] = (bytes as -Ascii)[index];
         transition { _ -> copying(buffer, bytes, start, index + 1) }
@@ -47,7 +50,7 @@ data Main {
     hits: i32 in |numeric_policy|::Wrapping;
 }
 
-machine exercise(main: @mutable Main) {
+machine exercise(main: @mutable Main) terminates? {
     main.hits = 0 as + |numeric_policy|::Wrapping;
     main.label = Label { storage: [65u8, 49u8, 0u8, 0u8] as +Ascii, used: 2 };
     copy(@mutable main.text.storage, "Room " as +Ascii, 0);
@@ -63,7 +66,7 @@ machine exercise(main: @mutable Main) {
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() crashes? Trap {
+machine entry_start() crashes? Trap terminates? {
     let mutable entry_storage: Main;
     exercise(@mutable entry_storage);
     transition entry_storage.hits == 1 { true -> {}, false -> bad() }

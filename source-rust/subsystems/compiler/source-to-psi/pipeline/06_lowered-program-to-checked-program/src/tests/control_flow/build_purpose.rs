@@ -133,7 +133,10 @@ pub(in crate::tests) fn frontier_with_product_files(
     if (product
         .iter()
         .any(|(_, text)| text.contains("numeric_policy"))
-        || build.contains("numeric_policy"))
+        || build.contains("numeric_policy")
+        || core
+            .iter()
+            .any(|(_, _, text)| text.contains("numeric_policy")))
         && !loaded.contains(&"numeric_policy/numeric_policy.omg")
     {
         for (rel, text) in [

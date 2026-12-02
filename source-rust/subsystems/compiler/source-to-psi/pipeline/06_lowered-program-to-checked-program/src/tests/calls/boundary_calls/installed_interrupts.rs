@@ -192,6 +192,7 @@ fn specialized_generic_installer_prepares_substituted_registrar_and_slot() {
     let source = r#"use {omega}/language/core/static_interrupt.omg;
 use {omega}/language/core/interrupt.omg;
 use {omega}/language/core/layout.omg;
+use {omega}/language/core/reflect/reflect.omg as reflect;
 
 data First { lock: AtomicU32; }
 data Second { lock: AtomicU32; }
@@ -216,7 +217,7 @@ TableLayout satisfies |layout|::FixedLayout<InterruptTable> {
         |layout|::layout_plan_place_private::<TimerSlot>(base, 8)
     }
 }
-TimerSlot satisfies |layout|::PrivateCallbackSlot<InterruptTable, TableLayout, Timer::tick> {}
+TimerSlot satisfies |layout|::PrivateCallbackSlot<InterruptTable, TableLayout, |reflect|::callable(Timer::tick)> {}
 
 machine valid_table(accepted: bool, table: @InterruptTable) -> bool reaches none { accepted }
 Validator satisfies |static_interrupt|::StaticInterruptTableValidation<InterruptTable, valid_table> {
@@ -483,6 +484,7 @@ use {omega}/language/core/static_interrupt.omg;
 use {omega}/language/core/interrupt.omg;
 use {omega}/language/core/layout.omg;
 use {omega}/language/core/never.omg;
+use {omega}/language/core/reflect/reflect.omg as reflect;
 
 data InterruptContext { ticks: AtomicU32; }
 
@@ -548,8 +550,8 @@ TableLayout satisfies |layout|::FixedLayout<InterruptTable> {
         |layout|::layout_plan_place_private::<TimerSlot>(with_fatal, 16)
     }
 }
-FatalSlot satisfies |layout|::PrivateCallbackSlot<InterruptTable, TableLayout, FatalVector::enter> {}
-TimerSlot satisfies |layout|::PrivateCallbackSlot<InterruptTable, TableLayout, TimerVector::enter> {}
+FatalSlot satisfies |layout|::PrivateCallbackSlot<InterruptTable, TableLayout, |reflect|::callable(FatalVector::enter)> {}
+TimerSlot satisfies |layout|::PrivateCallbackSlot<InterruptTable, TableLayout, |reflect|::callable(TimerVector::enter)> {}
 
 boundary trait Registrar {
     machine install<
@@ -1003,6 +1005,7 @@ use {{omega}}/language/core/interrupt.omg;
 use {{omega}}/language/core/layout.omg;
 use {{omega}}/language/core/never.omg;
 use {{omega}}/language/core/static_interrupt.omg;
+use {{omega}}/language/core/reflect/reflect.omg as reflect;
 
 public data InterruptContext {{ value: u64; }}
 
@@ -1061,7 +1064,7 @@ TableLayout satisfies |layout|::FixedLayout<InterruptTable> {{
         |layout|::layout_plan_place_private::<TimerSlot>(base, 8)
     }}
 }}
-TimerSlot satisfies |layout|::PrivateCallbackSlot<InterruptTable, TableLayout, TimerVector::enter> {{}}
+TimerSlot satisfies |layout|::PrivateCallbackSlot<InterruptTable, TableLayout, |reflect|::callable(TimerVector::enter)> {{}}
 
 public machine valid_table(accepted: bool, table: @InterruptTable) -> bool reaches none {{
     !accepted || table.value == 1u64
@@ -1282,10 +1285,19 @@ fn installation_bound_boundary_callback_contract_is_accepted_on_provider_methods
     }
 
     let core = [
+        core!("access/access.omg"),
         core!("algebra.omg"),
         core!("assembly.omg"),
         core!("assembly_model.omg"),
+        core!("content.omg"),
+        core!("device.omg"),
+        core!("extent.omg"),
         core!("interrupt.omg"),
+        core!("layout.omg"),
+        core!("nat.omg"),
+        core!("option.omg"),
+        core!("reflect/reflect.omg"),
+        core!("run.omg"),
     ];
     let fixture = |impl_timer_trait: &str| {
         format!(

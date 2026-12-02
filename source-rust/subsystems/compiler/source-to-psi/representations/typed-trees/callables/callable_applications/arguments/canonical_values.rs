@@ -406,6 +406,26 @@ impl crate::source_state::TypedTrees {
         .map_err(|_| "a canonical operation record lost its finite selected-value identity")
     }
 
+    /// Like `canonical_operation_record_value`, for an invocation-scoped module
+    /// whose declarations may live in an anonymous source with no package or
+    /// toolchain owner.
+    pub fn invocation_operation_record_value(
+        &self,
+        symbol: symbols::SymbolHandle,
+        exact_sources: &[(source_text::SourceId, [u8; 32])],
+    ) -> Result<application_identity::const_value::CanonicalConstValue, &'static str> {
+        crate::source_state::type_identity::portable_machine_applications::portable_operation_record_value_in_context(
+            self,
+            symbol,
+            &crate::source_state::type_identity::identity_context::TypeIdentityContext {
+                qualification: crate::source_state::type_identity::TypeIdentityQualification::PackageQualified,
+                exact_toolchain_sources: exact_sources,
+                ..Default::default()
+            },
+        )
+        .map_err(|_| "a canonical operation record lost its finite selected-value identity")
+    }
+
     /// Describe either a named implementation or a boundary-slot view of an
     /// inherited ordinary parent as one canonical static record value.
     pub fn canonical_static_record_target_value(
@@ -416,6 +436,25 @@ impl crate::source_state::TypedTrees {
         match target {
             crate::source_state::trait_definition::StaticRecordTarget::Implementation(symbol) => {
                 self.canonical_operation_record_value(symbol, exact_sources)
+            }
+            crate::source_state::trait_definition::StaticRecordTarget::BoundarySlotView {
+                slot,
+                parent_trait,
+            } => self.canonical_boundary_slot_view_value(slot, parent_trait, exact_sources),
+        }
+    }
+
+    /// Like `canonical_static_record_target_value`, for Stage 04 preparation
+    /// and invocation-scoped modules whose implementations may live in an
+    /// anonymous source before publication mode is selected.
+    pub fn invocation_static_record_target_value(
+        &self,
+        target: crate::source_state::trait_definition::StaticRecordTarget,
+        exact_sources: &[(source_text::SourceId, [u8; 32])],
+    ) -> Result<application_identity::const_value::CanonicalConstValue, &'static str> {
+        match target {
+            crate::source_state::trait_definition::StaticRecordTarget::Implementation(symbol) => {
+                self.invocation_operation_record_value(symbol, exact_sources)
             }
             crate::source_state::trait_definition::StaticRecordTarget::BoundarySlotView {
                 slot,

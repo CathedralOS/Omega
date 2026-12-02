@@ -664,10 +664,12 @@ impl Program<'_> {
                         self.read_failure_at(refusal, data.symbol, "the data declaration")
                     })?;
                 } else if data.requires_facts.is_empty() {
-                    self.admitted_declarations.include(data.symbol);
                     self.subject_data_template(entry, data).map_err(|refusal| {
                         self.read_failure_at(refusal, data.symbol, "the generic data declaration")
                     })?;
+                    if !self.generic_templates.contains(&data.symbol) {
+                        self.admitted_declarations.include(data.symbol);
+                    }
                 } else {
                     // Its predicate is formed with the declared binders rigid;
                     // closing a caller's application supplies no such proof.
@@ -1605,10 +1607,12 @@ impl Program<'_> {
                 TypeParameterKind::Type | TypeParameterKind::Implementation => true,
                 TypeParameterKind::Const { type_reference } => {
                     parameter.bounds == crate::source_state::data::DataProperties::default()
-                        && crate::source_state::canonical_const_carrier_is_supported(
+                        && (crate::source_state::canonical_const_carrier_is_supported(
                             typed,
                             type_reference,
-                        )
+                        ) || typed
+                            .static_record_schema(type_reference, alias.symbol)
+                            .is_some())
                 }
                 _ => false,
             };

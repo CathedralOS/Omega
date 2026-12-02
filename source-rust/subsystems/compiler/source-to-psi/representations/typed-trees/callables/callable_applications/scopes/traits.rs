@@ -107,6 +107,15 @@ impl TypedTrees {
                         bound_roots.push(bound);
                     }
                 }
+                for parameter in self.trait_type_parameters(scope.declaration) {
+                    if matches!(
+                        parameter.kind,
+                        crate::source_state::data::TypeParameterKind::Const { .. }
+                    ) && let Some(bound) = scope.bound_scope(self, parameter.symbol)
+                    {
+                        bound_roots.push(bound);
+                    }
+                }
             });
         }
         roots.extend(bound_roots);

@@ -148,6 +148,13 @@ fn typed_hosted_policy(policy: &str) -> crate::source_state::TypedTrees {
         None,
         source_admission::SourceOrigin::Toolchain,
     );
+    let _indexing = add_file(
+        &library.join("core"),
+        "indexing/indexing.omg",
+        include_str!("../../../../../../../../../source/library/core/indexing/indexing.omg"),
+        None,
+        source_admission::SourceOrigin::Toolchain,
+    );
     let mut add_system = |name, text| {
         add_file(
             std::path::Path::new("system"),
@@ -1048,22 +1055,35 @@ fn runtime_record_replacement_needs_an_intact_array_and_its_actual_bound() {
         &source("let detached: Item = table.items[0];", 2),
         &["root"],
     );
-    let [Ok(RouteVerdict::FallBack(refusal))] = missing.as_slice() else {
+    let [
+        Ok(RouteVerdict::Rejected {
+            formations,
+            violations,
+            unproved,
+            unestablished,
+            conflicts,
+            exceeded,
+        }),
+    ] = missing.as_slice()
+    else {
         panic!("the inexact store cannot reconstruct a moved element: {missing:?}")
     };
-    assert_eq!(refusal.reason, RefusalReason::Unsupported);
     assert!(
-        matches!(
-            refusal.site.in_machine().unwrap().1,
-            Construct::Operation(_)
-        ),
-        "{refusal:?}"
+        formations.is_empty()
+            && violations.is_empty()
+            && unproved.is_empty()
+            && conflicts.is_empty()
+            && exceeded.is_empty(),
+        "{missing:?}"
     );
     assert!(
-        refusal
-            .detail
-            .ends_with("runtime-indexed replacement in an incomplete affine array"),
-        "{refusal:?}"
+        unestablished.iter().any(|row| {
+            matches!(row.at, Construct::Operation(_))
+                && row
+                    .detail
+                    .contains("an indexed store targets a collection with an open vacancy")
+        }),
+        "{unestablished:?}"
     );
     let unsafe_index = judged(&source("", 3), &["root"]);
     let [
@@ -1091,7 +1111,7 @@ fn runtime_record_replacement_needs_an_intact_array_and_its_actual_bound() {
     assert!(
         unproved.iter().all(|failure| matches!(
             failure.kind,
-            terminal_check_tables::obligations::ObligationKind::OperationSafety { .. }
+            terminal_check_tables::obligations::ObligationKind::CollectionRequirement { .. }
         ) && failure.cause == UnprovedCause::NoDerivation),
         "{unproved:?}"
     );

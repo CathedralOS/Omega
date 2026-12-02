@@ -1568,7 +1568,7 @@ pub(crate) fn normalize_index_expression(
         ExpressionNode::Unary(unary) => compound(
             match unary.operator {
                 crate::source_state::expression::UnaryOperator::Dereference => {
-                    return substitution::rejected(context);
+                    IndexForm::Dereference
                 }
                 crate::source_state::expression::UnaryOperator::BitwiseNot => IndexForm::BitwiseNot,
                 crate::source_state::expression::UnaryOperator::LogicalNot => IndexForm::LogicalNot,

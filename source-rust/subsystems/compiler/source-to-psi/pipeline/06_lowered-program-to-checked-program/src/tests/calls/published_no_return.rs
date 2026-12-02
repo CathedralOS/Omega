@@ -16,9 +16,9 @@ fn conformance(inline: bool, required: &str, supplied: &str, caller: &str) -> St
     };
     let target = if inline { "Stops::answer" } else { "stopped" };
     format!(
-        "trait Answer {{ machine answer() -> u32 crashes Trap {required}; }}\n\
+        "trait Answer {{ machine answer() -> u32 crashes? Trap {required}; }}\n\
          {implementation}\n\
-         machine build_entry() crashes Trap {{ let value: u32 = {target}(); {caller} }}"
+         machine build_entry() crashes? Trap {{ let value: u32 = {target}(); {caller} }}"
     )
 }
 
@@ -71,17 +71,18 @@ fn a_returning_requirement_hides_its_members_private_nonreturn() {
     }
 }
 
-/// Omitting the requirement's crash clause defers that axis to the chosen
-/// body. Hiding its non-return must still retain the actual crash route.
+/// A returning requirement that allows `crashes? Trap` still forces a caller
+/// without crash coverage to reject, even while its conformer's private
+/// guaranteed-crash body is independently accepted.
 #[test]
 fn a_hidden_body_still_contributes_its_deferred_crash_route() {
     let verdicts = judge_build_all(
-        "trait Answer { machine answer() -> u32; }\n\
-         Stops satisfies Answer { machine answer() -> u32 { crash Trap; } }\n\
+        "trait Answer { machine answer() -> u32 crashes? Trap; }\n\
+         Stops satisfies Answer { machine answer() -> u32 crashes? Trap { crash Trap; } }\n\
          machine build_entry() { let value: u32 = Stops::answer(); }",
     );
     let [Ok(RouteVerdict::Rejected { unproved, .. }), witnesses @ ..] = &verdicts[..] else {
-        panic!("the member's deferred crash still needs caller coverage");
+        panic!("the requirement's crash route still needs caller coverage");
     };
     assert!(
         unproved
@@ -134,13 +135,13 @@ fn a_dependency_body_does_not_silently_publish_nonreturn() {
         (
             "library/api.omg",
             "library",
-            "public machine stop() -> u32 crashes Trap { crash Trap; }",
+            "public machine stop() -> u32 crashes? Trap { crash Trap; }",
             [1; 32],
         ),
         (
             "client/main.omg",
             "client",
-            "machine entry() crashes Trap { let value: u32 = stop(); let next: u32 = value + 1; }",
+            "machine entry() crashes? Trap { let value: u32 = stop(); let next: u32 = value + 1; }",
             [2; 32],
         ),
     ] {

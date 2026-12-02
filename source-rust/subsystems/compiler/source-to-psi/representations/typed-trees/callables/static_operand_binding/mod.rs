@@ -217,7 +217,7 @@ impl Operand {
                                 unserved("a static record lost its exact source registry")
                             })?;
                         let value = program
-                            .canonical_static_record_target_value(target, &sources)
+                            .invocation_static_record_target_value(target, &sources)
                             .map_err(unserved)?;
                         Identity::Value(value.index_identity().ok_or(unserved(
                             "a static record lost its canonical value identity",

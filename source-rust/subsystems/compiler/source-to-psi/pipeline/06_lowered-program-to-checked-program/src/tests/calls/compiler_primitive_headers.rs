@@ -1779,7 +1779,7 @@ fn copied_or_edited_byte_observation_headers_cannot_acquire_catalog_supply() {
         env!("CARGO_MANIFEST_DIR"),
         "/../../../../../../source/library/core/byte_observation/byte_observation.omg"
     ));
-    let edited = SOURCE.replace("reaches none", "reaches none\nsuspends true");
+    let edited = SOURCE.replace("reaches none", "reaches none\nsuspends?");
     for (source, origin) in [
         (SOURCE, source_admission::SourceOrigin::User),
         (edited.as_str(), source_admission::SourceOrigin::Toolchain),
@@ -1912,7 +1912,7 @@ machine main() crashes? Trap {
         true -> done(), false -> wrong()
     }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }"#,
         "machine build_entry() {}",
         source_provenance::DependencyScope::Product,
@@ -1987,7 +1987,7 @@ machine main() crashes? Trap {
         false -> wrong()
     }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }"#,
         "machine build_entry() {}",
         source_provenance::DependencyScope::Product,
