@@ -172,15 +172,15 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     machine count_byte(main: @mutable Main)
     requires main.cursor < 16 blocks? terminates? {
         let byte: u8 = main.input[main.cursor];
-        transition byte == 65 || byte == 66 || byte == 67 || byte == 68 || byte == 82 {
-            true -> blocks? count_valid_symbol(main, byte),
+        main.cursor = main.cursor + 1;
+        transition byte in HuffmanSymbol {
+            true -> blocks? count_valid_symbol(main, byte as +HuffmanSymbol),
             _ -> blocks? fail(main)
         }
     }
 
-    machine count_valid_symbol(main: @mutable Main, byte: u8)
-    requires byte == 65 || byte == 66 || byte == 67 || byte == 68 || byte == 82 blocks? terminates? {
-        let slot: u64 = lookup_symbol(@main.alphabet, byte as +HuffmanSymbol);
+    machine count_valid_symbol(main: @mutable Main, byte: u8 in HuffmanSymbol) blocks? terminates? {
+        let slot: u64 = lookup_symbol(@main.alphabet, byte);
         transition slot < 5 {
             true -> blocks? bump_slot(main, slot),
             _ -> blocks? fail(main)
@@ -190,7 +190,6 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     machine bump_slot(main: @mutable Main, slot: u64)
     requires slot < 5 blocks? terminates? {
         record_frequency(@mutable main.frequencies, slot as +SymbolSlot);
-        main.cursor = main.cursor + 1;
         transition { _ -> blocks? count_loop(main) }
     }
 
@@ -437,7 +436,8 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         transition { _ -> blocks? fill_symbol_bits_loop(main) }
     }
 
-    machine fill_symbol_bits_loop(main: @mutable Main) blocks? terminates? {
+    machine fill_symbol_bits_loop(main: @mutable Main)
+    requires main.cursor < 5 blocks? terminates? {
         transition main.rev_index > 0 && main.rev_index <= 8 && main.walk_node < 8 && main.cursor < 5 {
             true -> blocks? write_symbol_bit(main),
             _ -> blocks? next_derive_symbol(main)
@@ -455,7 +455,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
 
     machine commit_symbol_bit(main: @mutable Main, table_idx: u64)
-    requires table_idx < 40 && main.walk_node < 8 && main.rev_index > 0 blocks? terminates? {
+    requires main.cursor < 5 && table_idx < 40 && main.walk_node < 8 && main.rev_index > 0 blocks? terminates? {
         let b: u8 in |numeric_policy|::Wrapping = main.nodes[main.walk_node].parent_bit;
         main.code_bits[table_idx] = b as - |numeric_policy|::Wrapping;
         let p: u64 in |numeric_policy|::Wrapping = main.nodes[main.walk_node].parent;
@@ -464,7 +464,8 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         transition { _ -> blocks? fill_symbol_bits_loop(main) }
     }
 
-    machine next_derive_symbol(main: @mutable Main) blocks? terminates? {
+    machine next_derive_symbol(main: @mutable Main)
+    requires main.cursor < 5 blocks? terminates? {
         main.cursor = main.cursor + 1;
         transition { _ -> blocks? derive_symbol_loop(main) }
     }
@@ -490,15 +491,14 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     machine encode_lookup(main: @mutable Main)
     requires main.cursor < 16 blocks? terminates? {
         let sym: u8 = main.input[main.cursor];
-        transition sym == 65 || sym == 66 || sym == 67 || sym == 68 || sym == 82 {
-            true -> blocks? encode_valid_symbol(main, sym),
+        transition sym in HuffmanSymbol {
+            true -> blocks? encode_valid_symbol(main, sym as +HuffmanSymbol),
             _ -> blocks? fail(main)
         }
     }
 
-    machine encode_valid_symbol(main: @mutable Main, sym: u8)
-    requires sym == 65 || sym == 66 || sym == 67 || sym == 68 || sym == 82 blocks? terminates? {
-        let slot: u64 = lookup_symbol(@main.alphabet, sym as +HuffmanSymbol);
+    machine encode_valid_symbol(main: @mutable Main, sym: u8 in HuffmanSymbol) blocks? terminates? {
+        let slot: u64 = lookup_symbol(@main.alphabet, sym);
         transition slot < 5 {
             true -> blocks? encode_symbol_init(main, slot),
             _ -> blocks? fail(main)
@@ -522,7 +522,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     machine encode_bit_check(main: @mutable Main)
     requires main.step < 5 blocks? terminates? {
         let len: u64 = main.code_lengths[main.step];
-        transition main.scan < len && main.scan < 8 {
+        transition main.step < 5 && main.scan < 8 && main.scan < len {
             true -> blocks? emit_one_bit(main),
             _ -> blocks? next_encode_byte(main)
         }
@@ -533,18 +533,20 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         let table_idx: u64 = main.step * 8 + main.scan;
         let byte_idx: u64 = main.bit_cursor / 8;
         let bit_offset: u64 = main.bit_cursor % 8;
-        transition table_idx < 40 && byte_idx < 4 && bit_offset < 8 {
+        transition main.scan < 8 && main.bit_cursor < 32 && table_idx < 40 && byte_idx < 4 && bit_offset < 8 {
             true -> blocks? pack_bit(main, table_idx, byte_idx, bit_offset),
             _ -> blocks? fail(main)
         }
     }
 
     machine pack_bit(main: @mutable Main, table_idx: u64, byte_idx: u64, bit_offset: u64)
-    requires table_idx < 40 && byte_idx < 4 && bit_offset < 8 blocks? terminates? {
+    requires main.scan < 8 && main.bit_cursor < 32 && table_idx < 40 && byte_idx < 4 && bit_offset < 8 blocks? terminates? {
         let bit: u8 = main.code_bits[table_idx];
+        main.bit_cursor = main.bit_cursor + 1;
+        main.scan = main.scan + 1;
         transition bit == 1 {
             true -> blocks? set_packed_bit(main, byte_idx, bit_offset),
-            _ -> blocks? advance_bit_cursor(main)
+            _ -> blocks? encode_bit_loop(main)
         }
     }
 
@@ -553,12 +555,6 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         let shift_amt: u8 in |numeric_policy|::Wrapping = (7 - bit_offset) as u8 + |numeric_policy|::Wrapping;
         let mask: u8 in |numeric_policy|::Wrapping = (1 as u8 + |numeric_policy|::Wrapping) << shift_amt;
         main.packed[byte_idx] = main.packed[byte_idx] | mask;
-        transition { _ -> blocks? advance_bit_cursor(main) }
-    }
-
-    machine advance_bit_cursor(main: @mutable Main) blocks? terminates? {
-        main.bit_cursor = main.bit_cursor + 1;
-        main.scan = main.scan + 1;
         transition { _ -> blocks? encode_bit_loop(main) }
     }
 
@@ -613,14 +609,14 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     requires left < 9 && right < 9 blocks? terminates? {
         let byte_idx: u64 = main.bit_cursor / 8;
         let bit_offset: u64 = main.bit_cursor % 8;
-        transition main.bit_cursor < main.total_bits && byte_idx < 4 && bit_offset < 8 {
+        transition main.bit_cursor < main.total_bits && main.bit_cursor < 32 && byte_idx < 4 && bit_offset < 8 {
             true -> blocks? read_stream_bit(main, left, right, byte_idx, bit_offset),
             _ -> blocks? fail(main)
         }
     }
 
     machine read_stream_bit(main: @mutable Main, left: u64, right: u64, byte_idx: u64, bit_offset: u64)
-    requires left < 9 && right < 9 && byte_idx < 4 && bit_offset < 8 blocks? terminates? {
+    requires main.bit_cursor < 32 && left < 9 && right < 9 && byte_idx < 4 && bit_offset < 8 blocks? terminates? {
         let shift_amt: u8 in |numeric_policy|::Wrapping = (7 - bit_offset) as u8 + |numeric_policy|::Wrapping;
         let byte_val: u8 in |numeric_policy|::Wrapping = main.packed[byte_idx];
         let bit: u8 in |numeric_policy|::Wrapping = (byte_val >> shift_amt) & 1;
