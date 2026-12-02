@@ -89,7 +89,7 @@ machine dispatch(alarm: @mutable Alarm, event: AlarmEvent) {
     machine done() {}
 }
 
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("alarm_scheduler: 5-arm case dispatch over a scripted alarm sequence (set/snooze/trigger/dismiss/cancel)");
     let mutable alarm: Alarm;
     dispatch(@mutable alarm, AlarmEvent::Set { hour: 6 as + |numeric_policy|::Saturating, minute: 30 as + |numeric_policy|::Saturating });
@@ -110,28 +110,28 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         _ -> blocks? bad_score(main)
     }
 
-    machine check_active(main: @mutable Main, alarm: @Alarm) blocks? {
+    machine check_active(main: @mutable Main, alarm: @Alarm) blocks? terminates? {
         transition alarm.active == 0 {
             true -> blocks? check_hour(main, alarm),
             _ -> blocks? bad_active(main)
         }
     }
 
-    machine check_hour(main: @mutable Main, alarm: @Alarm) blocks? {
+    machine check_hour(main: @mutable Main, alarm: @Alarm) blocks? terminates? {
         transition alarm.hour == 7 {
             true -> blocks? check_minute(main, alarm),
             _ -> blocks? bad_hour(main)
         }
     }
 
-    machine check_minute(main: @mutable Main, alarm: @Alarm) blocks? {
+    machine check_minute(main: @mutable Main, alarm: @Alarm) blocks? terminates? {
         transition alarm.minute == 0 {
             true -> blocks? good(main),
             _ -> blocks? bad_minute(main)
         }
     }
 
-    machine good(main: @mutable Main) blocks? {
+    machine good(main: @mutable Main) blocks? terminates? {
         |console|::Console::write_line("PASS: fire_count 2, alarm 7:00 inactive after the full sequence (exit 70)");
         |console|::Console::write_line("[press Enter to close]");
         let mutable pause: [u8; 256];
@@ -139,7 +139,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         |process_exit|::ProcessExit::exit_process(70);
     }
 
-    machine bad_score(main: @mutable Main) blocks? {
+    machine bad_score(main: @mutable Main) blocks? terminates? {
         |console|::Console::write_line("FAIL: fire_count*35 != 70 -- wrong fire_count (exit 71)");
         |console|::Console::write_line("[press Enter to close]");
         let mutable pause: [u8; 256];
@@ -147,7 +147,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         |process_exit|::ProcessExit::exit_process(71);
     }
 
-    machine bad_active(main: @mutable Main) blocks? {
+    machine bad_active(main: @mutable Main) blocks? terminates? {
         |console|::Console::write_line("FAIL: alarm still active after Cancel (exit 72)");
         |console|::Console::write_line("[press Enter to close]");
         let mutable pause: [u8; 256];
@@ -155,7 +155,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         |process_exit|::ProcessExit::exit_process(72);
     }
 
-    machine bad_hour(main: @mutable Main) blocks? {
+    machine bad_hour(main: @mutable Main) blocks? terminates? {
         |console|::Console::write_line("FAIL: alarm hour != 7 after second Set (exit 73)");
         |console|::Console::write_line("[press Enter to close]");
         let mutable pause: [u8; 256];
@@ -163,7 +163,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         |process_exit|::ProcessExit::exit_process(73);
     }
 
-    machine bad_minute(main: @mutable Main) blocks? {
+    machine bad_minute(main: @mutable Main) blocks? terminates? {
         |console|::Console::write_line("FAIL: alarm minute != 0 after second Set (exit 74)");
         |console|::Console::write_line("[press Enter to close]");
         let mutable pause: [u8; 256];
@@ -173,7 +173,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }
