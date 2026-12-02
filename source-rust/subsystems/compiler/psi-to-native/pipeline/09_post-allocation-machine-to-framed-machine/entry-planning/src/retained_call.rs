@@ -97,8 +97,7 @@ impl ReturningJobBridge {
 pub fn plan_returning_job_bridge(
     request: &NativeForeignBridgeRequest,
 ) -> Result<ReturningJobBridge, Error> {
-    use target::NativeTarget;
-    if ![NativeTarget::linux_x64(), NativeTarget::windows_x64()].contains(&request.target) {
+    if request.target.pointer_size != 8 || request.target.pointer_alignment != 8 {
         return Err(Error::IncompatiblePlan);
     }
     let call = &request.foreign.plan().call;
