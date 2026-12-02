@@ -469,11 +469,15 @@ pub(in crate::proofs::prove) struct ActiveCut {
 pub(in crate::proofs::prove) struct Assumptions<'a> {
     pub(in crate::proofs::prove) original: &'a [Proposition],
     pub(in crate::proofs::prove) local: Vec<&'a Proposition>,
+    /// Extra kernel assumption slots opened around the current proof node
+    /// without preparing a nested `Prover` (such as the active disjunction
+    /// branch premise while `branch` attempts direct refutation).
+    pub(in crate::proofs::prove) scoped_depth: usize,
 }
 
 impl<'source> Assumptions<'source> {
     pub(in crate::proofs::prove) fn len(&self) -> usize {
-        self.original.len() + self.local.len()
+        self.original.len() + self.local.len() + self.scoped_depth
     }
 
     pub(in crate::proofs::prove) fn iter(&self) -> impl Iterator<Item = &'source Proposition> + '_ {
