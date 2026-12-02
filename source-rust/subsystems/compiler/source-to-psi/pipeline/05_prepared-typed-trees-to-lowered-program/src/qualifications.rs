@@ -121,9 +121,15 @@ pub(crate) fn publish_access_plans(
                 continue;
             };
             if !checked.normalized.has_operation_rules()
-                && typed
+                && (typed
                     .closed_data_definition(definition.target_type)
                     .is_none()
+                    || !checked
+                        .normalized
+                        .schema
+                        .declaration()
+                        .parameter_references
+                        .is_empty())
             {
                 continue;
             }
@@ -346,25 +352,37 @@ fn establishment_routes(
                         .map_err(unavailable)?,
                 );
                 let requirement_identity = builder.intern(&callable);
+                let matches_edge = |machine_symbol| {
+                    typed.machine_by_symbol(machine_symbol).is_some_and(|machine| {
+                        typed
+                            .machine_trait_conformances(machine)
+                            .iter()
+                            .any(|edge| {
+                                edge.symbol == *trait_definition
+                                    && edge.requirement_symbol == *requirement
+                            })
+                    }) || typed.owned_conformance_realization(machine_symbol).is_some_and(
+                        |(implementation, row)| {
+                            implementation.trait_symbol == *trait_definition
+                                && row.requirement == *requirement
+                        },
+                    )
+                };
+                for (body, symbol) in source.symbols.iter() {
+                    if matches_edge(*symbol)
+                        || typed
+                            .machine_specialization(*symbol)
+                            .is_some_and(|spec| matches_edge(spec.template))
+                    {
+                        issuers.push((body, ordinal));
+                    }
+                }
                 if boundary {
                     retained.push(StructuralEstablishmentRoute::BoundaryRequirement {
                         declaration,
                         requirement_identity,
                     });
                 } else {
-                    for (body, symbol) in source.symbols.iter() {
-                        if typed.machine_by_symbol(*symbol).is_some_and(|machine| {
-                            typed
-                                .machine_trait_conformances(machine)
-                                .iter()
-                                .any(|edge| {
-                                    edge.symbol == *trait_definition
-                                        && edge.requirement_symbol == *requirement
-                                })
-                        }) {
-                            issuers.push((body, ordinal));
-                        }
-                    }
                     retained.push(StructuralEstablishmentRoute::CheckedRequirement {
                         declaration,
                         requirement_identity,

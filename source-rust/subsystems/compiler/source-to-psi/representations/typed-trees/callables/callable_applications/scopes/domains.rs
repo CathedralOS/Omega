@@ -38,14 +38,11 @@ impl CallableApplication {
             .into_iter()
             .map(|argument| self.type_reference(program, argument))
             .collect::<Result<Vec<_>, _>>()?;
-        if arguments.len()
-            != domain::index_parameters(
-                program,
-                program
-                    .domain_definition(declaration)
-                    .ok_or("applied domain lost its declaration")?,
-            )
-            .len()
+        let definition = program
+            .domain_definition(declaration)
+            .ok_or("applied domain lost its declaration")?;
+        if arguments.len() != domain::index_parameters(program, definition).len()
+            && arguments.len() != definition.index_arguments.len()
         {
             return Err("applied domain has an incomplete explicit index telescope");
         };

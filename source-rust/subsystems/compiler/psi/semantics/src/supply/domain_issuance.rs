@@ -78,14 +78,43 @@ pub(crate) fn issuer_route_authorizes(
                 application.rows.iter().any(|row| {
                     row.public_requirement_identity == *requirement_identity
                         && row.requirement_declaration == *issuer
-                        && row.realization_callable_identity == Some(declaration.callable)
+                        && (row.realization_callable_identity == Some(declaration.callable)
+                            || declaration.specialization.as_ref().is_some_and(|spec| {
+                                row.realization_callable_identity == Some(spec.template_callable)
+                            }))
                         && application.realization_callables.iter().any(|callable| {
-                            callable.source_callable_identity == declaration.callable
+                            (callable.source_callable_identity == declaration.callable
+                                || declaration.specialization.as_ref().is_some_and(|spec| {
+                                    callable.source_callable_identity == spec.template_callable
+                                }))
                                 && callable.callable
                                     == terminal_psi::TargetMachineCallable::Machine(machine.id)
                         })
                 })
             }),
-        StructuralEstablishmentRoute::BoundaryRequirement { .. } => false,
+        StructuralEstablishmentRoute::BoundaryRequirement {
+            declaration: issuer,
+            requirement_identity,
+        } => module
+            .interfaces
+            .provider_candidates
+            .iter()
+            .any(|candidate| {
+                candidate.candidate == machine.id
+                    && module
+                        .boundary_machine(candidate.boundary)
+                        .and_then(|boundary| boundary.declaration.as_ref())
+                        .is_some_and(|boundary| {
+                            let source = &boundary.source;
+                            (source.state == *issuer
+                                && (source.callable == *requirement_identity
+                                    || candidate.source_requirement_identity
+                                        == *requirement_identity))
+                                || source.specialization.as_ref().is_some_and(|spec| {
+                                    spec.template == *issuer
+                                        && spec.template_callable == *requirement_identity
+                                })
+                        })
+            }),
     }
 }

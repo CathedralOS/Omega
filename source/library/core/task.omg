@@ -94,16 +94,8 @@ public data TaskRuntimeAuthority {
     instance: u64;
 }
 
-public domain TaskRuntimeAuthority::Authorized access TaskRuntimeAuthorityAccess;
-
-public TaskRuntimeAuthorityAccess satisfies |layout|::AccessPolicy {
-    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
-    reaches none {
-        |access|::new_plan(@schema, |layout|::Issuance::Only {
-            routes: [|reflect|::callable(TaskRuntimeProvision::open)]
-        })
-    }
-}
+public domain TaskRuntimeAuthority::Authorized
+access |layout|::IssuedBy<|reflect|::callable(TaskRuntimeProvision::open)>;
 
 // Admitted entry route that binds a runtime instance to caller-supplied
 // capacity and issues its `TaskRuntimeAuthority::Authorized` handle.

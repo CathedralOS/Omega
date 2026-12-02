@@ -1011,9 +1011,25 @@ impl Program<'_> {
                 // declares no edge and gets none: "its body was checked
                 // without that authority, and a machine that relies on it
                 // rejects at its own declaration".
-                let edges = match self.typed.machine_by_symbol(machine) {
-                    Some(declared) => self.typed.machine_trait_conformances(declared),
-                    None => arena::RootRows::from_slice(&[]),
+                let matches_edge = |machine_symbol, trait_symbol, req_symbol| {
+                    self.typed
+                        .machine_by_symbol(machine_symbol)
+                        .is_some_and(|declared| {
+                            self.typed
+                                .machine_trait_conformances(declared)
+                                .iter()
+                                .any(|edge| {
+                                    edge.symbol == trait_symbol
+                                        && edge.requirement_symbol == req_symbol
+                                })
+                        })
+                        || self
+                            .typed
+                            .owned_conformance_realization(machine_symbol)
+                            .is_some_and(|(implementation, row)| {
+                                implementation.trait_symbol == trait_symbol
+                                    && row.requirement == req_symbol
+                            })
                 };
                 let routed = routes.iter().any(|route| match route {
                     DomainEstablishmentRoute::ExactMachine { machine: origin } => {
@@ -1022,12 +1038,19 @@ impl Program<'_> {
                     DomainEstablishmentRoute::CheckedRequirement {
                         trait_definition,
                         requirement,
-                    } => edges.iter().any(|edge| {
-                        edge.symbol == *trait_definition && edge.requirement_symbol == *requirement
-                    }),
-                    // A boundary requirement "additionally requires provider
-                    // selection and admission", which is not followed here.
-                    DomainEstablishmentRoute::BoundaryRequirement { .. } => false,
+                    }
+                    | DomainEstablishmentRoute::BoundaryRequirement {
+                        boundary_trait: trait_definition,
+                        requirement,
+                    } => {
+                        matches_edge(machine, *trait_definition, *requirement)
+                            || self
+                                .typed
+                                .machine_specialization(machine)
+                                .is_some_and(|spec| {
+                                    matches_edge(spec.template, *trait_definition, *requirement)
+                                })
+                    }
                 });
                 // "Naming a machine is neither trait sealing nor an implicit
                 // grant to other machines in its package." So when no route

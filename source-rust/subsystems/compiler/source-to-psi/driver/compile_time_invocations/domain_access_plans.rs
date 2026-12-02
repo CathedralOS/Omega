@@ -365,7 +365,7 @@ fn evaluate_domain(
         Some(routes) => {
             let mut checked = Vec::with_capacity(routes.len());
             for route in routes {
-                let route = authenticated_route(descriptions, route)?;
+                let route = authenticated_route(accepted, domain, plan_machine, descriptions, route)?;
                 if !checked.contains(&route) {
                     checked.push(route);
                 }

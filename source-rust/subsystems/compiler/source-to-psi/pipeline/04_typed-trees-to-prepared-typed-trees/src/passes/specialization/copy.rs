@@ -300,6 +300,9 @@ fn cast_indices_can_be_copied(
         return true;
     }
     let symbol = cast.semantic_domain_symbol;
+    if !symbol.is_valid() && cast.semantic_domain_id == semantic_vocabulary::SemanticDomainId::NULL {
+        return true;
+    }
     let Some(definition) = program.domain_definition(symbol) else {
         return false;
     };
@@ -314,7 +317,11 @@ fn cast_indices_can_be_copied(
     let written = program
         .type_reference_table
         .type_reference_handles(cast.semantic_domain_arguments);
-    let complete = [carrier, written].concat();
+    let complete = if implicit == 1 && written.len() == retained.len() {
+        written.to_vec()
+    } else {
+        [carrier, written].concat()
+    };
     domain::indexed_domain_instance_name(
         program,
         definition,

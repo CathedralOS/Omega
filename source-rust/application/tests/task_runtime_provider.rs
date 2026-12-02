@@ -4,15 +4,12 @@
 //! `TaskRuntimeAuthority::Authorized` pre-call authority, `Fixed` and `Split`
 //! storage plans, transactional `try_start` rejection, and negative twins.
 
-#[path = "support/declared_exit.rs"]
-mod declared_exit;
 #[path = "support/project.rs"]
 mod project;
 
 fn runtime_provider_program() -> &'static str {
     r#"use {omega}/language/core/activation.omg;
 use {omega}/language/core/never.omg;
-use {omega}/language/core/process_exit.omg;
 use {omega}/language/core/task.omg;
 
 machine failed() -> |never|::Never reaches none crashes? Trap { crash Trap; }
@@ -36,52 +33,81 @@ public OwnedActivationProvision satisfies |task|::TaskRuntimeProvision {
     }
 }
 
-machine run_fixed_activation<T, Arguments, const Target: |task|::TaskWorker<Arguments, T>>(
-    arguments: Arguments
+machine step_fixed_done<'back, T, Arguments, const Target: |task|::TaskWorker<Arguments, T>>(
+    ready: |activation|::ReadyActivation<'back, Arguments, T, Target, |task|::ActivationStorage::Fixed>
 ) -> T
 reaches none blocks? crashes? Trap crashes? Abort {
-    let mutable retained: [u8; 2048];
+    match blocks? |activation|::step_fixed_progress::<Arguments, T, Target>(move ready) {
+        |activation|::ActivationStep::Returned { value, retained } -> move value,
+        |activation|::ActivationStep::Parked { owner } -> failed()
+    }
+}
+
+machine run_fixed_on<'back, T, Arguments, const Target: |task|::TaskWorker<Arguments, T>>(
+    input: Arguments,
+    backing: @'back mutable [u8]
+) -> T
+reaches none blocks? crashes? Trap crashes? Abort {
     match |activation|::prepare::<Arguments, T, Target, |task|::ActivationStorage::Fixed>(
-        move arguments,
-        @mutable retained[..]
+        move input,
+        backing
     ) {
-        |activation|::ActivationPreparation::Ready { owner } -> step_fixed_done(move owner),
+        |activation|::ActivationPreparation::Ready { owner } -> blocks? step_fixed_done::<T, Arguments, Target>(move owner),
         |activation|::ActivationPreparation::Rejected { arguments, retained } -> failed()
     }
-    machine step_fixed_done<'back, T, Arguments, const Target: |task|::TaskWorker<Arguments, T>>(
-        owner: |activation|::ReadyActivation<'back, Arguments, T, Target, |task|::ActivationStorage::Fixed>
-    ) -> T
-    reaches none blocks? crashes? Trap crashes? Abort {
-        match blocks? |activation|::step_fixed_progress::<Arguments, T, Target>(move owner) {
-            |activation|::ActivationStep::Returned { value, retained } -> move value,
-            |activation|::ActivationStep::Parked { owner } -> failed()
-        }
+}
+
+machine run_fixed_activation<T, Arguments, const Target: |task|::TaskWorker<Arguments, T>>(
+    input: Arguments
+) -> T
+reaches none blocks? crashes? Trap crashes? Abort {
+    let mutable backing: [u8; 2048];
+    blocks? run_fixed_on::<T, Arguments, Target>(move input, @mutable backing[..])
+}
+
+machine step_split_done<'back, 'exec, T, Arguments, const Target: |task|::TaskWorker<Arguments, T>>(
+    ready: |activation|::ReadyActivation<'back, Arguments, T, Target, |task|::ActivationStorage::Split>,
+    execution: @'exec mutable [u8]
+) -> T
+reaches none blocks? crashes? Trap crashes? Abort {
+    match blocks? |activation|::step_split_progress::<Arguments, T, Target>(move ready, execution) {
+        |activation|::SplitActivationStep::Returned { value, retained } -> move value,
+        |activation|::SplitActivationStep::Parked { owner } -> failed(),
+        |activation|::SplitActivationStep::Rejected { owner } -> failed()
+    }
+}
+
+machine run_split_on<'back, 'exec, T, Arguments, const Target: |task|::TaskWorker<Arguments, T>>(
+    input: Arguments,
+    backing: @'back mutable [u8],
+    execution: @'exec mutable [u8]
+) -> T
+reaches none blocks? crashes? Trap crashes? Abort {
+    match |activation|::prepare::<Arguments, T, Target, |task|::ActivationStorage::Split>(
+        move input,
+        backing
+    ) {
+        |activation|::ActivationPreparation::Ready { owner } -> blocks? step_split_done::<T, Arguments, Target>(move owner, execution),
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> failed()
     }
 }
 
 machine run_split_activation<T, Arguments, const Target: |task|::TaskWorker<Arguments, T>>(
+    input: Arguments
+) -> T
+reaches none blocks? crashes? Trap crashes? Abort {
+    let mutable backing: [u8; 512];
+    let mutable exec_buf: [u8; 2048];
+    blocks? run_split_on::<T, Arguments, Target>(move input, @mutable backing[..], @mutable exec_buf[..])
+}
+
+machine run_planned_activation<T, Arguments, const Target: |task|::TaskWorker<Arguments, T>, const Plan: |task|::ActivationStorage>(
     arguments: Arguments
 ) -> T
 reaches none blocks? crashes? Trap crashes? Abort {
-    let mutable retained: [u8; 512];
-    let mutable execution: [u8; 2048];
-    match |activation|::prepare::<Arguments, T, Target, |task|::ActivationStorage::Split>(
-        move arguments,
-        @mutable retained[..]
-    ) {
-        |activation|::ActivationPreparation::Ready { owner } -> step_split_done(move owner, @mutable execution[..]),
-        |activation|::ActivationPreparation::Rejected { arguments, retained } -> failed()
-    }
-    machine step_split_done<'back, 'exec, T, Arguments, const Target: |task|::TaskWorker<Arguments, T>>(
-        owner: |activation|::ReadyActivation<'back, Arguments, T, Target, |task|::ActivationStorage::Split>,
-        execution: @'exec mutable [u8]
-    ) -> T
-    reaches none blocks? crashes? Trap crashes? Abort {
-        match blocks? |activation|::step_split_progress::<Arguments, T, Target>(move owner, execution) {
-            |activation|::SplitActivationStep::Returned { value, retained } -> move value,
-            |activation|::SplitActivationStep::Parked { owner } -> failed(),
-            |activation|::SplitActivationStep::Rejected { owner } -> failed()
-        }
+    match Plan {
+        |task|::ActivationStorage::Fixed -> blocks? run_fixed_activation::<T, Arguments, Target>(move arguments),
+        |task|::ActivationStorage::Split -> blocks? run_split_activation::<T, Arguments, Target>(move arguments)
     }
 }
 
@@ -95,10 +121,7 @@ public OwnedActivationRuntime satisfies |task|::TaskRuntime {
     ensures true reaches none
     blocks? crashes? Trap crashes? Abort {
         expect(authority.provider == 7u64 && authority.instance > 0u64);
-        let value: T = match Plan {
-            |task|::ActivationStorage::Fixed -> blocks? run_fixed_activation::<T, Arguments, Target>(move arguments),
-            |task|::ActivationStorage::Split -> blocks? run_split_activation::<T, Arguments, Target>(move arguments)
-        };
+        let value: T = blocks? run_planned_activation::<T, Arguments, Target, Plan>(move arguments);
         let task: |task|::Task<T> = |task|::Task {
             provider: authority.provider,
             activation: authority.instance,
@@ -115,22 +138,22 @@ public OwnedActivationRuntime satisfies |task|::TaskRuntime {
     ) -> |task|::StartOutcome<T, Arguments>
     ensures true reaches none
     blocks? crashes? Trap crashes? Abort {
-        match authority.provider == 7u64 && authority.instance > 0u64 {
-            false -> |task|::StartOutcome::Rejected {
+        transition authority.provider == 7u64 && authority.instance > 0u64 {
+            false -> reject(move arguments),
+            true -> blocks? accept(authority, move arguments)
+        }
+        machine reject(arguments: Arguments) -> |task|::StartOutcome<T, Arguments> reaches none {
+            |task|::StartOutcome::Rejected {
                 arguments: move arguments,
                 reason: |task|::StartRejection { code: 1i32 }
-            },
-            true -> start_ok::<T, Arguments, Target, Plan>(authority, move arguments)
+            }
         }
-        machine start_ok<T, Arguments, const Target: |task|::TaskWorker<Arguments, T>, const Plan: |task|::ActivationStorage>(
+        machine accept(
             authority: @|task|::TaskRuntimeAuthority in |task|::TaskRuntimeAuthority::Authorized,
             arguments: Arguments
         ) -> |task|::StartOutcome<T, Arguments>
         reaches none blocks? crashes? Trap crashes? Abort {
-            let value: T = match Plan {
-                |task|::ActivationStorage::Fixed -> blocks? run_fixed_activation::<T, Arguments, Target>(move arguments),
-                |task|::ActivationStorage::Split -> blocks? run_split_activation::<T, Arguments, Target>(move arguments)
-            };
+            let value: T = blocks? run_planned_activation::<T, Arguments, Target, Plan>(move arguments);
             let task: |task|::Task<T> = |task|::Task {
                 provider: authority.provider,
                 activation: authority.instance,
@@ -152,7 +175,8 @@ public OwnedActivationLifecycle satisfies |task|::TaskLifecycle {
 
     machine finish<T>(task: |task|::Task<T> in |task|::Live<T>) -> |task|::TaskOutcome<T>
     reaches none suspends? blocks? crashes? Trap crashes? Abort {
-        let { provider, activation, settlement } = move task;
+        let raw: |task|::Task<T> = move task as -Live<T>;
+        let { provider, activation, settlement } = move raw;
         expect(provider == 7u64 && activation > 0u64);
         match move settlement {
             |task|::TaskSettlement::Completed { outcome } -> move outcome,
@@ -187,7 +211,8 @@ suspends? blocks? crashes? Trap crashes? Abort {
             Job { seed: 10u32, add: 12u32 }
         );
     |task|::TaskLifecycle::request_cancel::<u32>(@t_fixed);
-    let r_fixed: u32 = match suspends? blocks? |task|::TaskLifecycle::finish::<u32>(move t_fixed) {
+    let out_fixed: |task|::TaskOutcome<u32> = suspends? blocks? |task|::TaskLifecycle::finish::<u32>(move t_fixed);
+    let r_fixed: u32 = match move out_fixed {
         |task|::TaskOutcome::Returned { value } -> value,
         |task|::TaskOutcome::Cancelled -> failed(),
         |task|::TaskOutcome::Failed { receipt } -> failed()
@@ -198,7 +223,8 @@ suspends? blocks? crashes? Trap crashes? Abort {
             authority,
             Job { seed: 7u32, add: 10u32 }
         );
-    let r_split: u32 = match suspends? blocks? |task|::TaskLifecycle::finish::<u32>(move t_split) {
+    let out_split: |task|::TaskOutcome<u32> = suspends? blocks? |task|::TaskLifecycle::finish::<u32>(move t_split);
+    let r_split: u32 = match move out_split {
         |task|::TaskOutcome::Returned { value } -> value,
         |task|::TaskOutcome::Cancelled -> failed(),
         |task|::TaskOutcome::Failed { receipt } -> failed()
@@ -214,13 +240,12 @@ suspends? blocks? crashes? Trap crashes? Abort {
         |task|::StartOutcome::Started { task } -> failed()
     };
 
-    let r_try: u32 = match blocks? |task|::TaskRuntime::try_start::<u32, Job, worker, |task|::ActivationStorage::Split>(
-        authority,
-        Job { seed: 5u32, add: 3u32 }
-    ) {
-        |task|::StartOutcome::Started { task } -> finish_u32(move task),
-        |task|::StartOutcome::Rejected { arguments, reason } -> failed()
-    };
+    let try_outcome: |task|::StartOutcome<u32, Job> =
+        blocks? |task|::TaskRuntime::try_start::<u32, Job, worker, |task|::ActivationStorage::Split>(
+            authority,
+            Job { seed: 5u32, add: 3u32 }
+        );
+    let r_try: u32 = suspends? blocks? expect_started(move try_outcome);
 
     expect(r_fixed == 42u32 && r_split == 31u32 && rejected_seed == 9u32 && r_try == 18u32);
     r_fixed +% r_split
@@ -231,9 +256,18 @@ machine verify_reject(arguments: Job, reason: |task|::StartRejection) -> u32 rea
     arguments.seed
 }
 
+machine expect_started(outcome: |task|::StartOutcome<u32, Job>) -> u32
+reaches |task|::TaskLifecycle suspends? blocks? crashes? Trap crashes? Abort {
+    transition move outcome {
+        |task|::StartOutcome::Started { task } -> finish_u32(move task),
+        |task|::StartOutcome::Rejected { arguments, reason } -> failed()
+    }
+}
+
 machine finish_u32(task: |task|::Task<u32> in |task|::Live<u32>) -> u32
 reaches |task|::TaskLifecycle suspends? blocks? crashes? Trap crashes? Abort {
-    match suspends? blocks? |task|::TaskLifecycle::finish::<u32>(move task) {
+    let out: |task|::TaskOutcome<u32> = suspends? blocks? |task|::TaskLifecycle::finish::<u32>(move task);
+    match move out {
         |task|::TaskOutcome::Returned { value } -> value,
         |task|::TaskOutcome::Cancelled -> failed(),
         |task|::TaskOutcome::Failed { receipt } -> failed()
@@ -242,14 +276,13 @@ reaches |task|::TaskLifecycle suspends? blocks? crashes? Trap crashes? Abort {
 
 public machine main()
 reaches |task|::TaskRuntimeProvision reaches |task|::TaskRuntime reaches |task|::TaskLifecycle
-reaches |process_exit|::ProcessExit
 suspends? blocks? crashes? Trap crashes? Abort {
     let authority: |task|::TaskRuntimeAuthority in |task|::TaskRuntimeAuthority::Authorized =
         |task|::TaskRuntimeProvision::open(1u64);
     let empty_authority: |task|::TaskRuntimeAuthority in |task|::TaskRuntimeAuthority::Authorized =
         |task|::TaskRuntimeProvision::open(0u64);
-    let code: u32 = suspends? blocks? run_with_authority(@authority, @empty_authority);
-    |process_exit|::ProcessExit::exit(code as i32);
+    let total: u32 = suspends? blocks? run_with_authority(@authority, @empty_authority);
+    expect(total == 73u32);
 }
 "#
 }
@@ -286,16 +319,17 @@ fn runtime_provider_build() -> String {
 fn selected_task_runtime_provider_runs_fixed_and_split_in_psi_and_native() {
     let program = runtime_provider_program();
     let build = runtime_provider_build();
-    let scratch = project::stage(
-        "task-runtime-provider",
+    let host_target = target::TargetProfile::host().target_name();
+
+    // 1. Psi execution on the host target.
+    let (psi_ok, psi_report) = project::check(
+        "psi-task-runtime-provider",
         &[("build.omg", &build), ("main.omg", program)],
+        &["run", "--target", host_target, "build.omg"],
     );
-    std::fs::write(scratch.path().join("expected_native_exit.txt"), "73\n").unwrap();
+    assert!(psi_ok, "Psi run failed:\n{psi_report}");
 
-    // 1. Native + Psi agreement on the host.
-    declared_exit::assert_declared_exit(scratch.path(), "build.omg");
-
-    // 2. Cross-target native builds across all five hosted targets.
+    // 2. Cross-target native builds across all five hosted targets + execute host native binary.
     for target in [
         "linux_x86_64",
         "linux_arm64",
@@ -303,15 +337,40 @@ fn selected_task_runtime_provider_runs_fixed_and_split_in_psi_and_native() {
         "windows_x86_64",
         "windows_arm64",
     ] {
-        let (built, diagnostic) = project::check(
+        let scratch = project::stage(
             &format!("native-task-runtime-provider-{target}"),
             &[("build.omg", &build), ("main.omg", program)],
-            &["build", "--target", target, "build.omg"],
         );
+        let output = project::omega(scratch.path(), &["build", "--target", target, "build.omg"]);
         assert!(
-            built,
-            "selected TaskRuntime provider native build failed for {target}:\n{diagnostic}"
+            output.status.success(),
+            "selected TaskRuntime provider native build failed for {target}:\n{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
         );
+        if target == host_target {
+            let exe_name = if cfg!(windows) {
+                "task_runtime_provider.exe"
+            } else {
+                "task_runtime_provider"
+            };
+            let binary = scratch
+                .path()
+                .join("build")
+                .join(target)
+                .join(exe_name);
+            let run = std::process::Command::new(&binary)
+                .stdin(std::process::Stdio::null())
+                .output()
+                .unwrap_or_else(|e| panic!("failed to run {}: {e}", binary.display()));
+            assert!(
+                run.status.success(),
+                "native executable failed with {:?}:\nstdout: {}\nstderr: {}",
+                run.status,
+                String::from_utf8_lossy(&run.stdout),
+                String::from_utf8_lossy(&run.stderr),
+            );
+        }
     }
 }
 
@@ -359,7 +418,9 @@ machine main() {}
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(
-        !output.status.success() && report.contains("authorized issuer route"),
+        !output.status.success()
+            && (report.contains("establishment routes")
+                || report.contains("authorized issuer route")),
         "casting TaskRuntimeAuthority as +Authorized outside TaskRuntimeProvision::open must be rejected:\n{report}"
     );
 

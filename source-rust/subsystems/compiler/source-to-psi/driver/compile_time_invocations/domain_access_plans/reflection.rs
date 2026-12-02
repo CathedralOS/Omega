@@ -28,21 +28,36 @@ pub(super) fn subject_schema(
     definition: &crate::source_state::domain::DomainDefinition,
     schema_type: SymbolHandle,
 ) -> Result<(SemanticSchemaGraph, BuildTimeValue, Vec<u8>), String> {
-    let subject = crate::source_state::reflection::construction::schema_subject_symbol(
-        typed,
-        definition.target_type,
-    )?;
-    let authority = crate::source_state::reflection::construction::schema_query_authority(
-        typed,
-        definition.symbol,
-        subject,
-    )?;
-    let graph =
-        crate::source_state::reflection::construction::construct_semantic_schema_graph_for_type(
+    let (subject, graph) = if !typed.data_application_is_closed(definition.target_type)
+        && let Some(data) = typed.data_application_definition(definition.target_type)
+    {
+        let graph =
+            crate::source_state::reflection::construction::construct_semantic_schema_graph_for_type(
+                typed,
+                definition.target_type,
+                crate::source_state::reflection::construction::SchemaQuery::Authored(
+                    definition.symbol,
+                ),
+            )?;
+        (data.symbol, graph)
+    } else {
+        let subject = crate::source_state::reflection::construction::schema_subject_symbol(
             typed,
             definition.target_type,
-            authority,
         )?;
+        let authority = crate::source_state::reflection::construction::schema_query_authority(
+            typed,
+            definition.symbol,
+            subject,
+        )?;
+        let graph =
+            crate::source_state::reflection::construction::construct_semantic_schema_graph_for_type(
+                typed,
+                definition.target_type,
+                authority,
+            )?;
+        (subject, graph)
+    };
     let revision =
         crate::source_state::reflection::construction::schema_subject_revision(typed, subject)?;
     // Ordinary result snapshots use the canonical record identity, not its
@@ -66,6 +81,7 @@ pub(super) fn subject_schema(
 /// One description a `reflect::callable(..)` query of this program returns,
 /// with the route it names.
 pub(super) struct Description {
+    owner: SymbolHandle,
     route: DomainEstablishmentRoute,
     callable: CallableDescription,
 }
@@ -74,7 +90,7 @@ pub(super) struct Description {
 /// queries produce. A plan's route is accepted only as one of these: the
 /// bytes alone grant nothing (`reflect.omg`, `CallableInfo`).
 pub(super) fn callable_descriptions(typed: &TypedTrees) -> Result<Vec<Description>, String> {
-    let mut descriptions = Vec::new();
+    let mut descriptions: Vec<Description> = Vec::new();
     for (expression, node) in typed.expression_table.iter_expressions() {
         let ExpressionNode::Call(call) = node else {
             continue;
@@ -150,6 +166,7 @@ pub(super) fn callable_descriptions(typed: &TypedTrees) -> Result<Vec<Descriptio
             }
         };
         descriptions.push(Description {
+            owner,
             route,
             callable: (requirement, identities),
         });
@@ -158,20 +175,61 @@ pub(super) fn callable_descriptions(typed: &TypedTrees) -> Result<Vec<Descriptio
 }
 
 /// The declaration a returned `CallableInfo` names, matched on every byte
-/// it carries.
+/// it carries. When the same toolchain source is admitted in separate scopes
+/// (such as Build and Application), narrow matching descriptions to the
+/// declaration visible to the requesting domain or its access policy.
 pub(super) fn authenticated_route(
+    typed: &TypedTrees,
+    domain: SymbolHandle,
+    plan_machine: SymbolHandle,
     descriptions: &[Description],
-    route: &CallableDescription,
+    target: &CallableDescription,
 ) -> Result<DomainEstablishmentRoute, String> {
-    let mut routes = descriptions
+    let matches: Vec<&Description> = descriptions
         .iter()
-        .filter(|description| &description.callable == route)
-        .map(|description| description.route);
-    let route = routes
-        .next()
-        .ok_or("a plan route names no callable this program describes")?;
-    if routes.any(|other| other != route) {
-        return Err("a plan route names more than one declaration".into());
+        .filter(|description| &description.callable == target)
+        .collect();
+    if matches.is_empty() {
+        return Err("a plan route names no callable this program describes".into());
     }
-    Ok(route)
+    let unique = |candidates: &[&Description]| -> Option<DomainEstablishmentRoute> {
+        let first = candidates.first()?.route;
+        candidates.iter().all(|c| c.route == first).then_some(first)
+    };
+    if let Some(route) = unique(&matches) {
+        return Ok(route);
+    }
+    let owned: Vec<&Description> = matches
+        .iter()
+        .copied()
+        .filter(|description| description.owner == domain || description.owner == plan_machine)
+        .collect();
+    if let Some(route) = unique(&owned) {
+        return Ok(route);
+    }
+    let visible_to = |author: SymbolHandle| -> Vec<&Description> {
+        let Some(span) = typed.symbols.symbol_provenance_source_span(author) else {
+            return Vec::new();
+        };
+        matches
+            .iter()
+            .copied()
+            .filter(|description| {
+                let target_symbol = match description.route {
+                    DomainEstablishmentRoute::BoundaryRequirement { requirement, .. }
+                    | DomainEstablishmentRoute::CheckedRequirement { requirement, .. } => {
+                        requirement
+                    }
+                    DomainEstablishmentRoute::ExactMachine { machine } => machine,
+                };
+                typed
+                    .symbols
+                    .source_reference_may_select_symbol(span, target_symbol)
+            })
+            .collect()
+    };
+    if let Some(route) = unique(&visible_to(domain)).or_else(|| unique(&visible_to(plan_machine))) {
+        return Ok(route);
+    }
+    Err("a plan route names more than one declaration".into())
 }
