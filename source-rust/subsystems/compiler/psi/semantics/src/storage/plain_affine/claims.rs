@@ -570,7 +570,7 @@ fn prepare_loan_completions(
     Ok(completions)
 }
 
-pub(super) enum PlacedBacking<'a> {
+pub(super) enum FieldCustody<'a> {
     Local {
         resident: &'a StructuralArgument,
         incoming: bool,
@@ -904,7 +904,7 @@ impl<'types> Flow<'types> {
         state: &mut ClaimsState,
         operation: &Operation,
         kind: terminal_psi::TerminalAccessorKind,
-        mut backing: PlacedBacking<'_>,
+        mut backing: FieldCustody<'_>,
         settled: bool,
     ) -> Result<(), Error> {
         use terminal_psi::TerminalAccessorKind as Kind;
@@ -914,7 +914,7 @@ impl<'types> Flow<'types> {
             && let Some(result) = operation.result.as_structural()
         {
             match &mut backing {
-                PlacedBacking::Local {
+                FieldCustody::Local {
                     resident,
                     incoming: false,
                 } => {
@@ -924,7 +924,7 @@ impl<'types> Flow<'types> {
                 }
                 _ => {
                     let installed = match &mut backing {
-                        PlacedBacking::Resident(slot) => slot.take(),
+                        FieldCustody::Resident(slot) => slot.take(),
                         _ => None,
                     };
                     let bindings = installed
@@ -939,8 +939,8 @@ impl<'types> Flow<'types> {
                     }
                 }
             }
-        } else if matches!(&backing, PlacedBacking::Local { resident, .. } if state.at(resident.place).any(|claim| claim.path.starts_with(&resident.path)))
-            || matches!(&backing, PlacedBacking::Resident(slot) if slot.as_ref().is_some_and(|bindings| !bindings.is_empty()))
+        } else if matches!(&backing, FieldCustody::Local { resident, .. } if state.at(resident.place).any(|claim| claim.path.starts_with(&resident.path)))
+            || matches!(&backing, FieldCustody::Resident(slot) if slot.as_ref().is_some_and(|bindings| !bindings.is_empty()))
         {
             return Err(Error::unsupported(
                 "stable access would copy or discard a resident logical claim",
@@ -959,12 +959,12 @@ impl<'types> Flow<'types> {
                         .map_err(|_| Error::malformed("stable operand ordinal overflows"))?,
                     path: claim.path.clone(),
                 });
-                if let PlacedBacking::Resident(slot) = &mut backing {
+                if let FieldCustody::Resident(slot) = &mut backing {
                     slot.get_or_insert_with(Vec::new).push(Binding {
                         claim: claim.identity,
                         path: claim.path,
                     });
-                } else if let PlacedBacking::Local {
+                } else if let FieldCustody::Local {
                     resident,
                     incoming: false,
                 } = &backing

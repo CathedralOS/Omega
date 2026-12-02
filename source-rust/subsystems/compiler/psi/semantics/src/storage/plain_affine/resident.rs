@@ -70,6 +70,18 @@ impl Contents {
         Ok(())
     }
 
+    pub(super) fn collect_runtime_selectors(&self, output: &mut Vec<semantic_vocabulary::ValueId>) {
+        for slot in self.0.keys() {
+            output.extend(
+                slot.owner
+                    .path
+                    .iter()
+                    .chain(&slot.path)
+                    .filter_map(|part| part.runtime_index().map(|(index, _)| index)),
+            );
+        }
+    }
+
     pub(super) fn vacant_owner(&self) -> Option<PlaceId> {
         self.0
             .iter()
@@ -90,19 +102,24 @@ impl Contents {
         place: PlaceId,
         path: &[StructuralPathSegment],
     ) -> Result<(), Error> {
-        let aliases = |owner: &Owner| {
-            owner.place == place && crate::structural_paths_may_overlap(&owner.path, path)
-        };
+        self.expose(true, |slot| {
+            slot.owner.place == place && crate::structural_paths_may_overlap(&slot.owner.path, path)
+        })
+    }
+
+    fn expose(&mut self, may_replace: bool, aliases: impl Fn(&Slot) -> bool) -> Result<(), Error> {
         if self
             .0
             .iter()
-            .any(|(slot, field)| aliases(&slot.owner) && *field == Field::Vacant)
+            .any(|(slot, field)| aliases(slot) && *field == Field::Vacant)
         {
             return Err(Error::unsupported(
                 "cannot hand back an extent with a vacant resident field",
             ));
         }
-        self.0.retain(|slot, _| !aliases(&slot.owner));
+        if may_replace {
+            self.0.retain(|slot, _| !aliases(slot));
+        }
         Ok(())
     }
 }
@@ -126,7 +143,8 @@ impl Analysis<'_> {
         let ty = body
             .structural_place_type(argument.place)
             .ok_or(Error::malformed("resident call operand has no type"))?;
-        self.resident_call_path(state, argument.place, &argument.path, site)?;
+        let may_replace = argument.access != StructuralAccess::SharedBorrow;
+        self.resident_call_path(state, argument.place, &argument.path, ty, may_replace, site)?;
         if state.residents.0.is_empty() {
             return Ok(());
         }
@@ -149,21 +167,11 @@ impl Analysis<'_> {
             let mut path = argument.path.clone();
             path.extend(leaf.path);
             path.push(StructuralPathSegment::Referent);
-            self.resident_call_path(state, argument.place, &path, site)?;
+            self.resident_call_path(state, argument.place, &path, ty, may_replace, site)?;
         }
         if !inventory.unknown_contents.is_empty() {
-            self.unknown_resident_handoff(state)?;
+            state.residents.expose(may_replace, |_| true)?;
         }
-        Ok(())
-    }
-
-    fn unknown_resident_handoff(&self, state: &mut State) -> Result<(), Error> {
-        if state.residents.vacant_owner().is_some() {
-            return Err(Error::unsupported(
-                "a call may observe a vacant resident field through its argument",
-            ));
-        }
-        state.residents.0.clear();
         Ok(())
     }
 
@@ -172,23 +180,54 @@ impl Analysis<'_> {
         state: &mut State,
         place: PlaceId,
         path: &[StructuralPathSegment],
+        root_type: StructuralTypeId,
+        may_replace: bool,
         site: Site,
     ) -> Result<(), Error> {
+        let may_replace = may_replace
+            && path.iter().enumerate().all(|(at, part)| {
+                *part != StructuralPathSegment::Referent
+                    || crate::runtime_structural_path_tip(self.types.iter(), root_type, &path[..at])
+                        .is_some_and(|ty| {
+                            matches!(
+                                ty.shape,
+                                StructuralTypeShape::Reference {
+                                    access: terminal_psi::exclusive_borrow_pair_pattern!(),
+                                    ..
+                                }
+                            )
+                        })
+            });
+        let expose_extent =
+            |contents: &mut Contents, owner, extent_path: &[StructuralPathSegment]| {
+                contents.expose(may_replace, |slot| {
+                    slot.owner.place == owner
+                        && crate::structural_paths_may_overlap(&slot.owner.path, extent_path)
+                })
+            };
         if !path.contains(&StructuralPathSegment::Referent) {
-            return state.residents.handoff(place, path);
+            return expose_extent(&mut state.residents, place, path);
         }
         match self.backings(state, place, path, site, None)? {
-            WindowBacking::Exact((owner, path)) => state.residents.handoff(owner, &path),
-            WindowBacking::Resident(Some(target)) => state
-                .residents
-                .handoff(target.slot.owner.place, &target.slot.owner.path),
+            WindowBacking::Exact((owner, path)) => {
+                expose_extent(&mut state.residents, owner, &path)
+            }
+            WindowBacking::Resident(Some(target)) => {
+                let target = target.slot;
+                state.residents.expose(may_replace, |slot| {
+                    slot.owner.place == target.owner.place
+                        && crate::structural_paths_may_overlap(&slot.owner.path, &target.owner.path)
+                        && (slot.carrier != target.carrier
+                            || crate::structural_paths_may_overlap(&slot.path, &target.path))
+                })
+            }
             WindowBacking::Alternatives(options) if !options.is_empty() => {
                 for (owner, path) in options {
-                    state.residents.handoff(owner, &path)?;
+                    expose_extent(&mut state.residents, owner, &path)?;
                 }
                 Ok(())
             }
-            _ => self.unknown_resident_handoff(state),
+            _ => state.residents.expose(may_replace, |_| true),
         }
     }
 
@@ -368,7 +407,7 @@ impl Analysis<'_> {
                 &mut state.claims,
                 operation,
                 accessor.kind,
-                claims::PlacedBacking::Resident(&mut installed),
+                claims::FieldCustody::Resident(&mut installed),
                 settled,
             )?;
         }

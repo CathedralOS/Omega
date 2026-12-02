@@ -693,6 +693,7 @@ impl<'a> Analysis<'a> {
             }
             if let Some(target) = target {
                 let mut selectors = Vec::new();
+                outgoing.residents.collect_runtime_selectors(&mut selectors);
                 for region in outgoing.regions.iter().flatten() {
                     region.collect_runtime_selectors(&mut selectors);
                 }

@@ -131,12 +131,25 @@ fn saved_provider_resident_returns_the_claim_written_before_reborrowing() {
 fn assert_transferred_claim(module: &terminal_psi::TerminalModule) {
     use TerminalAccessorKind::{Take, Write};
 
-    let field_operations: std::collections::BTreeMap<_, _> = module
+    let placement = module
         .access
         .access_view_plans
         .iter()
-        .flat_map(|plan| &plan.fields)
-        .flat_map(|field| &field.operations)
+        .find(|plan| plan.placement.layout().offsets.as_deref() == Some(&[24, 0, 16][..]))
+        .expect("the received view preserves the permuted Word layout");
+    let token = placement
+        .fields
+        .iter()
+        .find(|field| {
+            field
+                .operations
+                .iter()
+                .any(|operation| operation.kind == Take)
+        })
+        .expect("Word::value grants take");
+    let field_operations: std::collections::BTreeMap<_, _> = token
+        .operations
+        .iter()
         .map(|operation| (operation.boundary, operation.kind))
         .collect();
     // Match the actual static transfers within a single activation. Claim

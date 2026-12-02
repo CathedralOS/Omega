@@ -270,7 +270,7 @@ impl Analysis<'_> {
                 &mut state.claims,
                 operation,
                 accessor.kind,
-                claims::PlacedBacking::Local {
+                claims::FieldCustody::Local {
                     resident: &StructuralArgument {
                         place,
                         path,
