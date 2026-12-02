@@ -283,7 +283,7 @@ fn prepare_one_applied_implementation_argument(
         .environment();
     let scope = scope_env.retain(program).map_err(unserved)?;
     let record =
-        program.prepare_conformance_application_capture(declaration, owner, scope, &static_arg)?;
+        program.prepare_conformance_argument_capture(declaration, owner, scope, &static_arg)?;
     prepare_conformance_capture_bodies(
         program,
         owner,
