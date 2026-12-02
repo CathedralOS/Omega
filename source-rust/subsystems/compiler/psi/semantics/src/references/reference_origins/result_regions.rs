@@ -74,11 +74,13 @@ pub(crate) fn validate_input_region<'types>(
                     | terminal_psi::ByteSequenceCarrier::BoundedView { .. }
             )
         });
+    let borrowing_opaque = crate::runtime_structural_path_tip(types.clone(), root, path)
+        .is_some_and(|tip| matches!(tip.shape, StructuralTypeShape::BorrowingOpaque { .. }));
     if !inline_view {
         super::reference_origin_type(types, root, &origin)
             .ok_or("dynamic input region path has no typed endpoint")?;
     }
-    if !borrowed {
+    if !borrowed && !borrowing_opaque {
         return Err("dynamic result cannot borrow private owned parameter storage");
     }
     Ok(())

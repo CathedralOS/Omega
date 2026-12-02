@@ -369,7 +369,27 @@ impl Program<'_> {
             && let TypeReferenceNode::Named { symbol, .. } =
                 self.typed.type_reference_table.type_reference(handle)
             && symbol.is_valid()
-            && let Some((_, bound)) = self.scope.iter().find(|(binder, _)| binder == symbol)
+            && let Some((_, bound)) = self
+                .scope
+                .iter()
+                .find(|(binder, _)| binder == symbol)
+                .or_else(|| {
+                    (self.typed.symbols.get(*symbol).kind == symbols::SymbolKind::TypeParameter)
+                        .then(|| self.typed.normalized_hermetic_symbol_identity(*symbol).ok())
+                        .flatten()
+                        .and_then(|expected| {
+                            self.scope.iter().find(|(binder, _)| {
+                                self.typed.symbols.get(*binder).kind
+                                    == symbols::SymbolKind::TypeParameter
+                                    && self
+                                        .typed
+                                        .normalized_hermetic_symbol_identity(*binder)
+                                        .ok()
+                                        .as_deref()
+                                        == Some(expected.as_str())
+                            })
+                        })
+                })
         {
             return match *bound {
                 ValueType::Rigid(rigid) if !self.reading_schema => {
