@@ -599,7 +599,10 @@ pub(super) fn resident_project(
 ) -> platform_custody::temporary_directory::TemporaryDirectory {
     program::project::stage(
         "omega-resident-lifecycle",
-        &[("build.omg", RESIDENT_LIFECYCLE_BUILD), ("main.omg", source)],
+        &[
+            ("build.omg", RESIDENT_LIFECYCLE_BUILD),
+            ("main.omg", source),
+        ],
     )
 }
 

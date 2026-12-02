@@ -187,16 +187,18 @@ impl Analysis<'_> {
         let may_replace = may_replace
             && path.iter().enumerate().all(|(at, part)| {
                 *part != StructuralPathSegment::Referent
-                    || crate::runtime_structural_path_tip(self.types.iter(), root_type, &path[..at])
-                        .is_some_and(|ty| {
-                            matches!(
-                                ty.shape,
-                                StructuralTypeShape::Reference {
-                                    access: terminal_psi::exclusive_borrow_pair_pattern!(),
-                                    ..
-                                }
-                            )
+                    || !matches!(
+                        crate::runtime_structural_path_tip(
+                            self.types.iter(),
+                            root_type,
+                            &path[..at]
+                        )
+                        .map(|ty| &ty.shape),
+                        Some(StructuralTypeShape::Reference {
+                            access: StructuralAccess::SharedBorrow,
+                            ..
                         })
+                    )
             });
         let expose_extent =
             |contents: &mut Contents, owner, extent_path: &[StructuralPathSegment]| {
@@ -289,11 +291,11 @@ impl Analysis<'_> {
                 u32::try_from(position)
                     .map_err(|_| Error::malformed("resident formation position overflows"))?,
             );
-            let Some(storage) = self
-                .references
-                .as_mut()
-                .and_then(|graph| graph.location(machine, at, &query))
-            else {
+            let Some(storage) = self.references.as_mut().and_then(|graph| {
+                graph
+                    .location(machine, at, &query)
+                    .or_else(|| graph.projected_storage_location(machine, at, &query))
+            }) else {
                 return Ok(None);
             };
             let Some(path) = body.structural_place_type(storage.root).and_then(|ty| {
@@ -361,8 +363,7 @@ impl Analysis<'_> {
                 "resident transfer has an ambiguous overlap with existing field custody",
             ));
         }
-        let previous = state.residents.0.remove(&slot);
-        let vacant = matches!(previous, Some(Field::Vacant));
+        let vacant = matches!(state.residents.0.get(&slot), Some(Field::Vacant));
         if vacant && accessor.kind != Kind::Write {
             return Err(Error::Unavailable(Unavailable {
                 place,
@@ -394,11 +395,22 @@ impl Analysis<'_> {
                 ));
             }
         }
+        if accessor.kind == Kind::Take {
+            let path = canonical_affine_inline_region(self.types, accessor.schema, &slot.path)
+                .ok_or(Error::unsupported(
+                    "stable take lacks an exact resident payload path",
+                ))?;
+            if !self.check_nominal_ancestors(accessor.schema, None, &path)? {
+                return Err(Error::unsupported(
+                    "stable take crosses an intact nominal wrapper",
+                ));
+            }
+        }
         for replacement in replacements {
             self.restore_reference_leaves(state, replacement.place, &replacement.path, site)?;
             self.argument(state, replacement, site, true)?;
         }
-        let mut installed = match previous {
+        let mut installed = match state.residents.0.remove(&slot) {
             Some(Field::Installed(bindings)) => Some(bindings),
             _ => None,
         };

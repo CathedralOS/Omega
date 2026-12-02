@@ -306,18 +306,27 @@ impl<'a> Analysis<'a> {
         &mut self,
         state: &State,
         place: PlaceId,
-        mut path: &[AffineSegment],
+        path: &[AffineSegment],
     ) -> Result<bool, Error> {
         let root = self
             .root(place)?
             .ok_or(Error::malformed("nominal projection has no affine root"))?;
-        let mut declaration = lookup_structural_type(self.types, root.structural_type)
-            .ok_or(Error::malformed("nominal projection has no root type"))?;
-        let mut region = state
+        let region = state
             .regions
             .get(index(place.get())?)
             .ok_or(Error::malformed("nominal projection has no storage row"))?
             .as_ref();
+        self.check_nominal_ancestors(root.structural_type, region, path)
+    }
+
+    pub(super) fn check_nominal_ancestors(
+        &mut self,
+        root_type: StructuralTypeId,
+        mut region: Option<&Region>,
+        mut path: &[AffineSegment],
+    ) -> Result<bool, Error> {
+        let mut declaration = lookup_structural_type(self.types, root_type)
+            .ok_or(Error::malformed("nominal projection has no root type"))?;
         let block = self.position.map(|(block, _)| block);
         let mut rel = Self::relation_fn(&mut self.index_relations, self.body, block);
         while !path.is_empty() {
