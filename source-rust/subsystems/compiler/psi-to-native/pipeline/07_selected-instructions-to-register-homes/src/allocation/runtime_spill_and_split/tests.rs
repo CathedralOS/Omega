@@ -538,6 +538,7 @@ fn a_target_without_sixteen_byte_packed_moves_refuses_to_spill_a_vector() {
 /// holds another value, and is used once afterwards.
 fn pointer_live_across_pressure(
     described: bool,
+    transport: Option<(PlaceId, u32)>,
 ) -> (ValidatedTargetRegisterEnvironment, SelectedProgram) {
     let environment = environment();
     let keys = environment.selected_keys();
@@ -563,6 +564,13 @@ fn pointer_live_across_pressure(
         &[0],
     );
     let mut registers = vec![scratch(0, pointer_class, unsigned(64))];
+    if let Some((place, byte_offset)) = transport {
+        registers[0].origin = VirtualRegisterOrigin::AbiTransport {
+            instruction: pointer,
+            place,
+            byte_offset,
+        };
+    }
     for value in 1..=values {
         body.push(
             SelectedInstructionKind::MaterializeI64 {
@@ -616,7 +624,16 @@ fn pointer_live_across_pressure(
 
 #[test]
 fn a_frame_address_under_pressure_is_rematerialized_before_its_use_not_spilled() {
-    let (environment, selected) = pointer_live_across_pressure(false);
+    assert_address_recovery(None);
+}
+
+#[test]
+fn an_abi_transport_frame_address_retains_its_place_and_offset_after_recovery() {
+    assert_address_recovery(Some((PlaceId::new(13).unwrap(), 8)));
+}
+
+fn assert_address_recovery(transport: Option<(PlaceId, u32)>) {
+    let (environment, selected) = pointer_live_across_pressure(false, transport);
     assert!(matches!(
         assign(&environment, &selected),
         Err(RegisterHomeError::NoCompatibleHome { function: 0, .. })
@@ -655,9 +672,16 @@ fn a_frame_address_under_pressure_is_rematerialized_before_its_use_not_spilled()
         assert_eq!(operand.virtual_register, regenerated);
         assert_eq!(
             function.virtual_register(regenerated).unwrap().origin,
-            VirtualRegisterOrigin::InstructionScratch {
-                instruction: copy.id,
-                operand: 0,
+            match transport {
+                Some((place, byte_offset)) => VirtualRegisterOrigin::AbiTransport {
+                    instruction: copy.id,
+                    place,
+                    byte_offset,
+                },
+                None => VirtualRegisterOrigin::InstructionScratch {
+                    instruction: copy.id,
+                    operand: 0,
+                },
             }
         );
     }
@@ -669,7 +693,7 @@ fn a_frame_address_under_pressure_is_rematerialized_before_its_use_not_spilled()
 fn a_frame_address_that_a_memory_access_row_names_keeps_its_one_instruction() {
     // The row ties the address to its defining instruction's identity, which a
     // copy would not carry.
-    let (environment, selected) = pointer_live_across_pressure(true);
+    let (environment, selected) = pointer_live_across_pressure(true, None);
     assert_eq!(
         rematerialize_selected_runtime_value(
             &selected,
@@ -739,7 +763,7 @@ fn block_dominance_matches_paths_that_avoid_the_anchor() {
             }
         })
         .collect();
-    let (_, selected) = pointer_live_across_pressure(false);
+    let (_, selected) = pointer_live_across_pressure(false, None);
     let mut function = selected.plan().functions[0].clone();
     function.blocks = blocks.into();
     let dominance = BlockDominance::of_function(0, &function).unwrap();

@@ -8,7 +8,7 @@ use selected_instructions::{
     SelectedInstructionProvenance, SelectedStructuralTransport, SelectedValueTransport,
     VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
 };
-use semantic_vocabulary::{ScalarType, ValueId};
+use semantic_vocabulary::{PlaceId, ScalarType, ValueId};
 
 use super::RuntimeRematerializationError;
 use crate::allocation::ValidatedSelectedAnalysis;
@@ -25,6 +25,7 @@ use crate::allocation::rewrites::selected_operands::selected_operand;
 pub(crate) enum Lineage {
     Value(ValueId),
     Scratch,
+    AbiTransport { place: PlaceId, byte_offset: u32 },
 }
 
 pub(crate) struct Admission<'source> {
@@ -64,6 +65,11 @@ pub(crate) fn admit<'source>(
         VirtualRegisterOrigin::InstructionScratch { instruction, .. } => {
             (instruction, Lineage::Scratch)
         }
+        VirtualRegisterOrigin::AbiTransport {
+            instruction,
+            place,
+            byte_offset,
+        } => (instruction, Lineage::AbiTransport { place, byte_offset }),
         _ => return Err(RuntimeRematerializationError::UnsupportedValue),
     };
     if victim.entry_fixed_view.is_some() {
@@ -399,6 +405,13 @@ pub(crate) fn materialization(
                     instruction,
                     source_value,
                 },
+                Lineage::AbiTransport { place, byte_offset } => {
+                    VirtualRegisterOrigin::AbiTransport {
+                        instruction,
+                        place,
+                        byte_offset,
+                    }
+                }
                 Lineage::Scratch => VirtualRegisterOrigin::InstructionScratch {
                     instruction,
                     operand: row_operand.operand,
