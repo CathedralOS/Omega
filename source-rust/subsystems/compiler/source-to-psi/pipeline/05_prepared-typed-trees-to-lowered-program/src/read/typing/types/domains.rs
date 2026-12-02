@@ -21,6 +21,15 @@ impl<'t> Program<'t> {
     ) -> Checked<&'t crate::source_state::domain::DomainDefinition> {
         let scope = self.source_scope.as_ref();
         if self.reading_schema || self.is_generic_check_form() {
+            if self.scope.iter().any(|(binder, value)| {
+                matches!(value, ValueType::Rigid(_)) && !scope.rigid_parameters.contains(binder)
+            }) {
+                let mut extended = scope.clone();
+                extended.rigid_parameters.extend(self.scope.iter().filter_map(
+                    |(binder, value)| matches!(value, ValueType::Rigid(_)).then_some(*binder),
+                ));
+                return self.domain_theory_in_scope(id, domain, Some(&extended));
+            }
             return self.domain_theory_in_scope(id, domain, Some(scope));
         }
         // An erased package can retain Resident<P, S> on its stored carrier.
@@ -572,9 +581,25 @@ impl Program<'_> {
             let schema_scope = typed
                 .domain_application(domain.declaration, domain.identity)
                 .filter(|application| !application.is_closed)
-                .map(|_| crate::read::traits::RequirementTypeScope {
-                    values: self.scope.clone(),
-                    source: self.source_scope.clone(),
+                .map(|_| {
+                    let source = if self.scope.iter().any(|(binder, value)| {
+                        matches!(value, ValueType::Rigid(_))
+                            && !self.source_scope.rigid_parameters.contains(binder)
+                    }) {
+                        let mut extended = (*self.source_scope).clone();
+                        extended.rigid_parameters.extend(self.scope.iter().filter_map(
+                            |(binder, value)| {
+                                matches!(value, ValueType::Rigid(_)).then_some(*binder)
+                            },
+                        ));
+                        std::sync::Arc::new(extended)
+                    } else {
+                        self.source_scope.clone()
+                    };
+                    crate::read::traits::RequirementTypeScope {
+                        values: self.scope.clone(),
+                        source,
+                    }
                 });
             let content_projection = self.form_content_projection(id, declaration, plain)?;
             self.declared_domains.push(crate::read::DeclaredDomain {
