@@ -69,6 +69,7 @@ struct StaticClauseBindings {
 pub(in crate::read) struct UnfoldedCall {
     pub(in crate::read) qualifications: Vec<(usize, Qualification)>,
     pub(in crate::read) machine: SymbolHandle,
+    pub(in crate::read) entry_state: SymbolHandle,
     pub(in crate::read) bound: Vec<(SymbolHandle, ScalarTerm)>,
     pub(in crate::read) type_scope: Vec<(SymbolHandle, ValueType)>,
     pub(in crate::read) type_sources: Vec<(
@@ -79,6 +80,7 @@ pub(in crate::read) struct UnfoldedCall {
     pub(in crate::read) actual_places: Vec<(PlaceId, Vec<CanonicalStructuralPathSegment>)>,
     pub(in crate::read) formal_fields: bool,
     pub(in crate::read) requires: Vec<crate::source_state::expression::ExpressionHandle>,
+    pub(in crate::read) ensures: Vec<crate::source_state::expression::ExpressionHandle>,
     pub(in crate::read) body: crate::source_state::expression::ExpressionHandle,
     pub(in crate::read) result: ValueType,
 }
@@ -132,6 +134,53 @@ impl Program<'_> {
             self.admitted_bodies.include(unfolding.machine);
         }
         read.map(|result| (result, unfolding.used))
+    }
+
+    /// Complete operators in an unfolded machine's `ensures` clauses when the
+    /// callee is not separately admitted as a closed machine (for example,
+    /// during storage-metadata reading or generic unfolding). Preserves the
+    /// body's argument-usage flags and outer clause-call queue.
+    pub(in crate::read) fn read_unfolded_ensures(
+        &mut self,
+        id: MachineId,
+        callee: &ClauseScope<'_>,
+        entry_state: SymbolHandle,
+        result: ValueType,
+        ensures: &[crate::source_state::expression::ExpressionHandle],
+    ) -> Checked<()> {
+        if ensures.is_empty() {
+            return Ok(());
+        }
+        let result_term = match result {
+            ValueType::Scalar(scalar_type, qualification) => ResultTerm::Named(
+                semantic_vocabulary::ValueId::new(1).expect("1 is nonzero"),
+                scalar_type,
+                qualification,
+            ),
+            value_type @ ValueType::Record(_, _, _) => ResultTerm::Structural(
+                crate::read::contracts::formal_place(id, callee.slots, callee.slots.len())?,
+                value_type,
+            ),
+            ValueType::Rigid(_) => ResultTerm::Absent("result of a rigid type"),
+        };
+        let exit_callee = ClauseScope {
+            owner: entry_state,
+            result: result_term,
+            ..*callee
+        };
+        let saved_used = self.unfolding_calls.last().map(|frame| frame.used.clone());
+        let saved_calls = self.reading_clause_calls.replace(Vec::new());
+        let outcome = (|| {
+            for &expr in ensures {
+                let _ = self.clause(id, &exit_callee, expr)?;
+            }
+            Ok(())
+        })();
+        self.reading_clause_calls = saved_calls;
+        if let (Some(frame), Some(used)) = (self.unfolding_calls.last_mut(), saved_used) {
+            frame.used = used;
+        }
+        outcome
     }
 
     pub(in crate::read) fn use_unfolded_argument(
@@ -341,6 +390,7 @@ impl Program<'_> {
             }
         }
         let mut requires = Vec::new();
+        let mut ensures = Vec::new();
         for contract in typed
             .machine_contracts(declaration)
             .iter()
@@ -349,6 +399,11 @@ impl Program<'_> {
             if contract.kind == crate::source_state::signature::SignatureContractKind::Ensures
                 && contract.binding.is_none()
             {
+                for fact in typed.proof_facts.span_or_empty(contract.facts) {
+                    if let Some(&expr) = fact.as_expression() {
+                        ensures.push(expr);
+                    }
+                }
                 continue;
             }
             if contract.kind != crate::source_state::signature::SignatureContractKind::Requires
@@ -390,6 +445,7 @@ impl Program<'_> {
         let has_place_param = !callee_slots.is_empty();
         Ok(UnfoldedCall {
             machine,
+            entry_state: state.symbol,
             bound,
             type_scope,
             type_sources,
@@ -398,6 +454,7 @@ impl Program<'_> {
             actual_places,
             formal_fields: has_place_param,
             requires,
+            ensures,
             body,
             result,
         })

@@ -904,6 +904,15 @@ fn order_with_closed_endpoint(
     (left.integer_value().is_some() || right.integer_value().is_some()).then_some(order)
 }
 
+fn math_order_with_closed_endpoint(
+    proposition: &Proposition,
+) -> Option<(bool, &IntegerMathTerm, &IntegerMathTerm)> {
+    let order @ (_, left, right) = ordering::premise_order::math_order(proposition)?;
+    (matches!(left, IntegerMathTerm::IntegerLiteral(_))
+        || matches!(right, IntegerMathTerm::IntegerLiteral(_)))
+    .then_some(order)
+}
+
 /// Chains `a R b` and `b R' c` into `a R'' c`, strict when either step is.
 fn chain(first: ProofNode, second: ProofNode) -> Result<ProofNode, Unproven> {
     let (Some((first_strict, left, _)), Some((second_strict, _, right))) =

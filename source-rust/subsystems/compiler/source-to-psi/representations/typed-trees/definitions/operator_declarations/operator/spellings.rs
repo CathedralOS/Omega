@@ -551,12 +551,17 @@ pub(super) fn operand_bindings_with_indexed_collection(
     operand_types: &[OperandType],
     indexed_collection: bool,
 ) -> Option<OperatorOperandBindings> {
+    let shift_partner_landing = matches!(
+        operator.spelling,
+        Some(OperatorSpelling::ShiftLeft | OperatorSpelling::ShiftRight)
+    );
     operand_bindings_for_signature(
         program,
         program.operator_parameters(operator),
         program.operator_type_parameters(operator),
         operand_types,
         indexed_collection,
+        shift_partner_landing,
         None,
     )
 }
@@ -569,6 +574,7 @@ pub(super) fn operand_bindings_for_signature(
     type_parameters: arena::RootRows<'_, crate::source_state::data::TypeParameter>,
     operand_types: &[OperandType],
     indexed_collection: bool,
+    shift_partner_landing: bool,
     trait_scope: Option<&crate::source_state::trait_definition::AppliedTraitScope<'_>>,
 ) -> Option<OperatorOperandBindings> {
     if parameters.len() != operand_types.len() {
@@ -628,20 +634,66 @@ pub(super) fn operand_bindings_for_signature(
                 && (direct_match && !collection && left == actual && right == expected
                     || qualifications_match(program, actual, expected, &bindings, &const_bindings))
         });
+    // An anonymous shift operand lands to the typed partner's carrier
+    // (numeric_values.md, "Policy operators"). Bind an otherwise-unbound
+    // unqualified shift-operand type parameter to that carrier before
+    // checking anonymous literal landing and closing the application.
+    if matches && shift_partner_landing {
+        let partner = match operand_types {
+            [OperandType::Reference(known), OperandType::Unknown] => Some((*known, 1usize)),
+            [OperandType::Unknown, OperandType::Reference(known)] => Some((*known, 0usize)),
+            _ => None,
+        };
+        if let Some((known, anonymous_slot)) = partner
+            && let Some(expected) = normalized_operand_parameters(parameters).nth(anonymous_slot)
+            && let TypeReferenceNode::Named { symbol, .. } = program
+                .type_reference_table
+                .type_reference(expected.type_reference)
+            && type_parameters.iter().any(|parameter| {
+                parameter.symbol == *symbol
+                    && matches!(
+                        parameter.kind,
+                        crate::source_state::data::TypeParameterKind::Type
+                    )
+            })
+            && !bindings.iter().any(|(bound, _)| bound == symbol)
+        {
+            let mut carrier = known;
+            while let TypeReferenceNode::Constrained { base_type, .. } =
+                program.type_reference_table.type_reference(carrier)
+            {
+                carrier = *base_type;
+            }
+            if accepts_anonymous_integer_carrier(program, carrier) {
+                bindings.push((*symbol, carrier));
+            }
+        }
+    }
     // Missing numeric syntax supplies a carrier only. Check it after
     // inference, so a formal `T` uses the known partner's substitution
     // but a qualified formal can never manufacture a domain on a literal.
-    let numeric_operands_match = matches && operand_types.iter().zip(normalized_operand_parameters(parameters)).all(|(actual, expected)| {
-        let reference = || plain_parameter_type(program, expected.type_reference, &bindings);
-        match actual {
-            OperandType::Reference(_) => true,
-            OperandType::Unknown => reference().is_some_and(|reference| {
-                program.primitive_type_reference(reference).is_some_and(|primitive| primitive.accepts_integer_literal() || primitive.accepts_float_literal())
-                    || matches!(program.type_reference_table.type_reference(reference), TypeReferenceNode::Named {symbol, ..} if matches!(program.symbols.builtin_type_atom(*symbol), Some(symbols::BuiltinTypeAtom::Int | symbols::BuiltinTypeAtom::UInt)))
-            }),
-            OperandType::Primitive(actual) => reference().and_then(|reference| program.primitive_type_reference(reference)) == Some(*actual),
-        }
-    });
+    let numeric_operands_match = matches
+        && operand_types
+            .iter()
+            .zip(normalized_operand_parameters(parameters))
+            .all(|(actual, expected)| {
+                let reference =
+                    || plain_parameter_type(program, expected.type_reference, &bindings);
+                match actual {
+                    OperandType::Reference(_) => true,
+                    OperandType::Unknown => reference().is_some_and(|reference| {
+                        accepts_anonymous_integer_carrier(program, reference)
+                            || program
+                                .primitive_type_reference(reference)
+                                .is_some_and(|primitive| primitive.accepts_float_literal())
+                    }),
+                    OperandType::Primitive(actual) => {
+                        reference()
+                            .and_then(|reference| program.primitive_type_reference(reference))
+                            == Some(*actual)
+                    }
+                }
+            });
     if !numeric_operands_match
         || !bindings_satisfy_known_multiplicities(program, type_parameters, &bindings)
     {
@@ -653,6 +705,24 @@ pub(super) fn operand_bindings_for_signature(
         types: bindings.split_off(supplied),
         constants: const_bindings,
     })
+}
+
+fn accepts_anonymous_integer_carrier(program: &TypedTrees, reference: TypeReferenceHandle) -> bool {
+    program
+        .primitive_type_reference(reference)
+        .is_some_and(|primitive| primitive.accepts_integer_literal())
+        || matches!(
+            program.type_reference_table.type_reference(reference),
+            TypeReferenceNode::Named { symbol, .. }
+                | TypeReferenceNode::Generic {
+                    base_symbol: symbol,
+                    ..
+                }
+                if matches!(
+                    program.symbols.builtin_type_atom(*symbol),
+                    Some(symbols::BuiltinTypeAtom::Int | symbols::BuiltinTypeAtom::UInt)
+                )
+        )
 }
 
 fn plain_parameter_type(

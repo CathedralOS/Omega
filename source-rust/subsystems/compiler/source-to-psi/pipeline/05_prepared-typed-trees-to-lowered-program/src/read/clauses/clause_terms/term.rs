@@ -2594,6 +2594,10 @@ impl Program<'_> {
             }
             Ok(())
         };
+        let admit_closed_callee_for_ensures = !unfolded.ensures.is_empty()
+            && self.type_purpose != crate::read::storage_metadata::TypePurpose::StorageDescription
+            && unfolded.type_scope.is_empty();
+        let unfolded_machine = unfolded.machine;
         let saved_scope = self.scope.clone();
         self.scope.extend(unfolded.type_scope.iter().copied());
         let next_source_scope = self.extended_source_scope(unfolded.type_sources);
@@ -2683,6 +2687,15 @@ impl Program<'_> {
                         Ok(value)
                     }
                 }?;
+                if !admit_closed_callee_for_ensures && !unfolded.ensures.is_empty() {
+                    program.read_unfolded_ensures(
+                        id,
+                        &callee,
+                        unfolded.entry_state,
+                        unfolded.result,
+                        &unfolded.ensures,
+                    )?;
+                }
                 remap_calls(
                     &mut program.reading_clause_calls,
                     body_calls_before,
@@ -2694,6 +2707,9 @@ impl Program<'_> {
         self.source_scope = saved_source_scope;
         self.scope = saved_scope;
         let (term, used) = unfolded_read?;
+        if admit_closed_callee_for_ensures {
+            self.machine(unfolded_machine)?;
+        }
         // A scalar term still contains each used argument. Reading a
         // predicate may discard a branch, so all its arguments must form.
         self.retain_term_formation(

@@ -35,6 +35,19 @@ impl Prover<'_> {
         ))
     }
 
+    pub(in crate::proofs::prove) fn lowered_math_scalar_relation(
+        &mut self,
+        goal: &Proposition,
+    ) -> Option<ProofNode> {
+        let math_goal = proof_admission::lift_fixed_integer_relation(goal)?;
+        let math_proof = self.prove_direct_subgoal(&math_goal).ok()?;
+        Some(proof_admission::restate_integer_relation(
+            goal.clone(),
+            math_proof,
+            self.assumptions.len(),
+        ))
+    }
+
     /// Prove a mathematical integer bound on `Quotient(dividend, divisor)` or
     /// `Remainder(dividend, divisor)` from proved lower/upper bounds on
     /// `dividend`, checked by the kernel's `ClosedIntegerRelation`.

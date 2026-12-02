@@ -100,7 +100,10 @@ impl<'a> Prover<'a> {
             {
                 local_has_order = true;
             }
-            if fact.axiom.is_some() || order_with_closed_endpoint(fact.proposition()).is_none() {
+            if fact.axiom.is_some()
+                || (order_with_closed_endpoint(fact.proposition()).is_none()
+                    && math_order_with_closed_endpoint(fact.proposition()).is_none())
+            {
                 continue;
             }
             let proposition = fact.proposition().clone();
@@ -657,7 +660,9 @@ impl<'a> Prover<'a> {
         part: &Proposition,
         goal: &Proposition,
     ) -> Option<ProofNode> {
-        if order_with_closed_endpoint(part).is_some() {
+        if order_with_closed_endpoint(part).is_some()
+            || math_order_with_closed_endpoint(part).is_some()
+        {
             let local = node(
                 part.clone(),
                 ProofRule::Assumption {
@@ -728,23 +733,50 @@ impl<'a> Prover<'a> {
         evidence: impl FnOnce(&[Fact], &mut ProofSearchActivity) -> Option<ProofNode>,
         goal: &Proposition,
     ) -> Option<ProofNode> {
-        let (strict, left, right) = order_with_closed_endpoint(relation)?;
+        if let Some((strict, left, right)) = order_with_closed_endpoint(relation) {
+            let (left, right) = (left.clone(), right.clone());
+            let opposite = if strict {
+                Proposition::LessOrEqual(right.clone(), left.clone())
+            } else {
+                Proposition::LessThan(right.clone(), left.clone())
+            };
+            let opposite = self.prove_direct(&opposite).ok()?;
+            // A failed opposite search cannot use the local proof tree. Build
+            // it only here, from the same facts and with the same conclusion.
+            let local = evidence(&self.facts, self.activity)?;
+            let false_relation = if left.integer_value().is_some() {
+                chain(local, opposite).ok()?
+            } else {
+                chain(opposite, local).ok()?
+            };
+            return Some(ex_falso(self.at_literals(false_relation)?, goal));
+        }
+        let (strict, left, right) = math_order_with_closed_endpoint(relation)?;
         let (left, right) = (left.clone(), right.clone());
         let opposite = if strict {
-            Proposition::LessOrEqual(right.clone(), left.clone())
+            Proposition::IntegerMathLessOrEqual(right.clone(), left.clone())
         } else {
-            Proposition::LessThan(right.clone(), left.clone())
+            Proposition::IntegerMathLessThan(right.clone(), left.clone())
         };
         let opposite = self.prove_direct(&opposite).ok()?;
-        // A failed opposite search cannot use the local proof tree. Build
-        // it only here, from the same facts and with the same conclusion.
         let local = evidence(&self.facts, self.activity)?;
-        let false_relation = if left.integer_value().is_some() {
-            chain(local, opposite).ok()?
+        let false_relation = if matches!(left, IntegerMathTerm::IntegerLiteral(_)) {
+            chain_math(local, opposite)?
         } else {
-            chain(opposite, local).ok()?
+            chain_math(opposite, local)?
         };
-        Some(ex_falso(self.at_literals(false_relation)?, goal))
+        let negation = self.closed(Proposition::Implication {
+            premise: Box::new(false_relation.conclusion.clone()),
+            conclusion: Box::new(Proposition::Falsehood),
+        })?;
+        let absurd = node(
+            Proposition::Falsehood,
+            ProofRule::ImplicationElimination {
+                implication: Box::new(negation),
+                premise: Box::new(false_relation),
+            },
+        );
+        Some(ex_falso(absurd, goal))
     }
 
     /// `relation` restated so that both its endpoints are plain literals.

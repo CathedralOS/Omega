@@ -327,9 +327,12 @@ impl<'a> Prover<'a> {
                 }
                 let strict = matches!(goal, Proposition::LessThan(..));
                 self.compare(left, right, strict).or_else(|detail| {
-                    (!self.floor_only())
-                        .then(|| self.linear_order(goal))
-                        .flatten()
+                    self.lowered_math_scalar_relation(goal)
+                        .or_else(|| {
+                            (!self.floor_only())
+                                .then(|| self.linear_order(goal))
+                                .flatten()
+                        })
                         .ok_or(detail)
                 })
             }
@@ -381,20 +384,16 @@ impl<'a> Prover<'a> {
                 }
                 let binders = self.width_binders();
                 let width = |value| binders.contains(&value);
-                if arithmetic::widths::mentions_parameter_width(left, &width)
+                let width_failure = if arithmetic::widths::mentions_parameter_width(left, &width)
                     || arithmetic::widths::mentions_parameter_width(right, &width)
                 {
-                    if let Ok(proof) = self.width_goal(left, right) {
-                        return Ok(proof);
+                    match self.width_goal(left, right) {
+                        Ok(proof) => return Ok(proof),
+                        Err(detail) => Some(detail),
                     }
-                    if let Some(proof) = self
-                        .by_transport(goal)
-                        .or_else(|| self.quotient_or_remainder_order(goal))
-                    {
-                        return Ok(proof);
-                    }
-                    return self.width_goal(left, right);
-                }
+                } else {
+                    None
+                };
                 if let Some(proof) = self.carrier_order(goal) {
                     return Ok(proof);
                 }
@@ -418,7 +417,7 @@ impl<'a> Prover<'a> {
                     (!self.floor_only())
                         .then(|| self.linear_order(goal))
                         .flatten()
-                        .ok_or(detail)
+                        .ok_or(width_failure.unwrap_or(detail))
                 })
             }
             Proposition::IntegerMathEqual(left, right) => {

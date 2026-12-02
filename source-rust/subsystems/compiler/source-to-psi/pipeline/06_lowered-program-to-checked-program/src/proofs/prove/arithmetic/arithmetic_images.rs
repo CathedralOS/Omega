@@ -288,10 +288,16 @@ impl<'a> Prover<'a> {
                 return Ok((self.shift_left_image(value, count, direction), None));
             }
             IntegerMathTerm::MathValue { source_type, value } => {
-                return Ok((
-                    self.value_image(*source_type, *value, term, direction),
-                    None,
-                ));
+                let interval = self.value_image(*source_type, *value, term, direction);
+                if interval.as_ref().is_ok_and(|image| {
+                    preferred.is_some_and(|limit| {
+                        super::mathematical_bounds::image_satisfies(image, limit, direction)
+                    })
+                }) {
+                    return Ok((interval, None));
+                }
+                let related = self.related_image(None, term, direction, preferred);
+                return Ok((interval, related));
             }
             IntegerMathTerm::IntegerLiteral(_) => {
                 let bound = self
