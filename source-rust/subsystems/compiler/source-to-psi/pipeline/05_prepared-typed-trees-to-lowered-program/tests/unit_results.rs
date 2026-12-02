@@ -57,10 +57,10 @@ public machine add(writer: @mutable Writer, out: @mutable [u8], pixels: @[u8], c
 fn siblings(result: &str) -> String {
     format!(
         "machine read_symbol(bits: u64, code: u64, length: u32, limit: u32, first: u64, \
-            count: u64, index: u64, offset: u64, table: u64) -> u64 {{
+            count: u64, index: u64, offset: u64, table: u64) -> u64 terminates? {{
     transition {{ _ -> walk(bits, code, length, limit, first, count, index, offset, table) }}
     machine walk(bits: u64, code: u64, length: u32, limit: u32, first: u64, count: u64, \
-            index: u64, offset: u64, table: u64) -> u64 {{
+            index: u64, offset: u64, table: u64) -> u64 terminates? {{
         transition length < limit {{
             true -> step(bits, code, length, limit, first, count, index, offset, table, 1u64),
             false -> table,
@@ -68,6 +68,7 @@ fn siblings(result: &str) -> String {
     }}
     machine step(bits: u64, code: u64, length: u32, limit: u32, first: u64, count: u64, \
             index: u64, offset: u64, table: u64, bit: u64){result}
+    terminates?
     requires length < limit {{
         transition {{ _ -> walk(bits, code, length + 1u32, limit, first, count, index, offset, \
             bit) }}

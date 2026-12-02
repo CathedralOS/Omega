@@ -186,14 +186,14 @@ fn routed(callee: &str, caller: &str) -> String {
 
 /// `routed` may abort when its `y` is 0 and may trap. Its call in `outer`
 /// passes `plain(a)` and `b`, and owes coverage for each cause at that call,
-/// with the abort guard over `b`. A caller that declares `crashes none`
-/// covers neither and is rejected for the abort; a callee that declares
-/// `crashes none` is owed nothing.
+/// with the abort guard over `b`. A caller that publishes no crash routes
+/// covers neither and is rejected for the abort; a callee that publishes no
+/// crash routes is owed nothing.
 #[test]
 fn a_call_owes_coverage_for_each_route_of_its_callee() {
     let program = Program::of(&routed(
-        "crashes Abort y == 0 crashes Trap",
-        "crashes Abort crashes Trap",
+        "crashes? Abort y == 0 crashes? Trap",
+        "crashes? Abort crashes? Trap",
     ));
     let lowered = program.lower();
     let outer = lowered.machine("outer");
@@ -236,14 +236,14 @@ fn a_call_owes_coverage_for_each_route_of_its_callee() {
     );
     program.judged(|_| {}).accepted();
 
-    let uncovered = Program::of(&routed("crashes Abort y == 0", "crashes none"));
+    let uncovered = Program::of(&routed("crashes? Abort y == 0", ""));
     let rejection = uncovered.judged(|_| {}).rejected();
     assert_eq!(
         rejection.unproved,
         ["CrashCoverage { site: Operation(OperationId(2)), cause: Abort }"]
     );
 
-    let calm = Program::of(&routed("crashes none", "crashes none"));
+    let calm = Program::of(&routed("", ""));
     assert_eq!(owed(&calm.lower(), "outer"), []);
     calm.judged(|_| {}).accepted();
 }

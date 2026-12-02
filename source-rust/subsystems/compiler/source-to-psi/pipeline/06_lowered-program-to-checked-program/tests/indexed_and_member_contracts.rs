@@ -205,7 +205,7 @@ fn a_boundary_call_is_judged_by_the_selected_members_reach() {
 }
 
 /// The callee `maybe_zero` crashes exactly when the element its caller
-/// selects is zero (`crashes Trap items[index] == 0`). A public caller that
+/// selects is zero (`crashes? Trap items[index] == 0`). A public caller that
 /// publishes no crash route must show the call never takes it: its own
 /// `requires items[index] == 7` says so, and without that requirement the
 /// call is refused. The guard reads the caller's array at the call, as a
@@ -214,9 +214,9 @@ fn a_boundary_call_is_judged_by_the_selected_members_reach() {
 #[test]
 fn a_crash_guard_reads_the_element_its_caller_selects() {
     let callee = "machine maybe_zero(items: @[u64; 2], index: u64) -> u64 \
-        requires index < 2 crashes Trap items[index] == 0 \
+        requires index < 2 crashes? Trap items[index] == 0 \
         { transition items[index] == 0 { true -> bad(), false -> (items[index]) } \
-          machine bad() -> u64 { crash Trap; } }";
+          machine bad() -> u64 crashes Trap { crash Trap; } }";
     let caller = |requires: &str| {
         format!(
             "{callee} public machine read_seven(items: @[u64; 2], index: u64) -> u64 \
@@ -229,7 +229,7 @@ fn a_crash_guard_reads_the_element_its_caller_selects() {
 
     // A guard describes invocation entry, so it still cannot name `result`.
     let result =
-        rejected("machine f(items: @[u64; 2]) -> u64 crashes Trap result == 0 { items[0] }");
+        rejected("machine f(items: @[u64; 2]) -> u64 crashes? Trap result == 0 { items[0] }");
     assert!(
         result.contains("contract result in an entry clause"),
         "{result}"
@@ -246,7 +246,7 @@ fn a_crash_guard_reads_the_field_version_at_the_call() {
     let program = |write: &str| {
         format!(
             "public data Pair {{ a: u64; b: u64; }} \
-             machine maybe_zero(p: @Pair) -> u64 crashes Trap p.a == 0 \
+             machine maybe_zero(p: @Pair) -> u64 crashes? Trap p.a == 0 \
              {{ transition p.a == 0 {{ true -> bad(), false -> (p.a) }} \
                 machine bad() -> u64 crashes Trap {{ crash Trap; }} }} \
              public machine run() -> u64 {{ \
@@ -267,11 +267,11 @@ fn a_forwarded_crash_guard_covers_the_call_it_forwards() {
     let program = |guard: &str| {
         format!(
             "machine maybe_zero(items: @[u64; 2], index: u64) -> u64 \
-             requires index < 2 crashes Trap items[index] == 0 \
+             requires index < 2 crashes? Trap items[index] == 0 \
              {{ transition items[index] == 0 {{ true -> bad(), false -> (items[index]) }} \
                 machine bad() -> u64 crashes Trap {{ crash Trap; }} }} \
              machine forward(items: @[u64; 2], index: u64) -> u64 \
-             requires index < 2 crashes Trap {guard} {{ maybe_zero(items, index) }} \
+             requires index < 2 crashes? Trap {guard} {{ maybe_zero(items, index) }} \
              public machine read_seven(items: @[u64; 2], index: u64) -> u64 \
              requires index < 2 requires items[index] == 7 {{ forward(items, index) }}"
         )
@@ -291,11 +291,11 @@ fn a_mutable_forwarder_covers_the_call_only_while_the_element_is_unwritten() {
     let program = |body: &str| {
         format!(
             "machine maybe_zero(items: @[u64; 2], index: u64) -> u64 \
-             requires index < 2 crashes Trap items[index] == 0 \
+             requires index < 2 crashes? Trap items[index] == 0 \
              {{ transition items[index] == 0 {{ true -> bad(), false -> (items[index]) }} \
                 machine bad() -> u64 crashes Trap {{ crash Trap; }} }} \
              machine forward(items: @mutable [u64; 2], index: u64) -> u64 \
-             requires index < 2 crashes Trap items[index] == 0 {{ {body} maybe_zero(items, index) }} \
+             requires index < 2 crashes? Trap items[index] == 0 {{ {body} maybe_zero(items, index) }} \
              public machine read_seven(items: @mutable [u64; 2], index: u64) -> u64 \
              requires index < 2 requires items[index] == 7 {{ forward(items, index) }}"
         )
@@ -313,7 +313,7 @@ fn a_mutable_forwarder_covers_the_call_only_while_the_element_is_unwritten() {
 fn borrowed_scalar_and_extent_crash_guards_read_the_callers_storage() {
     let scalar = |requires: &str| {
         format!(
-            "machine maybe_zero(value: @u64) -> u64 crashes Trap $value == 0 \
+            "machine maybe_zero(value: @u64) -> u64 crashes? Trap $value == 0 \
              {{ transition $value == 0 {{ true -> bad(), false -> ($value) }} \
                 machine bad() -> u64 crashes Trap {{ crash Trap; }} }} \
              public machine read_seven(value: @u64) -> u64 {requires} {{ maybe_zero(value) }}"
@@ -325,7 +325,7 @@ fn borrowed_scalar_and_extent_crash_guards_read_the_callers_storage() {
 
     let extent = |requires: &str| {
         format!(
-            "machine maybe_empty(items: @[u8]) -> u64 crashes Trap items.length == 0 \
+            "machine maybe_empty(items: @[u8]) -> u64 crashes? Trap items.length == 0 \
              {{ transition items.length == 0 {{ true -> bad(), false -> (items.length) }} \
                 machine bad() -> u64 crashes Trap {{ crash Trap; }} }} \
              public machine count(items: @[u8]) -> u64 {requires} {{ maybe_empty(items) }}"
@@ -351,7 +351,7 @@ fn a_crash_guard_over_a_projected_actual_reads_that_field_path() {
         format!(
             "public data Pair {{ items: [u64; 2]; tag: u64; }} \
              machine maybe_zero(items: @[u64; 2], index: u64) -> u64 \
-             requires index < 2 crashes Trap items[index] == 0 \
+             requires index < 2 crashes? Trap items[index] == 0 \
              {{ transition items[index] == 0 {{ true -> bad(), false -> (items[index]) }} \
                 machine bad() -> u64 crashes Trap {{ crash Trap; }} }} \
              public machine run() -> u64 {{ {setup} maybe_zero(@pair.items, 0) }}"
@@ -381,10 +381,10 @@ fn a_forwarder_covers_a_projected_route_with_a_guard_on_that_field() {
         format!(
             "public data Pair {{ items: [u64; 2]; tag: u64; }} \
              machine maybe_zero(items: @[u64; 2], index: u64) -> u64 \
-             requires index < 2 crashes Trap items[index] == 0 \
+             requires index < 2 crashes? Trap items[index] == 0 \
              {{ transition items[index] == 0 {{ true -> bad(), false -> (items[index]) }} \
                 machine bad() -> u64 crashes Trap {{ crash Trap; }} }} \
-             machine forward(pair: @Pair) -> u64 crashes Trap {guard} \
+             machine forward(pair: @Pair) -> u64 crashes? Trap {guard} \
              {{ maybe_zero(@pair.items, 0) }} \
              public machine run() -> u64 \
              {{ let pair: Pair = Pair {{ items: [7, 7], tag: 3 }}; forward(@pair) }}"
@@ -407,9 +407,9 @@ fn a_forwarder_covers_a_projected_route_with_a_guard_on_that_field() {
 #[test]
 fn a_crash_guard_reads_the_cell_an_equal_selector_chooses() {
     let callee = "machine maybe_zero(items: @[u64; 2], index: u64) -> u64 \
-        requires index < 2 crashes Trap items[index] == 0 \
+        requires index < 2 crashes? Trap items[index] == 0 \
         { transition items[index] == 0 { true -> bad(), false -> (items[index]) } \
-          machine bad() -> u64 { crash Trap; } }";
+          machine bad() -> u64 crashes Trap { crash Trap; } }";
     let uncovered = |source: &str| {
         let twin = rejected(source);
         assert!(unproved(&twin) && twin.contains("CrashCoverage"), "{twin}");
@@ -485,7 +485,7 @@ fn a_crash_guard_over_a_runtime_selected_actual_reads_that_element() {
     let program = |requires: &str| {
         format!(
             "machine maybe_zero(items: @[u64; 2], index: u64) -> u64 \
-             requires index < 2 crashes Trap items[index] == 0 \
+             requires index < 2 crashes? Trap items[index] == 0 \
              {{ transition items[index] == 0 {{ true -> bad(), false -> (items[index]) }} \
                 machine bad() -> u64 crashes Trap {{ crash Trap; }} }} \
              public machine pick(rows: @[[u64; 2]; 2], row: u64) -> u64 requires row < 2 \
@@ -511,11 +511,11 @@ fn a_crash_guard_over_a_runtime_selected_actual_reads_that_element() {
 #[test]
 fn a_mutable_forwarder_that_writes_the_guarded_element_is_refused() {
     let program = "machine maybe_zero(items: @[u64; 2], index: u64) -> u64 \
-         requires index < 2 crashes Trap items[index] == 0 \
+         requires index < 2 crashes? Trap items[index] == 0 \
          { transition items[index] == 0 { true -> bad(), false -> (items[index]) } \
-           machine bad() -> u64 { crash Trap; } } \
+           machine bad() -> u64 crashes Trap { crash Trap; } } \
          machine forward(items: @mutable [u64; 2], index: u64) -> u64 \
-         requires index < 2 crashes Trap items[index] == 0 \
+         requires index < 2 crashes? Trap items[index] == 0 \
          { items[index] = 0; maybe_zero(items, index) }";
     let refused = rejected(program);
     assert!(
@@ -529,14 +529,14 @@ fn a_mutable_forwarder_that_writes_the_guarded_element_is_refused() {
 #[test]
 fn a_suspended_result_may_be_bound_or_tested_directly() {
     for subject in [
-        "let selected: bool = suspend ready(x); transition selected",
-        "transition suspend ready(x)",
+        "let selected: bool = suspends? ready(x); transition selected",
+        "transition suspends? ready(x)",
     ] {
         accepted(&format!(
-            "machine wait(x: i32) -> i32 suspends {{ x }} \
-             machine ready(x: i32) -> bool suspends {{ let v: i32 = suspend wait(x); v == 7 }} \
-             machine forward(x: i32) -> i32 suspends {{ transition {{ _ -> suspend wait(x), }} }} \
-             machine choose(x: i32) -> u8 suspends {{ {subject} {{ true -> 17u8, _ -> 23u8, }} }}"
+            "machine wait(x: i32) -> i32 suspends? {{ x }} \
+             machine ready(x: i32) -> bool suspends? {{ let v: i32 = suspends? wait(x); v == 7 }} \
+             machine forward(x: i32) -> i32 suspends? {{ transition {{ _ -> suspends? wait(x), }} }} \
+             machine choose(x: i32) -> u8 suspends? {{ {subject} {{ true -> 17u8, _ -> 23u8, }} }}"
         ));
     }
 }

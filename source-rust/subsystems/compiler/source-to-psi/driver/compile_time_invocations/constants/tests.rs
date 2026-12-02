@@ -1004,7 +1004,7 @@ fn guarded_crash_route_constant_initializers_admit_only_impossible_routes() {
         ("x == 3", "3u8", None),
     ] {
         let source = format!(
-            "machine guarded(x: u8) -> u8 reaches none crashes Trap {guard} terminates {{ x }}
+            "machine guarded(x: u8) -> u8 reaches none crashes? Trap {guard} {{ x }}
              const VAL: u8 = guarded({arg});
              machine main() -> u8 {{ VAL }}"
         );

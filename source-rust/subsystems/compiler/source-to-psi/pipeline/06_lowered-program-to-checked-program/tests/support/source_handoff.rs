@@ -60,6 +60,7 @@ pub struct Program {
     /// Stage 05's output, as stage 06 receives it.
     pub lowered: PreparedCompilation,
     files: Vec<(SourceId, String)>,
+    user_sources: Vec<SourceId>,
 }
 
 fn compilation<'a>(
@@ -289,6 +290,7 @@ impl Program {
             prepared: frozen.program,
             lowered,
             files: read,
+            user_sources,
         })
     }
 
@@ -566,7 +568,14 @@ impl Program {
             .trees()
             .machines()
             .iter()
-            .filter(|machine| !machine.has_specialization_parameters())
+            .filter(|machine| {
+                !machine.has_specialization_parameters()
+                    && prepared
+                        .trees()
+                        .symbols
+                        .symbol_provenance_source_span(machine.symbol)
+                        .is_some_and(|span| self.user_sources.contains(&span.source_id))
+            })
             .map(|machine| machine.symbol)
             .collect();
         let subjects = [Some(package)];

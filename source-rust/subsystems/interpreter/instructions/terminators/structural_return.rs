@@ -95,19 +95,35 @@ impl TerminalExecution<'_> {
             )?;
             if value.structural_type != signature.structural_type
                 || signature.multiplicity != StructuralMultiplicity::Unrestricted
-                || !signature.projected_qualifications.is_empty()
                 || !returned_claims.is_empty()
-                || destination.as_ref().is_some_and(|result| {
-                    !result.projected_qualifications.is_empty() || !result.claims.is_empty()
-                })
+                || destination
+                    .as_ref()
+                    .is_some_and(|result| !result.claims.is_empty())
+                || !signature
+                    .projected_qualifications
+                    .iter()
+                    .all(|row| value.projected_qualifications.contains(row))
             {
                 return Err(malformed());
             }
             self.validate_scalar_array_qualifications(&value, &signature.qualifications)?;
             value.qualifications.clone_from(&signature.qualifications);
+            value
+                .projected_qualifications
+                .clone_from(&signature.projected_qualifications);
             if let Some(destination) = &destination {
                 self.validate_scalar_array_qualifications(&value, &destination.qualifications)?;
+                if !destination
+                    .projected_qualifications
+                    .iter()
+                    .all(|row| value.projected_qualifications.contains(row))
+                {
+                    return Err(malformed());
+                }
                 value.qualifications.clone_from(&destination.qualifications);
+                value
+                    .projected_qualifications
+                    .clone_from(&destination.projected_qualifications);
             }
             CompletedReturn::plain(TerminalExecutionResult::ScalarArray(
                 TerminalScalarArrayResult { value },
