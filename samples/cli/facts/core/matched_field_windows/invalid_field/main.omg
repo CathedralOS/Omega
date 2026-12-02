@@ -22,5 +22,5 @@ machine main() crashes? Trap {
     let window: @mutable [u8] = from_field(@mutable holder);
     transition window.length == 2 { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

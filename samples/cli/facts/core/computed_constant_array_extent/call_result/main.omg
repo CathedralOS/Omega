@@ -8,5 +8,5 @@ const CALLED: [u64; SIZE] = make();
 machine main() crashes? Trap {
     transition CALLED[0] == 3 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

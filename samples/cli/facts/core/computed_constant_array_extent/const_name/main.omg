@@ -8,5 +8,5 @@ const SELECTED: [u64; 1] = ALIAS;
 machine main() crashes? Trap {
     transition SELECTED[0] == 3 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

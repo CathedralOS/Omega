@@ -66,5 +66,5 @@ machine main() crashes? Trap {
     let item: EquivalenceClass = Representative { value: SEED } as EquivalenceClass;
     transition lifted(item) == EXPECTED { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

@@ -9,5 +9,5 @@ machine main() crashes? Trap {
     let held: Holder = HELD;
     transition held.items[0] == 3 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

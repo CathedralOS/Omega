@@ -27,6 +27,6 @@ machine consume(value: |layout|::LayoutStorage<Pair, PairLayout>) crashes? Trap 
         _ -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 machine main() crashes? Trap { consume(make()); }

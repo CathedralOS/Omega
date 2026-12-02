@@ -6,5 +6,5 @@ machine main() crashes? Trap {
     let mutable equal: bool = left == right;
     transition equal { true -> bad(), _ -> done() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

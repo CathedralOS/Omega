@@ -17,5 +17,5 @@ machine probe() -> u8 {
 machine main() crashes? Trap {
     transition probe() == 65u8 { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

@@ -34,7 +34,7 @@ machine check_index(main: @mutable Main) crashes? Trap {
         }
     }
     machine done() {}
-    machine bad() {
+    machine bad() crashes Trap {
         crash Trap;
     }
 }

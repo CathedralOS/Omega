@@ -95,7 +95,7 @@ machine check_selected(expected_tag: u64) crashes? Trap {
         false -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 machine x86_entry() crashes? Trap { check_selected(17u64); }

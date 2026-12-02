@@ -15,7 +15,7 @@ requires original.length == 1 && replacement.length == 1 {
         _ -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 machine main() crashes? Trap {
     let original: [u8; 1] = [5];

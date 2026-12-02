@@ -25,5 +25,5 @@ machine main() crashes? Trap {
     apply(selected);
     transition value == 4294967296u64 { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

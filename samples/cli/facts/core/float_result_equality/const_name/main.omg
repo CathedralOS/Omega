@@ -22,5 +22,5 @@ machine main() crashes? Trap {
     transition agree(saved, item.kept) == KEPT { true -> done(), _ -> bad() }
 
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

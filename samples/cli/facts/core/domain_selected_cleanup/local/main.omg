@@ -14,7 +14,7 @@ machine observe(keeper: @Keeper) {}
 machine check(output: @Counter) crashes? Trap {
     transition output.value == 7 && output.invocations == 1 { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 machine main() crashes? Trap {
     let seed: Seed = Seed { code: 7 };

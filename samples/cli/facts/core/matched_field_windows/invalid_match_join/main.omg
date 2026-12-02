@@ -17,5 +17,5 @@ machine main() crashes? Trap {
     let window: @mutable [u8] = from_join(@mutable left, 0, true);
     transition window.length == 2 { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

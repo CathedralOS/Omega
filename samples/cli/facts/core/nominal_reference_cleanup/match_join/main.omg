@@ -12,7 +12,7 @@ machine observe(keeper: @Keeper) {}
 machine check(output: @Counter) crashes? Trap {
     transition output.value == 7 { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 machine consume(flag: bool) crashes? Trap {
     let seed: Seed = match flag { true -> Seed { code: 7 }, false -> Seed { code: 7 } };

@@ -19,5 +19,5 @@ machine expected() -> u64 ensures result == 4u64 || result == 8u64 { ExpectedExt
 machine main() crashes? Trap {
     transition size_of::<Main>() == expected() { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

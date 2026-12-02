@@ -49,7 +49,7 @@ machine run_main(main: @mutable Main) reaches Reader crashes? Trap {
     |drop|::drop(moved);
     transition observed == 37 && value == 37 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

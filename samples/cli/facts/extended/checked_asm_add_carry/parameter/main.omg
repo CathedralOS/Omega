@@ -14,7 +14,7 @@ machine main() crashes? Trap {
  consume(snapshot);
  transition (snapshot & 2261u64) == 85u64 { true -> done(), false -> bad() }
  machine done() {}
- machine bad() { crash Trap; }
+ machine bad() crashes Trap { crash Trap; }
 }
 
 machine consume(snapshot: u64) requires (snapshot & 2261u64) == 85u64 {

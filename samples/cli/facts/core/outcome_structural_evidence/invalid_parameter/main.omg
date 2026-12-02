@@ -26,5 +26,5 @@ machine probe(gate: Gate) -> bool {
 machine main() crashes? Trap {
  transition (probe(Gate { threshold: 5 })) && failure_arm() { true -> done(), _ -> bad() }
  machine done() {}
- machine bad() { crash Trap; }
+ machine bad() crashes Trap { crash Trap; }
 }

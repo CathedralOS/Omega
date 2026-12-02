@@ -77,6 +77,6 @@ machine exercise(flag: bool, expected_marker: u64) crashes? Trap {
         _ -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 machine main() crashes? Trap { exercise(true, 17u64); exercise(false, 29u64); }

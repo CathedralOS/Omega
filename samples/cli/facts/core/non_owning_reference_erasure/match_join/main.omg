@@ -23,5 +23,5 @@ machine main() crashes? Trap {
         transition other.value == 73 && other.left_canary == 17 && other.right_canary == 23 && second_spare.value == 0 && second_spare.left_canary == 17 && second_spare.right_canary == 23 { true -> done(), _ -> bad() }
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

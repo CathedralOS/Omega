@@ -18,5 +18,5 @@ machine observe() -> bool reaches IntegerDivision { receive(forward(IntegerDivis
 machine main() reaches IntegerDivision crashes? Trap {
  transition observe() { true -> done(), _ -> failed() }
  machine done() {}
- machine failed() { crash Trap; }
+ machine failed() crashes Trap { crash Trap; }
 }

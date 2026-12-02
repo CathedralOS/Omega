@@ -54,7 +54,7 @@ machine verify(expected_marker: u64) reaches RecordDelivery crashes? Trap {
         _ -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 machine main_first() reaches RecordDelivery crashes? Trap { verify(17u64); }
 machine main_second() reaches RecordDelivery crashes? Trap { verify(29u64); }

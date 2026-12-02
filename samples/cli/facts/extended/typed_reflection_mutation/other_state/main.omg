@@ -19,5 +19,5 @@ machine main() crashes? Trap {
     }
     machine mutate(value: @mutable Subject, count: @mutable u64) { |reflect|::visit_runtime_fields_mut::<Subject, increment>(value, count); }
         machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

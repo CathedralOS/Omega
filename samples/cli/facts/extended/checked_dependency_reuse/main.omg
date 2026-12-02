@@ -13,5 +13,5 @@ public machine main() crashes? Trap {
     require_equal(19u64);
     transition $view == 19u64 && difference == 0u64 { true -> done(), false -> wrong() }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }

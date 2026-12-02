@@ -17,5 +17,5 @@ machine main() crashes? Trap {
     let difference: u64 = invoke(value);
     transition difference == 0 { true -> done(), _ -> wrong() }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }

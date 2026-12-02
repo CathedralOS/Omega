@@ -25,5 +25,5 @@ machine main() crashes? Trap {
         transition grid_got == 42 && rows_got == 49 { true -> done(), _ -> bad() }
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

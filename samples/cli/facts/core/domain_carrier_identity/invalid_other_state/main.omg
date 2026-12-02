@@ -12,5 +12,5 @@ machine main() crashes? Trap {
         10 - value
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

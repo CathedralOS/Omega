@@ -41,7 +41,7 @@ machine scope(choice: bool) reaches Console crashes? Trap {
   transition room.count == 10 { true -> seen(), false -> bad() }
  }
  machine seen() {}
- machine bad() { crash Trap; }
+ machine bad() crashes Trap { crash Trap; }
 
 }
 data Main {}

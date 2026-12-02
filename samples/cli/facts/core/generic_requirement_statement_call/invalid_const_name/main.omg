@@ -29,5 +29,5 @@ machine main() crashes? Trap {
     notify::<u8>(@other, OTHER_MARK, @mutable second);
     transition first == MARK && second == OTHER_MARK { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

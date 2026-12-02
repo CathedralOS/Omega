@@ -15,5 +15,5 @@ machine main() crashes? Trap {
     let observed: f64 = probe(reading);
     transition observed == 0.25 { true -> done(), _ -> bad() }
     machine done() { }
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

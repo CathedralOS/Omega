@@ -76,7 +76,7 @@ machine main(main: @mutable Main) reaches Reader, Writer crashes? Trap {
         true -> done(), _ -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 machine entry_start() reaches Reader, Writer crashes? Trap {
     let mutable entry_storage: Main;

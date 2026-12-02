@@ -27,5 +27,5 @@ machine main() crashes? Trap {
     update(selected, @second);
     transition valid(@subject) && first[0u64] == 11u8 && second[1u64] == 47u8 { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

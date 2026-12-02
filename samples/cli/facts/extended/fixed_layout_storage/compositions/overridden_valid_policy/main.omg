@@ -25,5 +25,5 @@ machine main() reaches ReadValue crashes? Trap {
     let value: u64 = ReadValue::read();
     transition value == 7u64 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

@@ -457,7 +457,7 @@ machine verify(expected_marker: u64) reaches PairDelivery crashes? Trap {
         false -> bad()
     }
     machine done() { }
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 machine main_arm() reaches PairDelivery crashes? Trap { verify(17u64); }

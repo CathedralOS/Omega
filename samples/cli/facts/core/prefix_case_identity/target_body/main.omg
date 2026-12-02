@@ -59,6 +59,6 @@ SelectedEntry satisfies TargetEntry {
             _ -> bad()
         }
         machine done() {}
-        machine bad() { crash Trap; }
+        machine bad() crashes Trap { crash Trap; }
     }
 }

@@ -38,5 +38,5 @@ machine main() crashes? Trap {
     |drop|::drop(right);
     transition correct { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

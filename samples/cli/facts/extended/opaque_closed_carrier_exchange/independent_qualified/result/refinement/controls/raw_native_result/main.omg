@@ -5,5 +5,5 @@ machine main() reaches |producer|::UncheckedFactory, |producer|::AddressParts cr
  let host: u32 = |producer|::AddressParts::host(address as |producer|::InternetAddress);
  transition host == 66051 { true -> done(), _ -> failed() }
  machine done() {}
- machine failed() { crash Trap; }
+ machine failed() crashes Trap { crash Trap; }
 }

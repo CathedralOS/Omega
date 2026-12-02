@@ -45,7 +45,7 @@ machine entry() crashes? Trap {
         _ -> bad()
     }
     machine done() {}
-    machine bad() {
+    machine bad() crashes Trap {
         crash Trap;
     }
 }

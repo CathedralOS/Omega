@@ -11,5 +11,5 @@ machine probe() -> u64 { consume(establish()) }
 machine main() crashes? Trap {
     transition probe() == 2 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

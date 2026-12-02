@@ -18,7 +18,7 @@ machine read_captured(receipt: @CapturedReceipt) -> u64 {
 machine verify_captured(code: u64, counter: @[u64; 1]) crashes? Trap {
     transition code == 7 && counter[0] == 1 { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 data CapturedToken [linear] dropped by drop_captured_token { code: u64; }
 machine drop_captured_token(token: CapturedToken) requires token.code == 7 { let CapturedToken { code as _ } = move token; }
@@ -50,7 +50,7 @@ machine observe(receipt: @Receipt, expected: u64) crashes? Trap {
         false -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 machine main() crashes? Trap {
@@ -80,5 +80,5 @@ machine main() crashes? Trap {
         false -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

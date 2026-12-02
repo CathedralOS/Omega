@@ -27,5 +27,5 @@ machine witness() -> u64 { run(supply()) }
 machine main() crashes? Trap {
     transition witness() == 2 { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

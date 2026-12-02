@@ -5,5 +5,5 @@ machine main() crashes? Trap {
  let result: u64 = ANSWER - 42u64;
  transition result == 0u64 { true -> done(), false -> bad() }
  machine done() {}
- machine bad() { crash Trap; }
+ machine bad() crashes Trap { crash Trap; }
 }

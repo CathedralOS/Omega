@@ -15,5 +15,5 @@ machine main() crashes? Trap {
     }
     machine nested() -> u64 in Nested::Inherited { 9u64 as +Nested +Nested::Inherited }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

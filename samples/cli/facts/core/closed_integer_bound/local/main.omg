@@ -7,5 +7,5 @@ machine main() crashes? Trap {
     let remaining: u64 = 5u64 - (value as -Small);
     transition remaining == 2 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

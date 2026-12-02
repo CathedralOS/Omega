@@ -31,5 +31,5 @@ machine run_case(branch: bool, expected_path: u64) -> bool {
 machine main() crashes? Trap {
     transition run_case(true, 1u64) && run_case(false, 0u64) { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

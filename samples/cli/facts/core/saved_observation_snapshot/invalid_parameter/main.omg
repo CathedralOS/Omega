@@ -21,5 +21,5 @@ machine main() crashes? Trap {
     let saved: u64 = capture::<@u64>(@items[0], @mutable marker, 11);
     transition hold(@mutable items, saved) == 7 && items[1] == 4 && marker == 11 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

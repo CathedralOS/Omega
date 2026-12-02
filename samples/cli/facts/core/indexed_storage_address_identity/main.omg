@@ -4,5 +4,5 @@ machine main() crashes? Trap {
  let value: u64 = 7;
  transition expose(@value) == expose(@value) { true -> done(), false -> bad() }
  machine done() {}
- machine bad() { crash Trap; }
+ machine bad() crashes Trap { crash Trap; }
 }

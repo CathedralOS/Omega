@@ -31,7 +31,7 @@ machine exercise(main: @mutable Main) crashes? Trap {
     machine pass(main: @mutable Main) {
         main.hits = main.hits + 1;
     }
-    machine fail(main: @mutable Main) {
+    machine fail(main: @mutable Main) crashes Trap {
         crash Trap;
     }
 }

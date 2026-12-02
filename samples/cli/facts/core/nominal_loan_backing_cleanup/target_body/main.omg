@@ -52,7 +52,7 @@ CheckedScope satisfies SelectedScope {
   transition room.count == 10 { true -> seen(), false -> bad() }
  }
  machine seen() {}
- machine bad() { crash Trap; }
+ machine bad() crashes Trap { crash Trap; }
 
 }
 }
@@ -65,7 +65,7 @@ machine exercise(main: @mutable Main) reaches Console crashes? Trap {
   true -> flush(@log), false -> bad()
  }
  machine flush(log: @Transcript) { Console::write_byte(log.first); Console::write_byte(log.second); }
- machine bad() { crash Trap; }
+ machine bad() crashes Trap { crash Trap; }
 }
 
 PosixConsoleWrite satisfies Console {

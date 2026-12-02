@@ -26,5 +26,5 @@ machine main() crashes? Trap {
     let saved: u64 = items[0];
     transition hold(@mutable items, saved) == 7 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

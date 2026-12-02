@@ -9,5 +9,5 @@ machine main() crashes? Trap {
     let equal: bool = equal(@mutable comparator, 212.0, 212.0);
     transition equal { true -> bad(), _ -> done() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

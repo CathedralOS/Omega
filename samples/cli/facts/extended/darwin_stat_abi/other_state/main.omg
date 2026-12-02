@@ -50,6 +50,6 @@ machine main() reaches StatExchange crashes? Trap {
     let transported: |macos_arm64_filesystem_abi|::DarwinStat = record;
     transition observe(transported) { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 }

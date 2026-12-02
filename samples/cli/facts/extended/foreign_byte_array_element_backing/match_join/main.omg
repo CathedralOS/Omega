@@ -6,7 +6,7 @@ public boundary trait Text {
 machine demand(result: bool) crashes? Trap {
     transition result { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 // Each arm yields a distinct text; a wrongly joined arm traps.
 machine through(choice: bool) -> u64 crashes? Trap {

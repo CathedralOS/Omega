@@ -41,5 +41,5 @@ machine start(view: @mutable RegisterStorage in Registers::Placed) crashes? Trap
     machine write(view: @mutable RegisterStorage in Registers::Placed) {
         |layout|::write::<|layout|::Accessor<u8>, u8>(@mutable view.transmit, 9u8);
     }
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

@@ -27,5 +27,5 @@ machine main() crashes? Trap {
     let second_difference: u64 = Consume::subtract(second_value);
     transition difference == 0 && second_difference == 1 && first_route == 17 && second_route == 23 { true -> done(), _ -> wrong() }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }

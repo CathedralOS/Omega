@@ -19,5 +19,5 @@ machine main() reaches |producer|::Lending |producer|::Reading |producer|::Obser
     let result: u64 = suspends? entry(|producer|::Token {});
     transition result == 73 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

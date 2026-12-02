@@ -11,5 +11,5 @@ machine main() crashes? Trap {
     let status: i32 = Io::acquire(@mutable holder.request);
     transition status == 7 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

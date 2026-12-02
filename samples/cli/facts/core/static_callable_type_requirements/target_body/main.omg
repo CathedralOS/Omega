@@ -28,5 +28,5 @@ machine main() reaches Edit crashes? Trap {
     Edit::update(@mutable value);
     transition value == 4294967296u64 { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

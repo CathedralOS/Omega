@@ -29,7 +29,7 @@ machine entry(main: @mutable Main) crashes? Trap {
         _ -> fail()
     }
     machine pass() { }
-    machine fail() { crash Trap; }
+    machine fail() crashes Trap { crash Trap; }
 }
 
 // Observe the caller's original home and adjacent cells after return.
@@ -41,5 +41,5 @@ machine entry_start() crashes? Trap {
         false -> writeback_failed()
     }
     machine observed() {}
-    machine writeback_failed() { crash Trap; }
+    machine writeback_failed() crashes Trap { crash Trap; }
 }

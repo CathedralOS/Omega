@@ -28,14 +28,14 @@ X86BodyCheck satisfies SelectedBodyCheck {
     machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
-        machine wrong() { crash Trap; }
+        machine wrong() crashes Trap { crash Trap; }
     }
 }
 ArmBodyCheck satisfies SelectedBodyCheck {
     machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
-        machine wrong() { crash Trap; }
+        machine wrong() crashes Trap { crash Trap; }
     }
 }
 boundary trait SelectedInspectTarget {
@@ -80,7 +80,7 @@ machine entry() crashes? Trap {
         _ -> bad()
     }
     machine done() {}
-    machine bad() {
+    machine bad() crashes Trap {
         crash Trap;
     }
 }

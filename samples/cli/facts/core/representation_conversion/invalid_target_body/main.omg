@@ -71,7 +71,7 @@ machine verify(expected_marker: u64) reaches FrameDelivery crashes? Trap {
         false -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 machine main_arm() reaches FrameDelivery crashes? Trap { verify(17u64); }

@@ -15,7 +15,7 @@ machine read_captured(receipt: @CapturedReceipt) -> u64 {
 machine verify_captured(code: u64, counter: @[u64; 1]) crashes? Trap {
     transition code == 7 && counter[0] == 1 { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 data Seed [copy] { code: u64; }
 data CapturedToken [linear] dropped by drop_captured_token { code: u64; }
@@ -36,7 +36,7 @@ machine drop_pair(pair: Pair) { let Pair { first as _, second as _ } = move pair
 machine observe(receipt: @Receipt) crashes? Trap {
     transition receipt.code == 7 { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 boundary trait SelectedBodyCheck {
     machine require_tag(tag: u64) reaches none crashes? Trap;
@@ -46,7 +46,7 @@ X86BodyCheck satisfies SelectedBodyCheck {
     machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
-        machine wrong() { crash Trap; }
+        machine wrong() crashes Trap { crash Trap; }
     }
 }
 
@@ -54,7 +54,7 @@ ArmBodyCheck satisfies SelectedBodyCheck {
     machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
-        machine wrong() { crash Trap; }
+        machine wrong() crashes Trap { crash Trap; }
     }
 }
 

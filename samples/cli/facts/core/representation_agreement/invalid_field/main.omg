@@ -432,5 +432,5 @@ machine main() crashes? Trap {
     let endpoint: bool = consume(edge.semantic, 0u8, 255u8);
     transition observed && endpoint { true -> done(), false -> bad() }
     machine done() { }
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

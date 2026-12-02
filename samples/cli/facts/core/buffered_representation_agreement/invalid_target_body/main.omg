@@ -284,7 +284,7 @@ machine exercise(expected_marker: u64) reaches AnswerDelivery crashes? Trap {
         true -> done(), _ -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 machine main_arm() reaches AnswerDelivery crashes? Trap { exercise(17u64); }

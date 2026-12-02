@@ -17,5 +17,5 @@ machine main() crashes? Trap {
     let value: u64 = consume(forward(acquire()));
     transition value == 17 { true -> done(), _ -> wrong() }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }

@@ -53,5 +53,5 @@ machine main() crashes? Trap invokes WorkSource {
         false -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

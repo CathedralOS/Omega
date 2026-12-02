@@ -40,7 +40,7 @@ IndexedStore satisfies CheckedIndexStore {
             }
         }
         machine pass(main: @mutable Main) {}
-        machine fail(main: @mutable Main) { crash Trap; }
+        machine fail(main: @mutable Main) crashes Trap { crash Trap; }
     }
 }
 
@@ -68,5 +68,5 @@ machine entry_start() crashes? Trap {
         false -> writeback_mismatch()
     }
     machine observed() {}
-    machine writeback_mismatch() { crash Trap; }
+    machine writeback_mismatch() crashes Trap { crash Trap; }
 }

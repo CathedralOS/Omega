@@ -21,7 +21,7 @@ machine run(writer: @mutable Writer, grid: @mutable [[i32 in |numeric_policy|::W
         let rows_got: i32 in |numeric_policy|::Wrapping = rows[2].data[1] + rows[2].tag;
         transition grid_got == 42 && rows_got == 49 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
     }
 
 machine main() crashes? Trap {

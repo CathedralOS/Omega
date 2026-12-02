@@ -26,5 +26,5 @@ machine main() crashes? Trap {
             { true -> done(), _ -> bad() }
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

@@ -32,7 +32,7 @@ machine exercise(choose: bool, expected_path: u64) crashes? Trap {
         _ -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 machine main() crashes? Trap {

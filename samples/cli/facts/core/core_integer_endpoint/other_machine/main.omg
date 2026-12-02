@@ -16,5 +16,5 @@ machine probe() -> u32 { consume(forward(|integer|::max::<u32>())) }
 machine main() crashes? Trap {
     transition probe() == 0u32 && |integer|::width_bits::<u32>() == 32u64 && !|integer|::is_signed::<u32>() { true -> done(), _ -> wrong() }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }

@@ -111,7 +111,7 @@ machine main() crashes? Trap crashes? Abort {
         }
     }
     machine done(first: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, second: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant) { |process|::ProcessExit::exit_process(0); }
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 machine transport(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, choose: bool) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant crashes? Trap { let retained: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = storage; exercise(retained) }

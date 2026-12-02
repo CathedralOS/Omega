@@ -15,7 +15,7 @@ requires original.length == 1 && replacement.length == 1 {
         _ -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 data Carrier<'storage> { selected: @'storage [u8]; marker: u64; }
 machine main() crashes? Trap {
@@ -26,5 +26,5 @@ machine main() crashes? Trap {
     let retained: bool = carrier.selected[0] == 5 && carrier.marker == 73;
     transition retained { true -> verify(observed, @original[..], @replacement[..]), _ -> bad() }
     machine verify(observed: u8, original: @[u8], replacement: @[u8]) requires original.length == 1 && replacement.length == 1 { finish(observed, original, replacement); }
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

@@ -51,5 +51,5 @@ machine main() crashes? Trap {
     let remaining: u64 = through_parameter::<0, 0, 1, 7>(nil);
     transition remaining == 73 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

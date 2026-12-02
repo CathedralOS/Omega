@@ -10,5 +10,5 @@ machine main() crashes? Trap {
  transition { _ -> observe(@mutable room) }
  machine observe(room: @mutable Room) { transition room.count == 10 { true -> done(), false -> bad() } }
  machine done() {}
- machine bad() { crash Trap; }
+ machine bad() crashes Trap { crash Trap; }
 }

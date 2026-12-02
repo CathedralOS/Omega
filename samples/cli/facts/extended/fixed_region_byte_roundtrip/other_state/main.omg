@@ -20,5 +20,5 @@ machine main() crashes? Trap {
         copy_bytes(bytes, output);
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

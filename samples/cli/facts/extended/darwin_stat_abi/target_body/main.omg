@@ -63,7 +63,7 @@ machine verify(expected_marker: u64) reaches StatDelivery + StatExchange crashes
     let transported: |macos_arm64_filesystem_abi|::DarwinStat = StatDelivery::value();
     transition StatDelivery::marker() == expected_marker && observe(transported) { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 machine main_first() reaches StatDelivery + StatExchange crashes? Trap { verify(31u64); }
 machine main_second() reaches StatDelivery + StatExchange crashes? Trap { verify(47u64); }

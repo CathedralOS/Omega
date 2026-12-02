@@ -11,5 +11,5 @@ machine main() crashes? Trap {
     let observed: bool = cell.value.load(Receive);
     transition observed { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

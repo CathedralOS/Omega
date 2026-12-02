@@ -33,5 +33,5 @@ machine main() crashes? Trap {
         _ -> fail()
     }
     machine pass() {}
-    machine fail() { crash Trap; }
+    machine fail() crashes Trap { crash Trap; }
 }

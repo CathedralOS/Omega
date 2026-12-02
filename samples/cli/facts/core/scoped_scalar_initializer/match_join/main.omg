@@ -8,7 +8,7 @@ machine verify(observed: u64 in BelowIndex<4>, flag: bool) crashes? Trap {
         _ -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 machine left() -> u64 in BelowIndex<4> {
     let value: u64 in BelowIndex<4> = 3u64 as +BelowIndex<4>;

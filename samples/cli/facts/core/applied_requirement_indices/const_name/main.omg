@@ -64,5 +64,5 @@ machine main() reaches Identity crashes? Trap {
         true -> {},
         false -> bad()
     }
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

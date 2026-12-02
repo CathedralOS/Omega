@@ -17,7 +17,7 @@ machine verify(value: @Text, expected: u64) reaches CText crashes? Trap {
         _ -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 machine main() reaches CText crashes? Trap {
     let first: Text = Text { prefix: 0xa5, bytes: [0x61, 0x62, 0x63, 0], suffix: 0x5a };

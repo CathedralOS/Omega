@@ -16,7 +16,7 @@ public boundary trait WindowsDescriptorMode {
 machine demand(result: bool) crashes? Trap {
     transition result { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 machine posix_evaluate(cell: Cell) -> bool {

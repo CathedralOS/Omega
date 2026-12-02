@@ -20,5 +20,5 @@ machine main() reaches Provider crashes? Trap {
         }
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

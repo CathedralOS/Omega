@@ -58,7 +58,7 @@ requires width == 16 || width == 32
     let difference: u64 = result - 100;
     transition difference == expected { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 machine main() crashes? Trap {
     let first16: u64 = FIRST_16 - 100;
@@ -74,5 +74,5 @@ machine main() crashes? Trap {
         _ -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

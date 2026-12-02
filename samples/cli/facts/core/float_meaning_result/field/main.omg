@@ -33,5 +33,5 @@ machine main() crashes? Trap {
     let result: f32 = require_min(value.value);
     transition result == 1.0 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

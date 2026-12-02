@@ -22,5 +22,5 @@ machine observe() -> bool reaches |producer|::AddressParts, |producer|::AddressB
 machine main() reaches |producer|::AddressParts, |producer|::AddressBridge crashes? Trap {
  transition observe() { true -> done(), _ -> failed() }
  machine done() {}
- machine failed() { crash Trap; }
+ machine failed() crashes Trap { crash Trap; }
 }

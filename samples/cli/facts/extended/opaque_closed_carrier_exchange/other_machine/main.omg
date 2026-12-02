@@ -29,5 +29,5 @@ machine observe() -> bool reaches AddressParts { consume(forward(AddressParts::m
 machine main() reaches AddressParts crashes? Trap {
  transition observe() { true -> done(), _ -> failed() }
  machine done() {}
- machine failed() { crash Trap; }
+ machine failed() crashes Trap { crash Trap; }
 }

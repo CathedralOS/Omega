@@ -25,6 +25,6 @@ machine verify(left: Choice, right: Choice) crashes? Trap {
         false -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 machine main() crashes? Trap { verify(Choice { left: 17, right: 200 }, Choice { left: 200, right: 43 }); }

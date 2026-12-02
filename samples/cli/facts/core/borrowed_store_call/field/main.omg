@@ -29,5 +29,5 @@ machine exercise<'source>(first: @'source [u8; 2], second: @'source [u8; 2]) cra
     update(@mutable holder.value, second);
     transition valid(@holder.value) && first[0u64] == 11u8 && second[1u64] == 47u8 { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

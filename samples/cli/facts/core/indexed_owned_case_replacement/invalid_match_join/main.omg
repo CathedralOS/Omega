@@ -29,5 +29,5 @@ machine witness(select: bool) -> u64 {
 machine main() crashes? Trap {
     transition witness(true) == 2 && witness(false) == 2 { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

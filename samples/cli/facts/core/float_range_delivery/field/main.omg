@@ -11,5 +11,5 @@ machine main() crashes? Trap {
     let high: Holder = Holder { reading: Reading { value: 0.25 } };
     transition probe(@low) == 0.125 && probe(@high) == 0.25 { true -> done(), _ -> bad() }
     machine done() { }
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

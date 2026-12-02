@@ -22,5 +22,5 @@ machine main() crashes? Trap {
     let second: bool = exercise(false);
     transition first && second { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

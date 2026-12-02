@@ -18,5 +18,5 @@ machine main() crashes? Trap {
     let quieted: u32 = |float|::to_bits(|float|::quiet::<f32>(presented));
     transition probe(|float|::from_bits(0xFF80_0124u32)) == 0u32 && |float|::is_signaling_nan::<f32>(presented) && quieted == 0xFFC0_0123u32 { true -> done(), _ -> wrong() }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }

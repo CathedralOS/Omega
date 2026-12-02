@@ -9,7 +9,7 @@ public boundary trait CharacterCase {
 machine demand(result: bool) crashes? Trap {
     transition result { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 boundary trait Shouting {
     machine shout(character: i32) -> i32 reaches Lettering;
