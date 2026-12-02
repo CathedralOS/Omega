@@ -1,7 +1,7 @@
+use {omega}/language/core/layout.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Expected exit: 70.
 // Cross-platform atomics smoke test: exercises atomic read-modify-write plus
 // every legal load/store ordering family so each target's real instructions
@@ -25,33 +25,34 @@ data Main {
     pause: [u8; 256];
 }
 
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("atomics_cross: real LOCK xadd + LOCK cmpxchg -- store(10), fetch_add(5), compare_exchange(15,99)");
     main.counter.store(10, NoOrdering);
 
-    let old1: u32 in |numeric_policy|::Wrapping = main.counter.fetch_add(5, NoOrdering);
+    let old1: u32 = main.counter.fetch_add(5, NoOrdering);
     transition old1 == 10 {
         true -> blocks? after_add(main),
         _ -> blocks? bad(main)
     }
 
-    machine after_add(main: @mutable Main) blocks? {
+    machine after_add(main: @mutable Main) terminates? blocks? {
         // counter is now 15 (a field, so it survived the transition).
-        let prior: u32 in |numeric_policy|::Wrapping = main.counter.compare_exchange(15, 99, ReceivePublish, Receive);
-        transition prior == 15 {
-            true -> blocks? after_cas(main),
+        let prior: |layout|::AtomicCompareExchangeOutcome<u32> = main.counter.compare_exchange(15, 99, ReceivePublish, Receive);
+        transition prior {
+            |layout|::AtomicCompareExchangeOutcome::Exchanged -> blocks? after_cas(main),
             _ -> blocks? bad(main)
         }
     }
 
-    machine after_cas(main: @mutable Main) blocks? {
-        transition main.counter == 99 {
+    machine after_cas(main: @mutable Main) terminates? blocks? {
+        let observed: u32 = main.counter.load(NoOrdering);
+        transition observed == 99 {
             true -> blocks? publish_receive(main),
             _ -> blocks? bad(main)
         }
     }
 
-    machine publish_receive(main: @mutable Main) blocks? {
+    machine publish_receive(main: @mutable Main) terminates? blocks? {
         main.counter.store(100, Publish);
         let observed: u32 = main.counter.load(Receive);
         transition observed == 100 {
@@ -60,7 +61,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
 
-    machine global_order(main: @mutable Main) blocks? {
+    machine global_order(main: @mutable Main) terminates? blocks? {
         main.counter.store(101, GlobalOrder);
         let observed: u32 = main.counter.load(GlobalOrder);
         transition observed == 101 {
@@ -69,13 +70,13 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
 
-    machine good(main: @mutable Main) blocks? {
+    machine good(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("PASS: RMW and every load/store ordering round-tripped (exit 70)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(70);
     }
-    machine bad(main: @mutable Main) blocks? {
+    machine bad(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("FAIL: an atomic RMW or ordered load/store misbehaved (exit 71)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -84,7 +85,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }
