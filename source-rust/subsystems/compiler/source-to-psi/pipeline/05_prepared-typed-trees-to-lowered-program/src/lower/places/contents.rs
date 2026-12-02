@@ -1582,14 +1582,8 @@ mod tests {
         let binder = PlaceId::new(2).unwrap();
         let input = PlaceId::new(1).unwrap();
         let fields = Proposition::Equal(
-            ScalarTerm::BooleanField {
-                root: binder,
-                path: vec![],
-            },
-            ScalarTerm::BooleanField {
-                root: input,
-                path: vec![],
-            },
+            ScalarTerm::boolean_field_path(binder, vec![]),
+            ScalarTerm::boolean_field_path(input, vec![]),
         );
         let clause = Proposition::Conjunction(vec![
             Proposition::Universal {
