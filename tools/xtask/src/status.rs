@@ -6,11 +6,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 
+use crate::repository::git;
 use crate::samples::summary::diagnostic;
+use crate::samples::{GateMode, discover_samples};
 use crate::{execution, repo_root};
 
 const SCHEMA_VERSION: u32 = 1;
@@ -69,6 +70,8 @@ struct SampleGateReport {
     check_only: bool,
     #[serde(default)]
     mode: Option<String>,
+    #[serde(default)]
+    filtered: bool,
     samples: Vec<SampleRow>,
 }
 
@@ -155,6 +158,10 @@ struct GateRow {
 
 #[derive(Debug, Serialize)]
 struct RepoInventory {
+    #[serde(skip)]
+    paths: BTreeSet<String>,
+    #[serde(skip)]
+    clean_revision: Option<String>,
     total_samples: usize,
     groups: BTreeMap<String, usize>,
 }
@@ -283,52 +290,51 @@ fn sample_category(rel_path: &str) -> (String, String) {
     (group.clone(), format!("{group}/{sub}"))
 }
 
-fn scan_repo_inventory(samples_root: &Path) -> RepoInventory {
-    let mut total_samples = 0usize;
-    let mut groups: BTreeMap<String, usize> = BTreeMap::new();
-    let mut stack = vec![samples_root.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        let Ok(entries) = fs::read_dir(&dir) else {
-            continue;
-        };
-        let mut has_manifest = false;
-        let mut subdirs = Vec::new();
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_file() && entry.file_name() == "sample.json" {
-                has_manifest = true;
-            } else if path.is_dir() {
-                subdirs.push(path);
-            }
-        }
-        if has_manifest {
-            total_samples += 1;
-            let rel = dir
-                .strip_prefix(samples_root)
-                .ok()
-                .and_then(|p| p.components().next())
-                .map(|c| c.as_os_str().to_string_lossy().into_owned())
-                .unwrap_or_else(|| "other".to_owned());
-            *groups.entry(rel).or_insert(0) += 1;
-        }
-        stack.extend(subdirs);
+fn scan_repo_inventory(root: &Path, head: &str) -> Result<RepoInventory, String> {
+    let projects = discover_samples(&root.join("samples"), root, &[], false)?;
+    let mut groups = BTreeMap::new();
+    let mut paths = BTreeSet::new();
+    for project in projects {
+        let (group, _) = sample_category(&project.rel_path);
+        *groups.entry(group).or_default() += 1;
+        paths.insert(project.rel_path);
     }
-    RepoInventory {
-        total_samples,
+    let changes = git(
+        root,
+        &[
+            "status",
+            "--porcelain",
+            "--untracked-files=normal",
+            "--",
+            "samples",
+        ],
+    )?;
+    Ok(RepoInventory {
+        total_samples: paths.len(),
         groups,
-    }
+        paths,
+        clean_revision: changes.is_empty().then(|| head.to_owned()),
+    })
 }
 
-fn git_head(root: &Path) -> Result<String, String> {
-    let output = Command::new("git")
-        .args(["rev-parse", "HEAD"])
-        .current_dir(root)
-        .output()
-        .map_err(|e| format!("git rev-parse HEAD failed: {e}"))?;
-    if !output.status.success() {
-        return Err("git rev-parse HEAD returned non-zero status".to_owned());
+impl RepoInventory {
+    fn covers(&self, report: &SampleGateReport) -> bool {
+        if report.filtered
+            || self.clean_revision.as_deref() != Some(report.commit.as_str())
+            || self.paths.is_empty()
+            || report.samples.len() != self.paths.len()
+        {
+            return false;
+        }
+        let reported: BTreeSet<_> = report
+            .samples
+            .iter()
+            .map(|row| row.sample.as_str())
+            .collect();
+        reported
+            .into_iter()
+            .eq(self.paths.iter().map(String::as_str))
     }
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
 fn load_and_validate_features(root: &Path) -> Result<Vec<FeatureRow>, String> {
@@ -430,7 +436,9 @@ fn pack_reports(
                 "full".to_owned()
             }
         });
-        let is_full = !report.check_only && mode == "full";
+        let is_full = !report.check_only
+            && (mode == GateMode::Full.name() || mode == "full")
+            && inventory.covers(&report);
         if is_full {
             full_gate_targets.insert(report.target.clone());
         }
@@ -622,7 +630,7 @@ fn pack_reports(
             targets: gate_targets(&|h| {
                 if h.status == "not_run" {
                     "not_run"
-                } else if h.counts.fail == 0 && h.counts.rejected > 0 && !h.dirty {
+                } else if full_gate_targets.contains(&h.target) && h.counts.fail == 0 && h.counts.rejected > 0 && !h.dirty {
                     "pass"
                 } else {
                     "open"
@@ -696,7 +704,14 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         2
     })?;
     let root = repo_root()?;
-    let inventory = scan_repo_inventory(&root.join("samples"));
+    let head = git(&root, &["rev-parse", "HEAD"]).map_err(|e| {
+        eprintln!("status-pack: {e}");
+        1
+    })?;
+    let inventory = scan_repo_inventory(&root, head.trim()).map_err(|e| {
+        eprintln!("status-pack: {e}");
+        1
+    })?;
     let features = load_and_validate_features(&root).map_err(|e| {
         eprintln!("status-pack: {e}");
         1
@@ -724,10 +739,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
 
     let commit = match opts.commit {
         Some(c) => Some(c),
-        None if reports.is_empty() => Some(git_head(&root).map_err(|e| {
-            eprintln!("status-pack: {e}");
-            1
-        })?),
+        None if reports.is_empty() => Some(head.trim().to_owned()),
         None => None,
     };
 
@@ -779,7 +791,8 @@ mod tests {
             dirty_inputs_sha256: dirty.map(str::to_owned),
             target: target.to_owned(),
             check_only: false,
-            mode: Some("full".to_owned()),
+            mode: Some(GateMode::Full.name().to_owned()),
+            filtered: false,
             samples: vec![
                 SampleRow {
                     sample: "samples/cli/arithmetic/wrapping_square_sum".to_owned(),
@@ -805,11 +818,60 @@ mod tests {
         }
     }
 
-    fn empty_inventory() -> RepoInventory {
+    fn test_inventory() -> RepoInventory {
         RepoInventory {
+            paths: sample_report("aaa", "linux_x86_64", None)
+                .samples
+                .into_iter()
+                .map(|r| r.sample)
+                .collect(),
+            clean_revision: Some("aaa".to_owned()),
             total_samples: 4,
             groups: BTreeMap::from([("cli".to_owned(), 3), ("gui".to_owned(), 1)]),
         }
+    }
+
+    #[test]
+    fn only_complete_full_runs_can_close_sample_gates() {
+        let check = |modify: fn(&mut SampleGateReport), expected: &str| {
+            let mut report = sample_report("aaa", "linux_x86_64", None);
+            report.samples[1].result = "rejected".to_owned();
+            modify(&mut report);
+            let snapshot = pack_reports(
+                vec![(report, "digest".to_owned())],
+                test_inventory(),
+                vec![],
+                "dev".to_owned(),
+                None,
+                None,
+                true,
+                false,
+            )
+            .unwrap();
+            for gate in [
+                "RC-NATIVE-MATRIX",
+                "RC-REPRESENTATIVE-PROGRAMS",
+                "RC-DIAGNOSTICS",
+            ] {
+                let row = snapshot.gates.iter().find(|row| row.id == gate).unwrap();
+                assert_eq!(row.targets["linux_x86_64"], expected, "{gate}");
+            }
+        };
+        check(|r| r.samples.reverse(), "pass");
+        check(|r| r.mode = Some("full".to_owned()), "pass");
+        check(|r| r.mode = None, "pass");
+        check(|r| r.samples.truncate(1), "open");
+        check(|r| r.samples.clear(), "open");
+        check(
+            |r| r.samples[1].sample = r.samples[0].sample.clone(),
+            "open",
+        );
+        check(|r| r.samples[1].sample = "unrelated".to_owned(), "open");
+        check(|r| r.filtered = true, "open");
+        check(|r| r.check_only = true, "open");
+        check(|r| r.mode = Some("source-only".to_owned()), "open");
+        check(|r| r.dirty_inputs_sha256 = Some("dirty".to_owned()), "open");
+        check(|r| r.commit = "other".to_owned(), "open");
     }
 
     #[test]
@@ -821,7 +883,7 @@ mod tests {
         );
         let err = pack_reports(
             vec![a, b],
-            empty_inventory(),
+            test_inventory(),
             Vec::new(),
             "release".to_owned(),
             None,
@@ -841,7 +903,7 @@ mod tests {
         );
         let err = pack_reports(
             vec![r],
-            empty_inventory(),
+            test_inventory(),
             Vec::new(),
             "release".to_owned(),
             None,
@@ -858,7 +920,7 @@ mod tests {
         );
         let snap = pack_reports(
             vec![r2],
-            empty_inventory(),
+            test_inventory(),
             Vec::new(),
             "release".to_owned(),
             None,
@@ -884,7 +946,7 @@ mod tests {
         );
         let snap = pack_reports(
             vec![r],
-            empty_inventory(),
+            test_inventory(),
             Vec::new(),
             "release".to_owned(),
             None,
