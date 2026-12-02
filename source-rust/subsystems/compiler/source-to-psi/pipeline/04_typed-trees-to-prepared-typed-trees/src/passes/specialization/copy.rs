@@ -463,7 +463,8 @@ fn reference_with_declared_lifetime(
             lifetime: Some(name.clone()),
         };
         let table = &mut program.type_reference_table;
-        let result = table.insert(node);
+        let result = table.fresh_occurrence(actual);
+        table.replace_type_reference(result, node);
         table
             .retain_operand_lifetime_owner(result, template.symbol)
             .map_err(unserved)?;

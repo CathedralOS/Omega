@@ -119,16 +119,18 @@ impl Program<'_> {
                 let previous = std::mem::replace(&mut self.source_scope, source.scope.clone());
                 let formed = self.value_type(machine, source.reference);
                 self.source_scope = previous;
-                // Storage identities erase lifetimes. A formed occurrence
-                // that carries one needs a separate lifetime equation.
+                // Storage identities erase lifetimes. Only an exact region-aware
+                // reference identity can discharge a region-bearing equality.
+                // Distinct binders can still coincide at an invocation.
                 if formed?.regions() != crate::body::Regions::NONE
-                    && !matches!(
-                        typed.type_reference_table.type_reference(source.reference),
-                        TypeReferenceNode::Reference {
-                            lifetime: Some(_),
-                            ..
-                        }
-                    )
+                    && (left_id != right_id
+                        || !matches!(
+                            typed.type_reference_table.type_reference(source.reference),
+                            TypeReferenceNode::Reference {
+                                lifetime: Some(_),
+                                ..
+                            }
+                        ))
                 {
                     return Ok(None);
                 }
