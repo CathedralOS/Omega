@@ -40,8 +40,7 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 - **SAMPLE-CORPUS.** (covers **CANARY-CORPUS**, **SQUALR-HEADLESS**, **MACOS-APPLICATION-PUBLICATION**) Run the release programs, [Squalr](samples/apps/README.md) and [macOS application bundles](wiki/spec/build/macos_application.md) under the [release matrix](wiki/drafts/reference/rust_compiler_completion.md#release-matrix).
 
-- **FOREIGN-SHARED-LIBRARY-EXPORTS.** Implement `BuildProduct::SharedLibrary`, target-keyed `Build::export_native` with typed `ForeignExport` locators, and build-time `PrivateCallbackSlot` relocations for exported immutable `LayoutStorage` records ([spec](wiki/spec/build/foreign_bindings.md#foreign-shared-library-exports), [plan](wiki/drafts/designs/foreign_shared_library_exports.md)).
-  Acceptance: `PeImageKind::PluginDll`, `PLUGIN_MACHINE_NAMES`, `OMEGA_WINDOWS_DLL*`, `export_directory_bytes_raw`, `.omglob`, and the `clap` branch are deleted from `image-pe` and `driver/image`.
+- **FOREIGN-SHARED-LIBRARY-EXPORTS.** Complete end-to-end Terminal Psi root pinning, build-time `PrivateCallbackSlot` relocation emission for exported immutable `CLayout` / `LayoutStorage` records, and `omega build` native shared-library emission ([spec](wiki/spec/build/foreign_bindings.md#foreign-shared-library-exports)).
 
 ## Rust compiler release closure
 

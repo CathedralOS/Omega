@@ -79,7 +79,6 @@ superseded run is not a current correctness or performance claim.
 ## Designs
 
 - [Hot swap in an application](designs/component_hot_swap_authorship.md) follows an editor that owns its preview provider and keeps its ordinary Console calls on the Build-selected terminal.
-- [Foreign shared-library exports](designs/foreign_shared_library_exports.md): Build-declared C-ABI function/data exports and relocatable immutable `LayoutStorage` records replacing `#7724`; delete after `PeImageKind::PluginDll` and `OMEGA_WINDOWS_DLL*` are removed.
 - [Structured program entry](designs/structured_program_entry.md) shows the Build binding and startup code for a parameterless executable, a Linux/Windows CLI and a proposed Cathedral firmware entry. It also traces a typed IDE launch and mutable backing.
 - [Build libraries and services](designs/build_library_and_service_inputs.md) compares parent-supplied imports, staged source, recorded inputs and live host delegation.
 - [Required automatic discharge](designs/required_automatic_discharge.md):

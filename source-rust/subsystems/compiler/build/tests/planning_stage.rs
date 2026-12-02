@@ -1095,4 +1095,66 @@ machine build(builder: @mutable BuildPlan) {
 }
 "#;
     assert!(evaluate_single_build(bad_zero_ordinal).is_err());
+
+    // Negative twin 3: Build::export_native on a Package product rejects.
+    let bad_package_role = r#"
+use {omega}/language/core/external_binding.omg as native;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "not_a_dll" };
+    Build::export_native::<Plugin::clap_entry>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignExport::PeByName {
+            export: "clap_entry",
+            section: "",
+        },
+    );
+}
+"#;
+    assert!(evaluate_single_build(bad_package_role).is_err());
+
+    // Negative twin 4: mismatched target format (PE locator on Linux target) rejects.
+    let bad_target_format = r#"
+use {omega}/language/core/external_binding.omg as native;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::SharedLibrary { name: "audio_plugin" };
+    Build::export_native::<Plugin::clap_entry>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignExport::PeByName {
+            export: "clap_entry",
+            section: "",
+        },
+    );
+}
+"#;
+    assert!(evaluate_single_build(bad_target_format).is_err());
+
+    // Negative twin 5: duplicate export symbol name on the same target rejects.
+    let bad_duplicate_symbol = r#"
+use {omega}/language/core/external_binding.omg as native;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::SharedLibrary { name: "audio_plugin" };
+    Build::export_native::<Plugin::a>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignExport::PeByName {
+            export: "dup_sym",
+            section: "",
+        },
+    );
+    Build::export_native::<Plugin::b>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignExport::PeByName {
+            export: "dup_sym",
+            section: "",
+        },
+    );
+}
+"#;
+    assert!(evaluate_single_build(bad_duplicate_symbol).is_err());
 }
