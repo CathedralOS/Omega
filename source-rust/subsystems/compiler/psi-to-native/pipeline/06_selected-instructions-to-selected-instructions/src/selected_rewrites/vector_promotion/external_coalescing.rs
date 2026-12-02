@@ -668,6 +668,12 @@ pub(super) fn register_op_purity(kind: &SelectedInstructionKind) -> Option<bool>
         | SelectedInstructionKind::PackedCmpEqU8x16Reg
         | SelectedInstructionKind::PackedCmpGtI8x16Reg
         | SelectedInstructionKind::PackedBitAndU8x16Reg
+        | SelectedInstructionKind::PackedShiftLeftU32x4Reg { .. }
+        | SelectedInstructionKind::PackedShiftRightLogicalU32x4Reg { .. }
+        | SelectedInstructionKind::PackedBitAndU32x4Reg
+        | SelectedInstructionKind::PackedBitAndNotU32x4Reg
+        | SelectedInstructionKind::PackedBitXorU32x4Reg
+        | SelectedInstructionKind::PackedBitOrU32x4Reg
         | SelectedInstructionKind::PackedMulI32x4Reg
         | SelectedInstructionKind::PackedShiftRightArithmeticI32x4Reg { .. }
         | SelectedInstructionKind::PackedWidenI16x4ToI32x4Reg

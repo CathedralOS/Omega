@@ -737,3 +737,161 @@ public machine main() crashes? Trap {
         }
     }
 }
+
+#[test]
+fn u32x4_shift_and_bitwise_ops_match_psi_and_native() {
+    let a: [u32; 4] = [0x6a09_e667, 0xbb67_ae85, 0x3c6e_f372, 0xa54f_f53a];
+    let b: [u32; 4] = [0x510e_527f, 0x9b05_688c, 0x1f83_d9ab, 0x5be0_cd19];
+    let c: [u32; 4] = [0x428a_2f98, 0x7137_4491, 0xb5c0_fbcf, 0xe9b5_dba5];
+
+    let shl0: [u32; 4] = a;
+    let shr0: [u32; 4] = a;
+    let shl31: [u32; 4] = a.map(|x| x << 31);
+    let shr31: [u32; 4] = a.map(|x| x >> 31);
+    let and_ab: [u32; 4] = std::array::from_fn(|i| a[i] & b[i]);
+    let andn_ab: [u32; 4] = std::array::from_fn(|i| (!a[i]) & b[i]);
+    let andn_ba: [u32; 4] = std::array::from_fn(|i| (!b[i]) & a[i]);
+    let xor_ab: [u32; 4] = std::array::from_fn(|i| a[i] ^ b[i]);
+    let or_ab: [u32; 4] = std::array::from_fn(|i| a[i] | b[i]);
+
+    // Mini SHA-256 primitives across 4 lanes:
+    // rotr32(x, 7) = (x >> 7) | (x << 25)
+    // Sigma0(a) = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)
+    // Ch(a, b, c) = (a & b) ^ (!a & c)
+    // Maj(a, b, c) = (a & b) ^ (a & c) ^ (b & c)
+    // round = Sigma0(a) ^ Ch(a, b, c) ^ Maj(a, b, c)
+    let sha_round: [u32; 4] = std::array::from_fn(|i| {
+        let s0 = a[i].rotate_right(2) ^ a[i].rotate_right(13) ^ a[i].rotate_right(22);
+        let ch = (a[i] & b[i]) ^ ((!a[i]) & c[i]);
+        let maj = (a[i] & b[i]) ^ (a[i] & c[i]) ^ (b[i] & c[i]);
+        s0 ^ ch ^ maj
+    });
+
+    let fmt_u32x4 = |v: [u32; 4]| format!("[{}u32, {}u32, {}u32, {}u32]", v[0], v[1], v[2], v[3]);
+    let fmt_eq = |name: &str, v: [u32; 4]| {
+        format!(
+            "{name}[0] == {}u32 && {name}[1] == {}u32 && {name}[2] == {}u32 && {name}[3] == {}u32",
+            v[0], v[1], v[2], v[3]
+        )
+    };
+
+    let source = format!(
+        r#"
+use {{system}}/simd/simd.omg as simd;
+use {{system}}/simd/u32x4.omg as u32x4;
+
+public machine rotr<const R: u64, const L: u64>(x: @|simd|::Lanes<u32, 4>) -> |simd|::Lanes<u32, 4>
+requires R < 32u64
+requires L < 32u64 {{
+    let hi: |simd|::Lanes<u32, 4> = |u32x4|::shift_right::<R>(x);
+    let lo: |simd|::Lanes<u32, 4> = |u32x4|::shift_left::<L>(x);
+    |u32x4|::bit_or(@hi, @lo)
+}}
+
+public machine main() crashes? Trap {{
+    let a_arr: [u32; 4] = {a_lit};
+    let b_arr: [u32; 4] = {b_lit};
+    let c_arr: [u32; 4] = {c_lit};
+    let va: |simd|::Lanes<u32, 4> = |u32x4|::load(@a_arr);
+    let vb: |simd|::Lanes<u32, 4> = |u32x4|::load(@b_arr);
+    let vc: |simd|::Lanes<u32, 4> = |u32x4|::load(@c_arr);
+
+    // Edge-case shift counts 0 and 31 (including high-bit logical right shift).
+    let v_shl0: |simd|::Lanes<u32, 4> = |u32x4|::shift_left::<0u64>(@va);
+    let v_shr0: |simd|::Lanes<u32, 4> = |u32x4|::shift_right::<0u64>(@va);
+    let v_shl31: |simd|::Lanes<u32, 4> = |u32x4|::shift_left::<31u64>(@va);
+    let v_shr31: |simd|::Lanes<u32, 4> = |u32x4|::shift_right::<31u64>(@va);
+    let mutable out_shl0: [u32; 4];
+    let mutable out_shr0: [u32; 4];
+    let mutable out_shl31: [u32; 4];
+    let mutable out_shr31: [u32; 4];
+    |u32x4|::store(@mutable out_shl0, @v_shl0);
+    |u32x4|::store(@mutable out_shr0, @v_shr0);
+    |u32x4|::store(@mutable out_shl31, @v_shl31);
+    |u32x4|::store(@mutable out_shr31, @v_shr31);
+
+    // Direct bitwise ops (including asymmetric bit_and_not operand order check).
+    let v_and: |simd|::Lanes<u32, 4> = |u32x4|::bit_and(@va, @vb);
+    let v_andn_ab: |simd|::Lanes<u32, 4> = |u32x4|::bit_and_not(@va, @vb);
+    let v_andn_ba: |simd|::Lanes<u32, 4> = |u32x4|::bit_and_not(@vb, @va);
+    let v_xor: |simd|::Lanes<u32, 4> = |u32x4|::bit_xor(@va, @vb);
+    let v_or: |simd|::Lanes<u32, 4> = |u32x4|::bit_or(@va, @vb);
+    let mutable out_and: [u32; 4];
+    let mutable out_andn_ab: [u32; 4];
+    let mutable out_andn_ba: [u32; 4];
+    let mutable out_xor: [u32; 4];
+    let mutable out_or: [u32; 4];
+    |u32x4|::store(@mutable out_and, @v_and);
+    |u32x4|::store(@mutable out_andn_ab, @v_andn_ab);
+    |u32x4|::store(@mutable out_andn_ba, @v_andn_ba);
+    |u32x4|::store(@mutable out_xor, @v_xor);
+    |u32x4|::store(@mutable out_or, @v_or);
+
+    // Mini SHA-256 round expression: Sigma0(a) ^ Ch(a, b, c) ^ Maj(a, b, c).
+    let r2: |simd|::Lanes<u32, 4> = rotr::<2u64, 30u64>(@va);
+    let r13: |simd|::Lanes<u32, 4> = rotr::<13u64, 19u64>(@va);
+    let r22: |simd|::Lanes<u32, 4> = rotr::<22u64, 10u64>(@va);
+    let s0_tmp: |simd|::Lanes<u32, 4> = |u32x4|::bit_xor(@r2, @r13);
+    let s0: |simd|::Lanes<u32, 4> = |u32x4|::bit_xor(@s0_tmp, @r22);
+
+    let ab: |simd|::Lanes<u32, 4> = |u32x4|::bit_and(@va, @vb);
+    let not_a_c: |simd|::Lanes<u32, 4> = |u32x4|::bit_and_not(@va, @vc);
+    let ch: |simd|::Lanes<u32, 4> = |u32x4|::bit_xor(@ab, @not_a_c);
+
+    let ac: |simd|::Lanes<u32, 4> = |u32x4|::bit_and(@va, @vc);
+    let bc: |simd|::Lanes<u32, 4> = |u32x4|::bit_and(@vb, @vc);
+    let maj_tmp: |simd|::Lanes<u32, 4> = |u32x4|::bit_xor(@ab, @ac);
+    let maj: |simd|::Lanes<u32, 4> = |u32x4|::bit_xor(@maj_tmp, @bc);
+
+    let round_tmp: |simd|::Lanes<u32, 4> = |u32x4|::bit_xor(@s0, @ch);
+    let round: |simd|::Lanes<u32, 4> = |u32x4|::bit_xor(@round_tmp, @maj);
+    let mutable out_round: [u32; 4];
+    |u32x4|::store(@mutable out_round, @round);
+
+    transition {eq_shl0} && {eq_shr0} && {eq_shl31} && {eq_shr31} &&
+               {eq_and} && {eq_andn_ab} && {eq_andn_ba} && {eq_xor} && {eq_or} &&
+               {eq_round} {{
+        true -> done(),
+        false -> wrong()
+    }}
+    machine done() {{}}
+    machine wrong() crashes Trap {{ crash Trap; }}
+}}
+"#,
+        a_lit = fmt_u32x4(a),
+        b_lit = fmt_u32x4(b),
+        c_lit = fmt_u32x4(c),
+        eq_shl0 = fmt_eq("out_shl0", shl0),
+        eq_shr0 = fmt_eq("out_shr0", shr0),
+        eq_shl31 = fmt_eq("out_shl31", shl31),
+        eq_shr31 = fmt_eq("out_shr31", shr31),
+        eq_and = fmt_eq("out_and", and_ab),
+        eq_andn_ab = fmt_eq("out_andn_ab", andn_ab),
+        eq_andn_ba = fmt_eq("out_andn_ba", andn_ba),
+        eq_xor = fmt_eq("out_xor", xor_ab),
+        eq_or = fmt_eq("out_or", or_ab),
+        eq_round = fmt_eq("out_round", sha_round),
+    );
+    assert_silent_return_under_each_selection(&source);
+
+    // Also verify cross-compilation to linux_x86_64 and linux_arm64 under both selections.
+    for selected in SELECTIONS {
+        let scratch = selected_project_source(&source, selected);
+        let build = scratch.path().join("build.omg");
+        let base = fs::read_to_string(&build).unwrap();
+        for target in ["linux_x86_64", "linux_arm64"] {
+            let build_source = base
+                .lines()
+                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
+                .collect::<Vec<_>>()
+                .join("\n");
+            fs::write(&build, build_source).unwrap();
+            let (output, report) =
+                observations::run(&scratch, &["--target", target], &["build.omg"]);
+            assert!(
+                output.status.success(),
+                "{target} build ({selected:?}): {report}"
+            );
+        }
+    }
+}

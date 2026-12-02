@@ -273,3 +273,35 @@ reaches none
 public machine vpmovmskb<'input>(source: @'input [u8; 16]) -> [u32; 1]
 reaches none
 ;
+
+// Lane-wise logical left shift on four 32-bit unsigned lanes by a constant count in 0..32.
+public machine vpslld<'input, const Count: u64>(source: @'input [u32; 4]) -> [u32; 4]
+reaches none
+requires Count < 32u64
+;
+
+// Lane-wise logical right shift on four 32-bit unsigned lanes by a constant count in 0..32.
+public machine vpsrld<'input, const Count: u64>(source: @'input [u32; 4]) -> [u32; 4]
+reaches none
+requires Count < 32u64
+;
+
+// Bitwise AND across four 32-bit unsigned lanes.
+public machine vpand_u32x4<'left, 'right>(left: @'left [u32; 4], right: @'right [u32; 4]) -> [u32; 4]
+reaches none
+;
+
+// Bitwise AND-NOT (`!mask & value`) across four 32-bit unsigned lanes.
+public machine vpandn_u32x4<'left, 'right>(mask: @'left [u32; 4], value: @'right [u32; 4]) -> [u32; 4]
+reaches none
+;
+
+// Bitwise XOR across four 32-bit unsigned lanes.
+public machine vpxor_u32x4<'left, 'right>(left: @'left [u32; 4], right: @'right [u32; 4]) -> [u32; 4]
+reaches none
+;
+
+// Bitwise OR across four 32-bit unsigned lanes.
+public machine vpor_u32x4<'left, 'right>(left: @'left [u32; 4], right: @'right [u32; 4]) -> [u32; 4]
+reaches none
+;

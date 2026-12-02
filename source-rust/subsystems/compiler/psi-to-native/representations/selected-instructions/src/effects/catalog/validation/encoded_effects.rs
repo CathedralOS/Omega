@@ -241,6 +241,10 @@ pub(super) fn validate_encoded_effects(
             | MachineSemanticKind::PackedCmpEqU8x16
             | MachineSemanticKind::PackedCmpGtI8x16
             | MachineSemanticKind::PackedBitAndU8x16
+            | MachineSemanticKind::PackedBitAndU32x4
+            | MachineSemanticKind::PackedBitAndNotU32x4
+            | MachineSemanticKind::PackedBitXorU32x4
+            | MachineSemanticKind::PackedBitOrU32x4
             | MachineSemanticKind::PackedMulI32x4
             | MachineSemanticKind::PackedSubI32x4
             | MachineSemanticKind::PackedPackI32x4PairToI16x8Saturating
@@ -275,6 +279,8 @@ pub(super) fn validate_encoded_effects(
         MachineSemanticKind::PackedShiftRightArithmeticI16x8
         | MachineSemanticKind::PackedShiftRightArithmeticI32x4
         | MachineSemanticKind::PackedRoundingShiftRightArithmeticI32x4
+        | MachineSemanticKind::PackedShiftLeftU32x4
+        | MachineSemanticKind::PackedShiftRightLogicalU32x4
         | MachineSemanticKind::PackedAbsI16x8
         | MachineSemanticKind::PackedDeinterleave3U8x16
         | MachineSemanticKind::PackedInterleave3U8x16
@@ -311,6 +317,8 @@ pub(super) fn validate_encoded_effects(
                 MachineSemanticKind::PackedShiftRightArithmeticI16x8
                     | MachineSemanticKind::PackedShiftRightArithmeticI32x4
                     | MachineSemanticKind::PackedRoundingShiftRightArithmeticI32x4
+                    | MachineSemanticKind::PackedShiftLeftU32x4
+                    | MachineSemanticKind::PackedShiftRightLogicalU32x4
                     | MachineSemanticKind::PackedAbsI16x8
                     | MachineSemanticKind::PackedDeinterleave3U8x16
                     | MachineSemanticKind::PackedInterleave3U8x16

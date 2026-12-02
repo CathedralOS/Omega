@@ -76,6 +76,12 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedCmpGtI8x16
             | Kind::PackedBitAndU8x16
             | Kind::PackedMovemaskU8x16
+            | Kind::PackedShiftLeftU32x4 { .. }
+            | Kind::PackedShiftRightLogicalU32x4 { .. }
+            | Kind::PackedBitAndU32x4
+            | Kind::PackedBitAndNotU32x4
+            | Kind::PackedBitXorU32x4
+            | Kind::PackedBitOrU32x4
             | Kind::PackedLoad128 { .. }
             | Kind::PackedStore128 { .. }
             | Kind::PackedLoad64ZeroExtend { .. }
@@ -125,6 +131,12 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedCmpEqU8x16Reg
             | Kind::PackedCmpGtI8x16Reg
             | Kind::PackedBitAndU8x16Reg
+            | Kind::PackedShiftLeftU32x4Reg { .. }
+            | Kind::PackedShiftRightLogicalU32x4Reg { .. }
+            | Kind::PackedBitAndU32x4Reg
+            | Kind::PackedBitAndNotU32x4Reg
+            | Kind::PackedBitXorU32x4Reg
+            | Kind::PackedBitOrU32x4Reg
             | Kind::PackedMulAddI32x4Reg
             | Kind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { .. }
     )
@@ -300,7 +312,11 @@ fn encode(
         | Kind::PackedSubI32x4
         | Kind::PackedCmpEqU8x16
         | Kind::PackedCmpGtI8x16
-        | Kind::PackedBitAndU8x16 => {
+        | Kind::PackedBitAndU8x16
+        | Kind::PackedBitAndU32x4
+        | Kind::PackedBitAndNotU32x4
+        | Kind::PackedBitXorU32x4
+        | Kind::PackedBitOrU32x4 => {
             let (family, op) = match kind {
                 Kind::PackedAddU8x16 => (Fam::PackedAddU8x16, 0x4e21_8400_u32),
                 Kind::PackedAddI16x8 => (Fam::PackedAddI16x8, 0x4e61_8400_u32),
@@ -321,6 +337,11 @@ fn encode(
                 Kind::PackedCmpEqU8x16 => (Fam::PackedCmpEqU8x16, 0x6e21_8c00_u32),
                 Kind::PackedCmpGtI8x16 => (Fam::PackedCmpGtI8x16, 0x4e21_3400_u32),
                 Kind::PackedBitAndU8x16 => (Fam::PackedBitAndU8x16, 0x4e21_1c00_u32),
+                Kind::PackedBitAndU32x4 => (Fam::PackedBitAndU32x4, 0x4e21_1c00_u32),
+                // pandn(mask, value) = (~mask) & value = bic v0.16b, v1.16b, v0.16b
+                Kind::PackedBitAndNotU32x4 => (Fam::PackedBitAndNotU32x4, 0x4e60_1c20_u32),
+                Kind::PackedBitXorU32x4 => (Fam::PackedBitXorU32x4, 0x6e21_1c00_u32),
+                Kind::PackedBitOrU32x4 => (Fam::PackedBitOrU32x4, 0x4ea1_1c00_u32),
                 Kind::PackedMulI32x4 => (Fam::PackedMulI32x4, 0x4ea1_9c00_u32),
                 Kind::PackedSubI32x4 => (Fam::PackedSubI32x4, 0x6ea1_8400_u32),
                 _ => unreachable!(),
@@ -737,6 +758,8 @@ fn encode(
         | Kind::PackedWidenU8x4ToI16x8
         | Kind::PackedNarrowI16x8ToU8x4Saturating
         | Kind::PackedShiftRightArithmeticI32x4 { .. }
+        | Kind::PackedShiftLeftU32x4 { .. }
+        | Kind::PackedShiftRightLogicalU32x4 { .. }
         | Kind::PackedWidenI16x4ToI32x4
         | Kind::PackedNarrowI32x4ToI16x4Saturating => {
             let (family, memory) = match kind {
@@ -756,6 +779,20 @@ fn encode(
                 ),
                 Kind::PackedShiftRightArithmeticI32x4 { .. } => (
                     Fam::PackedShiftRightArithmeticI32x4,
+                    MemEff::PackedUnary16To16BytesV1 {
+                        source_pointer_operand: 0,
+                        destination_pointer_operand: 1,
+                    },
+                ),
+                Kind::PackedShiftLeftU32x4 { .. } => (
+                    Fam::PackedShiftLeftU32x4,
+                    MemEff::PackedUnary16To16BytesV1 {
+                        source_pointer_operand: 0,
+                        destination_pointer_operand: 1,
+                    },
+                ),
+                Kind::PackedShiftRightLogicalU32x4 { .. } => (
+                    Fam::PackedShiftRightLogicalU32x4,
                     MemEff::PackedUnary16To16BytesV1 {
                         source_pointer_operand: 0,
                         destination_pointer_operand: 1,
@@ -846,6 +883,38 @@ fn encode(
                         0xd503_201f_u32
                     } else {
                         0x4f20_0400 | (u32::from(32 - count) << 16)
+                    };
+                    words.extend([
+                        0x3dc0_0000 | (u32::from(r[0]) << 5),
+                        shift_op,
+                        0x3d80_0000 | (u32::from(r[1]) << 5),
+                    ]);
+                }
+                Kind::PackedShiftLeftU32x4 { count } => {
+                    if count >= 32 {
+                        return Err(Error::EncodedFormMismatch);
+                    }
+                    let shift_op = if count == 0 {
+                        0xd503_201f_u32
+                    } else {
+                        // shl v0.4s, v0.4s, #count
+                        0x4f20_5400 | (u32::from(count) << 16)
+                    };
+                    words.extend([
+                        0x3dc0_0000 | (u32::from(r[0]) << 5),
+                        shift_op,
+                        0x3d80_0000 | (u32::from(r[1]) << 5),
+                    ]);
+                }
+                Kind::PackedShiftRightLogicalU32x4 { count } => {
+                    if count >= 32 {
+                        return Err(Error::EncodedFormMismatch);
+                    }
+                    let shift_op = if count == 0 {
+                        0xd503_201f_u32
+                    } else {
+                        // ushr v0.4s, v0.4s, #count
+                        0x6f20_0400 | (u32::from(32 - count) << 16)
                     };
                     words.extend([
                         0x3dc0_0000 | (u32::from(r[0]) << 5),
@@ -1023,7 +1092,11 @@ fn encode(
         | Kind::PackedSubI32x4Reg
         | Kind::PackedCmpEqU8x16Reg
         | Kind::PackedCmpGtI8x16Reg
-        | Kind::PackedBitAndU8x16Reg => {
+        | Kind::PackedBitAndU8x16Reg
+        | Kind::PackedBitAndU32x4Reg
+        | Kind::PackedBitAndNotU32x4Reg
+        | Kind::PackedBitXorU32x4Reg
+        | Kind::PackedBitOrU32x4Reg => {
             let family = match kind {
                 Kind::PackedAddI16x8Reg => Fam::PackedAddI16x8Reg,
                 Kind::PackedSubI16x8Reg => Fam::PackedSubI16x8Reg,
@@ -1043,6 +1116,10 @@ fn encode(
                 Kind::PackedCmpEqU8x16Reg => Fam::PackedCmpEqU8x16Reg,
                 Kind::PackedCmpGtI8x16Reg => Fam::PackedCmpGtI8x16Reg,
                 Kind::PackedBitAndU8x16Reg => Fam::PackedBitAndU8x16Reg,
+                Kind::PackedBitAndU32x4Reg => Fam::PackedBitAndU32x4Reg,
+                Kind::PackedBitAndNotU32x4Reg => Fam::PackedBitAndNotU32x4Reg,
+                Kind::PackedBitXorU32x4Reg => Fam::PackedBitXorU32x4Reg,
+                Kind::PackedBitOrU32x4Reg => Fam::PackedBitOrU32x4Reg,
                 Kind::PackedMulI32x4Reg => Fam::PackedMulI32x4Reg,
                 Kind::PackedSubI32x4Reg => Fam::PackedSubI32x4Reg,
                 _ => Fam::PackedBitAndNotI16x8Reg,
@@ -1074,7 +1151,13 @@ fn encode(
                 Kind::PackedBitOrU8x16Reg => neon_rrr(0x4ea0_1c00, d, l, r),
                 Kind::PackedCmpEqU8x16Reg => neon_rrr(0x6e20_8c00, d, l, r),
                 Kind::PackedCmpGtI8x16Reg => neon_rrr(0x4e20_3400, d, l, r),
-                Kind::PackedBitAndU8x16Reg => neon_rrr(0x4e20_1c00, d, l, r),
+                Kind::PackedBitAndU8x16Reg | Kind::PackedBitAndU32x4Reg => {
+                    neon_rrr(0x4e20_1c00, d, l, r)
+                }
+                // pandn(mask, value) = (~mask) & value = bic(value, mask)
+                Kind::PackedBitAndNotU32x4Reg => neon_rrr(0x4e60_1c00, d, r, l),
+                Kind::PackedBitXorU32x4Reg => neon_rrr(0x6e20_1c00, d, l, r),
+                Kind::PackedBitOrU32x4Reg => neon_rrr(0x4ea0_1c00, d, l, r),
                 Kind::PackedMulI32x4Reg => neon_rrr(0x4ea0_9c00, d, l, r),
                 Kind::PackedSubI32x4Reg => neon_rrr(0x6ea0_8400, d, l, r),
                 _ => unreachable!(),
@@ -1381,6 +1464,8 @@ fn encode(
         | Kind::PackedShiftRightArithmeticI16x8Reg { .. }
         | Kind::PackedShiftRightArithmeticI32x4Reg { .. }
         | Kind::PackedRoundingShiftRightArithmeticI32x4Reg { .. }
+        | Kind::PackedShiftLeftU32x4Reg { .. }
+        | Kind::PackedShiftRightLogicalU32x4Reg { .. }
         | Kind::PackedWidenU8x8ToI16x8Reg
         | Kind::PackedWidenI16x4ToI32x4Reg
         | Kind::PackedWidenLowI16x8ToI32x4Reg
@@ -1397,6 +1482,10 @@ fn encode(
                 }
                 Kind::PackedRoundingShiftRightArithmeticI32x4Reg { .. } => {
                     Fam::PackedRoundingShiftRightArithmeticI32x4Reg
+                }
+                Kind::PackedShiftLeftU32x4Reg { .. } => Fam::PackedShiftLeftU32x4Reg,
+                Kind::PackedShiftRightLogicalU32x4Reg { .. } => {
+                    Fam::PackedShiftRightLogicalU32x4Reg
                 }
                 Kind::PackedWidenU8x8ToI16x8Reg => Fam::PackedWidenU8x8ToI16x8Reg,
                 Kind::PackedWidenI16x4ToI32x4Reg => Fam::PackedWidenI16x4ToI32x4Reg,
@@ -1439,6 +1528,33 @@ fn encode(
                     } else {
                         // sshr v(d).4s, v(s).4s, #count
                         0x4f20_0400
+                            | (u32::from(32 - count) << 16)
+                            | (u32::from(s) << 5)
+                            | u32::from(d)
+                    }
+                }
+                Kind::PackedShiftLeftU32x4Reg { count } => {
+                    if count >= 32 {
+                        return Err(Error::EncodedFormMismatch);
+                    }
+                    if count == 0 {
+                        // mov v(d).16b, v(s).16b
+                        neon_rrr(0x4ea0_1c00, d, s, s)
+                    } else {
+                        // shl v(d).4s, v(s).4s, #count
+                        0x4f20_5400 | (u32::from(count) << 16) | (u32::from(s) << 5) | u32::from(d)
+                    }
+                }
+                Kind::PackedShiftRightLogicalU32x4Reg { count } => {
+                    if count >= 32 {
+                        return Err(Error::EncodedFormMismatch);
+                    }
+                    if count == 0 {
+                        // mov v(d).16b, v(s).16b
+                        neon_rrr(0x4ea0_1c00, d, s, s)
+                    } else {
+                        // ushr v(d).4s, v(s).4s, #count
+                        0x6f20_0400
                             | (u32::from(32 - count) << 16)
                             | (u32::from(s) << 5)
                             | u32::from(d)

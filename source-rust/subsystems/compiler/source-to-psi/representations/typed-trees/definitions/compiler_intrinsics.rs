@@ -782,7 +782,13 @@ fn packed_integer_header(
             PackedIntegerPrimitive::Deinterleave4U8x16
             | PackedIntegerPrimitive::Interleave4U8x16 => (u8_atom, 64),
             PackedIntegerPrimitive::Interleave4U8x8 => (u8_atom, 32),
-            PackedIntegerPrimitive::WrappingAddU32x4 => (u32_atom, 4),
+            PackedIntegerPrimitive::WrappingAddU32x4
+            | PackedIntegerPrimitive::ShiftLeftU32x4
+            | PackedIntegerPrimitive::ShiftRightLogicalU32x4
+            | PackedIntegerPrimitive::BitAndU32x4
+            | PackedIntegerPrimitive::BitAndNotU32x4
+            | PackedIntegerPrimitive::BitXorU32x4
+            | PackedIntegerPrimitive::BitOrU32x4 => (u32_atom, 4),
             PackedIntegerPrimitive::AddF32x4
             | PackedIntegerPrimitive::SubF32x4
             | PackedIntegerPrimitive::MulF32x4
@@ -819,9 +825,14 @@ fn packed_integer_header(
             PackedIntegerPrimitive::Deinterleave4U8x16
             | PackedIntegerPrimitive::Interleave4U8x16 => (u8_atom, 64),
             PackedIntegerPrimitive::Interleave4U8x8 => (u8_atom, 32),
-            PackedIntegerPrimitive::WrappingAddU32x4 | PackedIntegerPrimitive::UdotU8x16ToU32x4 => {
-                (u32_atom, 4)
-            }
+            PackedIntegerPrimitive::WrappingAddU32x4
+            | PackedIntegerPrimitive::UdotU8x16ToU32x4
+            | PackedIntegerPrimitive::ShiftLeftU32x4
+            | PackedIntegerPrimitive::ShiftRightLogicalU32x4
+            | PackedIntegerPrimitive::BitAndU32x4
+            | PackedIntegerPrimitive::BitAndNotU32x4
+            | PackedIntegerPrimitive::BitXorU32x4
+            | PackedIntegerPrimitive::BitOrU32x4 => (u32_atom, 4),
             PackedIntegerPrimitive::AddF32x4
             | PackedIntegerPrimitive::SubF32x4
             | PackedIntegerPrimitive::MulF32x4
@@ -889,7 +900,10 @@ fn packed_immediate_contracts(
     use crate::source_state::types::TypeReferenceNode;
     let expected_limit = if matches!(
         primitive,
-        PackedIntegerPrimitive::ShiftRightI32x4 | PackedIntegerPrimitive::RoundingShiftRightI32x4
+        PackedIntegerPrimitive::ShiftRightI32x4
+            | PackedIntegerPrimitive::RoundingShiftRightI32x4
+            | PackedIntegerPrimitive::ShiftLeftU32x4
+            | PackedIntegerPrimitive::ShiftRightLogicalU32x4
     ) {
         32
     } else {

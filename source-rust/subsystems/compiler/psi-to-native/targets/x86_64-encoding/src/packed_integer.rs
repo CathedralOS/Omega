@@ -72,6 +72,10 @@ pub enum Instruction {
         destination_xmm: u8,
         source_xmm: u8,
     },
+    BitwiseOrPacked {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
     AbsWordsSigned {
         destination_xmm: u8,
         source_xmm: u8,
@@ -113,6 +117,14 @@ pub enum Instruction {
         source_xmm: u8,
     },
     ShiftRightArithmeticWords {
+        xmm: u8,
+        count: u8,
+    },
+    ShiftLeftDoublewords {
+        xmm: u8,
+        count: u8,
+    },
+    ShiftRightLogicalDoublewords {
         xmm: u8,
         count: u8,
     },
@@ -216,11 +228,26 @@ pub enum Instruction {
         left_xmm: u8,
         right_xmm: u8,
     },
+    Vpor {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
     Vpabsw {
         destination_xmm: u8,
         source_xmm: u8,
     },
     VpsrawImm {
+        destination_xmm: u8,
+        source_xmm: u8,
+        count: u8,
+    },
+    VpslldImm {
+        destination_xmm: u8,
+        source_xmm: u8,
+        count: u8,
+    },
+    VpsrldImm {
         destination_xmm: u8,
         source_xmm: u8,
         count: u8,
@@ -447,6 +474,11 @@ impl Instruction {
                 left_xmm,
                 right_xmm,
             } => reg_bin(1, 0xdf, destination_xmm, left_xmm, right_xmm),
+            Self::Vpor {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xeb, destination_xmm, left_xmm, right_xmm),
             Self::Vpabsw {
                 destination_xmm,
                 source_xmm,
@@ -472,6 +504,36 @@ impl Instruction {
                 vvvv: destination_xmm,
                 opcode: 0x71,
                 reg: 4,
+                rm: source_xmm,
+                mem_disp: None,
+                imm8: Some(count),
+            }),
+            Self::VpslldImm {
+                destination_xmm,
+                source_xmm,
+                count,
+            } => Some(VexSpec {
+                map: 1,
+                pp: 1,
+                w: false,
+                vvvv: destination_xmm,
+                opcode: 0x72,
+                reg: 6,
+                rm: source_xmm,
+                mem_disp: None,
+                imm8: Some(count),
+            }),
+            Self::VpsrldImm {
+                destination_xmm,
+                source_xmm,
+                count,
+            } => Some(VexSpec {
+                map: 1,
+                pp: 1,
+                w: false,
+                vvvv: destination_xmm,
+                opcode: 0x72,
+                reg: 2,
                 rm: source_xmm,
                 mem_disp: None,
                 imm8: Some(count),
@@ -594,6 +656,7 @@ impl Instruction {
         }
         match spec.opcode {
             0x71 if spec.imm8.is_some_and(|c| c >= 16) => return None,
+            0x72 if spec.imm8.is_some_and(|c| c >= 32) => return None,
             0x22 if spec.imm8.is_some_and(|l| l >= 2) => return None,
             _ => {}
         }
@@ -805,6 +868,14 @@ impl Instruction {
                     },
                     after_modrm,
                 ),
+                (1, 1, false, 0xeb) => (
+                    Self::Vpor {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
                 (2, 1, false, 0x1d) if vvvv == 0 => (
                     Self::Vpabsw {
                         destination_xmm: reg,
@@ -875,6 +946,34 @@ impl Instruction {
                     }
                     (
                         Self::VpsrawImm {
+                            destination_xmm: vvvv,
+                            source_xmm: rm,
+                            count,
+                        },
+                        tail,
+                    )
+                }
+                (1, 1, false, 0x72) if reg == 6 => {
+                    let (&count, tail) = after_modrm.split_first()?;
+                    if count >= 32 {
+                        return None;
+                    }
+                    (
+                        Self::VpslldImm {
+                            destination_xmm: vvvv,
+                            source_xmm: rm,
+                            count,
+                        },
+                        tail,
+                    )
+                }
+                (1, 1, false, 0x72) if reg == 2 => {
+                    let (&count, tail) = after_modrm.split_first()?;
+                    if count >= 32 {
+                        return None;
+                    }
+                    (
+                        Self::VpsrldImm {
                             destination_xmm: vvvv,
                             source_xmm: rm,
                             count,
@@ -1088,6 +1187,10 @@ impl Instruction {
                 destination_xmm,
                 source_xmm,
             } => (0x66, 0xdf, destination_xmm, source_xmm, true, None),
+            Self::BitwiseOrPacked {
+                destination_xmm,
+                source_xmm,
+            } => (0x66, 0xeb, destination_xmm, source_xmm, true, None),
             Self::UnpackLowBytes {
                 destination_xmm,
                 source_xmm,
@@ -1129,6 +1232,18 @@ impl Instruction {
                     return None;
                 }
                 (0x66, 0x71, 4, xmm, true, Some(count))
+            }
+            Self::ShiftLeftDoublewords { xmm, count } => {
+                if count >= 32 {
+                    return None;
+                }
+                (0x66, 0x72, 6, xmm, true, Some(count))
+            }
+            Self::ShiftRightLogicalDoublewords { xmm, count } => {
+                if count >= 32 {
+                    return None;
+                }
+                (0x66, 0x72, 2, xmm, true, Some(count))
             }
             Self::ExtractWord {
                 destination_gpr,
@@ -1315,6 +1430,13 @@ impl Instruction {
                     },
                     rest,
                 )),
+                0xeb => Some((
+                    Self::BitwiseOrPacked {
+                        destination_xmm: reg,
+                        source_xmm: rm,
+                    },
+                    rest,
+                )),
                 0x60 => Some((
                     Self::UnpackLowBytes {
                         destination_xmm: reg,
@@ -1382,6 +1504,15 @@ impl Instruction {
                     let (&count, tail) = rest.split_first()?;
                     (count < 16)
                         .then_some((Self::ShiftRightArithmeticWords { xmm: rm, count }, tail))
+                }
+                0x72 if reg == 6 => {
+                    let (&count, tail) = rest.split_first()?;
+                    (count < 32).then_some((Self::ShiftLeftDoublewords { xmm: rm, count }, tail))
+                }
+                0x72 if reg == 2 => {
+                    let (&count, tail) = rest.split_first()?;
+                    (count < 32)
+                        .then_some((Self::ShiftRightLogicalDoublewords { xmm: rm, count }, tail))
                 }
                 0xc5 => {
                     let (&lane, tail) = rest.split_first()?;
@@ -2002,6 +2133,129 @@ mod tests {
                         Some((instruction, &[0xcc][..])),
                         "{instruction:?}"
                     );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn u32x4_shift_and_or_instructions_round_trip() {
+        assert_eq!(
+            encode_check(BitwiseOrPacked {
+                destination_xmm: 0,
+                source_xmm: 1,
+            }),
+            [0x66, 0x0f, 0xeb, 0xc1]
+        );
+        assert_eq!(
+            encode_check(ShiftLeftDoublewords { xmm: 0, count: 0 }),
+            [0x66, 0x0f, 0x72, 0xf0, 0x00]
+        );
+        assert_eq!(
+            encode_check(ShiftLeftDoublewords { xmm: 0, count: 31 }),
+            [0x66, 0x0f, 0x72, 0xf0, 0x1f]
+        );
+        assert_eq!(
+            encode_check(ShiftRightLogicalDoublewords { xmm: 0, count: 0 }),
+            [0x66, 0x0f, 0x72, 0xd0, 0x00]
+        );
+        assert_eq!(
+            encode_check(ShiftRightLogicalDoublewords { xmm: 0, count: 31 }),
+            [0x66, 0x0f, 0x72, 0xd0, 0x1f]
+        );
+        assert_eq!(
+            encode_check(Vpor {
+                destination_xmm: 0,
+                left_xmm: 1,
+                right_xmm: 2,
+            }),
+            [0xc5, 0xf1, 0xeb, 0xc2]
+        );
+        assert_eq!(
+            encode_check(VpslldImm {
+                destination_xmm: 0,
+                source_xmm: 1,
+                count: 0,
+            }),
+            [0xc5, 0xf9, 0x72, 0xf1, 0x00]
+        );
+        assert_eq!(
+            encode_check(VpslldImm {
+                destination_xmm: 0,
+                source_xmm: 1,
+                count: 31,
+            }),
+            [0xc5, 0xf9, 0x72, 0xf1, 0x1f]
+        );
+        assert_eq!(
+            encode_check(VpsrldImm {
+                destination_xmm: 0,
+                source_xmm: 1,
+                count: 0,
+            }),
+            [0xc5, 0xf9, 0x72, 0xd1, 0x00]
+        );
+        assert_eq!(
+            encode_check(VpsrldImm {
+                destination_xmm: 0,
+                source_xmm: 1,
+                count: 31,
+            }),
+            [0xc5, 0xf9, 0x72, 0xd1, 0x1f]
+        );
+        for invalid in [
+            ShiftLeftDoublewords { xmm: 0, count: 32 },
+            ShiftRightLogicalDoublewords { xmm: 0, count: 32 },
+            VpslldImm {
+                destination_xmm: 0,
+                source_xmm: 1,
+                count: 32,
+            },
+            VpsrldImm {
+                destination_xmm: 0,
+                source_xmm: 1,
+                count: 32,
+            },
+        ] {
+            let mut out = Vec::new();
+            assert!(invalid.encode(&mut out).is_none(), "{invalid:?}");
+            assert!(out.is_empty());
+        }
+        for r0 in 0..16u8 {
+            for r1 in [0u8, 1, 7, 8, 15] {
+                for count in [0u8, 7, 18, 31] {
+                    for instruction in [
+                        BitwiseOrPacked {
+                            destination_xmm: r0,
+                            source_xmm: r1,
+                        },
+                        ShiftLeftDoublewords { xmm: r0, count },
+                        ShiftRightLogicalDoublewords { xmm: r0, count },
+                        Vpor {
+                            destination_xmm: r0,
+                            left_xmm: r1,
+                            right_xmm: (r0 + 3) & 15,
+                        },
+                        VpslldImm {
+                            destination_xmm: r0,
+                            source_xmm: r1,
+                            count,
+                        },
+                        VpsrldImm {
+                            destination_xmm: r0,
+                            source_xmm: r1,
+                            count,
+                        },
+                    ] {
+                        let mut bytes = Vec::new();
+                        instruction.encode(&mut bytes).unwrap();
+                        bytes.push(0xcc);
+                        assert_eq!(
+                            Instruction::decode(&bytes),
+                            Some((instruction, &[0xcc][..])),
+                            "{instruction:?}"
+                        );
+                    }
                 }
             }
         }

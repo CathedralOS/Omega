@@ -227,6 +227,10 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
             CmpEqU8x16 => writer.u8(22),
             CmpGtI8x16 => writer.u8(23),
             BitAndU8x16 => writer.u8(24),
+            BitAndU32x4 => writer.u8(25),
+            BitAndNotU32x4 => writer.u8(26),
+            BitXorU32x4 => writer.u8(27),
+            BitOrU32x4 => writer.u8(28),
         }
         Ok(())
     }
@@ -268,6 +272,10 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
             22 => CmpEqU8x16,
             23 => CmpGtI8x16,
             24 => BitAndU8x16,
+            25 => BitAndU32x4,
+            26 => BitAndNotU32x4,
+            27 => BitXorU32x4,
+            28 => BitOrU32x4,
             tag => return Err(CodecError::InvalidTag("PackedIntegerBinaryOperation", tag)),
         })
     }
@@ -310,6 +318,14 @@ impl Field<semantic_vocabulary::PackedIntegerUnaryOperation> for PackedIntegerUn
             WidenHighI16x8ToI32x4 => writer.u8(17),
             Interleave4U8x8 => writer.u8(18),
             MovemaskU8x16 => writer.u8(19),
+            ShiftLeftU32x4 { count } => {
+                writer.u8(20);
+                writer.u8(*count);
+            }
+            ShiftRightLogicalU32x4 { count } => {
+                writer.u8(21);
+                writer.u8(*count);
+            }
         }
         Ok(())
     }
@@ -362,6 +378,24 @@ impl Field<semantic_vocabulary::PackedIntegerUnaryOperation> for PackedIntegerUn
             17 => WidenHighI16x8ToI32x4,
             18 => Interleave4U8x8,
             19 => MovemaskU8x16,
+            20 => {
+                let count = reader.u8()?;
+                if count >= 32 {
+                    return Err(CodecError::MalformedStructuralFoundation(
+                        "packed shift count exceeds the lane width",
+                    ));
+                }
+                ShiftLeftU32x4 { count }
+            }
+            21 => {
+                let count = reader.u8()?;
+                if count >= 32 {
+                    return Err(CodecError::MalformedStructuralFoundation(
+                        "packed shift count exceeds the lane width",
+                    ));
+                }
+                ShiftRightLogicalU32x4 { count }
+            }
             tag => return Err(CodecError::InvalidTag("PackedIntegerUnaryOperation", tag)),
         })
     }

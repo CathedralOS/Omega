@@ -105,6 +105,18 @@ pub const X86_64_PACKED_MOVEMASK_U8X16: Key = Key::instruction(972);
 pub const X86_64_PACKED_CMPEQ_U8X16_REG: Key = Key::instruction(973);
 pub const X86_64_PACKED_CMPGT_I8X16_REG: Key = Key::instruction(974);
 pub const X86_64_PACKED_BIT_AND_U8X16_REG: Key = Key::instruction(975);
+pub const X86_64_PACKED_SHIFT_LEFT_U32X4: Key = Key::instruction(976);
+pub const X86_64_PACKED_SHIFT_RIGHT_LOGICAL_U32X4: Key = Key::instruction(977);
+pub const X86_64_PACKED_BIT_AND_U32X4: Key = Key::instruction(978);
+pub const X86_64_PACKED_BIT_ANDNOT_U32X4: Key = Key::instruction(979);
+pub const X86_64_PACKED_BIT_XOR_U32X4: Key = Key::instruction(980);
+pub const X86_64_PACKED_BIT_OR_U32X4: Key = Key::instruction(981);
+pub const X86_64_PACKED_SHIFT_LEFT_U32X4_REG: Key = Key::instruction(982);
+pub const X86_64_PACKED_SHIFT_RIGHT_LOGICAL_U32X4_REG: Key = Key::instruction(983);
+pub const X86_64_PACKED_BIT_AND_U32X4_REG: Key = Key::instruction(984);
+pub const X86_64_PACKED_BIT_ANDNOT_U32X4_REG: Key = Key::instruction(985);
+pub const X86_64_PACKED_BIT_XOR_U32X4_REG: Key = Key::instruction(986);
+pub const X86_64_PACKED_BIT_OR_U32X4_REG: Key = Key::instruction(987);
 pub const X86_64_COPY_BYTES: Key = Key::instruction(736);
 
 pub const X86_64_LOAD_ENCODED_SCALAR: Key = Key::instruction(758);
@@ -218,7 +230,7 @@ pub const X86_64_COMPARE_I64_IMMEDIATE: Key = Key::instruction(10);
 
 pub const X86_64_JUMP: Key = Key::instruction(9);
 
-pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 156] = [
+pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 168] = [
     X86_64_PACKED_ADD_I16X8,
     X86_64_PACKED_SUB_I16X8,
     X86_64_PACKED_SHUFFLE_I16X8,
@@ -271,6 +283,18 @@ pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 156] = [
     X86_64_PACKED_CMPEQ_U8X16_REG,
     X86_64_PACKED_CMPGT_I8X16_REG,
     X86_64_PACKED_BIT_AND_U8X16_REG,
+    X86_64_PACKED_SHIFT_LEFT_U32X4,
+    X86_64_PACKED_SHIFT_RIGHT_LOGICAL_U32X4,
+    X86_64_PACKED_BIT_AND_U32X4,
+    X86_64_PACKED_BIT_ANDNOT_U32X4,
+    X86_64_PACKED_BIT_XOR_U32X4,
+    X86_64_PACKED_BIT_OR_U32X4,
+    X86_64_PACKED_SHIFT_LEFT_U32X4_REG,
+    X86_64_PACKED_SHIFT_RIGHT_LOGICAL_U32X4_REG,
+    X86_64_PACKED_BIT_AND_U32X4_REG,
+    X86_64_PACKED_BIT_ANDNOT_U32X4_REG,
+    X86_64_PACKED_BIT_XOR_U32X4_REG,
+    X86_64_PACKED_BIT_OR_U32X4_REG,
     X86_64_SYSTEM_V_CALL,
     X86_64_MICROSOFT_CALL,
     X86_64_SYSTEM_V_RETURN,

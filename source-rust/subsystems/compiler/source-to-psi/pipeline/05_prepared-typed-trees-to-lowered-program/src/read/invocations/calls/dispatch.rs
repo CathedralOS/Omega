@@ -112,6 +112,8 @@ impl<'t> Program<'t> {
                         primitive,
                         PackedIntegerPrimitive::ShiftRightI32x4
                             | PackedIntegerPrimitive::RoundingShiftRightI32x4
+                            | PackedIntegerPrimitive::ShiftLeftU32x4
+                            | PackedIntegerPrimitive::ShiftRightLogicalU32x4
                     ) {
                         32
                     } else {
@@ -354,6 +356,40 @@ impl<'t> Program<'t> {
             ),
             PackedIntegerPrimitive::MovemaskU8x16 => crate::body::PackedIntegerOperation::Unary(
                 PackedIntegerUnaryOperation::MovemaskU8x16,
+            ),
+            PackedIntegerPrimitive::ShiftLeftU32x4 => {
+                let [count] = indices.as_slice() else {
+                    return Err(refuse_at(
+                        id,
+                        Unserved::Call("packed shift requires 1 shift count"),
+                    ));
+                };
+                crate::body::PackedIntegerOperation::Unary(
+                    PackedIntegerUnaryOperation::ShiftLeftU32x4 { count: *count },
+                )
+            }
+            PackedIntegerPrimitive::ShiftRightLogicalU32x4 => {
+                let [count] = indices.as_slice() else {
+                    return Err(refuse_at(
+                        id,
+                        Unserved::Call("packed shift requires 1 shift count"),
+                    ));
+                };
+                crate::body::PackedIntegerOperation::Unary(
+                    PackedIntegerUnaryOperation::ShiftRightLogicalU32x4 { count: *count },
+                )
+            }
+            PackedIntegerPrimitive::BitAndU32x4 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::BitAndU32x4,
+            ),
+            PackedIntegerPrimitive::BitAndNotU32x4 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::BitAndNotU32x4,
+            ),
+            PackedIntegerPrimitive::BitXorU32x4 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::BitXorU32x4,
+            ),
+            PackedIntegerPrimitive::BitOrU32x4 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::BitOrU32x4,
             ),
         };
         let free = self.machine_lifetimes(target);

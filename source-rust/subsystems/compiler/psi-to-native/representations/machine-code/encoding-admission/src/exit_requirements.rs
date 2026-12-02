@@ -839,6 +839,10 @@ fn validate_non_return_effects(
             | SelectedInstructionKind::PackedCmpEqU8x16
             | SelectedInstructionKind::PackedCmpGtI8x16
             | SelectedInstructionKind::PackedBitAndU8x16
+            | SelectedInstructionKind::PackedBitAndU32x4
+            | SelectedInstructionKind::PackedBitAndNotU32x4
+            | SelectedInstructionKind::PackedBitXorU32x4
+            | SelectedInstructionKind::PackedBitOrU32x4
             | SelectedInstructionKind::PackedMulI32x4
             | SelectedInstructionKind::PackedSubI32x4
             | SelectedInstructionKind::PackedPackI32x4PairToI16x8Saturating
@@ -886,6 +890,8 @@ fn validate_non_return_effects(
             SelectedInstructionKind::PackedShiftRightArithmeticI16x8 { .. }
             | SelectedInstructionKind::PackedShiftRightArithmeticI32x4 { .. }
             | SelectedInstructionKind::PackedRoundingShiftRightArithmeticI32x4 { .. }
+            | SelectedInstructionKind::PackedShiftLeftU32x4 { .. }
+            | SelectedInstructionKind::PackedShiftRightLogicalU32x4 { .. }
             | SelectedInstructionKind::PackedWidenLowI16x8ToI32x4
             | SelectedInstructionKind::PackedWidenHighI16x8ToI32x4
             | SelectedInstructionKind::PackedAbsI16x8
@@ -1323,8 +1329,14 @@ fn validate_non_return_effects(
                 | SelectedInstructionKind::PackedCmpEqU8x16
                 | SelectedInstructionKind::PackedCmpGtI8x16
                 | SelectedInstructionKind::PackedBitAndU8x16
+                | SelectedInstructionKind::PackedBitAndU32x4
+                | SelectedInstructionKind::PackedBitAndNotU32x4
+                | SelectedInstructionKind::PackedBitXorU32x4
+                | SelectedInstructionKind::PackedBitOrU32x4
                 | SelectedInstructionKind::PackedMulI32x4
                 | SelectedInstructionKind::PackedShiftRightArithmeticI32x4 { .. }
+                | SelectedInstructionKind::PackedShiftLeftU32x4 { .. }
+                | SelectedInstructionKind::PackedShiftRightLogicalU32x4 { .. }
                 | SelectedInstructionKind::PackedWidenI16x4ToI32x4
                 | SelectedInstructionKind::PackedNarrowI32x4ToI16x4Saturating
                 | SelectedInstructionKind::PackedSubI32x4
