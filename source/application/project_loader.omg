@@ -1013,6 +1013,45 @@ reaches |fsauth|::FilesystemContentRead
         let found: bool = blocks? probe_file_exists(@probe[0..total]);
         transition found {
             true -> save_pfx(pool, @probe[0..pfx_len]),
+            _ -> blocks? test_sibling_omega(pool, depth, probe, pfx_len)
+        }
+    }
+    machine test_sibling_omega(pool: @mutable ProjectPool, depth: u64, probe: @mutable [u8; 512], pfx_len: u64)
+    requires depth <= 6, pfx_len <= 512
+    blocks?
+    reaches |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        let sib_pfx: u64 = pathbuf_append(probe, pfx_len, "Omega/");
+        transition sib_pfx <= 512 {
+            true -> blocks? test_sib_probe(pool, depth, probe, sib_pfx),
+            _ -> blocks? walk(pool, depth + 1, probe)
+        }
+    }
+    machine test_sib_probe(pool: @mutable ProjectPool, depth: u64, probe: @mutable [u8; 512], sib_pfx: u64)
+    requires depth <= 6, sib_pfx <= 512
+    blocks?
+    reaches |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        let total: u64 = pathbuf_append(probe, sib_pfx, "source/library/core/process_exit.omg");
+        transition total <= 512 {
+            true -> blocks? check_sib(pool, depth, probe, sib_pfx, total),
+            _ -> blocks? walk(pool, depth + 1, probe)
+        }
+    }
+    machine check_sib(pool: @mutable ProjectPool, depth: u64, probe: @mutable [u8; 512], sib_pfx: u64, total: u64)
+    requires depth <= 6, sib_pfx <= 512, total <= 512
+    blocks?
+    reaches |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        let found: bool = blocks? probe_file_exists(@probe[0..total]);
+        transition found {
+            true -> save_pfx(pool, @probe[0..sib_pfx]),
             _ -> blocks? walk(pool, depth + 1, probe)
         }
     }

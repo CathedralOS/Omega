@@ -1021,7 +1021,7 @@ public machine plan_regalloc(
         touch_val(plan, ins.arg0, idx);
         touch_val(plan, ins.arg1, idx);
         let pk: u64 = ins.imm & 255;
-        let v2: u64 = match pk == |fir|::SIMD_PK_VFMADDPS { true -> (ins.imm >> 8), _ -> 0 };
+        let v2: u64 = match |fir|::simd_pk_shape(pk) == 4 { true -> (ins.imm >> 8), _ -> 0 };
         touch_val(plan, v2, idx);
         let _p0: bool = match !reg_ok { true -> do_pin(plan, ins.arg0), _ -> true };
         let _p1: bool = match !reg_ok { true -> do_pin(plan, ins.arg1), _ -> true };

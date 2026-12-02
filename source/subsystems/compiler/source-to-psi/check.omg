@@ -7018,13 +7018,14 @@ machine check_simd_packed_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, c
     }
     machine do_chk(ins: |fir|::Inst, idx: u64, dst: u64, a0: u64, a1: u64, pk: u64, aux: u64, shape: u64, cs: @mutable CheckState) -> bool
     requires dst < 512, a0 < 512 terminates? {
-        let a1_ok: bool = match shape == 2 || shape == 4 {
+        let a1_ok: bool = match shape == 2 || shape == 4 || shape == 5 {
             true -> (a1 > 0 && a1 < 512 && cs.val_known[a1] == 1),
             _ -> true
         };
         let aux_ok: bool = match shape {
             3 -> ((pk == |fir|::SIMD_PK_VPSRAW && aux < 16) || (pk != |fir|::SIMD_PK_VPSRAW && aux < 32)),
             4 -> (aux > 0 && aux < 512 && cs.val_known[aux] == 1),
+            5 -> (aux >= 1 && aux <= 16),
             _ -> true
         };
         transition {

@@ -50,7 +50,6 @@ use {system}/console.omg;
 use {system}/filesystem.omg as fs;
 use {system}/filesystem_host.omg as fshost;
 use {system}/stderr.omg as stderr_svc;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 const CLI_SRC_CAP: u64 = 65536;
 
