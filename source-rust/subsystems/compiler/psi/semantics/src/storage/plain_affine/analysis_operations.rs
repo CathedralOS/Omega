@@ -368,7 +368,8 @@ impl<'a> Analysis<'a> {
                     // only when the entire reached array is already intact:
                     // replacing one discardable value then preserves that
                     // availability without identifying or filling a hole.
-                    let (mut receiving, exact) = self.observed(*destination, path)?;
+                    let (mut receiving, observation) = self.observed_region(*destination, path)?;
+                    let exact = observation == super::analysis_access::Observation::Exact;
                     // A store through a reference lands in that reference's
                     // backing, which is not this root's affine storage
                     // (structural_access.md: "the explicit `Referent` path
@@ -380,14 +381,11 @@ impl<'a> Analysis<'a> {
                     // "requires an existing valid `T`, not vacant construction
                     // storage"), so the store displaces a discardable value
                     // and no region of this root changes.
-                    if !exact
-                        && path.iter().any(|segment| {
-                            matches!(
-                                segment,
-                                StructuralPathSegment::Referent
-                                    | StructuralPathSegment::RepresentationView { .. }
-                            )
-                        })
+                    if matches!(
+                        observation,
+                        super::analysis_access::Observation::ThroughDescriptor
+                            | super::analysis_access::Observation::RepresentationView
+                    ) || (!exact && path.contains(&StructuralPathSegment::Referent))
                     {
                         self.read(state, *destination, &receiving, site)?;
                         required_disposition = Some(StructuralStoreDisposition::ReplaceDiscardable);
