@@ -363,12 +363,113 @@ impl PackageFileTransaction {
     }
 
     fn copy(&self, bytes: &[u8]) -> Result<Vec<u8>, PackagePublicationError> {
-        if bytes.len() > self.limits.maximum_file_bytes {
-            return Err(PackagePublicationError::ByteLimitExceeded);
+        copy_bounded(bytes, self.limits)
+    }
+}
+
+fn copy_bounded(
+    bytes: &[u8],
+    limits: PackagePublicationLimits,
+) -> Result<Vec<u8>, PackagePublicationError> {
+    if bytes.len() > limits.maximum_file_bytes {
+        return Err(PackagePublicationError::ByteLimitExceeded);
+    }
+    let mut copied = Vec::new();
+    crate::reserve!(copied, bytes.len(), PackagePublicationError);
+    copied.extend_from_slice(bytes);
+    Ok(copied)
+}
+
+/// Read-only view of a project root's `build.omg` and `omega.lock` that never
+/// creates `build/package-manager`. When `build/package-manager` already
+/// exists, it acquires `PackageFileTransaction`; otherwise it holds a
+/// capability handle on the canonical project root and verifies directory
+/// identity and absence of `build/package-manager` on every read.
+pub(crate) enum ProjectFileInspection {
+    Locked(PackageFileTransaction),
+    ReadOnly {
+        root_path: std::path::PathBuf,
+        root: cap_std::fs::Dir,
+        project: RecordFileRoot,
+        limits: PackagePublicationLimits,
+    },
+}
+
+impl ProjectFileInspection {
+    pub fn open(
+        root: &Path,
+        limits: PackagePublicationLimits,
+    ) -> Result<Self, PackagePublicationError> {
+        if let Some(transaction) = PackageFileTransaction::open_if_present(root, limits)? {
+            return Ok(Self::Locked(transaction));
         }
-        let mut copied = Vec::new();
-        crate::reserve!(copied, bytes.len(), PackagePublicationError);
-        copied.extend_from_slice(bytes);
-        Ok(copied)
+        let root_path = root.canonicalize().map_err(|error| io_error(root, error))?;
+        let directory =
+            cap_std::fs::Dir::open_ambient_dir(&root_path, cap_std::ambient_authority())
+                .map_err(|error| io_error(&root_path, error))?;
+        let project = RecordFileRoot::from_directory(
+            directory
+                .try_clone()
+                .map_err(|error| io_error(&root_path, error))?,
+            root_path.clone(),
+        )?;
+        let inspection = Self::ReadOnly {
+            root_path,
+            root: directory,
+            project,
+            limits,
+        };
+        inspection.verify_read_only()?;
+        Ok(inspection)
+    }
+
+    pub fn project_root(&self) -> &Path {
+        match self {
+            Self::Locked(transaction) => transaction.project_root(),
+            Self::ReadOnly { root_path, .. } => root_path,
+        }
+    }
+
+    pub fn read_pair(&self) -> Result<(Vec<u8>, Option<Vec<u8>>), PackagePublicationError> {
+        match self {
+            Self::Locked(transaction) => transaction.read_pair(),
+            Self::ReadOnly {
+                project, limits, ..
+            } => {
+                self.verify_read_only()?;
+                let file_limits = limits.files();
+                let mut lock = project.read_optional(Path::new(LOCK_FILE), file_limits)?;
+                let mut build = project.read(Path::new(BUILD_FILE), file_limits)?;
+                let build_bytes = copy_bounded(build.bytes(), *limits)?;
+                let lock_bytes = lock
+                    .as_ref()
+                    .map(|file| copy_bounded(file.bytes(), *limits))
+                    .transpose()?;
+                build.verify_current(file_limits)?;
+                if let Some(lock) = lock.as_mut() {
+                    lock.verify_current(file_limits)?;
+                }
+                self.verify_read_only()?;
+                Ok((build_bytes, lock_bytes))
+            }
+        }
+    }
+
+    fn verify_read_only(&self) -> Result<(), PackagePublicationError> {
+        let Self::ReadOnly {
+            root_path, root, ..
+        } = self
+        else {
+            return Ok(());
+        };
+        let current = cap_std::fs::Dir::open_ambient_dir(root_path, cap_std::ambient_authority())
+            .map_err(|error| io_error(root_path, error))?;
+        super::directory::same_directory(root, &current)?;
+        let state_path = root_path.join("build").join(super::STATE_DIRECTORY);
+        match std::fs::symlink_metadata(&state_path) {
+            Ok(_) => Err(PackagePublicationError::Busy),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(io_error(&state_path, error)),
+        }
     }
 }

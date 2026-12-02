@@ -927,3 +927,111 @@ machine build(plan: @mutable BuildPlan) {
         "{unsubscribed_report}"
     );
 }
+
+#[test]
+fn package_audit_isolates_project_build_dir_and_enforces_locator_exit_codes() {
+    let project = TemporaryDirectory::create("package-audit-isolation", false).unwrap();
+    fs::write(
+        project.path().join("build.omg"),
+        r#"machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Package { name: "clean_pkg" };
+}"#,
+    )
+    .unwrap();
+    fs::write(project.path().join("main.omg"), "public machine ok() {}\n").unwrap();
+
+    let project_audit = Command::new(env!("CARGO_BIN_EXE_omega"))
+        .args([
+            "packages",
+            "audit",
+            "--project",
+            project.path().to_str().unwrap(),
+            "--offline",
+            "--target",
+            "linux_x86_64",
+        ])
+        .env(
+            "OMEGA_LIBRARY_ROOT",
+            support::repository_root().join("source/library"),
+        )
+        .output()
+        .unwrap();
+    assert_eq!(
+        project_audit.status.code(),
+        Some(0),
+        "{}\n{}",
+        String::from_utf8_lossy(&project_audit.stdout),
+        String::from_utf8_lossy(&project_audit.stderr)
+    );
+    assert!(
+        !project.path().join("build").exists(),
+        "read-only `omega packages audit` must not create `<project_root>/build`"
+    );
+
+    let local_ok = Command::new(env!("CARGO_BIN_EXE_omega"))
+        .args([
+            "packages",
+            "audit",
+            "--kind",
+            "local",
+            project.path().to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        local_ok.status.code(),
+        Some(0),
+        "{}\n{}",
+        String::from_utf8_lossy(&local_ok.stdout),
+        String::from_utf8_lossy(&local_ok.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&local_ok.stdout).contains("source kind: local-path"),
+        "{}",
+        String::from_utf8_lossy(&local_ok.stdout)
+    );
+
+    for invalid in [
+        vec![
+            "packages",
+            "audit",
+            "--kind",
+            "local",
+            project.path().to_str().unwrap(),
+            "--rev",
+            "main",
+        ],
+        vec!["packages", "audit", "--kind", "local", "file://relative"],
+        vec!["packages", "audit", "--kind", "git", "not-a-valid-git-url"],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_omega"))
+            .args(&invalid)
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(64),
+            "{invalid:?}: stdout={} stderr={}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    let missing = project.path().join("does-not-exist");
+    let unavailable = Command::new(env!("CARGO_BIN_EXE_omega"))
+        .args([
+            "packages",
+            "audit",
+            "--kind",
+            "local",
+            missing.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        unavailable.status.code(),
+        Some(1),
+        "missing local source should exit 1 (unavailable), stderr={}",
+        String::from_utf8_lossy(&unavailable.stderr)
+    );
+}

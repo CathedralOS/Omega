@@ -11,7 +11,7 @@ mod transaction;
 pub(crate) use checked::publish_reviewed_package_change;
 pub(crate) use error::PackagePublicationError;
 pub(crate) use journal::ReviewedProposal;
-pub(crate) use transaction::{PackageFileTransaction, ProjectFiles};
+pub(crate) use transaction::{PackageFileTransaction, ProjectFileInspection, ProjectFiles};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PackagePublicationLimits {
