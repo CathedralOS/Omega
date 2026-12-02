@@ -30,6 +30,7 @@ impl From<DescriptorSlotKind> for RowPurpose {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn adapt(
     tracks_native_addresses: bool,
     module: &TerminalModule,
@@ -40,6 +41,7 @@ pub(crate) fn adapt(
     _selector_graph: Option<&[DescriptorMachine]>,
     generic_calls: super::GenericCallInputs<'_>,
     zeroed_cases: &crate::module_analyses::ZeroedCases<'_>,
+    machine_slots: Option<&crate::module_analyses::MachineSlots>,
 ) -> Result<DescriptorMachine, super::DescriptorGraphError> {
     // Setup failures have no operation. Reuse the same typed error
     // as the reader advances, so a later failure keeps its real site.
@@ -58,6 +60,7 @@ pub(crate) fn adapt(
         selected_calls,
         generic_calls,
         zeroed_cases,
+        machine_slots,
         &mut failure,
     )
     .ok_or(failure)
@@ -73,8 +76,10 @@ struct FlowAdapter<'a> {
     selected_calls: &'a [(semantic_vocabulary::BoundaryMachineId, MachineId)],
     generic_calls: super::GenericCallInputs<'a>,
     zeroed_cases: &'a crate::module_analyses::ZeroedCases<'a>,
+    machine_slots: Option<&'a crate::module_analyses::MachineSlots>,
     scalar_expressions:
         std::cell::OnceCell<super::payload_predicates::TerminalScalarExpressions<'a>>,
+    scalar_value_types: std::cell::OnceCell<super::scalar_contracts::MachineScalarValueTypes>,
     scalar_formals: Vec<ValueId>,
     graph: DescriptorMachine,
     local_homes: super::private_parameters::PrivateLocations,
@@ -88,6 +93,11 @@ impl<'a> FlowAdapter<'a> {
     fn scalar_expressions(&self) -> &super::payload_predicates::TerminalScalarExpressions<'a> {
         self.scalar_expressions
             .get_or_init(|| super::payload_predicates::TerminalScalarExpressions::new(self.machine))
+    }
+
+    fn scalar_value_types(&self) -> &super::scalar_contracts::MachineScalarValueTypes {
+        self.scalar_value_types
+            .get_or_init(|| super::scalar_contracts::MachineScalarValueTypes::new(self.machine))
     }
 
     fn scalar_expression(&self, value: ValueId) -> Option<ScalarTerm> {
@@ -120,6 +130,7 @@ fn adapt_flow(
     selected_calls: &[(semantic_vocabulary::BoundaryMachineId, MachineId)],
     generic_calls: super::GenericCallInputs<'_>,
     zeroed_cases: &crate::module_analyses::ZeroedCases<'_>,
+    machine_slots: Option<&crate::module_analyses::MachineSlots>,
     failure: &mut super::DescriptorGraphError,
 ) -> Option<DescriptorMachine> {
     let super::DescriptorGraphError::IncompleteMachine {
@@ -277,7 +288,9 @@ fn adapt_flow(
         selected_calls,
         generic_calls,
         zeroed_cases,
+        machine_slots,
         scalar_expressions: std::cell::OnceCell::new(),
+        scalar_value_types: std::cell::OnceCell::new(),
         scalar_formals,
         graph,
         local_homes,

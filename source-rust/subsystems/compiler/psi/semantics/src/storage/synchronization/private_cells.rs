@@ -19,7 +19,9 @@ mod wait;
 
 use super::progress::{PrivateWaitFailure, ProgressFailure, ProgressScope, entry_scalars};
 use super::selected::{SelectedCall, Summaries};
-use super::spin::{has_atomic_dependent_same_arg_cycle, may_spin, spin_observation};
+use super::spin::{
+    has_atomic_dependent_same_arg_cycle, may_any_machine_spin, may_spin, spin_observation,
+};
 use activation::{Bindings, Destination, Frame, ScalarArguments};
 use control::{Execution, Frontier};
 use semantic_vocabulary::BoundaryMachineId;
@@ -35,11 +37,7 @@ fn may_wait_locally(module: &TerminalModule) -> bool {
                 .fields()
                 .any(|field| field.field_type.atomic_cell_type().is_some())
     });
-    has_atomic_storage
-        && module
-            .machines
-            .iter()
-            .any(|machine| may_spin(module, machine))
+    has_atomic_storage && may_any_machine_spin(module)
 }
 
 pub fn private_wait_failure<'a>(

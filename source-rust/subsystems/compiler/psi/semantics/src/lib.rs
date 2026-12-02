@@ -257,7 +257,7 @@ pub use structural::record_field::{
     record_field_carrier, resolved_structural_path, runtime_structural_field,
     sequence_field_allows_observation, static_field_projection,
 };
-pub use structural::shared_mutation::{SharedMutation, shared_mutation};
+pub use structural::shared_mutation::{SharedMutation, shared_mutation, shared_mutation_indexed};
 pub(crate) use structural::static_path::canonical_storage_dependencies;
 pub use structural::static_path::{
     canonical_case_leaf_type, canonical_structural_path_tip, canonical_structural_storage_path,

@@ -111,6 +111,8 @@ pub struct MachineSlots {
     /// Sorted by machine. The second field is the machine's position in
     /// `module.machines`.
     by_id: Box<[(MachineId, usize)]>,
+    /// O(1) direct index when machine IDs are dense.
+    dense: Option<Box<[Option<usize>]>>,
 }
 
 impl MachineSlots {
@@ -125,11 +127,25 @@ impl MachineSlots {
         if let Some(pair) = by_id.windows(2).find(|pair| pair[0].0 == pair[1].0) {
             return Err(DescriptorGraphError::MissingOrAmbiguousMachine(pair[1].0));
         }
-        Ok(Self { by_id })
+        let max_id = by_id.last().map_or(0, |(id, _)| id.get());
+        let dense_limit = by_id.len().saturating_mul(4).saturating_add(64) as u64;
+        let dense = if max_id <= dense_limit {
+            let mut table = vec![None; (max_id as usize) + 1];
+            for &(id, slot) in &by_id {
+                table[id.get() as usize] = Some(slot);
+            }
+            Some(table.into_boxed_slice())
+        } else {
+            None
+        };
+        Ok(Self { by_id, dense })
     }
 
     /// The machine's position in `module.machines`.
     pub fn slot(&self, machine: MachineId) -> Option<usize> {
+        if let Some(dense) = &self.dense {
+            return dense.get(machine.get() as usize).copied().flatten();
+        }
         let index = self
             .by_id
             .binary_search_by_key(&machine, |(id, _)| *id)
@@ -1003,6 +1019,7 @@ impl<'m> ModuleAnalyses<'m> {
             closure_rows,
             generic_calls,
             &self.zeroed_cases,
+            Some(&self.machine_slots),
         )
     }
 

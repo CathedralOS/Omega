@@ -88,8 +88,8 @@ impl FlowAdapter<'_> {
                 );
                 for slot in self
                     .slot_kind
-                    .inventory(
-                        &self.module.types.structural_types,
+                    .inventory_indexed(
+                        self.zeroed_cases.types(),
                         result.place,
                         result.structural_type,
                     )?
@@ -583,8 +583,8 @@ impl FlowAdapter<'_> {
         terminal_psi::find_structural_case(cases, result_case)?;
         for slot in self
             .slot_kind
-            .inventory(
-                &self.module.types.structural_types,
+            .inventory_indexed(
+                self.zeroed_cases.types(),
                 result.place,
                 result.structural_type,
             )?
