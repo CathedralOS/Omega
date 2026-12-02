@@ -118,10 +118,11 @@ fn a_ranked_prefix_bounds_a_variable_cell_of_a_fixed_array() {
                  }}
              }}
          }}
-         machine selected(cells: @[i32; 4], index: u64)
+         machine selected(cells: @[i32; 4], index: u64) -> i32
          requires prefix(cells, cells.length) == true && index < cells.length
          ensures cells[index] >= 0 && cells[index] {upper} 1
-         {{ let observed: i32 = cells[index]; }}"
+         ensures result == cells[index]
+             {{ cells[index] }}"
         )
     };
     accepted(&program("<="));

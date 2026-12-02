@@ -49,10 +49,11 @@ terminates by remaining in 0..=cells.length
     }
 }
 
-machine cell_is_bit(cells: @[i32], selected: u64)
+machine cell_is_bit(cells: @[i32], selected: u64) -> i32
 requires cells_valid(cells) == true && selected < cells.length
 ensures cells[selected] >= 0 && cells[selected] <= 1
-{}
+ensures result == cells[selected]
+{ cells[selected] }
 
 data Main
 requires cells_valid(@self.cells[..]) == true && cells_valid(@self.next[..]) == true
@@ -115,8 +116,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |clock|:
         transition main.x >= 0 && main.x < 64 { true -> blocks? render_cell(main), _ -> blocks? emit(main) }
     }
     machine render_cell(main: @mutable Main) blocks? {
-        cell_is_bit(@main.cells[..], main.x as u64);
-        main.cv = main.cells[main.x];
+        main.cv = cell_is_bit(@main.cells[..], main.x as u64);
         transition { _ -> blocks? render_put(main) }
     }
     machine render_put(main: @mutable Main) blocks? {
@@ -151,8 +151,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |clock|:
         transition main.rp >= 0 && main.rp < 64 { true -> blocks? scan_got(main), _ -> blocks? bad(main) }
     }
     machine scan_got(main: @mutable Main) blocks? {
-        cell_is_bit(@main.cells[..], main.rp as u64);
-        main.cell = main.cells[main.rp];
+        main.cell = cell_is_bit(@main.cells[..], main.rp as u64);
         transition { _ -> blocks? scan_update(main) }
     }
     machine scan_border(main: @mutable Main) blocks? {
@@ -192,8 +191,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |clock|:
         transition main.x >= 0 && main.x < 64 { true -> blocks? copy_cell(main), _ -> blocks? gen_next(main) }
     }
     machine copy_cell(main: @mutable Main) blocks? {
-        cell_is_bit(@main.next[..], main.x as u64);
-        main.cv = main.next[main.x];
+        main.cv = cell_is_bit(@main.next[..], main.x as u64);
         transition main.x >= 0 && main.x < 64 { true -> blocks? copy_put(main), _ -> blocks? bad(main) }
     }
     machine copy_put(main: @mutable Main) blocks? {
