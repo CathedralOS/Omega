@@ -517,14 +517,27 @@ CoinByValue satisfies IdentityImpliesEqual<Coin> {
 
 #[test]
 fn only_equality_evidence_names_an_abstract_comparison() {
-    refused_before_checking(
+    let verdict = checked(
         "trait Law<T> {
     machine same(left: @T, right: @T) -> bool;
     machine reflexive(value: T) ensures same(@value, @value);
 }
+machine check<T, const L: Law<T>>(value: T) {
+    L::reflexive(value);
+}
 ",
-        "clause application needs an unconditional pure and total operation",
     );
+    match verdict {
+        Ok(Verdict::Unserved(refusal)) => assert!(
+            refusal
+                .detail
+                .contains("clause application needs an unconditional pure and total operation"),
+            "{refusal:?}"
+        ),
+        other => panic!(
+            "expected an unserved refusal for non-evidence abstract comparison, got {other:?}"
+        ),
+    }
 }
 
 /// A comparison that holds of every two `Flag`s, written so that its own

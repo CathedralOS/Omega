@@ -233,9 +233,7 @@ mod rearrangement;
 mod search;
 
 pub use declarations::Judgment;
-#[cfg(test)]
-use declarations::bridged_integer;
-use declarations::{Declarations, FieldCarrier, Named, Unproved};
+use declarations::{Declarations, FieldCarrier, Named, Unproved, bridged_integer};
 pub(crate) use declarations::{IdentityTables, LawScope, check_identity_table};
 pub(crate) use normalization::{Definitions, normal, spine};
 pub(crate) use rearrangement::{Distribution, License, Licenses, MAX_SUMMANDS};
@@ -393,16 +391,30 @@ pub(crate) fn discharge(
                 | ScalarTerm::IeeeFloatLiteral(_)
         )
     };
+    let realized_term = |term: &ScalarTerm| {
+        value_or_literal(term)
+            || matches!(
+                term,
+                ScalarTerm::IntegerEqual {
+                    scalar_type,
+                    left,
+                    right,
+                } if bridged_integer(*scalar_type, left, right)
+                    && value_or_literal(left)
+                    && value_or_literal(right)
+            )
+    };
     for (&row, premise) in known.assumption_rows.iter().zip(&known.assumptions) {
         let Proposition::Equal(left, right) = premise else {
             continue;
         };
         // What a sibling member or callee ensures of a call's scalar result
-        // (such as `ensures result` or `ensures result == 3u64`) is an identity
+        // (such as `ensures result`, `ensures result == 3u64`, or
+        // `ensures result == (left.value == right.value)`) is an identity
         // that joins the call's congruence fact (`CallCongruence`).
         let realized = left.scalar_type() == right.scalar_type()
-            && value_or_literal(left)
-            && value_or_literal(right)
+            && realized_term(left)
+            && realized_term(right)
             && matches!(
                 tables.knowledge.get(row).map(|known| &known.justification),
                 Some(
