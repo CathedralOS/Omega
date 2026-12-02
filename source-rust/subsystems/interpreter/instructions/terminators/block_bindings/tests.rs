@@ -402,3 +402,165 @@ fn byte_descriptor_arrival_requires_the_exact_unique_change_row() {
         );
     }
 }
+
+#[test]
+fn reentering_loop_header_retires_non_dominating_borrow_of_scalar_array() {
+    use crate::boundary::values::TerminalScalarValue;
+    use crate::engine::execution::TerminatorFlow;
+    use crate::storage::primitive_storage::{
+        PrimitiveLoan, PrimitiveStorage, PrimitiveStorageEndpoint, PrimitiveStorageHome,
+    };
+    use crate::storage::scalar_array::TerminalScalarArrayValue;
+    use semantic_vocabulary::OperationId;
+    use terminal_psi::{
+        Block, Operation, OperationKind, OperationResult, StructuralOperationResult, Terminator,
+    };
+    use terminal_work::WorkMeter;
+
+    let mut program = empty_program();
+    let module = std::sync::Arc::get_mut(&mut program)
+        .unwrap()
+        .fixture_module_mut();
+    let array_place = PlaceId::new(2).unwrap();
+    let borrow_place = PlaceId::new(3).unwrap();
+    let array_ty = StructuralTypeId::new(1).unwrap();
+    let header_block = BlockId::new(2).unwrap();
+    let body_block = BlockId::new(3).unwrap();
+    let machine = &mut module.machines[0];
+    machine.blocks[0].terminator = Terminator::Jump {
+        edge: EdgeId::new(1).unwrap(),
+        target: header_block,
+        arguments: vec![],
+        erased_arguments: vec![],
+        erased_proof_arguments: vec![],
+        structural_arguments: vec![],
+        cleanup_actions: vec![],
+    };
+    machine.blocks.push(Block {
+        id: header_block,
+        parameters: vec![],
+        erased_scalar_formals: vec![],
+        erased_proof_formals: vec![],
+        structural_parameters: vec![],
+        operations: vec![Operation {
+            id: OperationId::new(1).unwrap(),
+            static_reach_binding: None,
+            required_contract: None,
+            suspension_crossing: None,
+            kind: OperationKind::EstablishScalarArray { elements: vec![] },
+            result: OperationResult::Structural(StructuralOperationResult {
+                place: array_place,
+                structural_type: array_ty,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                qualifications: vec![],
+                projected_qualifications: vec![],
+                additional_input_qualifications: vec![],
+                qualification_establishments: vec![],
+                claims: vec![],
+            }),
+        }],
+        terminator: Terminator::Jump {
+            edge: EdgeId::new(2).unwrap(),
+            target: body_block,
+            arguments: vec![],
+            erased_arguments: vec![],
+            erased_proof_arguments: vec![],
+            structural_arguments: vec![],
+            cleanup_actions: vec![],
+        },
+        assembly_exit: None,
+    });
+    let back_edge = Terminator::Jump {
+        edge: EdgeId::new(3).unwrap(),
+        target: header_block,
+        arguments: vec![],
+        erased_arguments: vec![],
+        erased_proof_arguments: vec![],
+        structural_arguments: vec![],
+        cleanup_actions: vec![],
+    };
+    machine.blocks.push(Block {
+        id: body_block,
+        parameters: vec![],
+        erased_scalar_formals: vec![],
+        erased_proof_formals: vec![],
+        structural_parameters: vec![StructuralParameterDeclaration {
+            place: borrow_place,
+            position: 0,
+            structural_type: array_ty,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            access: StructuralAccess::SharedBorrow,
+            qualifications: vec![],
+            projected_qualifications: vec![],
+            additional_input_qualifications: vec![],
+        }],
+        operations: vec![],
+        terminator: back_edge.clone(),
+        assembly_exit: None,
+    });
+
+    let mut execution =
+        TerminalExecution::start_with_program(program, &[], Default::default(), None, None)
+            .unwrap();
+    let payload = || {
+        TerminalScalarArrayValue::collect(
+            array_ty,
+            Vec::new(),
+            1,
+            [Ok(TerminalScalarValue::Boolean(true))],
+            None,
+        )
+        .unwrap()
+    };
+    let borrow_value = TerminalStructuralValue::minted(77, array_ty, Vec::new());
+    execution
+        .scalar_array_values
+        .publish(array_place, payload())
+        .unwrap();
+    execution
+        .structural_values
+        .insert(borrow_place, borrow_value.clone())
+        .unwrap();
+    execution
+        .primitive_loan_values
+        .insert(
+            borrow_place,
+            PrimitiveLoan {
+                storage: PrimitiveStorage {
+                    endpoint: PrimitiveStorageEndpoint::OwnedArrayElement {
+                        home: PrimitiveStorageHome::captured_frame(
+                            0,
+                            execution.current_machine,
+                            array_place,
+                            array_ty,
+                        ),
+                        index: 0,
+                    },
+                    encoding: None,
+                },
+                scalar_type: semantic_vocabulary::ScalarType::Boolean,
+                shared_view: false,
+                access: StructuralAccess::SharedBorrow,
+                referent: borrow_value,
+            },
+        )
+        .unwrap();
+    execution.current = body_block;
+
+    let mut meter = WorkMeter::with_budget(100);
+    assert!(matches!(
+        execution.settle_jump(&back_edge, &mut meter).unwrap(),
+        TerminatorFlow::Continue
+    ));
+    assert!(!execution.structural_values.contains_key(&borrow_place));
+    assert!(
+        execution
+            .scalar_array_values
+            .backing(&array_place)
+            .is_none()
+    );
+    execution
+        .scalar_array_values
+        .publish(array_place, payload())
+        .unwrap();
+}

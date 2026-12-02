@@ -114,6 +114,8 @@ pub(crate) mod stepping {
         pub(crate) original_byte_cells: RuntimeRows<(u64, usize), OriginalByteCell>,
         pub(crate) reference_referents: RuntimeRows<StructuralRuntimePlace, ReferenceReferent>,
         pub(crate) retired_descriptor_homes: Vec<StructuralRuntimePlace>,
+        pub(crate) retired_on_block_entry:
+            BTreeMap<(MachineId, BlockId), std::sync::Arc<[PlaceId]>>,
         pub(crate) retired_structural_homes:
             Vec<(PlaceId, TerminalStructuralValue, Option<ReferenceReferent>)>,
         pub(crate) structural_primitive_storage: ScalarStorageRows<StructuralRuntimePlace>,
