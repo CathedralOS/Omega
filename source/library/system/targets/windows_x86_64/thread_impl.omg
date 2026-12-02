@@ -29,6 +29,17 @@ public WindowsWorkerPoolEntry satisfies WindowsThreadEntry {
     }
 }
 
+public WindowsTaskWorkerEntry satisfies WindowsThreadEntry {
+    machine run(pool: @|pool_state|::WorkerPoolState) -> u32
+    reaches |core_wait|::WaitWake
+    blocks?
+    terminates?
+    crashes? Trap crashes? Abort {
+        blocks? |pool_state|::worker_pool_run_task_loop(pool);
+        0u32
+    }
+}
+
 boundary trait WindowsThreadIo {
     machine create_thread<const Entry: WindowsThreadEntry::run>(
         security_attributes: u64,
@@ -108,5 +119,21 @@ public WindowsThreadHost satisfies |thread|::ThreadHost {
         }
 
         machine noop() reaches none {}
+    }
+}
+
+public WindowsTaskThreadHost satisfies |thread|::TaskThreadHost {
+    machine spawn_task_worker(pool: @|pool_state|::WorkerPoolState) -> u64
+    reaches |core_wait|::WaitWake
+    crashes? Trap crashes? Abort {
+        let mutable thread_id: u32 = 0u32;
+        // Reserve >= 4 MiB stack per worker thread (`STACK_SIZE_PARAM_IS_A_RESERVATION`).
+        WindowsThreadIo::create_thread::<WindowsTaskWorkerEntry::run>(
+            0u64,
+            4194304u64,
+            pool,
+            65536u32,
+            @mutable thread_id
+        )
     }
 }

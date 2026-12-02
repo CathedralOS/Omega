@@ -26,6 +26,17 @@ public LinuxWorkerPoolEntry satisfies LinuxThreadEntry {
     }
 }
 
+public LinuxTaskWorkerEntry satisfies LinuxThreadEntry {
+    machine run(pool: @|pool_state|::WorkerPoolState) -> u64
+    reaches |core_wait|::WaitWake
+    blocks?
+    terminates?
+    crashes? Trap crashes? Abort {
+        blocks? |pool_state|::worker_pool_run_task_loop(pool);
+        0u64
+    }
+}
+
 boundary trait LinuxThreadIo {
     machine pthread_create<const Entry: LinuxThreadEntry::run>(
         thread_out: @mutable u64,
@@ -90,5 +101,22 @@ public LinuxThreadHost satisfies |thread|::ThreadHost {
         }
 
         machine noop() reaches none {}
+    }
+}
+
+public LinuxTaskThreadHost satisfies |thread|::TaskThreadHost {
+    machine spawn_task_worker(pool: @|pool_state|::WorkerPoolState) -> u64
+    reaches |core_wait|::WaitWake
+    crashes? Trap crashes? Abort {
+        let mutable handle: u64 = 0u64;
+        let rc: i32 = LinuxThreadIo::pthread_create::<LinuxTaskWorkerEntry::run>(
+            @mutable handle,
+            0u64,
+            pool
+        );
+        transition rc == 0i32 {
+            true -> handle,
+            false -> 0u64
+        }
     }
 }

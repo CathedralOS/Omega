@@ -34,11 +34,15 @@ use cli_spec.omg as cli_spec;
 use {omega}/language/core/filesystem_authority.omg as fsauth;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/wait_wake.omg as core_wait;
 use {system}/console.omg;
+use {system}/worker_pool.omg as worker_pool;
+use {system}/worker_pool_state.omg as pool_state;
 
 machine entry_start()
 blocks?
 terminates?
+crashes? Trap crashes? Abort
 reaches |process_exit|::ProcessExit
       + |process_authority|::StandardInput
       + |process_authority|::StandardOutput
@@ -47,47 +51,52 @@ reaches |process_exit|::ProcessExit
       + |fsauth|::FilesystemContentRead
       + |fsauth|::FilesystemContentWrite
       + |fsauth|::FilesystemMetadataMutation
-      + |fsauth|::FilesystemNamespaceMutation {
+      + |fsauth|::FilesystemNamespaceMutation
+      + |core_wait|::WaitWake {
     let mutable av: |cli_spec|::CliArgv;
     |cli_live|::read_os_argv(@mutable av);
     transition {
         av.argc == 0 -> blocks? read_stdin_or_self_test(),
-        |cli_live|::is_self_test_arg(@av) -> run_self_tests(),
+        |cli_live|::is_self_test_arg(@av) -> blocks? run_self_tests(),
         _ -> blocks? |cli_live|::run_os_argv(@av)
     }
 
     machine read_stdin_or_self_test()
     blocks?
     terminates?
+    crashes? Trap crashes? Abort
     reaches |process_exit|::ProcessExit
           + |process_authority|::StandardInput
           + |process_authority|::StandardOutput
           + |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
           + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation {
+          + |fsauth|::FilesystemNamespaceMutation
+          + |core_wait|::WaitWake {
         let mutable line_buf: [u8; 512];
         let first: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable line_buf[..]);
         transition first {
             |console|::LineReadResult::EndOfInput { count } -> blocks? handle_first_eof(@line_buf[..], count),
             |console|::LineReadResult::LineComplete { count } -> blocks? enter_cli(@line_buf[..], count, false),
             |console|::LineReadResult::Full { count } -> blocks? enter_cli(@line_buf[..], count, false),
-            _ -> run_self_tests()
+            _ -> blocks? run_self_tests()
         }
     }
 
     machine handle_first_eof(line: @[u8], count: u64)
     blocks?
     terminates?
+    crashes? Trap crashes? Abort
     reaches |process_exit|::ProcessExit
           + |process_authority|::StandardInput
           + |process_authority|::StandardOutput
           + |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
           + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation {
+          + |fsauth|::FilesystemNamespaceMutation
+          + |core_wait|::WaitWake {
         transition count == 0 {
-            true -> run_self_tests(),
+            true -> blocks? run_self_tests(),
             _ -> blocks? enter_cli(line, count, true)
         }
     }
@@ -107,319 +116,567 @@ reaches |process_exit|::ProcessExit
     }
 }
 
-machine run_self_tests() reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput terminates? {
-    let mutable ts: |lex|::TokenStream;
-    let mutable prog: |arena|::ProgramArena;
-    let mutable mono: |mono|::MonoTable;
-    let mutable ir: |fir|::FlatIR;
-    let mutable cs: |chk|::CheckState;
-    let mutable out: |emit|::OutputBuffer;
-    let mutable img: |pe64|::Pe64Image;
+// WorkerPool task provider for the 22 MARK III self-test layers.
+//
+// Tickets `0..22` are ordered longest-processing-time-first (LPT) so the
+// heaviest layers start immediately on separate OS threads and minimize the
+// tail makespan. Each layer runs with strictly worker-local scratch arenas and
+// publishes its status code (`0` = pass, nonzero = failure code) into its
+// dedicated canonical slot `pool.task_results[layer - 1]`.
+public SelfTestWorkerTask satisfies |pool_state|::WorkerTask {
+    machine run(pool: @|pool_state|::WorkerPoolState, _worker_id: u64, ticket: u64, _task_arg: u64)
+    reaches none
+    terminates? {
+        transition ticket {
+            0u64  -> exec_layer6(pool),
+            1u64  -> exec_layer4(pool),
+            2u64  -> exec_layer1(pool),
+            3u64  -> exec_layer17(pool),
+            4u64  -> exec_layer20(pool),
+            5u64  -> exec_layer19(pool),
+            6u64  -> exec_layer5(pool),
+            7u64  -> exec_layer11(pool),
+            8u64  -> exec_layer12(pool),
+            9u64  -> exec_layer9(pool),
+            10u64 -> exec_layer10(pool),
+            11u64 -> exec_layer7(pool),
+            12u64 -> exec_layer8(pool),
+            13u64 -> exec_layer21(pool),
+            14u64 -> exec_layer22(pool),
+            15u64 -> exec_layer13(pool),
+            16u64 -> exec_layer14(pool),
+            17u64 -> exec_layer15(pool),
+            18u64 -> exec_layer16(pool),
+            19u64 -> exec_layer2(pool),
+            20u64 -> exec_layer3(pool),
+            21u64 -> exec_layer18(pool),
+            _     -> noop()
+        }
 
+        machine bool_to_code(ok: bool) -> u64 reaches none {
+            transition ok {
+                true -> 0u64,
+                false -> 1u64
+            }
+        }
+
+        machine exec_layer1(pool: @|pool_state|::WorkerPoolState) reaches none terminates? {
+            let mutable ts: |lex|::TokenStream;
+            let code: u64 = bool_to_code(|lex_test|::run_all(@mutable ts));
+            |worker_pool|::store_task_result(pool, 0u64, code);
+        }
+
+        machine exec_layer2(pool: @|pool_state|::WorkerPoolState) reaches none terminates? {
+            let mutable ts: |lex|::TokenStream;
+            let mutable prog: |arena|::ProgramArena;
+            let code: u64 = bool_to_code(|index_test|::run_all(@mutable ts, @mutable prog));
+            |worker_pool|::store_task_result(pool, 1u64, code);
+        }
+
+        machine exec_layer3(pool: @|pool_state|::WorkerPoolState) reaches none terminates? {
+            let mutable ts: |lex|::TokenStream;
+            let mutable prog: |arena|::ProgramArena;
+            let mutable mono: |mono|::MonoTable;
+            let mutable ir: |fir|::FlatIR;
+            let code: u64 = bool_to_code(|lower_test|::run_all(@mutable ts, @mutable prog, @mutable mono, @mutable ir));
+            |worker_pool|::store_task_result(pool, 2u64, code);
+        }
+
+        machine exec_layer4(pool: @|pool_state|::WorkerPoolState) reaches none terminates? {
+            let mutable ts: |lex|::TokenStream;
+            let mutable prog: |arena|::ProgramArena;
+            let mutable mono: |mono|::MonoTable;
+            let mutable ir: |fir|::FlatIR;
+            let mutable cs: |chk|::CheckState;
+            let code: u64 = |check_test|::run_all_diag(@mutable ts, @mutable prog, @mutable mono, @mutable ir, @mutable cs);
+            |worker_pool|::store_task_result(pool, 3u64, code);
+        }
+
+        machine exec_layer5(pool: @|pool_state|::WorkerPoolState) reaches none terminates? {
+            let mutable ts: |lex|::TokenStream;
+            let mutable prog: |arena|::ProgramArena;
+            let mutable mono: |mono|::MonoTable;
+            let mutable ir: |fir|::FlatIR;
+            let mutable cs: |chk|::CheckState;
+            let mutable out: |emit|::OutputBuffer;
+            let code: u64 = |emit_test|::run_all_diag(@mutable ts, @mutable prog, @mutable mono, @mutable ir, @mutable cs, @mutable out) as u64;
+            |worker_pool|::store_task_result(pool, 4u64, code);
+        }
+
+        machine exec_layer6(pool: @|pool_state|::WorkerPoolState) reaches none terminates? {
+            let mutable ts: |lex|::TokenStream;
+            let mutable prog: |arena|::ProgramArena;
+            let mutable mono: |mono|::MonoTable;
+            let mutable ir: |fir|::FlatIR;
+            let mutable cs: |chk|::CheckState;
+            let mutable out: |emit|::OutputBuffer;
+            let mutable img: |pe64|::Pe64Image;
+            let code: u64 = bool_to_code(|pe64_test|::run_all(@mutable ts, @mutable prog, @mutable mono, @mutable ir, @mutable cs, @mutable out, @mutable img));
+            |worker_pool|::store_task_result(pool, 5u64, code);
+        }
+
+        machine exec_layer7(pool: @|pool_state|::WorkerPoolState) reaches none terminates? {
+            let mutable ts: |lex|::TokenStream;
+            let mutable prog: |arena|::ProgramArena;
+            let mutable ir: |fir|::FlatIR;
+            let mutable cs: |chk|::CheckState;
+            let mutable out: |emit|::OutputBuffer;
+            let code: u64 = bool_to_code(|m14_test|::run_all(@mutable ts, @mutable prog, @mutable ir, @mutable cs, @mutable out));
+            |worker_pool|::store_task_result(pool, 6u64, code);
+        }
+
+        machine exec_layer8(pool: @|pool_state|::WorkerPoolState) reaches none terminates? {
+            let mutable ts: |lex|::TokenStream;
+            let mutable prog: |arena|::ProgramArena;
+            let mutable mono: |mono|::MonoTable;
+            let mutable ir: |fir|::FlatIR;
+            let mutable cs: |chk|::CheckState;
+            let mutable out: |emit|::OutputBuffer;
+            let code: u64 = bool_to_code(|m15_test|::run_all(@mutable ts, @mutable prog, @mutable mono, @mutable ir, @mutable cs, @mutable out));
+            |worker_pool|::store_task_result(pool, 7u64, code);
+        }
+
+        machine exec_layer9(pool: @|pool_state|::WorkerPoolState) reaches none terminates? {
+            let mutable ts: |lex|::TokenStream;
+            let mutable prog: |arena|::ProgramArena;
+            let mutable mono: |mono|::MonoTable;
+            let mutable ir: |fir|::FlatIR;
+            let mutable cs: |chk|::CheckState;
+            let mutable out: |emit|::OutputBuffer;
+            let code: u64 = |m16_test|::run_all_diag(@mutable ts, @mutable prog, @mutable mono, @mutable ir, @mutable cs, @mutable out);
+            |worker_pool|::store_task_result(pool, 8u64, code);
+        }
+
+        machine exec_layer10(pool: @|pool_state|::WorkerPoolState) reaches none terminates? {
+            let mutable ts: |lex|::TokenStream;
+            let mutable prog: |arena|::ProgramArena;
+            let mutable mono: |mono|::MonoTable;
+            let mutable ir: |fir|::FlatIR;
+            let mutable cs: |chk|::CheckState;
+            let mutable out: |emit|::OutputBuffer;
+            let code: u64 = |m17_test|::run_all_diag(@mutable ts, @mutable prog, @mutable mono, @mutable ir, @mutable cs, @mutable out);
+            |worker_pool|::store_task_result(pool, 9u64, code);
+        }
+
+        machine exec_layer11(pool: @|pool_state|::WorkerPoolState) reaches none terminates? {
+            let mutable ts: |lex|::TokenStream;
+            let mutable prog: |arena|::ProgramArena;
+            let mutable mono: |mono|::MonoTable;
+            let mutable ir: |fir|::FlatIR;
+            let mutable cs: |chk|::CheckState;
+            let mutable out: |emit|::OutputBuffer;
+            let code: u64 = |m18_test|::run_all_diag(@mutable ts, @mutable prog, @mutable mono, @mutable ir, @mutable cs, @mutable out);
+            |worker_pool|::store_task_result(pool, 10u64, code);
+        }
+
+        machine exec_layer12(pool: @|pool_state|::WorkerPoolState) reaches none terminates? {
+            let mutable prog: |arena|::ProgramArena;
+            let mutable ir: |fir|::FlatIR;
+            let mutable cs: |chk|::CheckState;
+            let code: u64 = |m19_test|::run_all_diag(@mutable prog, @mutable ir, @mutable cs);
+            |worker_pool|::store_task_result(pool, 11u64, code);
+        }
+
+        machine exec_layer13(pool: @|pool_state|::WorkerPoolState) reaches none terminates? {
+            let mutable ts: |lex|::TokenStream;
+            let mutable prog: |arena|::ProgramArena;
+            let mutable out: |emit|::OutputBuffer;
+            let code: u64 = |m20_test|::run_all_diag(@mutable ts, @mutable prog, @mutable out);
+            |worker_pool|::store_task_result(pool, 12u64, code);
+        }
+
+        machine exec_layer14(pool: @|pool_state|::WorkerPoolState) reaches none terminates? {
+            let mutable ts: |lex|::TokenStream;
+            let mutable prog: |arena|::ProgramArena;
+            let mutable mono: |mono|::MonoTable;
+            let mutable ir: |fir|::FlatIR;
+            let mutable cs: |chk|::CheckState;
+            let mutable out: |emit|::OutputBuffer;
+            let code: u64 = |m21_test|::run_all_diag(@mutable ts, @mutable prog, @mutable mono, @mutable ir, @mutable cs, @mutable out) as u64;
+            |worker_pool|::store_task_result(pool, 13u64, code);
+        }
+
+        machine exec_layer15(pool: @|pool_state|::WorkerPoolState) reaches none terminates? {
+            let mutable ts: |lex|::TokenStream;
+            let mutable prog: |arena|::ProgramArena;
+            let mutable ir: |fir|::FlatIR;
+            let mutable cs: |chk|::CheckState;
+            let mutable out: |emit|::OutputBuffer;
+            let code: u64 = |m22_test|::run_all_diag(@mutable ts, @mutable prog, @mutable ir, @mutable cs, @mutable out) as u64;
+            |worker_pool|::store_task_result(pool, 14u64, code);
+        }
+
+        machine exec_layer16(pool: @|pool_state|::WorkerPoolState) reaches none terminates? {
+            let code: u64 = |m23_test|::run_all_diag();
+            |worker_pool|::store_task_result(pool, 15u64, code);
+        }
+
+        machine exec_layer17(pool: @|pool_state|::WorkerPoolState) reaches none terminates? {
+            let code: u64 = |math_kernel_test|::run_all_diag() as u64;
+            |worker_pool|::store_task_result(pool, 16u64, code);
+        }
+
+        machine exec_layer18(pool: @|pool_state|::WorkerPoolState) reaches none terminates? {
+            let mutable ts: |lex|::TokenStream;
+            let mutable prog: |arena|::ProgramArena;
+            let mutable mono: |mono|::MonoTable;
+            let mutable ir: |fir|::FlatIR;
+            let mutable cs: |chk|::CheckState;
+            let code: u64 = |mod_test|::run_all_diag(@mutable ts, @mutable prog, @mutable mono, @mutable ir, @mutable cs) as u64;
+            |worker_pool|::store_task_result(pool, 17u64, code);
+        }
+
+        machine exec_layer19(pool: @|pool_state|::WorkerPoolState) reaches none terminates? {
+            let mutable ts: |lex|::TokenStream;
+            let mutable prog: |arena|::ProgramArena;
+            let mutable ir: |fir|::FlatIR;
+            let mutable cs: |chk|::CheckState;
+            let code: u64 = |m25_test|::run_all_diag(@mutable ts, @mutable prog, @mutable ir, @mutable cs);
+            |worker_pool|::store_task_result(pool, 18u64, code);
+        }
+
+        machine exec_layer20(pool: @|pool_state|::WorkerPoolState) reaches none terminates? {
+            let code: u64 = |m26_test|::run_all_diag();
+            |worker_pool|::store_task_result(pool, 19u64, code);
+        }
+
+        machine exec_layer21(pool: @|pool_state|::WorkerPoolState) reaches none terminates? {
+            let code: u64 = |m27_test|::run_all_diag();
+            |worker_pool|::store_task_result(pool, 20u64, code);
+        }
+
+        machine exec_layer22(pool: @|pool_state|::WorkerPoolState) reaches none terminates? {
+            let code: u64 = |m28_test|::run_all_diag() as u64;
+            |worker_pool|::store_task_result(pool, 21u64, code);
+        }
+
+        machine noop() reaches none {}
+    }
+}
+
+machine run_self_tests()
+blocks?
+terminates?
+crashes? Trap crashes? Abort
+reaches |process_exit|::ProcessExit
+      + |process_authority|::StandardOutput
+      + |core_wait|::WaitWake {
     |console|::Console::write_line("=== MARK III Layer Tests (Full 4-Pass + PE64 Pipeline) ===");
 
-    transition |lex_test|::run_all(@mutable ts) {
-        true -> run_layer2(@mutable ts, @mutable prog, @mutable mono, @mutable ir, @mutable cs, @mutable out, @mutable img),
-        _ -> fail("FAIL: Layer 1 (lex/lexer_test.omg)")
+    let cpus: u64 = |worker_pool|::hardware_concurrency();
+    let workers: u64 = match cpus > 8u64 { true -> 8u64, _ -> cpus };
+    let mutable pool: |pool_state|::WorkerPoolState;
+    |worker_pool|::initialize(@mutable pool);
+    let handles: |pool_state|::WorkerPoolHandles = blocks? |worker_pool|::start_tasks(@pool, workers);
+    blocks? |worker_pool|::dispatch_tasks(@pool, handles.worker_count, 22u64, 0u64);
+    blocks? |worker_pool|::shutdown_and_join(@pool, move handles);
+
+    report_layer1(@pool);
+
+    machine report_layer1(pool: @|pool_state|::WorkerPoolState) terminates? {
+        transition |worker_pool|::load_task_result(pool, 0u64) {
+            0u64 -> report_layer2(pool),
+            _ -> fail("FAIL: Layer 1 (lex/lexer_test.omg)")
+        }
     }
 
-    machine run_layer2(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer, img: @mutable |pe64|::Pe64Image) terminates? {
+    machine report_layer2(pool: @|pool_state|::WorkerPoolState) terminates? {
         |console|::Console::write_line("PASS [Layer 1 — lex/lexer_test.omg]: 12/12 groups passed");
-        transition |index_test|::run_all(ts, prog) {
-            true -> run_layer3(ts, prog, mono, ir, cs, out, img),
+        transition |worker_pool|::load_task_result(pool, 1u64) {
+            0u64 -> report_layer3(pool),
             _ -> fail("FAIL: Layer 2 (pass1_index/index_test.omg)")
         }
     }
 
-    machine run_layer3(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer, img: @mutable |pe64|::Pe64Image) terminates? {
+    machine report_layer3(pool: @|pool_state|::WorkerPoolState) terminates? {
         |console|::Console::write_line("PASS [Layer 2 — pass1_index/index_test.omg]: 6/6 groups passed");
-        transition |lower_test|::run_all(ts, prog, mono, ir) {
-            true -> run_layer4(ts, prog, mono, ir, cs, out, img),
+        transition |worker_pool|::load_task_result(pool, 2u64) {
+            0u64 -> report_layer4(pool),
             _ -> fail("FAIL: Layer 3 (pass2_lower/lower_test.omg)")
         }
     }
 
-    machine run_layer4(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer, img: @mutable |pe64|::Pe64Image) terminates? {
+    machine report_layer4(pool: @|pool_state|::WorkerPoolState) terminates? {
         |console|::Console::write_line("PASS [Layer 3 — pass2_lower/lower_test.omg]: 6/6 groups passed");
-        let g4: u64 = |check_test|::run_all_diag(ts, prog, mono, ir, cs);
-        transition g4 == 0 {
-            true -> run_layer5(ts, prog, mono, ir, cs, out, img),
+        let g4: u64 = |worker_pool|::load_task_result(pool, 3u64);
+        transition g4 == 0u64 {
+            true -> report_layer5(pool),
             _ -> fail_code("FAIL: Layer 4 (pass3_check/check_test.omg)", (g4 & 255) as i32)
         }
     }
 
-    machine run_layer5(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer, img: @mutable |pe64|::Pe64Image) terminates? {
+    machine report_layer5(pool: @|pool_state|::WorkerPoolState) terminates? {
         |console|::Console::write_line("PASS [Layer 4 — pass3_check/check_test.omg]: 58/58 groups passed");
-        transition |emit_test|::run_all_diag(ts, prog, mono, ir, cs, out) {
-            0  -> run_layer6(ts, prog, mono, ir, cs, out, img),
-            1  -> fail("FAIL: Layer 5 (emit_test G1)"),
-            2  -> fail("FAIL: Layer 5 (emit_test G2)"),
-            3  -> fail("FAIL: Layer 5 (emit_test G3)"),
-            4  -> fail("FAIL: Layer 5 (emit_test G4)"),
-            5  -> fail("FAIL: Layer 5 (emit_test G5)"),
-            6  -> fail("FAIL: Layer 5 (emit_test G6)"),
-            7  -> fail("FAIL: Layer 5 (emit_test G7)"),
-            8  -> fail("FAIL: Layer 5 (emit_test G8)"),
-            9  -> fail("FAIL: Layer 5 (emit_test G9)"),
-            10 -> fail("FAIL: Layer 5 (emit_test G10)"),
-            11 -> fail("FAIL: Layer 5 (emit_test G11)"),
-            _  -> fail("FAIL: Layer 5 (emit_test G12)")
+        transition |worker_pool|::load_task_result(pool, 4u64) {
+            0u64  -> report_layer6(pool),
+            1u64  -> fail("FAIL: Layer 5 (emit_test G1)"),
+            2u64  -> fail("FAIL: Layer 5 (emit_test G2)"),
+            3u64  -> fail("FAIL: Layer 5 (emit_test G3)"),
+            4u64  -> fail("FAIL: Layer 5 (emit_test G4)"),
+            5u64  -> fail("FAIL: Layer 5 (emit_test G5)"),
+            6u64  -> fail("FAIL: Layer 5 (emit_test G6)"),
+            7u64  -> fail("FAIL: Layer 5 (emit_test G7)"),
+            8u64  -> fail("FAIL: Layer 5 (emit_test G8)"),
+            9u64  -> fail("FAIL: Layer 5 (emit_test G9)"),
+            10u64 -> fail("FAIL: Layer 5 (emit_test G10)"),
+            11u64 -> fail("FAIL: Layer 5 (emit_test G11)"),
+            _     -> fail("FAIL: Layer 5 (emit_test G12)")
         }
     }
 
-    machine run_layer6(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer, img: @mutable |pe64|::Pe64Image) terminates? {
+    machine report_layer6(pool: @|pool_state|::WorkerPoolState) terminates? {
         |console|::Console::write_line("PASS [Layer 5 — pass4_emit/emit_test.omg]: 12/12 groups passed");
-        transition |pe64_test|::run_all(ts, prog, mono, ir, cs, out, img) {
-            true -> run_layer7(ts, prog, mono, ir, cs, out),
+        transition |worker_pool|::load_task_result(pool, 5u64) {
+            0u64 -> report_layer7(pool),
             _ -> fail("FAIL: Layer 6 (pass4_emit/pe64_test.omg)")
         }
     }
 
-    machine run_layer7(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) terminates? {
+    machine report_layer7(pool: @|pool_state|::WorkerPoolState) terminates? {
         |console|::Console::write_line("PASS [Layer 6 — pass4_emit/pe64_test.omg + elf64]: 39/39 groups passed");
-        transition |m14_test|::run_all(ts, prog, ir, cs, out) {
-            true -> run_layer8(ts, prog, mono, ir, cs, out),
+        transition |worker_pool|::load_task_result(pool, 6u64) {
+            0u64 -> report_layer8(pool),
             _ -> fail("FAIL: Layer 7 (driver/m14_test.omg)")
         }
     }
 
-    machine run_layer8(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) terminates? {
+    machine report_layer8(pool: @|pool_state|::WorkerPoolState) terminates? {
         |console|::Console::write_line("PASS [Layer 7 — driver/m14_test.omg (Psi wire + ARM64 + Atomics + CLI)]: 10/10 groups passed");
-        transition |m15_test|::run_all(ts, prog, mono, ir, cs, out) {
-            true -> run_layer9(ts, prog, mono, ir, cs, out),
+        transition |worker_pool|::load_task_result(pool, 7u64) {
+            0u64 -> report_layer9(pool),
             _ -> fail("FAIL: Layer 8 (m15_test.omg)")
         }
     }
 
-    machine run_layer9(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) terminates? {
+    machine report_layer9(pool: @|pool_state|::WorkerPoolState) terminates? {
         |console|::Console::write_line("PASS [Layer 8 — m15_test.omg (IEEE 754 f32/f64 + SIMD)]: 10/10 groups passed");
-        transition |m16_test|::run_all_diag(ts, prog, mono, ir, cs, out) {
-            0  -> run_layer10(ts, prog, mono, ir, cs, out),
-            1  -> fail("FAIL: Layer 9 (m16_test.omg G1)"),
-            2  -> fail("FAIL: Layer 9 (m16_test.omg G2)"),
-            3  -> fail("FAIL: Layer 9 (m16_test.omg G3)"),
-            4  -> fail("FAIL: Layer 9 (m16_test.omg G4)"),
-            5  -> fail("FAIL: Layer 9 (m16_test.omg G5)"),
-            6  -> fail("FAIL: Layer 9 (m16_test.omg G6)"),
-            7  -> fail("FAIL: Layer 9 (m16_test.omg G7)"),
-            8  -> fail("FAIL: Layer 9 (m16_test.omg G8)"),
-            9  -> fail("FAIL: Layer 9 (m16_test.omg G9)"),
-            _  -> fail("FAIL: Layer 9 (m16_test.omg G10)")
+        transition |worker_pool|::load_task_result(pool, 8u64) {
+            0u64 -> report_layer10(pool),
+            1u64 -> fail("FAIL: Layer 9 (m16_test.omg G1)"),
+            2u64 -> fail("FAIL: Layer 9 (m16_test.omg G2)"),
+            3u64 -> fail("FAIL: Layer 9 (m16_test.omg G3)"),
+            4u64 -> fail("FAIL: Layer 9 (m16_test.omg G4)"),
+            5u64 -> fail("FAIL: Layer 9 (m16_test.omg G5)"),
+            6u64 -> fail("FAIL: Layer 9 (m16_test.omg G6)"),
+            7u64 -> fail("FAIL: Layer 9 (m16_test.omg G7)"),
+            8u64 -> fail("FAIL: Layer 9 (m16_test.omg G8)"),
+            9u64 -> fail("FAIL: Layer 9 (m16_test.omg G9)"),
+            _    -> fail("FAIL: Layer 9 (m16_test.omg G10)")
         }
     }
 
-    machine run_layer10(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) terminates? {
+    machine report_layer10(pool: @|pool_state|::WorkerPoolState) terminates? {
         |console|::Console::write_line("PASS [Layer 9 — m16_test.omg (Callables, some, Dispatch, Eval, Reflect, Addresses)]: 10/10 groups passed");
-        transition |m17_test|::run_all_diag(ts, prog, mono, ir, cs, out) {
-            0  -> run_layer11(ts, prog, mono, ir, cs, out),
-            1  -> fail("FAIL: Layer 10 (m17_test.omg G1)"),
-            2  -> fail("FAIL: Layer 10 (m17_test.omg G2)"),
-            3  -> fail("FAIL: Layer 10 (m17_test.omg G3)"),
-            4  -> fail("FAIL: Layer 10 (m17_test.omg G4)"),
-            5  -> fail("FAIL: Layer 10 (m17_test.omg G5)"),
-            6  -> fail("FAIL: Layer 10 (m17_test.omg G6)"),
-            7  -> fail("FAIL: Layer 10 (m17_test.omg G7)"),
-            8  -> fail("FAIL: Layer 10 (m17_test.omg G8)"),
-            9  -> fail("FAIL: Layer 10 (m17_test.omg G9)"),
-            _  -> fail("FAIL: Layer 10 (m17_test.omg G10)")
+        transition |worker_pool|::load_task_result(pool, 9u64) {
+            0u64 -> report_layer11(pool),
+            1u64 -> fail("FAIL: Layer 10 (m17_test.omg G1)"),
+            2u64 -> fail("FAIL: Layer 10 (m17_test.omg G2)"),
+            3u64 -> fail("FAIL: Layer 10 (m17_test.omg G3)"),
+            4u64 -> fail("FAIL: Layer 10 (m17_test.omg G4)"),
+            5u64 -> fail("FAIL: Layer 10 (m17_test.omg G5)"),
+            6u64 -> fail("FAIL: Layer 10 (m17_test.omg G6)"),
+            7u64 -> fail("FAIL: Layer 10 (m17_test.omg G7)"),
+            8u64 -> fail("FAIL: Layer 10 (m17_test.omg G8)"),
+            9u64 -> fail("FAIL: Layer 10 (m17_test.omg G9)"),
+            _    -> fail("FAIL: Layer 10 (m17_test.omg G10)")
         }
     }
 
-    machine run_layer11(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) terminates? {
+    machine report_layer11(pool: @|pool_state|::WorkerPoolState) terminates? {
         |console|::Console::write_line("PASS [Layer 10 — m17_test.omg (Suspension, Tasks, Claims, Runs, DMA, Content, Growth, Input, EntryStacks)]: 10/10 groups passed");
-        transition |m18_test|::run_all_diag(ts, prog, mono, ir, cs, out) {
-            0  -> run_layer12(ts, prog, mono, ir, cs, out),
-            1  -> fail("FAIL: Layer 11 (m18_test.omg G1)"),
-            2  -> fail("FAIL: Layer 11 (m18_test.omg G2)"),
-            3  -> fail("FAIL: Layer 11 (m18_test.omg G3)"),
-            4  -> fail("FAIL: Layer 11 (m18_test.omg G4)"),
-            5  -> fail("FAIL: Layer 11 (m18_test.omg G5)"),
-            6  -> fail("FAIL: Layer 11 (m18_test.omg G6)"),
-            7  -> fail("FAIL: Layer 11 (m18_test.omg G7)"),
-            8  -> fail("FAIL: Layer 11 (m18_test.omg G8)"),
-            9  -> fail("FAIL: Layer 11 (m18_test.omg G9)"),
-            10 -> fail("FAIL: Layer 11 (m18_test.omg G10)"),
-            11 -> fail("FAIL: Layer 11 (m18_test.omg G11)"),
-            _  -> fail("FAIL: Layer 11 (m18_test.omg G12)")
+        transition |worker_pool|::load_task_result(pool, 10u64) {
+            0u64  -> report_layer12(pool),
+            1u64  -> fail("FAIL: Layer 11 (m18_test.omg G1)"),
+            2u64  -> fail("FAIL: Layer 11 (m18_test.omg G2)"),
+            3u64  -> fail("FAIL: Layer 11 (m18_test.omg G3)"),
+            4u64  -> fail("FAIL: Layer 11 (m18_test.omg G4)"),
+            5u64  -> fail("FAIL: Layer 11 (m18_test.omg G5)"),
+            6u64  -> fail("FAIL: Layer 11 (m18_test.omg G6)"),
+            7u64  -> fail("FAIL: Layer 11 (m18_test.omg G7)"),
+            8u64  -> fail("FAIL: Layer 11 (m18_test.omg G8)"),
+            9u64  -> fail("FAIL: Layer 11 (m18_test.omg G9)"),
+            10u64 -> fail("FAIL: Layer 11 (m18_test.omg G10)"),
+            11u64 -> fail("FAIL: Layer 11 (m18_test.omg G11)"),
+            _     -> fail("FAIL: Layer 11 (m18_test.omg G12)")
         }
     }
 
-    machine run_layer12(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) terminates? {
+    machine report_layer12(pool: @|pool_state|::WorkerPoolState) terminates? {
         |console|::Console::write_line("PASS [Layer 11 — m18_test.omg (Inline Asm, Bare-Metal, Interrupts, UEFI, FFI, Opaque, Callbacks, Roots, StatePlan)]: 12/12 groups passed");
-        transition |m19_test|::run_all_diag(prog, ir, cs) {
-            0  -> run_layer13(ts, prog, mono, ir, cs, out),
-            1  -> fail("FAIL: Layer 12 (m19_test.omg G1)"),
-            2  -> fail("FAIL: Layer 12 (m19_test.omg G2)"),
-            3  -> fail("FAIL: Layer 12 (m19_test.omg G3)"),
-            4  -> fail("FAIL: Layer 12 (m19_test.omg G4)"),
-            5  -> fail("FAIL: Layer 12 (m19_test.omg G5)"),
-            6  -> fail("FAIL: Layer 12 (m19_test.omg G6)"),
-            7  -> fail("FAIL: Layer 12 (m19_test.omg G7)"),
-            8  -> fail("FAIL: Layer 12 (m19_test.omg G8)"),
-            9  -> fail("FAIL: Layer 12 (m19_test.omg G9)"),
-            10 -> fail("FAIL: Layer 12 (m19_test.omg G10)"),
-            11 -> fail("FAIL: Layer 12 (m19_test.omg G11)"),
-            _  -> fail("FAIL: Layer 12 (m19_test.omg G12)")
+        transition |worker_pool|::load_task_result(pool, 11u64) {
+            0u64  -> report_layer13(pool),
+            1u64  -> fail("FAIL: Layer 12 (m19_test.omg G1)"),
+            2u64  -> fail("FAIL: Layer 12 (m19_test.omg G2)"),
+            3u64  -> fail("FAIL: Layer 12 (m19_test.omg G3)"),
+            4u64  -> fail("FAIL: Layer 12 (m19_test.omg G4)"),
+            5u64  -> fail("FAIL: Layer 12 (m19_test.omg G5)"),
+            6u64  -> fail("FAIL: Layer 12 (m19_test.omg G6)"),
+            7u64  -> fail("FAIL: Layer 12 (m19_test.omg G7)"),
+            8u64  -> fail("FAIL: Layer 12 (m19_test.omg G8)"),
+            9u64  -> fail("FAIL: Layer 12 (m19_test.omg G9)"),
+            10u64 -> fail("FAIL: Layer 12 (m19_test.omg G10)"),
+            11u64 -> fail("FAIL: Layer 12 (m19_test.omg G11)"),
+            _     -> fail("FAIL: Layer 12 (m19_test.omg G12)")
         }
     }
 
-    machine run_layer13(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) terminates? {
+    machine report_layer13(pool: @|pool_state|::WorkerPoolState) terminates? {
         |console|::Console::write_line("PASS [Layer 12 — m19_test.omg (PkgMgr, Lockfile, Graph, Security, Review, TestGroups, W^X, macOS, PhysAuth, OCREQ, Quotients, Proofs, Psi)]: 12/12 groups passed");
-        transition |m20_test|::run_all_diag(ts, prog, out) {
-            0 -> run_layer14(ts, prog, mono, ir, cs, out),
-            1 -> fail("FAIL: Layer 13 (m20_test.omg G1)"),
-            2 -> fail("FAIL: Layer 13 (m20_test.omg G2)"),
-            3 -> fail("FAIL: Layer 13 (m20_test.omg G3)"),
-            4 -> fail("FAIL: Layer 13 (m20_test.omg G4)"),
-            5 -> fail("FAIL: Layer 13 (m20_test.omg G5)"),
-            6 -> fail("FAIL: Layer 13 (m20_test.omg G6)"),
-            7 -> fail("FAIL: Layer 13 (m20_test.omg G7)"),
-            _ -> fail("FAIL: Layer 13 (m20_test.omg G8)")
+        transition |worker_pool|::load_task_result(pool, 12u64) {
+            0u64 -> report_layer14(pool),
+            1u64 -> fail("FAIL: Layer 13 (m20_test.omg G1)"),
+            2u64 -> fail("FAIL: Layer 13 (m20_test.omg G2)"),
+            3u64 -> fail("FAIL: Layer 13 (m20_test.omg G3)"),
+            4u64 -> fail("FAIL: Layer 13 (m20_test.omg G4)"),
+            5u64 -> fail("FAIL: Layer 13 (m20_test.omg G5)"),
+            6u64 -> fail("FAIL: Layer 13 (m20_test.omg G6)"),
+            7u64 -> fail("FAIL: Layer 13 (m20_test.omg G7)"),
+            _    -> fail("FAIL: Layer 13 (m20_test.omg G8)")
         }
     }
 
-    machine run_layer14(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) terminates? {
+    machine report_layer14(pool: @|pool_state|::WorkerPoolState) terminates? {
         |console|::Console::write_line("PASS [Layer 13 — m20_test.omg (100M LOC Slabs, Psi Sec6 Summaries, Dynamic PE64/ELF64, __chkstk, Build DAG, SHA-256 Fixed-Point)]: 8/8 groups passed");
-        transition |m21_test|::run_all_diag(ts, prog, mono, ir, cs, out) {
-            0 -> run_layer15(ts, prog, mono, ir, cs, out),
-            1 -> fail("FAIL: Layer 14 (m21_test.omg G1)"),
-            2 -> fail("FAIL: Layer 14 (m21_test.omg G2)"),
-            3 -> fail("FAIL: Layer 14 (m21_test.omg G3)"),
-            4 -> fail("FAIL: Layer 14 (m21_test.omg G4)"),
-            5 -> fail("FAIL: Layer 14 (m21_test.omg G5)"),
-            6 -> fail("FAIL: Layer 14 (m21_test.omg G6)"),
-            7 -> fail("FAIL: Layer 14 (m21_test.omg G7)"),
-            _ -> fail("FAIL: Layer 14 (m21_test.omg G8)")
+        transition |worker_pool|::load_task_result(pool, 13u64) {
+            0u64 -> report_layer15(pool),
+            1u64 -> fail("FAIL: Layer 14 (m21_test.omg G1)"),
+            2u64 -> fail("FAIL: Layer 14 (m21_test.omg G2)"),
+            3u64 -> fail("FAIL: Layer 14 (m21_test.omg G3)"),
+            4u64 -> fail("FAIL: Layer 14 (m21_test.omg G4)"),
+            5u64 -> fail("FAIL: Layer 14 (m21_test.omg G5)"),
+            6u64 -> fail("FAIL: Layer 14 (m21_test.omg G6)"),
+            7u64 -> fail("FAIL: Layer 14 (m21_test.omg G7)"),
+            _    -> fail("FAIL: Layer 14 (m21_test.omg G8)")
         }
     }
 
-    machine run_layer15(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) terminates? {
+    machine report_layer15(pool: @|pool_state|::WorkerPoolState) terminates? {
         |console|::Console::write_line("PASS [Layer 14 — m21_test.omg (Linear-Scan RegAlloc, Peepholes, Fused Cmp+Branch, RSL Self-Tail Loop, XMM/AArch64)]: 8/8 groups passed");
-        transition |m22_test|::run_all_diag(ts, prog, ir, cs, out) {
-            0 -> run_layer16(ts, prog, mono, ir, cs),
-            1 -> fail("FAIL: Layer 15 (m22_test.omg G1)"),
-            2 -> fail("FAIL: Layer 15 (m22_test.omg G2)"),
-            3 -> fail("FAIL: Layer 15 (m22_test.omg G3)"),
-            4 -> fail("FAIL: Layer 15 (m22_test.omg G4)"),
-            5 -> fail("FAIL: Layer 15 (m22_test.omg G5)"),
-            6 -> fail("FAIL: Layer 15 (m22_test.omg G6)"),
-            7 -> fail("FAIL: Layer 15 (m22_test.omg G7)"),
-            _ -> fail("FAIL: Layer 15 (m22_test.omg G8)")
+        transition |worker_pool|::load_task_result(pool, 14u64) {
+            0u64 -> report_layer16(pool),
+            1u64 -> fail("FAIL: Layer 15 (m22_test.omg G1)"),
+            2u64 -> fail("FAIL: Layer 15 (m22_test.omg G2)"),
+            3u64 -> fail("FAIL: Layer 15 (m22_test.omg G3)"),
+            4u64 -> fail("FAIL: Layer 15 (m22_test.omg G4)"),
+            5u64 -> fail("FAIL: Layer 15 (m22_test.omg G5)"),
+            6u64 -> fail("FAIL: Layer 15 (m22_test.omg G6)"),
+            7u64 -> fail("FAIL: Layer 15 (m22_test.omg G7)"),
+            _    -> fail("FAIL: Layer 15 (m22_test.omg G8)")
         }
     }
 
-    machine run_layer16(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) terminates? {
+    machine report_layer16(pool: @|pool_state|::WorkerPoolState) terminates? {
         |console|::Console::write_line("PASS [Layer 15 — m22_test.omg (Target-Neutral Unwind/Debug Info, PE64/ELF64/Mach-O, RC-DIAGNOSTICS, Parallel Waves)]: 8/8 groups passed");
-        transition |m23_test|::run_all_diag() {
-            0 -> run_layer17(ts, prog, mono, ir, cs),
-            1 -> fail("FAIL: Layer 16 (m23_test.omg G1)"),
-            2 -> fail("FAIL: Layer 16 (m23_test.omg G2)"),
-            3 -> fail("FAIL: Layer 16 (m23_test.omg G3)"),
-            4 -> fail("FAIL: Layer 16 (m23_test.omg G4)"),
-            5 -> fail("FAIL: Layer 16 (m23_test.omg G5)"),
-            6 -> fail("FAIL: Layer 16 (m23_test.omg G6)"),
-            7 -> fail("FAIL: Layer 16 (m23_test.omg G7)"),
-            _ -> fail("FAIL: Layer 16 (m23_test.omg G8)")
+        transition |worker_pool|::load_task_result(pool, 15u64) {
+            0u64 -> report_layer17(pool),
+            1u64 -> fail("FAIL: Layer 16 (m23_test.omg G1)"),
+            2u64 -> fail("FAIL: Layer 16 (m23_test.omg G2)"),
+            3u64 -> fail("FAIL: Layer 16 (m23_test.omg G3)"),
+            4u64 -> fail("FAIL: Layer 16 (m23_test.omg G4)"),
+            5u64 -> fail("FAIL: Layer 16 (m23_test.omg G5)"),
+            6u64 -> fail("FAIL: Layer 16 (m23_test.omg G6)"),
+            7u64 -> fail("FAIL: Layer 16 (m23_test.omg G7)"),
+            _    -> fail("FAIL: Layer 16 (m23_test.omg G8)")
         }
     }
 
-    machine run_layer17(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) terminates? {
+    machine report_layer17(pool: @|pool_state|::WorkerPoolState) terminates? {
         |console|::Console::write_line("PASS [Layer 16 — m23_test.omg (System Network, Program Launch & Hardened Git Acquisition)]: 8/8 groups passed");
-        transition |math_kernel_test|::run_all_diag() {
-            0  -> run_layer18(ts, prog, mono, ir, cs),
-            1  -> fail("FAIL: Layer 17 (math_kernel_test.omg G1)"),
-            2  -> fail("FAIL: Layer 17 (math_kernel_test.omg G2)"),
-            3  -> fail("FAIL: Layer 17 (math_kernel_test.omg G3)"),
-            4  -> fail("FAIL: Layer 17 (math_kernel_test.omg G4)"),
-            5  -> fail("FAIL: Layer 17 (math_kernel_test.omg G5)"),
-            6  -> fail("FAIL: Layer 17 (math_kernel_test.omg G6)"),
-            7  -> fail("FAIL: Layer 17 (math_kernel_test.omg G7)"),
-            8  -> fail("FAIL: Layer 17 (math_kernel_test.omg G8)"),
-            9  -> fail("FAIL: Layer 17 (math_kernel_test.omg G9)"),
-            10 -> fail("FAIL: Layer 17 (math_kernel_test.omg G10)"),
-            11 -> fail("FAIL: Layer 17 (math_kernel_test.omg G11)"),
-            _  -> fail("FAIL: Layer 17 (math_kernel_test.omg G12)")
+        transition |worker_pool|::load_task_result(pool, 16u64) {
+            0u64  -> report_layer18(pool),
+            1u64  -> fail("FAIL: Layer 17 (math_kernel_test.omg G1)"),
+            2u64  -> fail("FAIL: Layer 17 (math_kernel_test.omg G2)"),
+            3u64  -> fail("FAIL: Layer 17 (math_kernel_test.omg G3)"),
+            4u64  -> fail("FAIL: Layer 17 (math_kernel_test.omg G4)"),
+            5u64  -> fail("FAIL: Layer 17 (math_kernel_test.omg G5)"),
+            6u64  -> fail("FAIL: Layer 17 (math_kernel_test.omg G6)"),
+            7u64  -> fail("FAIL: Layer 17 (math_kernel_test.omg G7)"),
+            8u64  -> fail("FAIL: Layer 17 (math_kernel_test.omg G8)"),
+            9u64  -> fail("FAIL: Layer 17 (math_kernel_test.omg G9)"),
+            10u64 -> fail("FAIL: Layer 17 (math_kernel_test.omg G10)"),
+            11u64 -> fail("FAIL: Layer 17 (math_kernel_test.omg G11)"),
+            _     -> fail("FAIL: Layer 17 (math_kernel_test.omg G12)")
         }
     }
 
-    machine run_layer18(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) terminates? {
+    machine report_layer18(pool: @|pool_state|::WorkerPoolState) terminates? {
         |console|::Console::write_line("PASS [Layer 17 — math_kernel_test.omg (1:1 sMLTT Mathematical Proof Kernel, 3 Layers)]: 12/12 groups passed");
-        transition |mod_test|::run_all_diag(ts, prog, mono, ir, cs) {
-            0 -> run_layer19(ts, prog, ir, cs),
-            1 -> fail("FAIL: Layer 18 (module_resolution_test.omg G1: direct_file_imports)"),
-            2 -> fail("FAIL: Layer 18 (module_resolution_test.omg G2: visibility_and_direct_deps)"),
-            3 -> fail("FAIL: Layer 18 (module_resolution_test.omg G3: public_addresses_across_moves)"),
-            _ -> fail("FAIL: Layer 18 (module_resolution_test.omg G4: generated_file_imports)")
+        transition |worker_pool|::load_task_result(pool, 17u64) {
+            0u64 -> report_layer19(pool),
+            1u64 -> fail("FAIL: Layer 18 (module_resolution_test.omg G1: direct_file_imports)"),
+            2u64 -> fail("FAIL: Layer 18 (module_resolution_test.omg G2: visibility_and_direct_deps)"),
+            3u64 -> fail("FAIL: Layer 18 (module_resolution_test.omg G3: public_addresses_across_moves)"),
+            _    -> fail("FAIL: Layer 18 (module_resolution_test.omg G4: generated_file_imports)")
         }
     }
 
-    machine run_layer19(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) terminates? {
+    machine report_layer19(pool: @|pool_state|::WorkerPoolState) terminates? {
         |console|::Console::write_line("PASS [Layer 18 — module_resolution_test.omg (Exact-File Imports, Visibility/Deps, Public Addresses, Generated Files)]: 4/4 groups passed");
-        transition |m25_test|::run_all_diag(ts, prog, ir, cs) {
-            0  -> run_layer20(),
-            1  -> fail("FAIL: Layer 19 (m25_test.omg G1)"),
-            2  -> fail("FAIL: Layer 19 (m25_test.omg G2)"),
-            3  -> fail("FAIL: Layer 19 (m25_test.omg G3)"),
-            4  -> fail("FAIL: Layer 19 (m25_test.omg G4)"),
-            5  -> fail("FAIL: Layer 19 (m25_test.omg G5)"),
-            6  -> fail("FAIL: Layer 19 (m25_test.omg G6)"),
-            7  -> fail("FAIL: Layer 19 (m25_test.omg G7)"),
-            8  -> fail("FAIL: Layer 19 (m25_test.omg G8)"),
-            9  -> fail("FAIL: Layer 19 (m25_test.omg G9)"),
-            10 -> fail("FAIL: Layer 19 (m25_test.omg G10)"),
-            11 -> fail("FAIL: Layer 19 (m25_test.omg G11)"),
-            _  -> fail("FAIL: Layer 19 (m25_test.omg G12)")
+        transition |worker_pool|::load_task_result(pool, 18u64) {
+            0u64  -> report_layer20(pool),
+            1u64  -> fail("FAIL: Layer 19 (m25_test.omg G1)"),
+            2u64  -> fail("FAIL: Layer 19 (m25_test.omg G2)"),
+            3u64  -> fail("FAIL: Layer 19 (m25_test.omg G3)"),
+            4u64  -> fail("FAIL: Layer 19 (m25_test.omg G4)"),
+            5u64  -> fail("FAIL: Layer 19 (m25_test.omg G5)"),
+            6u64  -> fail("FAIL: Layer 19 (m25_test.omg G6)"),
+            7u64  -> fail("FAIL: Layer 19 (m25_test.omg G7)"),
+            8u64  -> fail("FAIL: Layer 19 (m25_test.omg G8)"),
+            9u64  -> fail("FAIL: Layer 19 (m25_test.omg G9)"),
+            10u64 -> fail("FAIL: Layer 19 (m25_test.omg G10)"),
+            11u64 -> fail("FAIL: Layer 19 (m25_test.omg G11)"),
+            _     -> fail("FAIL: Layer 19 (m25_test.omg G12)")
         }
     }
 
-    machine run_layer20() terminates? {
+    machine report_layer20(pool: @|pool_state|::WorkerPoolState) terminates? {
         |console|::Console::write_line("PASS [Layer 19 — m25_test.omg (6 Core Psi Opts, Static Deadlock Soundness, Interpreted build.omg, Published-Object Verify)]: 12/12 groups passed");
-        transition |m26_test|::run_all_diag() {
-            0  -> run_layer21(),
-            1  -> fail("FAIL: Layer 20 (m26_test.omg G1)"),
-            2  -> fail("FAIL: Layer 20 (m26_test.omg G2)"),
-            3  -> fail("FAIL: Layer 20 (m26_test.omg G3)"),
-            4  -> fail("FAIL: Layer 20 (m26_test.omg G4)"),
-            5  -> fail("FAIL: Layer 20 (m26_test.omg G5)"),
-            6  -> fail("FAIL: Layer 20 (m26_test.omg G6)"),
-            7  -> fail("FAIL: Layer 20 (m26_test.omg G7)"),
-            8  -> fail("FAIL: Layer 20 (m26_test.omg G8)"),
-            9  -> fail("FAIL: Layer 20 (m26_test.omg G9)"),
-            _  -> fail("FAIL: Layer 20 (m26_test.omg G10)")
+        transition |worker_pool|::load_task_result(pool, 19u64) {
+            0u64 -> report_layer21(pool),
+            1u64 -> fail("FAIL: Layer 20 (m26_test.omg G1)"),
+            2u64 -> fail("FAIL: Layer 20 (m26_test.omg G2)"),
+            3u64 -> fail("FAIL: Layer 20 (m26_test.omg G3)"),
+            4u64 -> fail("FAIL: Layer 20 (m26_test.omg G4)"),
+            5u64 -> fail("FAIL: Layer 20 (m26_test.omg G5)"),
+            6u64 -> fail("FAIL: Layer 20 (m26_test.omg G6)"),
+            7u64 -> fail("FAIL: Layer 20 (m26_test.omg G7)"),
+            8u64 -> fail("FAIL: Layer 20 (m26_test.omg G8)"),
+            9u64 -> fail("FAIL: Layer 20 (m26_test.omg G9)"),
+            _    -> fail("FAIL: Layer 20 (m26_test.omg G10)")
         }
     }
 
-    machine run_layer21() terminates? {
+    machine report_layer21(pool: @|pool_state|::WorkerPoolState) terminates? {
         |console|::Console::write_line("PASS [Layer 20 — m26_test.omg (Dynamic ELF64/ET_DYN, Mach-O/MH_DYLIB, Multi-DLL PE64, GUI/UEFI, .dll Exports, Callback Trampolines)]: 10/10 groups passed");
-        transition |m27_test|::run_all_diag() {
-            0  -> run_layer22(),
-            1  -> fail("FAIL: Layer 21 (m27_test.omg G1)"),
-            2  -> fail("FAIL: Layer 21 (m27_test.omg G2)"),
-            3  -> fail("FAIL: Layer 21 (m27_test.omg G3)"),
-            4  -> fail("FAIL: Layer 21 (m27_test.omg G4)"),
-            5  -> fail("FAIL: Layer 21 (m27_test.omg G5)"),
-            6  -> fail("FAIL: Layer 21 (m27_test.omg G6)"),
-            7  -> fail("FAIL: Layer 21 (m27_test.omg G7)"),
-            8  -> fail("FAIL: Layer 21 (m27_test.omg G8)"),
-            9  -> fail("FAIL: Layer 21 (m27_test.omg G9)"),
-            _  -> fail("FAIL: Layer 21 (m27_test.omg G10)")
+        transition |worker_pool|::load_task_result(pool, 20u64) {
+            0u64 -> report_layer22(pool),
+            1u64 -> fail("FAIL: Layer 21 (m27_test.omg G1)"),
+            2u64 -> fail("FAIL: Layer 21 (m27_test.omg G2)"),
+            3u64 -> fail("FAIL: Layer 21 (m27_test.omg G3)"),
+            4u64 -> fail("FAIL: Layer 21 (m27_test.omg G4)"),
+            5u64 -> fail("FAIL: Layer 21 (m27_test.omg G5)"),
+            6u64 -> fail("FAIL: Layer 21 (m27_test.omg G6)"),
+            7u64 -> fail("FAIL: Layer 21 (m27_test.omg G7)"),
+            8u64 -> fail("FAIL: Layer 21 (m27_test.omg G8)"),
+            9u64 -> fail("FAIL: Layer 21 (m27_test.omg G9)"),
+            _    -> fail("FAIL: Layer 21 (m27_test.omg G10)")
         }
     }
 
-    machine run_layer22() terminates? {
+    machine report_layer22(pool: @|pool_state|::WorkerPoolState) terminates? {
         |console|::Console::write_line("PASS [Layer 21 — m27_test.omg (Byte-Addressable Psi Memory, Host Services, Complete Spec CLI)]: 10/10 groups passed");
-        transition |m28_test|::run_all_diag() {
-            0  -> all_pass(),
-            1  -> fail("FAIL: Layer 22 (m28_test.omg G1)"),
-            2  -> fail("FAIL: Layer 22 (m28_test.omg G2)"),
-            3  -> fail("FAIL: Layer 22 (m28_test.omg G3)"),
-            4  -> fail("FAIL: Layer 22 (m28_test.omg G4)"),
-            5  -> fail("FAIL: Layer 22 (m28_test.omg G5)"),
-            6  -> fail("FAIL: Layer 22 (m28_test.omg G6)"),
-            7  -> fail("FAIL: Layer 22 (m28_test.omg G7)"),
-            8  -> fail("FAIL: Layer 22 (m28_test.omg G8)"),
-            9  -> fail("FAIL: Layer 22 (m28_test.omg G9)"),
-            _  -> fail("FAIL: Layer 22 (m28_test.omg G10)")
+        transition |worker_pool|::load_task_result(pool, 21u64) {
+            0u64 -> all_pass(),
+            1u64 -> fail("FAIL: Layer 22 (m28_test.omg G1)"),
+            2u64 -> fail("FAIL: Layer 22 (m28_test.omg G2)"),
+            3u64 -> fail("FAIL: Layer 22 (m28_test.omg G3)"),
+            4u64 -> fail("FAIL: Layer 22 (m28_test.omg G4)"),
+            5u64 -> fail("FAIL: Layer 22 (m28_test.omg G5)"),
+            6u64 -> fail("FAIL: Layer 22 (m28_test.omg G6)"),
+            7u64 -> fail("FAIL: Layer 22 (m28_test.omg G7)"),
+            8u64 -> fail("FAIL: Layer 22 (m28_test.omg G8)"),
+            9u64 -> fail("FAIL: Layer 22 (m28_test.omg G9)"),
+            _    -> fail("FAIL: Layer 22 (m28_test.omg G10)")
         }
     }
 
