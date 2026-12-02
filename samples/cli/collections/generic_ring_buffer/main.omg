@@ -32,6 +32,42 @@ machine pop(ring: @mutable Ring) -> i32 in |numeric_policy|::Saturating {
     (value)
 }
 
+trait RingChecks { machine full_cycle() crashes? Trap; }
+
+machine wrap_at_capacity() satisfies RingChecks::full_cycle crashes? Trap {
+    let mutable ring: Ring;
+    push_pair(@mutable ring, 1, 2);
+    push_pair(@mutable ring, 3, 4);
+    push_pair(@mutable ring, 5, 6);
+    push_pair(@mutable ring, 7, 8);
+    let full: bool = ring.head == 0 && ring.tail == 0 && ring.size == 8;
+
+    let first: i32 in |numeric_policy|::Saturating = pop(@mutable ring);
+    push(@mutable ring, 9i32 as + |numeric_policy|::Saturating);
+    let second: i32 in |numeric_policy|::Saturating = pop(@mutable ring);
+    let a: bool = pop_pair(@mutable ring, 3, 4);
+    let b: bool = pop_pair(@mutable ring, 5, 6);
+    let c: bool = pop_pair(@mutable ring, 7, 8);
+    let last: i32 in |numeric_policy|::Saturating = pop(@mutable ring);
+    transition full && first == 1 && second == 2 && a && b && c && last == 9
+        && ring.head == 1 && ring.tail == 1 && ring.size == 0 {
+        true -> {},
+        _ -> failed()
+    }
+    machine failed() crashes? Trap { crash Trap; }
+}
+
+machine push_pair(ring: @mutable Ring, first: i32, second: i32) {
+    push(ring, first as + |numeric_policy|::Saturating);
+    push(ring, second as + |numeric_policy|::Saturating);
+}
+
+machine pop_pair(ring: @mutable Ring, first: i32, second: i32) -> bool {
+    let a: i32 in |numeric_policy|::Saturating = pop(ring);
+    let b: i32 in |numeric_policy|::Saturating = pop(ring);
+    (a == first && b == second)
+}
+
 data Main { }
 machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable ring: Ring;
