@@ -298,19 +298,27 @@ impl Program<'_> {
         self.value_type(id, handle)
     }
 
+    pub(crate) fn core_policy_domain(
+        &self,
+        domain: crate::body::DomainInstance,
+    ) -> Option<numerics::arithmetic::ArithmeticDomain> {
+        let definition = self.typed.domain_definition(domain.declaration)?;
+        match self.typed.core_vocabulary(definition.symbol)? {
+            language_core::core_vocabulary::CoreVocabulary::WrappingPolicy => {
+                Some(numerics::arithmetic::ArithmeticDomain::Wrapping)
+            }
+            language_core::core_vocabulary::CoreVocabulary::SaturatingPolicy => {
+                Some(numerics::arithmetic::ArithmeticDomain::Saturating)
+            }
+            language_core::core_vocabulary::CoreVocabulary::TrappingPolicy => {
+                Some(numerics::arithmetic::ArithmeticDomain::Trapping)
+            }
+            _ => None,
+        }
+    }
+
     pub(crate) fn is_core_policy_marker(&self, domain: crate::body::DomainInstance) -> bool {
-        self.typed
-            .domain_definition(domain.declaration)
-            .is_some_and(|definition| {
-                matches!(
-                    self.typed.core_vocabulary(definition.symbol),
-                    Some(
-                        language_core::core_vocabulary::CoreVocabulary::WrappingPolicy
-                            | language_core::core_vocabulary::CoreVocabulary::SaturatingPolicy
-                            | language_core::core_vocabulary::CoreVocabulary::TrappingPolicy
-                    )
-                )
-            })
+        self.core_policy_domain(domain).is_some()
     }
 
     /// Read a scalar domain cast's result without forming a new domain or
