@@ -168,7 +168,10 @@ impl<'a> Prover<'a> {
                 right: Box::new(second.clone()),
             };
             let trial = Proposition::Equal(difference.clone(), zero.clone());
-            let normalized = self.transported_goal(&trial).unwrap_or(trial);
+            let normalized = self
+                .landed_denotation(&trial, true)
+                .map(|(target, _)| target)
+                .unwrap_or(trial);
             let Some((first, second)) = normalized.as_equal() else {
                 continue;
             };
