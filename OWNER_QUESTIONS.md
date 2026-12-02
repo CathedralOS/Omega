@@ -65,12 +65,4 @@ it instantiates. A reviewer verifies those citations before the framing.
 
 ## Open questions
 
-### 1. Should optimization rule names drop `V1` version suffixes and upgrade passes in place?
-
-- **Contracts checked:** [optimization selection and validation](wiki/spec/build/optimizations.md#exact-selection) ("The selection is duplicate-free, canonical, versioned, and identity-bearing"), [exact optimization rules](source-rust/subsystems/compiler/foundation/optimization-selections/rules.md#exact-rule-inventory), and `source-rust/subsystems/compiler/foundation/optimization-selections/src/lib.rs`.
-- **Ambiguity:** Several backend rewrite rules carry a `V1` suffix (`SelectedAcyclicCallInliningV1`, `SelectedPackedVectorPromotionV1`, `X86RelaxConditionalBranchesToRel8V1`, `SelectedSameBlockCopyI64RemovalV1`, and other `PreAllocation`/`AllocationRecovery` rules), while Psi rules (`CopyPropagation`, `GlobalValueNumbering`, `ProofCheckElision`) and newer target rules (`UnsignedPowerOfTwoRemainderMask`, `X86ScaledIndexedLoad`) do not. The spec says the selection is versioned, but does not state whether individual optimization rule names should carry `V1`/`V2` suffixes or whether proved, behavior-preserving passes should upgrade in place under a single stable name.
-- **Why this matters:** Omega's lowered-form checker proves semantic contracts and native/Psi agreement verifies identical observable behavior, so a strictly better optimization is an upgrade rather than a breaking dialect. Maintaining parallel `V1`/`V2` forks of the same pass adds permanent naming and catalog clutter when `--disable-optimization <Name>` already supports bisecting compiler defects.
-- **Options:**
-  1. **Drop `V1` suffixes and upgrade passes in place:** Keep a single canonical name per optimization (versioning only the selection/wire format, not individual pass names) and rely on proof checking, native/Psi agreement, and `--disable-optimization <Name>` for bisecting.
-  2. **Keep `V1`/`V2` versioned pass names:** Treat each pass's heuristic/cost model as a frozen `V1` identity and add `V2` entries side-by-side whenever a rewrite's behavior changes.
-- **Status:** Raised by Jarod (2026-12-02); awaiting joint Zac + Jarod ruling.
+None.
