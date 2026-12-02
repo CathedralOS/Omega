@@ -1059,6 +1059,7 @@ impl<'a> Prover<'a> {
             Assumptions {
                 original: assumptions,
                 local: Vec::new(),
+                scoped_depth: 0,
             },
             axioms,
             values,

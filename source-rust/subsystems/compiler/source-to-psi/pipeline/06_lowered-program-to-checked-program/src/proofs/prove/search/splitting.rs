@@ -669,7 +669,14 @@ impl<'a> Prover<'a> {
                     index: self.assumptions.len(),
                 },
             );
-            if let Some(contradiction) = self.refute(part, |_, _| Some(local), goal) {
+            // The kernel pushes `part` onto the assumption stack for this
+            // disjunction branch, so any nested `ImplicationIntroduction`
+            // built while proving `opposite` (such as `restate_integer_relation`)
+            // binds its premise one slot deeper than `self.assumptions`.
+            self.assumptions.scoped_depth += 1;
+            let contradiction = self.refute(part, |_, _| Some(local), goal);
+            self.assumptions.scoped_depth -= 1;
+            if let Some(contradiction) = contradiction {
                 return Some(contradiction);
             }
         }
