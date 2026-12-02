@@ -131,6 +131,55 @@ fn package_path_requires_the_package_and_executable_receipts_to_agree() {
         accepted.checked_native_package_path(),
         Some(directory.0.join("window_test.app").as_path())
     );
+    assert_eq!(
+        accepted.checked_native_executable_path(),
+        Some(
+            directory
+                .0
+                .join("window_test.app/Contents/MacOS/window_test")
+                .as_path()
+        )
+    );
+    assert_eq!(accepted.package_publication(), Some(&package));
+
+    let flat_only = CompletedProduct {
+        product: CompileProduct::NativeExecutable(Box::new(PublishedNativeProduct {
+            runtime_provisions: None,
+            executable: flat(),
+            package: None,
+            application: application.clone(),
+        })),
+        wrote_output: true,
+    };
+    assert_eq!(flat_only.checked_native_package_path(), None);
+    assert_eq!(flat_only.package_publication(), None);
+    assert_eq!(
+        flat_only.checked_native_executable_path(),
+        Some(
+            directory
+                .0
+                .join("window_test.app/Contents/MacOS/window_test")
+                .as_path()
+        )
+    );
+
+    let assert_refused = |product: CompletedProduct, reason: &str| {
+        assert_eq!(
+            product.checked_native_package_path(),
+            None,
+            "{reason}: checked_native_package_path must be None"
+        );
+        assert_eq!(
+            product.package_publication(),
+            None,
+            "{reason}: package_publication must be None"
+        );
+        assert_eq!(
+            product.checked_native_executable_path(),
+            None,
+            "{reason}: checked_native_executable_path must be None"
+        );
+    };
 
     let other_identifier = target::ApplicationIdentifier::new(b"org.other").unwrap();
     let other_container = executable_container_digest(b"other bytes");
@@ -139,7 +188,14 @@ fn package_path_requires_the_package_and_executable_receipts_to_agree() {
     let refused: [(&str, NativePackagePublicationReceipt); 5] = [
         (
             "identifier",
-            rebuilt(&package, None, Some(other_identifier), None, None, None),
+            rebuilt(
+                &package,
+                None,
+                Some(other_identifier.clone()),
+                None,
+                None,
+                None,
+            ),
         ),
         (
             "member order",
@@ -166,10 +222,13 @@ fn package_path_requires_the_package_and_executable_receipts_to_agree() {
         ),
     ];
     for (mutation, receipt) in refused {
-        assert_eq!(
-            report(application.clone(), flat(), receipt).checked_native_package_path(),
-            None,
-            "a package receipt with a changed {mutation} must not surface"
+        assert!(
+            !CompletedProduct::package_is_consistent(&application, &flat(), &receipt),
+            "package_is_consistent must reject a package receipt with a changed {mutation}"
+        );
+        assert_refused(
+            report(application.clone(), flat(), receipt),
+            &format!("a package receipt with a changed {mutation} must not surface"),
         );
     }
 
@@ -178,39 +237,67 @@ fn package_path_requires_the_package_and_executable_receipts_to_agree() {
         executable.len(),
         container,
     );
-    assert_eq!(
-        report(application.clone(), elsewhere, package.clone()).checked_native_package_path(),
-        None,
-        "a flat receipt naming another executable path must not bind the package"
+    assert!(!CompletedProduct::package_is_consistent(
+        &application,
+        &elsewhere,
+        &package
+    ));
+    assert_refused(
+        report(application.clone(), elsewhere, package.clone()),
+        "a flat receipt naming another executable path must not bind the package",
     );
     let other_executable = executable_receipt(
         package.inner_executable_path().unwrap(),
         executable.len(),
         other_container,
     );
-    assert_eq!(
-        report(application.clone(), other_executable, package.clone())
-            .checked_native_package_path(),
-        None,
-        "a flat receipt for different bytes must not bind the package"
+    assert!(!CompletedProduct::package_is_consistent(
+        &application,
+        &other_executable,
+        &package
+    ));
+    assert_refused(
+        report(application.clone(), other_executable, package.clone()),
+        "a flat receipt for different bytes must not bind the package",
     );
     let other_size = executable_receipt(
         package.inner_executable_path().unwrap(),
         executable.len() + 1,
         container,
     );
-    assert_eq!(
-        report(application.clone(), other_size, package.clone()).checked_native_package_path(),
-        None,
-        "a flat receipt with another byte count must not bind the package"
+    assert!(!CompletedProduct::package_is_consistent(
+        &application,
+        &other_size,
+        &package
+    ));
+    assert_refused(
+        report(application.clone(), other_size, package.clone()),
+        "a flat receipt with another byte count must not bind the package",
     );
     let unnamed = NativeApplicationMetadata {
         name: None,
+        ..application.clone()
+    };
+    assert!(!CompletedProduct::package_is_consistent(
+        &unnamed,
+        &flat(),
+        &package
+    ));
+    assert_refused(
+        report(unnamed, flat(), package.clone()),
+        "a report without the retained application name exposes no package",
+    );
+    let other_app_id = NativeApplicationMetadata {
+        identifier: Some(other_identifier),
         ..application
     };
-    assert_eq!(
-        report(unnamed, flat(), package).checked_native_package_path(),
-        None,
-        "a report without the retained application name exposes no package"
+    assert!(!CompletedProduct::package_is_consistent(
+        &other_app_id,
+        &flat(),
+        &package
+    ));
+    assert_refused(
+        report(other_app_id, flat(), package),
+        "a report with a different retained application identifier exposes no package",
     );
 }
