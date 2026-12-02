@@ -281,10 +281,11 @@ limit of 255 nested expression lists per generated function body. Serialization
 does not make extraction or capture decisions and does not alter those budgets.
 
 Plan and continuation pairs consume the selected evaluator's finite immutable
-arena. The traversal bound above covers serialization's own frames; earlier
-phases' cumulative allocation remains separately owned and is settled by the
-[measured worst-shape
-study](../../../../../_recycling/tests/delta/resource-boundary/README.md#measured-worst-shape-pair-containment).
+arena. The traversal bound above covers serialization's own frames; combined with
+earlier phases, whole-producer profile-1 cumulative allocation is bounded
+universally below the selected 3,422,447,206-pair arena by the
+[execution-storage audit](../boundary/execution_storage.md#cumulative-pair-containment)
+(`<= 3,092,641,319` pairs).
 The compiler-owned resource/internal outcomes are the enumerated DCOUT tables,
 and generated-program admission bounds are discharged by the payload extent
 and normalization audits. Stack-safe compiler traversal, complete-before-write

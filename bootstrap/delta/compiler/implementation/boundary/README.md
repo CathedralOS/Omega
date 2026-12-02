@@ -412,9 +412,13 @@ classification at those boundaries remains required, but a compiler cannot
 promise that every terminating program fits every finite runtime provision.
 
 The [canonical compiler's execution-storage audit](execution_storage.md)
-separately bounds its own call contexts, lexical rows, and temporary values
-under the current Gamma profile. It does not bound cumulative pair allocation
-or the runtime resources of generated applications. The
+bounds its call contexts, lexical rows, temporary values, and — for profile 1
+(`ConformanceBytesV1`) — whole-producer cumulative pair allocation across every
+admitted composition under the selected Gamma evaluator's 3,422,447,206-pair
+arena (at most 3,092,641,319 pairs, 90.36%, with 329,805,887 pairs of headroom
+and no reprovisioning required). It does not bound the runtime resources of
+generated applications or contain profile 2 (`ConstructionBytesV1`) inside the
+128 GiB Beta-written evaluator's pair arena. The
 [emission audit](../emission/README.md#publication-traversal-pairs) bounds
 serialization's own traversal pairs below the pair arena through the admitted
 payload extent; the
@@ -422,34 +426,29 @@ payload extent; the
 charges normalizer frames, rebuilds, and per-collection capture merges to
 plan-node occurrences; and the
 [checking](../checking/README.md#traversal-and-rebuild-pairs) and
-[lowering](../lowering/README.md#traversal-and-rebuild-pairs) audits now
-charge census metadata, resolution rows, typing and lowering continuations,
+[lowering](../lowering/README.md#traversal-and-rebuild-pairs) audits charge
+census metadata, resolution rows, typing and lowering continuations,
 plan construction, and the shared name-trie/cursor rebuilds per source
 occurrence, bounding the produced plan size
 `G <= 40*S + 15 + 5*Decoded + 2*Literals`, where `Decoded` counts decoded
 literal bytes and `Literals` the literal count. Literal trees add no bindings
-or captures; normalization separately charges their traversal/empty batches. Name-trie branch
-replacement now prepends the fresh row at a fixed five pairs per rebuilt level
-instead of copying up to 63 sibling rows, so that product no longer multiplies
-departed levels by row count. The capture merge term is logarithmic in batch
-count per collection, and its aggregate over nested helper captures is closed
-by the emission audit's injective `(origin, ancestor cut)` charge at
-`sum(T) <= 32*N + 512*N*N`. A bound covering every admitted composition remains
-owed: this envelope exceeds the arena from `N = 238`. The
-[measured worst-shape
-study](../../../../../_recycling/tests/delta/resource-boundary/README.md#measured-worst-shape-pair-containment)
-projects 417,063,339 pairs at full profile-1 extents — 8.2× under the
-3,422,453,760-pair arena. That supports the provision but is not a proof that
-no admitted source can exhaust it. Under the retired 40,265,318-pair profile, the
+or captures; the
+[cumulative pair containment proof](execution_storage.md#cumulative-pair-containment)
+combines the syntax-ledger budget (`B_syn = 2,857,368` pairs), source-byte
+disjointness (`12*N_names + 70*N_lit <= 70*N`), a Heavy-Light decomposition of
+the extraction-cut forest (`H <= 1,251` heavy edges with Jensen's inequality on
+capture merges), and per-construct single-spend accounting to close profile 1
+universally, backed by
+[`tests/bootstrap/interpreted/delta/containment.py`](../../../../../tests/bootstrap/interpreted/delta/containment.py).
+Under the retired 40,265,318-pair profile, the
 [measured whole-producer study](execution_storage.md#whole-producer-pair-study-measured)
 drove each extent to its profile boundary, composed the two ledger-orthogonal
 drivers — arithmetic nodes (240 pairs each, capped by the syntax ledger) and
 identifier bytes (three pairs each, ledger-free) — and observed a fully
 admitted 4,194,288-byte source end in raw halt 252 at exactly 40,265,318
-cumulative pairs, that arena's limit, with no DCOUT row. The
-[`delta-compiler-pair-arena-profile` rule](../../../../MINIMIZATION.md#private-capacity-changes)
-delegates coherent reprovisioning and containment work without further owner
-approval; the old limit hit is not an open design decision.
+cumulative pairs, that arena's limit, with no DCOUT row; under the selected
+3,422,447,206-pair arena that same corner now completes all producer phases and
+refuses with canonical `DCOUT Incomplete` resource 12.
 
 ### Arithmetic allocation probe
 
@@ -475,7 +474,7 @@ allocation is exactly `40 * (5,658*n + 140)` bytes, so 504 trees fit the syntax
 ledger and 505 cannot complete grammar. Lowering allocates 50,504 pairs per
 tree; syntax, tree lowering, and arithmetic typing together use 30,876,188 pairs
 at 504 trees, below the retired 40,265,318-pair provision (the selected
-evaluator now allocates 3,422,453,760 pairs). That subtotal excludes
+evaluator now allocates 3,422,447,206 pairs). That subtotal excludes
 catalogs, phase carriers, the fixed main and publication; it is not a complete
 heap upper bound. Larger printed receipts can also encounter the existing
 payload refusal. Do not keep doubling this family as if a heap failure were
@@ -524,14 +523,13 @@ post-frontend allocation is stressed: the arithmetic probe ends in resource 7
 ends in the same ledger at the constructor's 19,147th field-type atom
 (coordinate 76,595), and full-width reconstruction ends in resource 12 (the
 payload extent). No admitted-source family therefore reaches a post-frontend
-allocation boundary; post-frontend pair consumption is covered by the
-[measured worst-shape
-study](../../../../../_recycling/tests/delta/resource-boundary/README.md#measured-worst-shape-pair-containment)
-(417,063,339 projected pairs, 8.2× under the 3,422,453,760-pair arena), which
-counts the instrumented evaluator's pair stores across the whole producer —
-post-frontend phases included. A stress refusal at a post-frontend allocation
-boundary would need a separately justified source family that survives the
-syntax ledger and payload extent; none exists on this board.
+allocation boundary; post-frontend pair consumption is bounded universally for profile 1 by the
+[execution-storage audit](execution_storage.md#cumulative-pair-containment)
+(`<= 3,092,641,319 < 3,422,447,206` pairs across all admitted compositions)
+and validated directly by
+[`tests/bootstrap/interpreted/delta/containment.py`](../../../../../tests/bootstrap/interpreted/delta/containment.py).
+A stress refusal at a post-frontend allocation boundary would need a separately
+justified profile-2 source family outside that profile-1 bound.
 
 ### Producer invariants rather than arbitrary corruption coverage
 
@@ -581,12 +579,10 @@ no new refusal code or profile limit. Profile-1 generated function storage fits 
 request bound, and transformed bodies fit the height and static-environment
 bounds; a generated program's non-tail contexts and immutable allocation
 remain resources of that program's execution, not a compiler outcome. The
-producer's own execution storage is covered by the
-[execution-storage audit](execution_storage.md); complete cumulative pair
-containment remains owed beyond the measured projections. The enlarged arena
-is selected, and further coherent private-capacity tuning is delegated under
-[minimization](../../../../MINIMIZATION.md#private-capacity-changes), not blocked
-on a contract ruling. Empty-output evaluator
+producer's own execution storage and profile-1 cumulative pair containment are
+closed by the [execution-storage audit](execution_storage.md#cumulative-pair-containment)
+(`<= 3,092,641,319 < 3,422,447,206` pairs); profile 2's 64 MiB / 1 GiB extents
+remain outside the 128 GiB Beta-written evaluator's pair bound. Empty-output evaluator
 statuses must not be decoded as DCOUT or synthesized into frames by a runner.
 The generated ConformanceBytesV1 program's statuses are separately owned by
 its adapter. Successful compiler output remains the exact unwrapped Gamma

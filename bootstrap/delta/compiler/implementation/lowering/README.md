@@ -175,9 +175,10 @@ owner handles body nesting without changing Delta lowering rules.
 Allocated plan and continuation pairs consume the evaluator's finite immutable
 arena; the [traversal-and-rebuild accounting](#traversal-and-rebuild-pairs)
 above charges each one to a retained-source occurrence and bounds the produced
-plan size `G`. Whole-producer arena containment remains open; the measured
-worst-shape study covers its recorded shapes, not every literal-containing
-composition. Generated-program
+plan size `G`. Whole-producer profile-1 arena containment — including
+byte-literal compositions — is closed by the
+[execution-storage audit](../boundary/execution_storage.md#cumulative-pair-containment)
+(`<= 3,092,641,319 < 3,422,447,206` pairs). Generated-program
 admission bounds — function census via the payload's eight-bytes-per-declaration
 charge, body list depth, and static environments — are discharged by the
 [normalization audit](../normalization/README.md#remaining-resources). A
@@ -200,10 +201,12 @@ most 13, and each tree result one custody pair. A conservative additional
 charge is `34*p + 12` pairs and `5*p + 2` Gamma plan nodes per literal, on top of
 the earlier source-occurrence envelope. Thus a literal's compressed syntax atom
 does not conceal its expansion from resource accounting. With total decoded
-bytes `Decoded` and literal count `Literals`, add `34*Decoded + 12*Literals` to the lowering envelope and
-`5*Decoded + 2*Literals` to its plan-node envelope; normalization/emission keep their existing
-per-plan-node charges. This does not close the previously open whole-compiler
-cumulative arena-containment obligation.
+bytes `Decoded` and literal count `Literals`, add `33*Decoded + 12*Literals`
+(conservatively `34*Decoded + 12*Literals`) to the lowering envelope and
+`5*Decoded + 2*Literals` to its plan-node envelope; combined with normalization
+and capture, total byte-literal pairs are at most `70*N_lit`, closed with the
+rest of profile 1 in
+[`execution_storage.md`](../boundary/execution_storage.md#cumulative-pair-containment).
 
 All source input is limited to 4,194,304 bytes, and decoded bytes cannot exceed
 their authored span. Each non-tail tree child has at most `ceil(p/2)` bytes;

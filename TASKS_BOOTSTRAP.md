@@ -147,12 +147,6 @@ product. Listing them gives that variant no priority over the other routes.
   - Complete the chain beyond interpreted D once OMEGA-D, OMEGA-C and their
     executable construction obligations close, then reconstruct/check it on a blank supported
     host without unavailable-host success or a hidden substitute authority.
-  - Complete [Delta's cumulative pair containment](bootstrap/delta/compiler/implementation/boundary/execution_storage.md#remaining-obligation)
-    for the selected Gamma profile. Scaled allocation projections and individual
-    full-extent runs do not cover every admitted composition. Derive the full bound,
-    reprovision consistently if needed, and validate the actual Epsilon sources
-    and resource-boundary controls without passing off a raw evaluator failure as
-    the compiler's result. Capacity tuning is not owner-blocked.
 
   Acceptance is the complete offline self-host chain, not another passing
   subset or a mix of incompatible source and profile pins. Formal proof
