@@ -41,7 +41,7 @@ machine Main::main(&mut self) {
     self.extra = 0;
     transition true { true -> read() }
 
-    state read() {
+    machine read() {
         let value: i32 = self.console.read_byte();
         transition value == -1 {
             true -> staged()
@@ -49,32 +49,32 @@ machine Main::main(&mut self) {
         }
     }
 
-    state append(value: i32) {
+    machine append(value: i32) {
         transition self.length < 65536 {
             true -> retain(value)
             _ -> skip()
         }
     }
 
-    state retain(value: i32) {
+    machine retain(value: i32) {
         self.request[self.length] = value;
         self.length = self.length + 1;
         transition true { true -> read() }
     }
 
-    state skip() {
+    machine skip() {
         self.extra = self.extra + 1;
         transition true { true -> read() }
     }
 
-    state staged() {
+    machine staged() {
         transition self.extra {
             0 -> structure()
             _ -> refuse_staging()
         }
     }
 
-    state structure() {
+    machine structure() {
         self.structure.check(self.request.as_slice[0..self.length]);
         transition self.structure.complete {
             1 -> coverage()
@@ -82,7 +82,7 @@ machine Main::main(&mut self) {
         }
     }
 
-    state coverage() {
+    machine coverage() {
         let encoded: i32 = self.frame.encode(2, 0, 25, 0, 0, 0, 0, 0);
         transition encoded {
             1 -> publish(2)
@@ -90,7 +90,7 @@ machine Main::main(&mut self) {
         }
     }
 
-    state refuse() {
+    machine refuse() {
         let encoded: i32 = self.frame.encode(
             self.structure.outcome_tag,
             self.structure.outcome_space,
@@ -106,7 +106,7 @@ machine Main::main(&mut self) {
         }
     }
 
-    state refuse_staging() {
+    machine refuse_staging() {
         let encoded: i32 = self.frame.encode(
             2, 1, 26, 65536, 0, 0, 65536, self.length + self.extra);
         transition encoded {
@@ -115,19 +115,19 @@ machine Main::main(&mut self) {
         }
     }
 
-    state publish(code: i32) {
+    machine publish(code: i32) {
         self.exit_code = code;
         transition true { true -> emit(0) }
     }
 
-    state emit(index: i32) {
+    machine emit(index: i32) {
         transition index < self.frame.length {
             true -> write(index)
             _ -> self.console.exit_process(self.exit_code)
         }
     }
 
-    state write(index: i32) {
+    machine write(index: i32) {
         self.console.write_byte(self.frame.bytes[index]);
         transition true { true -> emit(index + 1) }
     }

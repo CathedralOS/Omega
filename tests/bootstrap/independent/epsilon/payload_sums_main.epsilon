@@ -52,7 +52,7 @@ machine inspect_outer(outer: Outer) -> i32 {
         Outer::None -> return -5
         Outer::Wrap{inner, buf} -> check_slice(unwrap_inner(inner), buf.as_slice)
     }
-    state check_slice(head: i32, view: &[u8]) {
+    machine check_slice(head: i32, view: &[u8]) {
         return head * 100 + view[0] * 10 + view[1];
     }
 }
@@ -72,7 +72,7 @@ machine Main::main(&mut self) {
         _ -> trap_middle_arg()
     }
 
-    state check_all() {
+    machine check_all() {
         // Multi-payload, single-payload, and nullary construction and matching
         // with sibling same-spelled binders and outer let shadowing.
         assert score_entry(Entry::Pair(12, 7)) == 127;
@@ -112,12 +112,12 @@ machine Main::main(&mut self) {
         self.console.exit_process(42);
     }
 
-    state trap_second_arg() {
+    machine trap_second_arg() {
         let bad: Entry = Entry::Pair(self.emit_and_return(65, 1), self.emit_and_return(66, 256));
         self.console.exit_process(score_entry(bad));
     }
 
-    state trap_middle_arg() {
+    machine trap_middle_arg() {
         let bad: Tri = Tri::Bytes(
             self.emit_and_return(65, 1),
             self.emit_and_return(66, 300),

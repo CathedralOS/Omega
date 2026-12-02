@@ -39,14 +39,14 @@ machine Main::req_poke_u32(&mut self, offset: i32, value: i32) {
 machine Main::req_raw(&mut self, text: &[u8]) {
     transition true { true -> byte(0) }
 
-    state byte(index: i32) {
+    machine byte(index: i32) {
         transition index < text.len {
             true -> write(index)
             _ -> return
         }
     }
 
-    state write(index: i32) {
+    machine write(index: i32) {
         self.req[self.req_cursor] = text[index];
         self.req_cursor = self.req_cursor + 1;
         transition true { true -> byte(index + 1) }
@@ -106,14 +106,14 @@ machine Main::emit_i32(&mut self, value: i32) {
 machine Main::emit_frame(&mut self) {
     transition true { true -> byte(0) }
 
-    state byte(index: i32) {
+    machine byte(index: i32) {
         transition index < self.frame.length {
             true -> write(index)
             _ -> return
         }
     }
 
-    state write(index: i32) {
+    machine write(index: i32) {
         self.console.write_byte(self.frame.bytes[index]);
         transition true { true -> byte(index + 1) }
     }
@@ -339,14 +339,14 @@ machine Main::main(&mut self) {
         _ -> self.console.exit_process(1)
     }
 
-    state duplicate_tuple() {
+    machine duplicate_tuple() {
         self.emit_tuple();
         self.encode_outcome(48);
         transition true { true -> out_of_range() }
     }
 
     // An out-of-range literal refuses at the refused literal's first byte.
-    state out_of_range() {
+    machine out_of_range() {
         self.compiler.compile("machine answer() -> u8 { 256 }", "answer");
         transition self.compiler.status {
             OmegaScalarCompilationStatus::Reject -> out_of_range_tuple()
@@ -354,14 +354,14 @@ machine Main::main(&mut self) {
         }
     }
 
-    state out_of_range_tuple() {
+    machine out_of_range_tuple() {
         self.emit_tuple();
         self.encode_outcome(48);
         transition true { true -> missing_entry() }
     }
 
     // A missing selected entry refuses with no source anchor.
-    state missing_entry() {
+    machine missing_entry() {
         self.compiler.compile("machine spare() -> u8 { 7 }", "answer");
         transition self.compiler.status {
             OmegaScalarCompilationStatus::Reject -> missing_tuple()
@@ -369,14 +369,14 @@ machine Main::main(&mut self) {
         }
     }
 
-    state missing_tuple() {
+    machine missing_tuple() {
         self.emit_tuple();
         self.encode_outcome(40);
         transition true { true -> unsupported() }
     }
 
     // An unsupported expression stops as a coverage refusal at the machine.
-    state unsupported() {
+    machine unsupported() {
         self.compiler.compile("machine answer() -> u8 { missing }", "answer");
         transition self.compiler.status {
             OmegaScalarCompilationStatus::Incomplete -> unsupported_tuple()
@@ -386,7 +386,7 @@ machine Main::main(&mut self) {
 
     // The coverage provisions are still unassigned, so this tuple cannot
     // publish a frame.
-    state unsupported_tuple() {
+    machine unsupported_tuple() {
         self.emit_tuple();
         assert self.frame.encode(
             self.compiler.outcome_tag, self.compiler.outcome_space,
@@ -400,7 +400,7 @@ machine Main::main(&mut self) {
 
     // An unterminated string publishes unterminated_string_literal at the
     // opening quote.
-    state lexical() {
+    machine lexical() {
         self.compiler.compile("machine a() -> u8 { \"x }", "answer");
         transition self.compiler.status {
             OmegaScalarCompilationStatus::Reject -> lexical_tuple()
@@ -408,14 +408,14 @@ machine Main::main(&mut self) {
         }
     }
 
-    state lexical_tuple() {
+    machine lexical_tuple() {
         self.emit_tuple();
         self.encode_outcome(48);
         transition true { true -> invalid_utf8() }
     }
 
     // A malformed UTF-8 scalar publishes invalid_utf8 at its first byte.
-    state invalid_utf8() {
+    machine invalid_utf8() {
         self.compiler.compile("\xFF", "answer");
         transition self.compiler.status {
             OmegaScalarCompilationStatus::Reject -> utf8_tuple()
@@ -423,13 +423,13 @@ machine Main::main(&mut self) {
         }
     }
 
-    state utf8_tuple() {
+    machine utf8_tuple() {
         self.emit_tuple();
         self.encode_outcome(48);
         transition true { true -> completed() }
     }
 
-    state completed() {
+    machine completed() {
         self.compiler.compile("machine answer() -> u8 { 42 }", "answer");
         transition self.compiler.status {
             OmegaScalarCompilationStatus::Complete -> completed_tuple()
@@ -438,7 +438,7 @@ machine Main::main(&mut self) {
     }
 
     // A post-Complete tuple carries no publishable frame.
-    state completed_tuple() {
+    machine completed_tuple() {
         self.emit_tuple();
         assert self.frame.encode(
             self.compiler.outcome_tag, self.compiler.outcome_space,
@@ -454,7 +454,7 @@ machine Main::main(&mut self) {
     // canonical request completes phases 0, 2, and 6 with the retained
     // summary, and an unassigned product tag publishes the malformed_request
     // tuple anchored at the tag field.
-    state request_structure() {
+    machine request_structure() {
         self.build_request();
         self.structure.check(self.req.as_slice[0..self.end_at]);
         assert self.structure.complete == 1;
@@ -470,7 +470,7 @@ machine Main::main(&mut self) {
         transition true { true -> request_refusal() }
     }
 
-    state request_refusal() {
+    machine request_refusal() {
         self.req_poke_u32(self.product_at, 5);
         self.structure.check(self.req.as_slice[0..self.end_at]);
         assert self.structure.complete == 0;

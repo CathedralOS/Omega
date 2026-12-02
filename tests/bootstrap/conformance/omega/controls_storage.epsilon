@@ -26,17 +26,17 @@ machine Main::main(&mut self) {
     self.compiler.parser.type_reference_count = 0;
     self.length = 0;
     transition true { true -> read() }
-    state read() {
+    machine read() {
         let value: i32 = self.console.read_byte();
         transition value == -1 { true -> run() _ -> append(value) }
     }
-    state append(value: i32) {
+    machine append(value: i32) {
         assert self.length < 65536;
         self.source[self.length] = value;
         self.length = self.length + 1;
         transition true { true -> read() }
     }
-    state run() {
+    machine run() {
         self.positive(self.source.as_slice[0..self.length], 42, 10);
         // disjoint fields
         self.positive("data Leaf [copy] { word: u32 in Trapping; } data Packet [copy] { left: Leaf; right: Leaf; } machine replace(target: @mutable Leaf, value: Leaf) { target.word = value.word; } machine main() -> u8 { let mutable packet: Packet = Packet { left: Leaf { word: 1 as +Trapping }, right: Leaf { word: 9 as +Trapping } }; replace(@mutable packet.left, packet.right); transition packet.left.word == packet.right.word { true -> yes(),_ -> no() } machine yes() -> u8 { 43 } machine no() -> u8 { 1 } }", 43, 11);
@@ -211,7 +211,7 @@ machine Main::positive(&mut self, source: &[u8], expected: i32, failure: i32) {
         OmegaScalarCompilationStatus::Complete -> publish()
         _ -> self.console.exit_process(failure)
     }
-    state publish() {
+    machine publish() {
         assert self.compiler.tape.finalized == 1;
         self.console.write_byte(expected);
         let length: i32 = self.compiler.tape.payload_length();
@@ -221,13 +221,13 @@ machine Main::positive(&mut self, source: &[u8], expected: i32, failure: i32) {
         self.console.write_byte((length / 16777216) % 256);
         transition true { true -> byte(0) }
     }
-    state byte(index: i32) {
+    machine byte(index: i32) {
         transition index < self.compiler.tape.payload_length() {
             true -> write(index)
             _ -> return
         }
     }
-    state write(index: i32) {
+    machine write(index: i32) {
         self.console.write_byte(self.compiler.tape.bytes[index]);
         transition true { true -> byte(index + 1) }
     }
@@ -239,7 +239,7 @@ machine Main::refusal(&mut self, source: &[u8], expected: i32, failure: i32) {
         OmegaScalarCompilationStatus::Incomplete -> check(2)
         _ -> self.console.exit_process(failure)
     }
-    state check(actual: i32) {
+    machine check(actual: i32) {
         assert (expected == 0) || (expected == actual);
         assert self.compiler.tape.finalized == 0;
         assert self.compiler.tape.payload_length() == 0;

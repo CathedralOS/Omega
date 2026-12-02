@@ -250,7 +250,7 @@ machine omega_saturating_i32_sum(left: i32, right: i32) -> i32 {
         _ -> return -1
     }
 
-    state bounded() {
+    machine bounded() {
         transition left <= 2147483647 - right {
             true -> return left + right
             _ -> return 2147483647
@@ -269,7 +269,7 @@ machine OmegaRequestEnvelope::extent_resource(&mut self) -> i32 {
         _ -> return -1
     }
 
-    state check_subject() {
+    machine check_subject() {
         transition self.subject_end - self.subject_start <=
             omega_compiler_resource_limit(1) {
             true -> check_invocation()
@@ -277,7 +277,7 @@ machine OmegaRequestEnvelope::extent_resource(&mut self) -> i32 {
         }
     }
 
-    state check_invocation() {
+    machine check_invocation() {
         transition self.invocation_end - self.invocation_start <=
             omega_compiler_resource_limit(2) {
             true -> return 0
@@ -336,14 +336,14 @@ machine OmegaOutcomeFrame::encode(
         _ -> return 0
     }
 
-    state check_space() {
+    machine check_space() {
         transition (space >= 0) && (space <= 4) {
             true -> dispatch_code()
             _ -> return 0
         }
     }
 
-    state dispatch_code() {
+    machine dispatch_code() {
         transition tag {
             1 -> reject_code()
             2 -> resource_code()
@@ -351,70 +351,70 @@ machine OmegaOutcomeFrame::encode(
         }
     }
 
-    state reject_code() {
+    machine reject_code() {
         transition omega_reject_code_space(code) == space {
             true -> check_coordinate()
             _ -> return 0
         }
     }
 
-    state resource_code() {
+    machine resource_code() {
         transition omega_compiler_resource_space(code) == space {
             true -> check_resource_limit()
             _ -> return 0
         }
     }
 
-    state check_resource_limit() {
+    machine check_resource_limit() {
         transition limit == omega_compiler_resource_limit(code) {
             true -> check_coordinate()
             _ -> return 0
         }
     }
 
-    state internal_code() {
+    machine internal_code() {
         transition omega_internal_code_space(code) == space {
             true -> check_coordinate()
             _ -> return 0
         }
     }
 
-    state check_coordinate() {
+    machine check_coordinate() {
         transition coordinate >= 0 {
             true -> check_none_coordinate()
             _ -> return 0
         }
     }
 
-    state check_none_coordinate() {
+    machine check_none_coordinate() {
         transition (space == 0) && (coordinate != 0) {
             true -> return 0
             _ -> check_scalars()
         }
     }
 
-    state check_scalars() {
+    machine check_scalars() {
         transition (tag != 2) && ((limit != 0) || (requested != 0)) {
             true -> return 0
             _ -> check_amounts()
         }
     }
 
-    state check_amounts() {
+    machine check_amounts() {
         transition (limit >= 0) && (requested >= 0) {
             true -> check_ordinals()
             _ -> return 0
         }
     }
 
-    state check_ordinals() {
+    machine check_ordinals() {
         transition (package_ordinal >= 0) && (unit_ordinal >= 0) {
             true -> check_tail()
             _ -> return 0
         }
     }
 
-    state check_tail() {
+    machine check_tail() {
         transition (space != 4) && ((package_ordinal != 0) ||
             (unit_ordinal != 0)) {
             true -> return 0
@@ -422,7 +422,7 @@ machine OmegaOutcomeFrame::encode(
         }
     }
 
-    state write_identity(index: i32, identity: &[u8]) {
+    machine write_identity(index: i32, identity: &[u8]) {
         self.bytes[index] = identity[index];
         transition index + 1 < identity.len {
             true -> write_identity(index + 1, identity)
@@ -430,7 +430,7 @@ machine OmegaOutcomeFrame::encode(
         }
     }
 
-    state write_fields() {
+    machine write_fields() {
         self.bytes[8] = tag;
         self.bytes[9] = space;
         self.bytes[10] = 0;
@@ -445,13 +445,13 @@ machine OmegaOutcomeFrame::encode(
         }
     }
 
-    state write_tail() {
+    machine write_tail() {
         self.write_u32(40, package_ordinal);
         self.write_u32(44, unit_ordinal);
         transition true { true -> finish(48) }
     }
 
-    state finish(count: i32) {
+    machine finish(count: i32) {
         self.length = count;
         self.encoded = 1;
         return 1;

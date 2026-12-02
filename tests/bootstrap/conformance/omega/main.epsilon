@@ -16,7 +16,7 @@ machine Main::main(&mut self) {
     self.length = 0;
     transition true { true -> read() }
 
-    state read() {
+    machine read() {
         let value: i32 = self.console.read_byte();
         transition value == -1 {
             true -> compile()
@@ -24,20 +24,20 @@ machine Main::main(&mut self) {
         }
     }
 
-    state append(value: i32) {
+    machine append(value: i32) {
         transition self.length < 65536 {
             true -> retain(value)
             _ -> self.console.exit_process(3)
         }
     }
 
-    state retain(value: i32) {
+    machine retain(value: i32) {
         self.source[self.length] = value;
         self.length = self.length + 1;
         transition true { true -> read() }
     }
 
-    state compile() {
+    machine compile() {
         self.compiler.compile(self.source.as_slice[0..self.length], "main");
         transition self.compiler.status {
             OmegaScalarCompilationStatus::Complete -> publish(0)
@@ -48,14 +48,14 @@ machine Main::main(&mut self) {
         }
     }
 
-    state publish(index: i32) {
+    machine publish(index: i32) {
         transition index < self.compiler.tape.payload_length() {
             true -> byte(index)
             _ -> return
         }
     }
 
-    state byte(index: i32) {
+    machine byte(index: i32) {
         self.console.write_byte(self.compiler.tape.bytes[index]);
         transition true { true -> publish(index + 1) }
     }

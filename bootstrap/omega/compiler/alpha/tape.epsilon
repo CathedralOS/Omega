@@ -20,7 +20,7 @@ machine AlphaTapeBuffer::is_open(&mut self) -> i32 {
         _ -> return 0
     }
 
-    state check_finalized() {
+    machine check_finalized() {
         transition self.finalized {
             0 -> return 1
             _ -> return 0
@@ -34,7 +34,7 @@ machine AlphaTapeBuffer::fail_internal(&mut self, detail: i32) -> i32 {
         _ -> return 0
     }
 
-    state record_failure() {
+    machine record_failure() {
         self.status = 2;
         self.failure_offset = self.length;
         self.failure_requested = detail;
@@ -48,7 +48,7 @@ machine AlphaTapeBuffer::fail_capacity(&mut self, detail: i32) -> i32 {
         _ -> return 0
     }
 
-    state record_failure() {
+    machine record_failure() {
         self.status = 1;
         self.failure_offset = self.length;
         self.failure_requested = detail;
@@ -66,7 +66,7 @@ machine AlphaTapeBuffer::fail_structure(
         _ -> return 0
     }
 
-    state record_failure() {
+    machine record_failure() {
         self.status = 2;
         self.failure_offset = payload_offset;
         self.failure_requested = detail;
@@ -111,21 +111,21 @@ machine AlphaTapeBuffer::new_label(&mut self) -> i32 {
         _ -> return -1
     }
 
-    state check_capacity() {
+    machine check_capacity() {
         transition (self.label_count >= 0) && (self.label_count < 16777212) {
             true -> allocate()
             _ -> classify_count()
         }
     }
 
-    state classify_count() {
+    machine classify_count() {
         transition self.label_count {
             16777212 -> capacity()
             _ -> invalid_count()
         }
     }
 
-    state allocate() {
+    machine allocate() {
         let label: i32 = self.label_count;
         self.label_offsets[label] = 0;
         self.label_defined[label] = 0;
@@ -133,12 +133,12 @@ machine AlphaTapeBuffer::new_label(&mut self) -> i32 {
         return label;
     }
 
-    state invalid_count() {
+    machine invalid_count() {
         self.fail_internal(self.label_count);
         return -1;
     }
 
-    state capacity() {
+    machine capacity() {
         self.fail_capacity(16777213);
         return -1;
     }
@@ -150,7 +150,7 @@ machine AlphaTapeBuffer::define_label(&mut self, label: i32) -> i32 {
         _ -> return 0
     }
 
-    state check_profile() {
+    machine check_profile() {
         transition (self.label_count >= 0) &&
             (self.label_count <= 16777212) &&
             (self.length >= 0) &&
@@ -160,38 +160,38 @@ machine AlphaTapeBuffer::define_label(&mut self, label: i32) -> i32 {
         }
     }
 
-    state check_low() {
+    machine check_low() {
         transition label >= 0 {
             true -> check_high()
             _ -> invalid_label()
         }
     }
 
-    state check_high() {
+    machine check_high() {
         transition label < self.label_count {
             true -> check_unbound()
             _ -> invalid_label()
         }
     }
 
-    state check_unbound() {
+    machine check_unbound() {
         transition self.label_defined[label] {
             0 -> bind()
             _ -> invalid_label()
         }
     }
 
-    state bind() {
+    machine bind() {
         self.label_offsets[label] = self.length;
         self.label_defined[label] = 1;
         return 1;
     }
 
-    state invalid_label() {
+    machine invalid_label() {
         return self.fail_internal(label);
     }
 
-    state invalid_profile() {
+    machine invalid_profile() {
         return self.fail_internal(self.label_count);
     }
 }
@@ -204,42 +204,42 @@ machine AlphaTapeBuffer::reserve(&mut self, count: i32) -> i32 {
         _ -> return 0
     }
 
-    state check_length() {
+    machine check_length() {
         transition (self.length >= 0) && (self.length <= 16777212) {
             true -> check_count()
             _ -> corrupt_length()
         }
     }
 
-    state check_count() {
+    machine check_count() {
         transition count >= 0 {
             true -> check_capacity()
             _ -> invalid_count()
         }
     }
 
-    state check_capacity() {
+    machine check_capacity() {
         transition count <= 16777212 - self.length {
             true -> return 1
             _ -> capacity()
         }
     }
 
-    state corrupt_length() {
+    machine corrupt_length() {
         self.status = 2;
         self.failure_offset = 0;
         self.failure_requested = self.length;
         return 0;
     }
 
-    state invalid_count() {
+    machine invalid_count() {
         self.status = 2;
         self.failure_offset = self.length;
         self.failure_requested = count;
         return 0;
     }
 
-    state capacity() {
+    machine capacity() {
         self.status = 1;
         self.failure_offset = self.length;
         self.failure_requested = count;
@@ -257,27 +257,27 @@ machine AlphaTapeBuffer::write_reserved_byte(&mut self, value: i32) {
         _ -> return
     }
 
-    state check_value() {
+    machine check_value() {
         transition (value >= 0) && (value <= 255) {
             true -> check_capacity()
             _ -> invalid_value()
         }
     }
 
-    state check_capacity() {
+    machine check_capacity() {
         transition self.reserve(1) {
             true -> write_byte()
             _ -> return
         }
     }
 
-    state write_byte() {
+    machine write_byte() {
         self.bytes[self.length] = value;
         self.length = self.length + 1;
         return;
     }
 
-    state invalid_value() {
+    machine invalid_value() {
         self.fail_internal(value);
         return;
     }
@@ -290,7 +290,7 @@ machine AlphaTapeBuffer::write_reserved_word(&mut self, value: i32) {
         _ -> return
     }
 
-    state write_word() {
+    machine write_word() {
         self.write_reserved_byte(value & 255);
         self.write_reserved_byte((value >> 8) & 255);
         self.write_reserved_byte((value >> 16) & 255);
@@ -305,27 +305,27 @@ machine AlphaTapeBuffer::write_reserved_address(&mut self, target: i32) {
         _ -> return
     }
 
-    state check_target() {
+    machine check_target() {
         transition (target >= 0) && (target <= 16777211) {
             true -> check_capacity()
             _ -> invalid_target()
         }
     }
 
-    state check_capacity() {
+    machine check_capacity() {
         transition self.reserve(8) {
             1 -> write_address()
             _ -> return
         }
     }
 
-    state write_address() {
+    machine write_address() {
         self.write_reserved_word(target);
         self.write_reserved_word(0);
         return;
     }
 
-    state invalid_target() {
+    machine invalid_target() {
         self.fail_internal(target);
         return;
     }
@@ -338,38 +338,38 @@ machine AlphaTapeBuffer::emit_r(&mut self, opcode: i32, register: i32) -> i32 {
         _ -> return 0
     }
 
-    state check_opcode() {
+    machine check_opcode() {
         transition (opcode == 0) || (opcode == 17) || (opcode == 18) {
             true -> check_register()
             _ -> invalid_opcode()
         }
     }
 
-    state check_register() {
+    machine check_register() {
         transition (register >= 0) && (register <= 255) {
             true -> reserve_instruction()
             _ -> invalid_register()
         }
     }
 
-    state reserve_instruction() {
+    machine reserve_instruction() {
         transition self.reserve(2) {
             1 -> write_instruction()
             _ -> return 0
         }
     }
 
-    state write_instruction() {
+    machine write_instruction() {
         self.write_reserved_byte(opcode);
         self.write_reserved_byte(register);
         return 1;
     }
 
-    state invalid_opcode() {
+    machine invalid_opcode() {
         return self.fail_internal(opcode);
     }
 
-    state invalid_register() {
+    machine invalid_register() {
         return self.fail_internal(register);
     }
 }
@@ -386,50 +386,50 @@ machine AlphaTapeBuffer::emit_rr(
         _ -> return 0
     }
 
-    state check_opcode() {
+    machine check_opcode() {
         transition (opcode >= 2) && (opcode <= 11) {
             true -> check_left()
             _ -> invalid_opcode()
         }
     }
 
-    state check_left() {
+    machine check_left() {
         transition (left >= 0) && (left <= 255) {
             true -> check_right()
             _ -> invalid_left()
         }
     }
 
-    state check_right() {
+    machine check_right() {
         transition (right >= 0) && (right <= 255) {
             true -> reserve_instruction()
             _ -> invalid_right()
         }
     }
 
-    state reserve_instruction() {
+    machine reserve_instruction() {
         transition self.reserve(3) {
             1 -> write_instruction()
             _ -> return 0
         }
     }
 
-    state write_instruction() {
+    machine write_instruction() {
         self.write_reserved_byte(opcode);
         self.write_reserved_byte(left);
         self.write_reserved_byte(right);
         return 1;
     }
 
-    state invalid_opcode() {
+    machine invalid_opcode() {
         return self.fail_internal(opcode);
     }
 
-    state invalid_left() {
+    machine invalid_left() {
         return self.fail_internal(left);
     }
 
-    state invalid_right() {
+    machine invalid_right() {
         return self.fail_internal(right);
     }
 }
@@ -447,21 +447,21 @@ machine AlphaTapeBuffer::emit_imm(
         _ -> return 0
     }
 
-    state check_register() {
+    machine check_register() {
         transition (register >= 0) && (register <= 255) {
             true -> reserve_instruction()
             _ -> invalid_register()
         }
     }
 
-    state reserve_instruction() {
+    machine reserve_instruction() {
         transition self.reserve(10) {
             1 -> write_instruction()
             _ -> return 0
         }
     }
 
-    state write_instruction() {
+    machine write_instruction() {
         self.write_reserved_byte(1);
         self.write_reserved_byte(register);
         self.write_reserved_word(low);
@@ -469,7 +469,7 @@ machine AlphaTapeBuffer::emit_imm(
         return 1;
     }
 
-    state invalid_register() {
+    machine invalid_register() {
         return self.fail_internal(register);
     }
 }
@@ -485,38 +485,38 @@ machine AlphaTapeBuffer::emit_jump(
         _ -> return 0
     }
 
-    state check_opcode() {
+    machine check_opcode() {
         transition (opcode == 12) || (opcode == 19) {
             true -> check_target()
             _ -> invalid_opcode()
         }
     }
 
-    state check_target() {
+    machine check_target() {
         transition (target >= 0) && (target <= 16777211) {
             true -> reserve_instruction()
             _ -> invalid_target()
         }
     }
 
-    state reserve_instruction() {
+    machine reserve_instruction() {
         transition self.reserve(9) {
             1 -> write_instruction()
             _ -> return 0
         }
     }
 
-    state write_instruction() {
+    machine write_instruction() {
         self.write_reserved_byte(opcode);
         self.write_reserved_address(target);
         return 1;
     }
 
-    state invalid_opcode() {
+    machine invalid_opcode() {
         return self.fail_internal(opcode);
     }
 
-    state invalid_target() {
+    machine invalid_target() {
         return self.fail_internal(target);
     }
 }
@@ -533,50 +533,50 @@ machine AlphaTapeBuffer::emit_rx(
         _ -> return 0
     }
 
-    state check_opcode() {
+    machine check_opcode() {
         transition (opcode == 13) || (opcode == 14) {
             true -> check_register()
             _ -> invalid_opcode()
         }
     }
 
-    state check_register() {
+    machine check_register() {
         transition (register >= 0) && (register <= 255) {
             true -> check_target()
             _ -> invalid_register()
         }
     }
 
-    state check_target() {
+    machine check_target() {
         transition (target >= 0) && (target <= 16777211) {
             true -> reserve_instruction()
             _ -> invalid_target()
         }
     }
 
-    state reserve_instruction() {
+    machine reserve_instruction() {
         transition self.reserve(10) {
             1 -> write_instruction()
             _ -> return 0
         }
     }
 
-    state write_instruction() {
+    machine write_instruction() {
         self.write_reserved_byte(opcode);
         self.write_reserved_byte(register);
         self.write_reserved_address(target);
         return 1;
     }
 
-    state invalid_opcode() {
+    machine invalid_opcode() {
         return self.fail_internal(opcode);
     }
 
-    state invalid_register() {
+    machine invalid_register() {
         return self.fail_internal(register);
     }
 
-    state invalid_target() {
+    machine invalid_target() {
         return self.fail_internal(target);
     }
 }
@@ -594,42 +594,42 @@ machine AlphaTapeBuffer::emit_rrx(
         _ -> return 0
     }
 
-    state check_opcode() {
+    machine check_opcode() {
         transition (opcode == 15) || (opcode == 16) {
             true -> check_left()
             _ -> invalid_opcode()
         }
     }
 
-    state check_left() {
+    machine check_left() {
         transition (left >= 0) && (left <= 255) {
             true -> check_right()
             _ -> invalid_left()
         }
     }
 
-    state check_right() {
+    machine check_right() {
         transition (right >= 0) && (right <= 255) {
             true -> check_target()
             _ -> invalid_right()
         }
     }
 
-    state check_target() {
+    machine check_target() {
         transition (target >= 0) && (target <= 16777211) {
             true -> reserve_instruction()
             _ -> invalid_target()
         }
     }
 
-    state reserve_instruction() {
+    machine reserve_instruction() {
         transition self.reserve(11) {
             1 -> write_instruction()
             _ -> return 0
         }
     }
 
-    state write_instruction() {
+    machine write_instruction() {
         self.write_reserved_byte(opcode);
         self.write_reserved_byte(left);
         self.write_reserved_byte(right);
@@ -637,19 +637,19 @@ machine AlphaTapeBuffer::emit_rrx(
         return 1;
     }
 
-    state invalid_opcode() {
+    machine invalid_opcode() {
         return self.fail_internal(opcode);
     }
 
-    state invalid_left() {
+    machine invalid_left() {
         return self.fail_internal(left);
     }
 
-    state invalid_right() {
+    machine invalid_right() {
         return self.fail_internal(right);
     }
 
-    state invalid_target() {
+    machine invalid_target() {
         return self.fail_internal(target);
     }
 }
@@ -661,7 +661,7 @@ machine AlphaTapeBuffer::emit_ret(&mut self) -> i32 {
         _ -> return 0
     }
 
-    state write_instruction() {
+    machine write_instruction() {
         self.write_reserved_byte(20);
         return 1;
     }
@@ -681,7 +681,7 @@ machine AlphaTapeBuffer::record_fixup(
         _ -> return 0
     }
 
-    state check_profile() {
+    machine check_profile() {
         transition (self.length >= 0) &&
             (self.length <= 16777212) &&
             (self.label_count >= 0) &&
@@ -691,35 +691,35 @@ machine AlphaTapeBuffer::record_fixup(
         }
     }
 
-    state check_label_low() {
+    machine check_label_low() {
         transition label >= 0 {
             true -> check_label_high()
             _ -> invalid_label()
         }
     }
 
-    state check_label_high() {
+    machine check_label_high() {
         transition label < self.label_count {
             true -> check_instruction_low()
             _ -> invalid_label()
         }
     }
 
-    state check_instruction_low() {
+    machine check_instruction_low() {
         transition instruction_start >= 0 {
             true -> check_instruction_high()
             _ -> invalid_instruction()
         }
     }
 
-    state check_instruction_high() {
+    machine check_instruction_high() {
         transition instruction_start < self.length {
             true -> check_shape()
             _ -> invalid_instruction()
         }
     }
 
-    state check_shape() {
+    machine check_shape() {
         let shape: i32 = alpha_instruction_shape(
             self.bytes[instruction_start]
         );
@@ -729,35 +729,35 @@ machine AlphaTapeBuffer::record_fixup(
         }
     }
 
-    state check_operand(shape: i32) {
+    machine check_operand(shape: i32) {
         transition operand_offset == instruction_start + (shape / 16) {
             true -> check_instruction_end(shape)
             _ -> invalid_operand()
         }
     }
 
-    state check_instruction_end(shape: i32) {
+    machine check_instruction_end(shape: i32) {
         transition instruction_start + (shape % 16) == self.length {
             true -> check_count()
             _ -> invalid_instruction()
         }
     }
 
-    state check_count() {
+    machine check_count() {
         transition (self.fixup_count >= 0) && (self.fixup_count < 1864134) {
             true -> check_order()
             _ -> invalid_count()
         }
     }
 
-    state check_order() {
+    machine check_order() {
         transition self.fixup_count {
             0 -> record()
             _ -> check_previous()
         }
     }
 
-    state check_previous() {
+    machine check_previous() {
         let previous: i32 = self.fixup_operands[self.fixup_count - 1];
         transition previous < operand_offset {
             true -> record()
@@ -765,7 +765,7 @@ machine AlphaTapeBuffer::record_fixup(
         }
     }
 
-    state record() {
+    machine record() {
         let fixup: i32 = self.fixup_count;
         self.fixup_labels[fixup] = label;
         self.fixup_instructions[fixup] = instruction_start;
@@ -775,23 +775,23 @@ machine AlphaTapeBuffer::record_fixup(
         return 1;
     }
 
-    state invalid_label() {
+    machine invalid_label() {
         return self.fail_structure(instruction_start, label);
     }
 
-    state invalid_instruction() {
+    machine invalid_instruction() {
         return self.fail_structure(instruction_start, operand_offset);
     }
 
-    state invalid_operand() {
+    machine invalid_operand() {
         return self.fail_structure(instruction_start, operand_offset);
     }
 
-    state invalid_count() {
+    machine invalid_count() {
         return self.fail_structure(instruction_start, self.fixup_count);
     }
 
-    state invalid_profile() {
+    machine invalid_profile() {
         return self.fail_structure(instruction_start, self.length);
     }
 }
@@ -807,7 +807,7 @@ machine AlphaTapeBuffer::emit_jump_label(
         _ -> return 0
     }
 
-    state own_fixup(instruction_start: i32) {
+    machine own_fixup(instruction_start: i32) {
         return self.record_fixup(
             label,
             instruction_start,
@@ -828,7 +828,7 @@ machine AlphaTapeBuffer::emit_rx_label(
         _ -> return 0
     }
 
-    state own_fixup(instruction_start: i32) {
+    machine own_fixup(instruction_start: i32) {
         return self.record_fixup(
             label,
             instruction_start,
@@ -850,7 +850,7 @@ machine AlphaTapeBuffer::emit_rrx_label(
         _ -> return 0
     }
 
-    state own_fixup(instruction_start: i32) {
+    machine own_fixup(instruction_start: i32) {
         return self.record_fixup(
             label,
             instruction_start,
@@ -867,35 +867,35 @@ machine AlphaTapeBuffer::resolve_fixups(&mut self) -> i32 {
         _ -> return 0
     }
 
-    state rebuild_partition() {
+    machine rebuild_partition() {
         transition self.rebuild_instruction_partition() {
             1 -> check_count()
             _ -> return 0
         }
     }
 
-    state check_count() {
+    machine check_count() {
         transition (self.fixup_count >= 0) && (self.fixup_count <= 1864134) {
             true -> check_label_count()
             _ -> invalid_count()
         }
     }
 
-    state check_label_count() {
+    machine check_label_count() {
         transition (self.label_count >= 0) && (self.label_count <= 16777212) {
             true -> resolve(0)
             _ -> invalid_label_count()
         }
     }
 
-    state resolve(fixup: i32) {
+    machine resolve(fixup: i32) {
         transition fixup < self.fixup_count {
             true -> check_resolved(fixup)
             _ -> return 1
         }
     }
 
-    state check_resolved(fixup: i32) {
+    machine check_resolved(fixup: i32) {
         transition self.fixup_resolved[fixup] {
             0 -> check_label(fixup)
             1 -> next(fixup)
@@ -903,7 +903,7 @@ machine AlphaTapeBuffer::resolve_fixups(&mut self) -> i32 {
         }
     }
 
-    state check_label(fixup: i32) {
+    machine check_label(fixup: i32) {
         let label: i32 = self.fixup_labels[fixup];
         transition (label >= 0) && (label < self.label_count) {
             true -> check_defined(fixup, label)
@@ -911,14 +911,14 @@ machine AlphaTapeBuffer::resolve_fixups(&mut self) -> i32 {
         }
     }
 
-    state check_defined(fixup: i32, label: i32) {
+    machine check_defined(fixup: i32, label: i32) {
         transition self.label_defined[label] {
             1 -> check_target(fixup, label)
             _ -> invalid_fixup(fixup)
         }
     }
 
-    state check_target(fixup: i32, label: i32) {
+    machine check_target(fixup: i32, label: i32) {
         let target: i32 = self.label_offsets[label];
         transition (target >= 0) && (target < self.length) {
             true -> check_owner(fixup, target)
@@ -926,7 +926,7 @@ machine AlphaTapeBuffer::resolve_fixups(&mut self) -> i32 {
         }
     }
 
-    state check_owner(fixup: i32, target: i32) {
+    machine check_owner(fixup: i32, target: i32) {
         let instruction_start: i32 = self.fixup_instructions[fixup];
         let operand_offset: i32 = self.fixup_operands[fixup];
         transition (instruction_start >= 0) &&
@@ -943,7 +943,7 @@ machine AlphaTapeBuffer::resolve_fixups(&mut self) -> i32 {
         }
     }
 
-    state check_owner_start(
+    machine check_owner_start(
         fixup: i32,
         instruction_start: i32,
         operand_offset: i32,
@@ -955,7 +955,7 @@ machine AlphaTapeBuffer::resolve_fixups(&mut self) -> i32 {
         }
     }
 
-    state inspect_owner(
+    machine inspect_owner(
         fixup: i32,
         instruction_start: i32,
         operand_offset: i32,
@@ -971,7 +971,7 @@ machine AlphaTapeBuffer::resolve_fixups(&mut self) -> i32 {
         }
     }
 
-    state write_fixup(fixup: i32, operand_offset: i32, target: i32) {
+    machine write_fixup(fixup: i32, operand_offset: i32, target: i32) {
         let index: i32 = operand_offset;
         self.bytes[index] = target & 255;
         self.bytes[index + 1] = (target >> 8) & 255;
@@ -987,21 +987,21 @@ machine AlphaTapeBuffer::resolve_fixups(&mut self) -> i32 {
         }
     }
 
-    state next(fixup: i32) {
+    machine next(fixup: i32) {
         transition true {
             true -> resolve(fixup + 1)
         }
     }
 
-    state invalid_count() {
+    machine invalid_count() {
         return self.fail_structure(0, self.fixup_count);
     }
 
-    state invalid_label_count() {
+    machine invalid_label_count() {
         return self.fail_structure(0, self.label_count);
     }
 
-    state invalid_fixup(fixup: i32) {
+    machine invalid_fixup(fixup: i32) {
         return self.fail_structure(
             self.fixup_instructions[fixup],
             self.fixup_operands[fixup]
@@ -1019,21 +1019,21 @@ machine AlphaTapeBuffer::decode_address(&mut self, payload_offset: i32) -> i32 {
         _ -> return -1
     }
 
-    state check_offset() {
+    machine check_offset() {
         transition payload_offset >= 0 {
             true -> check_extent()
             _ -> return -1
         }
     }
 
-    state check_extent() {
+    machine check_extent() {
         transition payload_offset <= self.length - 8 {
             true -> decode()
             _ -> return -1
         }
     }
 
-    state decode() {
+    machine decode() {
         let index: i32 = payload_offset;
         transition (self.bytes[index + 3] == 0) &&
             (self.bytes[index + 4] == 0) &&
@@ -1057,7 +1057,7 @@ machine AlphaTapeBuffer::rebuild_instruction_partition(&mut self) -> i32 {
         _ -> return 0
     }
 
-    state check_length() {
+    machine check_length() {
         transition (self.length > 0) && (self.length <= 16777212) &&
             (self.literal_span_count >= 0) && (self.literal_span_count <= 512) {
             true -> clear_starts(0)
@@ -1065,28 +1065,28 @@ machine AlphaTapeBuffer::rebuild_instruction_partition(&mut self) -> i32 {
         }
     }
 
-    state clear_starts(cursor: i32) {
+    machine clear_starts(cursor: i32) {
         transition cursor < self.length {
             true -> clear_start(cursor)
             _ -> first_scan(0, 0)
         }
     }
 
-    state clear_start(cursor: i32) {
+    machine clear_start(cursor: i32) {
         self.instruction_starts[cursor] = 0;
         transition true {
             true -> clear_starts(cursor + 1)
         }
     }
 
-    state first_scan(pc: i32, span: i32) {
+    machine first_scan(pc: i32, span: i32) {
         transition span < self.literal_span_count {
             true -> before_data(pc, span, self.literal_starts[span])
             _ -> code(pc, span, self.length)
         }
     }
 
-    state before_data(pc: i32, span: i32, start: i32) {
+    machine before_data(pc: i32, span: i32, start: i32) {
         transition pc == start {
             true -> skip_data(pc, span, self.literal_ends[span])
             _ -> code(pc, span, start)
@@ -1095,7 +1095,7 @@ machine AlphaTapeBuffer::rebuild_instruction_partition(&mut self) -> i32 {
 
     // Every data span must follow its own unconditional jump to the first
     // instruction after it. No byte inside can become a target or fallthrough.
-    state skip_data(pc: i32, span: i32, end: i32) {
+    machine skip_data(pc: i32, span: i32, end: i32) {
         transition (pc >= 9) && (end > pc) && (end < self.length) &&
             (self.instruction_starts[pc - 9] == 1) && (self.bytes[pc - 9] == 12) &&
             (self.decode_address(pc - 8) == end) {
@@ -1104,20 +1104,20 @@ machine AlphaTapeBuffer::rebuild_instruction_partition(&mut self) -> i32 {
         }
     }
 
-    state code(pc: i32, span: i32, limit: i32) {
+    machine code(pc: i32, span: i32, limit: i32) {
         transition (pc >= 0) && (pc < limit) && (limit <= self.length) {
             true -> first_instruction(pc, span, limit)
             _ -> finish(pc, span)
         }
     }
-    state finish(pc: i32, span: i32) {
+    machine finish(pc: i32, span: i32) {
         transition (pc == self.length) && (span == self.literal_span_count) {
             true -> return 1
             _ -> invalid_instruction(pc, span)
         }
     }
 
-    state first_instruction(pc: i32, span: i32, limit: i32) {
+    machine first_instruction(pc: i32, span: i32, limit: i32) {
         let opcode: i32 = self.bytes[pc];
         let shape: i32 = alpha_instruction_shape(opcode);
         transition shape {
@@ -1126,25 +1126,25 @@ machine AlphaTapeBuffer::rebuild_instruction_partition(&mut self) -> i32 {
         }
     }
 
-    state first_extent(pc: i32, span: i32, limit: i32, width: i32) {
+    machine first_extent(pc: i32, span: i32, limit: i32, width: i32) {
         transition width <= limit - pc {
             true -> mark_start(pc, span, width)
             _ -> invalid_instruction(pc, width)
         }
     }
 
-    state mark_start(pc: i32, span: i32, width: i32) {
+    machine mark_start(pc: i32, span: i32, width: i32) {
         self.instruction_starts[pc] = 1;
         transition true {
             true -> first_scan(pc + width, span)
         }
     }
 
-    state invalid_length() {
+    machine invalid_length() {
         return self.fail_structure(0, self.length);
     }
 
-    state invalid_instruction(pc: i32, detail: i32) {
+    machine invalid_instruction(pc: i32, detail: i32) {
         return self.fail_structure(pc, detail);
     }
 }
@@ -1159,20 +1159,20 @@ machine AlphaTapeBuffer::validate_structure(&mut self) -> i32 {
         _ -> return 0
     }
 
-    state second_scan(pc: i32) {
+    machine second_scan(pc: i32) {
         transition pc < self.length {
             true -> second_start(pc)
             _ -> return 1
         }
     }
-    state second_start(pc: i32) {
+    machine second_start(pc: i32) {
         transition self.instruction_starts[pc] {
             1 -> second_instruction(pc)
             _ -> second_scan(pc + 1)
         }
     }
 
-    state second_instruction(pc: i32) {
+    machine second_instruction(pc: i32) {
         let shape: i32 = alpha_instruction_shape(self.bytes[pc]);
         let width: i32 = shape % 16;
         let target_epsilon: i32 = shape / 16;
@@ -1182,7 +1182,7 @@ machine AlphaTapeBuffer::validate_structure(&mut self) -> i32 {
         }
     }
 
-    state decode_target(pc: i32, width: i32, target_epsilon: i32) {
+    machine decode_target(pc: i32, width: i32, target_epsilon: i32) {
         let target: i32 = self.decode_address(pc + target_epsilon);
         transition target >= 0 {
             true -> check_target_extent(pc, width, target)
@@ -1190,27 +1190,27 @@ machine AlphaTapeBuffer::validate_structure(&mut self) -> i32 {
         }
     }
 
-    state check_target_extent(pc: i32, width: i32, target: i32) {
+    machine check_target_extent(pc: i32, width: i32, target: i32) {
         transition target < self.length {
             true -> check_target_start(pc, width, target)
             _ -> invalid_instruction(pc, target)
         }
     }
 
-    state check_target_start(pc: i32, width: i32, target: i32) {
+    machine check_target_start(pc: i32, width: i32, target: i32) {
         transition self.instruction_starts[target] {
             1 -> second_advance(pc, width)
             _ -> invalid_instruction(pc, target)
         }
     }
 
-    state second_advance(pc: i32, width: i32) {
+    machine second_advance(pc: i32, width: i32) {
         transition true {
             true -> second_scan(pc + width)
         }
     }
 
-    state invalid_instruction(pc: i32, detail: i32) {
+    machine invalid_instruction(pc: i32, detail: i32) {
         return self.fail_structure(pc, detail);
     }
 }
@@ -1224,33 +1224,33 @@ machine AlphaTapeBuffer::finalize(&mut self) -> i32 {
         _ -> return 0
     }
 
-    state check_payload() {
+    machine check_payload() {
         transition (self.length > 0) && (self.length <= 16777212) {
             true -> resolve_payload()
             _ -> invalid_payload()
         }
     }
 
-    state resolve_payload() {
+    machine resolve_payload() {
         transition self.resolve_fixups() {
             1 -> replay_payload()
             _ -> return 0
         }
     }
 
-    state replay_payload() {
+    machine replay_payload() {
         transition self.validate_structure() {
             1 -> seal()
             _ -> return 0
         }
     }
 
-    state seal() {
+    machine seal() {
         self.finalized = 1;
         return 1;
     }
 
-    state invalid_payload() {
+    machine invalid_payload() {
         return self.fail_internal(self.length);
     }
 }

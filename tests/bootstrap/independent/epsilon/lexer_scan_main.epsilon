@@ -45,43 +45,43 @@ machine Main::observe(&mut self) {
         1 -> token()
         _ -> no_token()
     }
-    state token() { self.console.write_byte(token_tag(self.scanner.token_kind)); }
-    state no_token() {
+    machine token() { self.console.write_byte(token_tag(self.scanner.token_kind)); }
+    machine no_token() {
         transition self.scanner.diagnostic_end > self.scanner.diagnostic_start {
             true -> rejected()
             _ -> no_tag()
         }
     }
-    state rejected() { self.console.write_byte(diagnostic_tag(self.scanner.diagnostic_code)); }
-    state no_tag() { self.console.write_byte(0); }
+    machine rejected() { self.console.write_byte(diagnostic_tag(self.scanner.diagnostic_code)); }
+    machine no_tag() { self.console.write_byte(0); }
 }
 
 // Each input record contains length, cursor, and that many source bytes.
 machine Main::main(&mut self) {
     transition true { true -> record() }
-    state record() {
+    machine record() {
         let length: i32 = self.console.read_byte();
         transition length >= 0 { true -> cursor(length) _ -> done() }
     }
-    state cursor(length: i32) {
+    machine cursor(length: i32) {
         assert length <= 64;
         let offset: i32 = self.console.read_byte();
         assert offset >= 0;
         transition true { true -> read(length, offset, 0) }
     }
-    state read(length: i32, offset: i32, index: i32) {
+    machine read(length: i32, offset: i32, index: i32) {
         transition index < length { true -> append(length, offset, index) _ -> scan(length, offset) }
     }
-    state append(length: i32, offset: i32, index: i32) {
+    machine append(length: i32, offset: i32, index: i32) {
         let byte: i32 = self.console.read_byte();
         assert byte >= 0;
         self.bytes[index] = byte;
         transition true { true -> read(length, offset, index + 1) }
     }
-    state scan(length: i32, offset: i32) {
+    machine scan(length: i32, offset: i32) {
         let source: &[u8] = self.bytes[0..length];
         self.inspect(source, offset);
         transition true { true -> record() }
     }
-    state done() { self.console.exit_process(42); }
+    machine done() { self.console.exit_process(42); }
 }

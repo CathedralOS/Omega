@@ -9,14 +9,14 @@ machine omega_is_identifier_start(byte: i32) -> i32 {
         _ -> upper()
     }
 
-    state upper() {
+    machine upper() {
         transition (byte >= 'A') && (byte <= 'Z') {
             true -> return 1
             _ -> lower()
         }
     }
 
-    state lower() {
+    machine lower() {
         transition (byte >= 'a') && (byte <= 'z') {
             true -> return 1
             _ -> return 0
@@ -30,7 +30,7 @@ machine omega_is_identifier_continue(byte: i32) -> i32 {
         _ -> digit()
     }
 
-    state digit() {
+    machine digit() {
         transition (byte >= '0') && (byte <= '9') {
             true -> return 1
             _ -> return 0
@@ -44,14 +44,14 @@ machine omega_hex_value(byte: i32) -> i32 {
         _ -> lower()
     }
 
-    state lower() {
+    machine lower() {
         transition (byte >= 'a') && (byte <= 'f') {
             true -> return byte - 'a' + 10
             _ -> upper()
         }
     }
 
-    state upper() {
+    machine upper() {
         transition (byte >= 'A') && (byte <= 'F') {
             true -> return byte - 'A' + 10
             _ -> return -1

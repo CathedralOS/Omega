@@ -5,14 +5,14 @@ machine Main::inspect(&mut self, source: &[u8], offset: i32) {
         _ -> self.console.exit_process(1)
     }
 
-    state check_kind() {
+    machine check_kind() {
         transition self.scanner.token_kind {
             OmegaTokenKind::Punctuation -> emit()
             _ -> self.console.exit_process(2)
         }
     }
 
-    state emit() {
+    machine emit() {
         self.console.write_byte(self.scanner.token_end - offset);
         transition self.scanner.punctuation {
             OmegaPunctuationKind::Ampersand -> self.console.write_line("&")

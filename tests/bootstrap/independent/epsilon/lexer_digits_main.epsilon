@@ -4,7 +4,7 @@ data Main { console: Console; scanner: OmegaLexScan; bases: [OmegaNumericBase; 2
 
 machine pair_flags(left: Flag, right: Flag) -> i32 {
     transition left { Flag::Clear -> read_right() Flag::Set -> return 9 }
-    state read_right() {
+    machine read_right() {
         transition right { Flag::Clear -> return 0 Flag::Set -> return 1 }
     }
 }

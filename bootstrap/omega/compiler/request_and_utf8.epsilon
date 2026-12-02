@@ -30,42 +30,42 @@ machine OmegaRequestEnvelope::frame_ocreq(
         _ -> reject(request.len)
     }
 
-    state identity(index: i32) {
+    machine identity(index: i32) {
         transition request[index] == "OCREQ\x01\x00\x00"[index] {
             true -> identity_next(index)
             _ -> reject(index)
         }
     }
 
-    state identity_next(index: i32) {
+    machine identity_next(index: i32) {
         transition index < 7 {
             true -> identity(index + 1)
             _ -> check_header_extent()
         }
     }
 
-    state check_header_extent() {
+    machine check_header_extent() {
         transition request.len >= 16 {
             true -> check_subject_high_bit()
             _ -> reject(request.len)
         }
     }
 
-    state check_subject_high_bit() {
+    machine check_subject_high_bit() {
         transition request[11] < 128 {
             true -> check_invocation_high_bit()
             _ -> reject(8)
         }
     }
 
-    state check_invocation_high_bit() {
+    machine check_invocation_high_bit() {
         transition request[15] < 128 {
             true -> decode_lengths()
             _ -> reject(12)
         }
     }
 
-    state decode_lengths() {
+    machine decode_lengths() {
         let subject_length: i32 = omega_request_u32(request, 8);
         let invocation_length: i32 = omega_request_u32(request, 12);
         transition subject_length <= request.len - 16 {
@@ -74,7 +74,7 @@ machine OmegaRequestEnvelope::frame_ocreq(
         }
     }
 
-    state retain_subject(subject_length: i32, invocation_length: i32) {
+    machine retain_subject(subject_length: i32, invocation_length: i32) {
         self.subject_start = 16;
         self.subject_end = 16 + subject_length;
         transition invocation_length <= request.len - self.subject_end {
@@ -83,7 +83,7 @@ machine OmegaRequestEnvelope::frame_ocreq(
         }
     }
 
-    state retain_invocation(invocation_length: i32) {
+    machine retain_invocation(invocation_length: i32) {
         self.invocation_start = self.subject_end;
         self.invocation_end = self.invocation_start + invocation_length;
         transition self.invocation_end == request.len {
@@ -92,11 +92,11 @@ machine OmegaRequestEnvelope::frame_ocreq(
         }
     }
 
-    state accept() {
+    machine accept() {
         self.complete = 1;
     }
 
-    state reject(offset: i32) {
+    machine reject(offset: i32) {
         self.complete = 0;
         self.error_offset = offset;
         self.subject_start = 0;
@@ -119,7 +119,7 @@ machine OmegaRequestStructure::fail(&mut self, offset: i32) -> i32 {
         _ -> return -1
     }
 
-    state record(anchor: i32) {
+    machine record(anchor: i32) {
         self.malformed_offset = anchor;
         return -1;
     }
@@ -131,22 +131,22 @@ machine OmegaRequestStructure::take_u32(&mut self, request: &[u8]) -> i32 {
         _ -> missing()
     }
 
-    state missing() {
+    machine missing() {
         return self.fail(self.section_end);
     }
 
-    state read() {
+    machine read() {
         transition request[self.cursor + 3] < 128 {
             true -> value()
             _ -> refuse()
         }
     }
 
-    state refuse() {
+    machine refuse() {
         return self.fail(self.cursor);
     }
 
-    state value() {
+    machine value() {
         let result: i32 = omega_request_u32(request, self.cursor);
         self.cursor = self.cursor + 4;
         return result;
@@ -167,7 +167,7 @@ machine OmegaRequestStructure::take_count(
         _ -> return -1
     }
 
-    state feasible(count: i32, minimum: i32) {
+    machine feasible(count: i32, minimum: i32) {
         transition count <= (self.section_end - self.cursor) / minimum {
             true -> return count
             _ -> return self.fail(self.cursor - 4)
@@ -189,7 +189,7 @@ machine OmegaRequestStructure::take_tag(
         _ -> return -1
     }
 
-    state member(tag: i32, low_bound: i32, high_bound: i32) {
+    machine member(tag: i32, low_bound: i32, high_bound: i32) {
         transition (tag >= low_bound) && (tag <= high_bound) {
             true -> return tag
             _ -> return self.fail(self.cursor - 4)
@@ -206,14 +206,14 @@ machine OmegaRequestStructure::take_bytes(&mut self, request: &[u8]) -> i32 {
         _ -> return -1
     }
 
-    state room(length: i32) {
+    machine room(length: i32) {
         transition length <= self.section_end - self.cursor {
             true -> take(length)
             _ -> return self.fail(self.section_end)
         }
     }
 
-    state take(length: i32) {
+    machine take(length: i32) {
         let start: i32 = self.cursor;
         self.cursor = self.cursor + length;
         return start;
@@ -227,13 +227,13 @@ machine OmegaRequestStructure::take_fixed(&mut self, width: i32) -> i32 {
         _ -> missing()
     }
 
-    state take() {
+    machine take() {
         let start: i32 = self.cursor;
         self.cursor = self.cursor + width;
         return start;
     }
 
-    state missing() {
+    machine missing() {
         return self.fail(self.section_end);
     }
 }
@@ -246,7 +246,7 @@ machine OmegaRequestStructure::take_octet(&mut self, request: &[u8], high: i32) 
         _ -> return -1
     }
 
-    state member(at: i32) {
+    machine member(at: i32) {
         let tag: i32 = request[at];
         transition tag <= high {
             true -> return tag
@@ -263,14 +263,14 @@ machine OmegaRequestStructure::take_lineage(&mut self, request: &[u8]) -> i32 {
         _ -> return -1
     }
 
-    state bounded(start: i32, parent_end: i32) {
+    machine bounded(start: i32, parent_end: i32) {
         self.section_end = self.cursor;
         self.cursor = start;
         let family: i32 = self.take_octet(request, 5);
         transition family >= 0 { true -> fields(family, parent_end) _ -> finish(parent_end) }
     }
 
-    state fields(family: i32, parent_end: i32) {
+    machine fields(family: i32, parent_end: i32) {
         transition family {
             0 -> owner(parent_end)
             1 -> path(parent_end)
@@ -279,47 +279,47 @@ machine OmegaRequestStructure::take_lineage(&mut self, request: &[u8]) -> i32 {
         }
     }
 
-    state owner(parent_end: i32) {
+    machine owner(parent_end: i32) {
         let field: i32 = self.take_bytes(request);
         transition field >= 0 { true -> path(parent_end) _ -> finish(parent_end) }
     }
 
-    state digest(parent_end: i32) {
+    machine digest(parent_end: i32) {
         let field: i32 = self.take_fixed(32);
         transition field >= 0 { true -> path(parent_end) _ -> finish(parent_end) }
     }
 
-    state git(parent_end: i32) {
+    machine git(parent_end: i32) {
         let transport: i32 = self.take_octet(request, 2);
         transition transport >= 0 { true -> user(parent_end) _ -> finish(parent_end) }
     }
 
-    state user(parent_end: i32) {
+    machine user(parent_end: i32) {
         let present: i32 = self.take_octet(request, 1);
         transition present { 0 -> host(parent_end) 1 -> username(parent_end) _ -> finish(parent_end) }
     }
 
-    state username(parent_end: i32) {
+    machine username(parent_end: i32) {
         let field: i32 = self.take_bytes(request);
         transition field >= 0 { true -> host(parent_end) _ -> finish(parent_end) }
     }
 
-    state host(parent_end: i32) {
+    machine host(parent_end: i32) {
         let field: i32 = self.take_bytes(request);
         transition field >= 0 { true -> port(parent_end) _ -> finish(parent_end) }
     }
 
-    state port(parent_end: i32) {
+    machine port(parent_end: i32) {
         let present: i32 = self.take_octet(request, 1);
         transition present { 0 -> path(parent_end) 1 -> port_number(parent_end) _ -> finish(parent_end) }
     }
 
-    state port_number(parent_end: i32) {
+    machine port_number(parent_end: i32) {
         let field: i32 = self.take_fixed(2);
         transition field >= 0 { true -> path(parent_end) _ -> finish(parent_end) }
     }
 
-    state path(parent_end: i32) {
+    machine path(parent_end: i32) {
         let field: i32 = self.take_bytes(request);
         transition (field >= 0) && (self.cursor < self.section_end) {
             true -> trailing(parent_end)
@@ -327,12 +327,12 @@ machine OmegaRequestStructure::take_lineage(&mut self, request: &[u8]) -> i32 {
         }
     }
 
-    state trailing(parent_end: i32) {
+    machine trailing(parent_end: i32) {
         self.fail(self.cursor);
         transition true { true -> finish(parent_end) }
     }
 
-    state finish(parent_end: i32) {
+    machine finish(parent_end: i32) {
         self.cursor = self.section_end;
         self.section_end = parent_end;
         transition self.malformed_offset < 0 { true -> return 0 _ -> return -1 }
@@ -364,13 +364,13 @@ machine OmegaRequestStructure::check(&mut self, request: &[u8]) {
         _ -> refuse_envelope()
     }
 
-    state begin_subject() {
+    machine begin_subject() {
         self.cursor = self.envelope.subject_start;
         self.section_end = self.envelope.subject_end;
         transition true { true -> subject_package_count() }
     }
 
-    state subject_package_count() {
+    machine subject_package_count() {
         // Eight outer words and the smallest lineage (GitLab tag and path length).
         let count: i32 = self.take_count(request, 37);
         transition count >= 0 {
@@ -379,19 +379,19 @@ machine OmegaRequestStructure::check(&mut self, request: &[u8]) {
         }
     }
 
-    state have_package_count(count: i32) {
+    machine have_package_count(count: i32) {
         self.package_count = count;
         transition true { true -> package_row(0) }
     }
 
-    state package_row(index: i32) {
+    machine package_row(index: i32) {
         transition index < self.package_count {
             true -> package_name(index)
             _ -> subject_edge_count()
         }
     }
 
-    state package_name(index: i32) {
+    machine package_name(index: i32) {
         let start: i32 = self.take_bytes(request);
         transition start >= 0 {
             true -> package_lineage(index)
@@ -399,7 +399,7 @@ machine OmegaRequestStructure::check(&mut self, request: &[u8]) {
         }
     }
 
-    state package_lineage(index: i32) {
+    machine package_lineage(index: i32) {
         let result: i32 = self.take_lineage(request);
         transition result >= 0 {
             true -> package_revision(index)
@@ -407,7 +407,7 @@ machine OmegaRequestStructure::check(&mut self, request: &[u8]) {
         }
     }
 
-    state package_revision(index: i32) {
+    machine package_revision(index: i32) {
         let start: i32 = self.take_bytes(request);
         transition start >= 0 {
             true -> package_tree(index)
@@ -415,7 +415,7 @@ machine OmegaRequestStructure::check(&mut self, request: &[u8]) {
         }
     }
 
-    state package_tree(index: i32) {
+    machine package_tree(index: i32) {
         let start: i32 = self.take_bytes(request);
         transition start >= 0 {
             true -> package_content(index)
@@ -423,7 +423,7 @@ machine OmegaRequestStructure::check(&mut self, request: &[u8]) {
         }
     }
 
-    state package_content(index: i32) {
+    machine package_content(index: i32) {
         let start: i32 = self.take_bytes(request);
         transition start >= 0 {
             true -> package_member(index)
@@ -431,7 +431,7 @@ machine OmegaRequestStructure::check(&mut self, request: &[u8]) {
         }
     }
 
-    state package_member(index: i32) {
+    machine package_member(index: i32) {
         let start: i32 = self.take_bytes(request);
         transition start >= 0 {
             true -> package_role(index)
@@ -439,7 +439,7 @@ machine OmegaRequestStructure::check(&mut self, request: &[u8]) {
         }
     }
 
-    state package_role(index: i32) {
+    machine package_role(index: i32) {
         // The row's declared role: 1 package, 2 application. Workspaces are
         // catalogs, never package rows.
         let role: i32 = self.take_tag(request, 1, 2);
@@ -449,7 +449,7 @@ machine OmegaRequestStructure::check(&mut self, request: &[u8]) {
         }
     }
 
-    state package_snapshot_count(index: i32) {
+    machine package_snapshot_count(index: i32) {
         // A snapshot row's minimum extent is its kind and path fields.
         let count: i32 = self.take_count(request, 8);
         transition count >= 0 {
@@ -458,14 +458,14 @@ machine OmegaRequestStructure::check(&mut self, request: &[u8]) {
         }
     }
 
-    state snapshot_row(index: i32, row: i32, count: i32) {
+    machine snapshot_row(index: i32, row: i32, count: i32) {
         transition row < count {
             true -> snapshot_kind(index, row, count)
             _ -> package_row(index + 1)
         }
     }
 
-    state snapshot_kind(index: i32, row: i32, count: i32) {
+    machine snapshot_kind(index: i32, row: i32, count: i32) {
         let kind: i32 = self.take_tag(request, 1, 3);
         transition kind >= 0 {
             true -> snapshot_path(index, row, count, kind)
@@ -473,7 +473,7 @@ machine OmegaRequestStructure::check(&mut self, request: &[u8]) {
         }
     }
 
-    state snapshot_path(index: i32, row: i32, count: i32, kind: i32) {
+    machine snapshot_path(index: i32, row: i32, count: i32, kind: i32) {
         let start: i32 = self.take_bytes(request);
         transition start >= 0 {
             true -> snapshot_payload(index, row, count, kind)
@@ -481,7 +481,7 @@ machine OmegaRequestStructure::check(&mut self, request: &[u8]) {
         }
     }
 
-    state snapshot_payload(index: i32, row: i32, count: i32, kind: i32) {
+    machine snapshot_payload(index: i32, row: i32, count: i32, kind: i32) {
         transition kind {
             2 -> snapshot_executable(index, row, count)
             3 -> snapshot_target(index, row, count)
@@ -489,7 +489,7 @@ machine OmegaRequestStructure::check(&mut self, request: &[u8]) {
         }
     }
 
-    state snapshot_executable(index: i32, row: i32, count: i32) {
+    machine snapshot_executable(index: i32, row: i32, count: i32) {
         let executable: i32 = self.take_tag(request, 0, 1);
         transition executable >= 0 {
             true -> snapshot_content(index, row, count)
@@ -497,7 +497,7 @@ machine OmegaRequestStructure::check(&mut self, request: &[u8]) {
         }
     }
 
-    state snapshot_content(index: i32, row: i32, count: i32) {
+    machine snapshot_content(index: i32, row: i32, count: i32) {
         let start: i32 = self.take_bytes(request);
         transition start >= 0 {
             true -> snapshot_row(index, row + 1, count)
@@ -505,7 +505,7 @@ machine OmegaRequestStructure::check(&mut self, request: &[u8]) {
         }
     }
 
-    state snapshot_target(index: i32, row: i32, count: i32) {
+    machine snapshot_target(index: i32, row: i32, count: i32) {
         let start: i32 = self.take_bytes(request);
         transition start >= 0 {
             true -> snapshot_row(index, row + 1, count)
@@ -513,7 +513,7 @@ machine OmegaRequestStructure::check(&mut self, request: &[u8]) {
         }
     }
 
-    state subject_edge_count() {
+    machine subject_edge_count() {
         // An edge row carries four words: requester, scope, alias length,
         // and target.
         let count: i32 = self.take_count(request, 16);
@@ -523,19 +523,19 @@ machine OmegaRequestStructure::check(&mut self, request: &[u8]) {
         }
     }
 
-    state have_edge_count(count: i32) {
+    machine have_edge_count(count: i32) {
         self.edge_count = count;
         transition true { true -> edge_row(0) }
     }
 
-    state edge_row(index: i32) {
+    machine edge_row(index: i32) {
         transition index < self.edge_count {
             true -> edge_requester(index)
             _ -> subject_root()
         }
     }
 
-    state edge_requester(index: i32) {
+    machine edge_requester(index: i32) {
         let requester: i32 = self.take_u32(request);
         transition requester >= 0 {
             true -> edge_scope(index)
@@ -543,7 +543,7 @@ machine OmegaRequestStructure::check(&mut self, request: &[u8]) {
         }
     }
 
-    state edge_scope(index: i32) {
+    machine edge_scope(index: i32) {
         let scope: i32 = self.take_tag(request, 1, 2);
         transition scope >= 0 {
             true -> edge_alias(index)
@@ -551,7 +551,7 @@ machine OmegaRequestStructure::check(&mut self, request: &[u8]) {
         }
     }
 
-    state edge_alias(index: i32) {
+    machine edge_alias(index: i32) {
         let start: i32 = self.take_bytes(request);
         transition start >= 0 {
             true -> edge_target(index)
@@ -559,7 +559,7 @@ machine OmegaRequestStructure::check(&mut self, request: &[u8]) {
         }
     }
 
-    state edge_target(index: i32) {
+    machine edge_target(index: i32) {
         let target: i32 = self.take_u32(request);
         transition target >= 0 {
             true -> edge_row(index + 1)
@@ -567,7 +567,7 @@ machine OmegaRequestStructure::check(&mut self, request: &[u8]) {
         }
     }
 
-    state subject_root() {
+    machine subject_root() {
         let root: i32 = self.take_u32(request);
         transition root >= 0 {
             true -> have_root_package(root)
@@ -575,12 +575,12 @@ machine OmegaRequestStructure::check(&mut self, request: &[u8]) {
         }
     }
 
-    state have_root_package(root: i32) {
+    machine have_root_package(root: i32) {
         self.root_package = root;
         transition true { true -> subject_role() }
     }
 
-    state subject_role() {
+    machine subject_role() {
         let role: i32 = self.take_tag(request, 1, 2);
         transition role >= 0 {
             true -> have_root_role(role)
@@ -588,12 +588,12 @@ machine OmegaRequestStructure::check(&mut self, request: &[u8]) {
         }
     }
 
-    state have_root_role(role: i32) {
+    machine have_root_role(role: i32) {
         self.root_role = role;
         transition true { true -> subject_end() }
     }
 
-    state subject_end() {
+    machine subject_end() {
         transition self.cursor == self.section_end {
             true -> begin_invocation()
             _ -> trailing()
@@ -601,18 +601,18 @@ machine OmegaRequestStructure::check(&mut self, request: &[u8]) {
     }
 
     // Bytes past the last subject field are malformed at the first one.
-    state trailing() {
+    machine trailing() {
         self.fail(self.cursor);
         transition true { true -> refuse() }
     }
 
-    state begin_invocation() {
+    machine begin_invocation() {
         self.cursor = self.envelope.invocation_start;
         self.section_end = self.envelope.invocation_end;
         transition true { true -> invocation_product() }
     }
 
-    state invocation_product() {
+    machine invocation_product() {
         let product: i32 = self.take_tag(request, 1, 4);
         transition product >= 0 {
             true -> have_product(product)
@@ -620,12 +620,12 @@ machine OmegaRequestStructure::check(&mut self, request: &[u8]) {
         }
     }
 
-    state have_product(product: i32) {
+    machine have_product(product: i32) {
         self.product = product;
         transition true { true -> invocation_target() }
     }
 
-    state invocation_target() {
+    machine invocation_target() {
         let start: i32 = self.take_bytes(request);
         transition start >= 0 {
             true -> have_target(start)
@@ -633,13 +633,13 @@ machine OmegaRequestStructure::check(&mut self, request: &[u8]) {
         }
     }
 
-    state have_target(start: i32) {
+    machine have_target(start: i32) {
         self.target_start = start;
         self.target_end = self.cursor;
         transition true { true -> invocation_admission_count() }
     }
 
-    state invocation_admission_count() {
+    machine invocation_admission_count() {
         // An admission row's minimum extent is its kind and data length.
         let count: i32 = self.take_count(request, 8);
         transition count >= 0 {
@@ -648,19 +648,19 @@ machine OmegaRequestStructure::check(&mut self, request: &[u8]) {
         }
     }
 
-    state have_admission_count(count: i32) {
+    machine have_admission_count(count: i32) {
         self.admission_count = count;
         transition true { true -> admission_row(0) }
     }
 
-    state admission_row(index: i32) {
+    machine admission_row(index: i32) {
         transition index < self.admission_count {
             true -> admission_kind(index)
             _ -> invocation_commitment()
         }
     }
 
-    state admission_kind(index: i32) {
+    machine admission_kind(index: i32) {
         // No admission kind is assigned yet; the empty range refuses every
         // present row.
         let kind: i32 = self.take_tag(request, 1, 0);
@@ -670,7 +670,7 @@ machine OmegaRequestStructure::check(&mut self, request: &[u8]) {
         }
     }
 
-    state admission_data(index: i32) {
+    machine admission_data(index: i32) {
         let start: i32 = self.take_bytes(request);
         transition start >= 0 {
             true -> admission_row(index + 1)
@@ -678,7 +678,7 @@ machine OmegaRequestStructure::check(&mut self, request: &[u8]) {
         }
     }
 
-    state invocation_commitment() {
+    machine invocation_commitment() {
         let start: i32 = self.take_fixed(32);
         transition start >= 0 {
             true -> invocation_end()
@@ -686,7 +686,7 @@ machine OmegaRequestStructure::check(&mut self, request: &[u8]) {
         }
     }
 
-    state invocation_end() {
+    machine invocation_end() {
         transition self.cursor == self.section_end {
             true -> succeed()
             _ -> trailing()
@@ -695,7 +695,7 @@ machine OmegaRequestStructure::check(&mut self, request: &[u8]) {
 
     // A structural refusal publishes malformed_request anchored at the
     // recorded offset; the frame encoder accepts this assigned tuple.
-    state refuse() {
+    machine refuse() {
         self.outcome_tag = 1;
         self.outcome_space = 1;
         self.outcome_code = 1;
@@ -706,7 +706,7 @@ machine OmegaRequestStructure::check(&mut self, request: &[u8]) {
     }
 
     // Envelope failures anchor at the envelope's own first bad byte.
-    state refuse_envelope() {
+    machine refuse_envelope() {
         self.malformed_offset = self.envelope.error_offset;
         self.outcome_tag = 1;
         self.outcome_space = 1;
@@ -719,7 +719,7 @@ machine OmegaRequestStructure::check(&mut self, request: &[u8]) {
 
     // A complete structure pass retains the clean tuple: tag 0 carries no
     // publishable frame.
-    state succeed() {
+    machine succeed() {
         self.complete = 1;
         self.outcome_tag = 0;
         self.outcome_space = 0;
@@ -742,14 +742,14 @@ machine OmegaUtf8Validation::validate(&mut self, source: &[u8]) {
         _ -> scan(0)
     }
 
-    state scan(index: i32) {
+    machine scan(index: i32) {
         transition index < source.len {
             true -> first(index)
             _ -> return
         }
     }
 
-    state first(index: i32) {
+    machine first(index: i32) {
         let byte0: i32 = source[index];
         transition byte0 < 128 {
             true -> advance(index, 1)
@@ -757,21 +757,21 @@ machine OmegaUtf8Validation::validate(&mut self, source: &[u8]) {
         }
     }
 
-    state two_lead(index: i32, byte0: i32) {
+    machine two_lead(index: i32, byte0: i32) {
         transition (byte0 >= 194) && (byte0 <= 223) {
             true -> two_extent(index)
             _ -> three_lead(index, byte0)
         }
     }
 
-    state two_extent(index: i32) {
+    machine two_extent(index: i32) {
         transition source.len - index >= 2 {
             true -> two_tail(index)
             _ -> invalid(index)
         }
     }
 
-    state two_tail(index: i32) {
+    machine two_tail(index: i32) {
         let byte1: i32 = source[index + 1];
         transition (byte1 >= 128) && (byte1 <= 191) {
             true -> advance(index, 2)
@@ -779,21 +779,21 @@ machine OmegaUtf8Validation::validate(&mut self, source: &[u8]) {
         }
     }
 
-    state three_lead(index: i32, byte0: i32) {
+    machine three_lead(index: i32, byte0: i32) {
         transition (byte0 >= 224) && (byte0 <= 239) {
             true -> three_extent(index, byte0)
             _ -> four_lead(index, byte0)
         }
     }
 
-    state three_extent(index: i32, byte0: i32) {
+    machine three_extent(index: i32, byte0: i32) {
         transition source.len - index >= 3 {
             true -> three_tails(index, byte0)
             _ -> invalid(index)
         }
     }
 
-    state three_tails(index: i32, byte0: i32) {
+    machine three_tails(index: i32, byte0: i32) {
         let byte1: i32 = source[index + 1];
         let byte2: i32 = source[index + 2];
         transition (byte2 >= 128) && (byte2 <= 191) {
@@ -802,7 +802,7 @@ machine OmegaUtf8Validation::validate(&mut self, source: &[u8]) {
         }
     }
 
-    state three_second(index: i32, byte0: i32, byte1: i32) {
+    machine three_second(index: i32, byte0: i32, byte1: i32) {
         transition byte0 {
             224 -> three_e0(index, byte1)
             237 -> three_ed(index, byte1)
@@ -810,42 +810,42 @@ machine OmegaUtf8Validation::validate(&mut self, source: &[u8]) {
         }
     }
 
-    state three_e0(index: i32, byte1: i32) {
+    machine three_e0(index: i32, byte1: i32) {
         transition (byte1 >= 160) && (byte1 <= 191) {
             true -> advance(index, 3)
             _ -> invalid(index)
         }
     }
 
-    state three_ed(index: i32, byte1: i32) {
+    machine three_ed(index: i32, byte1: i32) {
         transition (byte1 >= 128) && (byte1 <= 159) {
             true -> advance(index, 3)
             _ -> invalid(index)
         }
     }
 
-    state three_regular(index: i32, byte1: i32) {
+    machine three_regular(index: i32, byte1: i32) {
         transition (byte1 >= 128) && (byte1 <= 191) {
             true -> advance(index, 3)
             _ -> invalid(index)
         }
     }
 
-    state four_lead(index: i32, byte0: i32) {
+    machine four_lead(index: i32, byte0: i32) {
         transition (byte0 >= 240) && (byte0 <= 244) {
             true -> four_extent(index, byte0)
             _ -> invalid(index)
         }
     }
 
-    state four_extent(index: i32, byte0: i32) {
+    machine four_extent(index: i32, byte0: i32) {
         transition source.len - index >= 4 {
             true -> four_tails(index, byte0)
             _ -> invalid(index)
         }
     }
 
-    state four_tails(index: i32, byte0: i32) {
+    machine four_tails(index: i32, byte0: i32) {
         let byte1: i32 = source[index + 1];
         let byte2: i32 = source[index + 2];
         let byte3: i32 = source[index + 3];
@@ -856,7 +856,7 @@ machine OmegaUtf8Validation::validate(&mut self, source: &[u8]) {
         }
     }
 
-    state four_second(index: i32, byte0: i32, byte1: i32) {
+    machine four_second(index: i32, byte0: i32, byte1: i32) {
         transition byte0 {
             240 -> four_f0(index, byte1)
             244 -> four_f4(index, byte1)
@@ -864,34 +864,34 @@ machine OmegaUtf8Validation::validate(&mut self, source: &[u8]) {
         }
     }
 
-    state four_f0(index: i32, byte1: i32) {
+    machine four_f0(index: i32, byte1: i32) {
         transition (byte1 >= 144) && (byte1 <= 191) {
             true -> advance(index, 4)
             _ -> invalid(index)
         }
     }
 
-    state four_f4(index: i32, byte1: i32) {
+    machine four_f4(index: i32, byte1: i32) {
         transition (byte1 >= 128) && (byte1 <= 143) {
             true -> advance(index, 4)
             _ -> invalid(index)
         }
     }
 
-    state four_regular(index: i32, byte1: i32) {
+    machine four_regular(index: i32, byte1: i32) {
         transition (byte1 >= 128) && (byte1 <= 191) {
             true -> advance(index, 4)
             _ -> invalid(index)
         }
     }
 
-    state advance(index: i32, width: i32) {
+    machine advance(index: i32, width: i32) {
         transition true {
             true -> scan(index + width)
         }
     }
 
-    state invalid(index: i32) {
+    machine invalid(index: i32) {
         self.valid = 0;
         self.error_offset = index;
         return;

@@ -16,13 +16,13 @@ machine OmegaLexScan::reset(&mut self, cursor: i32) {
         _ -> invalid()
     }
 
-    state valid() {
+    machine valid() {
         self.token_start = cursor;
         self.token_end = cursor;
         self.next_cursor = cursor;
     }
 
-    state invalid() {
+    machine invalid() {
         self.token_start = 0;
         self.token_end = 0;
         self.next_cursor = 0;
@@ -52,14 +52,14 @@ machine OmegaLexScan::reject(
         _ -> self.fail_stage()
     }
 
-    state check_order() {
+    machine check_order() {
         transition end > start {
             true -> commit()
             _ -> self.fail_stage()
         }
     }
 
-    state commit() {
+    machine commit() {
         self.accepted = 0;
         self.has_token = 0;
         self.diagnostic_code = code;
@@ -78,14 +78,14 @@ machine OmegaLexScan::emit(
         _ -> self.fail_stage()
     }
 
-    state check_order() {
+    machine check_order() {
         transition end > self.token_start {
             true -> commit()
             _ -> self.fail_stage()
         }
     }
 
-    state commit() {
+    machine commit() {
         self.token_kind = kind;
         self.token_end = end;
         self.next_cursor = end;
@@ -105,21 +105,21 @@ machine OmegaLexScan::span_equals(
         _ -> return 0
     }
 
-    state check_length() {
+    machine check_length() {
         transition end - start == candidate.len {
             true -> compare(0)
             _ -> return 0
         }
     }
 
-    state compare(index: i32) {
+    machine compare(index: i32) {
         transition index < candidate.len {
             true -> compare_byte(index)
             _ -> return 1
         }
     }
 
-    state compare_byte(index: i32) {
+    machine compare_byte(index: i32) {
         transition source[start + index] == candidate[index] {
             true -> compare(index + 1)
             _ -> return 0
@@ -141,14 +141,14 @@ machine OmegaLexScan::classify_keyword(
         _ -> self.fail_stage()
     }
 
-    state check_order() {
+    machine check_order() {
         transition self.token_end >= self.token_start {
             true -> check_extent()
             _ -> self.fail_stage()
         }
     }
 
-    state check_extent() {
+    machine check_extent() {
         transition self.token_end <= source.len {
             true -> classify()
             _ -> self.fail_stage()
@@ -157,7 +157,7 @@ machine OmegaLexScan::classify_keyword(
 
     // Identifier is the result for every unlisted spelling. Only spellings of
     // the exact token length can replace it with a keyword.
-    state classify() {
+    machine classify() {
         self.emit(OmegaTokenKind::Identifier, self.token_end);
         transition self.token_end - self.token_start {
             2 -> two()
@@ -173,17 +173,17 @@ machine OmegaLexScan::classify_keyword(
         }
     }
 
-    state two() {
+    machine two() {
         self.keyword_if(source, "as", OmegaKeywordKind::As);
         self.keyword_if(source, "if", OmegaKeywordKind::If);
     }
 
-    state three() {
+    machine three() {
         self.keyword_if(source, "let", OmegaKeywordKind::Let);
         self.keyword_if(source, "use", OmegaKeywordKind::Use);
     }
 
-    state four() {
+    machine four() {
         self.keyword_if(source, "Self", OmegaKeywordKind::SelfType);
         self.keyword_if(source, "case", OmegaKeywordKind::Case);
         self.keyword_if(source, "copy", OmegaKeywordKind::Copy);
@@ -198,36 +198,36 @@ machine OmegaLexScan::classify_keyword(
         self.keyword_if(source, "when", OmegaKeywordKind::When);
     }
 
-    state five() {
+    machine five() {
         self.keyword_if(source, "false", OmegaKeywordKind::False);
         self.keyword_if(source, "match", OmegaKeywordKind::Match);
         self.keyword_if(source, "while", OmegaKeywordKind::While);
     }
 
-    state six() {
+    machine six() {
         self.keyword_if(source, "public", OmegaKeywordKind::Pub);
         self.keyword_if(source, "return", OmegaKeywordKind::Return);
         self.keyword_if(source, "struct", OmegaKeywordKind::Struct);
         self.keyword_if(source, "target", OmegaKeywordKind::Target);
     }
 
-    state seven() {
+    machine seven() {
         self.keyword_if(source, "foreign", OmegaKeywordKind::Foreign);
         self.keyword_if(source, "library", OmegaKeywordKind::Library);
         self.keyword_if(source, "machine", OmegaKeywordKind::Machine);
     }
 
-    state eight() {
+    machine eight() {
         self.keyword_if(source, "contains", OmegaKeywordKind::Contains);
         self.keyword_if(source, "platform", OmegaKeywordKind::Platform);
     }
 
-    state ten() {
+    machine ten() {
         self.keyword_if(source, "capability", OmegaKeywordKind::Capability);
         self.keyword_if(source, "transition", OmegaKeywordKind::Transition);
     }
 
-    state eighteen() {
+    machine eighteen() {
         self.keyword_if(source, "calling_convention", OmegaKeywordKind::CallingConvention);
     }
 }
@@ -249,42 +249,42 @@ machine OmegaLexScan::scan_whitespace(
         _ -> self.fail_stage()
     }
 
-    state check_extent() {
+    machine check_extent() {
         transition cursor < source.len {
             true -> check_first()
             _ -> self.fail_stage()
         }
     }
 
-    state check_first() {
+    machine check_first() {
         transition omega_is_whitespace(source[cursor]) {
             1 -> begin()
             _ -> self.fail_stage()
         }
     }
 
-    state begin() {
+    machine begin() {
         self.token_start = cursor;
         transition true {
             true -> scan(cursor)
         }
     }
 
-    state scan(index: i32) {
+    machine scan(index: i32) {
         transition index < source.len {
             true -> classify(index)
             _ -> finish(index)
         }
     }
 
-    state classify(index: i32) {
+    machine classify(index: i32) {
         transition omega_is_whitespace(source[index]) {
             1 -> scan(index + 1)
             _ -> finish(index)
         }
     }
 
-    state finish(index: i32) {
+    machine finish(index: i32) {
         self.emit(OmegaTokenKind::Whitespace, index);
     }
 }
@@ -299,42 +299,42 @@ machine OmegaLexScan::scan_identifier(
         _ -> self.fail_stage()
     }
 
-    state check_extent() {
+    machine check_extent() {
         transition cursor < source.len {
             true -> check_first()
             _ -> self.fail_stage()
         }
     }
 
-    state check_first() {
+    machine check_first() {
         transition omega_is_identifier_start(source[cursor]) {
             1 -> begin()
             _ -> self.fail_stage()
         }
     }
 
-    state begin() {
+    machine begin() {
         self.token_start = cursor;
         transition true {
             true -> scan(cursor + 1)
         }
     }
 
-    state scan(index: i32) {
+    machine scan(index: i32) {
         transition index < source.len {
             true -> classify(index)
             _ -> finish(index)
         }
     }
 
-    state classify(index: i32) {
+    machine classify(index: i32) {
         transition omega_is_identifier_continue(source[index]) {
             1 -> scan(index + 1)
             _ -> finish(index)
         }
     }
 
-    state finish(index: i32) {
+    machine finish(index: i32) {
         self.token_end = index;
         self.next_cursor = index;
         self.classify_keyword(source);
@@ -351,56 +351,56 @@ machine OmegaLexScan::scan_line_comment(
         _ -> self.fail_stage()
     }
 
-    state check_extent() {
+    machine check_extent() {
         transition cursor < source.len {
             true -> check_width()
             _ -> self.fail_stage()
         }
     }
 
-    state check_width() {
+    machine check_width() {
         transition source.len - cursor >= 2 {
             true -> check_open()
             _ -> self.fail_stage()
         }
     }
 
-    state check_open() {
+    machine check_open() {
         transition (source[cursor] == '/') && (source[cursor + 1] == '/') {
             true -> begin()
             _ -> self.fail_stage()
         }
     }
 
-    state begin() {
+    machine begin() {
         self.token_start = cursor;
         transition true {
             true -> scan(cursor + 2)
         }
     }
 
-    state scan(index: i32) {
+    machine scan(index: i32) {
         transition index < source.len {
             true -> newline(index)
             _ -> finish(index)
         }
     }
 
-    state newline(index: i32) {
+    machine newline(index: i32) {
         transition source[index] {
             '\n' -> consume_newline(index)
             _ -> scan(index + 1)
         }
     }
 
-    state consume_newline(index: i32) {
+    machine consume_newline(index: i32) {
         self.token_kind = OmegaTokenKind::LineComment;
         self.token_end = index;
         self.next_cursor = index + 1;
         self.has_token = 1;
     }
 
-    state finish(index: i32) {
+    machine finish(index: i32) {
         self.emit(OmegaTokenKind::LineComment, index);
     }
 }
@@ -415,74 +415,74 @@ machine OmegaLexScan::scan_block_comment(
         _ -> self.fail_stage()
     }
 
-    state check_extent() {
+    machine check_extent() {
         transition cursor < source.len {
             true -> check_width()
             _ -> self.fail_stage()
         }
     }
 
-    state check_width() {
+    machine check_width() {
         transition source.len - cursor >= 2 {
             true -> check_open()
             _ -> self.fail_stage()
         }
     }
 
-    state check_open() {
+    machine check_open() {
         transition (source[cursor] == '/') && (source[cursor + 1] == '*') {
             true -> begin()
             _ -> self.fail_stage()
         }
     }
 
-    state begin() {
+    machine begin() {
         self.token_start = cursor;
         transition true {
             true -> scan(cursor + 2, 1)
         }
     }
 
-    state scan(index: i32, depth: i32) {
+    machine scan(index: i32, depth: i32) {
         transition index < source.len {
             true -> pair_extent(index, depth)
             _ -> unterminated()
         }
     }
 
-    state pair_extent(index: i32, depth: i32) {
+    machine pair_extent(index: i32, depth: i32) {
         transition source.len - index >= 2 {
             true -> open(index, depth)
             _ -> scan(index + 1, depth)
         }
     }
 
-    state open(index: i32, depth: i32) {
+    machine open(index: i32, depth: i32) {
         transition (source[index] == '/') && (source[index + 1] == '*') {
             true -> scan(index + 2, depth + 1)
             _ -> close(index, depth)
         }
     }
 
-    state close(index: i32, depth: i32) {
+    machine close(index: i32, depth: i32) {
         transition (source[index] == '*') && (source[index + 1] == '/') {
             true -> close_depth(index, depth)
             _ -> scan(index + 1, depth)
         }
     }
 
-    state close_depth(index: i32, depth: i32) {
+    machine close_depth(index: i32, depth: i32) {
         transition depth {
             1 -> finish(index + 2)
             _ -> scan(index + 2, depth - 1)
         }
     }
 
-    state finish(index: i32) {
+    machine finish(index: i32) {
         self.emit(OmegaTokenKind::BlockComment, index);
     }
 
-    state unterminated() {
+    machine unterminated() {
         self.reject(
             OmegaLexDiagnosticCode::UnterminatedBlockComment,
             self.token_start,
@@ -501,21 +501,21 @@ machine OmegaLexScan::scan_string(
         _ -> self.fail_stage()
     }
 
-    state check_extent() {
+    machine check_extent() {
         transition cursor < source.len {
             true -> check_quote()
             _ -> self.fail_stage()
         }
     }
 
-    state check_quote() {
+    machine check_quote() {
         transition source[cursor] {
             '\"' -> begin()
             _ -> self.fail_stage()
         }
     }
 
-    state begin() {
+    machine begin() {
         self.token_start = cursor;
         self.decoded_length = 0;
         transition true {
@@ -523,14 +523,14 @@ machine OmegaLexScan::scan_string(
         }
     }
 
-    state scan(index: i32) {
+    machine scan(index: i32) {
         transition index < source.len {
             true -> classify(index)
             _ -> unterminated()
         }
     }
 
-    state classify(index: i32) {
+    machine classify(index: i32) {
         transition source[index] {
             '\"' -> finish(index + 1)
             '\n' -> outside_line(index)
@@ -540,21 +540,21 @@ machine OmegaLexScan::scan_string(
         }
     }
 
-    state copy(index: i32) {
+    machine copy(index: i32) {
         self.decoded_length = self.decoded_length + 1;
         transition true {
             true -> scan(index + 1)
         }
     }
 
-    state escape_extent(index: i32) {
+    machine escape_extent(index: i32) {
         transition source.len - index >= 2 {
             true -> escape(index)
             _ -> unterminated_escape()
         }
     }
 
-    state escape(index: i32) {
+    machine escape(index: i32) {
         transition source[index + 1] {
             '\"' -> simple_escape(index)
             '\\' -> simple_escape(index)
@@ -568,21 +568,21 @@ machine OmegaLexScan::scan_string(
         }
     }
 
-    state simple_escape(index: i32) {
+    machine simple_escape(index: i32) {
         self.decoded_length = self.decoded_length + 1;
         transition true {
             true -> scan(index + 2)
         }
     }
 
-    state hex_extent(index: i32) {
+    machine hex_extent(index: i32) {
         transition source.len - index >= 4 {
             true -> hex_first(index)
             _ -> hex_unterminated(index)
         }
     }
 
-    state hex_first(index: i32) {
+    machine hex_first(index: i32) {
         let first: i32 = omega_hex_value(source[index + 2]);
         transition first >= 0 {
             true -> hex_second(index)
@@ -590,7 +590,7 @@ machine OmegaLexScan::scan_string(
         }
     }
 
-    state hex_second(index: i32) {
+    machine hex_second(index: i32) {
         let second: i32 = omega_hex_value(source[index + 3]);
         transition second >= 0 {
             true -> hex_emit(index)
@@ -598,18 +598,18 @@ machine OmegaLexScan::scan_string(
         }
     }
 
-    state hex_emit(index: i32) {
+    machine hex_emit(index: i32) {
         self.decoded_length = self.decoded_length + 1;
         transition true {
             true -> scan(index + 4)
         }
     }
 
-    state finish(index: i32) {
+    machine finish(index: i32) {
         self.emit(OmegaTokenKind::StringLiteral, index);
     }
 
-    state unterminated() {
+    machine unterminated() {
         self.reject(
             OmegaLexDiagnosticCode::UnterminatedStringLiteral,
             self.token_start,
@@ -617,7 +617,7 @@ machine OmegaLexScan::scan_string(
         );
     }
 
-    state unterminated_escape() {
+    machine unterminated_escape() {
         self.reject(
             OmegaLexDiagnosticCode::UnterminatedStringEscape,
             self.token_start,
@@ -625,7 +625,7 @@ machine OmegaLexScan::scan_string(
         );
     }
 
-    state unsupported_escape(index: i32) {
+    machine unsupported_escape(index: i32) {
         self.reject(
             OmegaLexDiagnosticCode::UnsupportedEscape,
             index,
@@ -633,7 +633,7 @@ machine OmegaLexScan::scan_string(
         );
     }
 
-    state hex_unterminated(index: i32) {
+    machine hex_unterminated(index: i32) {
         self.reject(
             OmegaLexDiagnosticCode::UnterminatedHexEscape,
             index,
@@ -641,7 +641,7 @@ machine OmegaLexScan::scan_string(
         );
     }
 
-    state hex_invalid_first(index: i32) {
+    machine hex_invalid_first(index: i32) {
         self.reject(
             OmegaLexDiagnosticCode::InvalidHexEscapeDigit,
             index + 2,
@@ -649,7 +649,7 @@ machine OmegaLexScan::scan_string(
         );
     }
 
-    state hex_invalid_second(index: i32) {
+    machine hex_invalid_second(index: i32) {
         self.reject(
             OmegaLexDiagnosticCode::InvalidHexEscapeDigit,
             index + 3,
@@ -657,7 +657,7 @@ machine OmegaLexScan::scan_string(
         );
     }
 
-    state outside_escape(index: i32) {
+    machine outside_escape(index: i32) {
         self.reject(
             OmegaLexDiagnosticCode::OutsideLexicalProfile,
             index,
@@ -665,7 +665,7 @@ machine OmegaLexScan::scan_string(
         );
     }
 
-    state outside_line(index: i32) {
+    machine outside_line(index: i32) {
         self.reject(
             OmegaLexDiagnosticCode::OutsideLexicalProfile,
             index,
@@ -685,42 +685,42 @@ machine OmegaLexScan::consume_digits(
         _ -> self.fail_stage()
     }
 
-    state check_extent() {
+    machine check_extent() {
         transition cursor <= source.len {
             true -> scan(cursor)
             _ -> self.fail_stage()
         }
     }
 
-    state scan(index: i32) {
+    machine scan(index: i32) {
         transition index < source.len {
             true -> classify(index)
             _ -> finish(index)
         }
     }
 
-    state classify(index: i32) {
+    machine classify(index: i32) {
         transition source[index] {
             '_' -> scan(index + 1)
             _ -> digit(index)
         }
     }
 
-    state digit(index: i32) {
+    machine digit(index: i32) {
         transition omega_digit_in_base(source[index], self.numeric_base) {
             1 -> consume(index)
             _ -> finish(index)
         }
     }
 
-    state consume(index: i32) {
+    machine consume(index: i32) {
         self.predicate_result = 1;
         transition true {
             true -> scan(index + 1)
         }
     }
 
-    state finish(index: i32) {
+    machine finish(index: i32) {
         self.next_cursor = index;
     }
 }
@@ -736,28 +736,28 @@ machine OmegaLexScan::consume_suffix(
         _ -> self.fail_stage()
     }
 
-    state check_extent() {
+    machine check_extent() {
         transition cursor <= source.len {
             true -> check_end()
             _ -> self.fail_stage()
         }
     }
 
-    state check_end() {
+    machine check_end() {
         transition cursor < source.len {
             true -> first(cursor)
             _ -> finish(cursor)
         }
     }
 
-    state first(index: i32) {
+    machine first(index: i32) {
         transition omega_is_identifier_start(source[index]) {
             1 -> consume(index)
             _ -> finish(index)
         }
     }
 
-    state consume(index: i32) {
+    machine consume(index: i32) {
         self.numeric_suffix_start = index;
         self.numeric_has_suffix = 1;
         transition true {
@@ -765,21 +765,21 @@ machine OmegaLexScan::consume_suffix(
         }
     }
 
-    state rest(index: i32) {
+    machine rest(index: i32) {
         transition index < source.len {
             true -> continue_suffix(index)
             _ -> finish(index)
         }
     }
 
-    state continue_suffix(index: i32) {
+    machine continue_suffix(index: i32) {
         transition omega_is_identifier_continue(source[index]) {
             1 -> rest(index + 1)
             _ -> finish(index)
         }
     }
 
-    state finish(index: i32) {
+    machine finish(index: i32) {
         self.next_cursor = index;
     }
 }
@@ -794,49 +794,49 @@ machine OmegaLexScan::dot_starts_float(
         _ -> invalid()
     }
 
-    state check_extent() {
+    machine check_extent() {
         transition cursor < source.len {
             true -> check_dot()
             _ -> invalid()
         }
     }
 
-    state check_dot() {
+    machine check_dot() {
         transition source[cursor] {
             '.' -> check_next()
             _ -> invalid()
         }
     }
 
-    state check_next() {
+    machine check_next() {
         transition source.len - cursor >= 2 {
             true -> classify(source[cursor + 1])
             _ -> return 1
         }
     }
 
-    state classify(next: i32) {
+    machine classify(next: i32) {
         transition (next >= '0') && (next <= '9') {
             true -> return 1
             _ -> dot(next)
         }
     }
 
-    state dot(next: i32) {
+    machine dot(next: i32) {
         transition next {
             '.' -> return 0
             _ -> identifier(next)
         }
     }
 
-    state identifier(next: i32) {
+    machine identifier(next: i32) {
         transition omega_is_identifier_start(next) {
             1 -> return 0
             _ -> return 1
         }
     }
 
-    state invalid() {
+    machine invalid() {
         self.fail_stage();
         return 0;
     }
@@ -852,14 +852,14 @@ machine OmegaLexScan::scan_number(
         _ -> self.fail_stage()
     }
 
-    state check_extent() {
+    machine check_extent() {
         transition cursor < source.len {
             true -> classify_first()
             _ -> self.fail_stage()
         }
     }
 
-    state classify_first() {
+    machine classify_first() {
         let first: i32 = source[cursor];
         transition first {
             '.' -> check_leading_dot()
@@ -867,14 +867,14 @@ machine OmegaLexScan::scan_number(
         }
     }
 
-    state check_leading_dot() {
+    machine check_leading_dot() {
         transition source.len - cursor >= 2 {
             true -> check_leading_digit()
             _ -> self.fail_stage()
         }
     }
 
-    state check_leading_digit() {
+    machine check_leading_digit() {
         let next: i32 = source[cursor + 1];
         transition (next >= '0') && (next <= '9') {
             true -> begin()
@@ -882,14 +882,14 @@ machine OmegaLexScan::scan_number(
         }
     }
 
-    state check_digit(first: i32) {
+    machine check_digit(first: i32) {
         transition (first >= 48) && (first <= 57) {
             true -> begin()
             _ -> self.fail_stage()
         }
     }
 
-    state begin() {
+    machine begin() {
         self.token_start = cursor;
         self.numeric_base = OmegaNumericBase::Decimal;
         self.numeric_empty_digits = 0;
@@ -902,7 +902,7 @@ machine OmegaLexScan::scan_number(
         }
     }
 
-    state leading_dot(index: i32) {
+    machine leading_dot(index: i32) {
         self.token_kind = OmegaTokenKind::Float;
         self.consume_digits(source, index + 1);
         transition true {
@@ -910,7 +910,7 @@ machine OmegaLexScan::scan_number(
         }
     }
 
-    state integer_begin(index: i32) {
+    machine integer_begin(index: i32) {
         self.token_kind = OmegaTokenKind::Integer;
         transition source[index] {
             '0' -> prefix_bound(index + 1)
@@ -918,14 +918,14 @@ machine OmegaLexScan::scan_number(
         }
     }
 
-    state prefix_bound(index: i32) {
+    machine prefix_bound(index: i32) {
         transition index < source.len {
             true -> prefix(index)
             _ -> dot_check(index)
         }
     }
 
-    state prefix(index: i32) {
+    machine prefix(index: i32) {
         transition source[index] {
             'b' -> binary_prefix(index + 1)
             'B' -> binary_prefix(index + 1)
@@ -937,28 +937,28 @@ machine OmegaLexScan::scan_number(
         }
     }
 
-    state binary_prefix(index: i32) {
+    machine binary_prefix(index: i32) {
         self.numeric_base = OmegaNumericBase::Binary;
         transition true {
             true -> based_digits(index)
         }
     }
 
-    state octal_prefix(index: i32) {
+    machine octal_prefix(index: i32) {
         self.numeric_base = OmegaNumericBase::Octal;
         transition true {
             true -> based_digits(index)
         }
     }
 
-    state hex_prefix(index: i32) {
+    machine hex_prefix(index: i32) {
         self.numeric_base = OmegaNumericBase::Hexadecimal;
         transition true {
             true -> based_digits(index)
         }
     }
 
-    state based_digits(index: i32) {
+    machine based_digits(index: i32) {
         self.consume_digits(source, index);
         transition self.predicate_result {
             1 -> based_suffix(self.next_cursor)
@@ -966,49 +966,49 @@ machine OmegaLexScan::scan_number(
         }
     }
 
-    state empty_based_suffix(index: i32) {
+    machine empty_based_suffix(index: i32) {
         self.numeric_empty_digits = 1;
         transition true {
             true -> based_suffix(index)
         }
     }
 
-    state based_suffix(index: i32) {
+    machine based_suffix(index: i32) {
         self.consume_suffix(source, index);
         transition true {
             true -> finish_integer(self.next_cursor)
         }
     }
 
-    state decimal_digits(index: i32) {
+    machine decimal_digits(index: i32) {
         self.consume_digits(source, index);
         transition true {
             true -> dot_check(self.next_cursor)
         }
     }
 
-    state dot_check(index: i32) {
+    machine dot_check(index: i32) {
         transition index < source.len {
             true -> dot_byte(index)
             _ -> exponent_check(index)
         }
     }
 
-    state dot_byte(index: i32) {
+    machine dot_byte(index: i32) {
         transition source[index] {
             '.' -> dot_decision(index)
             _ -> exponent_check(index)
         }
     }
 
-    state dot_decision(index: i32) {
+    machine dot_decision(index: i32) {
         transition self.dot_starts_float(source, index) {
             1 -> dot_consume(index + 1)
             _ -> exponent_check(index)
         }
     }
 
-    state dot_consume(index: i32) {
+    machine dot_consume(index: i32) {
         self.token_kind = OmegaTokenKind::Float;
         self.consume_digits(source, index);
         transition true {
@@ -1016,21 +1016,21 @@ machine OmegaLexScan::scan_number(
         }
     }
 
-    state exponent_check(index: i32) {
+    machine exponent_check(index: i32) {
         transition self.numeric_base {
             OmegaNumericBase::Decimal -> exponent_extent(index)
             _ -> suffix(index)
         }
     }
 
-    state exponent_extent(index: i32) {
+    machine exponent_extent(index: i32) {
         transition index < source.len {
             true -> exponent_byte(index)
             _ -> suffix(index)
         }
     }
 
-    state exponent_byte(index: i32) {
+    machine exponent_byte(index: i32) {
         transition source[index] {
             'e' -> exponent_begin(index + 1)
             'E' -> exponent_begin(index + 1)
@@ -1038,7 +1038,7 @@ machine OmegaLexScan::scan_number(
         }
     }
 
-    state exponent_begin(index: i32) {
+    machine exponent_begin(index: i32) {
         self.token_kind = OmegaTokenKind::Float;
         self.numeric_has_exponent = 1;
         transition index < source.len {
@@ -1047,7 +1047,7 @@ machine OmegaLexScan::scan_number(
         }
     }
 
-    state exponent_sign(index: i32) {
+    machine exponent_sign(index: i32) {
         transition source[index] {
             '+' -> exponent_digits(index + 1)
             '-' -> exponent_digits(index + 1)
@@ -1055,7 +1055,7 @@ machine OmegaLexScan::scan_number(
         }
     }
 
-    state exponent_digits(index: i32) {
+    machine exponent_digits(index: i32) {
         self.numeric_base = OmegaNumericBase::Decimal;
         self.consume_digits(source, index);
         transition self.predicate_result {
@@ -1064,14 +1064,14 @@ machine OmegaLexScan::scan_number(
         }
     }
 
-    state empty_exponent(index: i32) {
+    machine empty_exponent(index: i32) {
         self.numeric_empty_exponent = 1;
         transition true {
             true -> suffix(index)
         }
     }
 
-    state suffix(index: i32) {
+    machine suffix(index: i32) {
         self.consume_suffix(source, index);
         transition self.token_kind {
             OmegaTokenKind::Float -> finish_float(self.next_cursor)
@@ -1079,11 +1079,11 @@ machine OmegaLexScan::scan_number(
         }
     }
 
-    state finish_float(index: i32) {
+    machine finish_float(index: i32) {
         self.emit(OmegaTokenKind::Float, index);
     }
 
-    state finish_integer(index: i32) {
+    machine finish_integer(index: i32) {
         self.emit(OmegaTokenKind::Integer, index);
     }
 }
@@ -1098,28 +1098,28 @@ machine OmegaLexScan::set_punctuation(
         _ -> self.fail_stage()
     }
 
-    state check_length() {
+    machine check_length() {
         transition length <= 3 {
             true -> check_start()
             _ -> self.fail_stage()
         }
     }
 
-    state check_start() {
+    machine check_start() {
         transition self.token_start >= 0 {
             true -> check_sum()
             _ -> self.fail_stage()
         }
     }
 
-    state check_sum() {
+    machine check_sum() {
         transition self.token_start <= 2147483647 - length {
             true -> commit()
             _ -> self.fail_stage()
         }
     }
 
-    state commit() {
+    machine commit() {
         self.punctuation = punctuation;
         self.emit(OmegaTokenKind::Punctuation, self.token_start + length);
     }
@@ -1135,14 +1135,14 @@ machine OmegaLexScan::scan_punctuation(
         _ -> self.fail_stage()
     }
 
-    state check_extent() {
+    machine check_extent() {
         transition cursor < source.len {
             true -> begin()
             _ -> self.fail_stage()
         }
     }
 
-    state begin() {
+    machine begin() {
         self.token_start = cursor;
         let first: i32 = source[cursor];
         transition source.len - cursor {
@@ -1152,13 +1152,13 @@ machine OmegaLexScan::scan_punctuation(
         }
     }
 
-    state second(first: i32) {
+    machine second(first: i32) {
         transition true {
             true -> classify(first, source[self.token_start + 1], -1)
         }
     }
 
-    state third(first: i32) {
+    machine third(first: i32) {
         transition true {
             true -> classify(
                 first,
@@ -1168,7 +1168,7 @@ machine OmegaLexScan::scan_punctuation(
         }
     }
 
-    state classify(first: i32, second: i32, third: i32) {
+    machine classify(first: i32, second: i32, third: i32) {
         transition first {
             '&' -> ampersand(second)
             '$' -> self.set_punctuation(OmegaPunctuationKind::Dollar, 1)
@@ -1203,56 +1203,56 @@ machine OmegaLexScan::scan_punctuation(
         }
     }
 
-    state ampersand(second: i32) {
+    machine ampersand(second: i32) {
         transition second {
             '&' -> self.set_punctuation(OmegaPunctuationKind::AndAnd, 2)
             _ -> self.set_punctuation(OmegaPunctuationKind::Ampersand, 1)
         }
     }
 
-    state asterisk(second: i32) {
+    machine asterisk(second: i32) {
         transition second {
             '=' -> self.set_punctuation(OmegaPunctuationKind::AsteriskEqual, 2)
             _ -> self.set_punctuation(OmegaPunctuationKind::Asterisk, 1)
         }
     }
 
-    state colon(second: i32) {
+    machine colon(second: i32) {
         transition second {
             ':' -> self.set_punctuation(OmegaPunctuationKind::ColonColon, 2)
             _ -> self.set_punctuation(OmegaPunctuationKind::Colon, 1)
         }
     }
 
-    state dot(second: i32, third: i32) {
+    machine dot(second: i32, third: i32) {
         transition second {
             '.' -> dotdot(third)
             _ -> self.set_punctuation(OmegaPunctuationKind::Dot, 1)
         }
     }
 
-    state dotdot(third: i32) {
+    machine dotdot(third: i32) {
         transition third {
             '=' -> self.set_punctuation(OmegaPunctuationKind::DotDotEqual, 3)
             _ -> self.set_punctuation(OmegaPunctuationKind::DotDot, 2)
         }
     }
 
-    state equal(second: i32) {
+    machine equal(second: i32) {
         transition second {
             '=' -> self.set_punctuation(OmegaPunctuationKind::EqualEqual, 2)
             _ -> self.set_punctuation(OmegaPunctuationKind::Equal, 1)
         }
     }
 
-    state exclamation(second: i32) {
+    machine exclamation(second: i32) {
         transition second {
             '=' -> self.set_punctuation(OmegaPunctuationKind::ExclamationEqual, 2)
             _ -> self.set_punctuation(OmegaPunctuationKind::Exclamation, 1)
         }
     }
 
-    state greater(second: i32) {
+    machine greater(second: i32) {
         transition second {
             '>' -> self.set_punctuation(OmegaPunctuationKind::GreaterGreater, 2)
             '=' -> self.set_punctuation(OmegaPunctuationKind::GreaterEqual, 2)
@@ -1260,7 +1260,7 @@ machine OmegaLexScan::scan_punctuation(
         }
     }
 
-    state less(second: i32) {
+    machine less(second: i32) {
         transition second {
             '<' -> self.set_punctuation(OmegaPunctuationKind::LessLess, 2)
             '=' -> self.set_punctuation(OmegaPunctuationKind::LessEqual, 2)
@@ -1268,7 +1268,7 @@ machine OmegaLexScan::scan_punctuation(
         }
     }
 
-    state minus(second: i32) {
+    machine minus(second: i32) {
         transition second {
             '>' -> self.set_punctuation(OmegaPunctuationKind::Arrow, 2)
             '=' -> self.set_punctuation(OmegaPunctuationKind::MinusEqual, 2)
@@ -1276,35 +1276,35 @@ machine OmegaLexScan::scan_punctuation(
         }
     }
 
-    state percent(second: i32) {
+    machine percent(second: i32) {
         transition second {
             '=' -> self.set_punctuation(OmegaPunctuationKind::PercentEqual, 2)
             _ -> self.set_punctuation(OmegaPunctuationKind::Percent, 1)
         }
     }
 
-    state pipe(second: i32) {
+    machine pipe(second: i32) {
         transition second {
             '|' -> self.set_punctuation(OmegaPunctuationKind::PipePipe, 2)
             _ -> self.set_punctuation(OmegaPunctuationKind::Pipe, 1)
         }
     }
 
-    state plus(second: i32) {
+    machine plus(second: i32) {
         transition second {
             '=' -> self.set_punctuation(OmegaPunctuationKind::PlusEqual, 2)
             _ -> self.set_punctuation(OmegaPunctuationKind::Plus, 1)
         }
     }
 
-    state slash(second: i32) {
+    machine slash(second: i32) {
         transition second {
             '=' -> self.set_punctuation(OmegaPunctuationKind::SlashEqual, 2)
             _ -> self.set_punctuation(OmegaPunctuationKind::Slash, 1)
         }
     }
 
-    state unsupported() {
+    machine unsupported() {
         self.reject(
             OmegaLexDiagnosticCode::OutsideLexicalProfile,
             self.token_start,
@@ -1319,14 +1319,14 @@ machine omega_utf8_lead_width(byte: i32) -> i32 {
         _ -> two()
     }
 
-    state two() {
+    machine two() {
         transition byte <= 223 {
             true -> return 2
             _ -> three()
         }
     }
 
-    state three() {
+    machine three() {
         transition byte <= 239 {
             true -> return 3
             _ -> return 4
@@ -1344,28 +1344,28 @@ machine OmegaLexScan::raw_candidate_end(
         _ -> invalid()
     }
 
-    state check_extent() {
+    machine check_extent() {
         transition cursor < source.len {
             true -> check_raw()
             _ -> invalid()
         }
     }
 
-    state check_raw() {
+    machine check_raw() {
         transition source[cursor] {
             'r' -> scan(cursor + 1)
             _ -> invalid()
         }
     }
 
-    state scan(index: i32) {
+    machine scan(index: i32) {
         transition index < source.len {
             true -> classify(index)
             _ -> return -1
         }
     }
 
-    state classify(index: i32) {
+    machine classify(index: i32) {
         transition source[index] {
             '#' -> scan(index + 1)
             '\"' -> return index + 1
@@ -1373,7 +1373,7 @@ machine OmegaLexScan::raw_candidate_end(
         }
     }
 
-    state invalid() {
+    machine invalid() {
         self.fail_stage();
         return -1;
     }
@@ -1395,21 +1395,21 @@ machine OmegaLexScan::scan_preflighted_stage(
         _ -> internal()
     }
 
-    state check_high() {
+    machine check_high() {
         transition cursor <= source.len {
             true -> check_end()
             _ -> internal()
         }
     }
 
-    state check_end() {
+    machine check_end() {
         transition cursor < source.len {
             true -> first()
             _ -> return
         }
     }
 
-    state first() {
+    machine first() {
         let byte: i32 = source[cursor];
         transition byte >= 128 {
             true -> outside_non_ascii(byte)
@@ -1417,21 +1417,21 @@ machine OmegaLexScan::scan_preflighted_stage(
         }
     }
 
-    state outside_non_ascii(byte: i32) {
+    machine outside_non_ascii(byte: i32) {
         transition byte >= 194 {
             true -> check_scalar_ceiling(byte)
             _ -> internal()
         }
     }
 
-    state check_scalar_ceiling(byte: i32) {
+    machine check_scalar_ceiling(byte: i32) {
         transition byte <= 244 {
             true -> check_scalar_extent(byte)
             _ -> internal()
         }
     }
 
-    state check_scalar_extent(byte: i32) {
+    machine check_scalar_extent(byte: i32) {
         let width: i32 = omega_utf8_lead_width(byte);
         transition width <= source.len - cursor {
             true -> outside_scalar(width)
@@ -1439,7 +1439,7 @@ machine OmegaLexScan::scan_preflighted_stage(
         }
     }
 
-    state outside_scalar(width: i32) {
+    machine outside_scalar(width: i32) {
         self.reject(
             OmegaLexDiagnosticCode::OutsideLexicalProfile,
             cursor,
@@ -1447,21 +1447,21 @@ machine OmegaLexScan::scan_preflighted_stage(
         );
     }
 
-    state whitespace(byte: i32) {
+    machine whitespace(byte: i32) {
         transition omega_is_whitespace(byte) {
             1 -> self.scan_whitespace(source, cursor)
             _ -> comment_extent(byte)
         }
     }
 
-    state comment_extent(byte: i32) {
+    machine comment_extent(byte: i32) {
         transition (byte == '/') && (source.len - cursor >= 2) {
             true -> comment_second()
             _ -> raw(byte)
         }
     }
 
-    state comment_second() {
+    machine comment_second() {
         transition source[cursor + 1] {
             '/' -> self.scan_line_comment(source, cursor)
             '*' -> self.scan_block_comment(source, cursor)
@@ -1469,14 +1469,14 @@ machine OmegaLexScan::scan_preflighted_stage(
         }
     }
 
-    state raw(byte: i32) {
+    machine raw(byte: i32) {
         transition byte {
             'r' -> raw_candidate()
             _ -> identifier(byte)
         }
     }
 
-    state raw_candidate() {
+    machine raw_candidate() {
         let end: i32 = self.raw_candidate_end(source, cursor);
         transition end >= 0 {
             true -> raw_reject(end)
@@ -1484,7 +1484,7 @@ machine OmegaLexScan::scan_preflighted_stage(
         }
     }
 
-    state raw_reject(end: i32) {
+    machine raw_reject(end: i32) {
         self.reject(
             OmegaLexDiagnosticCode::OutsideLexicalProfile,
             cursor,
@@ -1492,28 +1492,28 @@ machine OmegaLexScan::scan_preflighted_stage(
         );
     }
 
-    state identifier(byte: i32) {
+    machine identifier(byte: i32) {
         transition omega_is_identifier_start(byte) {
             1 -> self.scan_identifier(source, cursor)
             _ -> number(byte)
         }
     }
 
-    state number(byte: i32) {
+    machine number(byte: i32) {
         transition (byte >= '0') && (byte <= '9') {
             true -> self.scan_number(source, cursor)
             _ -> leading_dot(byte)
         }
     }
 
-    state leading_dot(byte: i32) {
+    machine leading_dot(byte: i32) {
         transition (byte == '.') && (source.len - cursor >= 2) {
             true -> leading_dot_second()
             _ -> string(byte)
         }
     }
 
-    state leading_dot_second() {
+    machine leading_dot_second() {
         let next: i32 = source[cursor + 1];
         transition (next >= '0') && (next <= '9') {
             true -> self.scan_number(source, cursor)
@@ -1521,14 +1521,14 @@ machine OmegaLexScan::scan_preflighted_stage(
         }
     }
 
-    state string(byte: i32) {
+    machine string(byte: i32) {
         transition byte {
             '\"' -> self.scan_string(source, cursor)
             _ -> self.scan_punctuation(source, cursor)
         }
     }
 
-    state internal() {
+    machine internal() {
         self.fail_stage();
     }
 }
@@ -1547,11 +1547,11 @@ machine OmegaLexScan::scan_at(
         _ -> invalid_utf8()
     }
 
-    state scan_validated() {
+    machine scan_validated() {
         self.scan_preflighted_stage(source, cursor);
     }
 
-    state invalid_utf8() {
+    machine invalid_utf8() {
         self.reject(
             OmegaLexDiagnosticCode::InvalidUtf8,
             self.utf8.error_offset,
@@ -1573,14 +1573,14 @@ machine OmegaLexScan::validate_lexical(
         _ -> invalid_utf8()
     }
 
-    state scan(cursor: i32) {
+    machine scan(cursor: i32) {
         transition cursor < source.len {
             true -> token(cursor)
             _ -> complete()
         }
     }
 
-    state token(cursor: i32) {
+    machine token(cursor: i32) {
         self.scan_preflighted_stage(source, cursor);
         transition self.accepted {
             1 -> check_progress(cursor)
@@ -1588,18 +1588,18 @@ machine OmegaLexScan::validate_lexical(
         }
     }
 
-    state check_progress(cursor: i32) {
+    machine check_progress(cursor: i32) {
         transition (self.has_token == 1) && (self.next_cursor > cursor) {
             true -> scan(self.next_cursor)
             _ -> internal()
         }
     }
 
-    state complete() {
+    machine complete() {
         self.reset(source.len);
     }
 
-    state invalid_utf8() {
+    machine invalid_utf8() {
         self.reject(
             OmegaLexDiagnosticCode::InvalidUtf8,
             self.utf8.error_offset,
@@ -1607,7 +1607,7 @@ machine OmegaLexScan::validate_lexical(
         );
     }
 
-    state internal() {
+    machine internal() {
         self.fail_stage();
     }
 }

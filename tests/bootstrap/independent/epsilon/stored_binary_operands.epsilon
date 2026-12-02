@@ -12,7 +12,7 @@ machine Main::main(&mut self) {
         2 -> fail_right()
         _ -> bad_boolean()
     }
-    state normal() {
+    machine normal() {
         let value: i32 = 0;
         value = 40;
         self.console.write_byte(self.mark() + (1));
@@ -24,17 +24,17 @@ machine Main::main(&mut self) {
         self.console.write_byte(self.count);
         self.console.exit_process(42);
     }
-    state fail_left() {
+    machine fail_left() {
         self.console.write_byte(84);
         self.console.write_byte((10 / 0) + self.mark());
         self.console.exit_process(99);
     }
-    state fail_right() {
+    machine fail_right() {
         self.console.write_byte(84);
         self.console.write_byte(self.mark() / (0));
         self.console.exit_process(99);
     }
-    state bad_boolean() {
+    machine bad_boolean() {
         self.console.write_byte(84);
         self.console.write_byte((2) && self.mark());
         self.console.exit_process(99);
