@@ -515,3 +515,57 @@ machine build(builder: @mutable BuildPlan) {{
         String::from_utf8_lossy(&native.stderr)
     );
 }
+
+#[test]
+fn saved_case_predicate_survives_separate_consumption() {
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../samples/cli/facts/core/saved_case_predicate");
+    let consumer = TemporaryDirectory::create("saved-case-consumer", false).unwrap();
+    let publish = |case: &str, name: &str| {
+        let producer = TemporaryDirectory::create("saved-case-producer", false).unwrap();
+        for file in ["build.omg", "main.omg"] {
+            fs::copy(fixture.join(case).join(file), producer.path().join(file)).unwrap();
+        }
+        let artifact = consumer.path().join(name);
+        let result = project::omega(
+            producer.path(),
+            &[
+                "--emit-psi",
+                artifact.to_str().unwrap(),
+                "--target",
+                "linux_x86_64",
+                "build.omg",
+            ],
+        );
+        let source = producer.path().to_owned();
+        drop(producer);
+        assert!(!source.exists());
+        result
+    };
+
+    let positive = publish("local", "product.psi");
+    assert!(positive.status.success(), "{positive:?}");
+    let run = std::process::Command::new(env!("CARGO_BIN_EXE_omega"))
+        .current_dir(consumer.path())
+        .env("OMEGA_LIBRARY_ROOT", consumer.path().join("absent-library"))
+        .args(["run", "--target", "linux_x86_64", "product.psi"])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    assert!(run.status.success() && run.stdout.is_empty(), "{run:?}");
+    assert!(
+        String::from_utf8_lossy(&run.stderr)
+            .lines()
+            .any(|line| line == "Psi exit 0"),
+        "{run:?}"
+    );
+
+    let negative = publish("invalid_local", "invalid.psi");
+    let errors = String::from_utf8_lossy(&negative.stderr);
+    assert!(!negative.status.success(), "{negative:?}");
+    assert!(
+        errors.contains("cannot prove selected case for payload access"),
+        "{errors}"
+    );
+    assert!(!consumer.path().join("invalid.psi").exists());
+}
