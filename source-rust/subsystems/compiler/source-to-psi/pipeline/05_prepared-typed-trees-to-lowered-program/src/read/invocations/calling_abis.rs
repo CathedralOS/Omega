@@ -79,12 +79,12 @@ impl Program<'_> {
             for instance in signatures.calling().instances(request).map_err(|errors| {
                 unavailable(entry, format!("calling policy selection: {errors:?}"))
             })? {
-                let supply = *instance
+                let policy = *instance
                     .policy
                     .as_ref()
                     .map_err(|reason| unavailable(entry, reason.clone()))?;
-                let realization = supply
-                    .realization(typed, supply.slot)
+                let realization = policy
+                    .realization(typed)
                     .map_err(|reason| unavailable(entry, reason))?;
                 let boundary = typed
                     .trait_definition_by_symbol(request.boundary)

@@ -8,8 +8,9 @@ pub(crate) mod applications;
 
 pub(crate) use applications::RetainedTraitApplicationFrame;
 pub use applications::{
-    AppliedTraitScope, AppliedTypeReference, GenericBoundRequirement, RetainedTraitScope,
-    SameFamilyIndexDifference, TraitApplicationArguments, TraitApplicationEnvironment,
+    AppliedTraitScope, AppliedTypeReference, GenericBoundRequirement, NamedImplementationArgument,
+    RetainedTraitScope, SameFamilyIndexDifference, TraitApplicationArguments,
+    TraitApplicationEnvironment,
 };
 
 use crate::source_state::name::Identifier;

@@ -141,6 +141,12 @@ pub(crate) fn prepare_selected(
             ]
         })?;
     }
+    // Prepare closed applied generic implementations passed to implementation
+    // binders in trait parent edges and conformance headers before visiting
+    // machines so their specialized member bodies are lowered in turn.
+    // Unserved arguments (such as named constants awaiting Round-1 evaluation)
+    // are deferred on their owning declaration via `report_static_request`.
+    named_conformances::prepare_applied_implementation_arguments(program)?;
     // Each closed quotient application selects its relation and conformance
     // first, so the rows generated for it are visited in turn below.
     quotients::close(program, &mut generated_propositions);

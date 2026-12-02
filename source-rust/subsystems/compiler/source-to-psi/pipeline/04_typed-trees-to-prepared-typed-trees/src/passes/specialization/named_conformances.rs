@@ -136,6 +136,169 @@ pub(super) fn prepare_selected(
     let supplier = operand.supplying_application;
     let owner = operand.owner;
     let record = program.prepare_selected_provider_capture(handle)?;
+    let record = prepare_conformance_capture_bodies(program, owner, supplier, record)?;
+    program
+        .product_operand_applications
+        .get_mut(handle)
+        .implementation = Some(record);
+    Ok(())
+}
+
+/// Prepare every closed applied generic implementation passed as an argument to
+/// an implementation binder in a trait parent edge or conformance header.
+pub(super) fn prepare_applied_implementation_arguments(
+    program: &mut TypedTrees,
+) -> Result<(), Vec<diagnostics::Diagnostic>> {
+    use crate::source_state::data::TypeParameterKind;
+    use crate::source_state::types::TypeReferenceNode;
+
+    let is_implementation_binder =
+        |program: &TypedTrees, declaring_trait: symbols::SymbolHandle, kind: &TypeParameterKind| {
+            match kind {
+                TypeParameterKind::Implementation => true,
+                TypeParameterKind::Const { type_reference } => program
+                    .static_record_schema(*type_reference, declaring_trait)
+                    .is_some(),
+                _ => false,
+            }
+        };
+
+    let mut targets = Vec::new();
+    for trait_def in program.traits() {
+        let owner = trait_def.symbol;
+        for parent in program
+            .trait_requirements(trait_def)
+            .iter()
+            .chain(trait_def.refines.iter())
+        {
+            let Some(parent_def) = program.trait_definition_by_symbol(parent.symbol) else {
+                continue;
+            };
+            let parameters = program.trait_type_parameters(parent_def);
+            let arguments = program
+                .type_reference_table
+                .type_reference_handles(parent.arguments);
+            for (parameter, &argument) in parameters.iter().zip(arguments.iter()) {
+                if !is_implementation_binder(program, parent_def.symbol, &parameter.kind) {
+                    continue;
+                }
+                if let TypeReferenceNode::Generic {
+                    base_symbol,
+                    lifetime_arguments,
+                    ..
+                } = program.type_reference_table.type_reference(argument)
+                    && lifetime_arguments.is_empty()
+                    && program.conformance_by_symbol(*base_symbol).is_some()
+                    && crate::source_state::domain::index_argument_is_closed_with_substitutions(
+                        program,
+                        argument,
+                        &[],
+                    )
+                {
+                    targets.push((owner, *base_symbol, argument));
+                }
+            }
+        }
+    }
+    for conformance in program.conformances() {
+        let owner = conformance.symbol;
+        let Some(trait_def) = program.trait_definition_by_symbol(conformance.trait_symbol) else {
+            continue;
+        };
+        let parameters = program.trait_type_parameters(trait_def);
+        let arguments = program
+            .type_reference_table
+            .type_reference_handles(conformance.arguments);
+        for (parameter, &argument) in parameters.iter().zip(arguments.iter()) {
+            if !is_implementation_binder(program, trait_def.symbol, &parameter.kind) {
+                continue;
+            }
+            if let TypeReferenceNode::Generic {
+                base_symbol,
+                lifetime_arguments,
+                ..
+            } = program.type_reference_table.type_reference(argument)
+                && lifetime_arguments.is_empty()
+                && program.conformance_by_symbol(*base_symbol).is_some()
+                && crate::source_state::domain::index_argument_is_closed_with_substitutions(
+                    program,
+                    argument,
+                    &[],
+                )
+            {
+                targets.push((owner, *base_symbol, argument));
+            }
+        }
+    }
+
+    for (owner, declaration, argument_ref) in targets {
+        if let Err(stop) =
+            prepare_one_applied_implementation_argument(program, owner, declaration, argument_ref)
+        {
+            let span = program
+                .symbols
+                .symbol_source_span(owner)
+                .unwrap_or_default();
+            super::report_static_request(program, owner, stop, span, false)?;
+        }
+    }
+    Ok(())
+}
+
+fn prepare_one_applied_implementation_argument(
+    program: &mut TypedTrees,
+    owner: symbols::SymbolHandle,
+    declaration: symbols::SymbolHandle,
+    argument_ref: crate::source_state::types::TypeReferenceHandle,
+) -> Served<()> {
+    use crate::source_state::types::TypeReferenceNode;
+
+    let TypeReferenceNode::Generic { arguments, .. } =
+        program.type_reference_table.type_reference(argument_ref)
+    else {
+        return Ok(());
+    };
+    let type_arg_handles = program
+        .type_reference_table
+        .type_reference_handles(*arguments)
+        .to_vec();
+    let static_arg = program
+        .static_operand_from_type_reference(argument_ref)
+        .map_err(unserved)?;
+    let definition = program
+        .conformance_by_symbol(declaration)
+        .ok_or_else(|| unserved("applied implementation lost its declaration"))?;
+    let scope_env =
+        crate::source_state::trait_definition::AppliedTraitScope::from_conformance_application(
+            program,
+            definition,
+            crate::source_state::trait_definition::TraitApplicationArguments {
+                lexical_owner: owner,
+                enclosing_data_applications: &[],
+                arguments: &type_arg_handles,
+                lifetimes: &[],
+            },
+        )
+        .ok_or_else(|| unserved("applied implementation has no complete trait scope"))?
+        .environment();
+    let scope = scope_env.retain(program).map_err(unserved)?;
+    let record =
+        program.prepare_conformance_application_capture(declaration, owner, scope, &static_arg)?;
+    prepare_conformance_capture_bodies(
+        program,
+        owner,
+        crate::source_state::static_applications::StaticMachineApplicationHandle::invalid(),
+        record,
+    )?;
+    Ok(())
+}
+
+fn prepare_conformance_capture_bodies(
+    program: &mut TypedTrees,
+    owner: symbols::SymbolHandle,
+    supplier: crate::source_state::static_applications::StaticMachineApplicationHandle,
+    record: crate::source_state::ClosedConformanceApplication,
+) -> Served<crate::source_state::ClosedConformanceApplication> {
     let existing = {
         let mut matching = program
             .captured_machine_applications
@@ -193,11 +356,7 @@ pub(super) fn prepare_selected(
             .declarations
             .extend(declarations);
     }
-    program
-        .product_operand_applications
-        .get_mut(handle)
-        .implementation = Some(record);
-    Ok(())
+    Ok(record)
 }
 
 fn copy_member(

@@ -512,9 +512,44 @@ pub mod calling_applications {
         }
     }
 
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct PreparedCallingPolicy {
+        pub supply: crate::source_state::trait_definition::Supply,
+        pub capture: Option<arena::Handle<crate::source_state::CapturedMachineApplication>>,
+    }
+
+    impl PreparedCallingPolicy {
+        pub fn realization<'a>(
+            &self,
+            typed: &'a TypedTrees,
+        ) -> Result<&'a crate::source_state::machine::Machine, &'static str> {
+            let Some(capture) = self.capture else {
+                return self.supply.realization(typed, self.supply.slot);
+            };
+            let group = typed.captured_machine_applications.get(capture);
+            let scope = group
+                .conformance_application
+                .trait_scope
+                .scope(typed)
+                .ok_or("calling policy capture has no complete trait scope")?;
+            let (_, row, _) = typed
+                .named_conformance_member_at(self.supply.provider, self.supply.slot, Some(scope))?
+                .ok_or("calling policy capture does not supply the plan requirement")?;
+            let Some(instance) = group
+                .declaration(row.realization_machine)
+                .map_err(|_| "calling policy capture has competing member bodies")?
+            else {
+                return Err("calling policy capture is missing its prepared plan body");
+            };
+            typed
+                .machine_by_symbol(instance.instance)
+                .ok_or("calling policy capture lost its prepared plan machine")
+        }
+    }
+
     pub struct PreparedCallingInstance {
         pub argument_owner: SymbolHandle,
-        pub policy: Result<crate::source_state::trait_definition::Supply, String>,
+        pub policy: Result<PreparedCallingPolicy, String>,
         arguments: HandleSpan<TypeReferenceHandle>,
         signatures: HandleSpan<PreparedAppliedBoundarySignature>,
     }
@@ -872,7 +907,7 @@ pub mod calling_applications {
         argument_owner: symbols::SymbolHandle,
         calling_trait: &crate::source_state::trait_definition::TraitDefinition,
         calling_policy: &crate::source_state::trait_definition::TraitDefinition,
-    ) -> Result<crate::source_state::trait_definition::Supply, String> {
+    ) -> Result<PreparedCallingPolicy, String> {
         use crate::source_state::trait_definition::{AppliedTraitScope, TraitApplicationArguments};
         let boundary_scope = AppliedTraitScope::new(
             typed,
@@ -895,9 +930,10 @@ pub mod calling_applications {
         let Some([parameter]) = typed.trait_type_parameters(calling_trait).as_array() else {
             return Err("Calling must declare one exact implementation parameter".into());
         };
-        let conformance = calling_scope
+        let selected = calling_scope
             .named_implementation_argument(typed, parameter.symbol)
             .map_err(str::to_owned)?;
+        let conformance = selected.conformance;
         let trait_definition = typed
             .trait_definition_by_symbol(conformance.trait_symbol)
             .ok_or_else(|| {
@@ -939,11 +975,11 @@ pub mod calling_applications {
                     .to_owned(),
             );
         };
-        let machine = typed
+        let declared_machine = typed
             .machine(row.realization_machine)
             .ok_or_else(|| "calling policy row has no exact realization machine".to_owned())?;
         if typed
-            .machine_states(machine)
+            .machine_states(declared_machine)
             .first()
             .is_none_or(|state| state.symbol != row.realization_state)
         {
@@ -951,14 +987,31 @@ pub mod calling_applications {
                 "calling policy row must select its realization machine's entry state".to_owned(),
             );
         }
+        let machine = if let Some(capture) = selected.capture {
+            let group = typed.captured_machine_applications.get(capture);
+            let instance = group
+                .declaration(row.realization_machine)
+                .map_err(|_| "calling policy capture has competing member bodies".to_owned())?
+                .ok_or_else(|| {
+                    "calling policy capture is missing its prepared plan body".to_owned()
+                })?;
+            typed
+                .machine(instance.instance)
+                .ok_or_else(|| "calling policy capture lost its prepared plan machine".to_owned())?
+        } else {
+            declared_machine
+        };
         if !typed.machine_type_parameters(machine).is_empty()
             || !machine.conformance_bounds.is_empty()
         {
             return Err("generic calling-policy realization requires an explicitly specialized machine before policy evaluation".to_owned());
         }
-        Ok(crate::source_state::trait_definition::Supply {
-            slot: requirement.symbol,
-            provider: conformance.symbol,
+        Ok(PreparedCallingPolicy {
+            supply: crate::source_state::trait_definition::Supply {
+                slot: requirement.symbol,
+                provider: conformance.symbol,
+            },
+            capture: selected.capture,
         })
     }
 

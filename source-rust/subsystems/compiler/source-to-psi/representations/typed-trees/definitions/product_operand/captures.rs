@@ -34,15 +34,27 @@ impl TypedTrees {
         let declaration = selected.declaration;
         let owner = selected.owner;
         let scope = selected.scope;
-        let tuple = selected
-            .argument
+        let argument = selected.argument.clone();
+        self.prepare_conformance_application_capture(declaration, owner, scope, &argument)
+    }
+
+    /// Bind an applied implementation's own static parameters and produce its
+    /// closed conformance capture record, ready for body preparation.
+    pub fn prepare_conformance_application_capture(
+        &mut self,
+        declaration: symbols::SymbolHandle,
+        owner: symbols::SymbolHandle,
+        scope: crate::source_state::trait_definition::RetainedTraitScope,
+        argument: &crate::source_state::expression::StaticMachineArgument,
+    ) -> Result<ClosedConformanceApplication, Stop> {
+        let tuple = argument
             .application
             .as_ref()
             .ok_or_else(|| unserved("selected provider lost its static arguments"))?;
         let arguments = tuple.arguments.clone();
         let encoding = applied_index_identity(
             self,
-            IndexIdentityArgument::StaticArgument(&selected.argument),
+            IndexIdentityArgument::StaticArgument(argument),
             owner,
             &[],
         )

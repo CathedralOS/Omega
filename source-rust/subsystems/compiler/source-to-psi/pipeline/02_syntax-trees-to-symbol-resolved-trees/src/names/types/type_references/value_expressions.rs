@@ -688,6 +688,11 @@ fn assign_type_value_expressions_with_declarations(
                     .iter()
                     .find(|declaration| declaration.symbol == owner)
                     .map(|declaration| declaration.type_parameters),
+                SymbolKind::Conformance => machine
+                    .conformances
+                    .iter()
+                    .find(|conformance| conformance.symbol == owner)
+                    .map(|conformance| conformance.type_parameters),
                 SymbolKind::TypeAlias => {
                     let mut aliases = machine
                         .type_aliases
