@@ -1491,11 +1491,21 @@ machine main() reaches none {
 "#;
     program::assert_silent_return(source);
     let wrong = source.replace("F::ensures(@words.first", "F::ensures(@words.second");
-    let (output, report) = program::invoke(&wrong, &["--check"]);
-    assert!(!output.status.success(), "{report}");
-    assert!(
-        report.contains("cannot prove ensures contract for exit from forward"),
-        "{report}"
+    // On a specific reader, equal field contents could prove the concrete
+    // return value. The generic callback received only the first field.
+    let (generic, _) = wrong.split_once("machine read_word").unwrap();
+    let equal_fields = generic.replace(
+        "ensures F::ensures",
+        "requires words.first == words.second\nensures F::ensures",
     );
-    assert!(!report.contains("not supported yet"), "{report}");
+    let unselected = format!("{equal_fields}machine main() reaches none {{}}");
+    for example in [wrong, unselected] {
+        let (output, report) = program::invoke(&example, &["--check"]);
+        assert!(!output.status.success(), "{report}");
+        assert!(
+            report.contains("cannot prove ensures contract for exit from forward"),
+            "{report}"
+        );
+        assert!(!report.contains("not supported yet"), "{report}");
+    }
 }
