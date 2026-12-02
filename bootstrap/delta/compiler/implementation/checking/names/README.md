@@ -145,22 +145,17 @@ and `Q <= 3*S + 1` lookup evaluations serve every caller.
 
 ```text
 name-trie and cursor pairs
-  <= 2*Q + 19*E_n + 8*K_r + 4*(F + M + 5) + 2*W_n + 15*W_n
-  <= 2*Q + 19*E_n + 8*K_r + 4*(F + M + 5) + 17*W_n
-  <= 6*S + 2 + 38*V + 8*V + 4*S + 20 + 34*N
-  <= 10*S + 46*V + 34*N + 22
+  <= 2*Q + 19*E_n + 8*K_r + 4*(F + M + 5) + 6*W_n
+  <= 6*S + 2 + 38*V + 8*V + 4*S + 20 + 12*N
+  <= 10*S + 46*V + 12*N + 22
 ```
 
-The former `575*W_n` coefficient was dominated by at-most-191 sibling-row
-copies charged per rebuilt branch level. Replacement now prepends the fresh
-row at a fixed five pairs per level, so the product no longer multiplies
-departed levels by sibling counts. The remaining `34*N` term is still a loose
-envelope: departed and rebuilt levels remain amortized by earlier descents
-through the zipper identity above, but a builder processing names with short
-shared prefixes departs a level per name byte, so this accounting does not by
-itself prove the product stays below the 3,422,453,760-pair arena for every
-admitted name order. The capture merge aggregate is closed separately in the
-[normalization audit](../../normalization/README.md#capture-allocation-ownership);
-this residual name-event envelope is a closed bound of the same kind, not a
-demonstrated overflow or a demonstration that the whole-producer total stays
-below the arena.
+Because `descended + fresh <= W_b` (each byte of a processed name is shared,
+descended, or a fresh suffix) and every pushed ancestor cell is rebuilt at most
+once (`departed + final depth = descended`), the per-byte cost is
+`descended + fresh + 5*descended <= 6*W_b <= 12*N` (tightening the earlier
+`17*W_n = 34*N` envelope). Combined with the syntax-ledger and Heavy-Light
+capture bounds in the
+[cumulative pair containment proof](../../boundary/execution_storage.md#cumulative-pair-containment),
+every admitted profile-1 composition stays below the selected Gamma evaluator's
+3,422,447,206-pair arena.

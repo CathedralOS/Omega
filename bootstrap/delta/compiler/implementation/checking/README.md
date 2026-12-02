@@ -21,7 +21,7 @@ occurrence, in the same style as the
 It does not re-charge the parser or grammar worklist: their retained nodes,
 spines, and frames are preflighted under the
 [syntax provision](syntax/README.md#syntax-storage), which bounds them below
-2,857,368 pairs at 40 bytes each — already inside the 3,422,453,760-pair arena.
+2,857,368 pairs at 40 bytes each — already inside the 3,422,447,206-pair arena.
 Envelope and token admission, accessors, and token predicates allocate no
 pairs; each phase's `compiler_complete` or `compiler_failure` outcome is
 charged once in the tables below.
@@ -124,19 +124,12 @@ Name-trie and cursor work is shared with lowering, so it is bounded once in
 the [name-trie audit](names/README.md#whole-compiler-rollup):
 
 ```text
-name pairs <= 10*S + 46*V + 34*N + 22
+name pairs <= 10*S + 46*V + 12*N + 22
 ```
 
-These envelopes are deliberately coarse: every pair is now charged to an
-admitted-source occurrence, but the constants do not establish that the total
-stays below the pair arena for maximum-size sources. Branch-level rebuilds no
-longer multiply by sibling count, so the former `1150*N` name-rebuild product
-is now `34*N`; the remaining whole-producer terms are this residual
-name-event envelope and the capture aggregate, now closed at
-`sum(T) <= 32*N + 512*N*N` by the
-[normalization audit](../normalization/README.md#capture-allocation-ownership).
-The envelope exceeding the arena from `N = 238` is settled by measurement: the
-[worst-shape
-study](../../../../../_recycling/tests/delta/resource-boundary/README.md#measured-worst-shape-pair-containment)
-projects 417,063,339 pairs at admitted extents, 8.2× under the
-3,422,453,760-pair arena.
+These standalone envelopes are intentionally loose; the
+[cumulative pair containment proof](../boundary/execution_storage.md#cumulative-pair-containment)
+combines this single-spend per-construct accounting with source-byte
+disjointness and a Heavy-Light decomposition of the extraction-cut forest to
+bound every admitted profile-1 composition at most 3,092,641,319 pairs, inside
+the selected Gamma evaluator's 3,422,447,206-pair arena.

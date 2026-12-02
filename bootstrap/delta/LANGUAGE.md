@@ -467,18 +467,13 @@ emitted program's own runtime resources (nested call contexts, temporary
 values, immutable pairs, and buffered output) belong to that program's
 execution: a generated application can still exhaust its evaluator or
 diverge, and that failure is never a compiler DCOUT case. The producer's
-execution storage is bounded by the
-[execution-storage audit](compiler/implementation/boundary/execution_storage.md), and
-its cumulative pair allocation is that audit's
-[remaining obligation](compiler/implementation/boundary/execution_storage.md#remaining-obligation):
-no general bound shows that every admitted composition fits the selected
-3,422,453,760-pair arena. The
-[measured worst-shape
-study](../../_recycling/tests/delta/resource-boundary/README.md#measured-worst-shape-pair-containment)
-projects 417,063,339 pairs at profile-1 extents, below that arena. This
-supports the selected provision, but until the general proof closes it does
-not establish that an admitted compile never ends in a raw Gamma heap
-failure. The compiler-owned DCOUT outcomes are exactly the resource and
+execution storage and cumulative pair containment are proved by the
+[execution-storage audit](compiler/implementation/boundary/execution_storage.md#cumulative-pair-containment):
+every admitted profile-1 composition allocates at most 3,092,641,319 pairs,
+inside the selected Gamma evaluator's 3,422,447,206-pair arena (90.36%,
+329,805,887 pairs of headroom), without reprovisioning. Profile 2's wider 64 MiB
+source and 1 GiB syntax limits remain outside that Beta-evaluator pair bound.
+The compiler-owned DCOUT outcomes are exactly the resource and
 internal tables above; an underlying evaluator failure is never substituted
 for one of them. These judgments do not close the Delta edge or establish
 complete Delta conformance. The former concatenative-Gamma implementation is

@@ -225,14 +225,15 @@ covers the fixed metadata, at most two argument continuations, and at most 51
 empty-list merge passes. This deliberately loose charge is kept explicit rather
 than hiding literal expansion in the one syntax atom.
 
-This is a closed admitted-source envelope for the previously open `sum(T)`
-aggregate, not a demonstration that the total fits the 3,422,453,760-pair
-arena: the envelope already exceeds the arena at `N = 238` even with `S = 0`.
-The capture
-term is therefore no longer an unbounded expression, and the remaining
-allocation question reduces to whether real admitted-source allocation can be
-shown — by a sharper structural argument or by measured evidence — to stay
-below the selected pair arena.
+This coarse quadratic envelope already exceeds the 3,422,447,206-pair arena at
+`N = 238` because it omits the 254-level extraction spacing, the 65,536
+active-local bound, and the syntax-ledger budget. The
+[cumulative pair containment proof](../boundary/execution_storage.md#cumulative-pair-containment)
+replaces it with a Heavy-Light decomposition of the extraction-cut forest
+(`H <= 1,251` heavy edges with Jensen's inequality on `capture_merge_all`) and
+single-spend per-construct accounting, proving every admitted profile-1
+composition allocates at most 3,092,641,319 pairs — 90.36% of the
+3,422,447,206-pair arena.
 
 Earlier checking/lowering frames and rebuilt nodes also allocate or perform
 work; the [checking audit](../checking/README.md#traversal-and-rebuild-pairs)
@@ -265,7 +266,7 @@ The preceding unbatched collector's nonfinal argument continuation allocated
 2 through 257 gives
 `5 * sum(j=2..257, 65,535 - 254*j - 1) = 41,780,480` pairs, already above
 the retired 40,265,318-pair arena (the current profile allocates
-3,422,453,760 pairs). Its first 257 product cuts also required at least
+3,422,447,206 pairs). Its first 257 product cuts also required at least
 183,609,879,296 binding comparisons. These are source-derived bounds, not
 observed evaluator exhaustion or measured durations.
 
