@@ -146,9 +146,31 @@ machine slice_eq(a: @[u8], b: @[u8]) -> bool terminates? {
     }
     machine walk(a: @[u8], b: @[u8], i: u64) -> bool
     requires a.length == b.length terminates? {
-        transition i < a.length {
-            true -> step(a, b, i),
+        transition {
+            i < 1000000000 && i + 16 <= a.length -> step16(a, b, i),
+            i < a.length -> step(a, b, i),
             _ -> true
+        }
+    }
+    machine step16(a: @[u8], b: @[u8], i: u64) -> bool
+    requires a.length == b.length, i < 1000000000, i + 16 <= a.length terminates? {
+        let sa: @[u8] = @a[i..i + 16];
+        let sb: @[u8] = @b[i..i + 16];
+        let va: [u8; 16] = [
+            sa[0], sa[1], sa[2], sa[3], sa[4], sa[5], sa[6], sa[7],
+            sa[8], sa[9], sa[10], sa[11], sa[12], sa[13], sa[14], sa[15]
+        ];
+        let vb: [u8; 16] = [
+            sb[0], sb[1], sb[2], sb[3], sb[4], sb[5], sb[6], sb[7],
+            sb[8], sb[9], sb[10], sb[11], sb[12], sb[13], sb[14], sb[15]
+        ];
+        let mutable eq: [u8; 16];
+        let mutable m: [u32; 1];
+        asm { vpcmpeqb eq, va, vb }
+        asm { vpmovmskb m, eq }
+        transition m[0] == 65535u32 {
+            true -> walk(a, b, i + 16),
+            _ -> false
         }
     }
     machine step(a: @[u8], b: @[u8], i: u64) -> bool
