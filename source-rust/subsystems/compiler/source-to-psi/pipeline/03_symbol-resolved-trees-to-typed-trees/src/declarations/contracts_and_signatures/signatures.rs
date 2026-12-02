@@ -325,7 +325,10 @@ pub(crate) mod type_parameters {
             }
             resolved::data::TypeParameterKind::Const { type_reference } => {
                 Ok(typed::data::TypeParameterKind::Const {
-                    type_reference: lower_type_reference_into_table(lowerer, type_reference)?,
+                    type_reference: crate::types::type_reference::lower_static_parameter_type_reference_into_table(
+                        lowerer,
+                        type_reference,
+                    )?,
                 })
             }
             resolved::data::TypeParameterKind::Value { type_reference } => {

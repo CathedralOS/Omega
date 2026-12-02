@@ -37,6 +37,23 @@ fn copied_calls_authenticate_evidence_methods_without_erasing_their_bindings() {
         retained_base: None,
     })
     .unwrap();
+    let predicate = program
+        .traits
+        .iter()
+        .find(|declaration| declaration.name.as_str() == "Predicate")
+        .unwrap()
+        .symbol;
+    let receiver_symbol_of =
+        |trees: &crate::source_resolved::SymbolResolvedTrees,
+         receiver: crate::source_resolved::expression::ExpressionHandle| {
+            if !receiver.is_valid() {
+                return symbols::SymbolHandle::invalid();
+            }
+            match trees.tables.bodies.expressions.expression(receiver) {
+                ExpressionNode::Name(path) => path.symbol,
+                _ => symbols::SymbolHandle::invalid(),
+            }
+        };
     let calls = program
         .tables
         .bodies
@@ -47,10 +64,14 @@ fn copied_calls_authenticate_evidence_methods_without_erasing_their_bindings() {
                 return None;
             };
             let target = program.symbols.get(call.target_symbol);
+            let receiver_symbol = receiver_symbol_of(&program, call.receiver);
             (target.kind == SymbolKind::State
-                && program.symbols.get(target.parent).kind == SymbolKind::ConformanceParameter)
+                && target.parent == predicate
+                && receiver_symbol.is_valid()
+                && program.symbols.get(receiver_symbol).kind == SymbolKind::TypeParameter)
                 .then_some((
                     call.target_symbol,
+                    receiver_symbol,
                     call.target.source_span(),
                     call.authored_call_binding,
                 ))
@@ -58,30 +79,25 @@ fn copied_calls_authenticate_evidence_methods_without_erasing_their_bindings() {
         .collect::<Vec<_>>();
     let valid = calls
         .iter()
-        .filter(|(symbol, _, _)| program.symbols.name(*symbol) == "valid")
+        .filter(|(symbol, _, _, _)| program.symbols.name(*symbol) == "valid")
         .collect::<Vec<_>>();
     assert_eq!(valid.len(), 2);
     let left = valid[0].0;
     let right = valid[1].0;
-    assert_ne!(left, right);
-    assert_ne!(
-        program.symbols.get(left).parent,
-        program.symbols.get(right).parent
-    );
-    assert!(program.symbols.symbol_source_span(left).is_none());
-    assert!(program.symbols.symbol_source_span(right).is_none());
+    assert_eq!(left, right);
+    assert_ne!(valid[0].1, valid[1].1);
     assert_eq!(
         reconcile_copy_targets(
             &program,
-            valid[0].1,
+            valid[0].2,
             Kind::Call,
             CandidateTarget::Resolved(left),
             CandidateTarget::Resolved(right)
         )
         .unwrap(),
-        CandidateTarget::Resolved(super::earlier_symbol(left, right))
+        CandidateTarget::Resolved(left)
     );
-    for (selected, _, binding) in &calls {
+    for (selected, _, _, binding) in &calls {
         assert_eq!(
             binding
                 .expect("each authored call retains its binding")
@@ -91,13 +107,13 @@ fn copied_calls_authenticate_evidence_methods_without_erasing_their_bindings() {
     }
     let other = calls
         .iter()
-        .find(|(symbol, _, _)| program.symbols.name(*symbol) == "other")
+        .find(|(symbol, _, _, _)| program.symbols.name(*symbol) == "other")
         .unwrap()
         .0;
     assert!(
         reconcile_copy_targets(
             &program,
-            valid[0].1,
+            valid[0].2,
             Kind::Call,
             CandidateTarget::Resolved(left),
             CandidateTarget::Resolved(other)
@@ -106,7 +122,7 @@ fn copied_calls_authenticate_evidence_methods_without_erasing_their_bindings() {
     );
 
     let malformed = program.symbols.append_children(
-        program.symbols.get(left).parent,
+        predicate,
         [(SymbolKind::State, SymbolNameRef::Static("valid"))],
     );
     let malformed = SymbolTableBuilder::child_handles(malformed).next().unwrap();
@@ -117,7 +133,7 @@ fn copied_calls_authenticate_evidence_methods_without_erasing_their_bindings() {
     assert!(
         reconcile_copy_targets(
             &program,
-            calls[0].1,
+            calls[0].2,
             Kind::Call,
             CandidateTarget::Resolved(left),
             CandidateTarget::Resolved(malformed)

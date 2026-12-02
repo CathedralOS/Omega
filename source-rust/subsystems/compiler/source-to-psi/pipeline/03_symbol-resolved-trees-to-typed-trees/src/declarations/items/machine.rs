@@ -335,10 +335,32 @@ fn lower_machine_contents(
             .push_machine_owned_data(&mut typed_machine, owned_data);
     }
 
-    for conformance in lowerer
+    let conformances = lowerer
         .source_trees
-        .machine_trait_conformances(machine.satisfies)
-    {
+        .machine_trait_conformances(machine.satisfies);
+    if conformances.len() > 1 {
+        return Err(Diagnostic::error(format!(
+            "machine `{}` declares more than one requirement; keep the machine plain and bind it to each requirement with a selection row or `(machine satisfies Trait::requirement)`",
+            machine.name,
+        ))
+        .with_refusal_kind(TypingRefusalKind::MachineDeclarationInvalid)
+        .with_source_span(conformances[1].name.source_span()));
+    }
+    for conformance in conformances {
+        if machine.is_public
+            && lowerer
+                .source_trees
+                .trait_definition(conformance.symbol)
+                .is_some_and(|trait_definition| !trait_definition.is_public)
+        {
+            return Err(Diagnostic::error(format!(
+                "public machine `{}` cannot declare `satisfies {}` because `{}` is private; \
+                 a declared conformer cannot be more visible than the requirement it satisfies",
+                machine.name, conformance.name, conformance.name,
+            ))
+            .with_refusal_kind(TypingRefusalKind::MachineDeclarationInvalid)
+            .with_source_span(conformance.name.source_span()));
+        }
         retain_type_reference_selection(
             lowerer.source_trees,
             &mut lowerer.typed_trees,

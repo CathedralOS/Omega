@@ -77,17 +77,44 @@ pub(crate) use generic_origins::validate_computed_arguments;
 use direct::lower_type_reference_handle_with_context;
 use table::lower_type_reference_handle_from_table_with_context;
 
+/// Controls whether naming a closed trait synthesizes its runtime
+/// operation-record `DataDefinition`. Static `const` parameter schemas admit
+/// open callable contracts (`wiki/spec/language/generics.md#callable-parameter-types`)
+/// and must not force runtime materialization unless the trait is actually used
+/// in a runtime value position.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum OperationRecordRetention {
+    Retain,
+    StaticSchema,
+}
+
 pub(crate) fn lower_type_reference_into_table(
     lowerer: &mut Lowerer,
     type_reference: &resolved::types::TypeReference,
 ) -> Result<typed::types::TypeReferenceHandle, Diagnostic> {
-    lower_declared_operand(
+    lower_declared_operand_with_retention(
         lowerer.source_trees,
         &mut lowerer.typed_trees,
         lowerer.source_owner,
         lowerer.type_reference_exposure,
         type_reference,
         None,
+        OperationRecordRetention::Retain,
+    )
+}
+
+pub(crate) fn lower_static_parameter_type_reference_into_table(
+    lowerer: &mut Lowerer,
+    type_reference: &resolved::types::TypeReference,
+) -> Result<typed::types::TypeReferenceHandle, Diagnostic> {
+    lower_declared_operand_with_retention(
+        lowerer.source_trees,
+        &mut lowerer.typed_trees,
+        lowerer.source_owner,
+        lowerer.type_reference_exposure,
+        type_reference,
+        None,
+        OperationRecordRetention::StaticSchema,
     )
 }
 
@@ -131,9 +158,30 @@ pub(crate) fn lower_declared_operand(
     reference: &resolved::types::TypeReference,
     parameter: Option<&resolved::data::TypeParameter>,
 ) -> Result<typed::types::TypeReferenceHandle, Diagnostic> {
+    lower_declared_operand_with_retention(
+        source,
+        target,
+        owner,
+        exposure,
+        reference,
+        parameter,
+        OperationRecordRetention::Retain,
+    )
+}
+
+fn lower_declared_operand_with_retention(
+    source: &resolved::SymbolResolvedTrees,
+    target: &mut typed::TypedTrees,
+    owner: symbols::SymbolHandle,
+    exposure: Option<AuthoredDeclarationSelectionExposure>,
+    reference: &resolved::types::TypeReference,
+    parameter: Option<&resolved::data::TypeParameter>,
+    retention: OperationRecordRetention,
+) -> Result<typed::types::TypeReferenceHandle, Diagnostic> {
     let first = target.type_reference_table.type_reference_count();
-    let reference =
-        direct::lower_operand_with_context(source, target, reference, exposure, parameter)?;
+    let reference = direct::lower_operand_with_retention(
+        source, target, reference, exposure, parameter, retention,
+    )?;
     retain_new_type_owners(target, owner, first)?;
     Ok(reference)
 }
@@ -659,13 +707,14 @@ fn collect_closed_operation_record_requirements<'source>(
     true
 }
 
-pub(crate) fn lower_named_type_reference(
+pub(super) fn lower_named_type_reference(
     source_trees: &resolved::SymbolResolvedTrees,
     typed_trees: &mut typed::TypedTrees,
     symbol: SymbolHandle,
     name: &resolved::name::DiagnosticName,
     exposure: Option<AuthoredDeclarationSelectionExposure>,
     parameter: Option<&resolved::data::TypeParameter>,
+    retention: OperationRecordRetention,
 ) -> Result<typed::types::TypeReferenceHandle, Diagnostic> {
     /*
         A builtin type spelling in type position names only a builtin type
@@ -720,7 +769,9 @@ pub(crate) fn lower_named_type_reference(
                 symbol,
                 name: crate::lowerer::name::lower_name(name),
             });
-    retain_operation_record(source_trees, typed_trees, symbol);
+    if retention == OperationRecordRetention::Retain {
+        retain_operation_record(source_trees, typed_trees, symbol);
+    }
     if source_trees.const_declaration(symbol).is_some() {
         typed_trees
             .type_reference_table

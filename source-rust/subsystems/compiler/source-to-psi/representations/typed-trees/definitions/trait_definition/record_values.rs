@@ -249,15 +249,10 @@ impl TypedTrees {
             let schema = self
                 .static_record_schema(constant.declared_type, symbol)
                 .ok_or_else(|| "constant does not declare an operation record schema".to_owned())?;
-            let matches = if closed_schema {
-                required.same_application(self, &schema)
-                    || required
-                        .same_family_index_differences(self, &schema)
-                        .is_some()
-            } else {
-                required.declaration.symbol == schema.declaration.symbol
-            };
-            if !matches {
+            if schema
+                .matched_schema_scope(self, required, closed_schema)
+                .is_none()
+            {
                 return Err("constant selects an operation record of a different schema".into());
             }
             constants.push(symbol);
@@ -299,20 +294,12 @@ impl TypedTrees {
         let actual = AppliedTraitScope::from_conformance(self, selected).ok_or_else(|| {
             "a static record operand lost its complete schema application".to_owned()
         })?;
-        let matches = if closed_schema {
-            required.same_application(self, &actual)
-                || required
-                    .same_family_index_differences(self, &actual)
-                    .is_some()
-        } else {
-            required.declaration.symbol == actual.declaration.symbol
-        };
-        if !matches {
+        let Some(matched) = actual.matched_schema_scope(self, required, closed_schema) else {
             return Err("a static record operand has another declared schema".into());
-        }
+        };
         Ok((
             StaticRecordTarget::Implementation(self.implementation_value_head(symbol)),
-            actual,
+            matched,
             constants,
         ))
     }

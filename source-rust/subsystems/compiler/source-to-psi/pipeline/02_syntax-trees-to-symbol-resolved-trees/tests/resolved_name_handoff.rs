@@ -321,17 +321,20 @@ fn evidence_binder_children_belong_to_the_imported_trait() {
                 .iter()
                 .find(|machine| machine.name.as_str() == "apply")
                 .unwrap();
-            let [bound] = machine.conformance_bounds.as_slice() else {
-                panic!("one evidence binder")
+            let [reader] = trees.machine_type_parameters(machine) else {
+                panic!("one const implementation binder")
             };
-            let names = trees
-                .symbols
-                .child_handles(bound.binder)
-                .into_iter()
-                .flatten()
-                .map(|child| trees.symbols.name(child))
-                .collect::<Vec<_>>();
-            assert_eq!(names, [selected, &format!("from_{selected}")]);
+            let crate::source_resolved::data::TypeParameterKind::Const {
+                type_reference:
+                    crate::source_resolved::types::TypeReference::Named {
+                        symbol: reading_trait,
+                        ..
+                    },
+            } = &reader.kind
+            else {
+                panic!("expected named trait type for Reader");
+            };
+            assert!(reading_trait.is_valid());
             let calls = trees
                 .tables
                 .bodies
@@ -341,14 +344,23 @@ fn evidence_binder_children_belong_to_the_imported_trait() {
                     let ExpressionNode::Call(call) = expr else {
                         return None;
                     };
-                    Some((call.target.as_str(), call.target_symbol))
+                    let receiver_symbol = if call.receiver.is_valid() {
+                        match trees.tables.bodies.expressions.expression(call.receiver) {
+                            ExpressionNode::Name(path) => path.symbol,
+                            _ => SymbolHandle::invalid(),
+                        }
+                    } else {
+                        SymbolHandle::invalid()
+                    };
+                    Some((call.target.as_str(), receiver_symbol, call.target_symbol))
                 })
                 .collect::<Vec<_>>();
             assert_eq!(calls.len(), 2);
-            for (name, target) in calls {
+            for (name, receiver, target) in calls {
+                assert_eq!(receiver, reader.symbol);
                 if name.ends_with(selected) {
                     assert!(target.is_valid());
-                    assert_eq!(trees.symbols.get(target).parent, bound.binder);
+                    assert_eq!(trees.symbols.get(target).parent, *reading_trait);
                     assert_eq!(trees.symbols.name(target), selected);
                 } else {
                     assert!(name.ends_with(other));
@@ -361,28 +373,106 @@ fn evidence_binder_children_belong_to_the_imported_trait() {
 
 #[test]
 fn machine_identity_arguments_require_callable_declarations() {
+    use language_core::bundled_files::BundledFile;
+
+    let reflect =
+        std::str::from_utf8(bundled_declarations::bytes(BundledFile::CoreReflect)).unwrap();
+    let option = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../../../../source/library/core/option.omg"
+    ));
+    let numeric_policy =
+        std::str::from_utf8(bundled_declarations::bytes(BundledFile::CoreNumericPolicy)).unwrap();
+    let request_for = |main: &str| {
+        let mut sources = crate::source_inputs::SourceMap::default();
+        let mut syntax = syntax_trees::SyntaxTrees::default();
+        let mut ids = Vec::new();
+        for (path, text, origin) in [
+            (
+                "core/option.omg",
+                option,
+                source_admission::SourceOrigin::Toolchain,
+            ),
+            (
+                "core/numeric_policy/numeric_policy.omg",
+                numeric_policy,
+                source_admission::SourceOrigin::Toolchain,
+            ),
+            (
+                "core/reflect/reflect.omg",
+                reflect,
+                source_admission::SourceOrigin::Toolchain,
+            ),
+            ("app/main.omg", main, source_admission::SourceOrigin::User),
+        ] {
+            let root = if origin == source_admission::SourceOrigin::Toolchain {
+                "core"
+            } else {
+                "app"
+            };
+            let id = sources
+                .add_with_metadata(path.into(), text.into(), root.into(), None, origin)
+                .source_id;
+            ids.push(id);
+            let tokens = Lexer::new(text).tokenize().unwrap();
+            let unit = crate::frontend_fixture::parse_syntax_trees_with_id(id, &tokens).unwrap();
+            syntax.extend_from(&unit);
+        }
+        let bindings = vec![
+            crate::source_symbols::SourceScopedTopLevelBinding::file_import(
+                ids[2], ids[0], "option",
+            ),
+            crate::source_symbols::SourceScopedTopLevelBinding::file_import(
+                ids[2],
+                ids[1],
+                "numeric_policy",
+            ),
+            crate::source_symbols::SourceScopedTopLevelBinding::file_import(
+                ids[3], ids[2], "reflect",
+            ),
+        ];
+        ResolutionRequest {
+            syntax,
+            sources: Some(std::sync::Arc::new(sources)),
+            top_level_bindings: bindings,
+            retained_base: None,
+        }
+    };
     let source = |argument: &str| {
         format!(
-            "trait Callback {{ machine read() -> u32; }}
+            "use {{omega}}/language/core/reflect/reflect.omg as reflect;
+         trait Callback {{ machine read() -> u32; }}
          trait Holds<const Requirement: |reflect|::CallableInfo> {{}}
          data Wrapper<T> {{ item: T; }}
          machine free() -> u32 {{ 1u32 }}
          Binding satisfies Holds<{argument}> {{}}"
         )
     };
-    for argument in ["Callback::read", "free"] {
-        let trees = resolve(super::source_request(&source(argument))).unwrap();
+    for argument in [
+        "|reflect|::callable(Callback::read)",
+        "|reflect|::callable(free)",
+    ] {
+        let trees = resolve(request_for(&source(argument))).unwrap();
         let binding = trees.conformances.iter().next().unwrap();
-        let [crate::source_resolved::types::TypeReference::Named { symbol, .. }] =
+        let [crate::source_resolved::types::TypeReference::ConstExpression(expr)] =
             trees.child_type_references(binding.arguments)
         else {
-            panic!("named callable")
+            panic!("callable description expression: {argument}")
         };
-        assert!(symbol.is_valid(), "{argument}");
+        assert!(expr.expression.is_valid(), "{argument}");
     }
-    for argument in ["[u8; 4]", "@u8", "()", "Wrapper<u32> ", "4u32", "true"] {
+    for argument in [
+        "Callback::read",
+        "free",
+        "[u8; 4]",
+        "@u8",
+        "()",
+        "Wrapper<u32> ",
+        "4u32",
+        "true",
+    ] {
         let text = source(argument);
-        let Err(errors) = resolve(super::source_request(&text)) else {
+        let Err(errors) = resolve(request_for(&text)) else {
             panic!("resolved a non-callable declaration identity: {argument}");
         };
         let diagnostic = errors
@@ -467,14 +557,14 @@ fn indexed_record_parameters_and_evidence_bounds_read_their_own_machine_binders(
         "const K: u8 = 9u8;
          trait Reading<const Count: u8> {}
          machine check<const K: u8, const Source: Reading<K>>() -> u8 { K }
-         machine bound<const K: u8, const Source: Reading<K>>() -> u8 { K }",
+         machine second<const K: u8, const Source: Reading<K>>() -> u8 { K }",
     )]);
-    let machine = trees
+    let check = trees
         .machines
         .iter()
         .find(|machine| machine.name.as_str() == "check")
         .unwrap();
-    let [index, record] = trees.machine_type_parameters(machine) else {
+    let [index, record] = trees.machine_type_parameters(check) else {
         panic!("expected two static parameters")
     };
     let TypeParameterKind::Const {
@@ -490,25 +580,71 @@ fn indexed_record_parameters_and_evidence_bounds_read_their_own_machine_binders(
     assert!(index.symbol.is_valid());
     assert_eq!(*symbol, index.symbol);
 
-    let bound_machine = trees
+    let second = trees
         .machines
         .iter()
-        .find(|machine| machine.name.as_str() == "bound")
+        .find(|machine| machine.name.as_str() == "second")
         .unwrap();
-    let bound_index = trees
-        .machine_type_parameters(bound_machine)
+    let [second_index, second_record] = trees.machine_type_parameters(second) else {
+        panic!("expected two static parameters on second")
+    };
+    let TypeParameterKind::Const {
+        type_reference: TypeReference::Generic(second_reading),
+    } = &second_record.kind
+    else {
+        panic!("expected an applied record carrier on second")
+    };
+    let [TypeReference::Named { symbol, .. }] =
+        trees.child_type_references(second_reading.arguments)
+    else {
+        panic!("expected one indexed argument on second")
+    };
+    assert!(second_index.symbol.is_valid());
+    assert_ne!(index.symbol, second_index.symbol);
+    assert_eq!(*symbol, second_index.symbol);
+}
+
+#[test]
+fn conformance_const_parameters_resolve_their_own_type_and_trait_symbols() {
+    use crate::source_resolved::data::TypeParameterKind;
+    use crate::source_resolved::types::TypeReference;
+
+    let trees = resolved(&[(
+        "main.omg",
+        "trait Policy<T> { machine check(value: T) -> bool; }
+         trait Holder<T, const P: Policy<T>> {}
+         Bound<T, const P: Policy<T>> satisfies Holder<T, P> {}",
+    )]);
+    let policy = trees
+        .traits
         .iter()
-        .find(|parameter| parameter.name.as_str() == "K")
+        .find(|declaration| declaration.name.as_str() == "Policy")
         .unwrap();
-    let [bound] = bound_machine.conformance_bounds.as_slice() else {
-        panic!("expected one conformance bound")
+    let bound = trees.conformances.iter().next().unwrap();
+    let [t_param, p_param] = trees.data_type_parameters(bound.type_parameters) else {
+        panic!("expected T and const P: Policy<T> on conformance")
     };
-    let [TypeReference::Named { symbol, .. }] = trees.child_type_references(bound.arguments) else {
-        panic!("expected a named evidence argument")
+    let TypeParameterKind::Const {
+        type_reference: TypeReference::Generic(applied),
+    } = &p_param.kind
+    else {
+        panic!("expected const Policy<T> parameter on conformance")
     };
-    assert!(bound_index.symbol.is_valid());
-    assert_ne!(index.symbol, bound_index.symbol);
-    assert_eq!(*symbol, bound_index.symbol);
+    assert_eq!(applied.base_symbol, policy.symbol);
+    let [TypeReference::Named { symbol: arg, .. }] = trees.child_type_references(applied.arguments)
+    else {
+        panic!("expected T argument in Policy<T>")
+    };
+    assert_eq!(*arg, t_param.symbol);
+    let [
+        TypeReference::Named { symbol: t_arg, .. },
+        TypeReference::Named { symbol: p_arg, .. },
+    ] = trees.child_type_references(bound.arguments)
+    else {
+        panic!("expected T and P arguments to Holder<T, P>")
+    };
+    assert_eq!(*t_arg, t_param.symbol);
+    assert_eq!(*p_arg, p_param.symbol);
 }
 
 #[test]

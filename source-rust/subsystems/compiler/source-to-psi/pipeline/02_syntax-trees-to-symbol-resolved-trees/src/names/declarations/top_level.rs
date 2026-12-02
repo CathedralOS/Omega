@@ -72,21 +72,44 @@ use std::collections::HashSet;
     traits are transparent refinements, and each trait's per-parameter
     proposition/machine-identity kind slots keyed by its top-level symbol.
 */
+pub(in crate::names) struct TraitParameterSlots {
+    pub refinements: HashSet<SymbolHandle>,
+    pub implementation_slots: Vec<(SymbolHandle, Vec<bool>)>,
+    pub proposition_slots: Vec<(SymbolHandle, Vec<bool>)>,
+    pub machine_identity_slots: Vec<(SymbolHandle, Vec<bool>)>,
+}
+
 pub(in crate::names) fn trait_parameter_tables(
     program: &SymbolResolvedTrees,
-) -> (
-    HashSet<SymbolHandle>,
-    Vec<(SymbolHandle, Vec<bool>)>,
-    Vec<(SymbolHandle, Vec<bool>)>,
-) {
-    let refinement_symbols = program
+    symbols: &SymbolTable,
+) -> TraitParameterSlots {
+    let refinements = program
         .roots
         .traits
         .iter()
         .filter(|definition| definition.refines.is_some())
         .map(|definition| definition.symbol)
         .collect();
-    let trait_proposition_slots = program
+    let implementation_slots = program
+        .roots
+        .traits
+        .iter()
+        .map(|trait_definition| {
+            (
+                trait_definition.symbol,
+                resolved_declarations(program)
+                    .data_type_parameters
+                    .span_or_empty(trait_definition.type_parameters)
+                    .iter()
+                    .map(|parameter| {
+                        crate::names::scopes::BinderRole::of(symbols, &parameter.kind)
+                            == crate::names::scopes::BinderRole::Implementation
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let proposition_slots = program
         .roots
         .traits
         .iter()
@@ -104,7 +127,7 @@ pub(in crate::names) fn trait_parameter_tables(
             )
         })
         .collect::<Vec<_>>();
-    let trait_machine_identity_slots = program
+    let machine_identity_slots = program
         .roots
         .traits
         .iter()
@@ -125,11 +148,12 @@ pub(in crate::names) fn trait_parameter_tables(
             )
         })
         .collect::<Vec<_>>();
-    (
-        refinement_symbols,
-        trait_proposition_slots,
-        trait_machine_identity_slots,
-    )
+    TraitParameterSlots {
+        refinements,
+        implementation_slots,
+        proposition_slots,
+        machine_identity_slots,
+    }
 }
 
 pub(in crate::names) fn assign_top_level_symbols(
@@ -152,8 +176,7 @@ pub(in crate::names) fn assign_top_level_symbols(
 }
 
 fn assign_conformance_parameter_symbols(program: &mut SymbolResolvedTrees, symbols: &SymbolTable) {
-    let (_, trait_proposition_slots, trait_machine_identity_slots) =
-        trait_parameter_tables(program);
+    let trait_slots = trait_parameter_tables(program, symbols);
     let type_constraints = &program.tables.types.constraints;
     let declarations = &mut program.tables.declarations;
     let data_type_parameters = &mut declarations.data_type_parameters;
@@ -183,14 +206,11 @@ fn assign_conformance_parameter_symbols(program: &mut SymbolResolvedTrees, symbo
             state_parameters,
             child_type_references,
             type_constraints,
-            trait_proposition_slots: &trait_proposition_slots,
-            trait_machine_identity_slots: &trait_machine_identity_slots,
+            trait_slots: &trait_slots,
         }
         .resolve_type_parameter_kind_symbols(
             conformance.type_parameters,
             &mut local_type_parameters,
-            MachineParameterArm::ResolveWithAuthoredTraitArguments,
-            false,
         );
     });
 }
@@ -222,8 +242,7 @@ pub(in crate::names) struct SignatureSymbolTables<'a> {
     pub state_parameters: &'a mut Arena<StateParameter>,
     pub child_type_references: &'a mut crate::source_resolved::types::TypeReferenceArena,
     pub type_constraints: &'a Arena<TypeConstraint>,
-    pub trait_proposition_slots: &'a [(SymbolHandle, Vec<bool>)],
-    pub trait_machine_identity_slots: &'a [(SymbolHandle, Vec<bool>)],
+    pub trait_slots: &'a TraitParameterSlots,
 }
 
 impl SignatureSymbolTables<'_> {
@@ -250,17 +269,12 @@ impl SignatureSymbolTables<'_> {
     /*
         Resolves each type parameter's kind payload in place: Const and Value
         type references, Machine and Proposition contract signatures. Machines,
-        traits, and conformances run the identical pass over
-        `type_parameters`; their Machine-arm coverage differs
-        (`machine_parameter_arm`), and conformances skip the Const/Value arms
-        entirely (`resolve_reference_arms`).
+        traits, type aliases, and conformances all share this pass.
     */
     pub(in crate::names) fn resolve_type_parameter_kind_symbols(
         &mut self,
         span: arena::HandleSpan<TypeParameter>,
         local_type_parameters: &mut [TypeParameter],
-        machine_parameter_arm: MachineParameterArm,
-        resolve_reference_arms: bool,
     ) {
         let symbols = self.symbols;
         for index in 0..span.len() {
@@ -269,7 +283,7 @@ impl SignatureSymbolTables<'_> {
                 (parameter.symbol, parameter.kind.clone())
             };
             let resolved_kind = match kind {
-                TypeParameterKind::Const { mut type_reference } if resolve_reference_arms => {
+                TypeParameterKind::Const { mut type_reference } => {
                     crate::names::type_references::assign_type_reference_symbol_with_locals_and_constraints(
                         symbols,
                         self.child_type_references,
@@ -277,9 +291,23 @@ impl SignatureSymbolTables<'_> {
                         local_type_parameters,
                         &mut type_reference,
                     );
+                    if let crate::source_resolved::types::TypeReference::Generic(applied) =
+                        &type_reference
+                    {
+                        crate::names::type_references::assign_trait_bound_slot_argument_symbols(
+                            symbols,
+                            self.child_type_references,
+                            local_type_parameters,
+                            applied.base_symbol,
+                            applied.arguments,
+                            &self.trait_slots.implementation_slots,
+                            &self.trait_slots.proposition_slots,
+                            &self.trait_slots.machine_identity_slots,
+                        );
+                    }
                     TypeParameterKind::Const { type_reference }
                 }
-                TypeParameterKind::Value { mut type_reference } if resolve_reference_arms => {
+                TypeParameterKind::Value { mut type_reference } => {
                     crate::names::type_references::assign_type_reference_symbol_with_locals_and_constraints(
                         symbols,
                         self.child_type_references,
@@ -299,10 +327,7 @@ impl SignatureSymbolTables<'_> {
                     TypeParameterKind::Proof { contract }
                 }
                 TypeParameterKind::Machine { mut contract } => {
-                    if matches!(
-                        machine_parameter_arm,
-                        MachineParameterArm::ResolveWithAuthoredTraitArguments
-                    ) && let MachineParameterContract::AuthoredNominal {
+                    if let MachineParameterContract::AuthoredNominal {
                         trait_arguments, ..
                     } = &contract
                     {
@@ -341,16 +366,6 @@ impl SignatureSymbolTables<'_> {
             self.data_type_parameters.span_mut_or_empty(span)[index].kind = resolved_kind;
         }
     }
-}
-
-/*
-    How much of the shared type-parameter pass a site's Machine arm performs:
-    every current site resolves the contract plus its authored-nominal
-    trait-argument symbols.
-*/
-#[derive(Clone, Copy)]
-pub(in crate::names) enum MachineParameterArm {
-    ResolveWithAuthoredTraitArguments,
 }
 
 pub(in crate::names) fn assign_callable_signature_symbols(
@@ -407,16 +422,11 @@ pub(in crate::names) fn assign_callable_signature_symbols(
         tables.type_constraints,
         &local_type_parameters,
         &mut contract.conformance_bounds,
-        tables.trait_proposition_slots,
-        tables.trait_machine_identity_slots,
+        tables.trait_slots,
     );
 
-    tables.resolve_type_parameter_kind_symbols(
-        contract.type_parameters,
-        &mut local_type_parameters,
-        MachineParameterArm::ResolveWithAuthoredTraitArguments,
-        true,
-    );
+    tables
+        .resolve_type_parameter_kind_symbols(contract.type_parameters, &mut local_type_parameters);
 
     for parameter in tables
         .state_parameters
@@ -483,8 +493,7 @@ pub(in crate::names) fn assign_conformance_bound_symbols(
     type_constraints: &Arena<TypeConstraint>,
     local_type_parameters: &[TypeParameter],
     bounds: &mut [GenericConformanceBound],
-    trait_proposition_slots: &[(SymbolHandle, Vec<bool>)],
-    trait_machine_identity_slots: &[(SymbolHandle, Vec<bool>)],
+    trait_slots: &TraitParameterSlots,
 ) {
     for bound in bounds {
         bound.trait_symbol =
@@ -502,8 +511,9 @@ pub(in crate::names) fn assign_conformance_bound_symbols(
             local_type_parameters,
             bound.trait_symbol,
             bound.arguments,
-            trait_proposition_slots,
-            trait_machine_identity_slots,
+            &trait_slots.implementation_slots,
+            &trait_slots.proposition_slots,
+            &trait_slots.machine_identity_slots,
         );
     }
 }

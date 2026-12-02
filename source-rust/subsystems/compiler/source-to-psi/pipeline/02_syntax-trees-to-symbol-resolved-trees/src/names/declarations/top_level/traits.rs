@@ -18,8 +18,7 @@ pub(in crate::names) fn assign_trait_symbols(
     symbols: &SymbolTable,
 ) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
-    let (refinement_symbols, trait_proposition_slots, trait_machine_identity_slots) =
-        trait_parameter_tables(program);
+    let trait_slots = trait_parameter_tables(program, symbols);
     let type_constraints = &program.tables.types.constraints;
     let declarations = &mut program.tables.declarations;
     let data_type_parameters = &mut declarations.data_type_parameters;
@@ -58,7 +57,7 @@ pub(in crate::names) fn assign_trait_symbols(
         if let Some(base) = &mut trait_definition.refines {
             base.symbol =
                 top_level_symbol_for_source(symbols, SymbolKind::Trait, &base.name);
-            if refinement_symbols.contains(&base.symbol) {
+            if trait_slots.refinements.contains(&base.symbol) {
                 diagnostics.push(
                     Diagnostic::error(format!(
                         "transparent refinement `{}` refines `{}`, which is itself a refinement; refine the nominal base directly",
@@ -74,10 +73,16 @@ pub(in crate::names) fn assign_trait_symbols(
                 type_constraints,
                 &local_type_parameters,
                 base.arguments,
-);
+            );
             assign_trait_bound_slot_argument_symbols(
-                symbols, child_type_references, &local_type_parameters, base.symbol, base.arguments,
-                &trait_proposition_slots, &trait_machine_identity_slots,
+                symbols,
+                child_type_references,
+                &local_type_parameters,
+                base.symbol,
+                base.arguments,
+                &trait_slots.implementation_slots,
+                &trait_slots.proposition_slots,
+                &trait_slots.machine_identity_slots,
             );
         }
 
@@ -94,14 +99,11 @@ pub(in crate::names) fn assign_trait_symbols(
             state_parameters,
             child_type_references,
             type_constraints,
-        trait_proposition_slots: &trait_proposition_slots,
-trait_machine_identity_slots: &trait_machine_identity_slots,
-}
+            trait_slots: &trait_slots,
+        }
         .resolve_type_parameter_kind_symbols(
             trait_definition.type_parameters,
             &mut local_type_parameters,
-            crate::names::top_level::MachineParameterArm::ResolveWithAuthoredTraitArguments,
-            true,
         );
 
         crate::names::top_level::assign_conformance_bound_symbols(
@@ -110,14 +112,13 @@ trait_machine_identity_slots: &trait_machine_identity_slots,
             type_constraints,
             &local_type_parameters,
             &mut trait_definition.conformance_bounds,
-            &trait_proposition_slots,
-            &trait_machine_identity_slots,
+            &trait_slots,
         );
 
         for requirement in trait_requirements.span_mut_or_empty(trait_definition.requires) {
             requirement.symbol =
                 top_level_symbol_for_source(symbols, SymbolKind::Trait, &requirement.name);
-            if refinement_symbols.contains(&requirement.symbol) {
+            if trait_slots.refinements.contains(&requirement.symbol) {
                 diagnostics.push(
                     Diagnostic::error(format!(
                         "trait requirement `{}` is a transparent refinement — refinements bound evidence, they are not conformance targets",
@@ -139,8 +140,9 @@ trait_machine_identity_slots: &trait_machine_identity_slots,
                 &local_type_parameters,
                 requirement.symbol,
                 requirement.arguments,
-                &trait_proposition_slots,
-                &trait_machine_identity_slots,
+                &trait_slots.implementation_slots,
+                &trait_slots.proposition_slots,
+                &trait_slots.machine_identity_slots,
             );
         }
 
@@ -155,13 +157,12 @@ trait_machine_identity_slots: &trait_machine_identity_slots,
                     state_parameters,
                     child_type_references,
                     type_constraints,
-                trait_proposition_slots: &trait_proposition_slots,
-trait_machine_identity_slots: &trait_machine_identity_slots,
-},
+                    trait_slots: &trait_slots,
+                },
                 machine,
                 machine_symbol,
                 &local_type_parameters,
-);
+            );
         }
         for field in trait_fields.span_mut_or_empty(trait_definition.fields) {
             field.symbol = next_child_of_kind(&mut trait_children, symbols, SymbolKind::Field);

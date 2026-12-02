@@ -112,7 +112,14 @@ pub(crate) fn lower_type_reference_handle_with_context(
     type_reference: &resolved::types::TypeReference,
     exposure: Option<AuthoredDeclarationSelectionExposure>,
 ) -> Result<typed::types::TypeReferenceHandle, Diagnostic> {
-    lower_operand_with_context(source_trees, typed_trees, type_reference, exposure, None)
+    lower_operand_with_retention(
+        source_trees,
+        typed_trees,
+        type_reference,
+        exposure,
+        None,
+        super::OperationRecordRetention::Retain,
+    )
 }
 
 pub(super) fn lower_application_arguments(
@@ -127,17 +134,25 @@ pub(super) fn lower_application_arguments(
         .iter()
         .enumerate()
         .map(|(position, argument)| {
-            lower_operand_with_context(source, target, argument, exposure, parameters.get(position))
+            lower_operand_with_retention(
+                source,
+                target,
+                argument,
+                exposure,
+                parameters.get(position),
+                super::OperationRecordRetention::Retain,
+            )
         })
         .collect()
 }
 
-pub(crate) fn lower_operand_with_context(
+pub(super) fn lower_operand_with_retention(
     source_trees: &SymbolResolvedTrees,
     typed_trees: &mut typed::TypedTrees,
     type_reference: &resolved::types::TypeReference,
     exposure: Option<AuthoredDeclarationSelectionExposure>,
     parameter: Option<&resolved::data::TypeParameter>,
+    retention: super::OperationRecordRetention,
 ) -> Result<typed::types::TypeReferenceHandle, Diagnostic> {
     // Pinned rustfmt's --file-lines mode repeatedly reindents this nested macro.
     #[rustfmt::skip]
@@ -163,7 +178,14 @@ pub(crate) fn lower_operand_with_context(
             ))
         }
         resolved::types::TypeReference::Constrained(constrained) => {
-            let base_type = lower!(source_trees.child_type_reference(constrained.base_type))?;
+            let base_type = lower_operand_with_retention(
+                source_trees,
+                typed_trees,
+                source_trees.child_type_reference(constrained.base_type),
+                exposure,
+                None,
+                retention,
+            )?;
             let constraints = lower_type_constraint_node_span_with_context(
                 source_trees,
                 typed_trees,
@@ -203,6 +225,7 @@ pub(crate) fn lower_operand_with_context(
                 &generic.base_name,
                 exposure,
                 None,
+                retention,
             )
         }
         resolved::types::TypeReference::Generic(generic) => {
@@ -214,11 +237,13 @@ pub(crate) fn lower_operand_with_context(
                     &generic.lifetime_arguments,
                 )?
             {
-                lower_type_reference_handle_with_context(
+                lower_operand_with_retention(
                     source_trees,
                     typed_trees,
                     application,
                     exposure,
+                    None,
+                    retention,
                 )
             } else {
                 let source_arguments = source_trees.child_type_references(generic.arguments);
@@ -249,7 +274,9 @@ pub(crate) fn lower_operand_with_context(
                     exposure,
                     AuthoredDeclarationSelectionKind::TypeReference,
                 )?;
-                super::retain_operation_record(source_trees, typed_trees, generic.base_symbol);
+                if retention == super::OperationRecordRetention::Retain {
+                    super::retain_operation_record(source_trees, typed_trees, generic.base_symbol);
+                }
                 Ok(typed_trees.type_reference_table.insert(
                     typed::types::TypeReferenceNode::Generic {
                         base_symbol: generic.base_symbol,
@@ -284,6 +311,7 @@ pub(crate) fn lower_operand_with_context(
                 name,
                 exposure,
                 parameter,
+                retention,
             )
         }
         resolved::types::TypeReference::AliasUse {
@@ -292,11 +320,13 @@ pub(crate) fn lower_operand_with_context(
             declaration_source,
             ..
         } => {
-            let expansion = lower_type_reference_handle_with_context(
+            let expansion = lower_operand_with_retention(
                 source_trees,
                 typed_trees,
                 expansion,
                 None,
+                None,
+                retention,
             )?;
             let reference = match application.as_ref() {
                 resolved::types::TypeReference::Generic(value) => value.base_name.source_span(),
@@ -310,7 +340,14 @@ pub(crate) fn lower_operand_with_context(
                     ));
                 }
             };
-            let application = lower!(application)?;
+            let application = lower_operand_with_retention(
+                source_trees,
+                typed_trees,
+                application,
+                exposure,
+                None,
+                retention,
+            )?;
             super::alias_uses::retain_application(
                 source_trees,
                 typed_trees,

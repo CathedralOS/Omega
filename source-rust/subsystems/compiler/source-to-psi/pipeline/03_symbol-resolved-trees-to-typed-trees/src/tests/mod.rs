@@ -9,4 +9,5 @@ mod operand_owner_tests;
 pub(crate) mod qualified_operator_home_tests;
 mod ranking_defaults_tests;
 mod relation_family_tests;
+mod typed_static_parameters_tests;
 mod undeclared_type_name_tests;

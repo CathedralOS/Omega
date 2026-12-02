@@ -1095,13 +1095,31 @@ fn resolve_callable_operand(
 /// parameter remains open until the caller supplies its own selected machine.
 fn named_callable(program: &TypedTrees, argument: &StaticMachineArgument) -> Served<SymbolHandle> {
     let symbol = argument.symbol;
+    let retained_matches = !argument.type_reference.is_valid()
+        || match program
+            .type_reference_table
+            .type_reference(argument.type_reference)
+        {
+            TypeReferenceNode::Named {
+                symbol: retained, ..
+            } => *retained == symbol,
+            TypeReferenceNode::ConstExpression(expression)
+                if argument.requirement_binding.is_some()
+                    && program.expression_table.expression_is_valid(*expression) =>
+            {
+                matches!(
+                    program.expression_table.expression(*expression),
+                    crate::source_state::expression::ExpressionNode::MachineValue(value)
+                        if value.selected.symbol == symbol
+                )
+            }
+            _ => false,
+        };
     if argument.evidence_projection.is_some()
         || argument.const_literal.is_some()
         || !symbol.is_valid()
         || !program.symbols.symbols().nodes().is_valid(symbol)
-        || (argument.type_reference.is_valid()
-            && !matches!(program.type_reference_table.type_reference(argument.type_reference),
-                TypeReferenceNode::Named { symbol: retained, .. } if *retained == symbol))
+        || !retained_matches
         || !matches!(
             program.symbols.get(symbol).kind,
             SymbolKind::Machine | SymbolKind::State | SymbolKind::MachineParameter
@@ -1327,15 +1345,10 @@ fn selected_static_record(
             .ok_or(unserved(
                 "a forwarded static record lost its declared schema",
             ))?;
-        let matches = if closed_schema {
-            required.same_application(program, &actual)
-                || required
-                    .same_family_index_differences(program, &actual)
-                    .is_some()
-        } else {
-            required.declaration.symbol == actual.declaration.symbol
-        };
-        if !matches {
+        if actual
+            .matched_schema_scope(program, required, closed_schema)
+            .is_none()
+        {
             return Err(Stop::Rejected(
                 "a forwarded static record has another declared schema".into(),
             ));

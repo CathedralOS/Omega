@@ -441,16 +441,17 @@ pub(in crate::names) fn bind_named_slot_arguments(
 ) {
     use crate::names::scopes::BinderRole;
     for (formal, actual) in parameters.iter().zip(arguments.handles()) {
-        let TypeReference::Named { symbol, name, .. } = child_types.get_mut(actual) else {
-            continue;
-        };
-        match BinderRole::of(&formal.kind) {
-            BinderRole::Value => {
+        let role = BinderRole::of(symbols, &formal.kind);
+        match (role, child_types.get_mut(actual)) {
+            (BinderRole::Value, TypeReference::Named { symbol, name, .. }) => {
                 if let Some(selected) = value_lookup(name) {
                     *symbol = selected;
                 }
             }
-            role @ (BinderRole::Callable | BinderRole::Implementation) => {
+            (
+                role @ (BinderRole::Callable | BinderRole::Implementation),
+                TypeReference::Named { symbol, name, .. },
+            ) => {
                 let selected = resolve_non_value_slot_argument(
                     symbols,
                     scope_symbol,
@@ -474,7 +475,19 @@ pub(in crate::names) fn bind_named_slot_arguments(
                     *symbol = selected;
                 }
             }
-            BinderRole::Type | BinderRole::Declaration => {}
+            (BinderRole::Implementation, TypeReference::Generic(generic)) => {
+                let selected = resolve_non_value_slot_argument(
+                    symbols,
+                    scope_symbol,
+                    local_type_parameters,
+                    BinderRole::Implementation,
+                    &generic.storage.base_name,
+                );
+                if selected.is_valid() {
+                    generic.storage.base_symbol = selected;
+                }
+            }
+            _ => {}
         }
     }
 }

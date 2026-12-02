@@ -107,7 +107,7 @@ impl TypedTrees {
         };
         let slot_scope = AppliedTraitScope::from_conformance(self, implementation)
             .ok_or("private callback slot has no closed trait application")?;
-        let Some([_, layout_binder, _]) = self
+        let Some([_, layout_binder, requirement_binder]) = self
             .trait_type_parameters(slot_scope.declaration)
             .as_array()
         else {
@@ -123,12 +123,8 @@ impl TypedTrees {
         if !required.same_application(self, &supplied) {
             return Err("private callback slot layout belongs to another semantic type".into());
         }
-        let TypeReferenceNode::Named { symbol, .. } =
-            self.type_reference_table.type_reference(*requirement)
-        else {
-            return Err("private callback slot needs one exact boundary requirement".into());
-        };
-        let symbol = *symbol;
+        let symbol =
+            self.private_callback_slot_requirement_symbol(requirement_binder, *requirement)?;
         if !self.symbols.symbols().nodes().is_valid(symbol)
             || self.symbols.get(symbol).kind != symbols::SymbolKind::State
         {
@@ -214,5 +210,105 @@ impl TypedTrees {
             },
             slot_scope,
         ))
+    }
+
+    fn private_callback_slot_requirement_symbol(
+        &self,
+        requirement_binder: &crate::source_state::data::TypeParameter,
+        requirement: crate::source_state::types::TypeReferenceHandle,
+    ) -> Result<SymbolHandle, String> {
+        use crate::source_state::data::{MachineParameterContract, TypeParameterKind};
+        use crate::source_state::expression::ExpressionNode;
+        use language_core::core_vocabulary::ReflectionDeclaration;
+
+        match requirement_binder.kind {
+            TypeParameterKind::Machine {
+                contract: MachineParameterContract::RequirementIdentity,
+            } => {
+                let TypeReferenceNode::Named { symbol, .. } =
+                    self.type_reference_table.type_reference(requirement)
+                else {
+                    return Err("private callback slot needs one exact boundary requirement".into());
+                };
+                Ok(*symbol)
+            }
+            TypeParameterKind::Const { type_reference } => {
+                let carrier_symbol = match self.type_reference_table.type_reference(type_reference)
+                {
+                    TypeReferenceNode::Named { symbol, .. }
+                    | TypeReferenceNode::Generic {
+                        base_symbol: symbol,
+                        ..
+                    } => *symbol,
+                    _ => {
+                        return Err(
+                            "private callback slot requirement binder must have `|reflect|::CallableInfo` type"
+                                .into(),
+                        );
+                    }
+                };
+                if self.core_vocabulary(carrier_symbol)
+                    != Some(CoreVocabulary::Reflection(
+                        ReflectionDeclaration::CallableInfo,
+                    ))
+                {
+                    return Err(
+                        "private callback slot requirement binder must have `|reflect|::CallableInfo` type"
+                            .into(),
+                    );
+                }
+                let TypeReferenceNode::ConstExpression(expression) =
+                    *self.type_reference_table.type_reference(requirement)
+                else {
+                    return Err(
+                        "private callback slot needs a `|reflect|::callable(..)` description of one exact boundary requirement"
+                            .into(),
+                    );
+                };
+                if !self.expression_table.expression_is_valid(expression) {
+                    return Err(
+                        "private callback slot requirement lost its retained description".into(),
+                    );
+                }
+                let ExpressionNode::Call(call) = self.expression_table.expression(expression)
+                else {
+                    return Err(
+                        "private callback slot needs a `|reflect|::callable(..)` description of one exact boundary requirement"
+                            .into(),
+                    );
+                };
+                let query = self
+                    .machine_by_symbol(call.target_symbol)
+                    .or_else(|| self.machine_holding_state(call.target_symbol));
+                if !query.is_some_and(|query| {
+                    self.core_vocabulary(query.symbol)
+                        == Some(CoreVocabulary::Reflection(ReflectionDeclaration::Callable))
+                }) {
+                    return Err(
+                        "private callback slot needs a `|reflect|::callable(..)` description of one exact boundary requirement"
+                            .into(),
+                    );
+                }
+                let [operand] = self.expression_table.expression_handles(call.arguments) else {
+                    return Err(
+                        "private callback slot `|reflect|::callable(..)` takes one boundary requirement path"
+                            .into(),
+                    );
+                };
+                let selected = self
+                    .declaration_operand_from_expression(*operand)
+                    .map_err(str::to_owned)?;
+                if selected.application.is_some()
+                    || selected.authored_machine_application.is_valid()
+                {
+                    return Err(
+                        "private callback slot requires one signature-free boundary requirement"
+                            .into(),
+                    );
+                }
+                Ok(selected.symbol)
+            }
+            _ => Err("private callback slot lost its requirement binder kind".into()),
+        }
     }
 }

@@ -114,9 +114,25 @@ pub(crate) fn normalize_trait_machine_requirement_arguments(
         let Some(trait_definition) = program.trait_definition(conformance.trait_symbol) else {
             continue;
         };
+        let conformance_parameters = program.data_type_parameters(conformance.type_parameters);
         let parameters = program.trait_type_parameters(trait_definition);
         let arguments = program.child_type_references(conformance.arguments);
         for (index, (parameter, argument)) in parameters.iter().zip(arguments).enumerate() {
+            if let TypeParameterKind::Const { type_reference } = &parameter.kind
+                && is_callable_info_type_reference(program, type_reference)
+            {
+                if !is_callable_info_argument(program, conformance_parameters, argument) {
+                    return Err(Diagnostic::error(format!(
+                        "trait `CallableInfo` argument for `{}` must be a `|reflect|::callable(..)` description",
+                        parameter.name
+                    ))
+                    .with_refusal_kind(
+                        diagnostics::ResolutionRefusalKind::NonCallableRequirementArgument,
+                    )
+                    .with_source_span(conformance.trait_name.source_span()));
+                }
+                continue;
+            }
             if !matches!(
                 parameter.kind,
                 TypeParameterKind::Machine {
@@ -194,6 +210,79 @@ pub(crate) fn normalize_trait_machine_requirement_arguments(
         *symbol = requirement;
     }
     Ok(())
+}
+
+fn is_callable_info_type_reference(
+    program: &SymbolResolvedTrees,
+    reference: &TypeReference,
+) -> bool {
+    use language_core::core_vocabulary::{CoreVocabulary, ReflectionDeclaration};
+    match reference {
+        TypeReference::Named { symbol, .. } => {
+            symbol.is_valid()
+                && program.symbols.core_vocabulary(*symbol)
+                    == Some(CoreVocabulary::Reflection(
+                        ReflectionDeclaration::CallableInfo,
+                    ))
+        }
+        TypeReference::Generic(application) => {
+            application.base_symbol.is_valid()
+                && program.symbols.core_vocabulary(application.base_symbol)
+                    == Some(CoreVocabulary::Reflection(
+                        ReflectionDeclaration::CallableInfo,
+                    ))
+        }
+        TypeReference::AliasUse { expansion, .. } => {
+            is_callable_info_type_reference(program, expansion)
+        }
+        _ => false,
+    }
+}
+
+fn is_callable_info_argument(
+    program: &SymbolResolvedTrees,
+    enclosing_parameters: &[crate::source_resolved::data::TypeParameter],
+    argument: &TypeReference,
+) -> bool {
+    use crate::source_resolved::expression::ExpressionNode;
+    use language_core::core_vocabulary::{CoreVocabulary, ReflectionDeclaration};
+    let is_forwarded_callable_info_binder = |symbol: symbols::SymbolHandle| {
+        symbol.is_valid()
+            && enclosing_parameters.iter().any(|parameter| {
+                parameter.symbol == symbol
+                    && matches!(
+                        &parameter.kind,
+                        TypeParameterKind::Const { type_reference }
+                            if is_callable_info_type_reference(program, type_reference)
+                    )
+            })
+    };
+    match argument {
+        TypeReference::ConstExpression(value) => {
+            match crate::tables::body_expressions(program).expression(value.expression) {
+                ExpressionNode::Call(call) => {
+                    let mut target = call.target_symbol;
+                    if !program.symbols.symbols().nodes().is_valid(target) {
+                        return false;
+                    }
+                    if program.symbols.get(target).kind == symbols::SymbolKind::State {
+                        target = program.symbols.get(target).parent;
+                    }
+                    program.symbols.core_vocabulary(target)
+                        == Some(CoreVocabulary::Reflection(ReflectionDeclaration::Callable))
+                }
+                ExpressionNode::Name(path) if !path.static_application.is_valid() => {
+                    is_forwarded_callable_info_binder(path.symbol)
+                }
+                _ => false,
+            }
+        }
+        TypeReference::Named { symbol, .. } => is_forwarded_callable_info_binder(*symbol),
+        TypeReference::AliasUse { expansion, .. } => {
+            is_callable_info_argument(program, enclosing_parameters, expansion)
+        }
+        _ => false,
+    }
 }
 
 // An application or static expression can still select a declaration during evaluation.

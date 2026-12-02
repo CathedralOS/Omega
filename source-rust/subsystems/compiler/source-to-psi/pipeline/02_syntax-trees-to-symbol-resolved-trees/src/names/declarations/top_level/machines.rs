@@ -29,8 +29,7 @@ pub(in crate::names) fn assign_machine_symbols(
         })
         .collect::<Vec<_>>();
     let mut diagnostics = Vec::new();
-    let (refinement_symbols, trait_proposition_slots, trait_machine_identity_slots) =
-        trait_parameter_tables(program);
+    let trait_slots = trait_parameter_tables(program, symbols);
     program.machines.for_each_mut(|machine| {
         machine.attached_data_symbol = machine
             .attached_data
@@ -200,14 +199,11 @@ pub(in crate::names) fn assign_machine_symbols(
             state_parameters,
             child_type_references,
             type_constraints,
-        trait_proposition_slots: &trait_proposition_slots,
-trait_machine_identity_slots: &trait_machine_identity_slots,
-}
+            trait_slots: &trait_slots,
+        }
         .resolve_type_parameter_kind_symbols(
             machine.type_parameters,
             &mut local_type_parameters,
-            crate::names::top_level::MachineParameterArm::ResolveWithAuthoredTraitArguments,
-            true,
         );
 
         let expression_scope = MachineScope {
@@ -331,7 +327,7 @@ trait_machine_identity_slots: &trait_machine_identity_slots,
                         ),
                         crate::source_symbols::SymbolLookup::NotFound
                     );
-                    if refinement_symbols.contains(&conformance.symbol) {
+                    if trait_slots.refinements.contains(&conformance.symbol) {
                         diagnostics.push(
                             Diagnostic::error(format!(
                                 "machine satisfaction target `{path}` names a transparent refinement — refinements bound existing conformance evidence, they are not satisfied directly"
@@ -368,8 +364,12 @@ trait_machine_identity_slots: &trait_machine_identity_slots,
                 conformance.arguments,
             );
             crate::names::type_references::assign_trait_implementation_argument_symbols(
-                symbols, child_type_references, &local_type_parameters,
-                conformance.symbol, conformance.arguments,
+                symbols,
+                child_type_references,
+                &local_type_parameters,
+                conformance.symbol,
+                conformance.arguments,
+                &trait_slots.implementation_slots,
             );
             crate::names::type_references::assign_type_argument_value_expression_symbols(
                 symbols,
@@ -382,7 +382,7 @@ trait_machine_identity_slots: &trait_machine_identity_slots,
             if conformance.via_expression.is_valid() {
                 assign_expression_table_symbols(
                     symbols,
-&expression_scope,
+                    &expression_scope,
                     &[],
                     SymbolHandle::invalid(),
                     expression_table,
@@ -391,7 +391,8 @@ trait_machine_identity_slots: &trait_machine_identity_slots,
                 );
             }
             if target_is_trait
-                && let Some((_, proposition_slots)) = trait_proposition_slots
+                && let Some((_, proposition_slots)) = trait_slots
+                    .proposition_slots
                     .iter()
                     .find(|(symbol, _)| *symbol == conformance.symbol)
             {
@@ -404,7 +405,8 @@ trait_machine_identity_slots: &trait_machine_identity_slots,
                 );
             }
             if target_is_trait
-                && let Some((_, machine_slots)) = trait_machine_identity_slots
+                && let Some((_, machine_slots)) = trait_slots
+                    .machine_identity_slots
                     .iter()
                     .find(|(symbol, _)| *symbol == conformance.symbol)
             {
@@ -424,8 +426,7 @@ trait_machine_identity_slots: &trait_machine_identity_slots,
             type_constraints,
             &local_type_parameters,
             &mut machine.conformance_bounds,
-            &trait_proposition_slots,
-            &trait_machine_identity_slots,
+            &trait_slots,
         );
 
         for state in machine_state_handles

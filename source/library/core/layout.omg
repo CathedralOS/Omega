@@ -151,7 +151,7 @@ public data LayoutPlan {
 // `Layout` is the selected fixed-layout implementation whose plan may place the slot;
 // the machine argument is an exact signature-free callback requirement. A
 // named implementation such as
-// `CallbackSlot satisfies PrivateCallbackSlot<Record, Spread, Callback::call> { }` is
+// `CallbackSlot satisfies PrivateCallbackSlot<Record, Spread, |reflect|::callable(Callback::call)> { }` is
 // inert until that layout policy explicitly cites it through
 // `layout_plan_place_private<Implementation>`; another policy cannot place it. A
 // callback occupying a whole foreign ABI parameter is instead declared once in

@@ -152,8 +152,7 @@ pub(in crate::names) fn assign_signatures(
     if contracts.is_empty() {
         return Ok(());
     }
-    let (_, proposition_slots, machine_identity_slots) =
-        crate::names::top_level::trait_parameter_tables(program);
+    let trait_slots = crate::names::top_level::trait_parameter_tables(program, symbols);
     let owned_scopes;
     let captured = match declaration_type_scopes {
         Some(scopes) => scopes,
@@ -180,8 +179,7 @@ pub(in crate::names) fn assign_signatures(
                 state_parameters: &mut tables.declarations.state_parameters,
                 child_type_references: &mut tables.declarations.child_type_references,
                 type_constraints: &tables.types.constraints,
-                trait_proposition_slots: &proposition_slots,
-                trait_machine_identity_slots: &machine_identity_slots,
+                trait_slots: &trait_slots,
             },
             &mut declaration.signature,
             signature_symbol,

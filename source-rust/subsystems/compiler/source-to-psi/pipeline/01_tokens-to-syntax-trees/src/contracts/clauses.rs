@@ -50,6 +50,7 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
     mut input: Input<'tokens, 'source>,
     type_parameters: HandleSpan<syntax_trees::item::TypeParameter>,
     allow_assembly_body_clauses: bool,
+    has_satisfies: bool,
 ) -> ParseResult<'tokens, 'source, MachineClauses> {
     let mut terminates_guarantee = true;
     let mut terminates_question_declared = false;
@@ -346,6 +347,14 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
             return_type = parsed;
             input = rest;
             continue;
+        }
+
+        if has_satisfies && input.at_contextual("satisfies") {
+            return Err(ParseError::with_kind(
+                diagnostics::ParseRefusalKind::RetiredSyntax,
+                "a machine declares at most one requirement; keep the machine plain and bind it to each requirement with a selection row or `(machine satisfies Trait::member)`",
+                input.current_source_span(),
+            ));
         }
 
         return Err(input.expected_one_of_here(&[

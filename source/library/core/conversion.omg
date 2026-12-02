@@ -13,7 +13,7 @@ public trait TryFrom<Source, Destination, Error> {
 }
 
 public machine convert<Source, Destination, Error,
-    Selected satisfies TryFrom<Source, Destination, Error>>
+    const Selected: TryFrom<Source, Destination, Error>>
     (source: Source) -> Result<Destination, Error>
 {
     Selected::try_from(source)
@@ -24,8 +24,8 @@ public machine convert<Source, Destination, Error,
 // same explicit error carrier; adapters between error vocabularies are ordinary
 // authored conversions, rather than implicit error coercions.
 public machine compose<Source, Intermediate, Destination, Error,
-    First satisfies TryFrom<Source, Intermediate, Error>,
-    Second satisfies TryFrom<Intermediate, Destination, Error>>
+    const First: TryFrom<Source, Intermediate, Error>,
+    const Second: TryFrom<Intermediate, Destination, Error>>
     (source: Source) -> Result<Destination, Error>
 {
     transition First::try_from(source) {
@@ -50,7 +50,7 @@ public trait From<Source, Destination> {
 }
 
 public machine into<Source, Destination,
-    Selected satisfies From<Source, Destination>>
+    const Selected: From<Source, Destination>>
     (source: Source) -> Destination
 {
     Selected::from(source)

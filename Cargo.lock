@@ -1857,6 +1857,7 @@ dependencies = [
  "psi-authorization",
  "psi-entry-memory",
  "psi-provider-selections",
+ "psi-target-layouts",
  "published-runtime-input",
  "retained-image-runtime",
  "runtime-abi",
