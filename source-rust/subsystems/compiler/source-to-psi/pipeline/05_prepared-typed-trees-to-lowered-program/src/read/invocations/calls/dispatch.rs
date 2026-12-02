@@ -57,10 +57,17 @@ impl<'t> Program<'t> {
             &self.captures,
             |place| place.result.is_some_and(|held| self.is_borrowed_view(held)),
             |actual| {
-                matches!(actual.result, Some(ValueType::Record(record, _, regions))
-                if regions == crate::body::Regions::NONE
-                    && self.records.get(record).is_some_and(|record| record.is_copyable())
-                    && !actual.result.is_some_and(|ty| self.is_borrowed_view(ty)))
+                let Some(ValueType::Record(row, _, regions)) = actual.result else {
+                    return false;
+                };
+                regions == crate::body::Regions::NONE
+                    && self.records.get(row).is_some_and(|record| {
+                        record.is_copyable()
+                            && matches!(
+                                record.shape,
+                                crate::StorageShape::Record(_) | crate::StorageShape::Sum(_)
+                            )
+                    })
             },
             |slot| {
                 slots
