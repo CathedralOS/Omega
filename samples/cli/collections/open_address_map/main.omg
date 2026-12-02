@@ -35,6 +35,7 @@ machine blank<K [copy], V [copy]>(table: @mutable Table<K, V>, key: @K, value: @
     transition { _ -> wipe(table, key, value, 0) }
 
     machine wipe(table: @mutable Table<K, V>, key: @K, value: @V, slot: u64)
+    terminates by slot -> Nat::IncreasingTo(16)
     requires slot < 16
     {
         table.slots[slot].key = $key;
@@ -53,6 +54,7 @@ machine probe<K, V, const H: KeyHash<K>, const E: KeyEquality<K>>(table: @Table<
     transition { _ -> scan(table, key, home, 0, 16) }
 
     machine scan(table: @Table<K, V>, key: @K, slot: u64, seen: u64, reusable: u64) -> u64
+    terminates by seen -> Nat::IncreasingTo(16)
     requires slot < 16
     requires seen < 16
     requires reusable <= 16
@@ -71,6 +73,7 @@ machine probe<K, V, const H: KeyHash<K>, const E: KeyEquality<K>>(table: @Table<
     }
 
     machine live(table: @Table<K, V>, key: @K, slot: u64, seen: u64, reusable: u64) -> u64
+    terminates by seen -> Nat::IncreasingTo(16)
     requires slot < 16
     requires seen < 16
     requires reusable <= 16
@@ -82,6 +85,7 @@ machine probe<K, V, const H: KeyHash<K>, const E: KeyEquality<K>>(table: @Table<
     }
 
     machine dead(table: @Table<K, V>, key: @K, slot: u64, seen: u64, reusable: u64) -> u64
+    terminates by seen -> Nat::IncreasingTo(16)
     requires slot < 16
     requires seen < 16
     requires reusable <= 16
@@ -93,6 +97,7 @@ machine probe<K, V, const H: KeyHash<K>, const E: KeyEquality<K>>(table: @Table<
     }
 
     machine tombstone(table: @Table<K, V>, key: @K, slot: u64, seen: u64, reusable: u64) -> u64
+    terminates by seen -> Nat::IncreasingTo(16)
     requires slot < 16
     requires seen < 16
     requires reusable <= 16
@@ -104,6 +109,7 @@ machine probe<K, V, const H: KeyHash<K>, const E: KeyEquality<K>>(table: @Table<
     }
 
     machine ahead(table: @Table<K, V>, key: @K, slot: u64, seen: u64, reusable: u64) -> u64
+    terminates by seen -> Nat::IncreasingTo(16)
     requires slot < 16
     requires seen < 16
     requires reusable <= 16
