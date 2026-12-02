@@ -77,7 +77,7 @@ machine main() crashes? Trap {
         true -> done(), false -> wrong()
     }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }
 "#;
     Program::of(source).judged(|_| ()).accepted();
@@ -119,25 +119,18 @@ machine main() crashes? Trap {
         false -> wrong()
     }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }
 "#;
     Program::of(source).judged(|_| ()).accepted();
 
-    // The hidden File can now carry an address beyond its own numeric fields.
-    // The next stored callback needs independent evidence that it survived.
+    // A hidden File carrying an inert address field cannot alias the sibling
+    // lender's callback when both callbacks reach none.
     let with_address = source
         .replace("unused: u8", "raw: address")
         .replace("unused: 91u8", "raw: incoming")
         .replace("machine main()", "machine main(incoming: address)");
-    let verdict = Program::of(&with_address).judged(|_| ());
-    let program::Verdict::Unserved(refusal) = verdict else {
-        panic!("an address-bearing lender needs a separate write footprint: {verdict:?}");
-    };
-    assert!(
-        refusal.detail.contains("no retained entry origin"),
-        "{refusal:?}"
-    );
+    Program::of(&with_address).judged(|_| ()).accepted();
 }
 
 /// `run(action, 3u8)` passes a descriptor that names `action`, and
@@ -275,7 +268,7 @@ machine main() crashes? Trap {
     let value: u8 = (reader.read)(reader.state);
     transition value == 17u8 { true -> done(), false -> wrong() }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }
 "#;
     Program::of(source).judged(|_| ()).accepted();

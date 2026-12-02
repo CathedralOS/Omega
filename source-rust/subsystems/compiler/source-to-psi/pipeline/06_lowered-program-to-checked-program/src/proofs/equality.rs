@@ -340,21 +340,20 @@ pub(crate) fn discharge(
             && law_instances.binary_search(&callee).is_ok()
         {
             let call = call_contracts::invocation(module, machine, tables, *invocation, call)?;
-            if !call.contract.requires.is_empty() {
-                return Err(unavailable("conditional law needs its proved premises"));
+            if call.contract.requires.is_empty() {
+                let Some(Proposition::DeclarationIdentity(original)) =
+                    call.contract.ensures.iter().nth(*clause as usize)
+                else {
+                    return Err(unavailable("citation lost its declared equality"));
+                };
+                proofs.push(
+                    declarations
+                        .cite(callee, *clause, original, actual, &call.contract)
+                        .map_err(unavailable)?,
+                );
+                citations.push(row);
+                continue;
             }
-            let Some(Proposition::DeclarationIdentity(original)) =
-                call.contract.ensures.iter().nth(*clause as usize)
-            else {
-                return Err(unavailable("citation lost its declared equality"));
-            };
-            proofs.push(
-                declarations
-                    .cite(callee, *clause, original, actual, &call.contract)
-                    .map_err(unavailable)?,
-            );
-            citations.push(row);
-            continue;
         }
         // A cited theorem or helper whose requirements were already proved at
         // the call site supplies the same field or value identity premise as
