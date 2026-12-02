@@ -39,7 +39,7 @@ requires self.i >= 0 && self.i <= 5
     pause: [u8; 256];
 }
 
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
     |console|::Console::write_line("print_number: summing [10..50] and printing the total as decimal text");
     main.nums[0] = 10i32 as + |numeric_policy|::Wrapping;
     main.nums[1] = 20i32 as + |numeric_policy|::Wrapping;
@@ -53,14 +53,14 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         _ -> blocks? step(main)
     }
 
-    machine step(main: @mutable Main) blocks? {
+    machine step(main: @mutable Main) terminates? blocks? crashes? Trap {
         transition main.i < 5 {
             true -> blocks? add(main),
             _ -> blocks? render(main)
         }
     }
 
-    machine add(main: @mutable Main) blocks? {
+    machine add(main: @mutable Main) terminates? blocks? crashes? Trap {
         main.elem = main.nums[main.i];
         main.sum = main.sum + main.elem;
         main.i = main.i + 1;
@@ -72,14 +72,14 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     // Render each decimal digit into the same three-byte UTF-8 string. The
     // buffer starts with ASCII digits. Each guard proves the replacement
     // byte is ASCII, so updating one position preserves both requirements.
-    machine render(main: @mutable Main) blocks? {
+    machine render(main: @mutable Main) terminates? blocks? crashes? Trap {
         main.out = "000" as +Utf8 +Ascii;
         main.digit = main.sum / 100;
         main.digit = main.digit + 0x30;
         main.ch = |numeric_conversion|::narrow_i32_to_u8_trapping(main.digit as - |numeric_policy|::Wrapping);
         transition main.ch < 0x80 { true -> blocks? hundreds(main), _ -> blocks? bad(main) }
     }
-    machine hundreds(main: @mutable Main) blocks? {
+    machine hundreds(main: @mutable Main) terminates? blocks? crashes? Trap {
         (@mutable main.out as -Utf8 -Ascii)[0] = main.ch;
         main.digit = main.sum / 10;
         main.digit = main.digit % 10;
@@ -87,14 +87,14 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         main.ch = |numeric_conversion|::narrow_i32_to_u8_trapping(main.digit as - |numeric_policy|::Wrapping);
         transition main.ch < 0x80 { true -> blocks? tens(main), _ -> blocks? bad(main) }
     }
-    machine tens(main: @mutable Main) blocks? {
+    machine tens(main: @mutable Main) terminates? blocks? crashes? Trap {
         (@mutable main.out as -Utf8 -Ascii)[1] = main.ch;
         main.digit = main.sum % 10;
         main.digit = main.digit + 0x30;
         main.ch = |numeric_conversion|::narrow_i32_to_u8_trapping(main.digit as - |numeric_policy|::Wrapping);
         transition main.ch < 0x80 { true -> blocks? ones(main), _ -> blocks? bad(main) }
     }
-    machine ones(main: @mutable Main) blocks? {
+    machine ones(main: @mutable Main) terminates? blocks? {
         (@mutable main.out as -Utf8 -Ascii)[2] = main.ch;
         |console|::Console::write_line((@main.out as -Utf8 -Ascii)[..]);
         |console|::Console::write_line("PASS: the sum 150 printed above (exit 0)");
@@ -102,7 +102,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(0);
     }
-    machine bad(main: @mutable Main) blocks? {
+    machine bad(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("FAIL: a computed digit char left ASCII (exit 1)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -111,7 +111,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }
