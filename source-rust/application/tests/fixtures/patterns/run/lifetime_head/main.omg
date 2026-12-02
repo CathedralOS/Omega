@@ -9,5 +9,5 @@ machine main() crashes? Trap {
     let second: View = View { bytes: @bytes[..], marker: false };
     transition inspect(@first, @second) { true -> done(), false -> wrong() }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }

@@ -28,5 +28,5 @@ machine main() crashes? Trap {
     let b: u8 = observe(@second);
     transition a == 17u8 && b == 42u8 { true -> done(), false -> wrong() }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }

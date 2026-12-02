@@ -71,5 +71,5 @@ machine main() crashes? Trap {
     let right: EquivalenceClass = Representative { value: 17 } as EquivalenceClass;
     transition observe(left, right, true) == 3 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

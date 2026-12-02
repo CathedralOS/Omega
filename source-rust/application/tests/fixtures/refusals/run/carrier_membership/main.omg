@@ -4,5 +4,5 @@ machine wide(x: u16) -> bool { x in Small }
 machine main() crashes? Trap {
     transition fits(7u8) && wide(7u16) && !wide(11u16) { true -> done(), false -> failed() }
     machine done() {}
-    machine failed() { crash Trap; }
+    machine failed() crashes Trap { crash Trap; }
 }

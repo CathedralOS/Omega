@@ -5,18 +5,18 @@ trait Operations { machine apply(counter: @mutable Counter) reaches none; }
 Selected satisfies Operations {
     machine apply(counter: @mutable Counter) reaches none { counter.value = counter.value +% 1u64; }
 }
-machine dispatch<const Operation: Operations>(counter: @mutable Counter) reaches none {
+machine dispatch<const Operation: Operations>(counter: @mutable Counter) terminates? reaches none {
     first(counter, true)
-    machine first(counter: @mutable Counter, again: bool) reaches none {
+    machine first(counter: @mutable Counter, again: bool) terminates? reaches none {
         transition again { true -> second(counter, false), false -> done() }
     }
-    machine second(counter: @mutable Counter, again: bool) reaches none {
+    machine second(counter: @mutable Counter, again: bool) terminates? reaches none {
         Operation::apply(counter);
         first(counter, again)
     }
     machine done() reaches none {}
 }
-machine main() crashes? Trap {
+machine main() terminates? crashes? Trap {
     let mutable counter: Counter = Counter { before: 11u64, value: 41u64, after: 29u64 };
     dispatch::<Selected>(@mutable counter);
     dispatch::<Selected>(@mutable counter);

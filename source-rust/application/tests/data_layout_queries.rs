@@ -94,7 +94,7 @@ fn a_literal_cannot_stand_in_for_a_borrowed_locations_alignment() {
 #[test]
 fn a_layout_query_preserves_the_last_value_stored_in_a_field() {
     let source = r#"data Cell { field: u16; }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable cell: Cell = Cell { field: 0u16 };
     cell.field = 3u16;
     transition size_of::<Cell>() == 2u64 && cell.field == 3u16 {
@@ -127,7 +127,7 @@ fn indexed_and_shorthand_integer_operands_query_the_same_storage() {
     let source = r"const u13: u64 = 7u64;
 machine value<const N: u64>() -> u64 { N }
 machine select<T>() -> u64 { 11u64 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let bytes: u64 = size_of::<u13>();
     let alignment: u64 = align_of::<i<65>>();
     match bytes >= 2u64 && bytes == size_of::<u<13>>()
@@ -152,7 +152,7 @@ requires Bits > 0u64
 machine alignment<const Bits: u64>() -> u64
 requires Bits > 0u64
 { align_of::<i<Bits>>() }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     match extent::<13u64>() == size_of::<u13>()
         && extent::<65u64>() == size_of::<u65>()
         && extent::<13u64>() < extent::<65u64>()
@@ -171,7 +171,7 @@ machine main() crashes Trap {
 fn a_named_integer_width_has_the_same_carrier_as_a_literal_width() {
     let source = r"const Bits: u64 = 13u64;
 machine select<T>() -> u64 { size_of::<T>() }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     match size_of::<u<Bits>>() == size_of::<u13>()
         && select::<i<Bits>>() == select::<i13>() {
         true -> {}, false -> { crash Trap; },
@@ -219,7 +219,7 @@ const Bits: u64 = width();
 const Wide: u64 = 60u64 + 5u64;
 data Computed { low: u<Bits>; high: i<Wide>; }
 data Written { low: u<13u64>; high: i65; }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     match size_of::<Computed>() == size_of::<Written>()
         && align_of::<Computed>() == align_of::<Written>()
         && size_of::<i<Wide>>() == size_of::<i65>()
@@ -285,7 +285,7 @@ machine concrete_round(x: u64) -> u64 requires x <= 1000u64 {
     ((x + (a - 1u64)) / a) * a
 }
 machine concrete_narrow() -> u32 { size_of::<Row>() as u32 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let scalar_sum: u64 = size_of::<u8>() + align_of::<u8>() + size_of::<u32>() + align_of::<u64>();
     let row_extent: u64 = extent::<Row>();
     let u64_extent: u64 = extent::<u64>();
@@ -379,7 +379,7 @@ machine view_arith(view: @[u64]) -> u64 requires view.length > 0u64 {
     let a: u64 = align_of(view);
     (a + 1u64) + (a - 1u64) + (16u64 / a) + (size_of::<Row>() - a)
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let words: [u64; 2] = [10u64, 20u64];
     let view: @[u64] = @words[..];
     let fresh_slack: u64 = align_of(view) - 8u64;

@@ -4,10 +4,10 @@
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Span [copy] { s: u64; d: u64; n: u64; }
 
-machine add_row(raw: @mutable [u8], out: @mutable [u8], r: Span) -> bool {
+machine add_row(raw: @mutable [u8], out: @mutable [u8], r: Span) -> bool terminates? {
     transition { _ -> step(raw, out, r, 0u64) }
 
-    machine step(raw: @mutable [u8], out: @mutable [u8], r: Span, i: u64) -> bool requires true {
+    machine step(raw: @mutable [u8], out: @mutable [u8], r: Span, i: u64) -> bool requires true terminates? {
         let si: u64 in |numeric_policy|::Wrapping = (r.s as + |numeric_policy|::Wrapping) + (i as + |numeric_policy|::Wrapping);
         let di: u64 in |numeric_policy|::Wrapping = (r.d as + |numeric_policy|::Wrapping) + (i as + |numeric_policy|::Wrapping);
         transition i < r.n && (si as - |numeric_policy|::Wrapping) < raw.length && (di as - |numeric_policy|::Wrapping) < out.length {
@@ -17,7 +17,7 @@ machine add_row(raw: @mutable [u8], out: @mutable [u8], r: Span) -> bool {
     }
 
     machine put(raw: @mutable [u8], out: @mutable [u8], r: Span, i: u64, si: u64, di: u64) -> bool
-    requires i < r.n && si < raw.length && di < out.length {
+    requires i < r.n && si < raw.length && di < out.length terminates? {
         let v: u8 in |numeric_policy|::Wrapping = (raw[si] as + |numeric_policy|::Wrapping) + (out[di] as + |numeric_policy|::Wrapping);
         out[di] = v as - |numeric_policy|::Wrapping;
         raw[si] = 0u8;
@@ -25,7 +25,7 @@ machine add_row(raw: @mutable [u8], out: @mutable [u8], r: Span) -> bool {
     }
 }
 
-machine main() crashes? Trap {
+machine main() terminates? crashes? Trap {
     let mutable raw: [u8; 4] = [1, 2, 3, 4];
     let mutable out: [u8; 6] = [0, 10, 20, 30, 40, 0];
     let ok: bool = add_row(@mutable raw[..], @mutable out[..], Span { s: 0, d: 1, n: 4 });

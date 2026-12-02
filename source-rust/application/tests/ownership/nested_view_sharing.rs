@@ -20,7 +20,7 @@ domain Boxed::Tracked;";
     let source = [
         declaration,
         r#"
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable local: u64 = 5;
     let view: Boxed in Tracked = Boxed { number: @mutable local } as +Tracked;
     $view.number = 73;
@@ -49,7 +49,7 @@ machine main() {}"#,
 #[test]
 fn two_array_views_can_share_the_lifetime_of_their_record() {
     let source = r"data Buffers<'a> { first: @'a [u8]; second: @'a [u8]; }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let first: [u8; 2] = [23u8, 47u8];
     let second: [u8; 2] = [13u8, 19u8];
     let both: Buffers = Buffers { first: @first[..], second: @second[1u64..] };

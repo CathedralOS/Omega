@@ -103,7 +103,7 @@ const span = 5u32 as +Metres;
 const pair = Pair { left: 1, right: 2 };
 const bytes = [1u8, 2, 3];
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let ok: bool = first;
     let total: u8 = mask + flipped + pair.left + pair.right + bytes[0u64] + bytes[1u64] + bytes[2u64];
     let distance: u32 in Metres = span;

@@ -21,5 +21,5 @@ machine main() crashes? Trap {
     let checked: i32 = through_stamped_join(false, @stamped);
     transition observed == 4 && alternate == 4 && checked == 6 { true -> done(), false -> failed() }
     machine done() {}
-    machine failed() { crash Trap; }
+    machine failed() crashes Trap { crash Trap; }
 }

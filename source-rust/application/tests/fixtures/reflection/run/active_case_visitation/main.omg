@@ -35,7 +35,7 @@ machine observe(choice: @Choice, calls: u64, order: u64) crashes? Trap {
         _ -> wrong()
     }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }
 
 machine shared_cases() crashes? Trap {
@@ -80,7 +80,7 @@ machine mutable_case() crashes? Trap {
         }
         machine done() {}
     }
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }
 
 machine main() crashes? Trap {

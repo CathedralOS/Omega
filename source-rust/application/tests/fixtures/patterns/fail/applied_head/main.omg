@@ -8,5 +8,5 @@ machine main() crashes? Trap {
     let pair: Pair<u8> = Pair { first: 7u8, second: 9u8 };
     transition check(@pair) { true -> done(), false -> wrong() }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }

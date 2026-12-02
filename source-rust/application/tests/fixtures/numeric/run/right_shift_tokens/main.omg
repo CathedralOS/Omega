@@ -19,5 +19,5 @@ machine main() crashes? Trap {
         transition value == 32u32 && (value >>% 3u32) == 4u32 { true -> done(), false -> failed() }
     }
     machine done() {}
-    machine failed() { crash Trap; }
+    machine failed() crashes Trap { crash Trap; }
 }

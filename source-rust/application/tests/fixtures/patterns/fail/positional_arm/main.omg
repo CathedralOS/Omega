@@ -35,5 +35,5 @@ machine main() crashes? Trap {
         }
     }
     machine done() {}
-    machine failed() { crash Trap; }
+    machine failed() crashes Trap { crash Trap; }
 }

@@ -22,5 +22,5 @@ machine main() crashes? Trap {
     let on: bool = true;
     transition read(@byte) == 4u8 && held(@on) { true -> done(), false -> failed() }
     machine done() {}
-    machine failed() { crash Trap; }
+    machine failed() crashes Trap { crash Trap; }
 }

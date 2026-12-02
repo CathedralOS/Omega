@@ -83,5 +83,5 @@ machine main() crashes? Trap {
         true -> success(), false -> failed(),
     }
     machine success() {}
-    machine failed() { crash Trap; }
+    machine failed() crashes Trap { crash Trap; }
 }

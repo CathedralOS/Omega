@@ -14,7 +14,7 @@ machine right(value: i13, count: u64) -> i13 {
 machine signed(value: u13, count: i64) -> u13 {
     (value <<% count)
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     match left(3u13, 9223372036854775819u64) == 192u13
         && right(-4096i13, 9223372036854775819u64) == -64i13
         && left(4096u13, 14u64) == 0u13

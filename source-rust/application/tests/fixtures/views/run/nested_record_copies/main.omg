@@ -4,10 +4,10 @@
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Span [copy] { s: u64; n: u64; step: u64; }
 
-machine sum_row(raw: @[u8], r: Span) -> u64 {
+machine sum_row(raw: @[u8], r: Span) -> u64 terminates? {
     transition { _ -> walk(raw, r, 0u64, 0u64) }
 
-    machine walk(raw: @[u8], r: Span, i: u64, acc: u64) -> u64 requires true {
+    machine walk(raw: @[u8], r: Span, i: u64, acc: u64) -> u64 requires true terminates? {
         let at: u64 in |numeric_policy|::Wrapping = (r.s as + |numeric_policy|::Wrapping) + (i as + |numeric_policy|::Wrapping);
         transition i < r.n && (at as - |numeric_policy|::Wrapping) < raw.length && acc < 100000 {
             true -> add(raw, r, i, at as - |numeric_policy|::Wrapping, acc),
@@ -16,7 +16,7 @@ machine sum_row(raw: @[u8], r: Span) -> u64 {
     }
 
     machine add(raw: @[u8], r: Span, i: u64, at: u64, acc: u64) -> u64
-    requires at < raw.length && acc < 100000 {
+    requires at < raw.length && acc < 100000 terminates? {
         let next: u64 in |numeric_policy|::Wrapping = (i as + |numeric_policy|::Wrapping) + (r.step as + |numeric_policy|::Wrapping);
         let total: u64 in |numeric_policy|::Wrapping = (acc as + |numeric_policy|::Wrapping) + ((raw[at] as u64) as + |numeric_policy|::Wrapping);
         transition { _ -> walk(raw, r, next as - |numeric_policy|::Wrapping, total as - |numeric_policy|::Wrapping) }
@@ -24,19 +24,19 @@ machine sum_row(raw: @[u8], r: Span) -> u64 {
 }
 
 // Shrinks its record before passing it on, so its copy is written.
-machine shrink(raw: @[u8], r: Span, k: u64) -> u64 {
+machine shrink(raw: @[u8], r: Span, k: u64) -> u64 terminates? {
     transition k > 0 && r.n > 0 {
         true -> again(raw, r, k),
         false -> sum_row(raw, r),
     }
-    machine again(raw: @[u8], r: Span, k: u64) -> u64 requires k > 0 && r.n > 0 {
+    machine again(raw: @[u8], r: Span, k: u64) -> u64 requires k > 0 && r.n > 0 terminates? {
         let mutable t: Span = r;
         t.n = r.n - 1;
         transition { _ -> shrink(raw, t, k - 1) }
     }
 }
 
-machine main() crashes? Trap {
+machine main() terminates? crashes? Trap {
     let raw: [u8; 6] = [1, 2, 3, 4, 5, 6];
     let all: u64 = sum_row(@raw[..], Span { s: 0, n: 6, step: 1 });
     let odd: u64 = sum_row(@raw[..], Span { s: 1, n: 5, step: 2 });

@@ -23,7 +23,7 @@ fn a_stored_mutable_byte_slice_writes_to_the_original_array() {
     let mutable window: @mutable [u8] = @mutable cells[1u64..3u64];
     window[1u64] = 91u8;
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable cells: [u8; 4] = [13u8, 37u8, 23u8, 19u8];
     replace(@mutable cells);
     match cells[0u64] == 13u8 && cells[1u64] == 37u8
