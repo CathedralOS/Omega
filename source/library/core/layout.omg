@@ -534,6 +534,10 @@ public trait Writable<Field, T> {
     machine write(accessor: @mutable Field, value: T);
 }
 
+public trait Swappable<Field, T> {
+    machine swap(accessor: @mutable Field, value: T) -> T;
+}
+
 // Exact compiler-supplied primitives, not blanket conformance evidence. The
 // compiler closes these applications only for a field accessor issued by the
 // selected access plan, with its exact value type and operation permission.
@@ -543,6 +547,11 @@ public boundary machine read<Accessor, Value>(field: @Accessor) -> Value
 satisfies Readable<Accessor, Value>::read;
 public boundary machine write<Accessor, Value>(field: @mutable Accessor, value: Value)
 satisfies Writable<Accessor, Value>::write;
+
+public boundary machine take<Accessor, Value>(field: @mutable Accessor) -> Value
+satisfies DestructiveRead<Accessor, Value>::take;
+public boundary machine swap<Accessor, Value>(field: @mutable Accessor, value: Value) -> Value
+satisfies Swappable<Accessor, Value>::swap;
 
 public boundary data Accessor<T>;
 
@@ -554,6 +563,9 @@ satisfies DestructiveRead<Accessor<T>, T>::take;
 
 boundary machine Accessor::write<T>(accessor: @mutable Accessor<T>, value: T)
 satisfies Writable<Accessor<T>, T>::write;
+
+boundary machine Accessor::swap<T>(accessor: @mutable Accessor<T>, value: T) -> T
+satisfies Swappable<Accessor<T>, T>::swap;
 
 // The policy interface. plan() declares no effects, so implementations HAVE
 // none -- that absence is what makes them build-time-evaluable.

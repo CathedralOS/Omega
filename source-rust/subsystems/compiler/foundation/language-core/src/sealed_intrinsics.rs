@@ -461,6 +461,8 @@ pub enum RunPartitionOperation {
 pub enum PlacedPrimitiveOperation {
     Read,
     Write,
+    Take,
+    Swap,
 }
 
 /// What a placement-lifecycle operation does to its profile's content.
@@ -1373,6 +1375,18 @@ const ROWS: &[SealedIntrinsicRow] = &[
         "write",
         BundledFile::CoreLayout,
         SealedIntrinsic::PlacedPrimitive(PlacedPrimitiveOperation::Write),
+    ),
+    row(
+        "layout.omg",
+        "take",
+        BundledFile::CoreLayout,
+        SealedIntrinsic::PlacedPrimitive(PlacedPrimitiveOperation::Take),
+    ),
+    row(
+        "layout.omg",
+        "swap",
+        BundledFile::CoreLayout,
+        SealedIntrinsic::PlacedPrimitive(PlacedPrimitiveOperation::Swap),
     ),
     row(
         "access/access.omg",

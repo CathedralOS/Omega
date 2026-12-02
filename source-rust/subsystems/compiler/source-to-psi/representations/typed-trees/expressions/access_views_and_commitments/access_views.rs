@@ -170,6 +170,8 @@ pub(crate) mod primitive_selection {
     pub enum AccessorPrimitive {
         Read,
         Write,
+        Take,
+        Swap,
     }
 
     impl AccessorPrimitive {
@@ -177,6 +179,8 @@ pub(crate) mod primitive_selection {
             match self {
                 Self::Read => "read",
                 Self::Write => "write",
+                Self::Take => "take",
+                Self::Swap => "swap",
             }
         }
 
@@ -200,6 +204,12 @@ pub(crate) mod primitive_selection {
                 }
                 Some(SealedIntrinsic::PlacedPrimitive(PlacedPrimitiveOperation::Write)) => {
                     Self::Write
+                }
+                Some(SealedIntrinsic::PlacedPrimitive(PlacedPrimitiveOperation::Take)) => {
+                    Self::Take
+                }
+                Some(SealedIntrinsic::PlacedPrimitive(PlacedPrimitiveOperation::Swap)) => {
+                    Self::Swap
                 }
                 _ => return Ok(None),
             };
@@ -279,8 +289,14 @@ pub(crate) mod primitive_selection {
                 return Err(invalid());
             }
             let signature_matches = match operation {
-                Self::Read => {
+                Self::Read | Self::Take => {
                     parameters.len() == 1 && names_parameter(state.return_type, value.symbol)
+                }
+                Self::Swap => {
+                    parameters.len() == 2
+                        && !parameters[1].is_mutable
+                        && names_parameter(parameters[1].type_reference, value.symbol)
+                        && names_parameter(state.return_type, value.symbol)
                 }
                 Self::Write => {
                     parameters.len() == 2
@@ -301,6 +317,8 @@ pub(crate) mod primitive_selection {
             let expected_trait = match operation {
                 Self::Read => "Readable",
                 Self::Write => "Writable",
+                Self::Take => "DestructiveRead",
+                Self::Swap => "Swappable",
             };
             let trait_source = program
                 .symbols
@@ -408,6 +426,7 @@ pub(crate) mod sealed_accessors {
         Read,
         Take,
         Write,
+        Swap,
     }
 
     impl ScalarAccessorDeclaration {
@@ -551,6 +570,7 @@ pub(crate) mod sealed_accessors {
                 "read" => ScalarAccessorOperation::Read,
                 "take" => ScalarAccessorOperation::Take,
                 "write" => ScalarAccessorOperation::Write,
+                "swap" => ScalarAccessorOperation::Swap,
                 _ => return Ok(None),
             };
             if !field
@@ -603,6 +623,11 @@ pub(crate) mod sealed_accessors {
             let signature_matches = match operation {
                 ScalarAccessorOperation::Read | ScalarAccessorOperation::Take => {
                     parameters.len() == 1
+                        && typed.normalized_type_identity(state.return_type) == value_identity
+                }
+                ScalarAccessorOperation::Swap => {
+                    parameters.len() == 2
+                        && typed.normalized_type_identity(parameters[1].type_reference) == value_identity
                         && typed.normalized_type_identity(state.return_type) == value_identity
                 }
                 ScalarAccessorOperation::Write => {
