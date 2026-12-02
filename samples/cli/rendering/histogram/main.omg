@@ -31,7 +31,7 @@ data Main {
     result: i32 in |numeric_policy|::Wrapping;
 }
 
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("histogram: counting value frequencies into a fixed-bucket array");
     main.histogram[0] = 0 as + |numeric_policy|::Wrapping;
     main.histogram[1] = 0 as + |numeric_policy|::Wrapping;
@@ -54,14 +54,14 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
 
     // Walk the samples; the loop counter `k` is bounded by the array length.
-    machine tally_loop(main: @mutable Main) blocks? {
+    machine tally_loop(main: @mutable Main) terminates? blocks? {
         transition main.k < 8 {
             true -> blocks? load_sample(main),
             _ -> blocks? done(main)
         }
     }
 
-    machine load_sample(main: @mutable Main) blocks? {
+    machine load_sample(main: @mutable Main) terminates? blocks? {
         main.v = main.samples[main.k];
         transition {
             _ -> blocks? bounded_tally(main)
@@ -69,28 +69,28 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
 
     // Admit the histogram index only where it is provably in range.
-    machine bounded_tally(main: @mutable Main) blocks? {
+    machine bounded_tally(main: @mutable Main) terminates? blocks? {
         transition main.v < 4 {
             true -> blocks? bump(main),
             _ -> blocks? advance(main)
         }
     }
 
-    machine bump(main: @mutable Main) blocks? {
+    machine bump(main: @mutable Main) terminates? blocks? {
         main.histogram[main.v] = main.histogram[main.v] + 1;
         transition {
             _ -> blocks? advance(main)
         }
     }
 
-    machine advance(main: @mutable Main) blocks? {
+    machine advance(main: @mutable Main) terminates? blocks? {
         main.k = main.k + 1;
         transition {
             _ -> blocks? tally_loop(main)
         }
     }
 
-    machine done(main: @mutable Main) blocks? {
+    machine done(main: @mutable Main) terminates? blocks? {
         main.result = main.histogram[2];
         |console|::Console::write_line("result: the count for category 2, 4 for this dataset (the exit code)");
         |console|::Console::write_line("[press Enter to close]");
@@ -100,7 +100,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }
