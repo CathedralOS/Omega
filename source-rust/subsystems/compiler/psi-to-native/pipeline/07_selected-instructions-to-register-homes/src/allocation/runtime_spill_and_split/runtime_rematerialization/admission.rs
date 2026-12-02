@@ -235,12 +235,32 @@ pub(crate) fn admit<'source>(
                 _ => return Err(RuntimeRematerializationError::UnsupportedUse),
             }
         }
+        let mut retains_edge_address = false;
         if successors.into_iter().flatten().any(|successor| {
             successor.bindings.iter().any(|binding| {
                 matches!(binding.transport,
                 SelectedValueTransport::Registers { argument, parameter }
                     if argument == register || parameter == register)
             }) || successor.structural_bindings.iter().any(|binding| {
+                // Selection elides the descriptor copy on a self-transfer.
+                // The edge still records its source pointer. Leave that evidence
+                // on its original definition and shorten only executable uses.
+                if let SelectedStructuralTransport::WholeValue {
+                    argument,
+                    source_byte_offset: 0,
+                    destination,
+                    ..
+                } = binding.transport
+                    && argument == register
+                    && successor.role
+                        == selected_instructions::SelectedSuccessorRole::EdgeTransferContinuation
+                    && matches!(defined_instruction.kind, SelectedInstructionKind::FrameAddress {
+                        slot: FrameStorageSlotId::Local(slot), byte_offset: 0,
+                    } if slot == destination)
+                {
+                    retains_edge_address = true;
+                    return false;
+                }
                 matches!(binding.transport,
                 SelectedStructuralTransport::WholeValue { argument, .. }
                 | SelectedStructuralTransport::ScalarReference {
@@ -275,6 +295,9 @@ pub(crate) fn admit<'source>(
                 for operand in &instruction.operands {
                     if operand.virtual_register != register {
                         continue;
+                    }
+                    if retains_edge_address {
+                        return Err(RuntimeRematerializationError::UnsupportedUse);
                     }
                     match operand.access {
                         RegisterOperandAccess::Def
