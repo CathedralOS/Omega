@@ -5,10 +5,12 @@
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Instruction {
     LoadUnaligned {
+        disp: i32,
         destination_xmm: u8,
         base: u8,
     },
     StoreUnaligned {
+        disp: i32,
         base: u8,
         source_xmm: u8,
     },
@@ -664,6 +666,26 @@ impl Instruction {
         }
     }
 
+    fn encode_memory_operand(output: &mut Vec<u8>, reg: u8, low_rm: u8, disp: i32) {
+        let (mode, disp_len) = if disp == 0 && low_rm != 5 {
+            (0_u8, 0_usize)
+        } else if i8::try_from(disp).is_ok() {
+            (1, 1)
+        } else {
+            (2, 4)
+        };
+        output.push((mode << 6) | ((reg & 7) << 3) | low_rm);
+        if low_rm == 4 {
+            output.push(0x24);
+        }
+        match disp_len {
+            0 => {}
+            1 => output.push((disp as i8) as u8),
+            4 => output.extend(disp.to_le_bytes()),
+            _ => unreachable!(),
+        }
+    }
+
     fn encode_vex(spec: VexSpec, output: &mut Vec<u8>) -> Option<()> {
         if spec.reg >= 16 || spec.rm >= 16 || spec.vvvv >= 16 {
             return None;
@@ -691,29 +713,47 @@ impl Instruction {
                 output.push(0xc0 | ((spec.reg & 7) << 3) | low_rm);
             }
             Some(disp) => {
-                let (mode, disp_len) = if disp == 0 && low_rm != 5 {
-                    (0_u8, 0_usize)
-                } else if i8::try_from(disp).is_ok() {
-                    (1, 1)
-                } else {
-                    (2, 4)
-                };
-                output.push((mode << 6) | ((spec.reg & 7) << 3) | low_rm);
-                if low_rm == 4 {
-                    output.push(0x24);
-                }
-                match disp_len {
-                    0 => {}
-                    1 => output.push((disp as i8) as u8),
-                    4 => output.extend(disp.to_le_bytes()),
-                    _ => unreachable!(),
-                }
+                Self::encode_memory_operand(output, spec.reg, low_rm, disp);
             }
         }
         if let Some(imm) = spec.imm8 {
             output.push(imm);
         }
         Some(())
+    }
+
+    fn decode_memory_operand(mode: u8, low_rm: u8, after_modrm: &[u8]) -> Option<(i32, &[u8])> {
+        let after_sib = if low_rm == 4 {
+            let (&sib, tail) = after_modrm.split_first()?;
+            if sib != 0x24 {
+                return None;
+            }
+            tail
+        } else {
+            after_modrm
+        };
+        let (disp, tail) = match (mode, low_rm) {
+            (0, 5) => return None,
+            (0, _) => (0_i32, after_sib),
+            (1, _) => {
+                let (&d8, tail) = after_sib.split_first()?;
+                let disp = i32::from(d8 as i8);
+                if disp == 0 && low_rm != 5 {
+                    return None; // Must use mod=0 when disp==0 and base!=rbp/r13
+                }
+                (disp, tail)
+            }
+            (2, _) => {
+                let (d_bytes, tail) = after_sib.split_at_checked(4)?;
+                let disp = i32::from_le_bytes([d_bytes[0], d_bytes[1], d_bytes[2], d_bytes[3]]);
+                if i8::try_from(disp).is_ok() {
+                    return None; // Must use mod=0 or mod=1
+                }
+                (disp, tail)
+            }
+            _ => return None,
+        };
+        Some((disp, tail))
     }
 
     fn decode_vex(bytes: &[u8]) -> Option<(Self, &[u8])> {
@@ -1039,36 +1079,7 @@ impl Instruction {
         if vvvv != 0 || w {
             return None;
         }
-        let after_sib = if low_rm == 4 {
-            let (&sib, tail) = after_modrm.split_first()?;
-            if sib != 0x24 {
-                return None;
-            }
-            tail
-        } else {
-            after_modrm
-        };
-        let (disp, tail) = match (mode, low_rm) {
-            (0, 5) => return None,
-            (0, _) => (0_i32, after_sib),
-            (1, _) => {
-                let (&d8, tail) = after_sib.split_first()?;
-                let disp = i32::from(d8 as i8);
-                if disp == 0 && low_rm != 5 {
-                    return None; // Must use mod=0 when disp==0 and base!=rbp/r13
-                }
-                (disp, tail)
-            }
-            (2, _) => {
-                let (d_bytes, tail) = after_sib.split_at_checked(4)?;
-                let disp = i32::from_le_bytes([d_bytes[0], d_bytes[1], d_bytes[2], d_bytes[3]]);
-                if i8::try_from(disp).is_ok() {
-                    return None; // Must use mod=0 or mod=1
-                }
-                (disp, tail)
-            }
-            _ => return None,
-        };
+        let (disp, tail) = Self::decode_memory_operand(mode, low_rm, after_modrm)?;
         let instruction = match (map, pp, opcode) {
             (1, 2, 0x6f) => Self::VmovdquLoad {
                 destination_xmm: reg,
@@ -1155,10 +1166,11 @@ impl Instruction {
             Self::LoadUnaligned {
                 destination_xmm,
                 base,
+                ..
             } => (0xf3, 0x6f, destination_xmm, base, false, None),
-            Self::StoreUnaligned { base, source_xmm } => {
-                (0xf3, 0x7f, source_xmm, base, false, None)
-            }
+            Self::StoreUnaligned {
+                base, source_xmm, ..
+            } => (0xf3, 0x7f, source_xmm, base, false, None),
             Self::LoadQuad {
                 destination_xmm,
                 base,
@@ -1301,20 +1313,15 @@ impl Instruction {
         if rex != 0x40 {
             output.push(rex);
         }
-        let low_rm = rm & 7;
-        // In memory operands RSP/R12 need a SIB and RBP/R13 need a displacement.
-        let mode = if register_operand {
-            3
+        output.extend([0x0f, opcode]);
+        if register_operand {
+            output.push(0xc0 | ((reg & 7) << 3) | (rm & 7));
         } else {
-            u8::from(low_rm == 5)
-        };
-        output.extend([0x0f, opcode, mode << 6 | ((reg & 7) << 3) | low_rm]);
-        if !register_operand {
-            match low_rm {
-                4 => output.push(0x24),
-                5 => output.push(0),
-                _ => {}
-            }
+            let disp = match self {
+                Self::LoadUnaligned { disp, .. } | Self::StoreUnaligned { disp, .. } => disp,
+                _ => 0,
+            };
+            Self::encode_memory_operand(output, reg, rm & 7, disp);
         }
         if let Some(imm) = immediate {
             output.push(imm);
@@ -1572,17 +1579,18 @@ impl Instruction {
                 _ => None,
             };
         }
-        let rest = match (modrm >> 6, rm & 7, rest) {
-            (0, 4, [0x24, tail @ ..]) | (1, 5, [0, tail @ ..]) => tail,
-            (0, 0..=3 | 6..=7, tail) => tail,
-            _ => return None,
-        };
+        let (disp, rest) = Self::decode_memory_operand(modrm >> 6, rm & 7, rest)?;
+        if disp != 0 && !matches!((prefix, opcode), (0xf3, 0x6f | 0x7f)) {
+            return None;
+        }
         let instruction = match (prefix, opcode) {
             (0xf3, 0x6f) => Self::LoadUnaligned {
+                disp,
                 destination_xmm: reg,
                 base: rm,
             },
             (0xf3, 0x7f) => Self::StoreUnaligned {
+                disp,
                 base: rm,
                 source_xmm: reg,
             },
@@ -1618,6 +1626,7 @@ mod tests {
         for (instruction, expected) in [
             (
                 LoadUnaligned {
+                    disp: 0,
                     destination_xmm: 0,
                     base: 0,
                 },
@@ -1625,6 +1634,7 @@ mod tests {
             ),
             (
                 LoadUnaligned {
+                    disp: 0,
                     destination_xmm: 15,
                     base: 12,
                 },
@@ -1632,10 +1642,27 @@ mod tests {
             ),
             (
                 StoreUnaligned {
+                    disp: 0,
                     base: 13,
                     source_xmm: 0,
                 },
                 &[0xf3, 0x41, 0x0f, 0x7f, 0x45, 0],
+            ),
+            (
+                LoadUnaligned {
+                    destination_xmm: 15,
+                    base: 12,
+                    disp: -16,
+                },
+                &[0xf3, 0x45, 0x0f, 0x6f, 0x7c, 0x24, 0xf0],
+            ),
+            (
+                StoreUnaligned {
+                    base: 13,
+                    source_xmm: 0,
+                    disp: 128,
+                },
+                &[0xf3, 0x41, 0x0f, 0x7f, 0x85, 0x80, 0, 0, 0],
             ),
             (
                 AddWords {
@@ -1675,10 +1702,12 @@ mod tests {
             for second in 0..16 {
                 for instruction in [
                     LoadUnaligned {
+                        disp: 0,
                         destination_xmm: first,
                         base: second,
                     },
                     StoreUnaligned {
+                        disp: 0,
                         base: second,
                         source_xmm: first,
                     },

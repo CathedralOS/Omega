@@ -413,15 +413,18 @@ fn spec(
             Ok(mem_spec(
                 vec![
                     Insn::LoadUnaligned {
+                        disp: 0,
                         destination_xmm: 0,
                         base: left,
                     },
                     Insn::LoadUnaligned {
+                        disp: 0,
                         destination_xmm: 1,
                         base: right,
                     },
                     op,
                     Insn::StoreUnaligned {
+                        disp: 0,
                         base: dst,
                         source_xmm: 0,
                     },
@@ -442,6 +445,7 @@ fn spec(
             Ok(PackedSpec {
                 instructions: vec![
                     Insn::LoadUnaligned {
+                        disp: 0,
                         destination_xmm: 0,
                         base: src,
                     },
@@ -479,14 +483,17 @@ fn spec(
             Ok(mem_spec(
                 vec![
                     Insn::LoadUnaligned {
+                        disp: 0,
                         destination_xmm: 0,
                         base: c,
                     },
                     Insn::LoadUnaligned {
+                        disp: 0,
                         destination_xmm: 1,
                         base: a,
                     },
                     Insn::LoadUnaligned {
+                        disp: 0,
                         destination_xmm: 2,
                         base: b,
                     },
@@ -496,6 +503,7 @@ fn spec(
                         b_xmm: 2,
                     },
                     Insn::StoreUnaligned {
+                        disp: 0,
                         base: dst,
                         source_xmm: 0,
                     },
@@ -516,16 +524,19 @@ fn spec(
             )?;
             let mut insns = vec![
                 Insn::LoadUnaligned {
+                    disp: 0,
                     destination_xmm: 0,
                     base: left,
                 },
                 Insn::LoadUnaligned {
+                    disp: 0,
                     destination_xmm: 1,
                     base: right,
                 },
             ];
             insns.extend(fast_shuffle_mem(pattern));
             insns.push(Insn::StoreUnaligned {
+                disp: 0,
                 base: dst,
                 source_xmm: 0,
             });
@@ -544,10 +555,12 @@ fn spec(
             )?;
             let mut insns = Vec::with_capacity(19);
             insns.push(Insn::LoadUnaligned {
+                disp: 0,
                 destination_xmm: 0,
                 base: left,
             });
             insns.push(Insn::LoadUnaligned {
+                disp: 0,
                 destination_xmm: 1,
                 base: right,
             });
@@ -564,6 +577,7 @@ fn spec(
                 });
             }
             insns.push(Insn::StoreUnaligned {
+                disp: 0,
                 base: dst,
                 source_xmm: 2,
             });
@@ -592,11 +606,13 @@ fn spec(
             Ok(mem_spec(
                 vec![
                     Insn::LoadUnaligned {
+                        disp: 0,
                         destination_xmm: 0,
                         base: src,
                     },
                     Insn::ShiftRightArithmeticWords { xmm: 0, count },
                     Insn::StoreUnaligned {
+                        disp: 0,
                         base: dst,
                         source_xmm: 0,
                     },
@@ -624,11 +640,13 @@ fn spec(
             Ok(mem_spec(
                 vec![
                     Insn::LoadUnaligned {
+                        disp: 0,
                         destination_xmm: 0,
                         base: src,
                     },
                     shift_insn,
                     Insn::StoreUnaligned {
+                        disp: 0,
                         base: dst,
                         source_xmm: 0,
                     },
@@ -691,6 +709,7 @@ fn spec(
             let insns = match kind {
                 Kind::PackedAbsI16x8 => vec![
                     Insn::LoadUnaligned {
+                        disp: 0,
                         destination_xmm: 0,
                         base: src,
                     },
@@ -699,6 +718,7 @@ fn spec(
                         source_xmm: 0,
                     },
                     Insn::StoreUnaligned {
+                        disp: 0,
                         base: dst,
                         source_xmm: 0,
                     },
@@ -717,6 +737,7 @@ fn spec(
                         source_xmm: 1,
                     },
                     Insn::StoreUnaligned {
+                        disp: 0,
                         base: dst,
                         source_xmm: 0,
                     },
@@ -735,12 +756,14 @@ fn spec(
                         source_xmm: 1,
                     },
                     Insn::StoreUnaligned {
+                        disp: 0,
                         base: dst,
                         source_xmm: 0,
                     },
                 ],
                 Kind::PackedNarrowI16x8ToU8x8Saturating => vec![
                     Insn::LoadUnaligned {
+                        disp: 0,
                         destination_xmm: 0,
                         base: src,
                     },
@@ -755,6 +778,7 @@ fn spec(
                 ],
                 Kind::PackedNarrowI16x8ToU8x4Saturating => vec![
                     Insn::LoadUnaligned {
+                        disp: 0,
                         destination_xmm: 0,
                         base: src,
                     },
@@ -773,6 +797,7 @@ fn spec(
                         base: src,
                     },
                     Insn::StoreUnaligned {
+                        disp: 0,
                         base: dst,
                         source_xmm: 0,
                     },
@@ -806,7 +831,7 @@ fn spec(
             let xmm = resolve_xmm(physical, vec_id)?;
             let disp = i32::try_from(byte_offset).map_err(|_| Error::EncodedFormMismatch)?;
             let insn = match (is_load, byte_count) {
-                (true, 16) => Insn::VmovdquLoad {
+                (true, 16) => Insn::LoadUnaligned {
                     destination_xmm: xmm,
                     base,
                     disp,
@@ -821,7 +846,7 @@ fn spec(
                     base,
                     disp,
                 },
-                (false, 16) => Insn::VmovdquStore {
+                (false, 16) => Insn::StoreUnaligned {
                     base,
                     disp,
                     source_xmm: xmm,
@@ -869,10 +894,9 @@ fn spec(
             };
             let d = resolve_xmm(physical, dst_id)?;
             Ok(pure_spec(
-                vec![Insn::Vpxor {
+                vec![Insn::XorPacked {
                     destination_xmm: d,
-                    left_xmm: d,
-                    right_xmm: d,
+                    source_xmm: d,
                 }],
                 operands,
                 0,
