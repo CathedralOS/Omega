@@ -193,6 +193,20 @@ fn carrier_type_reference_matches(
     if !program.contains_type_reference(actual) || !program.contains_type_reference(expected) {
         return false;
     }
+    if let TypeReferenceNode::Constrained {
+        base_type: actual_base,
+        ..
+    } = program.type_reference_table.type_reference(actual)
+    {
+        return match_carrier_reference!(*actual_base, expected);
+    }
+    if let TypeReferenceNode::Constrained {
+        base_type: expected_base,
+        ..
+    } = program.type_reference_table.type_reference(expected)
+    {
+        return match_carrier_reference!(actual, *expected_base);
+    }
     if let Some(parameter) =
         expected_type_parameter(program, expected, type_parameters, allow_name_fallback)
         && let crate::source_state::data::TypeParameterKind::Const { type_reference } =
@@ -256,20 +270,6 @@ fn carrier_type_reference_matches(
             actual_access == expected_access
                 && match_carrier_reference!(*actual_referee, *expected_referee)
         }
-        (
-            TypeReferenceNode::Constrained {
-                base_type: actual_base,
-                ..
-            },
-            _,
-        ) => match_carrier_reference!(*actual_base, expected),
-        (
-            _,
-            TypeReferenceNode::Constrained {
-                base_type: expected_base,
-                ..
-            },
-        ) => match_carrier_reference!(actual, *expected_base),
         (
             TypeReferenceNode::FixedArray {
                 element_type: actual_element,

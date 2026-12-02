@@ -172,7 +172,7 @@ pub(super) fn collect_victim_uses<'source>(
             Some(SpillWidth::Word)
         }
         ScalarType::Integer(integer) => match integer.bits() {
-            Some(8 | 16 | 32 | 64) => Some(SpillWidth::Word),
+            Some(1..=64) => Some(SpillWidth::Word),
             Some(128) => Some(SpillWidth::Packed128),
             _ => None,
         },

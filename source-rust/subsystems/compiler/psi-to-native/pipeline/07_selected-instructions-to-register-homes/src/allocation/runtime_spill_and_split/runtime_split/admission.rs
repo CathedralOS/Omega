@@ -47,7 +47,7 @@ pub(crate) fn admit(
         ScalarType::Callable(_) | ScalarType::Boolean => true,
         ScalarType::IeeeFloat(_) => false,
         ScalarType::Integer(integer) => {
-            !integer.is_address() && matches!(integer.bits(), Some(8 | 16 | 32 | 64))
+            !integer.is_address() && matches!(integer.bits(), Some(1..=64))
         }
     };
     if !scalar_payload

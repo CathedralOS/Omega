@@ -1280,16 +1280,18 @@ impl Lowering<'_> {
         source: SourceOrigin,
     ) -> Checked<Value> {
         // Wrapping reduces modulo `2^N` and saturating clamps to the
-        // carrier's range (`numeric_values.md`, "Width-indexed integers");
-        // at a parameter width no term states either yet.
+        // carrier's range (`numeric_values.md`, "Width-indexed integers").
+        // Unbounded integers (`i`, `u`) have no fixed-width wrap or clamp
+        // range; parameter-width integers carry their symbolic `ScalarTerm`
+        // and `TrappingInteger` semantics directly.
         if result
             .and_then(|scalar| scalar.as_integer())
-            .is_some_and(|integer| integer.bits().is_none())
+            .is_some_and(|integer| integer.width().is_none())
         {
             return Err(refuse(
                 self.id,
                 self.current.map_or(Construct::Machine, Construct::Block),
-                Unserved::Expression("policy arithmetic requires a closed fixed-width integer"),
+                Unserved::Expression("policy arithmetic requires a fixed-width integer"),
             ));
         }
         if policy == Policy::Saturating && crate::policy::shifts(strict) {
@@ -1306,9 +1308,15 @@ impl Lowering<'_> {
                     source,
                 );
             }
-            let closed = carrier
-                .try_into()
-                .map_err(|_| self.internal("a saturating shift has no closed carrier"))?;
+            let Ok(closed) = carrier.try_into() else {
+                return Err(refuse(
+                    self.id,
+                    self.current.map_or(Construct::Machine, Construct::Block),
+                    Unserved::Expression(
+                        "saturating left shift requires a closed fixed-width integer",
+                    ),
+                ));
+            };
             let mut computation = IntegerOperations {
                 lowering: self,
                 source,

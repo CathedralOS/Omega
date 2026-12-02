@@ -1,4 +1,5 @@
 use super::*;
+use crate::source_state::expression::BinaryOperator;
 
 /*
     The declared type of an operand, for the forms whose type is written in a
@@ -331,8 +332,17 @@ impl DeclaredExpressionTypes {
                     return Some(result);
                 }
                 let operand = self.get(program, owner, unary.operand)?;
-                crate::source_state::operator::core_integer_operand(program, operand)
-                    .map(|_| operand)
+                if crate::source_state::operator::core_integer_operand(program, operand).is_some() {
+                    return Some(operand);
+                }
+                // A bare type parameter keeps its carrier across builtin `~`;
+                // fixed-width integer eligibility remains the checker's obligation.
+                matches!(
+                    program.type_reference_table.type_reference(operand),
+                    TypeReferenceNode::Named { symbol, .. }
+                        if program.symbols.get(*symbol).kind == SymbolKind::TypeParameter
+                )
+                .then_some(operand)
             }
             ExpressionNode::Binary(binary)
                 if crate::source_state::operator::comparison_operator_spelling(binary.operator)
@@ -380,9 +390,37 @@ impl DeclaredExpressionTypes {
                 ) {
                     return Some(result);
                 }
+                // A builtin shift returns the shifted operand's bare carrier even
+                // when value (`T`) and count (`U`) use distinct type parameters.
+                if binary.operator.is_shift() {
+                    let is_bare_scalar_or_parameter = |reference: TypeReferenceHandle| {
+                        matches!(
+                            program.type_reference_table.type_reference(reference),
+                            TypeReferenceNode::Named { symbol, .. }
+                                if matches!(
+                                    program.symbols.get(*symbol).kind,
+                                    SymbolKind::BuiltinType | SymbolKind::TypeParameter
+                                )
+                        )
+                    };
+                    if let Some(left) = *left
+                        && is_bare_scalar_or_parameter(left)
+                        && right.is_none_or(is_bare_scalar_or_parameter)
+                    {
+                        return Some(left);
+                    }
+                    return None;
+                }
                 // Keep the existing bare float and open-carrier queries.
-                // A suffixed policy operation returns the same bare carrier; its
-                // validity and arithmetic policy remain the checker's obligations.
+                // A suffixed policy or bitwise primitive returns the same bare
+                // carrier; its integer eligibility remains the checker's obligation.
+                let allows_type_parameter = binary.policy != ArithmeticDomain::Exact
+                    || matches!(
+                        binary.operator,
+                        BinaryOperator::BitwiseAnd
+                            | BinaryOperator::BitwiseOr
+                            | BinaryOperator::BitwiseXor
+                    );
                 let mut result = None;
                 for reference in operands.iter().flatten() {
                     let TypeReferenceNode::Named { symbol, .. } =
@@ -391,12 +429,8 @@ impl DeclaredExpressionTypes {
                         return None;
                     };
                     let kind = program.symbols.get(*symbol).kind;
-                    // A suffixed primitive fixes its result to the operand
-                    // carrier even before a generic carrier is applied. This
-                    // type query does not establish that its arithmetic is valid.
                     if !(kind == SymbolKind::BuiltinType
-                        || (binary.policy != ArithmeticDomain::Exact
-                            && kind == SymbolKind::TypeParameter))
+                        || (allows_type_parameter && kind == SymbolKind::TypeParameter))
                         || result.is_some_and(|earlier| earlier != *symbol)
                     {
                         return None;

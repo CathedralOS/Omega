@@ -322,3 +322,76 @@ fn bare_policy_names_without_declaration_are_refused() {
         );
     }
 }
+
+#[test]
+fn arbitrary_width_core_policy_operations_agree_on_psi_and_native_and_refuse_zero_divisors() {
+    assert_source_silent_return(
+        r"
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+
+machine main() crashes? Trap {
+    let wu_a: u13 in |numeric_policy|::Wrapping = 8190u13 as + |numeric_policy|::Wrapping;
+    let wu_b: u13 in |numeric_policy|::Wrapping = 5u13 as + |numeric_policy|::Wrapping;
+    let wu_add: u13 in |numeric_policy|::Wrapping = wu_a + wu_b;
+    let wu_sub: u13 in |numeric_policy|::Wrapping = wu_b - wu_a;
+    let wu_mul: u13 in |numeric_policy|::Wrapping = (100u13 as + |numeric_policy|::Wrapping) * 100u13;
+    let wu_shl_mod: u13 in |numeric_policy|::Wrapping = (1u13 as + |numeric_policy|::Wrapping) << 14u8;
+    let wu_shl_anon: u13 in |numeric_policy|::Wrapping = (1u13 as + |numeric_policy|::Wrapping) << 2;
+    let wu_and: u13 in |numeric_policy|::Wrapping = (0x1F0Fu13 as + |numeric_policy|::Wrapping) & 0x0FF0u13;
+    let wu_not: u13 in |numeric_policy|::Wrapping = ~(0u13 as + |numeric_policy|::Wrapping);
+
+    let wi_min: i13 in |numeric_policy|::Wrapping = (-4096i13) as + |numeric_policy|::Wrapping;
+    let wi_div_min: i13 in |numeric_policy|::Wrapping = wi_min / (-1i13);
+    let wi_rem_min: i13 in |numeric_policy|::Wrapping = wi_min % (-1i13);
+    let wi_shr: i13 in |numeric_policy|::Wrapping = ((-16i13) as + |numeric_policy|::Wrapping) >> 2;
+
+    let su_add: u13 in |numeric_policy|::Saturating = (8190u13 as + |numeric_policy|::Saturating) + 5u13;
+    let si_min: i13 in |numeric_policy|::Saturating = (-4096i13) as + |numeric_policy|::Saturating;
+    let si_div_min: i13 in |numeric_policy|::Saturating = si_min / (-1i13);
+
+    let ti_a: i13 in |numeric_policy|::Trapping = 1000i13 as + |numeric_policy|::Trapping;
+    let ti_sum: i13 in |numeric_policy|::Trapping = ti_a + 234i13;
+    let ti_div: i13 in |numeric_policy|::Trapping = ti_a / 25i13;
+
+    let ok: bool =
+        wu_add == 3u13
+        && wu_sub == 7u13
+        && wu_mul == 1808u13
+        && wu_shl_mod == 2u13
+        && wu_shl_anon == 4u13
+        && wu_and == 0x0F00u13
+        && wu_not == 8191u13
+        && wi_div_min == (-4096i13)
+        && wi_rem_min == 0i13
+        && wi_shr == (-4i13)
+        && su_add == 8191u13
+        && si_div_min == 4095i13
+        && ti_sum == 1234i13
+        && ti_div == 40i13
+        && wu_a > wu_b
+        && wi_min < 0i13;
+    transition ok {
+        true -> done(),
+        false -> bad()
+    }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+",
+    );
+
+    // Negative twin: generic Wrapping and Saturating division still refuse a zero divisor on i13.
+    for domain in ["Wrapping", "Saturating"] {
+        let source = format!(
+            "use {{omega}}/language/core/numeric_policy/numeric_policy.omg;\n\
+             machine divide_by_zero_i13(value: i13 in |numeric_policy|::{domain}) -> i13 in |numeric_policy|::{domain} {{\n\
+                 value / 0i13\n\
+             }}\n"
+        );
+        let (out, report) = invoke_source(&source, &["--check"]);
+        assert!(
+            !out.status.success(),
+            "i13 {domain} division by zero must be refused: {report}"
+        );
+    }
+}

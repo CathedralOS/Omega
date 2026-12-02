@@ -25,7 +25,7 @@ impl ValidatedRuntimeSplit {
         let victim = function
             .virtual_register(register)
             .ok_or(RuntimeSplitError::UnsupportedValue)?;
-        if !matches!(victim.scalar_type, ScalarType::Integer(integer) if !integer.is_address() && matches!(integer.bits(), Some(8 | 16 | 32 | 64)))
+        if !matches!(victim.scalar_type, ScalarType::Integer(integer) if !integer.is_address() && matches!(integer.bits(), Some(1..=64)))
         {
             return Err(RuntimeSplitError::UnsupportedValue);
         }

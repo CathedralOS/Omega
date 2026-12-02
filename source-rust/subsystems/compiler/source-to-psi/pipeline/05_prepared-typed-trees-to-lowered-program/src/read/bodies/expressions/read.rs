@@ -25,7 +25,7 @@ impl<'t> Program<'t> {
         if !target.is_valid() {
             return Ok(None);
         }
-        let Some(span) = self.typed.symbols.symbol_source_span(target) else {
+        let Some(span) = self.typed.symbols.symbol_provenance_source_span(target) else {
             return Ok(None);
         };
         if self.typed.symbols.bundled_core_file(span)

@@ -67,14 +67,111 @@ machine by_name(a: u8 in Km, b: u8 in Km) -> u8 in Km { pick(b, a) }",
     program.judged(|_| {}).accepted();
 }
 
-/// The operation each machine lowers to, as its debug spelling, with its
-/// operands.
+/// Trace a value inside `machine` back across scalar qualification coercions
+/// (`as -Wrapping`, etc.) to the formal or value it came from.
+fn uncoerced(
+    lowered: &program::Lowered<'_>,
+    machine: semantic_vocabulary::MachineId,
+    mut value: semantic_vocabulary::ValueId,
+) -> semantic_vocabulary::ValueId {
+    let coercions = &lowered
+        .elaboration
+        .module
+        .types
+        .scalar_qualifications
+        .coercions;
+    while let Some(row) = coercions
+        .iter()
+        .find(|row| row.machine == machine && row.destination == value)
+    {
+        value = row.source;
+    }
+    value
+}
+
+/// The primitive operation inside the called `core/numeric_policy/numeric_policy.omg`
+/// operator machine (with coerced formal operands traced back to the callee's
+/// formals), verifying that the call passes `expected_args` in order.
+fn core_policy_operation(
+    program: &Program,
+    lowered: &program::Lowered<'_>,
+    kind: &OperationKind,
+    expected_args: &[semantic_vocabulary::ValueId],
+) -> String {
+    let OperationKind::Call {
+        callee, arguments, ..
+    } = kind
+    else {
+        panic!("expected call to core numeric_policy operator, got `{kind:?}`")
+    };
+    assert_eq!(arguments.as_slice(), expected_args, "{kind:?}");
+    let symbol = *lowered
+        .elaboration
+        .machines
+        .get(*callee)
+        .expect("callee has a source symbol");
+    let span = program
+        .trees()
+        .symbols
+        .symbol_provenance_source_span(symbol)
+        .expect("callee has a source span");
+    assert_eq!(
+        program.trees().symbols.bundled_core_file(span),
+        Some(language_core::bundled_files::BundledFile::CoreNumericPolicy),
+        "expected core numeric_policy callee, got `{}`",
+        program.trees().symbols.display_path(symbol, "::")
+    );
+    let machine = lowered
+        .elaboration
+        .module
+        .machines
+        .iter()
+        .find(|machine| machine.id == *callee)
+        .expect("callee is lowered");
+    let operations: Vec<_> = machine.operations().collect();
+    let [operation] = operations.as_slice() else {
+        panic!("policy callee `{callee:?}` is one operation: {operations:?}")
+    };
+    let mut normalized = operation.kind.clone();
+    let resolve = |value: &mut semantic_vocabulary::ValueId| {
+        *value = uncoerced(lowered, *callee, *value);
+    };
+    match &mut normalized {
+        OperationKind::WrappingIntegerAdd { left, right }
+        | OperationKind::WrappingIntegerSubtract { left, right }
+        | OperationKind::WrappingIntegerMultiply { left, right }
+        | OperationKind::SaturatingIntegerAdd { left, right }
+        | OperationKind::SaturatingIntegerSubtract { left, right }
+        | OperationKind::SaturatingIntegerMultiply { left, right }
+        | OperationKind::IntegerEqual { left, right }
+        | OperationKind::IntegerLessThan { left, right }
+        | OperationKind::IntegerLessOrEqual { left, right } => {
+            resolve(left);
+            resolve(right);
+        }
+        OperationKind::TrappingInteger { operation } => match operation {
+            terminal_psi::TrappingIntegerOperation::Add { left, right }
+            | terminal_psi::TrappingIntegerOperation::Subtract { left, right }
+            | terminal_psi::TrappingIntegerOperation::Multiply { left, right } => {
+                resolve(left);
+                resolve(right);
+            }
+            _ => {}
+        },
+        _ => {}
+    }
+    format!("{normalized:?}")
+}
+
+/// The primitive operation each policy operator lowers to via its call into
+/// `core/numeric_policy/numeric_policy.omg`, after verifying its argument order.
 fn only_operation(program: &Program, path: &str) -> String {
     let lowered = program.lower();
+    let formals = formals(lowered.machine(path));
     let [(_, operation)] = lowered.operations(path)[..] else {
         panic!("`{path}` is one operation: {:?}", lowered.operations(path))
     };
-    format!("{:?}", operation.kind)
+    core_policy_operation(program, &lowered, &operation.kind, &formals)
 }
 
 /// Under `Wrapping`, `Saturating` and `Trapping`, `x + y`, `x - y` and
@@ -87,9 +184,14 @@ fn a_policy_operand_on_either_side_selects_that_policys_operation() {
     let tokens = [("+", "Add"), ("-", "Subtract"), ("*", "Multiply")];
     for policy in ["Wrapping", "Saturating", "Trapping"] {
         for carrier in ["u8", "i13"] {
-            let qualified = format!("{carrier} in {policy}");
-            let ceiling = if policy == "Trapping" { "Trap" } else { "none" };
-            let mut source = String::new();
+            let qualified = format!("{carrier} in |numeric_policy|::{policy}");
+            let ceiling = if policy == "Trapping" {
+                "crashes? Trap"
+            } else {
+                ""
+            };
+            let mut source =
+                String::from("use {omega}/language/core/numeric_policy/numeric_policy.omg;\n");
             for (index, (token, _)) in tokens.iter().enumerate() {
                 for (shape, left, right) in [
                     ("left", qualified.as_str(), carrier),
@@ -98,7 +200,7 @@ fn a_policy_operand_on_either_side_selects_that_policys_operation() {
                 ] {
                     source.push_str(&format!(
                         "machine {shape}{index}(x: {left}, y: {right}) -> {qualified} \
-                         crashes {ceiling} {{ x {token} y }}\n"
+                         {ceiling} {{ x {token} y }}\n"
                     ));
                 }
             }
@@ -123,9 +225,10 @@ fn a_policy_operand_on_either_side_selects_that_policys_operation() {
     }
 
     let program = Program::of(
-        "machine eq(x: i13 in Wrapping, y: i13) -> bool { x == y }
-machine lt(x: i13 in Trapping, y: i13 in Trapping) -> bool { x < y }
-machine ge(x: u8 in Saturating, y: u8) -> bool { x >= y }",
+        "use {omega}/language/core/numeric_policy/numeric_policy.omg;
+machine eq(x: i13 in |numeric_policy|::Wrapping, y: i13) -> bool { x == y }
+machine lt(x: i13 in |numeric_policy|::Trapping, y: i13 in |numeric_policy|::Trapping) -> bool { x < y }
+machine ge(x: u8 in |numeric_policy|::Saturating, y: u8) -> bool { x >= y }",
     );
     assert_eq!(
         only_operation(&program, "eq"),
@@ -141,8 +244,10 @@ machine ge(x: u8 in Saturating, y: u8) -> bool { x >= y }",
     );
     program.judged(|_| {}).accepted();
 
-    let uncovered =
-        Program::of("machine trap(x: u8 in Trapping, y: u8) -> u8 in Trapping { x - y }");
+    let uncovered = Program::of(
+        "use {omega}/language/core/numeric_policy/numeric_policy.omg;
+machine trap(x: u8 in |numeric_policy|::Trapping, y: u8) -> u8 in |numeric_policy|::Trapping { x - y }",
+    );
     assert_eq!(
         uncovered.judged(|_| {}).rejected().unproved,
         ["CrashCoverage { site: Operation(OperationId(1)), cause: Trap }"]
@@ -155,8 +260,9 @@ machine ge(x: u8 in Saturating, y: u8) -> bool { x >= y }",
 #[test]
 fn a_machine_named_add_is_called_beside_a_policy_add() {
     let program = Program::of(
-        "machine add(x: u8) -> u8 { x }
-machine both(x: u8 in Wrapping) -> u8 in Wrapping { x + add(1u8) }",
+        "use {omega}/language/core/numeric_policy/numeric_policy.omg;
+machine add(x: u8) -> u8 { x }
+machine both(x: u8 in |numeric_policy|::Wrapping) -> u8 in |numeric_policy|::Wrapping { x + add(1u8) }",
     );
     let lowered = program.lower();
     let operations = lowered.operations("both");
@@ -169,11 +275,8 @@ machine both(x: u8 in Wrapping) -> u8 in Wrapping { x + add(1u8) }",
     assert_eq!(callee, lowered.machine_id("add"));
     let x = formals(lowered.machine("both"))[0];
     assert_eq!(
-        sum.kind,
-        OperationKind::WrappingIntegerAdd {
-            left: x,
-            right: scalar(call),
-        }
+        core_policy_operation(&program, &lowered, &sum.kind, &[x, scalar(call)]),
+        "WrappingIntegerAdd { left: ValueId(1), right: ValueId(2) }"
     );
     program.judged(|_| {}).accepted();
 }
@@ -181,19 +284,18 @@ machine both(x: u8 in Wrapping) -> u8 in Wrapping { x + add(1u8) }",
 /// `Wrapping` is core's policy domain, not a reserved word. A package that
 /// declares its own `domain u8::Wrapping` means that domain: `x + 10u8`
 /// calls the package's `+` over it, and `250u8 as +Wrapping` adds it. The
-/// twin without the declaration reads `Wrapping` as core's policy, so the
+/// twin using `|numeric_policy|::Wrapping` selects core's policy, so the
 /// same `x + 10u8` is the wrapping addition.
 #[test]
 fn a_packages_own_wrapping_domain_is_not_the_core_policy() {
-    let caller = "machine shifted(x: u8 in Wrapping) -> u8 in Wrapping { x + 10u8 }
-machine start() -> u8 in Wrapping { 250u8 as +Wrapping }";
-    let own = Program::of(&format!(
+    let own = Program::of(
         "domain u8::Wrapping;
-machine + add(x: u8 in Wrapping, y: u8) -> u8 in Wrapping {{
+machine + add(x: u8 in Wrapping, y: u8) -> u8 in Wrapping {
     ((x as -Wrapping) +% y +% 1u8) as +Wrapping
-}}
-{caller}"
-    ));
+}
+machine shifted(x: u8 in Wrapping) -> u8 in Wrapping { x + 10u8 }
+machine start() -> u8 in Wrapping { 250u8 as +Wrapping }",
+    );
     // `shifted` lands `10u8` and then applies the selected `+` to `x` and it.
     let sum = |program: &Program| {
         let lowered = program.lower();
@@ -214,7 +316,11 @@ machine + add(x: u8 in Wrapping, y: u8) -> u8 in Wrapping {{
     assert_eq!((*callee, arguments.as_slice()), (add, &[x, ten][..]));
     own.judged(|_| {}).accepted();
 
-    let core = Program::of(caller);
+    let core = Program::of(
+        "use {omega}/language/core/numeric_policy/numeric_policy.omg;
+machine shifted(x: u8 in |numeric_policy|::Wrapping) -> u8 in |numeric_policy|::Wrapping { x + 10u8 }
+machine start() -> u8 in |numeric_policy|::Wrapping { 250u8 as + |numeric_policy|::Wrapping }",
+    );
     let lowered = core.lower();
     let operations = lowered.operations("shifted");
     let [(_, ten), (_, sum)] = operations[..] else {
@@ -222,25 +328,23 @@ machine + add(x: u8 in Wrapping, y: u8) -> u8 in Wrapping {{
     };
     let x = formals(lowered.machine("shifted"))[0];
     assert_eq!(
-        sum.kind,
-        OperationKind::WrappingIntegerAdd {
-            left: x,
-            right: scalar(ten),
-        }
+        core_policy_operation(&core, &lowered, &sum.kind, &[x, scalar(ten)]),
+        "WrappingIntegerAdd { left: ValueId(1), right: ValueId(2) }"
     );
     core.judged(|_| {}).accepted();
 }
 
-/// `x as +Wrapping` and `x as -Wrapping` keep the carrier: each is one
-/// qualification change of `x` on the edge out of the entry, with no
-/// operation. `x as u13 +Wrapping` widens `x` first and qualifies the
-/// widened value.
+/// `x as + |numeric_policy|::Wrapping` and `x as - |numeric_policy|::Wrapping`
+/// keep the carrier: each is one qualification change of `x` on the edge out
+/// of the entry, with no operation. `x as u13 + |numeric_policy|::Wrapping`
+/// widens `x` first and qualifies the widened value.
 #[test]
 fn a_policy_cast_keeps_its_carrier_or_widens_first() {
     let program = Program::of(
-        "machine left(x: u13) -> u13 in Wrapping { x as +Wrapping }
-machine erase(x: i17 in Wrapping) -> i17 { x as -Wrapping }
-machine widen(x: u8) -> u13 in Wrapping { x as u13 +Wrapping }",
+        "use {omega}/language/core/numeric_policy/numeric_policy.omg;
+machine left(x: u13) -> u13 in |numeric_policy|::Wrapping { x as + |numeric_policy|::Wrapping }
+machine erase(x: i17 in |numeric_policy|::Wrapping) -> i17 { x as - |numeric_policy|::Wrapping }
+machine widen(x: u8) -> u13 in |numeric_policy|::Wrapping { x as u13 + |numeric_policy|::Wrapping }",
     );
     let lowered = program.lower();
     let coercions = &lowered
@@ -403,7 +507,10 @@ machine [] pick(v: u8 in Km, i: u8) -> u8 { i }";
         assert!(refusal.message.contains(refused), "{body}: {refusal:?}");
     }
 
-    let program = Program::of("machine negate(w: i8 in Wrapping) -> i8 in Wrapping { -w }");
+    let program = Program::of(
+        "use {omega}/language/core/numeric_policy/numeric_policy.omg;\n\
+         machine negate(w: i8 in |numeric_policy|::Wrapping) -> i8 in |numeric_policy|::Wrapping { -w }",
+    );
     let lowered = program.lower();
     let operations = lowered.operations("negate");
     let [(_, zero), (_, difference)] = operations[..] else {
@@ -411,11 +518,8 @@ machine [] pick(v: u8 in Km, i: u8) -> u8 { i }";
     };
     let w = formals(lowered.machine("negate"))[0];
     assert_eq!(
-        difference.kind,
-        OperationKind::WrappingIntegerSubtract {
-            left: scalar(zero),
-            right: w,
-        }
+        core_policy_operation(&program, &lowered, &difference.kind, &[scalar(zero), w]),
+        "WrappingIntegerSubtract { left: ValueId(1), right: ValueId(2) }"
     );
     program.judged(|_| {}).accepted();
 }

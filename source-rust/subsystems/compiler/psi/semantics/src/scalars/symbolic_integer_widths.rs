@@ -44,33 +44,80 @@ fn symbolic_width_grants_no_storage_or_recast_geometry() {
 }
 
 #[test]
-fn symbolic_endpoint_and_shift_goals_refuse_concrete_authority() {
-    let integer = parameter(IntegerSign::Unsigned);
-    let value = ScalarTerm::Value {
+fn symbolic_endpoint_and_shift_goals_keep_symbolic_width_bounds() {
+    let unsigned = parameter(IntegerSign::Unsigned);
+    let signed = parameter(IntegerSign::Signed);
+    let unsigned_value = ScalarTerm::Value {
         id: ValueId::new(3).unwrap(),
-        scalar_type: ScalarType::Integer(integer),
+        scalar_type: ScalarType::Integer(unsigned),
+    };
+    let signed_left = ScalarTerm::Value {
+        id: ValueId::new(3).unwrap(),
+        scalar_type: ScalarType::Integer(signed),
+    };
+    let signed_right = ScalarTerm::Value {
+        id: ValueId::new(4).unwrap(),
+        scalar_type: ScalarType::Integer(signed),
     };
     let closed = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
-    for goal in [
+
+    // Casting out of a symbolic width into a closed width still refuses
+    // concrete authority without a known source range.
+    assert_eq!(
         CanonicalScalarGoal::ExactCastRepresentable {
-            source_type: integer,
+            source_type: unsigned,
             target_type: closed,
-            operand: value.clone(),
-        },
+            operand: unsigned_value.clone(),
+        }
+        .kernel_proposition(),
+        Err(OperationSemanticError::UnresolvedIntegerWidth(unsigned))
+    );
+
+    // Shift counts, divisors, multiplication, and division over a symbolic
+    // width state exact mathematical bounds over the width binder without
+    // guessing any concrete width.
+    for goal in [
         CanonicalScalarGoal::ExactShiftCount {
-            value_type: integer,
+            value_type: unsigned,
             count_type: closed,
             count: ScalarTerm::integer(closed, IntegerValue::Unsigned(0)).unwrap(),
         },
+        CanonicalScalarGoal::ExactShiftLeftRepresentable {
+            value_type: signed,
+            count_type: unsigned,
+            value: signed_left.clone(),
+            count: unsigned_value.clone(),
+        },
         CanonicalScalarGoal::NonzeroDivisor {
-            integer_type: integer,
-            divisor: value,
+            integer_type: unsigned,
+            divisor: unsigned_value.clone(),
+        },
+        CanonicalScalarGoal::NonzeroDivisor {
+            integer_type: signed,
+            divisor: signed_right.clone(),
+        },
+        CanonicalScalarGoal::ExactDivisionDefined {
+            integer_type: unsigned,
+            left: unsigned_value.clone(),
+            right: unsigned_value.clone(),
+        },
+        CanonicalScalarGoal::ExactDivisionDefined {
+            integer_type: signed,
+            left: signed_left.clone(),
+            right: signed_right.clone(),
+        },
+        CanonicalScalarGoal::ExactArithmeticRepresentable {
+            integer_type: signed,
+            expression: ScalarTerm::exact_integer_multiply(signed, signed_left, signed_right)
+                .unwrap(),
         },
     ] {
-        assert_eq!(
-            goal.kernel_proposition(),
-            Err(OperationSemanticError::UnresolvedIntegerWidth(integer))
-        );
+        let proposition = goal
+            .kernel_proposition()
+            .expect("symbolic width goal builds");
+        proposition
+            .validate()
+            .expect("symbolic width proposition is valid");
     }
 }
 

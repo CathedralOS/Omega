@@ -38,6 +38,7 @@ pub(super) fn bound_term<Error: From<&'static str>>(
                         .pop()
                         .ok_or(Error::from("clause computation lost a resolved operand"))?;
                 }
+                align_computed_parameter_widths(&mut term);
                 match &term {
                     ScalarTerm::StructuralRead {
                         root,
@@ -280,4 +281,159 @@ pub(super) fn connective<Error: From<&'static str>>(
         _ if let Some(equal) = equal_observations(&kept) => equal,
         _ => Proposition::Disjunction(kept),
     })
+}
+
+fn align_parameter_width(declared: &mut semantic_vocabulary::IntegerType, resolved: ScalarType) {
+    if matches!(
+        declared.width(),
+        Some(semantic_vocabulary::IntegerWidth::Parameter(_))
+    ) && let ScalarType::Integer(actual) = resolved
+        && actual.sign() == declared.sign()
+        && actual.width().is_some()
+    {
+        *declared = actual;
+    }
+}
+
+fn align_computed_parameter_widths(term: &mut ScalarTerm) {
+    match term {
+        ScalarTerm::IntegerBitwiseNot {
+            scalar_type,
+            operand,
+        } => align_parameter_width(scalar_type, operand.scalar_type()),
+        ScalarTerm::IntegerBitwiseAnd {
+            scalar_type,
+            left,
+            right,
+        }
+        | ScalarTerm::IntegerBitwiseOr {
+            scalar_type,
+            left,
+            right,
+        }
+        | ScalarTerm::IntegerBitwiseXor {
+            scalar_type,
+            left,
+            right,
+        }
+        | ScalarTerm::ExactIntegerAdd {
+            scalar_type,
+            left,
+            right,
+        }
+        | ScalarTerm::ExactIntegerSubtract {
+            scalar_type,
+            left,
+            right,
+        }
+        | ScalarTerm::ExactIntegerMultiply {
+            scalar_type,
+            left,
+            right,
+        }
+        | ScalarTerm::ExactIntegerDivide {
+            scalar_type,
+            left,
+            right,
+        }
+        | ScalarTerm::ExactIntegerRemainder {
+            scalar_type,
+            left,
+            right,
+        }
+        | ScalarTerm::WrappingIntegerAdd {
+            scalar_type,
+            left,
+            right,
+        }
+        | ScalarTerm::SaturatingIntegerAdd {
+            scalar_type,
+            left,
+            right,
+        }
+        | ScalarTerm::WrappingIntegerSubtract {
+            scalar_type,
+            left,
+            right,
+        }
+        | ScalarTerm::SaturatingIntegerSubtract {
+            scalar_type,
+            left,
+            right,
+        }
+        | ScalarTerm::WrappingIntegerMultiply {
+            scalar_type,
+            left,
+            right,
+        }
+        | ScalarTerm::SaturatingIntegerMultiply {
+            scalar_type,
+            left,
+            right,
+        }
+        | ScalarTerm::WrappingIntegerDivide {
+            scalar_type,
+            left,
+            right,
+        }
+        | ScalarTerm::WrappingIntegerRemainder {
+            scalar_type,
+            left,
+            right,
+        }
+        | ScalarTerm::SaturatingIntegerDivide {
+            scalar_type,
+            left,
+            right,
+        }
+        | ScalarTerm::SaturatingIntegerRemainder {
+            scalar_type,
+            left,
+            right,
+        } => {
+            if left.scalar_type() == right.scalar_type() {
+                align_parameter_width(scalar_type, left.scalar_type());
+            }
+        }
+        ScalarTerm::WrappingIntegerShiftLeft {
+            value_type,
+            count_type,
+            value,
+            count,
+        }
+        | ScalarTerm::WrappingIntegerShiftRight {
+            value_type,
+            count_type,
+            value,
+            count,
+        }
+        | ScalarTerm::ExactIntegerShiftLeft {
+            value_type,
+            count_type,
+            value,
+            count,
+        }
+        | ScalarTerm::ExactIntegerShiftRight {
+            value_type,
+            count_type,
+            value,
+            count,
+        } => {
+            align_parameter_width(value_type, value.scalar_type());
+            align_parameter_width(count_type, count.scalar_type());
+        }
+        ScalarTerm::IntegerWiden {
+            source_type,
+            operand,
+            ..
+        }
+        | ScalarTerm::IntegerExactCast {
+            source_type,
+            operand,
+            ..
+        } => {
+            align_parameter_width(source_type, operand.scalar_type());
+        }
+        _ => {}
+    }
 }

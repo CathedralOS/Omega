@@ -62,12 +62,17 @@ pub fn trait_operator_operand_bindings(
         requirement.spelling,
         Some(OperatorSpelling::Index | OperatorSpelling::Range)
     );
+    let shift_partner_landing = matches!(
+        requirement.spelling,
+        Some(OperatorSpelling::ShiftLeft | OperatorSpelling::ShiftRight)
+    );
     super::spellings::operand_bindings_for_signature(
         program,
         parameters,
         (&type_parameters).into(),
         &operands,
         indexed,
+        shift_partner_landing,
         Some(scope),
     )
 }

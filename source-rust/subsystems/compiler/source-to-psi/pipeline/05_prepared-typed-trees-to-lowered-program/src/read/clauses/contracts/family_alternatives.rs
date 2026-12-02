@@ -486,27 +486,83 @@ impl Program<'_> {
                 self.collect_statement_expressions(statement, &mut all_exprs);
             }
         }
-        let classified = parameters.iter().enumerate().find(|(_, parameter)| {
-            parameter.kind == crate::source_state::data::TypeParameterKind::Type
-                && self.expressions_read_carrier(parameter.symbol, &all_exprs)
-        });
-        let Some((position, parameter)) = classified else {
+        const MAX_CARRIER_ALTERNATIVES: usize = 64;
+        let classified: Vec<(usize, SymbolHandle)> = parameters
+            .iter()
+            .enumerate()
+            .filter_map(|(position, parameter)| {
+                (parameter.kind == crate::source_state::data::TypeParameterKind::Type
+                    && self.expressions_read_carrier(parameter.symbol, &all_exprs))
+                .then_some((position, parameter.symbol))
+            })
+            .collect();
+        if classified.is_empty() {
             return Ok(None);
-        };
-        let admitted = self.admitted_carrier_families(parameter.symbol, &requires_exprs);
-        if admitted.is_empty() {
-            return Err(refuse_at(
-                id,
-                Unserved::Contract("integer carrier premises that contradict each other"),
-            ));
+        }
+        let mut combinations: Vec<
+            Vec<(usize, SymbolHandle, crate::read::carriers::CarrierFamily)>,
+        > = vec![Vec::new()];
+        for (position, symbol) in classified {
+            let admitted = self.admitted_carrier_families(symbol, &requires_exprs);
+            if admitted.is_empty() {
+                return Err(refuse_at(
+                    id,
+                    Unserved::Contract("integer carrier premises that contradict each other"),
+                ));
+            }
+            let mut next = Vec::with_capacity(
+                combinations
+                    .len()
+                    .saturating_mul(admitted.len())
+                    .min(MAX_CARRIER_ALTERNATIVES),
+            );
+            for existing in &combinations {
+                for &family in &admitted {
+                    if next.len() >= MAX_CARRIER_ALTERNATIVES {
+                        return Err(refuse_at(
+                            id,
+                            Unserved::Contract(
+                                "integer carrier partition exceeds the static alternative limit",
+                            ),
+                        ));
+                    }
+                    let mut entry = existing.clone();
+                    entry.push((position, symbol, family));
+                    next.push(entry);
+                }
+            }
+            combinations = next;
+        }
+        if combinations.first().is_some_and(|combo| combo.len() > 1) {
+            use crate::read::carriers::{Bound, Scope};
+            use crate::read::types::{Reading, TypeTruth};
+            combinations.retain(|combo| {
+                let bindings: Vec<_> = combo
+                    .iter()
+                    .map(|&(_, symbol, family)| (symbol, Bound::Facts(family.facts())))
+                    .collect();
+                let scope = Scope::Callee(&bindings);
+                !requires_exprs.iter().any(|&clause| {
+                    self.type_truth(scope, clause, Reading::Clause) == Some(TypeTruth::Known(false))
+                })
+            });
+            if combinations.is_empty() {
+                return Err(refuse_at(
+                    id,
+                    Unserved::Contract("integer carrier premises that contradict each other"),
+                ));
+            }
         }
         Ok(Some(
-            admitted
+            combinations
                 .into_iter()
-                .map(|family| {
+                .map(|combo| {
                     let mut arguments =
                         vec![crate::read::AlternativeArgument::Rigid; parameters.len()];
-                    arguments[position] = crate::read::AlternativeArgument::CarrierFamily(family);
+                    for (position, _, family) in combo {
+                        arguments[position] =
+                            crate::read::AlternativeArgument::CarrierFamily(family);
+                    }
                     crate::read::TypeAlternative {
                         arguments,
                         remainder: None,

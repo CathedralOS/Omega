@@ -225,11 +225,11 @@ fn exact_multiply_representability_proposition(
     if integer_type.is_unbounded() {
         return Ok(Proposition::Truth);
     }
-    let _known_integer_type = concrete_integer(integer_type)?;
-    if let Some(proposition) =
-        literal_pair_representability_big(left.as_ref(), right.as_ref(), |left, right| {
-            integer_type.exact_mul_big(left, right)
-        })
+    if integer_type.bits().is_some()
+        && let Some(proposition) =
+            literal_pair_representability_big(left.as_ref(), right.as_ref(), |left, right| {
+                integer_type.exact_mul_big(left, right)
+            })
     {
         return Ok(proposition);
     }
@@ -494,7 +494,6 @@ fn exact_shift_left_representability_proposition(
     value: &ScalarTerm,
     count: &ScalarTerm,
 ) -> Result<Proposition, OperationSemanticError> {
-    let _known_value_type = concrete_integer(value_type)?;
     let count_proposition = exact_shift_count_proposition(value_type, count_type, count)?;
     let mathematical_value = integer_math_operand(value_type, value, |actual| {
         OperationSemanticError::ExactShiftLeftValueTypeMismatch {
@@ -511,9 +510,12 @@ fn exact_shift_left_representability_proposition(
     if count_proposition == Proposition::Falsehood {
         return Ok(Proposition::Falsehood);
     }
-    if let Some(proposition) = literal_pair_representability(value, count, |value, count| {
-        value_type.exact_shift_left(value, count_type, count)
-    }) {
+    if value_type.bits().is_some()
+        && count_type.bits().is_some()
+        && let Some(proposition) = literal_pair_representability(value, count, |value, count| {
+            value_type.exact_shift_left(value, count_type, count)
+        })
+    {
         return Ok(proposition);
     }
 
@@ -671,13 +673,25 @@ fn exact_cast_to_parameter_width(
     Ok(canonical_conjunction(bounds))
 }
 
+fn carrier_width(integer: IntegerType) -> Option<IntegerMathTerm> {
+    match integer.width()? {
+        semantic_vocabulary::IntegerWidth::Bits(bits) => Some(IntegerMathTerm::literal(
+            IntegerValue::Unsigned(u128::from(bits)),
+        )),
+        semantic_vocabulary::IntegerWidth::Parameter(parameter) => {
+            Some(IntegerMathTerm::MathValue {
+                source_type: IntegerType::width_binder(),
+                value: parameter.value,
+            })
+        }
+    }
+}
+
 fn exact_shift_count_proposition(
     value_type: IntegerType,
     count_type: IntegerType,
     count: &ScalarTerm,
 ) -> Result<Proposition, OperationSemanticError> {
-    let known_count_type = concrete_integer(count_type)?;
-    let known_value_type = concrete_integer(value_type)?;
     if value_type.carrier() != IntegerCarrier::Fixed {
         return Err(OperationSemanticError::ExactShiftCountRequiresFixedValueInteger(value_type));
     }
@@ -690,6 +704,34 @@ fn exact_shift_count_proposition(
             actual: count.scalar_type(),
         });
     }
+    let (Ok(known_value_type), Ok(known_count_type)) =
+        (concrete_integer(value_type), concrete_integer(count_type))
+    else {
+        let mathematical_count = integer_math_operand(count_type, count, |actual| {
+            OperationSemanticError::ExactShiftCountTypeMismatch {
+                declared: count_type,
+                actual,
+            }
+        })?;
+        let width = carrier_width(value_type)
+            .ok_or(OperationSemanticError::UnresolvedIntegerWidth(value_type))?;
+        let maximum = IntegerMathTerm::Subtract(
+            Box::new(width),
+            Box::new(IntegerMathTerm::literal(IntegerValue::Unsigned(1))),
+        );
+        let mut bounds = Vec::with_capacity(2);
+        bounds.push(Proposition::IntegerMathLessOrEqual(
+            mathematical_count.clone(),
+            maximum,
+        ));
+        if count_type.sign() == IntegerSign::Signed {
+            bounds.push(Proposition::IntegerMathLessOrEqual(
+                IntegerMathTerm::literal(IntegerValue::Signed(0)),
+                mathematical_count,
+            ));
+        }
+        return Ok(canonical_conjunction(bounds));
+    };
     if let ScalarTerm::Integer { value, .. } = count {
         let count = match value {
             IntegerValue::Signed(count) => u128::try_from(*count).ok(),
@@ -743,7 +785,6 @@ fn nonzero_divisor_proposition(
     integer_type: IntegerType,
     divisor: &ScalarTerm,
 ) -> Result<Proposition, OperationSemanticError> {
-    let known_integer_type = concrete_integer(integer_type)?;
     if integer_type.carrier() != IntegerCarrier::Fixed {
         return Err(OperationSemanticError::NonzeroDivisorRequiresFixedInteger(
             integer_type,
@@ -755,6 +796,30 @@ fn nonzero_divisor_proposition(
             actual: divisor.scalar_type(),
         });
     }
+    let Ok(known_integer_type) = concrete_integer(integer_type) else {
+        let mathematical_divisor = integer_math_operand(integer_type, divisor, |actual| {
+            OperationSemanticError::NonzeroDivisorTypeMismatch {
+                declared: integer_type,
+                actual,
+            }
+        })?;
+        return Ok(match integer_type.sign() {
+            IntegerSign::Unsigned => Proposition::IntegerMathLessOrEqual(
+                IntegerMathTerm::literal(IntegerValue::Unsigned(1)),
+                mathematical_divisor,
+            ),
+            IntegerSign::Signed => Proposition::Disjunction(vec![
+                Proposition::IntegerMathLessOrEqual(
+                    mathematical_divisor.clone(),
+                    IntegerMathTerm::literal(IntegerValue::Signed(-1)),
+                ),
+                Proposition::IntegerMathLessOrEqual(
+                    IntegerMathTerm::literal(IntegerValue::Signed(1)),
+                    mathematical_divisor,
+                ),
+            ]),
+        });
+    };
     Ok(match integer_type.sign() {
         IntegerSign::Unsigned => Proposition::LessOrEqual(
             ScalarTerm::integer(integer_type, IntegerValue::Unsigned(1))
@@ -800,6 +865,53 @@ fn exact_division_defined_proposition(
             left: left.scalar_type(),
             right: right.scalar_type(),
         });
+    }
+    if integer_type.bits().is_none() && !integer_type.is_unbounded() {
+        let mathematical_left = integer_math_operand(integer_type, left, |actual| {
+            OperationSemanticError::ExactDivisionOperandTypeMismatch {
+                declared: integer_type,
+                left: actual,
+                right: right.scalar_type(),
+            }
+        })?;
+        let mathematical_right = integer_math_operand(integer_type, right, |actual| {
+            OperationSemanticError::ExactDivisionOperandTypeMismatch {
+                declared: integer_type,
+                left: left.scalar_type(),
+                right: actual,
+            }
+        })?;
+        if integer_type.sign() == IntegerSign::Unsigned {
+            return Ok(Proposition::IntegerMathLessOrEqual(
+                IntegerMathTerm::literal(IntegerValue::Unsigned(1)),
+                mathematical_right,
+            ));
+        }
+        let minimum_plus_one = IntegerMathTerm::Add(
+            Box::new(
+                IntegerMathTerm::carrier_minimum(integer_type)
+                    .ok_or(OperationSemanticError::UnresolvedIntegerWidth(integer_type))?,
+            ),
+            Box::new(IntegerMathTerm::literal(IntegerValue::Signed(1))),
+        );
+        let minus_one_case = Proposition::Conjunction(vec![
+            Proposition::IntegerMathLessOrEqual(
+                mathematical_right.clone(),
+                IntegerMathTerm::literal(IntegerValue::Signed(-1)),
+            ),
+            Proposition::IntegerMathLessOrEqual(minimum_plus_one, mathematical_left),
+        ]);
+        return Ok(Proposition::Disjunction(vec![
+            Proposition::IntegerMathLessOrEqual(
+                mathematical_right.clone(),
+                IntegerMathTerm::literal(IntegerValue::Signed(-2)),
+            ),
+            Proposition::IntegerMathLessOrEqual(
+                IntegerMathTerm::literal(IntegerValue::Signed(1)),
+                mathematical_right,
+            ),
+            minus_one_case,
+        ]));
     }
     if integer_type.sign() == IntegerSign::Unsigned {
         return Ok(Proposition::LessOrEqual(
