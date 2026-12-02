@@ -128,34 +128,16 @@ machine copy_str(img: @mutable MachO64Arm64Image, dst_pos: u64, src: @[u8]) term
 
 // --- Pure-Omega SHA-256 for ad-hoc LC_CODE_SIGNATURE 4-KiB code pages ---
 
-machine rotr32(x: u32, n: u8) -> u32
-requires n >= 1, n < 32 terminates? {
-    let r: u32 = x >> n;
-    let xw: u32 in |numeric_policy|::Wrapping = x as + |numeric_policy|::Wrapping;
-    let lw: u32 in |numeric_policy|::Wrapping = xw << (32 - n);
-    r | (lw as - |numeric_policy|::Wrapping)
-}
-
-machine sha256_k(i: u64) -> u32 terminates? {
-    transition i {
-        0 -> 1116352408,  1 -> 1899447441,  2 -> 3049323471,  3 -> 3921009573,
-        4 -> 961987163,   5 -> 1508970993,  6 -> 2453635748,  7 -> 2870763221,
-        8 -> 3624381080,  9 -> 310598401,  10 -> 607225278,  11 -> 1426881987,
-       12 -> 1925078388, 13 -> 2162078206, 14 -> 2614888103, 15 -> 3248222580,
-       16 -> 3835390401, 17 -> 4022224774, 18 -> 264347078,  19 -> 604807628,
-       20 -> 770255983,  21 -> 1249150122, 22 -> 1555081692, 23 -> 1996064986,
-       24 -> 2554220882, 25 -> 2821834349, 26 -> 2952996808, 27 -> 3210313671,
-       28 -> 3336571891, 29 -> 3584528711, 30 -> 113926993,  31 -> 338241895,
-       32 -> 666307205,  33 -> 773529912,  34 -> 1294757372, 35 -> 1396182291,
-       36 -> 1695183700, 37 -> 1986661051, 38 -> 2177026350, 39 -> 2456956037,
-       40 -> 2730485921, 41 -> 2820302411, 42 -> 3259730800, 43 -> 3345764771,
-       44 -> 3516065817, 45 -> 3600352804, 46 -> 4094571909, 47 -> 275423344,
-       48 -> 430227734,  49 -> 506948616,  50 -> 659060556,  51 -> 883997877,
-       52 -> 958139571,  53 -> 1322822218, 54 -> 1537002063, 55 -> 1747873779,
-       56 -> 1955562222, 57 -> 2024104815, 58 -> 2227730452, 59 -> 2361852424,
-       60 -> 2428436474, 61 -> 2756734187, 62 -> 3204031479, _ -> 3329325298
-    }
-}
+const SHA256_K: [u32; 64] = [
+    1116352408, 1899447441, 3049323471, 3921009573,  961987163, 1508970993, 2453635748, 2870763221,
+    3624381080,  310598401,  607225278, 1426881987, 1925078388, 2162078206, 2614888103, 3248222580,
+    3835390401, 4022224774,  264347078,  604807628,  770255983, 1249150122, 1555081692, 1996064986,
+    2554220882, 2821834349, 2952996808, 3210313671, 3336571891, 3584528711,  113926993,  338241895,
+     666307205,  773529912, 1294757372, 1396182291, 1695183700, 1986661051, 2177026350, 2456956037,
+    2730485921, 2820302411, 3259730800, 3345764771, 3516065817, 3600352804, 4094571909,  275423344,
+     430227734,  506948616,  659060556,  883997877,  958139571, 1322822218, 1537002063, 1747873779,
+    1955562222, 2024104815, 2227730452, 2361852424, 2428436474, 2756734187, 3204031479, 3329325298
+];
 
 machine sha256_compress(st: @mutable Sha256State) terminates? {
     expand_w(st, 16);
@@ -173,8 +155,14 @@ machine sha256_compress(st: @mutable Sha256State) terminates? {
     requires i >= 16, i < 64 terminates? {
         let wm15: u32 = st.w[i - 15];
         let wm2: u32  = st.w[i - 2];
-        let s0: u32 = rotr32(wm15, 7) ^ rotr32(wm15, 18) ^ (wm15 >> 3);
-        let s1: u32 = rotr32(wm2, 17) ^ rotr32(wm2, 19) ^ (wm2 >> 10);
+        let wm15w: u32 in |numeric_policy|::Wrapping = wm15 as + |numeric_policy|::Wrapping;
+        let wm2w: u32 in |numeric_policy|::Wrapping = wm2 as + |numeric_policy|::Wrapping;
+        let s0: u32 = ((wm15 >> 7) | ((wm15w << 25) as - |numeric_policy|::Wrapping))
+            ^ ((wm15 >> 18) | ((wm15w << 14) as - |numeric_policy|::Wrapping))
+            ^ (wm15 >> 3);
+        let s1: u32 = ((wm2 >> 17) | ((wm2w << 15) as - |numeric_policy|::Wrapping))
+            ^ ((wm2 >> 19) | ((wm2w << 13) as - |numeric_policy|::Wrapping))
+            ^ (wm2 >> 10);
         let sum: u32 in |numeric_policy|::Wrapping = (st.w[i - 16] as + |numeric_policy|::Wrapping) + (s0 as + |numeric_policy|::Wrapping) + (st.w[i - 7] as + |numeric_policy|::Wrapping) + (s1 as + |numeric_policy|::Wrapping);
         st.w[i] = sum as - |numeric_policy|::Wrapping;
         transition { _ -> expand_w(st, i + 1) }
@@ -187,10 +175,18 @@ machine sha256_compress(st: @mutable Sha256State) terminates? {
     }
     machine step_r(st: @mutable Sha256State, i: u64, a: u32, b: u32, c: u32, d: u32, e: u32, f: u32, g: u32, hh: u32)
     requires i < 64 terminates? {
-        let s1: u32 = rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25);
+        let ew: u32 in |numeric_policy|::Wrapping = e as + |numeric_policy|::Wrapping;
+        let aw: u32 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
+        let s1: u32 = ((e >> 6) | ((ew << 26) as - |numeric_policy|::Wrapping))
+            ^ ((e >> 11) | ((ew << 21) as - |numeric_policy|::Wrapping))
+            ^ ((e >> 25) | ((ew << 7) as - |numeric_policy|::Wrapping));
         let ch: u32 = (e & f) ^ ((~e) & g);
-        let t1: u32 in |numeric_policy|::Wrapping = (hh as + |numeric_policy|::Wrapping) + (s1 as + |numeric_policy|::Wrapping) + (ch as + |numeric_policy|::Wrapping) + (sha256_k(i) as + |numeric_policy|::Wrapping) + (st.w[i] as + |numeric_policy|::Wrapping);
-        let s0: u32 = rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22);
+        let ki: u32 = SHA256_K[i];
+        let wi: u32 = st.w[i];
+        let t1: u32 in |numeric_policy|::Wrapping = (hh as + |numeric_policy|::Wrapping) + (s1 as + |numeric_policy|::Wrapping) + (ch as + |numeric_policy|::Wrapping) + (ki as + |numeric_policy|::Wrapping) + (wi as + |numeric_policy|::Wrapping);
+        let s0: u32 = ((a >> 2) | ((aw << 30) as - |numeric_policy|::Wrapping))
+            ^ ((a >> 13) | ((aw << 19) as - |numeric_policy|::Wrapping))
+            ^ ((a >> 22) | ((aw << 10) as - |numeric_policy|::Wrapping));
         let maj: u32 = (a & b) ^ (a & c) ^ (b & c);
         let t2: u32 in |numeric_policy|::Wrapping = (s0 as + |numeric_policy|::Wrapping) + (maj as + |numeric_policy|::Wrapping);
         let nd: u32 in |numeric_policy|::Wrapping = (d as + |numeric_policy|::Wrapping) + t1;

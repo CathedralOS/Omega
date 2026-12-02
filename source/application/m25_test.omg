@@ -1,4 +1,4 @@
-// Support file: Layer 18 (M25 — 6 Core Psi Opt Passes, Static Deadlock Soundness,
+// Support file: Layer 18 (M25 â€” 6 Core Psi Opt Passes, Static Deadlock Soundness,
 // Full Interpreted `build.omg` Execution, & Lightweight Published-Object Verification).
 // 12 positive/negative twin groups. All large buffers allocated strictly in leaf machines.
 
@@ -83,7 +83,7 @@ machine build_opt_sample_ir(prog: @mutable |arena|::ProgramArena, ir: @mutable |
     // v9 = dead pure constant 99 (eliminated by Pass 4 DCE)
     let v9: u64 = |fir|::push_val(ir, mk_val(|fir|::VAL_CONST_INT, |fir|::TY_U64, 10), 0);
     _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_CONST_INT, |fir|::TY_U64, v9, 0, 0, 99), 0);
-    // Discharged assertion on v1 (const true) — elided by Pass 5 ProofCheckElision!
+    // Discharged assertion on v1 (const true) â€” elided by Pass 5 ProofCheckElision!
     _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_ASSERT_REQ, |fir|::TY_UNIT, 0, v1, 0, 0), 0);
     // Branch on const true (v1) -> B2 or B3 (folded by Pass 0 CFG cleanup!)
     let br_i: u64 = |fir|::push_inst(ir, mk_inst(|fir|::OP_BRANCH, |fir|::TY_UNIT, 0, v1, 2, 3), 0);
@@ -105,12 +105,9 @@ machine build_opt_sample_ir(prog: @mutable |arena|::ProgramArena, ir: @mutable |
 
 // --- G1: All 6 Core Psi Optimization Passes in Canonical Order 0..5 ---
 
-machine test_g1_all_six_psi_passes() -> bool terminates? {
-    let mutable prog: |arena|::ProgramArena;
-    let mutable ir: |fir|::FlatIR;
-    let mutable cs: |chk|::CheckState;
-    build_opt_sample_ir(@mutable prog, @mutable ir);
-    let st: |popt|::PsiOptStats = |popt|::run_psi_opt_pipeline(@mutable prog, @mutable ir, @mutable cs, |popt|::OPT_ALL_CORE, false);
+machine test_g1_all_six_psi_passes(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
+    build_opt_sample_ir(prog, ir);
+    let st: |popt|::PsiOptStats = |popt|::run_psi_opt_pipeline(prog, ir, cs, |popt|::OPT_ALL_CORE, false);
     st.ok
         && st.err_code == |chk|::CHK_OK
         && st.passes_run == |popt|::OPT_ALL_CORE
@@ -125,23 +122,20 @@ machine test_g1_all_six_psi_passes() -> bool terminates? {
 
 // --- G2: Unsupported Pass Refusal (CHK_OPT_UNSUPPORTED) & Recheck Defect (CHK_OPT_DEFECT) ---
 
-machine test_g2_unsupported_and_recheck_defect() -> bool terminates? {
-    let mutable prog: |arena|::ProgramArena;
-    let mutable ir: |fir|::FlatIR;
-    let mutable cs: |chk|::CheckState;
-    build_opt_sample_ir(@mutable prog, @mutable ir);
+machine test_g2_unsupported_and_recheck_defect(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
+    build_opt_sample_ir(prog, ir);
 
     // Negative twin 1: StateSpecialization refused
-    let s1: |popt|::PsiOptStats = |popt|::run_psi_opt_pipeline(@mutable prog, @mutable ir, @mutable cs, |popt|::OPT_STATE_SPECIALIZATION, false);
+    let s1: |popt|::PsiOptStats = |popt|::run_psi_opt_pipeline(prog, ir, cs, |popt|::OPT_STATE_SPECIALIZATION, false);
     // Negative twin 2: RepresentationSpecialization refused
-    let s2: |popt|::PsiOptStats = |popt|::run_psi_opt_pipeline(@mutable prog, @mutable ir, @mutable cs, |popt|::OPT_REPR_SPECIALIZATION, false);
+    let s2: |popt|::PsiOptStats = |popt|::run_psi_opt_pipeline(prog, ir, cs, |popt|::OPT_REPR_SPECIALIZATION, false);
     // Negative twin 3: LoopInvariantScalarMotion refused
-    let s3: |popt|::PsiOptStats = |popt|::run_psi_opt_pipeline(@mutable prog, @mutable ir, @mutable cs, |popt|::OPT_LICM, false);
+    let s3: |popt|::PsiOptStats = |popt|::run_psi_opt_pipeline(prog, ir, cs, |popt|::OPT_LICM, false);
 
     // Positive run then inject a post-opt defect (corrupt opcode to invalid 250) and verify recheck catches CHK_OPT_DEFECT:
-    let s_ok: |popt|::PsiOptStats = |popt|::run_psi_opt_pipeline(@mutable prog, @mutable ir, @mutable cs, |popt|::OPT_ALL_CORE, false);
+    let s_ok: |popt|::PsiOptStats = |popt|::run_psi_opt_pipeline(prog, ir, cs, |popt|::OPT_ALL_CORE, false);
     ir.insts[1].op = 250;
-    let rc_bad: u8 = |popt|::recheck_opt_ir(@mutable prog, @ir, @mutable cs);
+    let rc_bad: u8 = |popt|::recheck_opt_ir(prog, ir, cs);
 
     !s1.ok && s1.err_code == |chk|::CHK_OPT_UNSUPPORTED
         && !s2.ok && s2.err_code == |chk|::CHK_OPT_UNSUPPORTED
@@ -152,22 +146,19 @@ machine test_g2_unsupported_and_recheck_defect() -> bool terminates? {
 
 // --- G3: Empty Selection Identity, --disable-optimization Rollback, PreOptHistory & Protected Proof Values ---
 
-machine test_g3_identity_rollback_preopt_and_proof_protect() -> bool terminates? {
-    let mutable prog: |arena|::ProgramArena;
-    let mutable ir: |fir|::FlatIR;
-    let mutable cs: |chk|::CheckState;
-    build_opt_sample_ir(@mutable prog, @mutable ir);
+machine test_g3_identity_rollback_preopt_and_proof_protect(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
+    build_opt_sample_ir(prog, ir);
     // Add a protected INST_ERASED proof instruction (OP_CONST_INT in erased mode):
     ir.erased_mode = |fir|::INST_ERASED;
     let orig_br_op: u8 = ir.insts[12].op;
     ir.erased_mode = 0;
 
     // 1. Empty selection (mask = 0): literal identity
-    let s_empty: |popt|::PsiOptStats = |popt|::run_psi_opt_pipeline(@mutable prog, @mutable ir, @mutable cs, 0, false);
+    let s_empty: |popt|::PsiOptStats = |popt|::run_psi_opt_pipeline(prog, ir, cs, 0, false);
     let id_ok: bool = s_empty.ok && s_empty.passes_run == 0 && !s_empty.rolled_back && ir.insts[12].op == orig_br_op;
 
     // 2. --disable-optimization rollback: literal identity + rolled_back == true + PreOptHistory retained
-    let s_dis: |popt|::PsiOptStats = |popt|::run_psi_opt_pipeline(@mutable prog, @mutable ir, @mutable cs, |popt|::OPT_ALL_CORE, true);
+    let s_dis: |popt|::PsiOptStats = |popt|::run_psi_opt_pipeline(prog, ir, cs, |popt|::OPT_ALL_CORE, true);
     let rb_ok: bool = s_dis.ok && s_dis.passes_run == 0 && s_dis.rolled_back
         && ir.insts[12].op == orig_br_op
         && prog.preopt.dirty == 1
@@ -176,7 +167,7 @@ machine test_g3_identity_rollback_preopt_and_proof_protect() -> bool terminates?
 
     // 3. Protected proof instruction (INST_ERASED) survives DeadPureScalarElimination:
     ir.inst_flags[10] = |fir|::INST_ERASED; // protect v9 (const 99) as proof-only!
-    let s_prot: |popt|::PsiOptStats = |popt|::run_psi_opt_pipeline(@mutable prog, @mutable ir, @mutable cs, |popt|::OPT_DEAD_PURE, false);
+    let s_prot: |popt|::PsiOptStats = |popt|::run_psi_opt_pipeline(prog, ir, cs, |popt|::OPT_DEAD_PURE, false);
     let prot_ok: bool = s_prot.ok && ir.insts[10].op == |fir|::OP_CONST_INT;
 
     id_ok && rb_ok && prot_ok
@@ -184,134 +175,128 @@ machine test_g3_identity_rollback_preopt_and_proof_protect() -> bool terminates?
 
 // --- G4: Lock-Order Acyclic Total Order, Self-Loop (184) & Multi-Worker Cycle (185) ---
 
-machine test_g4_deadlock_lock_orders() -> bool terminates? {
-    let mutable prog: |arena|::ProgramArena;
-    let mutable ir: |fir|::FlatIR;
-    let mutable cs: |chk|::CheckState;
+machine test_g4_deadlock_lock_orders(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
 
     // Positive: Worker 1 acquires L1 -> L2, Worker 2 acquires L2 -> L3 (acyclic total order L1 < L2 < L3)
-    |arena|::reset_program(@mutable prog);
-    |fir|::reset_flat_ir(@mutable ir);
+    |arena|::reset_program(prog);
+    |fir|::reset_flat_ir(ir);
     ir.decl_id = 1; ir.ret_type = |fir|::TY_UNIT;
-    _ = |fir|::open_block(@mutable ir, 0);
-    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_LOCK_ACQUIRE, |fir|::TY_UNIT, 0, 1, 1, 1), 0);
-    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_LOCK_ACQUIRE, |fir|::TY_UNIT, 0, 2, 1, 1), 0);
-    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_LOCK_RELEASE, |fir|::TY_UNIT, 0, 2, 0, 0), 0);
-    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_LOCK_RELEASE, |fir|::TY_UNIT, 0, 1, 0, 0), 0);
-    let r1: u64 = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_RETURN, |fir|::TY_UNIT, 0, 0, 0, 0), 0);
-    _ = |fir|::close_block(@mutable ir, r1, 0);
+    _ = |fir|::open_block(ir, 0);
+    _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_LOCK_ACQUIRE, |fir|::TY_UNIT, 0, 1, 1, 1), 0);
+    _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_LOCK_ACQUIRE, |fir|::TY_UNIT, 0, 2, 1, 1), 0);
+    _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_LOCK_RELEASE, |fir|::TY_UNIT, 0, 2, 0, 0), 0);
+    _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_LOCK_RELEASE, |fir|::TY_UNIT, 0, 1, 0, 0), 0);
+    let r1: u64 = |fir|::push_inst(ir, mk_inst(|fir|::OP_RETURN, |fir|::TY_UNIT, 0, 0, 0, 0), 0);
+    _ = |fir|::close_block(ir, r1, 0);
     ir.ok = true;
-    let pos1: bool = |chk|::check_machine(@mutable prog, @ir, @mutable cs);
+    let pos1: bool = |chk|::check_machine(prog, ir, cs);
 
-    |fir|::reset_flat_ir(@mutable ir);
+    |fir|::reset_flat_ir(ir);
     ir.decl_id = 2; ir.ret_type = |fir|::TY_UNIT;
-    _ = |fir|::open_block(@mutable ir, 0);
-    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_LOCK_ACQUIRE, |fir|::TY_UNIT, 0, 2, 1, 2), 0);
-    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_LOCK_ACQUIRE, |fir|::TY_UNIT, 0, 3, 1, 2), 0);
-    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_LOCK_RELEASE, |fir|::TY_UNIT, 0, 3, 0, 0), 0);
-    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_LOCK_RELEASE, |fir|::TY_UNIT, 0, 2, 0, 0), 0);
-    let r2: u64 = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_RETURN, |fir|::TY_UNIT, 0, 0, 0, 0), 0);
-    _ = |fir|::close_block(@mutable ir, r2, 0);
+    _ = |fir|::open_block(ir, 0);
+    _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_LOCK_ACQUIRE, |fir|::TY_UNIT, 0, 2, 1, 2), 0);
+    _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_LOCK_ACQUIRE, |fir|::TY_UNIT, 0, 3, 1, 2), 0);
+    _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_LOCK_RELEASE, |fir|::TY_UNIT, 0, 3, 0, 0), 0);
+    _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_LOCK_RELEASE, |fir|::TY_UNIT, 0, 2, 0, 0), 0);
+    let r2: u64 = |fir|::push_inst(ir, mk_inst(|fir|::OP_RETURN, |fir|::TY_UNIT, 0, 0, 0, 0), 0);
+    _ = |fir|::close_block(ir, r2, 0);
     ir.ok = true;
-    let pos2: bool = |chk|::check_machine(@mutable prog, @ir, @mutable cs);
+    let pos2: bool = |chk|::check_machine(prog, ir, cs);
 
-    // Negative twin 1: Multi-worker cycle — Worker 3 acquires L3 -> L1 (closes L1 -> L2 -> L3 -> L1!)
-    |fir|::reset_flat_ir(@mutable ir);
+    // Negative twin 1: Multi-worker cycle â€” Worker 3 acquires L3 -> L1 (closes L1 -> L2 -> L3 -> L1!)
+    |fir|::reset_flat_ir(ir);
     ir.decl_id = 3; ir.ret_type = |fir|::TY_UNIT;
-    _ = |fir|::open_block(@mutable ir, 0);
-    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_LOCK_ACQUIRE, |fir|::TY_UNIT, 0, 3, 1, 3), 0);
-    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_LOCK_ACQUIRE, |fir|::TY_UNIT, 0, 1, 1, 3), 0);
-    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_LOCK_RELEASE, |fir|::TY_UNIT, 0, 1, 0, 0), 0);
-    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_LOCK_RELEASE, |fir|::TY_UNIT, 0, 3, 0, 0), 0);
-    let r3: u64 = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_RETURN, |fir|::TY_UNIT, 0, 0, 0, 0), 0);
-    _ = |fir|::close_block(@mutable ir, r3, 0);
+    _ = |fir|::open_block(ir, 0);
+    _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_LOCK_ACQUIRE, |fir|::TY_UNIT, 0, 3, 1, 3), 0);
+    _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_LOCK_ACQUIRE, |fir|::TY_UNIT, 0, 1, 1, 3), 0);
+    _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_LOCK_RELEASE, |fir|::TY_UNIT, 0, 1, 0, 0), 0);
+    _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_LOCK_RELEASE, |fir|::TY_UNIT, 0, 3, 0, 0), 0);
+    let r3: u64 = |fir|::push_inst(ir, mk_inst(|fir|::OP_RETURN, |fir|::TY_UNIT, 0, 0, 0, 0), 0);
+    _ = |fir|::close_block(ir, r3, 0);
     ir.ok = true;
-    let neg_cyc_ok: bool = !|chk|::check_machine(@mutable prog, @ir, @mutable cs) && cs.err_kind == |chk|::CHK_DEADLOCK_LOCK_CYCLE;
+    let neg_cyc_ok: bool = !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_DEADLOCK_LOCK_CYCLE;
 
-    // Negative twin 2: Self-loop — acquiring L1 while already holding L1
-    |arena|::reset_program(@mutable prog);
-    |fir|::reset_flat_ir(@mutable ir);
+    // Negative twin 2: Self-loop â€” acquiring L1 while already holding L1
+    |arena|::reset_program(prog);
+    |fir|::reset_flat_ir(ir);
     ir.decl_id = 1; ir.ret_type = |fir|::TY_UNIT;
-    _ = |fir|::open_block(@mutable ir, 0);
-    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_LOCK_ACQUIRE, |fir|::TY_UNIT, 0, 1, 1, 1), 0);
-    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_LOCK_ACQUIRE, |fir|::TY_UNIT, 0, 1, 1, 1), 0);
-    let r4: u64 = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_RETURN, |fir|::TY_UNIT, 0, 0, 0, 0), 0);
-    _ = |fir|::close_block(@mutable ir, r4, 0);
+    _ = |fir|::open_block(ir, 0);
+    _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_LOCK_ACQUIRE, |fir|::TY_UNIT, 0, 1, 1, 1), 0);
+    _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_LOCK_ACQUIRE, |fir|::TY_UNIT, 0, 1, 1, 1), 0);
+    let r4: u64 = |fir|::push_inst(ir, mk_inst(|fir|::OP_RETURN, |fir|::TY_UNIT, 0, 0, 0, 0), 0);
+    _ = |fir|::close_block(ir, r4, 0);
     ir.ok = true;
-    let neg_self_ok: bool = !|chk|::check_machine(@mutable prog, @ir, @mutable cs) && cs.err_kind == |chk|::CHK_DEADLOCK_SELF_LOOP;
+    let neg_self_ok: bool = !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_DEADLOCK_SELF_LOOP;
 
     pos1 && pos2 && neg_cyc_ok && neg_self_ok
-        && test_g4_try_lock_backoff()
-        && test_g4_dynamic_lock_rank()
+        && test_g4_try_lock_backoff(prog, ir, cs)
+        && test_g4_dynamic_lock_rank(prog, ir, cs)
 }
 
 // Deadlock Completeness #1 (`wiki/spec/language/concurrency.md` L240):
 // Non-waiting `try_lock` updates held-lock state ONLY on success branch and never adds wait-for edges.
-machine test_g4_try_lock_backoff() -> bool terminates? {
-    let mutable prog: |arena|::ProgramArena;
-    let mutable ir: |fir|::FlatIR;
-    let mutable cs: |chk|::CheckState;
+machine test_g4_try_lock_backoff(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
 
     // Worker 1: blocking L1 -> L2 (establishes wait-for edge 1 -> 2)
-    |arena|::reset_program(@mutable prog);
-    |fir|::reset_flat_ir(@mutable ir);
+    |arena|::reset_program(prog);
+    |fir|::reset_flat_ir(ir);
     ir.decl_id = 1; ir.ret_type = |fir|::TY_UNIT;
-    _ = |fir|::open_block(@mutable ir, 0);
-    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_LOCK_ACQUIRE, |fir|::TY_UNIT, 0, 1, 1, 1), 0);
-    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_LOCK_ACQUIRE, |fir|::TY_UNIT, 0, 2, 1, 1), 0);
-    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_LOCK_RELEASE, |fir|::TY_UNIT, 0, 2, 0, 0), 0);
-    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_LOCK_RELEASE, |fir|::TY_UNIT, 0, 1, 0, 0), 0);
-    let r1: u64 = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_RETURN, |fir|::TY_UNIT, 0, 0, 0, 0), 0);
-    _ = |fir|::close_block(@mutable ir, r1, 0);
+    _ = |fir|::open_block(ir, 0);
+    _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_LOCK_ACQUIRE, |fir|::TY_UNIT, 0, 1, 1, 1), 0);
+    _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_LOCK_ACQUIRE, |fir|::TY_UNIT, 0, 2, 1, 1), 0);
+    _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_LOCK_RELEASE, |fir|::TY_UNIT, 0, 2, 0, 0), 0);
+    _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_LOCK_RELEASE, |fir|::TY_UNIT, 0, 1, 0, 0), 0);
+    let r1: u64 = |fir|::push_inst(ir, mk_inst(|fir|::OP_RETURN, |fir|::TY_UNIT, 0, 0, 0, 0), 0);
+    _ = |fir|::close_block(ir, r1, 0);
     ir.ok = true;
-    let w1_ok: bool = |chk|::check_machine(@mutable prog, @ir, @mutable cs);
+    let w1_ok: bool = |chk|::check_machine(prog, ir, cs);
 
     // Positive: Worker 2 acquires L2, then non-waiting `try_lock L1` -> B2 (acquired) / B3 (backoff).
     // No 2 -> 1 wait-for edge is added, so lock-and-backoff is soundly admitted!
-    |fir|::reset_flat_ir(@mutable ir);
+    |fir|::reset_flat_ir(ir);
     ir.decl_id = 2; ir.ret_type = |fir|::TY_UNIT;
-    let v_try: u64 = |fir|::push_val(@mutable ir, mk_val(|fir|::VAL_OP_RESULT, |fir|::TY_BOOL, 2), 0);
+    let v_try: u64 = |fir|::push_val(ir, mk_val(|fir|::VAL_OP_RESULT, |fir|::TY_BOOL, 2), 0);
     // B1: acquire L2, try_lock L1, branch(v_try -> B2, B3)
-    _ = |fir|::open_block(@mutable ir, 0);
-    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_LOCK_ACQUIRE, |fir|::TY_UNIT, 0, 2, 1, 2), 0);
-    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_LOCK_TRY, |fir|::TY_BOOL, v_try, 1, 1, 2), 0);
-    let br1: u64 = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_BRANCH, |fir|::TY_UNIT, 0, v_try, 2, 3), 0);
-    _ = |fir|::close_block(@mutable ir, br1, 0);
+    _ = |fir|::open_block(ir, 0);
+    _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_LOCK_ACQUIRE, |fir|::TY_UNIT, 0, 2, 1, 2), 0);
+    _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_LOCK_TRY, |fir|::TY_BOOL, v_try, 1, 1, 2), 0);
+    let br1: u64 = |fir|::push_inst(ir, mk_inst(|fir|::OP_BRANCH, |fir|::TY_UNIT, 0, v_try, 2, 3), 0);
+    _ = |fir|::close_block(ir, br1, 0);
     // B2 (success): holds L2 & L1 -> release L1, release L2, return
-    _ = |fir|::open_block(@mutable ir, 0);
-    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_LOCK_RELEASE, |fir|::TY_UNIT, 0, 1, 0, 0), 0);
-    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_LOCK_RELEASE, |fir|::TY_UNIT, 0, 2, 0, 0), 0);
-    let r2: u64 = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_RETURN, |fir|::TY_UNIT, 0, 0, 0, 0), 0);
-    _ = |fir|::close_block(@mutable ir, r2, 0);
+    _ = |fir|::open_block(ir, 0);
+    _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_LOCK_RELEASE, |fir|::TY_UNIT, 0, 1, 0, 0), 0);
+    _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_LOCK_RELEASE, |fir|::TY_UNIT, 0, 2, 0, 0), 0);
+    let r2: u64 = |fir|::push_inst(ir, mk_inst(|fir|::OP_RETURN, |fir|::TY_UNIT, 0, 0, 0, 0), 0);
+    _ = |fir|::close_block(ir, r2, 0);
     // B3 (backoff): holds only L2 -> release L2, return
-    _ = |fir|::open_block(@mutable ir, 0);
-    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_LOCK_RELEASE, |fir|::TY_UNIT, 0, 2, 0, 0), 0);
-    let r3: u64 = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_RETURN, |fir|::TY_UNIT, 0, 0, 0, 0), 0);
-    _ = |fir|::close_block(@mutable ir, r3, 0);
+    _ = |fir|::open_block(ir, 0);
+    _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_LOCK_RELEASE, |fir|::TY_UNIT, 0, 2, 0, 0), 0);
+    let r3: u64 = |fir|::push_inst(ir, mk_inst(|fir|::OP_RETURN, |fir|::TY_UNIT, 0, 0, 0, 0), 0);
+    _ = |fir|::close_block(ir, r3, 0);
     ir.ok = true;
-    let pos_try_ok: bool = |chk|::check_machine(@mutable prog, @ir, @mutable cs);
+    let pos_try_ok: bool = |chk|::check_machine(prog, ir, cs);
 
     // Negative twin: B2 (success branch) waits on a signal while holding L1 from `try_lock` -> CHK_DEADLOCK_HELD_WAIT!
-    |fir|::reset_flat_ir(@mutable ir);
+    |fir|::reset_flat_ir(ir);
     ir.decl_id = 3; ir.ret_type = |fir|::TY_UNIT;
-    let v_t2: u64 = |fir|::push_val(@mutable ir, mk_val(|fir|::VAL_OP_RESULT, |fir|::TY_BOOL, 1), 0);
-    _ = |fir|::open_block(@mutable ir, 0);
-    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_LOCK_TRY, |fir|::TY_BOOL, v_t2, 1, 1, 2), 0);
-    let br2: u64 = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_BRANCH, |fir|::TY_UNIT, 0, v_t2, 2, 3), 0);
-    _ = |fir|::close_block(@mutable ir, br2, 0);
+    let v_t2: u64 = |fir|::push_val(ir, mk_val(|fir|::VAL_OP_RESULT, |fir|::TY_BOOL, 1), 0);
+    _ = |fir|::open_block(ir, 0);
+    _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_LOCK_TRY, |fir|::TY_BOOL, v_t2, 1, 1, 2), 0);
+    let br2: u64 = |fir|::push_inst(ir, mk_inst(|fir|::OP_BRANCH, |fir|::TY_UNIT, 0, v_t2, 2, 3), 0);
+    _ = |fir|::close_block(ir, br2, 0);
     // B2 (success): holds L1 -> OP_SIGNAL_WAIT MUST be rejected!
-    _ = |fir|::open_block(@mutable ir, 0);
-    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_SIGNAL_WAIT, |fir|::TY_UNIT, 0, 1, 0, 0), 0);
-    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_LOCK_RELEASE, |fir|::TY_UNIT, 0, 1, 0, 0), 0);
-    let r4: u64 = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_RETURN, |fir|::TY_UNIT, 0, 0, 0, 0), 0);
-    _ = |fir|::close_block(@mutable ir, r4, 0);
+    _ = |fir|::open_block(ir, 0);
+    _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_SIGNAL_WAIT, |fir|::TY_UNIT, 0, 1, 0, 0), 0);
+    _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_LOCK_RELEASE, |fir|::TY_UNIT, 0, 1, 0, 0), 0);
+    let r4: u64 = |fir|::push_inst(ir, mk_inst(|fir|::OP_RETURN, |fir|::TY_UNIT, 0, 0, 0, 0), 0);
+    _ = |fir|::close_block(ir, r4, 0);
     // B3 (backoff): holds nothing -> OP_SIGNAL_WAIT is allowed!
-    _ = |fir|::open_block(@mutable ir, 0);
-    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_SIGNAL_WAIT, |fir|::TY_UNIT, 0, 1, 0, 0), 0);
-    let r5: u64 = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_RETURN, |fir|::TY_UNIT, 0, 0, 0, 0), 0);
-    _ = |fir|::close_block(@mutable ir, r5, 0);
+    _ = |fir|::open_block(ir, 0);
+    _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_SIGNAL_WAIT, |fir|::TY_UNIT, 0, 1, 0, 0), 0);
+    let r5: u64 = |fir|::push_inst(ir, mk_inst(|fir|::OP_RETURN, |fir|::TY_UNIT, 0, 0, 0, 0), 0);
+    _ = |fir|::close_block(ir, r5, 0);
     ir.ok = true;
-    let neg_try_held_wait: bool = !|chk|::check_machine(@mutable prog, @ir, @mutable cs) && cs.err_kind == |chk|::CHK_DEADLOCK_HELD_WAIT;
+    let neg_try_held_wait: bool = !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_DEADLOCK_HELD_WAIT;
 
     w1_ok && pos_try_ok && neg_try_held_wait
 }
@@ -319,25 +304,22 @@ machine test_g4_try_lock_backoff() -> bool terminates? {
 // Deadlock Completeness #2 (`wiki/spec/language/concurrency.md` L242-246):
 // Contract-proved strict rank ordering (`a.rank < b.rank`) admits same-class ordered acquisition,
 // while unproved `a.rank <= b.rank` or reversed `b.rank < a.rank` is strictly rejected.
-machine test_g4_dynamic_lock_rank() -> bool terminates? {
-    let mutable prog: |arena|::ProgramArena;
-    let mutable ir: |fir|::FlatIR;
-    let mutable cs: |chk|::CheckState;
+machine test_g4_dynamic_lock_rank(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
 
     // Positive: `requires a.rank < b.rank` -> acquiring L1(a.rank) then L1(b.rank) is admitted!
-    |arena|::reset_program(@mutable prog);
-    build_rank_pair_ir(@mutable ir, 1);
-    let pos_ok: bool = |chk|::check_machine(@mutable prog, @ir, @mutable cs);
+    |arena|::reset_program(prog);
+    build_rank_pair_ir(ir, 1);
+    let pos_ok: bool = |chk|::check_machine(prog, ir, cs);
 
     // Negative twin 1: `requires a.rank <= b.rank` (non-strict) -> CHK_DEADLOCK_SELF_LOOP!
-    |arena|::reset_program(@mutable prog);
-    build_rank_pair_ir(@mutable ir, 2);
-    let neg_le_ok: bool = !|chk|::check_machine(@mutable prog, @ir, @mutable cs) && cs.err_kind == |chk|::CHK_DEADLOCK_SELF_LOOP;
+    |arena|::reset_program(prog);
+    build_rank_pair_ir(ir, 2);
+    let neg_le_ok: bool = !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_DEADLOCK_SELF_LOOP;
 
     // Negative twin 2: reversed `requires b.rank < a.rank` -> CHK_DEADLOCK_SELF_LOOP!
-    |arena|::reset_program(@mutable prog);
-    build_rank_pair_ir(@mutable ir, 3);
-    let neg_rev_ok: bool = !|chk|::check_machine(@mutable prog, @ir, @mutable cs) && cs.err_kind == |chk|::CHK_DEADLOCK_SELF_LOOP;
+    |arena|::reset_program(prog);
+    build_rank_pair_ir(ir, 3);
+    let neg_rev_ok: bool = !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_DEADLOCK_SELF_LOOP;
 
     pos_ok && neg_le_ok && neg_rev_ok
 
@@ -378,136 +360,123 @@ machine test_g4_dynamic_lock_rank() -> bool terminates? {
 
 // --- G5: Monotone Completion Signals vs Resettable Signal Refusal (186) ---
 
-machine test_g5_completion_signals() -> bool terminates? {
-    let mutable prog: |arena|::ProgramArena;
-    let mutable ir: |fir|::FlatIR;
-    let mutable cs: |chk|::CheckState;
+machine test_g5_completion_signals(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
 
     // Positive: monotone signal completion (is_reset = 0)
-    |arena|::reset_program(@mutable prog);
-    |fir|::reset_flat_ir(@mutable ir);
+    |arena|::reset_program(prog);
+    |fir|::reset_flat_ir(ir);
     ir.decl_id = 1; ir.ret_type = |fir|::TY_UNIT;
-    _ = |fir|::open_block(@mutable ir, 0);
-    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_SIGNAL_COMPLETE, |fir|::TY_UNIT, 0, 1, 0, 0), 0);
-    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_SIGNAL_WAIT, |fir|::TY_UNIT, 0, 1, 0, 0), 0);
-    let r1: u64 = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_RETURN, |fir|::TY_UNIT, 0, 0, 0, 0), 0);
-    _ = |fir|::close_block(@mutable ir, r1, 0);
+    _ = |fir|::open_block(ir, 0);
+    _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_SIGNAL_COMPLETE, |fir|::TY_UNIT, 0, 1, 0, 0), 0);
+    _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_SIGNAL_WAIT, |fir|::TY_UNIT, 0, 1, 0, 0), 0);
+    let r1: u64 = |fir|::push_inst(ir, mk_inst(|fir|::OP_RETURN, |fir|::TY_UNIT, 0, 0, 0, 0), 0);
+    _ = |fir|::close_block(ir, r1, 0);
     ir.ok = true;
-    let pos_ok: bool = |chk|::check_machine(@mutable prog, @ir, @mutable cs);
+    let pos_ok: bool = |chk|::check_machine(prog, ir, cs);
 
     // Negative twin: resettable completion signal (is_reset = 1) -> CHK_DEADLOCK_SIGNAL_RESET (186)
-    |fir|::reset_flat_ir(@mutable ir);
+    |fir|::reset_flat_ir(ir);
     ir.decl_id = 2; ir.ret_type = |fir|::TY_UNIT;
-    _ = |fir|::open_block(@mutable ir, 0);
-    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_SIGNAL_COMPLETE, |fir|::TY_UNIT, 0, 1, 1, 0), 0);
-    let r2: u64 = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_RETURN, |fir|::TY_UNIT, 0, 0, 0, 0), 0);
-    _ = |fir|::close_block(@mutable ir, r2, 0);
+    _ = |fir|::open_block(ir, 0);
+    _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_SIGNAL_COMPLETE, |fir|::TY_UNIT, 0, 1, 1, 0), 0);
+    let r2: u64 = |fir|::push_inst(ir, mk_inst(|fir|::OP_RETURN, |fir|::TY_UNIT, 0, 0, 0, 0), 0);
+    _ = |fir|::close_block(ir, r2, 0);
     ir.ok = true;
-    let neg_ok: bool = !|chk|::check_machine(@mutable prog, @ir, @mutable cs) && cs.err_kind == |chk|::CHK_DEADLOCK_SIGNAL_RESET;
+    let neg_ok: bool = !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_DEADLOCK_SIGNAL_RESET;
 
     pos_ok && neg_ok
 }
 
 // --- G6: CFG-Exact Held-Lock Waits & Scheduler-Adversarial Fixed Point (187) ---
 
-machine test_g6_cfg_exact_held_wait() -> bool terminates? {
-    let mutable prog: |arena|::ProgramArena;
-    let mutable ir: |fir|::FlatIR;
-    let mutable cs: |chk|::CheckState;
+machine test_g6_cfg_exact_held_wait(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
 
     // Positive: B1 acquires L1, branches to B2 (releases L1 -> B4) and B3 (releases L1 -> B4); B4 waits with held == 0
-    |arena|::reset_program(@mutable prog);
-    |fir|::reset_flat_ir(@mutable ir);
+    |arena|::reset_program(prog);
+    |fir|::reset_flat_ir(ir);
     ir.decl_id = 1; ir.ret_type = |fir|::TY_UNIT;
-    _ = |fir|::open_block(@mutable ir, 0);
-    let v1: u64 = |fir|::push_val(@mutable ir, mk_val(|fir|::VAL_CONST_INT, |fir|::TY_BOOL, 1), 0);
-    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_CONST_INT, |fir|::TY_BOOL, v1, 0, 0, 1), 0);
-    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_LOCK_ACQUIRE, |fir|::TY_UNIT, 0, 1, 1, 1), 0);
-    let br1: u64 = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_BRANCH, |fir|::TY_UNIT, 0, v1, 2, 3), 0);
-    _ = |fir|::close_block(@mutable ir, br1, 0);
+    _ = |fir|::open_block(ir, 0);
+    let v1: u64 = |fir|::push_val(ir, mk_val(|fir|::VAL_CONST_INT, |fir|::TY_BOOL, 1), 0);
+    _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_CONST_INT, |fir|::TY_BOOL, v1, 0, 0, 1), 0);
+    _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_LOCK_ACQUIRE, |fir|::TY_UNIT, 0, 1, 1, 1), 0);
+    let br1: u64 = |fir|::push_inst(ir, mk_inst(|fir|::OP_BRANCH, |fir|::TY_UNIT, 0, v1, 2, 3), 0);
+    _ = |fir|::close_block(ir, br1, 0);
     // B2: release L1 -> B4
-    _ = |fir|::open_block(@mutable ir, 0);
-    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_LOCK_RELEASE, |fir|::TY_UNIT, 0, 1, 0, 0), 0);
-    let j2: u64 = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_JUMP, |fir|::TY_UNIT, 0, 4, 0, 0), 0);
-    _ = |fir|::close_block(@mutable ir, j2, 0);
+    _ = |fir|::open_block(ir, 0);
+    _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_LOCK_RELEASE, |fir|::TY_UNIT, 0, 1, 0, 0), 0);
+    let j2: u64 = |fir|::push_inst(ir, mk_inst(|fir|::OP_JUMP, |fir|::TY_UNIT, 0, 4, 0, 0), 0);
+    _ = |fir|::close_block(ir, j2, 0);
     // B3: release L1 -> B4
-    _ = |fir|::open_block(@mutable ir, 0);
-    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_LOCK_RELEASE, |fir|::TY_UNIT, 0, 1, 0, 0), 0);
-    let j3: u64 = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_JUMP, |fir|::TY_UNIT, 0, 4, 0, 0), 0);
-    _ = |fir|::close_block(@mutable ir, j3, 0);
+    _ = |fir|::open_block(ir, 0);
+    _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_LOCK_RELEASE, |fir|::TY_UNIT, 0, 1, 0, 0), 0);
+    let j3: u64 = |fir|::push_inst(ir, mk_inst(|fir|::OP_JUMP, |fir|::TY_UNIT, 0, 4, 0, 0), 0);
+    _ = |fir|::close_block(ir, j3, 0);
     // B4: wait on signal 1 -> return
-    _ = |fir|::open_block(@mutable ir, 0);
-    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_SIGNAL_WAIT, |fir|::TY_UNIT, 0, 1, 0, 0), 0);
-    let r4: u64 = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_RETURN, |fir|::TY_UNIT, 0, 0, 0, 0), 0);
-    _ = |fir|::close_block(@mutable ir, r4, 0);
+    _ = |fir|::open_block(ir, 0);
+    _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_SIGNAL_WAIT, |fir|::TY_UNIT, 0, 1, 0, 0), 0);
+    let r4: u64 = |fir|::push_inst(ir, mk_inst(|fir|::OP_RETURN, |fir|::TY_UNIT, 0, 0, 0, 0), 0);
+    _ = |fir|::close_block(ir, r4, 0);
     ir.ok = true;
-    let pos_ok: bool = |chk|::check_machine(@mutable prog, @ir, @mutable cs);
+    let pos_ok: bool = |chk|::check_machine(prog, ir, cs);
 
     // Negative twin: B3 forgets to release L1 before jumping to B4 -> union held mask at B4 has L1 set -> CHK_DEADLOCK_HELD_WAIT (187)!
     ir.insts[6].op = |fir|::OP_NOP; // delete B3's OP_LOCK_RELEASE
-    let neg_ok: bool = !|chk|::check_machine(@mutable prog, @ir, @mutable cs) && cs.err_kind == |chk|::CHK_DEADLOCK_HELD_WAIT;
+    let neg_ok: bool = !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_DEADLOCK_HELD_WAIT;
 
     pos_ok && neg_ok
 }
 
 // --- G7: Runtime Callback Under Empty Held-Lock Set (188) & IRQ Preemption (189) ---
 
-machine test_g7_callback_and_irq_preempt() -> bool terminates? {
-    let mutable prog: |arena|::ProgramArena;
-    let mutable ir: |fir|::FlatIR;
-    let mutable cs: |chk|::CheckState;
+machine test_g7_callback_and_irq_preempt(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
 
     // Positive: release L1 before runtime callback + acquire L2 with irq_masked=1 while IRQ uses L2
-    |arena|::reset_program(@mutable prog);
-    |fir|::reset_flat_ir(@mutable ir);
+    |arena|::reset_program(prog);
+    |fir|::reset_flat_ir(ir);
     ir.decl_id = 1; ir.ret_type = |fir|::TY_UNIT;
-    _ = |fir|::open_block(@mutable ir, 0);
-    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_LOCK_ACQUIRE, |fir|::TY_UNIT, 0, 1, 1, 1), 0);
-    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_LOCK_RELEASE, |fir|::TY_UNIT, 0, 1, 0, 0), 0);
-    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_SYNC_CALLBACK, |fir|::TY_UNIT, 0, 1, 1, 0), 0);
-    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_LOCK_ACQUIRE, |fir|::TY_UNIT, 0, 2, 1, 1), 0); // irq_masked = 1
-    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_LOCK_RELEASE, |fir|::TY_UNIT, 0, 2, 0, 0), 0);
-    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_IRQ_LOCK_USE, |fir|::TY_UNIT, 0, 2, 1, 0), 0); // IRQ handler uses L2
-    let r1: u64 = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_RETURN, |fir|::TY_UNIT, 0, 0, 0, 0), 0);
-    _ = |fir|::close_block(@mutable ir, r1, 0);
+    _ = |fir|::open_block(ir, 0);
+    _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_LOCK_ACQUIRE, |fir|::TY_UNIT, 0, 1, 1, 1), 0);
+    _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_LOCK_RELEASE, |fir|::TY_UNIT, 0, 1, 0, 0), 0);
+    _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_SYNC_CALLBACK, |fir|::TY_UNIT, 0, 1, 1, 0), 0);
+    _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_LOCK_ACQUIRE, |fir|::TY_UNIT, 0, 2, 1, 1), 0); // irq_masked = 1
+    _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_LOCK_RELEASE, |fir|::TY_UNIT, 0, 2, 0, 0), 0);
+    _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_IRQ_LOCK_USE, |fir|::TY_UNIT, 0, 2, 1, 0), 0); // IRQ handler uses L2
+    let r1: u64 = |fir|::push_inst(ir, mk_inst(|fir|::OP_RETURN, |fir|::TY_UNIT, 0, 0, 0, 0), 0);
+    _ = |fir|::close_block(ir, r1, 0);
     ir.ok = true;
-    let pos_ok: bool = |chk|::check_machine(@mutable prog, @ir, @mutable cs);
+    let pos_ok: bool = |chk|::check_machine(prog, ir, cs);
 
     // Negative twin 1: runtime callback invoked while holding L1 -> CHK_DEADLOCK_CALLBACK_UNPROVED (188)
-    |arena|::reset_program(@mutable prog);
-    |fir|::reset_flat_ir(@mutable ir);
+    |arena|::reset_program(prog);
+    |fir|::reset_flat_ir(ir);
     ir.decl_id = 2; ir.ret_type = |fir|::TY_UNIT;
-    _ = |fir|::open_block(@mutable ir, 0);
-    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_LOCK_ACQUIRE, |fir|::TY_UNIT, 0, 1, 1, 1), 0);
-    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_SYNC_CALLBACK, |fir|::TY_UNIT, 0, 1, 1, 0), 0);
-    let r2: u64 = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_RETURN, |fir|::TY_UNIT, 0, 0, 0, 0), 0);
-    _ = |fir|::close_block(@mutable ir, r2, 0);
+    _ = |fir|::open_block(ir, 0);
+    _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_LOCK_ACQUIRE, |fir|::TY_UNIT, 0, 1, 1, 1), 0);
+    _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_SYNC_CALLBACK, |fir|::TY_UNIT, 0, 1, 1, 0), 0);
+    let r2: u64 = |fir|::push_inst(ir, mk_inst(|fir|::OP_RETURN, |fir|::TY_UNIT, 0, 0, 0, 0), 0);
+    _ = |fir|::close_block(ir, r2, 0);
     ir.ok = true;
-    let neg_cb_ok: bool = !|chk|::check_machine(@mutable prog, @ir, @mutable cs) && cs.err_kind == |chk|::CHK_DEADLOCK_CALLBACK_UNPROVED;
+    let neg_cb_ok: bool = !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_DEADLOCK_CALLBACK_UNPROVED;
 
     // Negative twin 2: thread acquires L2 with interrupts enabled (irq_masked = 0) AND IRQ handler uses L2 -> CHK_DEADLOCK_IRQ_PREEMPT (189)
-    |arena|::reset_program(@mutable prog);
-    |fir|::reset_flat_ir(@mutable ir);
+    |arena|::reset_program(prog);
+    |fir|::reset_flat_ir(ir);
     ir.decl_id = 3; ir.ret_type = |fir|::TY_UNIT;
-    _ = |fir|::open_block(@mutable ir, 0);
-    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_LOCK_ACQUIRE, |fir|::TY_UNIT, 0, 2, 0, 1), 0); // irq_masked = 0!
-    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_LOCK_RELEASE, |fir|::TY_UNIT, 0, 2, 0, 0), 0);
-    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_IRQ_LOCK_USE, |fir|::TY_UNIT, 0, 2, 1, 0), 0);
-    let r3: u64 = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_RETURN, |fir|::TY_UNIT, 0, 0, 0, 0), 0);
-    _ = |fir|::close_block(@mutable ir, r3, 0);
+    _ = |fir|::open_block(ir, 0);
+    _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_LOCK_ACQUIRE, |fir|::TY_UNIT, 0, 2, 0, 1), 0); // irq_masked = 0!
+    _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_LOCK_RELEASE, |fir|::TY_UNIT, 0, 2, 0, 0), 0);
+    _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_IRQ_LOCK_USE, |fir|::TY_UNIT, 0, 2, 1, 0), 0);
+    let r3: u64 = |fir|::push_inst(ir, mk_inst(|fir|::OP_RETURN, |fir|::TY_UNIT, 0, 0, 0, 0), 0);
+    _ = |fir|::close_block(ir, r3, 0);
     ir.ok = true;
-    let neg_irq_ok: bool = !|chk|::check_machine(@mutable prog, @ir, @mutable cs) && cs.err_kind == |chk|::CHK_DEADLOCK_IRQ_PREEMPT;
+    let neg_irq_ok: bool = !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_DEADLOCK_IRQ_PREEMPT;
 
     pos_ok && neg_cb_ok && neg_irq_ok
 }
 
 // --- G8: Full Interpreted `build.omg` Execution with Helpers, Conditionals & All 9 HOST_BUILD_* Callbacks ---
 
-machine test_g8_interpreted_build_eval_pos() -> bool terminates? {
-    let mutable ts: |lex|::TokenStream;
-    let mutable prog: |arena|::ProgramArena;
-    let mutable ir: |fir|::FlatIR;
-    let mutable cs: |chk|::CheckState;
+machine test_g8_interpreted_build_eval_pos(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
     let mutable pmod: |psi|::PsiModule;
     let mutable pbuf: |psi|::PsiBuffer;
     let mutable st: |psi|::PsiExecState;
@@ -516,7 +485,7 @@ machine test_g8_interpreted_build_eval_pos() -> bool terminates? {
     let src: @[u8] = "machine build_product(b: u64, kind: u64, pid: u64) -> u64 { pid }\nmachine build_dependency(b: u64, dep: u64) -> u64 { dep }\nmachine build_dep_add(b: u64, dep: u64, reach: u64) -> u64 { reach }\nmachine build_bind(b: u64, tgt: u64, entry: u64) -> u64 { entry }\nmachine build_bind_native(b: u64, tgt: u64, sym: u64) -> u64 { sym }\nmachine build_select_provider(b: u64, pid: u64) -> u64 { pid }\nmachine build_service(b: u64, bit: u64) -> u64 { bit }\nmachine build_test_group(b: u64, gid: u64) -> u64 { gid }\nmachine build_opt_enable(b: u64, mask: u64) -> u64 { mask }\nmachine bind_target_if(b: u64, enable_win: u64) -> u64 { transition enable_win == 1 { true -> build_bind(b, 4, 42), _ -> build_bind(b, 1, 42) } }\nmachine build(b: u64) -> u64 { let r1: u64 = build_product(b, 1, 77); let r2: u64 = build_dependency(b, 10); let r3: u64 = build_dep_add(b, 10, 4); let r4: u64 = bind_target_if(b, 1); let r5: u64 = build_bind(b, 1, 42); let r6: u64 = build_bind_native(b, 4, 9); let r7: u64 = build_select_provider(b, 3); let r8: u64 = build_service(b, 1); let r9: u64 = build_test_group(b, 1); let r10: u64 = build_opt_enable(b, 63); r1 }\n";
     let res: |psi|::PsiExecResult = |cli|::cli_eval_build_source(
         src, 10000, 987654321u64,
-        @mutable ts, @mutable prog, @mutable ir, @mutable cs,
+        ts, prog, ir, cs,
         @mutable pmod, @mutable pbuf, @mutable st, @mutable host
     );
     res.outcome == |psi|::PSI_OUTCOME_RETURNED
@@ -539,11 +508,7 @@ machine test_g8_interpreted_build_eval_pos() -> bool terminates? {
 
 // --- G9: Interpreted `build.omg` Negative Twins (Forged Ticket, Budget Exhaustion, Unsupported Opt) ---
 
-machine test_g9_interpreted_build_eval_neg() -> bool terminates? {
-    let mutable ts: |lex|::TokenStream;
-    let mutable prog: |arena|::ProgramArena;
-    let mutable ir: |fir|::FlatIR;
-    let mutable cs: |chk|::CheckState;
+machine test_g9_interpreted_build_eval_neg(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
     let mutable pmod: |psi|::PsiModule;
     let mutable pbuf: |psi|::PsiBuffer;
     let mutable st: |psi|::PsiExecState;
@@ -553,7 +518,7 @@ machine test_g9_interpreted_build_eval_neg() -> bool terminates? {
     let src_forge: @[u8] = "machine build_bind(b: u64, tgt: u64, entry: u64) -> u64 { entry }\nmachine build(b: u64) -> u64 { build_bind(12345, 4, 1) }\n";
     let r1: |psi|::PsiExecResult = |cli|::cli_eval_build_source(
         src_forge, 1000, 987654321u64,
-        @mutable ts, @mutable prog, @mutable ir, @mutable cs,
+        ts, prog, ir, cs,
         @mutable pmod, @mutable pbuf, @mutable st, @mutable host
     );
     let forge_ok: bool = r1.outcome == |psi|::PSI_OUTCOME_FAULTED && !host.ok && host.err_code == |chk|::CHK_BUILD_EVAL_TICKET;
@@ -562,7 +527,7 @@ machine test_g9_interpreted_build_eval_neg() -> bool terminates? {
     let src_bud: @[u8] = "machine build_bind(b: u64, tgt: u64, entry: u64) -> u64 { entry }\nmachine build(b: u64) -> u64 { let r1: u64 = build_bind(b, 4, 1); build_bind(b, 1, 1) }\n";
     let r2: |psi|::PsiExecResult = |cli|::cli_eval_build_source(
         src_bud, 2, 987654321u64,
-        @mutable ts, @mutable prog, @mutable ir, @mutable cs,
+        ts, prog, ir, cs,
         @mutable pmod, @mutable pbuf, @mutable st, @mutable host
     );
     let bud_ok: bool = r2.outcome == |psi|::PSI_OUTCOME_PAUSED && !host.ok && host.err_code == |chk|::CHK_BUILD_EVAL_BUDGET;
@@ -571,7 +536,7 @@ machine test_g9_interpreted_build_eval_neg() -> bool terminates? {
     let src_opt: @[u8] = "machine build_opt_enable(b: u64, mask: u64) -> u64 { mask }\nmachine build(b: u64) -> u64 { build_opt_enable(b, 64) }\n";
     let r3: |psi|::PsiExecResult = |cli|::cli_eval_build_source(
         src_opt, 1000, 987654321u64,
-        @mutable ts, @mutable prog, @mutable ir, @mutable cs,
+        ts, prog, ir, cs,
         @mutable pmod, @mutable pbuf, @mutable st, @mutable host
     );
     let opt_ok: bool = r3.outcome == |psi|::PSI_OUTCOME_FAULTED && !host.ok && host.err_code == |chk|::CHK_OPT_UNSUPPORTED;
@@ -716,16 +681,16 @@ machine test_g12_macho64_and_diags() -> bool terminates? {
 
 // --- Public Layer 18 Diagnostic Entry Point (returns 0 on 12/12 pass, or 1..12 failing group) ---
 
-public machine run_all_diag() -> u64 terminates? {
-    transition test_g1_all_six_psi_passes() { true -> g2(), _ -> 1 }
-    machine g2() -> u64 terminates? { transition test_g2_unsupported_and_recheck_defect() { true -> g3(), _ -> 2 } }
-    machine g3() -> u64 terminates? { transition test_g3_identity_rollback_preopt_and_proof_protect() { true -> g4(), _ -> 3 } }
-    machine g4() -> u64 terminates? { transition test_g4_deadlock_lock_orders() { true -> g5(), _ -> 4 } }
-    machine g5() -> u64 terminates? { transition test_g5_completion_signals() { true -> g6(), _ -> 5 } }
-    machine g6() -> u64 terminates? { transition test_g6_cfg_exact_held_wait() { true -> g7(), _ -> 6 } }
-    machine g7() -> u64 terminates? { transition test_g7_callback_and_irq_preempt() { true -> g8(), _ -> 7 } }
-    machine g8() -> u64 terminates? { transition test_g8_interpreted_build_eval_pos() { true -> g9(), _ -> 8 } }
-    machine g9() -> u64 terminates? { transition test_g9_interpreted_build_eval_neg() { true -> g10(), _ -> 9 } }
+public machine run_all_diag(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 terminates? {
+    transition test_g1_all_six_psi_passes(prog, ir, cs) { true -> g2(ts, prog, ir, cs), _ -> 1 }
+    machine g2(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 terminates? { transition test_g2_unsupported_and_recheck_defect(prog, ir, cs) { true -> g3(ts, prog, ir, cs), _ -> 2 } }
+    machine g3(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 terminates? { transition test_g3_identity_rollback_preopt_and_proof_protect(prog, ir, cs) { true -> g4(ts, prog, ir, cs), _ -> 3 } }
+    machine g4(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 terminates? { transition test_g4_deadlock_lock_orders(prog, ir, cs) { true -> g5(ts, prog, ir, cs), _ -> 4 } }
+    machine g5(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 terminates? { transition test_g5_completion_signals(prog, ir, cs) { true -> g6(ts, prog, ir, cs), _ -> 5 } }
+    machine g6(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 terminates? { transition test_g6_cfg_exact_held_wait(prog, ir, cs) { true -> g7(ts, prog, ir, cs), _ -> 6 } }
+    machine g7(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 terminates? { transition test_g7_callback_and_irq_preempt(prog, ir, cs) { true -> g8(ts, prog, ir, cs), _ -> 7 } }
+    machine g8(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 terminates? { transition test_g8_interpreted_build_eval_pos(ts, prog, ir, cs) { true -> g9(ts, prog, ir, cs), _ -> 8 } }
+    machine g9(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 terminates? { transition test_g9_interpreted_build_eval_neg(ts, prog, ir, cs) { true -> g10(), _ -> 9 } }
     machine g10() -> u64 terminates? { transition test_g10_pe64_verify() { true -> g11(), _ -> 10 } }
     machine g11() -> u64 terminates? { transition test_g11_elf64_verify() { true -> g12(), _ -> 11 } }
     machine g12() -> u64 terminates? { transition test_g12_macho64_and_diags() { true -> 0, _ -> 12 } }

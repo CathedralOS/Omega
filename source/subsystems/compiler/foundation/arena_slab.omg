@@ -599,10 +599,23 @@ public machine img_view_zero_range(view: @mutable ImageView, bytes: @mutable [u8
     machine walk(bytes: @mutable [u8], i: u64, end_pos: u64) -> bool
     requires end_pos <= 67108864, end_pos <= bytes.length terminates? {
         transition {
+            end_pos >= 32 && i <= end_pos - 32 -> step32(bytes, i, end_pos),
             end_pos >= 8 && i <= end_pos - 8 -> step8(bytes, i, end_pos),
             i < end_pos -> step(bytes, i, end_pos),
             _ -> true
         }
+    }
+    machine step32(bytes: @mutable [u8], i: u64, end_pos: u64) -> bool
+    requires end_pos <= 67108864, end_pos >= 32, i <= end_pos - 32, end_pos <= bytes.length terminates? {
+        bytes[i]      = 0; bytes[i + 1]  = 0; bytes[i + 2]  = 0; bytes[i + 3]  = 0;
+        bytes[i + 4]  = 0; bytes[i + 5]  = 0; bytes[i + 6]  = 0; bytes[i + 7]  = 0;
+        bytes[i + 8]  = 0; bytes[i + 9]  = 0; bytes[i + 10] = 0; bytes[i + 11] = 0;
+        bytes[i + 12] = 0; bytes[i + 13] = 0; bytes[i + 14] = 0; bytes[i + 15] = 0;
+        bytes[i + 16] = 0; bytes[i + 17] = 0; bytes[i + 18] = 0; bytes[i + 19] = 0;
+        bytes[i + 20] = 0; bytes[i + 21] = 0; bytes[i + 22] = 0; bytes[i + 23] = 0;
+        bytes[i + 24] = 0; bytes[i + 25] = 0; bytes[i + 26] = 0; bytes[i + 27] = 0;
+        bytes[i + 28] = 0; bytes[i + 29] = 0; bytes[i + 30] = 0; bytes[i + 31] = 0;
+        transition { _ -> walk(bytes, i + 32, end_pos) }
     }
     machine step8(bytes: @mutable [u8], i: u64, end_pos: u64) -> bool
     requires end_pos <= 67108864, end_pos >= 8, i <= end_pos - 8, end_pos <= bytes.length terminates? {

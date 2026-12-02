@@ -413,7 +413,51 @@ public machine term_structurally_equal(la: @|lvl|::LevelArena, ta: @TermArena, l
     requires left < 16384, right < 16384 terminates? {
         transition t == T_SORT {
             true -> eq_sort(la, ta, left, right),
-            _ -> run(la, ta, left, right)
+            _ -> fast_const(la, ta, left, right, t)
+        }
+    }
+    machine fast_const(la: @|lvl|::LevelArena, ta: @TermArena, left: u32, right: u32, t: u8) -> bool
+    requires left < 16384, right < 16384 terminates? {
+        transition t == T_CONST {
+            true -> eq_const(la, ta, left, right),
+            _ -> fast_summary(la, ta, left, right)
+        }
+    }
+    machine eq_const(la: @|lvl|::LevelArena, ta: @TermArena, left: u32, right: u32) -> bool
+    requires left < 16384, right < 16384 terminates? {
+        let l0: u32 = ta.c0[left];
+        let r0: u32 = ta.c0[right];
+        let l2: u32 = ta.c2[left];
+        let r2: u32 = ta.c2[right];
+        transition l0 == r0 && l2 == r2 {
+            true -> eq_const_lvls(la, ta, ta.c1[left], ta.c1[right], 0, l2),
+            _ -> false
+        }
+    }
+    machine eq_const_lvls(la: @|lvl|::LevelArena, ta: @TermArena, ls: u32, rs: u32, i: u32, n: u32) -> bool terminates? {
+        transition i < n {
+            true -> eq_cl_one(la, ta, ls, rs, i, n),
+            _ -> true
+        }
+    }
+    machine eq_cl_one(la: @|lvl|::LevelArena, ta: @TermArena, ls: u32, rs: u32, i: u32, n: u32) -> bool terminates? {
+        transition ls < MAX_CONST_LEVELS && rs < MAX_CONST_LEVELS && i < MAX_CONST_LEVELS && i < MAX_CONST_LEVELS - ls && i < MAX_CONST_LEVELS - rs {
+            true -> eq_cl_cmp(la, ta, ls, rs, i, n),
+            _ -> false
+        }
+    }
+    machine eq_cl_cmp(la: @|lvl|::LevelArena, ta: @TermArena, ls: u32, rs: u32, i: u32, n: u32) -> bool
+    requires ls < 4096, rs < 4096, i < 4096, i < 4096 - ls, i < 4096 - rs terminates? {
+        transition |lvl|::levels_equal(la, ta.const_levels[ls + i], ta.const_levels[rs + i]) {
+            true -> eq_const_lvls(la, ta, ls, rs, i + 1, n),
+            _ -> false
+        }
+    }
+    machine fast_summary(la: @|lvl|::LevelArena, ta: @TermArena, left: u32, right: u32) -> bool
+    requires left < 16384, right < 16384 terminates? {
+        transition ta.req_bind[left] == ta.req_bind[right] && ta.has_lparam[left] == ta.has_lparam[right] {
+            true -> run(la, ta, left, right),
+            _ -> false
         }
     }
     machine eq_sort(la: @|lvl|::LevelArena, ta: @TermArena, left: u32, right: u32) -> bool
