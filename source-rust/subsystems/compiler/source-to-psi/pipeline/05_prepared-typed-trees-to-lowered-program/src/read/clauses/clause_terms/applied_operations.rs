@@ -473,6 +473,52 @@ impl Program<'_> {
         Ok(())
     }
 
+    fn callback_scalar_borrow(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        actual: ExpressionHandle,
+        scalar: ScalarType,
+    ) -> Checked<semantic_vocabulary::StructuralCaseSubject> {
+        let invalid = || {
+            refuse_at(
+                id,
+                Unserved::Contract("callback result relation requires the shared scalar reference"),
+            )
+        };
+        let subject = match self.typed.expression_table.expression(actual) {
+            ExpressionNode::Name(path) => {
+                if let Some(bound) = self.proposition_argument(path.symbol) {
+                    return self.callback_scalar_borrow(id, scope, bound, scalar);
+                }
+                let slot = self.slot_of(id, scope.slots, path)?;
+                let formal = &scope.slots[slot];
+                if formal.borrowed != Some(language_core::ReferenceAccess::Shared)
+                    || formal.value_type.scalar() != Some(scalar)
+                {
+                    return Err(invalid());
+                }
+                semantic_vocabulary::StructuralCaseSubject::new(
+                    formal_place(id, scope.slots, slot)?,
+                    vec![],
+                )
+            }
+            ExpressionNode::Borrow(borrow)
+                if borrow.access == language_core::ReferenceAccess::Shared =>
+            {
+                let (root, path, ty) = self
+                    .projected(id, scope, borrow.target)?
+                    .ok_or_else(invalid)?;
+                if ty.scalar() != Some(scalar) {
+                    return Err(invalid());
+                }
+                semantic_vocabulary::StructuralCaseSubject::new(root, path)
+            }
+            _ => return Err(invalid()),
+        };
+        Ok(subject)
+    }
+
     pub(super) fn callback_result_relation_proposition(
         &mut self,
         id: MachineId,
@@ -501,12 +547,9 @@ impl Program<'_> {
                 .clone();
             if !req_sig.erased.is_empty()
                 || req_sig.borrowed.iter().any(|b| b.access.is_exclusive())
-                || req_sig.parameters.iter().enumerate().any(|(position, ty)| {
-                    matches!(ty, ValueType::Scalar(..)) && req_sig.borrowed(position).is_some()
-                })
             {
                 return Err(unavailable(
-                    "callback result relation over mutable, borrowed-scalar, or erased arguments is not supported yet",
+                    "callback result relation over mutable or erased arguments is not supported yet",
                 ));
             }
             let mut expected: Vec<ValueType> = req_sig.parameters.clone();
@@ -520,7 +563,20 @@ impl Program<'_> {
             }
             let mut values = Vec::new();
             let mut arg_indices = Vec::with_capacity(actuals.len());
-            for (ty, actual) in expected.into_iter().zip(actuals) {
+            for (position, (ty, actual)) in expected.into_iter().zip(actuals).enumerate() {
+                if let ValueType::Scalar(scalar, _) = ty
+                    && req_sig.borrowed(position).is_some()
+                {
+                    let subject = self.callback_scalar_borrow(id, scope, actual, scalar)?;
+                    let index = u32::try_from(values.len())
+                        .map_err(|_| unavailable("clause term table overflow"))?;
+                    values.push(ClauseValue {
+                        carrier: ClauseCarrier::Scalar(scalar),
+                        operand: ClauseOperand::Input(subject),
+                    });
+                    arg_indices.push(index);
+                    continue;
+                }
                 let operand = self
                     .clause_term(id, scope, actual, ClauseUse::Operand(ty, &mut values))?
                     .operand(id)?;
@@ -566,16 +622,9 @@ impl Program<'_> {
                 .borrowed
                 .iter()
                 .any(|b| b.access.is_exclusive())
-            || selected_sig
-                .parameters
-                .iter()
-                .enumerate()
-                .any(|(position, ty)| {
-                    matches!(ty, ValueType::Scalar(..)) && selected_sig.borrowed(position).is_some()
-                })
         {
             return Err(unavailable(
-                "callback result relation over mutable, borrowed-scalar, or erased arguments is not supported yet",
+                "callback result relation over mutable or erased arguments is not supported yet",
             ));
         }
         let mut expected: Vec<ValueType> = selected_sig.parameters.clone();
@@ -589,8 +638,11 @@ impl Program<'_> {
         }
         let mut scalar_values = Vec::new();
         let mut structural_values = Vec::new();
-        for (ty, actual) in expected.into_iter().zip(actuals) {
+        for (position, (ty, actual)) in expected.into_iter().zip(actuals).enumerate() {
             match ty {
+                ValueType::Scalar(scalar, _) if selected_sig.borrowed(position).is_some() => {
+                    structural_values.push(self.callback_scalar_borrow(id, scope, actual, scalar)?);
+                }
                 ValueType::Scalar(scalar_type, _) => {
                     let term = match self.clause_term(
                         id,

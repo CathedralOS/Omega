@@ -393,8 +393,14 @@ impl crate::Bindings for AtCall<'_, '_> {
     fn identity_input(
         &mut self,
         subject: &semantic_vocabulary::StructuralCaseSubject,
+        carrier: semantic_vocabulary::ClauseCarrier,
     ) -> Result<semantic_vocabulary::StructuralCaseSubject, Self::Error> {
         let actual = self.actual(subject.root(), subject.path())?;
+        if matches!(carrier, semantic_vocabulary::ClauseCarrier::Scalar(_)) {
+            // A scalar Input names borrowed storage. A copy may share its
+            // current value without being the location supplied to the call.
+            return exact_subject(&actual);
+        }
         let mut trace = self.storage.budget();
         trace.observations = Observations::WholeInput;
         let origin = match self
@@ -426,18 +432,7 @@ impl crate::Bindings for AtCall<'_, '_> {
                 ));
             }
         };
-        let path = origin
-            .segments
-            .iter()
-            .map(canonical_segment)
-            .collect::<Option<Vec<_>>>()
-            .ok_or(crate::Unbound::Unproved(
-                "an identity operand has no static input path",
-            ))?;
-        Ok(semantic_vocabulary::StructuralCaseSubject::new(
-            origin.root,
-            path,
-        ))
+        exact_subject(&origin)
     }
     fn whole_input(&mut self, root: PlaceId) -> Result<PlaceId, Self::Error> {
         let actual = self.actual(root, &[])?;
@@ -729,4 +724,20 @@ impl<'a> InputPlaces<'a> for AtCall<'_, 'a> {
     ) -> Result<Lineage, crate::Unbound> {
         self.actual(root, path)
     }
+}
+
+fn exact_subject(
+    place: &Lineage,
+) -> Result<semantic_vocabulary::StructuralCaseSubject, crate::Unbound> {
+    let path = place
+        .segments
+        .iter()
+        .map(canonical_segment)
+        .collect::<Option<Vec<_>>>()
+        .ok_or(crate::Unbound::Unproved(
+            "an identity operand has no static input path",
+        ))?;
+    Ok(semantic_vocabulary::StructuralCaseSubject::new(
+        place.root, path,
+    ))
 }

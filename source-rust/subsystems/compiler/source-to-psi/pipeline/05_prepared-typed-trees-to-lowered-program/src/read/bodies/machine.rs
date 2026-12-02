@@ -245,10 +245,20 @@ fn callback_result_relation_statement(
     let mut values = Vec::new();
     let mut scalar_count = 0u64;
     let mut place_count = 0u64;
+    let mut place_input = || -> Checked<ClauseOperand> {
+        place_count += 1;
+        let place = semantic_vocabulary::PlaceId::new(place_count)
+            .ok_or_else(|| unavailable("formal place identity"))?;
+        Ok(ClauseOperand::Input(
+            semantic_vocabulary::StructuralCaseSubject::new(place, Vec::new()),
+        ))
+    };
     for (position, &ty) in signature.parameters.iter().enumerate() {
-        let is_borrowed = signature.borrowed(position).is_some();
         let (carrier, operand) = match ty {
-            ValueType::Scalar(scalar_type, _) if !is_borrowed => {
+            ValueType::Scalar(scalar_type, _) if signature.borrowed(position).is_some() => {
+                (ClauseCarrier::Scalar(scalar_type), place_input()?)
+            }
+            ValueType::Scalar(scalar_type, _) => {
                 scalar_count += 1;
                 let value =
                     ValueId::new(scalar_count).ok_or_else(|| unavailable("formal identity"))?;
@@ -257,19 +267,8 @@ fn callback_result_relation_statement(
                     ClauseOperand::Scalar(ScalarTerm::value(value, scalar_type)),
                 )
             }
-            ValueType::Record(record, ..) => {
-                place_count += 1;
-                let place = semantic_vocabulary::PlaceId::new(place_count)
-                    .ok_or_else(|| unavailable("formal place identity"))?;
-                (
-                    ClauseCarrier::Structural(record),
-                    ClauseOperand::Input(semantic_vocabulary::StructuralCaseSubject::new(
-                        place,
-                        Vec::new(),
-                    )),
-                )
-            }
-            _ => return Ok(None),
+            ValueType::Record(record, ..) => (ClauseCarrier::Structural(record), place_input()?),
+            ValueType::Rigid(_) => return Ok(None),
         };
         values.push(ClauseValue { carrier, operand });
     }

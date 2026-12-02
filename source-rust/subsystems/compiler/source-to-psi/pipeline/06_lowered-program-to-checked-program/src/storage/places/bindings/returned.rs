@@ -141,6 +141,7 @@ impl<'a, Inputs: InputPlaces<'a>> crate::Bindings for Returned<'_, 'a, Inputs> {
     fn identity_input(
         &mut self,
         subject: &semantic_vocabulary::StructuralCaseSubject,
+        carrier: semantic_vocabulary::ClauseCarrier,
     ) -> Result<semantic_vocabulary::StructuralCaseSubject, Self::Error> {
         if let Some((declared, formal_type, actual)) = self.structural.as_ref()
             && *declared == subject.root()
@@ -169,7 +170,7 @@ impl<'a, Inputs: InputPlaces<'a>> crate::Bindings for Returned<'_, 'a, Inputs> {
             ));
         }
         self.formal_access(subject.root())?;
-        self.inputs.identity_input(subject)
+        self.inputs.identity_input(subject, carrier)
     }
     fn whole_input(&mut self, root: PlaceId) -> Result<PlaceId, Self::Error> {
         if let Some((declared, _, actual)) = self.structural.clone()

@@ -1047,6 +1047,18 @@ machine main() reaches none {
     let (output, report) = program::invoke(&wrong_borrow, &["--check"]);
     assert!(!output.status.success(), "{report}");
     assert!(report.contains("postcondition"), "{report}");
+
+    // The caller can prove both borrows contain the same number. The abstract
+    // callback still received only x, so its relation cannot be claimed for y.
+    let same_contents = wrong_borrow
+        .replace(
+            "ensures F::ensures(y",
+            "requires $x == $y\nensures F::ensures(y",
+        )
+        .replace("let nine: u64 = 9u64;", "let nine: u64 = 7u64;");
+    let (output, report) = program::invoke(&same_contents, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(report.contains("postcondition"), "{report}");
 }
 
 #[test]

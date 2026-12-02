@@ -88,6 +88,7 @@ pub trait ClauseBindings {
     fn identity_input(
         &mut self,
         subject: &semantic_vocabulary::StructuralCaseSubject,
+        _carrier: semantic_vocabulary::ClauseCarrier,
     ) -> Result<semantic_vocabulary::StructuralCaseSubject, Self::Error> {
         Ok(semantic_vocabulary::StructuralCaseSubject::new(
             self.whole_input(subject.root())?,
@@ -270,6 +271,7 @@ pub fn substitute_callback_ensures(
         fn identity_input(
             &mut self,
             subject: &semantic_vocabulary::StructuralCaseSubject,
+            _carrier: semantic_vocabulary::ClauseCarrier,
         ) -> Result<semantic_vocabulary::StructuralCaseSubject, Self::Error> {
             let actual = self
                 .places
@@ -298,7 +300,7 @@ pub fn substitute_callback_ensures(
         }
         fn field(
             &mut self,
-            _version: ContentPlaceVersion,
+            version: ContentPlaceVersion,
             root: PlaceId,
             path: &[CanonicalStructuralPathSegment],
             scalar_type: ScalarType,
@@ -307,17 +309,32 @@ pub fn substitute_callback_ensures(
                 .places
                 .get(root.get().saturating_sub(1) as usize)
                 .ok_or("callback result relation structural subject out of range")?;
-            let mut steps: Vec<ScalarReadProjection> = actual
-                .path()
-                .iter()
-                .copied()
-                .map(ScalarReadProjection::Static)
-                .collect();
-            steps.extend(path.iter().copied().map(ScalarReadProjection::Static));
-            Ok(ScalarTerm::StructuralRead {
-                root: actual.root(),
-                path: steps,
-                scalar_type,
+            let root = actual.root();
+            let mut projected = actual.path().to_vec();
+            projected.extend_from_slice(path);
+            Ok(match scalar_type {
+                ScalarType::Boolean => ScalarTerm::BooleanField {
+                    version,
+                    root,
+                    path: projected,
+                },
+                ScalarType::Integer(scalar_type) => ScalarTerm::IntegerField {
+                    version,
+                    root,
+                    path: projected,
+                    scalar_type,
+                },
+                ScalarType::IeeeFloat(format) => ScalarTerm::IeeeFloatField {
+                    version,
+                    root,
+                    path: projected,
+                    format,
+                },
+                ScalarType::Callable(_) => {
+                    return Err(
+                        "callback result relation cannot read a callable as a scalar field",
+                    );
+                }
             })
         }
         fn case(
@@ -393,7 +410,7 @@ pub fn substitute_clause_with_computation_names<Error: From<&'static str>>(
                     // The input that supplied the whole value supplied each
                     // of its fields, at the same path.
                     semantic_vocabulary::ClauseOperand::Input(subject) => {
-                        *subject = bindings.identity_input(subject)?;
+                        *subject = bindings.identity_input(subject, value.carrier)?;
                     }
                     semantic_vocabulary::ClauseOperand::Scalar(term) => {
                         *term = bound_term(term, bindings, computation_names)?

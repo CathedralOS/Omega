@@ -26,6 +26,8 @@ pub(super) fn bridged_integer(
 pub(super) enum Named {
     Carrier(FieldCarrier),
     Input(PlaceId),
+    /// A reference supplied as an opaque callback argument.
+    BorrowedScalar(semantic_vocabulary::StructuralCaseSubject),
     /// A field of an input whose entry value no clause observed: one opaque
     /// value of its carrier.
     Field(PlaceId, Vec<CanonicalStructuralPathSegment>),
@@ -1039,6 +1041,11 @@ impl<'a> Declarations<'a> {
         for value in &clause.values {
             let ty = self.carrier(value.carrier)?;
             let term = match &value.operand {
+                ClauseOperand::Input(input)
+                    if matches!(value.carrier, ClauseCarrier::Scalar(_)) && binders.is_empty() =>
+                {
+                    self.entry(Named::BorrowedScalar(input.clone()), ty)?
+                }
                 ClauseOperand::Input(input) => {
                     self.input(input.root(), input.path(), value.carrier, binders)?
                 }

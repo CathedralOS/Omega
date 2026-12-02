@@ -539,8 +539,9 @@ impl Bindings for ErasedTerms<'_> {
     fn identity_input(
         &mut self,
         subject: &semantic_vocabulary::StructuralCaseSubject,
+        carrier: semantic_vocabulary::ClauseCarrier,
     ) -> Result<semantic_vocabulary::StructuralCaseSubject, Unbound> {
-        self.runtime.identity_input(subject)
+        self.runtime.identity_input(subject, carrier)
     }
     fn validate_float_meaning_source(&mut self, source: &ScalarTerm) -> Result<(), Self::Error> {
         self.runtime.validate_float_meaning_source(source)

@@ -16,5 +16,6 @@ mod integer_carrier_families;
 mod mixed_static_arguments;
 mod nested_data_arguments;
 mod ranked_nested_slice;
+mod saved_borrowed_result;
 mod structural_generic_matching;
 mod width_operators;
