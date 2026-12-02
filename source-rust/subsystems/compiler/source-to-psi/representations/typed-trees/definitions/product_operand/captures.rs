@@ -69,12 +69,18 @@ impl TypedTrees {
                 "selected provider arguments differ from its declared parameters",
             ));
         }
-        self.prepare_conformance_application_capture(declaration, owner, scope, arguments, encoding)
+        self.prepare_conformance_application_capture_with_arguments(
+            declaration,
+            owner,
+            scope,
+            arguments,
+            encoding,
+        )
     }
 
     /// Build and seal a `ClosedConformanceApplication` capture receipt for a
     /// generic implementation applied to closed static arguments.
-    pub fn prepare_conformance_application_capture(
+    pub fn prepare_conformance_application_capture_with_arguments(
         &mut self,
         declaration: symbols::SymbolHandle,
         owner: symbols::SymbolHandle,
