@@ -13,13 +13,13 @@ public data Lattice {
     histogram: [u64 in |numeric_policy|::Trapping; 9];
 }
 
-public machine enumerate(lattice: @mutable Lattice) {
-    let count: u64 = capacity(lattice.sites, 1);
+public machine enumerate(lattice: @mutable Lattice) crashes? Trap {
+    let count: u64 = capacity(lattice.sites, 1 as u64 + |numeric_policy|::Trapping) as - |numeric_policy|::Trapping;
     configurations(lattice, count);
 }
 
-machine capacity(remaining: u64, count: u64) -> u64
-terminates by remaining -> Nat::Descending {
+machine capacity(remaining: u64, count: u64 in |numeric_policy|::Trapping) -> u64 in |numeric_policy|::Trapping
+terminates by remaining -> Nat::Descending crashes? Trap {
     transition remaining > 0 {
         true -> capacity(remaining - 1, count * 2),
         false -> (count)
@@ -27,32 +27,32 @@ terminates by remaining -> Nat::Descending {
 }
 
 machine configurations(lattice: @mutable Lattice, remaining: u64)
-terminates by remaining -> Nat::Descending {
+terminates by remaining -> Nat::Descending crashes? Trap {
     transition remaining > 0 {
         true -> step(lattice, remaining),
         false -> done()
     }
     machine step(lattice: @mutable Lattice, remaining: u64) requires remaining > 0
-    terminates by remaining -> Nat::Descending {
+    terminates by remaining -> Nat::Descending crashes? Trap {
         let code: u64 = remaining - 1;
         let sites: u64 = lattice.sites;
-        visit(lattice, sites, code, 0, code % 2 == 1, false, 1 as u64 + |numeric_policy|::Trapping);
+        visit(lattice, sites, code, 0 as u64 + |numeric_policy|::Trapping, code % 2 == 1, false, 1 as u64 + |numeric_policy|::Trapping);
         transition { _ -> configurations(lattice, code) }
     }
     machine done() { }
 }
 
-machine visit(lattice: @mutable Lattice, remaining: u64, code: u64, occupied: u64,
+machine visit(lattice: @mutable Lattice, remaining: u64, code: u64, occupied: u64 in |numeric_policy|::Trapping,
               first: bool, previous: bool, weight: u64 in |numeric_policy|::Trapping)
-terminates by remaining -> Nat::Descending {
+terminates by remaining -> Nat::Descending crashes? Trap {
     transition remaining > 0 {
         true -> site(lattice, remaining, code, occupied, first, previous, weight),
         false -> finish(lattice, occupied, first, previous, weight)
     }
-    machine site(lattice: @mutable Lattice, remaining: u64, code: u64, occupied: u64,
+    machine site(lattice: @mutable Lattice, remaining: u64, code: u64, occupied: u64 in |numeric_policy|::Trapping,
                  first: bool, previous: bool, weight: u64 in |numeric_policy|::Trapping)
     requires remaining > 0
-    terminates by remaining -> Nat::Descending {
+    terminates by remaining -> Nat::Descending crashes? Trap {
         let active: u64 in |numeric_policy|::Trapping = weight * lattice.activity;
         let joined: u64 in |numeric_policy|::Trapping = bond_weight(active, previous, lattice.bond);
         transition code % 2 == 1 {
@@ -60,16 +60,16 @@ terminates by remaining -> Nat::Descending {
             false -> visit(lattice, remaining - 1, code / 2, occupied, first, false, weight)
         }
     }
-    machine finish(lattice: @mutable Lattice, occupied: u64, first: bool, previous: bool,
-                   weight: u64 in |numeric_policy|::Trapping) {
+    machine finish(lattice: @mutable Lattice, occupied: u64 in |numeric_policy|::Trapping, first: bool, previous: bool,
+                   weight: u64 in |numeric_policy|::Trapping) crashes? Trap {
         let closed: u64 in |numeric_policy|::Trapping = bond_weight(weight, lattice.periodic && first && previous, lattice.bond);
-        transition occupied < 9 {
-            true -> accumulate(lattice, occupied, closed),
+        transition (occupied as - |numeric_policy|::Trapping) < 9 {
+            true -> accumulate(lattice, occupied as - |numeric_policy|::Trapping, closed),
             false -> done()
         }
     }
     machine accumulate(lattice: @mutable Lattice, occupied: u64, weight: u64 in |numeric_policy|::Trapping)
-    requires occupied < 9 {
+    requires occupied < 9 crashes? Trap {
         let k: u64 in |numeric_policy|::Trapping = occupied as + |numeric_policy|::Trapping;
         lattice.configurations = lattice.configurations + 1;
         lattice.partition = lattice.partition + weight;
@@ -81,6 +81,6 @@ terminates by remaining -> Nat::Descending {
 }
 
 machine bond_weight(weight: u64 in |numeric_policy|::Trapping, joined: bool,
-                    bond: u64 in |numeric_policy|::Trapping) -> u64 in |numeric_policy|::Trapping {
+                    bond: u64 in |numeric_policy|::Trapping) -> u64 in |numeric_policy|::Trapping crashes? Trap {
     transition joined { true -> (weight * bond), false -> (weight) }
 }

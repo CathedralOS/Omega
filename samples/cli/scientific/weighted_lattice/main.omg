@@ -19,7 +19,7 @@ machine input_byte() -> i32 reaches |process_authority|::StandardInput blocks? t
     machine absent() -> i32 { -1 }
 }
 
-machine main() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
+machine main() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? crashes? Trap {
     let sites: i32 = blocks? input_byte();
     let activity: i32 = blocks? input_byte();
     let bond: i32 = blocks? input_byte();
@@ -31,20 +31,20 @@ machine main() reaches |process_exit|::ProcessExit + |process_authority|::Standa
         true -> blocks? valid(sites, activity, bond, topology, ending),
         false -> invalid()
     }
-    machine valid(sites: i32, activity: i32, bond: i32, topology: i32, ending: i32) blocks? terminates? {
+    machine valid(sites: i32, activity: i32, bond: i32, topology: i32, ending: i32) blocks? terminates? crashes? Trap {
         transition ending == 10 {
             true -> blocks? trailing(sites, activity, bond, topology),
             false -> calculate(sites, activity, bond, topology)
         }
     }
-    machine trailing(sites: i32, activity: i32, bond: i32, topology: i32) blocks? terminates? {
+    machine trailing(sites: i32, activity: i32, bond: i32, topology: i32) blocks? terminates? crashes? Trap {
         let extra: i32 = blocks? input_byte();
         transition extra == -1 {
             true -> calculate(sites, activity, bond, topology),
             false -> invalid()
         }
     }
-    machine calculate(sites: i32, activity: i32, bond: i32, topology: i32) {
+    machine calculate(sites: i32, activity: i32, bond: i32, topology: i32) crashes? Trap {
         let mutable lattice: |enumeration|::Lattice;
         lattice.sites = |numeric_conversion|::narrow_i32_to_u64_trapping(sites - 48);
         lattice.activity = |numeric_conversion|::narrow_i32_to_u64_trapping(activity - 48) as u64 + |numeric_policy|::Trapping;
@@ -62,7 +62,7 @@ machine main() reaches |process_exit|::ProcessExit + |process_authority|::Standa
         transition { _ -> row(@lattice, 0) }
     }
     machine row(lattice: @|enumeration|::Lattice, occupied: u64) requires occupied < 9
-    terminates by occupied -> Nat::IncreasingTo(9) {
+    terminates by occupied -> Nat::IncreasingTo(9) crashes? Trap {
         |numbers|::decimal(occupied);
         |console|::Console::write(" ");
         |numbers|::decimal(lattice.histogram[occupied] as - |numeric_policy|::Trapping);
