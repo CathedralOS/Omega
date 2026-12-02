@@ -4291,7 +4291,11 @@ fn hoists_packed_literal_construction_but_keeps_loads_inside_the_loop() {
             terminator: jump(4),
         }]);
         let cfg = super::analyze_cfg(&function);
-        super::invariant_materializations::hoist(&mut function, &cfg);
+        super::invariant_materializations::hoist(
+            &mut function,
+            &cfg,
+            keys.packed_copy_128_reg.and_then(|k| env.constraint(k)),
+        );
         assert_eq!(
             function.blocks[0].instructions,
             [literal_inst, vector_inst],

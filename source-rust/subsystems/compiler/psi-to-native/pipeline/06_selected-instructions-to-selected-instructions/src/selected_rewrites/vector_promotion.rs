@@ -1504,7 +1504,13 @@ fn promote_function(
     // Prune dead virtual registers (keeping all parameter registers) and unused local slots,
     // ensuring every VirtualRegisterOrigin instruction still exists before renumber_function.
     prune_dead_metadata(function);
-    invariant_materializations::hoist(function, &cfg);
+    invariant_materializations::hoist(
+        function,
+        &cfg,
+        packed_keys
+            .copy_128_reg
+            .and_then(|k| environment.constraint(k)),
+    );
 
     renumber_function(function);
     Ok(())
