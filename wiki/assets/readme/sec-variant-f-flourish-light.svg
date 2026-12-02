@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="14" viewBox="0 0 128 14" role="img" aria-hidden="true">
+  <defs>
+    <linearGradient id="sf-l-gold-spear" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#c98218" stop-opacity="0.95"/>
+      <stop offset="32%" stop-color="#c98218" stop-opacity="0.74"/>
+      <stop offset="72%" stop-color="#78480a" stop-opacity="0.25"/>
+      <stop offset="100%" stop-color="#78480a" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="sf-l-stone-fade" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#87755e" stop-opacity="0.82"/>
+      <stop offset="60%" stop-color="#87755e" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#87755e" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="sf-l-emerald" cx="45%" cy="40%" r="65%">
+      <stop offset="0%" stop-color="#8ad9bb"/>
+      <stop offset="100%" stop-color="#1b5947"/>
+    </radialGradient>
+    <radialGradient id="sf-l-amber" cx="45%" cy="35%" r="68%">
+      <stop offset="0%" stop-color="#fff9de"/>
+      <stop offset="55%" stop-color="#ffe494"/>
+      <stop offset="100%" stop-color="#78480a"/>
+    </radialGradient>
+  </defs>
+  <!-- Left filigree jewel clasp -->
+  <polygon points="6.0,2.6 10.4,7.0 6.0,11.4 1.6,7.0" fill="url(#sf-l-emerald)" stroke="#87755e" stroke-width="0.8"/>
+  <polygon points="6.0,4.7 8.3,7.0 6.0,9.3 3.7,7.0" fill="url(#sf-l-amber)" stroke="#423a31" stroke-width="0.55"/>
+  <!-- Small gothic accent pip -->
+  <polygon points="15.0,5.3 16.9,7.0 15.0,8.7 13.1,7.0" fill="#c98218" opacity="0.9"/>
+  <!-- Flanking fine sandstone hairlines -->
+  <line x1="20" y1="5.0" x2="96" y2="5.0" stroke="url(#sf-l-stone-fade)" stroke-width="0.7"/>
+  <line x1="20" y1="9.0" x2="96" y2="9.0" stroke="url(#sf-l-stone-fade)" stroke-width="0.7"/>
+  <!-- Tapering central gold filigree spear -->
+  <polygon points="19,6.1 124,7.0 19,7.9" fill="url(#sf-l-gold-spear)"/>
+  <!-- Mid-spear finial bead -->
+  <polygon points="68,4.9 70.6,7.0 68,9.1 65.4,7.0" fill="#c98218" opacity="0.65" stroke="#423a31" stroke-width="0.45"/>
+</svg>

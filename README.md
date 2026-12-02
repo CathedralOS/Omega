@@ -455,7 +455,7 @@ and [provider selection under build policy](wiki/language_guide/chapter_19_capab
 [Device loans](wiki/spec/resources/device_access.md) ·
 [Concurrency](wiki/language_guide/chapter_18_concurrency.md)
 
-### Omega's big bets
+### <img src="wiki/assets/readme/sec-variant-a-sigil-dark.svg#gh-dark-mode-only" width="20" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-variant-a-sigil-light.svg#gh-light-mode-only" width="20" align="absmiddle" alt="">&nbsp; Omega's big bets<br><img src="wiki/assets/readme/sec-variant-e-underline-dark.svg#gh-dark-mode-only" width="900" align="top" alt=""><img src="wiki/assets/readme/sec-variant-e-underline-light.svg#gh-light-mode-only" width="900" align="top" alt="">
 
 | The bet | How Omega helps |
 | --- | --- |
@@ -491,7 +491,7 @@ Of course, the guarantee depends on what each service can actually reach. If the
 
 [Querying outgoing operations from a checked entry](wiki/spec/build/declarations.md#outgoing-operations-from-a-checked-entry)
 
-### Compiler Pipeline
+### <img src="wiki/assets/readme/sec-variant-a-sigil-dark.svg#gh-dark-mode-only" width="20" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-variant-a-sigil-light.svg#gh-light-mode-only" width="20" align="absmiddle" alt="">&nbsp; Compiler Pipeline &nbsp;<img src="wiki/assets/readme/sec-variant-f-flourish-dark.svg#gh-dark-mode-only" width="128" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-variant-f-flourish-light.svg#gh-light-mode-only" width="128" align="absmiddle" alt="">
 
 Omega checks source and publishes **Psi** in memory. The same compilation can
 pass that program directly to the native compiler or prepare it for the Psi
@@ -533,8 +533,7 @@ development hosts.
 Code kept for reference or piecemeal migration lives in the repository-root
 `_recycling/` directory, organized by its former owner. [Archive index](_recycling/README.md)
 
-<a id="explore"></a>
-<p align="left"><img alt="Explore" src="wiki/assets/readme/sec-variant-d-explore-dark.svg#gh-dark-mode-only" width="900"><img alt="Explore" src="wiki/assets/readme/sec-variant-d-explore-light.svg#gh-light-mode-only" width="900"></p>
+### <img src="wiki/assets/readme/sec-variant-g-overline-dark.svg#gh-dark-mode-only" width="900" align="bottom" alt=""><img src="wiki/assets/readme/sec-variant-g-overline-light.svg#gh-light-mode-only" width="900" align="bottom" alt=""><br><img src="wiki/assets/readme/sec-variant-a-sigil-dark.svg#gh-dark-mode-only" width="20" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-variant-a-sigil-light.svg#gh-light-mode-only" width="20" align="absmiddle" alt="">&nbsp; Explore<br><img src="wiki/assets/readme/sec-variant-e-underline-dark.svg#gh-dark-mode-only" width="900" align="top" alt=""><img src="wiki/assets/readme/sec-variant-e-underline-light.svg#gh-light-mode-only" width="900" align="top" alt="">
 
 | If you want to… | Start here |
 | --- | --- |
@@ -546,7 +545,7 @@ Code kept for reference or piecemeal migration lives in the repository-root
 | Understand bootstrap and trust | [Bootstrap](bootstrap/README.md) |
 | Discuss a language change | [Proposals](wiki/proposals/README.md) · [Open decisions](OWNER_QUESTIONS.md) |
 
-### Installation
+### <img src="wiki/assets/readme/sec-variant-a-sigil-dark.svg#gh-dark-mode-only" width="20" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-variant-a-sigil-light.svg#gh-light-mode-only" width="20" align="absmiddle" alt="">&nbsp; Installation<br><img src="wiki/assets/readme/sec-variant-e-underline-dark.svg#gh-dark-mode-only" width="900" align="top" alt=""><img src="wiki/assets/readme/sec-variant-e-underline-light.svg#gh-light-mode-only" width="900" align="top" alt="">
 
 Published experimental bundles do not require Rust or a native linker.
 On Apple Silicon macOS or Linux with Homebrew:
@@ -559,7 +558,7 @@ Windows and other archive installs: [download a prerelease](https://github.com/C
 See [installation, a first native program, and upgrades](wiki/installation.md)
 for supported hosts and instructions. Initial releases are unsigned and experimental.
 
-### Building from source
+### <img src="wiki/assets/readme/sec-variant-a-sigil-dark.svg#gh-dark-mode-only" width="20" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-variant-a-sigil-light.svg#gh-light-mode-only" width="20" align="absmiddle" alt="">&nbsp; Building from source &nbsp;<img src="wiki/assets/readme/sec-variant-f-flourish-dark.svg#gh-dark-mode-only" width="128" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-variant-f-flourish-light.svg#gh-light-mode-only" width="128" align="absmiddle" alt="">
 
 Install Rust with `rustup`, clone this repository, and run from its root.
 The checked-in toolchain file selects the required Rust version.
@@ -601,7 +600,7 @@ Its instructions separate the intended result from current compiler
 limitations. The [command-line contract](wiki/spec/build/command_line.md) defines
 subsystem routing, optional source rewriting and independent validator selection.
 
-### License
+### <img src="wiki/assets/readme/sec-variant-g-overline-dark.svg#gh-dark-mode-only" width="900" align="bottom" alt=""><img src="wiki/assets/readme/sec-variant-g-overline-light.svg#gh-light-mode-only" width="900" align="bottom" alt=""><br><img src="wiki/assets/readme/sec-variant-a-sigil-dark.svg#gh-dark-mode-only" width="20" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-variant-a-sigil-light.svg#gh-light-mode-only" width="20" align="absmiddle" alt="">&nbsp; License<br><img src="wiki/assets/readme/sec-variant-e-underline-dark.svg#gh-dark-mode-only" width="900" align="top" alt=""><img src="wiki/assets/readme/sec-variant-e-underline-light.svg#gh-light-mode-only" width="900" align="top" alt="">
 
 Licensed under either of
 
