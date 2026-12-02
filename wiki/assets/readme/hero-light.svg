@@ -849,12 +849,12 @@
 </g>
 </g></g>
 <path d="M 122.00 423.00 L 122.00 310.00 C 122.00 157.68 305.68 76.08 450.00 38.00 C 594.32 76.08 778.00 157.68 778.00 310.00 L 778.00 423.00 Z" fill="none" stroke="#423a31" stroke-width="1.5"/>
-<path d="M 120.00 310.00 C 120.00 156.56 304.80 74.36 450.00 36.00 C 595.20 74.36 780.00 156.56 780.00 310.00" fill="none" stroke="#c98218" stroke-width="0.7" opacity="0.65"/>
-<rect x="66" y="302" width="768" height="84" fill="url(#omega-hero-light-stone-v)" stroke="#87755e" stroke-width="1.0" filter="url(#omega-hero-light-recess)"/>
-<line x1="82" y1="308" x2="818" y2="308" stroke="url(#omega-hero-light-gold-h)" stroke-width="0.9"/>
-<line x1="82" y1="380" x2="818" y2="380" stroke="url(#omega-hero-light-gold-h)" stroke-width="0.9"/>
-<text x="450.0" y="348" text-anchor="middle" class="title" font-size="35" letter-spacing="16" fill="#1f1912">OMEGA</text>
-<text x="450.0" y="370" text-anchor="middle" class="sub" font-size="10.4" letter-spacing="2.8" fill="#6e3e05">PROOF-CHECKED  ·  SYSTEMS LANGUAGE  ·  HIGH PERFORMANCE</text>
+<path d="M 120.00 423.00 L 120.00 310.00 C 120.00 156.56 304.80 74.36 450.00 36.00 C 595.20 74.36 780.00 156.56 780.00 310.00 L 780.00 423.00" fill="none" stroke="#c98218" stroke-width="0.7" opacity="0.65"/>
+<rect x="66" y="314" width="768" height="84" fill="url(#omega-hero-light-stone-v)" stroke="#87755e" stroke-width="1.0" filter="url(#omega-hero-light-recess)"/>
+<line x1="82" y1="320" x2="818" y2="320" stroke="url(#omega-hero-light-gold-h)" stroke-width="0.9"/>
+<line x1="82" y1="392" x2="818" y2="392" stroke="url(#omega-hero-light-gold-h)" stroke-width="0.9"/>
+<text x="450.0" y="360" text-anchor="middle" class="title" font-size="35" letter-spacing="16" fill="#1f1912">OMEGA</text>
+<text x="450.0" y="382" text-anchor="middle" class="sub" font-size="10.4" letter-spacing="2.8" fill="#6e3e05">PROOF-CHECKED  ·  SYSTEMS LANGUAGE  ·  HIGH PERFORMANCE</text>
 <g>
 <rect x="18.0" y="17.0" width="48.0" height="415.0" fill="url(#omega-hero-light-column)" stroke="#85745e" stroke-width="0.9"/>
 <rect x="25.8" y="21.0" width="5.7" height="412.0" rx="2.5" fill="#96856e" opacity="0.44"/>
