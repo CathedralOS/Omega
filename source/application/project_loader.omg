@@ -3531,7 +3531,7 @@ public machine materialize_stream_stubs_for_file(
         scan_decl_rets(src, prog, sidx, cur_fid, cur_pkg, cur_fhash, orig_decls, 1);
         scan_decl_bodies(src, prog, sidx, ts, cur_fid, cur_pkg, cur_fhash, orig_decls, 1);
         match orig_members < 512 {
-            true -> finalize_stub_fields(src, prog, sidx, orig_members + 1),
+            true -> finalize_stub_fields(src, prog, sidx, cur_fid, orig_members + 1),
             _ -> {}
         };
     }
@@ -3552,33 +3552,92 @@ public machine materialize_stream_stubs_for_file(
         }
     }
 
-    machine finalize_stub_fields(src: @[u8], prog: @mutable |arena|::ProgramArena, sidx: @|arena|::StreamDeclIndex, mslot: u64) terminates? {
+    machine find_sidx_data_by_hash(sidx: @|arena|::StreamDeclIndex, want_hash: u64) -> u64 terminates? {
+        let head: u64 = sidx.buckets[want_hash & 8191] as u64;
+        walk_sh(sidx, want_hash, head, 0)
+        machine walk_sh(sidx: @|arena|::StreamDeclIndex, want_hash: u64, slot: u64, steps: u64) -> u64 terminates? {
+            transition slot > 0 && slot < 8192 && steps < 64 {
+                true -> step_sh(sidx, want_hash, slot, steps),
+                _ -> 0
+            }
+        }
+        machine step_sh(sidx: @|arena|::StreamDeclIndex, want_hash: u64, slot: u64, steps: u64) -> u64
+        requires slot < 8192, steps < 64 terminates? {
+            let e: |arena|::StreamDeclSummary = sidx.entries[slot];
+            transition e.kind == |arena|::DECL_DATA && e.name_hash == want_hash {
+                true -> slot,
+                _ -> walk_sh(sidx, want_hash, sidx.next_chain[slot] as u64, steps + 1)
+            }
+        }
+    }
+
+    machine find_or_mat_data_by_hash(
+        src: @[u8],
+        prog: @mutable |arena|::ProgramArena,
+        sidx: @|arena|::StreamDeclIndex,
+        cur_fid: u64,
+        want_hash: u64
+    ) -> u64 terminates? {
+        let ex: u64 = find_decl_by_hash(src, prog, want_hash, 1);
+        transition ex > 0 {
+            true -> ex,
+            _ -> try_mat(src, prog, sidx, cur_fid, want_hash)
+        }
+        machine try_mat(
+            src: @[u8],
+            prog: @mutable |arena|::ProgramArena,
+            sidx: @|arena|::StreamDeclIndex,
+            cur_fid: u64,
+            want_hash: u64
+        ) -> u64 terminates? {
+            let slot: u64 = find_sidx_data_by_hash(sidx, want_hash);
+            transition slot > 0 && slot < 8192 && prog.decl_count < 511 {
+                true -> do_mat(src, prog, sidx, cur_fid, want_hash, slot),
+                _ -> 0
+            }
+        }
+        machine do_mat(
+            src: @[u8],
+            prog: @mutable |arena|::ProgramArena,
+            sidx: @|arena|::StreamDeclIndex,
+            cur_fid: u64,
+            want_hash: u64,
+            slot: u64
+        ) -> u64
+        requires slot < 8192, prog.decl_count < 511 terminates? {
+            let before: u64 = prog.decl_count;
+            push_stub_decl(src, prog, sidx, cur_fid, want_hash, 0, sidx.entries[slot]);
+            match prog.decl_count > before { true -> prog.decl_count, _ -> 0 }
+        }
+    }
+
+    machine finalize_stub_fields(src: @[u8], prog: @mutable |arena|::ProgramArena, sidx: @|arena|::StreamDeclIndex, cur_fid: u64, mslot: u64) terminates? {
         transition mslot <= prog.member_count && mslot < 512 {
-            true -> step_fin(src, prog, sidx, mslot),
+            true -> step_fin(src, prog, sidx, cur_fid, mslot),
             _ -> {}
         }
-        machine step_fin(src: @[u8], prog: @mutable |arena|::ProgramArena, sidx: @|arena|::StreamDeclIndex, mslot: u64)
+        machine step_fin(src: @[u8], prog: @mutable |arena|::ProgramArena, sidx: @|arena|::StreamDeclIndex, cur_fid: u64, mslot: u64)
         requires mslot < 512 terminates? {
             let m: |arena|::Member = prog.members[mslot];
             match m.type_len == 0 && m.type_start > 0 && m.type_start <= 4096 {
-                true -> resolve_one(src, prog, sidx, mslot, m.type_start - 1),
+                true -> resolve_one(src, prog, sidx, cur_fid, mslot, m.type_start - 1),
                 _ -> {}
             };
-            transition { _ -> finalize_stub_fields(src, prog, sidx, mslot + 1) }
+            transition { _ -> finalize_stub_fields(src, prog, sidx, cur_fid, mslot + 1) }
         }
-        machine resolve_one(src: @[u8], prog: @mutable |arena|::ProgramArena, sidx: @|arena|::StreamDeclIndex, mslot: u64, fslot: u64)
+        machine resolve_one(src: @[u8], prog: @mutable |arena|::ProgramArena, sidx: @|arena|::StreamDeclIndex, cur_fid: u64, mslot: u64, fslot: u64)
         requires mslot < 512, fslot < 4096 terminates? {
             let sf: |arena|::StreamFieldSummary = sidx.fields[fslot];
             transition {
-                sf.type_id == 6 && sf.array_len > 0 -> resolve_arr(src, prog, mslot, sf),
-                sf.type_id == 100 && sf.elem_name_hash != 0 -> resolve_data(src, prog, mslot, sf),
+                sf.type_id == 6 && sf.array_len > 0 -> resolve_arr(src, prog, sidx, cur_fid, mslot, sf),
+                sf.type_id == 100 && sf.elem_name_hash != 0 -> resolve_data(src, prog, sidx, cur_fid, mslot, sf),
                 _ -> { prog.members[mslot].type_start = 0; }
             }
         }
-        machine resolve_arr(src: @[u8], prog: @mutable |arena|::ProgramArena, mslot: u64, sf: |arena|::StreamFieldSummary)
+        machine resolve_arr(src: @[u8], prog: @mutable |arena|::ProgramArena, sidx: @|arena|::StreamDeclIndex, cur_fid: u64, mslot: u64, sf: |arena|::StreamFieldSummary)
         requires mslot < 512 terminates? {
             let edid: u64 = match sf.elem_type_id == 100 && sf.elem_name_hash != 0 {
-                true -> find_decl_by_hash(src, prog, sf.elem_name_hash, 1),
+                true -> find_or_mat_data_by_hash(src, prog, sidx, cur_fid, sf.elem_name_hash),
                 _ -> 0
             };
             let et_idx: u16 = match sf.elem_type_id == 100 {
@@ -3615,9 +3674,9 @@ public machine materialize_stream_stubs_for_file(
                 }
             };
         }
-        machine resolve_data(src: @[u8], prog: @mutable |arena|::ProgramArena, mslot: u64, sf: |arena|::StreamFieldSummary)
+        machine resolve_data(src: @[u8], prog: @mutable |arena|::ProgramArena, sidx: @|arena|::StreamDeclIndex, cur_fid: u64, mslot: u64, sf: |arena|::StreamFieldSummary)
         requires mslot < 512 terminates? {
-            let sdid: u64 = find_decl_by_hash(src, prog, sf.elem_name_hash, 1);
+            let sdid: u64 = find_or_mat_data_by_hash(src, prog, sidx, cur_fid, sf.elem_name_hash);
             prog.members[mslot].type_id = match sdid > 0 && sdid < 512 { true -> ((100 + sdid) as u16), _ -> 0 };
             prog.members[mslot].type_start = 0;
         }

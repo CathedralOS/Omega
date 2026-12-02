@@ -39,10 +39,10 @@ use program.omg as arena;
 // --- Scaled FlatIR capacities (slot 0 = ZII sentinel) ---
 
 public const MAX_PLACES: u64 = 128;
-public const MAX_VALS: u64 = 512;
-public const MAX_INSTS: u64 = 512;
-public const MAX_BLOCKS: u64 = 128;
-public const MAX_CALL_ARGS: u64 = 128;
+public const MAX_VALS: u64 = 1024;
+public const MAX_INSTS: u64 = 1024;
+public const MAX_BLOCKS: u64 = 256;
+public const MAX_CALL_ARGS: u64 = 512;
 public const PLACE_BUCKET_CAP: u64 = 256;
 
 // --- Builtin scalar TypeIds (0 = ZII sentinel / None) ---
@@ -1301,13 +1301,13 @@ public data FlatIR {
     place_count: u64;     // Always <= 127.
     frame_bytes: u64;     // Total packed/aligned frame bytes occupied by places[1..=place_count] (<= 8192).
     check_slots: u64;     // Total Pass 3 check slots occupied by places[1..=place_count] (<= 127).
-    vals: [Val; 512];     // :IrSentinelZero — live entries 1..=val_count.
-    val_count: u64;       // Always <= 511.
-    insts: [Inst; 512];   // :IrSentinelZero — live entries 1..=inst_count.
-    inst_flags: [u8; 512]; // Parallel INST_* flags (INST_ERASED = 1, INST_ACK_SUSPEND = 2, INST_ACK_BLOCK = 4).
-    inst_contract: [u64; 512]; // Parallel boundary contract DeclId for OP_CALL (0 = use callee DeclId).
-    inst_invoke_bit: [u8; 512]; // Parallel 1-based callback invoke bit (1..63, 0 = none).
-    inst_count: u64;      // Always <= 511.
+    vals: [Val; 1024];     // :IrSentinelZero — live entries 1..=val_count.
+    val_count: u64;       // Always <= 1023.
+    insts: [Inst; 1024];   // :IrSentinelZero — live entries 1..=inst_count.
+    inst_flags: [u8; 1024]; // Parallel INST_* flags (INST_ERASED = 1, INST_ACK_SUSPEND = 2, INST_ACK_BLOCK = 4).
+    inst_contract: [u64; 1024]; // Parallel boundary contract DeclId for OP_CALL (0 = use callee DeclId).
+    inst_invoke_bit: [u8; 1024]; // Parallel 1-based callback invoke bit (1..63, 0 = none).
+    inst_count: u64;      // Always <= 1023.
     erased_mode: u8;      // When INST_ERASED, push_inst stamps inst_flags[next] = INST_ERASED.
     has_borrow: u8;       // 1 if any borrow/reborrow/slice op was pushed (O(1) NLL gate in Pass 3).
     has_m16_ops: u8;      // 1 if any M16 op (110..=120) was pushed (0 new arrays in FlatIR).
@@ -1327,13 +1327,13 @@ public data FlatIR {
     // Compact 16-entry suspension crossing table (~320 B, O(1) reset):
     crossings: [SuspensionCrossing; 16];
     crossing_count: u8;
-    blocks: [Block; 128]; // :IrSentinelZero — live entries 1..=block_count.
-    block_count: u64;     // Always <= 127.
+    blocks: [Block; 256]; // :IrSentinelZero — live entries 1..=block_count.
+    block_count: u64;     // Always <= 255.
     cur_blk: u64;         // Active BlockId being appended to (0 if closed).
     cur_blk_start: u64;   // First InstId of cur_blk (ir.inst_count + 1 when opened).
-    call_args: [u64; 128];     // :IrSentinelZero — ValIds passed to OP_CALL / OP_MAKE_CASE (1..=call_arg_count).
-    call_arg_offs: [u64; 128]; // Parallel byte offsets for OP_MAKE_CASE payload fields.
-    call_arg_count: u64;       // Always <= 127.
+    call_args: [u64; 512];     // :IrSentinelZero — ValIds passed to OP_CALL / OP_MAKE_CASE (1..=call_arg_count).
+    call_arg_offs: [u64; 512]; // Parallel byte offsets for OP_MAKE_CASE payload fields.
+    call_arg_count: u64;       // Always <= 511.
 
     // Machine signature metadata:
     decl_id: u64;  // Owning DeclId in ProgramArena (for entry `requires` seeding).
@@ -1646,12 +1646,13 @@ public machine fail_ir_kind(ir: @mutable FlatIR, kind: u8, pos: u64) -> bool ter
 
 public machine push_place_sized(ir: @mutable FlatIR, p: Place, byte_size: u64, align: u64, err_pos: u64) -> u64 terminates? {
     let fc: u64 = match p.field_count == 0 { true -> 1, _ -> p.field_count };
+    let stored_fc: u64 = match p.type_id == TY_ARRAY { true -> p.field_count, _ -> fc };
     let cslots: u64 = match p.type_id == TY_ARRAY || p.type_id == TY_SLICE { true -> 1, _ -> fc };
     let eff_sz: u64 = match byte_size == 0 { true -> 1, _ -> byte_size };
     let eff_al: u64 = match align == 0 { true -> 1, _ -> align };
     let fb: u64 = ir.frame_bytes;
     transition ir.place_count < 127 && ir.check_slots < 127 && cslots <= 127 && ir.check_slots <= 127 - cslots && fb <= 1048576 && eff_sz <= 1048576 && eff_al <= 64 {
-        true -> check_frame(ir, p, fc, cslots, align_up(fb + eff_sz, eff_al), err_pos),
+        true -> check_frame(ir, p, stored_fc, cslots, align_up(fb + eff_sz, eff_al), err_pos),
         _ -> fail_p(ir, err_pos)
     }
     machine check_frame(ir: @mutable FlatIR, p: Place, fc: u64, cslots: u64, end_off: u64, err_pos: u64) -> u64
@@ -1760,12 +1761,12 @@ public machine push_place(ir: @mutable FlatIR, p: Place, err_pos: u64) -> u64 te
 }
 
 public machine push_val(ir: @mutable FlatIR, v: Val, err_pos: u64) -> u64 terminates? {
-    transition ir.val_count < 511 {
+    transition ir.val_count < 1023 {
         true -> write_v(ir, v),
         _ -> fail_v(ir, err_pos)
     }
     machine write_v(ir: @mutable FlatIR, v: Val) -> u64
-    requires ir.val_count < 511 terminates? {
+    requires ir.val_count < 1023 terminates? {
         let next: u64 = ir.val_count + 1;
         ir.vals[next] = v;
         ir.val_count = next;
@@ -1778,12 +1779,12 @@ public machine push_val(ir: @mutable FlatIR, v: Val, err_pos: u64) -> u64 termin
 }
 
 public machine push_inst(ir: @mutable FlatIR, ins: Inst, err_pos: u64) -> u64 terminates? {
-    transition ir.inst_count < 511 {
+    transition ir.inst_count < 1023 {
         true -> write_i(ir, ins),
         _ -> fail_i(ir, err_pos)
     }
     machine write_i(ir: @mutable FlatIR, ins: Inst) -> u64
-    requires ir.inst_count < 511 terminates? {
+    requires ir.inst_count < 1023 terminates? {
         let next: u64 = ir.inst_count + 1;
         ir.insts[next] = ins;
         ir.inst_flags[next] = ir.erased_mode;
@@ -1859,12 +1860,12 @@ public machine push_crossing(ir: @mutable FlatIR, c: SuspensionCrossing) -> u64 
 }
 
 public machine push_block(ir: @mutable FlatIR, b: Block, err_pos: u64) -> u64 terminates? {
-    transition ir.block_count < 127 {
+    transition ir.block_count < 255 {
         true -> write_b(ir, b),
         _ -> fail_b(ir, err_pos)
     }
     machine write_b(ir: @mutable FlatIR, b: Block) -> u64
-    requires ir.block_count < 127 terminates? {
+    requires ir.block_count < 255 terminates? {
         let next: u64 = ir.block_count + 1;
         ir.blocks[next] = b;
         ir.block_count = next;
@@ -1877,12 +1878,12 @@ public machine push_block(ir: @mutable FlatIR, b: Block, err_pos: u64) -> u64 te
 }
 
 public machine push_call_arg(ir: @mutable FlatIR, vid: u64, err_pos: u64) -> u64 terminates? {
-    transition ir.call_arg_count < 127 {
+    transition ir.call_arg_count < 511 {
         true -> write_ca(ir, vid),
         _ -> fail_ca(ir, err_pos)
     }
     machine write_ca(ir: @mutable FlatIR, vid: u64) -> u64
-    requires ir.call_arg_count < 127 terminates? {
+    requires ir.call_arg_count < 511 terminates? {
         let next: u64 = ir.call_arg_count + 1;
         ir.call_args[next] = vid;
         ir.call_arg_offs[next] = 0;
@@ -1896,12 +1897,12 @@ public machine push_call_arg(ir: @mutable FlatIR, vid: u64, err_pos: u64) -> u64
 }
 
 public machine push_call_arg_with_off(ir: @mutable FlatIR, vid: u64, byte_off: u64, err_pos: u64) -> u64 terminates? {
-    transition ir.call_arg_count < 127 {
+    transition ir.call_arg_count < 511 {
         true -> write_ca(ir, vid, byte_off),
         _ -> fail_ca(ir, err_pos)
     }
     machine write_ca(ir: @mutable FlatIR, vid: u64, byte_off: u64) -> u64
-    requires ir.call_arg_count < 127 terminates? {
+    requires ir.call_arg_count < 511 terminates? {
         let next: u64 = ir.call_arg_count + 1;
         ir.call_args[next] = vid;
         ir.call_arg_offs[next] = byte_off;
@@ -1918,7 +1919,7 @@ public machine push_call_arg_with_off(ir: @mutable FlatIR, vid: u64, byte_off: u
 
 public machine open_block(ir: @mutable FlatIR, pos: u64) -> u64 terminates? {
     let ic: u64 = ir.inst_count;
-    transition ic < 512 {
+    transition ic < 1024 {
         true -> do_open(ir, ic + 1, pos),
         _ -> fail_open(ir, pos)
     }
@@ -1943,12 +1944,12 @@ public machine open_block(ir: @mutable FlatIR, pos: u64) -> u64 terminates? {
 public machine close_block(ir: @mutable FlatIR, term_inst: u64, pos: u64) -> bool terminates? {
     let bid: u64 = ir.cur_blk;
     let first: u64 = ir.cur_blk_start;
-    transition bid > 0 && bid <= ir.block_count && bid < 128 && term_inst >= first && term_inst <= ir.inst_count && term_inst < 512 {
+    transition bid > 0 && bid <= ir.block_count && bid < 256 && term_inst >= first && term_inst <= ir.inst_count && term_inst < 1024 {
         true -> commit(ir, bid, first, term_inst),
         _ -> fail_ir(ir, pos)
     }
     machine commit(ir: @mutable FlatIR, bid: u64, first: u64, term_inst: u64) -> bool
-    requires bid < 128, term_inst >= first, term_inst < 512 terminates? {
+    requires bid < 256, term_inst >= first, term_inst < 1024 terminates? {
         ir.blocks[bid] = Block { first_inst: first, inst_count: term_inst - first + 1, term_inst: term_inst };
         ir.cur_blk = 0;
         ir.cur_blk_start = 0;
@@ -1957,36 +1958,36 @@ public machine close_block(ir: @mutable FlatIR, term_inst: u64, pos: u64) -> boo
 }
 
 public machine patch_jump(ir: @mutable FlatIR, inst_id: u64, target_blk: u64) -> bool terminates? {
-    transition inst_id > 0 && inst_id <= ir.inst_count && inst_id < 512 && target_blk > 0 && target_blk < 128 {
+    transition inst_id > 0 && inst_id <= ir.inst_count && inst_id < 1024 && target_blk > 0 && target_blk < 256 {
         true -> write_j(ir, inst_id, target_blk),
         _ -> false
     }
     machine write_j(ir: @mutable FlatIR, inst_id: u64, target_blk: u64) -> bool
-    requires inst_id < 512 terminates? {
+    requires inst_id < 1024 terminates? {
         ir.insts[inst_id].arg0 = target_blk;
         true
     }
 }
 
 public machine patch_branch_true(ir: @mutable FlatIR, inst_id: u64, target_blk: u64) -> bool terminates? {
-    transition inst_id > 0 && inst_id <= ir.inst_count && inst_id < 512 && target_blk > 0 && target_blk < 128 {
+    transition inst_id > 0 && inst_id <= ir.inst_count && inst_id < 1024 && target_blk > 0 && target_blk < 256 {
         true -> write_bt(ir, inst_id, target_blk),
         _ -> false
     }
     machine write_bt(ir: @mutable FlatIR, inst_id: u64, target_blk: u64) -> bool
-    requires inst_id < 512 terminates? {
+    requires inst_id < 1024 terminates? {
         ir.insts[inst_id].arg1 = target_blk;
         true
     }
 }
 
 public machine patch_branch_false(ir: @mutable FlatIR, inst_id: u64, target_blk: u64) -> bool terminates? {
-    transition inst_id > 0 && inst_id <= ir.inst_count && inst_id < 512 && target_blk > 0 && target_blk < 128 {
+    transition inst_id > 0 && inst_id <= ir.inst_count && inst_id < 1024 && target_blk > 0 && target_blk < 256 {
         true -> write_bf(ir, inst_id, target_blk),
         _ -> false
     }
     machine write_bf(ir: @mutable FlatIR, inst_id: u64, target_blk: u64) -> bool
-    requires inst_id < 512 terminates? {
+    requires inst_id < 1024 terminates? {
         ir.insts[inst_id].imm = target_blk;
         true
     }

@@ -1179,12 +1179,12 @@ machine run_m10_termination(
 }
 
 machine is_call_arg_op_result(ir: @|fir|::FlatIR, ca_slot: u64) -> bool terminates? {
-    transition ca_slot > 0 && ca_slot < 128 {
+    transition ca_slot > 0 && ca_slot < 512 {
         true -> read_slot(ir, ca_slot),
         _ -> false
     }
     machine read_slot(ir: @|fir|::FlatIR, ca_slot: u64) -> bool
-    requires ca_slot < 128 terminates? {
+    requires ca_slot < 512 terminates? {
         let vid: u64 = ir.call_args[ca_slot];
         transition vid > 0 && vid < 512 {
             true -> check_v(ir, vid),
