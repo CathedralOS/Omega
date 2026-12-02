@@ -123,23 +123,38 @@ fn dependency_dirs(root: &Path, packages: &BTreeMap<String, PathBuf>) -> Vec<Pat
     let Ok(text) = fs::read_to_string(root.join("build.omg")) else {
         return Vec::new();
     };
+    let mut texts = vec![text.clone()];
+    if let Some((_, fields)) = text.split_once("BuildProduct::InterpretedBuild")
+        && let Some(entry) = fields
+            .trim_start()
+            .strip_prefix('{')
+            .and_then(|fields| fields.trim_start().strip_prefix("entry"))
+            .and_then(|value| value.trim_start().strip_prefix(':'))
+            .and_then(|value| value.trim_start().strip_prefix('"'))
+            .and_then(|value| value.split_once('"').map(|(value, _)| value))
+        && let Ok(entry_text) = fs::read_to_string(root.join(entry))
+    {
+        texts.push(entry_text);
+    }
     let mut dirs = Vec::new();
-    for (constructor, field) in [("Source::Path", "location"), ("Source::Bundled", "name")] {
-        for source in text.split(constructor).skip(1) {
-            let Some(value) = source
-                .trim_start()
-                .strip_prefix('{')
-                .and_then(|fields| fields.trim_start().strip_prefix(field))
-                .and_then(|value| value.trim_start().strip_prefix(':'))
-                .and_then(|value| value.trim_start().strip_prefix('"'))
-                .and_then(|value| value.split_once('"').map(|(value, _)| value))
-            else {
-                continue;
-            };
-            if constructor == "Source::Path" {
-                dirs.push(root.join(value));
-            } else if let Some(package_dir) = packages.get(value) {
-                dirs.push(package_dir.clone());
+    for text in &texts {
+        for (constructor, field) in [("Source::Path", "location"), ("Source::Bundled", "name")] {
+            for source in text.split(constructor).skip(1) {
+                let Some(value) = source
+                    .trim_start()
+                    .strip_prefix('{')
+                    .and_then(|fields| fields.trim_start().strip_prefix(field))
+                    .and_then(|value| value.trim_start().strip_prefix(':'))
+                    .and_then(|value| value.trim_start().strip_prefix('"'))
+                    .and_then(|value| value.split_once('"').map(|(value, _)| value))
+                else {
+                    continue;
+                };
+                if constructor == "Source::Path" {
+                    dirs.push(root.join(value));
+                } else if let Some(package_dir) = packages.get(value) {
+                    dirs.push(package_dir.clone());
+                }
             }
         }
     }
