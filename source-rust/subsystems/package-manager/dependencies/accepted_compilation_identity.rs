@@ -82,6 +82,7 @@ pub(super) fn require_current_acceptance(
     }
     if accepted.source().packages().len() != source.packages().len()
         || accepted.source().dependency_requests() != source.dependency_requests()
+        || !accepted.source().same_catalog_dependencies(&source)
     {
         return Err(stale(root_name, "dependency selections changed"));
     }
