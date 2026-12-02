@@ -88,6 +88,79 @@ fn require_unselected_calling_policy(
     Ok(())
 }
 
+fn admit_calling_policy_providers(
+    artifact: &terminal_codec::CanonicalTerminalArtifact,
+    target: &str,
+    entry: terminal_psi::TargetMachineCallable,
+) -> Result<(psi_provider_selections::AdmittedProviderSelections, bool), String> {
+    use semantic_vocabulary::source_selections::CompositionMode;
+    use terminal_semantics::logical_providers::LogicalRealization;
+    let module = artifact.semantic_module();
+    let mut selections = Vec::new();
+    if module
+        .interfaces
+        .provider_selections
+        .iter()
+        .any(|row| row.target == target)
+    {
+        let selected = psi_target_layouts::terminal_target_context(artifact.view(), target);
+        let selected_entry = selected
+            .entry(selected.terminal_psi(), module, entry)
+            .map_err(|error| format!("calling policy canonical selection: {error}"))?;
+        let closure = psi_provider_selections::logical_reach::close_providers(
+            module,
+            target,
+            Some(selected_entry),
+            &[],
+        )
+        .map_err(|diagnostics| {
+            diagnostics
+                .into_iter()
+                .map(|diagnostic| diagnostic.message)
+                .collect::<Vec<_>>()
+                .join("; ")
+        })?;
+        for provider in closure.selection().providers() {
+            let name = module
+                .identities
+                .text(provider.choice.provider_declaration)
+                .ok_or("calling policy provider lost its declaration")?;
+            if provider.choice.composition_mode == CompositionMode::Independent {
+                return Err(format!(
+                    "calling policy provider `{name}` requires an admitted independent component"
+                ));
+            }
+            for row in &provider.rows {
+                let LogicalRealization::Checked(positions) = &row.realization else {
+                    return Err(format!(
+                        "calling policy provider `{name}` has no checked implementation for `{}`",
+                        row.requirement
+                    ));
+                };
+                for &position in positions {
+                    let candidate = &module.interfaces.provider_candidates[position];
+                    let identity = module.identities.text(candidate.provider_identity).ok_or(
+                        "calling policy provider lost its checked implementation identity",
+                    )?;
+                    selections.push(psi_provider_selections::ProviderInstallationSelection {
+                        boundary: candidate.boundary,
+                        candidate: candidate.candidate,
+                        provider_declaration: name.to_owned(),
+                        provider_identity: identity.to_owned(),
+                    });
+                }
+            }
+        }
+        selections.sort_unstable();
+        selections.dedup();
+    }
+    let has_selected_providers = !selections.is_empty();
+    let providers =
+        psi_provider_selections::admit_provider_installation(artifact.view(), &selections)
+            .map_err(|error| format!("{error:?}"))?;
+    Ok((providers, has_selected_providers))
+}
+
 pub(crate) struct SelectedPolicies<'program, 'artifact> {
     calling: &'artifact CallingProgram,
     terminal: &'program terminal_interpreter::TerminalProgram<'artifact>,
@@ -142,11 +215,21 @@ impl<'program, 'artifact> SelectedPolicies<'program, 'artifact> {
         let requester = artifact
             .calling_declaration_owner(artifact.view().into(), declaration)
             .map_err(refuse_policy)?;
-        let providers = psi_provider_selections::admit_provider_installation(artifact.view(), &[])
-            .map_err(|error| refuse_policy(format!("{error:?}")))?;
-        let analysis = self
-            .analysis
-            .get_or_insert_with(|| self.terminal.callable_analysis(Some(&providers)));
+        let policy_entry = *instance
+            .policy
+            .as_ref()
+            .map_err(|reason| refuse_policy(reason.clone()))?;
+        let (providers, has_selected_providers) =
+            admit_calling_policy_providers(artifact, self.profile.target_name(), policy_entry)
+                .map_err(refuse_policy)?;
+        let local_analysis;
+        let analysis = if has_selected_providers {
+            local_analysis = self.terminal.callable_analysis(Some(&providers));
+            &local_analysis
+        } else {
+            self.analysis
+                .get_or_insert_with(|| self.terminal.callable_analysis(Some(&providers)))
+        };
         let admission = build_model::admission::admit_compiler_evaluation(
             artifact.view(),
             self.profile.target_name(),

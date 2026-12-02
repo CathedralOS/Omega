@@ -896,3 +896,55 @@ fn verify_saved_update(source: &str, callable_field: bool, saved_input: &str) {
         terminal_codec::decode_module(&terminal_codec::encode_module(&missing).unwrap()).is_err()
     );
 }
+
+#[test]
+fn applied_generic_implementation_argument_prepares_and_rejects_wrong_trait() {
+    let source = r#"trait Reading {
+    machine floor() -> u64 ensures result >= 7;
+}
+
+GenericReader<Element, const Base: u64> satisfies Reading {
+    machine floor() -> u64 ensures result >= 7 {
+        transition Base >= 7 { true -> Base, _ -> 7 }
+    }
+}
+
+trait Other {
+    machine floor() -> u64 ensures result >= 6;
+}
+
+OtherReader<Element, const Base: u64> satisfies Other {
+    machine floor() -> u64 ensures result >= 6 {
+        transition Base >= 6 { true -> Base, _ -> 6 }
+    }
+}
+
+trait Carrier<Mark, const Reader: Reading, Tag> {
+    machine value() -> u64 ensures result >= 7;
+}
+
+public const BaseWidth: u64 = 7;
+
+Chosen satisfies Carrier<u64, GenericReader<u64, BaseWidth>, i32> {
+    machine value() -> u64 ensures result >= 7 { 7 }
+}
+
+machine main() crashes? Trap {
+    let value: u64 = Chosen::value();
+    let difference: u64 = value - 7;
+    transition difference == 0 { true -> done(), _ -> bad() }
+    machine done() {}
+    machine bad() crashes? Trap { crash Trap; }
+}
+"#;
+    Program::of(source).judged(|_| ()).accepted();
+
+    let wrong_trait = source.replace("GenericReader<u64, BaseWidth>", "OtherReader<u64, 6>");
+    let Err(refusal) = Program::try_of(&[("product/main.omg", &wrong_trait)]) else {
+        panic!("applied generic implementation of another trait must be rejected")
+    };
+    assert!(
+        refusal.message.contains("neither is nor inherits"),
+        "{refusal:?}"
+    );
+}

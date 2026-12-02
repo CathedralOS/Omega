@@ -239,6 +239,11 @@ impl Program {
             .filter(|machine| {
                 !machine.has_specialization_parameters()
                     && typed
+                        .enclosing_source_conformance(machine.symbol)
+                        .is_none_or(|owner| {
+                            owner.type_parameters.is_empty() && owner.lifetime_parameters.is_empty()
+                        })
+                    && typed
                         .symbols
                         .symbol_provenance_source_span(machine.symbol)
                         .is_some_and(|span| user_sources.contains(&span.source_id))

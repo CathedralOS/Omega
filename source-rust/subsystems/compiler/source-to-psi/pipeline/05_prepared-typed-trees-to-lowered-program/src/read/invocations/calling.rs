@@ -463,12 +463,32 @@ impl Program<'_> {
                 .as_ref()
                 .map_err(|reason| crate::read::unavailable(context, reason.clone()))?;
             let implementation = policy
-                .realization(typed, policy.slot)
+                .realization(typed)
                 .map_err(|reason| crate::read::unavailable(context, reason))?
                 .symbol;
             // Formation/refinement is the ordinary exact selected conformance,
             // never an inferred contract fabricated from the machine body.
-            if !self.conformance_declaration(context, policy.provider)? {
+            let formed = if let Some(capture) = policy.capture {
+                let record = &typed
+                    .captured_machine_applications
+                    .get(capture)
+                    .conformance_application;
+                let identity =
+                    std::str::from_utf8(record.identity_encoding.as_ref()).map_err(|_| {
+                        crate::read::unavailable(
+                            context,
+                            "Calling policy capture has non-UTF-8 application identity",
+                        )
+                    })?;
+                self.applied_conformance_declaration(
+                    context,
+                    policy.supply.provider,
+                    Some((record, identity)),
+                )?
+            } else {
+                self.conformance_declaration(context, policy.supply.provider)?
+            };
+            if !formed {
                 return Err(crate::read::unavailable(
                     context,
                     "Calling policy has no exact source implementation declaration",

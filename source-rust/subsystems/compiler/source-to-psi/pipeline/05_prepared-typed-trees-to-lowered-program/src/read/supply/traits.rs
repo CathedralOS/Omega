@@ -707,11 +707,37 @@ impl<'program> Program<'program> {
             // The service schema retains this exact parent application. Its
             // selected implementations still owe their own conformance proofs.
             for parameter in typed.trait_type_parameters(declaration) {
-                if parameter.kind == TypeParameterKind::Implementation {
+                let is_implementation_binder = match parameter.kind {
+                    TypeParameterKind::Implementation => true,
+                    TypeParameterKind::Const { type_reference } => typed
+                        .static_record_schema(type_reference, declaration.symbol)
+                        .is_some(),
+                    _ => false,
+                };
+                if is_implementation_binder {
                     let selected = parent
                         .named_implementation_argument(typed, parameter.symbol)
                         .map_err(unavailable)?;
-                    if !self.conformance_declaration(context, selected.symbol)? {
+                    let formed = if let Some(capture) = selected.capture {
+                        let record = &typed
+                            .captured_machine_applications
+                            .get(capture)
+                            .conformance_application;
+                        let identity = std::str::from_utf8(record.identity_encoding.as_ref())
+                            .map_err(|_| {
+                                unavailable(
+                                    "boundary parent capture has non-UTF-8 application identity",
+                                )
+                            })?;
+                        self.applied_conformance_declaration(
+                            context,
+                            selected.conformance.symbol,
+                            Some((record, identity)),
+                        )?
+                    } else {
+                        self.conformance_declaration(context, selected.conformance.symbol)?
+                    };
+                    if !formed {
                         return Err(unavailable(
                             "boundary parent argument lost its implementation declaration",
                         ));
@@ -941,25 +967,44 @@ impl<'program> Program<'program> {
             )
         })?;
         for parameter in typed.trait_type_parameters(schema) {
-            if parameter.kind != crate::source_state::data::TypeParameterKind::Implementation {
-                continue;
-            }
-            let mut bounds = schema
-                .conformance_bounds
-                .iter()
-                .filter(|bound| bound.binder == parameter.symbol);
-            let (Some(bound), None) = (bounds.next(), bounds.next()) else {
-                return Err(crate::read::unavailable(
-                    context,
-                    "implementation binder has no unique exact bound",
-                ));
+            let bound_trait_symbol = match parameter.kind {
+                crate::source_state::data::TypeParameterKind::Implementation => {
+                    let mut bounds = schema
+                        .conformance_bounds
+                        .iter()
+                        .filter(|bound| bound.binder == parameter.symbol);
+                    let (Some(bound), None) = (bounds.next(), bounds.next()) else {
+                        return Err(crate::read::unavailable(
+                            context,
+                            "implementation binder has no unique exact bound",
+                        ));
+                    };
+                    if !bound.arguments.is_empty() || !bound.lifetime_arguments.is_empty() {
+                        return Err(crate::read::unavailable(
+                            context,
+                            "applied implementation bound needs closed source preparation",
+                        ));
+                    }
+                    bound.trait_symbol
+                }
+                crate::source_state::data::TypeParameterKind::Const { type_reference } => {
+                    let Some(bound_schema) =
+                        typed.static_record_schema(type_reference, schema.symbol)
+                    else {
+                        continue;
+                    };
+                    if !bound_schema.substitutions.is_empty()
+                        || !bound_schema.declaration.lifetime_parameters.is_empty()
+                    {
+                        return Err(crate::read::unavailable(
+                            context,
+                            "applied implementation bound needs closed source preparation",
+                        ));
+                    }
+                    bound_schema.declaration.symbol
+                }
+                _ => continue,
             };
-            if !bound.arguments.is_empty() || !bound.lifetime_arguments.is_empty() {
-                return Err(crate::read::unavailable(
-                    context,
-                    "applied implementation bound needs closed source preparation",
-                ));
-            }
             let argument = application.parameter_argument(typed, parameter.symbol);
             if !typed.type_reference_table.contains_type_reference(argument) {
                 return Err(crate::read::unavailable(
@@ -967,27 +1012,42 @@ impl<'program> Program<'program> {
                     "implementation argument is not closed in its source scope",
                 ));
             }
-            let crate::source_state::types::TypeReferenceNode::Named { symbol, .. } =
-                typed.type_reference_table.type_reference(argument)
-            else {
-                return Err(crate::read::unavailable(
-                    context,
-                    "applied implementation argument needs closed source preparation",
-                ));
-            };
-            let Some(selected_impl) = typed.conformance_by_symbol(*symbol) else {
-                return Err(crate::read::unavailable(
-                    context,
-                    "implementation argument does not name an exact operation record",
-                ));
+            let (selected_impl, is_generic) = match typed
+                .type_reference_table
+                .type_reference(argument)
+            {
+                crate::source_state::types::TypeReferenceNode::Named { symbol, .. } => {
+                    let Some(selected_impl) = typed.conformance_by_symbol(*symbol) else {
+                        return Err(crate::read::unavailable(
+                            context,
+                            "implementation argument does not name an exact operation record",
+                        ));
+                    };
+                    (selected_impl, false)
+                }
+                crate::source_state::types::TypeReferenceNode::Generic { base_symbol, .. } => {
+                    let Some(selected_impl) = typed.conformance_by_symbol(*base_symbol) else {
+                        return Err(crate::read::unavailable(
+                            context,
+                            "implementation argument does not name an exact operation record",
+                        ));
+                    };
+                    (selected_impl, true)
+                }
+                _ => {
+                    return Err(crate::read::unavailable(
+                        context,
+                        "applied implementation argument needs closed source preparation",
+                    ));
+                }
             };
             let conforms = AppliedTraitScope::from_conformance(typed, selected_impl)
-                .and_then(|scope| scope.declaring_scope(typed, bound.trait_symbol))
+                .and_then(|scope| scope.declaring_scope(typed, bound_trait_symbol))
                 .is_some();
             if !conforms {
                 let impl_name = typed.symbols.name(selected_impl.symbol);
                 let actual_trait = typed.symbols.name(selected_impl.trait_symbol);
-                let expected_trait = typed.symbols.name(bound.trait_symbol);
+                let expected_trait = typed.symbols.name(bound_trait_symbol);
                 return Err(crate::reject(
                     context,
                     crate::SourceOrigin::of(
@@ -1001,17 +1061,45 @@ impl<'program> Program<'program> {
                     ),
                 ));
             }
-            if !selected_impl.arguments.is_empty()
-                || !selected_impl.trait_lifetime_arguments.is_empty()
-                || !selected_impl.lifetime_parameters.is_empty()
-                || !typed.conformance_type_parameters(selected_impl).is_empty()
-            {
-                return Err(crate::read::unavailable(
+            let selected_capture = if is_generic {
+                application
+                    .named_implementation_argument(typed, parameter.symbol)
+                    .map_err(|reason| crate::read::unavailable(context, reason))?
+                    .capture
+            } else {
+                None
+            };
+            let formed = if let Some(capture) = selected_capture {
+                let record = &typed
+                    .captured_machine_applications
+                    .get(capture)
+                    .conformance_application;
+                let identity =
+                    std::str::from_utf8(record.identity_encoding.as_ref()).map_err(|_| {
+                        crate::read::unavailable(
+                            context,
+                            "implementation argument capture has non-UTF-8 application identity",
+                        )
+                    })?;
+                self.applied_conformance_declaration(
                     context,
-                    "generic implementation argument needs closed source preparation",
-                ));
-            }
-            if !self.conformance_declaration(context, selected_impl.symbol)? {
+                    selected_impl.symbol,
+                    Some((record, identity)),
+                )?
+            } else {
+                if !selected_impl.arguments.is_empty()
+                    || !selected_impl.trait_lifetime_arguments.is_empty()
+                    || !selected_impl.lifetime_parameters.is_empty()
+                    || !typed.conformance_type_parameters(selected_impl).is_empty()
+                {
+                    return Err(crate::read::unavailable(
+                        context,
+                        "generic implementation argument needs closed source preparation",
+                    ));
+                }
+                self.conformance_declaration(context, selected_impl.symbol)?
+            };
+            if !formed {
                 return Err(crate::read::unavailable(
                     context,
                     "implementation argument lost its implementation declaration",

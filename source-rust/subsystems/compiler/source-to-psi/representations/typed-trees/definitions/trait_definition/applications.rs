@@ -29,6 +29,14 @@ pub struct SameFamilyIndexDifference {
     pub carrier: crate::source_state::types::PrimitiveType,
 }
 
+/// A closed implementation nominated for a trait's implementation binder,
+/// together with its prepared capture group when the implementation is generic.
+#[derive(Debug, Clone, Copy)]
+pub struct NamedImplementationArgument<'program> {
+    pub conformance: &'program super::Conformance,
+    pub capture: Option<arena::Handle<crate::source_state::CapturedMachineApplication>>,
+}
+
 impl TypedTrees {
     pub fn lexical_conformance_scope(
         &self,
@@ -712,7 +720,7 @@ impl<'program> AppliedTraitScope<'program> {
         &self,
         program: &'program TypedTrees,
         parameter: SymbolHandle,
-    ) -> Result<&'program super::Conformance, &'static str> {
+    ) -> Result<NamedImplementationArgument<'program>, &'static str> {
         let declared = program
             .trait_type_parameters(self.declaration)
             .iter()
@@ -753,25 +761,109 @@ impl<'program> AppliedTraitScope<'program> {
         {
             return Err("implementation argument is not closed in its source scope");
         }
-        let TypeReferenceNode::Named { symbol, .. } =
-            program.type_reference_table.type_reference(argument)
-        else {
-            return Err("applied implementation argument needs closed source preparation");
-        };
-        let selected = program
-            .conformance_by_symbol(*symbol)
-            .ok_or("implementation argument does not name an exact operation record")?;
-        if selected.trait_symbol != required_trait {
-            return Err("implementation argument supplies another nominal trait");
+        match program.type_reference_table.type_reference(argument) {
+            TypeReferenceNode::Named { symbol, .. } => {
+                let selected = program
+                    .conformance_by_symbol(*symbol)
+                    .ok_or("implementation argument does not name an exact operation record")?;
+                if selected.trait_symbol != required_trait {
+                    return Err("implementation argument supplies another nominal trait");
+                }
+                if !selected.arguments.is_empty()
+                    || !selected.trait_lifetime_arguments.is_empty()
+                    || !selected.lifetime_parameters.is_empty()
+                    || !program.conformance_type_parameters(selected).is_empty()
+                {
+                    return Err("generic implementation argument needs closed source preparation");
+                }
+                Ok(NamedImplementationArgument {
+                    conformance: selected,
+                    capture: None,
+                })
+            }
+            TypeReferenceNode::Generic {
+                base_symbol,
+                lifetime_arguments,
+                ..
+            } => {
+                if !lifetime_arguments.is_empty() {
+                    return Err("applied implementation argument needs closed source preparation");
+                }
+                let selected = program
+                    .conformance_by_symbol(*base_symbol)
+                    .ok_or("implementation argument does not name an exact operation record")?;
+                if selected.trait_symbol != required_trait {
+                    return Err("implementation argument supplies another nominal trait");
+                }
+                if !selected.arguments.is_empty()
+                    || !selected.trait_lifetime_arguments.is_empty()
+                    || !selected.lifetime_parameters.is_empty()
+                {
+                    return Err("applied implementation argument needs closed source preparation");
+                }
+                let static_arg = program
+                    .static_operand_from_type_reference(argument)
+                    .map_err(
+                        |_| "applied implementation argument needs closed source preparation",
+                    )?;
+                let encoding = crate::source_state::type_identity::applied_index_identity(
+                    program,
+                    crate::source_state::type_identity::IndexIdentityArgument::StaticArgument(
+                        &static_arg,
+                    ),
+                    self.argument_owner,
+                    &[],
+                )
+                .and_then(|identity| program.type_identity_text(identity))
+                .ok_or("applied implementation argument needs closed source preparation")?;
+                let mut same_owner = program
+                    .captured_machine_applications
+                    .iter()
+                    .filter(|(_, capture)| {
+                        capture.conformance_application.declaration == selected.symbol
+                            && capture.conformance_application.identity_encoding.as_ref()
+                                == encoding.as_bytes()
+                            && program
+                                .expression_table
+                                .static_machine_application(capture.binding_application())
+                                .lexical_owner
+                                == self.argument_owner
+                    })
+                    .map(|(handle, _)| handle);
+                let handle = if let Some(first) = same_owner.next() {
+                    if same_owner.next().is_some() {
+                        return Err(
+                            "applied implementation argument has competing prepared bodies",
+                        );
+                    }
+                    first
+                } else {
+                    let mut matching = program
+                        .captured_machine_applications
+                        .iter()
+                        .filter(|(_, capture)| {
+                            capture.conformance_application.declaration == selected.symbol
+                                && capture.conformance_application.identity_encoding.as_ref()
+                                    == encoding.as_bytes()
+                        })
+                        .map(|(handle, _)| handle);
+                    let first = matching
+                        .next()
+                        .ok_or("applied implementation argument needs closed source preparation")?;
+                    if matching.next().is_some() {
+                        return Err(
+                            "applied implementation argument has competing prepared bodies",
+                        );
+                    }
+                    first
+                };
+                Ok(NamedImplementationArgument {
+                    conformance: selected,
+                    capture: Some(handle),
+                })
+            }
+            _ => Err("applied implementation argument needs closed source preparation"),
         }
-        if !selected.arguments.is_empty()
-            || !selected.trait_lifetime_arguments.is_empty()
-            || !selected.lifetime_parameters.is_empty()
-            || !program.conformance_type_parameters(selected).is_empty()
-        {
-            return Err("generic implementation argument needs closed source preparation");
-        }
-        Ok(selected)
     }
 
     pub fn parameter_identity(
