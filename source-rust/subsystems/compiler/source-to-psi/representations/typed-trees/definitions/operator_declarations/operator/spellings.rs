@@ -21,61 +21,173 @@ pub fn resolve_spelling<'program>(
     spelled_candidates(program, spelling, receiver_type, use_site).collect()
 }
 
+/// Local scratch for one immutable operator/symbol frontier: indexes visible
+/// operator rows per `(SourceId, OperatorSpelling)` so repeated operator sites
+/// in the same file do not re-run symbol visibility and import scans.
+#[derive(Default)]
+pub struct VisibleOperatorIndex {
+    rows: std::collections::HashMap<
+        (source_text::SourceId, OperatorSpelling),
+        Vec<crate::source_state::declaration_index::OperatorSpellingRow>,
+    >,
+}
+
+impl VisibleOperatorIndex {
+    fn visible_rows(
+        &mut self,
+        program: &TypedTrees,
+        spelling: OperatorSpelling,
+        use_site: source_text::SourceSpan,
+    ) -> &[crate::source_state::declaration_index::OperatorSpellingRow] {
+        self.rows
+            .entry((use_site.source_id, spelling))
+            .or_insert_with(|| {
+                program
+                    .operator_spelling_rows(spelling)
+                    .into_iter()
+                    .flat_map(|rows| (0..rows.len()).map(move |position| rows[position]))
+                    .filter(|&row| {
+                        let candidate = row_to_spelled(program, row);
+                        spelled_candidate_visible(program, &candidate, use_site)
+                    })
+                    .collect()
+            })
+    }
+
+    pub fn resolve_spelling_for_operands<'program>(
+        &mut self,
+        program: &'program TypedTrees,
+        spelling: OperatorSpelling,
+        operand_types: &[Option<TypeReferenceHandle>],
+        use_site: source_text::SourceSpan,
+    ) -> Vec<SpelledOperator<'program>> {
+        let mut stack = [OperandType::Unknown; 3];
+        let heap;
+        let operands: &[OperandType] = if operand_types.len() <= 3 {
+            for (slot, &reference) in stack.iter_mut().zip(operand_types) {
+                *slot = OperandType::from_reference(reference);
+            }
+            &stack[..operand_types.len()]
+        } else {
+            heap = operand_types
+                .iter()
+                .copied()
+                .map(OperandType::from_reference)
+                .collect::<Vec<_>>();
+            &heap
+        };
+        self.visible_rows(program, spelling, use_site)
+            .iter()
+            .map(|&row| row_to_spelled(program, row))
+            .filter(|candidate| operator_matches_operands(program, candidate.operator, operands))
+            .collect()
+    }
+
+    pub fn resolve_indexed_spelling_for_operands<'program>(
+        &mut self,
+        program: &'program TypedTrees,
+        spelling: OperatorSpelling,
+        operand_types: &[Option<TypeReferenceHandle>],
+        use_site: source_text::SourceSpan,
+    ) -> Vec<SpelledOperator<'program>> {
+        if !matches!(spelling, OperatorSpelling::Index | OperatorSpelling::Range) {
+            return Vec::new();
+        }
+        let mut stack = [OperandType::Unknown; 3];
+        let heap;
+        let operands: &[OperandType] = if operand_types.len() <= 3 {
+            for (slot, &reference) in stack.iter_mut().zip(operand_types) {
+                *slot = OperandType::from_reference(reference);
+            }
+            &stack[..operand_types.len()]
+        } else {
+            heap = operand_types
+                .iter()
+                .copied()
+                .map(OperandType::from_reference)
+                .collect::<Vec<_>>();
+            &heap
+        };
+        self.visible_rows(program, spelling, use_site)
+            .iter()
+            .map(|&row| row_to_spelled(program, row))
+            .filter(|candidate| {
+                !is_sealed_collection_operator(program, candidate.operator)
+                    && operator_matches_operands_with_indexed_collection(
+                        program,
+                        candidate.operator,
+                        operands,
+                        true,
+                    )
+            })
+            .collect()
+    }
+}
+
+fn row_to_spelled<'program>(
+    program: &'program TypedTrees,
+    row: crate::source_state::declaration_index::OperatorSpellingRow,
+) -> SpelledOperator<'program> {
+    use crate::source_state::declaration_index::OperatorSpellingRow;
+    match row {
+        OperatorSpellingRow::Root(handle) => {
+            let operator = program.operators.get(handle);
+            SpelledOperator {
+                operator,
+                domain: operator
+                    .home_domain
+                    .is_valid()
+                    .then(|| {
+                        crate::source_state::domain::domain_by_symbol(program, operator.home_domain)
+                    })
+                    .flatten(),
+            }
+        }
+        OperatorSpellingRow::Domain { operator, domain } => SpelledOperator {
+            operator: program.operators.get(operator),
+            domain: Some(program.domain_definitions.get(domain)),
+        },
+    }
+}
+
+fn spelled_candidate_visible(
+    program: &TypedTrees,
+    candidate: &SpelledOperator<'_>,
+    use_site: source_text::SourceSpan,
+) -> bool {
+    let declaration = program
+        .symbols
+        .symbol_provenance_source_span(candidate.operator.symbol);
+    let visible = candidate.operator.is_public
+        || declaration
+            .is_none_or(|declaration| program.symbols.same_source_package(use_site, declaration));
+    if !visible
+        || !program
+            .symbols
+            .source_reference_can_see_symbol(use_site, candidate.operator.symbol)
+    {
+        return false;
+    }
+    candidate.domain.is_some()
+        || super::primitive_float::is_default_primitive_operator(program, candidate.operator)
+        || program
+            .symbols
+            .source_reference_may_select_symbol(use_site, candidate.operator.symbol)
+}
+
 fn spelled_candidates<'program>(
     program: &'program TypedTrees,
     spelling: OperatorSpelling,
     receiver_type: Option<TypeReferenceHandle>,
     use_site: source_text::SourceSpan,
 ) -> impl Iterator<Item = SpelledOperator<'program>> + 'program {
-    use crate::source_state::declaration_index::OperatorSpellingRow;
     program
         .operator_spelling_rows(spelling)
         .into_iter()
         .flat_map(move |rows| {
-            (0..rows.len()).map(move |position| match rows[position] {
-                OperatorSpellingRow::Root(handle) => {
-                    let operator = program.operators.get(handle);
-                    SpelledOperator {
-                        operator,
-                        domain: operator
-                            .home_domain
-                            .is_valid()
-                            .then(|| {
-                                crate::source_state::domain::domain_by_symbol(
-                                    program,
-                                    operator.home_domain,
-                                )
-                            })
-                            .flatten(),
-                    }
-                }
-                OperatorSpellingRow::Domain { operator, domain } => SpelledOperator {
-                    operator: program.operators.get(operator),
-                    domain: Some(program.domain_definitions.get(domain)),
-                },
-            })
+            (0..rows.len()).map(move |position| row_to_spelled(program, rows[position]))
         })
-        .filter(move |candidate| {
-            let declaration = program
-                .symbols
-                .symbol_provenance_source_span(candidate.operator.symbol);
-            let visible = candidate.operator.is_public
-                || declaration.is_none_or(|declaration| {
-                    program.symbols.same_source_package(use_site, declaration)
-                });
-            visible
-                && (program
-                    .symbols
-                    .source_reference_may_select_symbol(use_site, candidate.operator.symbol)
-                    || (program
-                        .symbols
-                        .source_reference_can_see_symbol(use_site, candidate.operator.symbol)
-                        && (candidate.domain.is_some()
-                            || super::primitive_float::is_default_primitive_operator(
-                                program,
-                                candidate.operator,
-                            ))))
-        })
+        .filter(move |candidate| spelled_candidate_visible(program, candidate, use_site))
         .filter(move |candidate| match receiver_type {
             Some(receiver_type) => {
                 operator_matches_receiver(program, candidate.operator, receiver_type)
@@ -270,16 +382,24 @@ pub fn resolve_spelling_for_operands<'program>(
     operand_types: &[Option<TypeReferenceHandle>],
     use_site: source_text::SourceSpan,
 ) -> Vec<SpelledOperator<'program>> {
-    resolve_spelling_for_operand_types(
-        program,
-        spelling,
-        &operand_types
-            .iter()
-            .copied()
-            .map(OperandType::from_reference)
-            .collect::<Vec<_>>(),
-        use_site,
-    )
+    if operand_types.len() <= 3 {
+        let mut stack = [OperandType::Unknown; 3];
+        for (slot, &reference) in stack.iter_mut().zip(operand_types) {
+            *slot = OperandType::from_reference(reference);
+        }
+        return resolve_spelling_for_operand_types(
+            program,
+            spelling,
+            &stack[..operand_types.len()],
+            use_site,
+        );
+    }
+    let heap = operand_types
+        .iter()
+        .copied()
+        .map(OperandType::from_reference)
+        .collect::<Vec<_>>();
+    resolve_spelling_for_operand_types(program, spelling, &heap, use_site)
 }
 
 pub fn resolve_spelling_for_operand_types<'program>(
@@ -499,11 +619,14 @@ pub(super) fn operand_bindings_for_signature(
                     type_scope,
                 )
             };
-            (matches(left, right)
-                || collection
+            let direct_match = matches(left, right);
+            let matched = direct_match
+                || (collection
                     && indexing::borrowed_collection_types(program, actual, expected)
-                        .is_some_and(|(actual, expected)| matches(actual, expected)))
-                && qualifications_match(program, actual, expected, &bindings, &const_bindings)
+                        .is_some_and(|(actual, expected)| matches(actual, expected)));
+            matched
+                && (direct_match && !collection && left == actual && right == expected
+                    || qualifications_match(program, actual, expected, &bindings, &const_bindings))
         });
     // Missing numeric syntax supplies a carrier only. Check it after
     // inference, so a formal `T` uses the known partner's substitution
@@ -537,12 +660,51 @@ fn plain_parameter_type(
     expected: TypeReferenceHandle,
     bindings: &[(SymbolHandle, TypeReferenceHandle)],
 ) -> Option<TypeReferenceHandle> {
-    if !qualification_identity(program, expected, bindings)?.is_empty() {
+    if !has_no_qualifications(program, expected, bindings) {
         return None;
     }
     let projected =
         crate::source_state::static_applications::project_type_operand(program, expected, bindings);
     Some(projected)
+}
+
+/// Returns `true` iff `qualification_identity(program, reference, bindings)`
+/// is guaranteed to return `Some(vec![])` (valid and completely unqualified).
+fn has_no_qualifications(
+    program: &TypedTrees,
+    reference: TypeReferenceHandle,
+    bindings: &[(SymbolHandle, TypeReferenceHandle)],
+) -> bool {
+    if !program.contains_type_reference(reference) {
+        return false;
+    }
+    if !bindings.is_empty() {
+        let projected = crate::source_state::static_applications::project_type_operand(
+            program, reference, bindings,
+        );
+        if projected != reference {
+            return has_no_qualifications(program, projected, &[]);
+        }
+    }
+    match program.type_reference_table.type_reference(reference) {
+        TypeReferenceNode::Reference { referee, .. } => {
+            has_no_qualifications(program, *referee, bindings)
+        }
+        TypeReferenceNode::Constrained {
+            base_type,
+            constraints,
+        } => {
+            program
+                .type_reference_table
+                .constraint_span(*constraints)
+                .is_some_and(|nodes| nodes.is_empty())
+                && has_no_qualifications(program, *base_type, bindings)
+        }
+        _ => match program.layout_storage_arguments(reference) {
+            Some(storage) => has_no_qualifications(program, storage.semantic_type, bindings),
+            None => true,
+        },
+    }
 }
 
 /// Compare complete qualifications under the inferred declaration
@@ -555,15 +717,22 @@ pub(super) fn qualifications_match(
     bindings: &[(SymbolHandle, TypeReferenceHandle)],
     const_bindings: &[OperatorConstBinding],
 ) -> bool {
-    let Some(actual) = qualification_identity(program, actual, &[]) else {
-        return false;
-    };
     let mut substitutions = std::borrow::Cow::Borrowed(bindings);
     for binding in const_bindings {
         if let Some(argument) = binding.argument {
             substitutions.to_mut().push((binding.symbol, argument));
         }
     }
+    let actual_empty = has_no_qualifications(program, actual, &[]);
+    if actual_empty {
+        return has_no_qualifications(program, expected, &substitutions);
+    }
+    if has_no_qualifications(program, expected, &substitutions) {
+        return false;
+    }
+    let Some(actual) = qualification_identity(program, actual, &[]) else {
+        return false;
+    };
     let Some(expected) = qualification_identity(program, expected, &substitutions) else {
         return false;
     };
@@ -581,6 +750,9 @@ pub fn operator_operand_is_qualified(
     program: &TypedTrees,
     reference: TypeReferenceHandle,
 ) -> Option<bool> {
+    if has_no_qualifications(program, reference, &[]) {
+        return Some(false);
+    }
     qualification_identity(program, reference, &[]).map(|identity| !identity.is_empty())
 }
 

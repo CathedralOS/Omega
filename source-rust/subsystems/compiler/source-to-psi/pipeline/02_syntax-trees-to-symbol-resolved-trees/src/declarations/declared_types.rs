@@ -94,20 +94,9 @@ impl Expansion<'_, '_> {
             if let Some(head) =
                 head.filter(|head| !bound.iter().any(|name| name == head.as_str(syntax)))
             {
-                let declaration = self.selection.type_alias_source(syntax, &head);
-                let parameters = self.selection.generic_parameter_roles_in(
-                    syntax,
-                    &self.headers,
-                    &head,
-                    &[
-                        SymbolKind::BuiltinType,
-                        SymbolKind::Data,
-                        SymbolKind::TypeAlias,
-                        SymbolKind::Trait,
-                        SymbolKind::Conformance,
-                        SymbolKind::Machine,
-                    ],
-                );
+                let (declaration, parameters) =
+                    self.selection
+                        .type_reference_head_info(syntax, &self.headers, &head);
                 if let Some(parameters) = parameters {
                     let public = parameters
                         .iter()

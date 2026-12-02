@@ -202,6 +202,56 @@ impl<'base> ConstantSelection<'base> {
             .map(|header| header.roles)
     }
 
+    /*
+        Single-lookup helper for `declared_types::Expansion::reference`: returns
+        both the type-alias source span (if `name` selects a `TypeAlias` in the
+        ordinary type namespace) and its generic parameter roles (if any), while
+        avoiding a second symbol-table lookup in the common case.
+    */
+    pub(crate) fn type_reference_head_info(
+        &self,
+        syntax: &SyntaxTrees,
+        headers: &RootHeaders,
+        name: &Identifier,
+    ) -> (
+        Option<source_text::SourceSpan>,
+        Option<Vec<GenericParameterRole>>,
+    ) {
+        const ALL_KINDS: &[SymbolKind] = &[
+            SymbolKind::BuiltinType,
+            SymbolKind::Data,
+            SymbolKind::TypeAlias,
+            SymbolKind::Trait,
+            SymbolKind::Conformance,
+            SymbolKind::Machine,
+        ];
+        if let Some(selected) = self.symbols.find_top_level_by_name_and_kinds_from_source(
+            name.as_str(syntax),
+            ALL_KINDS,
+            name.source_span(),
+        ) {
+            let kind = self.symbols.get(selected).kind;
+            if kind == SymbolKind::BuiltinType {
+                return (None, None);
+            }
+            let alias = (kind == SymbolKind::TypeAlias)
+                .then(|| self.symbols.symbol_source_span(selected))
+                .flatten();
+            let roles = self
+                .generic_header_for_symbol(syntax, Some(headers), selected)
+                .map(|header| header.roles);
+            return (alias, roles);
+        }
+        // Ambiguity with a non-type kind (e.g. a machine) can make the wider
+        // lookup return `None` while the narrower type namespace still selects
+        // a unique alias.
+        let alias = self
+            .has_aliases()
+            .then(|| self.type_alias_source(syntax, name))
+            .flatten();
+        (alias, None)
+    }
+
     pub(in crate::declarations) fn generic_header(
         &self,
         syntax: &SyntaxTrees,
@@ -214,15 +264,24 @@ impl<'base> ConstantSelection<'base> {
             kinds,
             name.source_span(),
         )?;
-        let reference = self.symbols.symbol_source_span(selected)?;
+        self.generic_header_for_symbol(syntax, headers, selected)
+    }
+
+    fn generic_header_for_symbol(
+        &self,
+        syntax: &SyntaxTrees,
+        headers: Option<&RootHeaders>,
+        selected: symbols::SymbolHandle,
+    ) -> Option<GenericHeader> {
         let selected_kind = self.symbols.get(selected).kind;
+        if selected_kind == SymbolKind::BuiltinType {
+            return None;
+        }
+        let reference = self.symbols.symbol_source_span(selected)?;
         let selected_name = self.symbols.name(selected);
-        let candidates: Box<dyn Iterator<Item = syntax_trees::item::ItemHandle> + '_> =
-            match headers {
-                Some(headers) if headers.serves(syntax) => Box::new(headers.at(reference)),
-                _ => Box::new(syntax.root_item_handles().iter().copied()),
-            };
-        let mut headers = candidates.filter_map(|handle| {
+        let mut matched: Option<(arena::HandleSpan<syntax_trees::item::TypeParameter>, usize)> =
+            None;
+        let mut inspect = |handle: syntax_trees::item::ItemHandle| -> bool {
             let (kind, declaration, parameters, lifetimes) = match syntax.root_item(handle) {
                 Item::Data(data) => (
                     SymbolKind::Data,
@@ -251,23 +310,57 @@ impl<'base> ConstantSelection<'base> {
                     definition.type_parameters,
                     definition.lifetime_parameters.len(),
                 ),
-                Item::Conformance(definition) => (
-                    SymbolKind::Conformance,
-                    definition.alias.as_ref()?,
-                    definition.type_parameters,
-                    definition.lifetime_parameters.len(),
-                ),
-                _ => return None,
+                Item::Conformance(definition) => {
+                    let Some(alias) = definition.alias.as_ref() else {
+                        return true;
+                    };
+                    (
+                        SymbolKind::Conformance,
+                        alias,
+                        definition.type_parameters,
+                        definition.lifetime_parameters.len(),
+                    )
+                }
+                _ => return true,
             };
-            (kind == selected_kind
+            if kind == selected_kind
                 && declaration.source_span() == reference
-                && declaration.as_str(syntax) == selected_name)
-                .then_some((parameters, lifetimes))
-        });
-        if let Some((parameters, lifetimes)) = headers.next() {
-            if headers.next().is_some() {
-                return None;
+                && declaration.as_str(syntax) == selected_name
+            {
+                if matched.is_some() {
+                    matched = None;
+                    return false;
+                }
+                matched = Some((parameters, lifetimes));
             }
+            true
+        };
+        let unique = match headers {
+            Some(headers) if headers.serves(syntax) => {
+                let mut ok = true;
+                for handle in headers.at(reference) {
+                    if !inspect(handle) {
+                        ok = false;
+                        break;
+                    }
+                }
+                ok
+            }
+            _ => {
+                let mut ok = true;
+                for &handle in syntax.root_item_handles() {
+                    if !inspect(handle) {
+                        ok = false;
+                        break;
+                    }
+                }
+                ok
+            }
+        };
+        if !unique {
+            return None;
+        }
+        if let Some((parameters, lifetimes)) = matched {
             return Some(GenericHeader {
                 lifetimes,
                 roles: syntax

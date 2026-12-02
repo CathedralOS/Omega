@@ -172,29 +172,29 @@ fn declared_jobs(typed: &TypedTrees) -> Result<Vec<SourceJob>, Vec<Diagnostic>> 
     use typed_trees::source_state::domain::{index_argument_is_closed, index_argument_is_in_scope};
     use typed_trees::source_state::types::{FixedArrayLength, TypeReferenceNode};
 
-    // Reuse the reference owner's complete type-position inventory rather
-    // than searching selected statements or treating a type as only a name.
-    let references =
-        typed_trees::source_state::references::collect_source_evaluation_references(typed);
+    // Pre-scan the flat tables for candidate evaluation requests before
+    // running the parallel lexical-owner walk. This avoids a separate
+    // single-threaded reference walk and skips walking altogether when no
+    // candidate exists.
     let mut expressions = Vec::new();
-    for expression in &references.expressions {
+    for (expression, _) in typed.expression_table.iter_expressions() {
         if typed
             .expression_table
-            .materialization_source(*expression)
+            .materialization_source(expression)
             .is_valid()
         {
-            expressions.push((*expression, DeferredRequest::MaterializedExpression));
+            expressions.push((expression, DeferredRequest::MaterializedExpression));
         }
     }
     let mut types = Vec::new();
-    for reference in references.type_references {
+    for (reference, node) in typed.type_reference_table.type_reference_rows() {
         if typed.layout_storage_arguments(reference).is_some() {
             if typed.plan_laid_layout_for_type(reference).is_none() {
                 types.push((reference, DeferredRequest::LayoutPolicyStorage));
             }
             continue;
         }
-        match typed.type_reference_table.type_reference(reference) {
+        match node {
             TypeReferenceNode::ConstExpression(expression)
                 if !matches!(
                     typed.expression_table.expression(*expression),
@@ -237,6 +237,11 @@ fn declared_jobs(typed: &TypedTrees) -> Result<Vec<SourceJob>, Vec<Diagnostic>> 
     // has no reader that could raise it, so it still refuses the program.
     let owners =
         typed_trees::source_state::references::collect_source_evaluation_operand_owners(typed);
+    expressions.retain(|(expression, _)| owners.expression_owners(*expression).next().is_some());
+    types.retain(|(reference, _)| owners.type_owners(*reference).next().is_some());
+    if expressions.is_empty() && types.is_empty() {
+        return Ok(jobs);
+    }
     for (expression, request) in expressions {
         let before = jobs.len();
         jobs.extend(

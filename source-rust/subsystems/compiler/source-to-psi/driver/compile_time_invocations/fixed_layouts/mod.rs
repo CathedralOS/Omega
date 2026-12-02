@@ -168,8 +168,24 @@ impl<'scope> Layouts<'scope> {
             data.type_parameters.is_empty().then_some(storage)
         };
         // Whether an occurrence names a closed storage application does not
-        // depend on the deployment. Find those first: a program with none
-        // demands no layout, whichever declarations each scope reaches.
+        // depend on the deployment. Fast-check the flat tables before running
+        // a whole-program lexical-owner walk: a program with no LayoutStorage
+        // type reference and no recast expression demands no layout.
+        let has_any_storage_or_recast = typed
+            .type_reference_table
+            .type_reference_rows()
+            .any(|(handle, _)| closed_storage(typed, handle).is_some())
+            || typed.expression_table.iter_expressions().any(|(_, node)| {
+                matches!(
+                    node,
+                    typed_trees::source_state::expression::ExpressionNode::Cast(cast)
+                        if cast.form.is_recast()
+                )
+            });
+        if !has_any_storage_or_recast {
+            super::frontier::refresh_evaluated_requests(typed)?;
+            return Ok(demanded);
+        }
         let (occurrences, recasts) = collect_layout_type_occurrences(typed);
         let written_storage = occurrences
             .into_iter()

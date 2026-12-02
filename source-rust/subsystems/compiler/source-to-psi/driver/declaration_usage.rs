@@ -38,29 +38,8 @@ impl DeclarationUsageAdvisories {
             return Ok(());
         }
         let declarations = collect_program_declarations(program);
-        let mut all_roots = roots.to_vec();
+        let mut candidates = Vec::new();
         for &symbol in &declarations {
-            if !program.symbols.symbols().nodes().is_valid(symbol)
-                || program.symbols.authored_origin(symbol) != symbol
-            {
-                continue;
-            }
-            if !source_subjects::contains(program, symbol, subjects, purpose)
-                .map_err(str::to_owned)?
-            {
-                continue;
-            }
-            let kind = program.symbols.get(symbol).kind;
-            let is_public = declaration_visibility(program, symbol)
-                .is_some_and(|visibility| visibility.is_public());
-            if is_public || kind == SymbolKind::Conformance {
-                all_roots.push(symbol);
-            }
-        }
-        let dependencies = ComputationDependencyRows::of(program);
-        let used = from_supplied_roots(program, &dependencies, all_roots, supplies.iter().copied())
-            .map_err(str::to_owned)?;
-        for symbol in declarations {
             if !program.symbols.symbols().nodes().is_valid(symbol)
                 || program.symbols.authored_origin(symbol) != symbol
             {
@@ -106,7 +85,38 @@ impl DeclarationUsageAdvisories {
             let Some(file) = program.symbols.source_file(span) else {
                 continue;
             };
-            let identity = (file.path.clone(), span.span.start, Arc::clone(&file.source));
+            candidates.push((
+                symbol,
+                kind_label,
+                (file.path.clone(), span.span.start, Arc::clone(&file.source)),
+            ));
+        }
+        if candidates.is_empty() {
+            return Ok(());
+        }
+        let mut all_roots = roots.to_vec();
+        for &symbol in &declarations {
+            if !program.symbols.symbols().nodes().is_valid(symbol)
+                || program.symbols.authored_origin(symbol) != symbol
+            {
+                continue;
+            }
+            if !source_subjects::contains(program, symbol, subjects, purpose)
+                .map_err(str::to_owned)?
+            {
+                continue;
+            }
+            let kind = program.symbols.get(symbol).kind;
+            let is_public = declaration_visibility(program, symbol)
+                .is_some_and(|visibility| visibility.is_public());
+            if is_public || kind == SymbolKind::Conformance {
+                all_roots.push(symbol);
+            }
+        }
+        let dependencies = ComputationDependencyRows::of(program);
+        let used = from_supplied_roots(program, &dependencies, all_roots, supplies.iter().copied())
+            .map_err(str::to_owned)?;
+        for (symbol, kind_label, identity) in candidates {
             let name = program.symbols.name(symbol).to_owned();
             let seen = used.contains(symbol);
             self.0

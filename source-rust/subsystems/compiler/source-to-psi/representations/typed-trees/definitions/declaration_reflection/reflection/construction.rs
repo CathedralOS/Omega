@@ -724,9 +724,10 @@ pub fn callable_description_sources<'values>(
     }
     let mut matched = vec![None; requested.len()];
     let mut failures = vec![None; requested.len()];
-    let mut consider = |selected: &StaticMachineArgument, author: SymbolHandle| {
-        if !typed.symbols.symbols().nodes().is_valid(selected.symbol) {
-            return;
+    let mut remaining = requested.len();
+    let mut consider = |selected: &StaticMachineArgument, author: SymbolHandle| -> bool {
+        if remaining == 0 || !typed.symbols.symbols().nodes().is_valid(selected.symbol) {
+            return remaining == 0;
         }
         // This is only a cheap work-domain filter. The existing
         // canonical query below checks the complete kind/application.
@@ -741,21 +742,22 @@ pub fn callable_description_sources<'values>(
             {
                 machine.symbol
             } else {
-                return;
+                return false;
             };
         let Ok(identity) = typed.normalized_hermetic_symbol_identity(declaration) else {
-            return;
+            return false;
         };
         let first = requested.partition_point(|value| value.1[0].as_slice() < identity.as_bytes());
         let last = requested.partition_point(|value| value.1[0].as_slice() <= identity.as_bytes());
-        if first == last {
-            return;
+        if first == last || (first..last).all(|index| matched[index].is_some()) {
+            return false;
         }
         match callable_description_identity(typed, selected, author) {
             Ok(actual) => {
                 for index in first..last {
                     if &actual == requested[index] && matched[index].is_none() {
                         matched[index] = Some((selected.clone(), author));
+                        remaining -= 1;
                     }
                 }
             }
@@ -765,7 +767,9 @@ pub fn callable_description_sources<'values>(
                 }
             }
         }
+        remaining == 0
     };
+    let mut all_matched = false;
     // A real reflected application keeps its complete raw tuple and
     // lexical owner. No descriptor string is parsed back into types.
     for (_, node) in typed.expression_table.iter_expressions() {
@@ -813,27 +817,39 @@ pub fn callable_description_sources<'values>(
         {
             continue;
         }
-        consider(&selected, author);
+        if consider(&selected, author) {
+            all_matched = true;
+            break;
+        }
     }
     // Ordinary closed declarations need no fabricated query to give
     // an identical descriptive value its existing canonical meaning.
-    for machine in typed.machines() {
-        consider(
-            &StaticMachineArgument {
-                symbol: machine.symbol,
-                ..Default::default()
-            },
-            machine.symbol,
-        );
+    if !all_matched {
+        for machine in typed.machines() {
+            if consider(
+                &StaticMachineArgument {
+                    symbol: machine.symbol,
+                    ..Default::default()
+                },
+                machine.symbol,
+            ) {
+                all_matched = true;
+                break;
+            }
+        }
     }
-    for (_, signature) in typed.trait_machine_signatures.iter() {
-        consider(
-            &StaticMachineArgument {
-                symbol: signature.symbol,
-                ..Default::default()
-            },
-            signature.symbol,
-        );
+    if !all_matched {
+        for (_, signature) in typed.trait_machine_signatures.iter() {
+            if consider(
+                &StaticMachineArgument {
+                    symbol: signature.symbol,
+                    ..Default::default()
+                },
+                signature.symbol,
+            ) {
+                break;
+            }
+        }
     }
     if let Some(index) = matched.iter().position(Option::is_none) {
         let reason = failures[index]

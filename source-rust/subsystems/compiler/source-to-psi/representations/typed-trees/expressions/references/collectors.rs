@@ -200,6 +200,24 @@ pub(super) struct ReferenceCollector {
     pub(super) authored_selection_occurrences:
         HashSet<crate::source_state::AuthoredDeclarationSelectionOccurrenceId>,
 }
+
+impl ReferenceCollector {
+    pub(super) fn clear_reuse(&mut self) {
+        self.declarations.clear();
+        self.symbols.clear();
+        self.callable_uses.clear();
+        self.descriptor_symbols.clear();
+        self.statements.clear();
+        self.expressions.clear();
+        self.new_expressions.clear();
+        self.types.clear();
+        self.alias_argument_types.clear();
+        self.alias_argument_expressions.clear();
+        self.facts.clear();
+        self.mathematical_types.clear();
+        self.authored_selection_occurrences.clear();
+    }
+}
 impl Extend<SymbolHandle> for ReferenceCollector {
     fn extend<T: IntoIterator<Item = SymbolHandle>>(&mut self, symbols: T) {
         self.symbols.extend(symbols);

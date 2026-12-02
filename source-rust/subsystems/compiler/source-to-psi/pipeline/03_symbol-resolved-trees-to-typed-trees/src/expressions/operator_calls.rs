@@ -126,9 +126,10 @@ pub(crate) fn forms(
 /// One declaration/type query shared by call preparation and domain-cast result
 /// accounting. Unknown nonliteral types never act as wildcard operands. The
 /// first form with a matching declaration is the occurrence's selection.
-pub(crate) fn selection(
+fn selection_in_scope(
     program: &TypedTrees,
     types: &mut crate::types::typing_queries::DeclaredExpressionTypes,
+    mut visible_operators: Option<&mut crate::source_state::operator::VisibleOperatorIndex>,
     owner: symbols::SymbolHandle,
     handle: crate::source_state::expression::ExpressionHandle,
 ) -> Result<Option<(SelectedOperator, OperatorForm)>, Diagnostic> {
@@ -146,9 +147,14 @@ pub(crate) fn selection(
             }
             *slot = reference;
         }
-        if let Some(selected) =
-            selection_for_operands(program, owner, form, &operands[..form.count], span)?
-        {
+        if let Some(selected) = selection_for_operands_in_scope(
+            program,
+            visible_operators.as_deref_mut(),
+            owner,
+            form,
+            &operands[..form.count],
+            span,
+        )? {
             return Ok(Some((selected, form)));
         }
     }
@@ -162,6 +168,17 @@ pub(crate) fn selection_for_operands(
     operands: &[Option<crate::source_state::types::TypeReferenceHandle>],
     span: source_text::SourceSpan,
 ) -> Result<Option<SelectedOperator>, Diagnostic> {
+    selection_for_operands_in_scope(program, None, owner, form, operands, span)
+}
+
+fn selection_for_operands_in_scope(
+    program: &TypedTrees,
+    visible_operators: Option<&mut crate::source_state::operator::VisibleOperatorIndex>,
+    owner: symbols::SymbolHandle,
+    form: OperatorForm,
+    operands: &[Option<crate::source_state::types::TypeReferenceHandle>],
+    span: source_text::SourceSpan,
+) -> Result<Option<SelectedOperator>, Diagnostic> {
     let spelling = form.spelling;
     // An anonymous arithmetic tree has no declared home. Like the existing
     // builtin-meaning query, keep it builtin rather than letting every family
@@ -169,14 +186,19 @@ pub(crate) fn selection_for_operands(
     if operands.iter().all(Option::is_none) {
         return Ok(None);
     }
-    let mut candidates = if form.indexed {
-        crate::source_state::operator::resolve_indexed_spelling_for_operands(
+    let mut candidates = match (form.indexed, visible_operators) {
+        (true, Some(index)) => {
+            index.resolve_indexed_spelling_for_operands(program, spelling, operands, span)
+        }
+        (false, Some(index)) => {
+            index.resolve_spelling_for_operands(program, spelling, operands, span)
+        }
+        (true, None) => crate::source_state::operator::resolve_indexed_spelling_for_operands(
             program, spelling, operands, span,
-        )
-    } else {
-        crate::source_state::operator::resolve_spelling_for_operands(
+        ),
+        (false, None) => crate::source_state::operator::resolve_spelling_for_operands(
             program, spelling, operands, span,
-        )
+        ),
     };
     if candidates.len() > 1
         && matches!(
@@ -677,6 +699,7 @@ pub(crate) fn prepare_site(
     program: &mut TypedTrees,
     owners: &crate::expressions::operand_owners::CohortOperandOwners,
     types: &mut crate::types::typing_queries::DeclaredExpressionTypes,
+    visible_operators: &mut crate::source_state::operator::VisibleOperatorIndex,
     handle: crate::source_state::expression::ExpressionHandle,
 ) -> Result<(), Diagnostic> {
     let span = program.expression_table.source_span(handle);
@@ -687,10 +710,11 @@ pub(crate) fn prepare_site(
     let mut answer = None;
     let mut caller = symbols::SymbolHandle::invalid();
     for owner in owners.expression_owners(handle) {
-        let selected = match selection(program, types, owner, handle)? {
-            Some(selected) => Some(SelectedMeaning::Declaration(selected)),
-            None => binary.and_then(|binary| core_application(program, types, owner, binary)),
-        };
+        let selected =
+            match selection_in_scope(program, types, Some(visible_operators), owner, handle)? {
+                Some(selected) => Some(SelectedMeaning::Declaration(selected)),
+                None => binary.and_then(|binary| core_application(program, types, owner, binary)),
+            };
         if answer
             .as_ref()
             .is_some_and(|previous| previous != &selected)
