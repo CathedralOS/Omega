@@ -1,7 +1,8 @@
 use main.omg as app;
 use payload/payload.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data OrdinaryPath {}
-data Visits { value: u64 in Wrapping; }
+data Visits { value: u64 in |numeric_policy|::Wrapping; }
 machine path(value: @OrdinaryPath, visits: @mutable Visits) -> u64 {
     visits.value = visits.value + 1;
     7
@@ -12,7 +13,7 @@ machine build(builder: @mutable BuildPlan) {
     let schema: ProductTypeSchema = BuildDeclarations::schema(@builder.declarations, "|payload|::Packet");
     let provider: ProductProviderRef = BuildDeclarations::provider(@builder.declarations, "|payload|::Provider");
     let ordinary: OrdinaryPath = OrdinaryPath {};
-    let mutable visits: Visits = Visits { value: 0 as +Wrapping };
+    let mutable visits: Visits = Visits { value: 0 as + |numeric_policy|::Wrapping };
     let schema_path: @[u8] = ProductTypeSchema::path(@schema);
     let provider_path: @[u8] = ProductProviderRef::path(@provider);
     let ordinary_path: u64 = path(@ordinary, @mutable visits);

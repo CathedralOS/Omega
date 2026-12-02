@@ -56,5 +56,5 @@ machine main() reaches Console crashes? Trap {
     let external: u64 = ordinary::<boundary_step, unused>(37);
     transition margin == 34 && pure == 3 && external == 3 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

@@ -227,10 +227,10 @@ machine build(builder: @mutable BuildPlan) {
     .unwrap();
     std::fs::write(temporary.path().join("main.omg"), r"use {omega}/language/core/extent.omg;
 use {omega}/language/core/program_image.omg;
-machine entry(image: |extent|::Extent in |extent|::Extent::Granted, storage: |extent|::Extent in |extent|::Extent::Granted) reaches |program_image|::ProgramImage {
+machine entry(image: |extent|::Extent in |extent|::Extent::Granted, storage: |extent|::Extent in |extent|::Extent::Granted) reaches |program_image|::ProgramImage terminates? {
     let suffix: address = |program_image|::ProgramImage::retained_suffix_start();
     transition { _ -> retain(image, storage) }
-    machine retain(image: |extent|::Extent in |extent|::Extent::Granted, storage: |extent|::Extent in |extent|::Extent::Granted) {
+    machine retain(image: |extent|::Extent in |extent|::Extent::Granted, storage: |extent|::Extent in |extent|::Extent::Granted) terminates? {
         transition { _ -> retain(image, storage) }
     }
 }").unwrap();
@@ -355,10 +355,10 @@ machine build(b: @mutable BuildPlan) {
 public boundary trait ExternalState { machine step() reaches none; }
 public boundary trait Probe { machine sense() -> address reaches FOOTPRINT; }
 machine entry(image: |extent|::Extent in |extent|::Extent::Granted, storage: |extent|::Extent in |extent|::Extent::Granted)
-reaches Probe + ExternalState invokes Probe invokes ExternalState {
+reaches Probe + ExternalState invokes Probe invokes ExternalState terminates? {
     let observation: address = Probe::sense();
     transition { _ -> retain(image, storage) }
-    machine retain(image: |extent|::Extent in |extent|::Extent::Granted, storage: |extent|::Extent in |extent|::Extent::Granted) {
+    machine retain(image: |extent|::Extent in |extent|::Extent::Granted, storage: |extent|::Extent in |extent|::Extent::Granted) terminates? {
         transition { _ -> retain(image, storage) }
     }
 }";
@@ -407,7 +407,7 @@ machine build(b: @mutable BuildPlan) {
         temporary.path().join("main.omg"),
         r"use {omega}/language/core/extent.omg;
 public machine forward(first: |extent|::Extent in |extent|::Extent::Granted, second: |extent|::Extent in |extent|::Extent::Granted)
-reaches |extent|::ProgramStorageEntry invokes |extent|::ProgramStorageEntry crashes Trap crashes Abort {
+reaches |extent|::ProgramStorageEntry invokes |extent|::ProgramStorageEntry crashes? Trap crashes? Abort {
     |extent|::ProgramStorageEntry::enter(first, second);
 }",
     )
@@ -498,7 +498,7 @@ reaches |extent|::ProgramStorageEntry invokes |extent|::ProgramStorageEntry cras
 #[test]
 fn package_review_accepts_unselected_fixed_image_demand_and_refuses_selected_intrinsic() {
     let source = r"use {omega}/language/core/program_image.omg;
-public machine image_tail() -> address reaches |program_image|::ProgramImage crashes none {
+public machine image_tail() -> address reaches |program_image|::ProgramImage {
     |program_image|::ProgramImage::retained_suffix_start()
 }";
 

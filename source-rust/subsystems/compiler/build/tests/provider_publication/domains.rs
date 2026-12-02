@@ -365,7 +365,7 @@ fn placed_view_call_custody_publishes_checked_access_plan_layout_and_executes_ac
     .unwrap();
     let build = project.path().join("build.omg");
     let entry_source = format!(
-        "{source}\n\nmachine entry() crashes Trap {{\n    transition ram_original_backing() == 4109u64\n        && ram_borrow() == 41u32\n        && ram_indexed() == 4101u64\n        && ram_capture_only() == 41u32\n        && ram_capture_helper() == 4101u64\n        && ram_capture_return() == 4101u64\n    {{\n        true -> done(),\n        _ -> wrong()\n    }}\n    machine done() {{}}\n    machine wrong() {{ crash Trap; }}\n}}\n"
+        "{source}\n\nmachine entry() crashes? Trap {{\n    transition ram_original_backing() == 4109u64\n        && ram_borrow() == 41u32\n        && ram_indexed() == 4101u64\n        && ram_capture_only() == 41u32\n        && ram_capture_helper() == 4101u64\n        && ram_capture_return() == 4101u64\n    {{\n        true -> done(),\n        _ -> wrong()\n    }}\n    machine done() {{}}\n    machine wrong() crashes Trap {{ crash Trap; }}\n}}\n"
     );
     std::fs::write(project.path().join("main.omg"), entry_source).unwrap();
     std::fs::write(
@@ -597,7 +597,7 @@ machine build(builder: @mutable BuildPlan) {
                         _ -> wrong()
                     }}
                     machine done() {{}}
-                    machine wrong() {{ crash Trap; }}
+                    machine wrong() crashes Trap {{ crash Trap; }}
                 }}
                 "#
             ),
