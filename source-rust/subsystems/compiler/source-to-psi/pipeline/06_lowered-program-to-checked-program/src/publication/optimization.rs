@@ -370,6 +370,30 @@ fn protected_values(
             }
         }
     }
+    for (_, contract) in tables.collection_contracts.iter() {
+        if let Some(length) = contract.collection_length {
+            protected.insert(length);
+        }
+        if let Some(extent) = &contract.extent {
+            extent.visit_value_ids(|id| {
+                protected.insert(id);
+                true
+            });
+        }
+        for &actual in &contract.scalar_actuals {
+            protected.insert(actual);
+        }
+        for clause in &contract.requires {
+            clause.visit_value_ids(|id| {
+                protected.insert(id);
+            });
+        }
+        for clause in &contract.ensures {
+            clause.visit_value_ids(|id| {
+                protected.insert(id);
+            });
+        }
+    }
     for coercion in &scalar_qualifications.coercions {
         if coercion.machine == machine.id {
             protected.insert(coercion.source);

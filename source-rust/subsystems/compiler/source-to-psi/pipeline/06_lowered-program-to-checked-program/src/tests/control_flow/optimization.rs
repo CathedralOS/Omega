@@ -217,3 +217,29 @@ fn proof_check_elision_folds_self_equality_to_true() {
     assert_eq!(record.selections(), &selection);
     assert_ne!(record.input_semantic(), record.output_semantic());
 }
+
+#[test]
+fn collection_contract_actuals_remain_protected_under_all_six_psi_passes() {
+    let source =
+        "machine read_twice(buf: @[u8], i: u64) -> u8 requires i < 1000u64, i + 1u64 < buf.length {
+        let j: u64 = i + 1u64;
+        let k: u64 = i + 1u64;
+        let a: u8 = buf[j];
+        let b: u8 = buf[k];
+        match a == b {
+            true -> a,
+            false -> b
+        }
+    }";
+    let all_six = PsiOptimizationSelections::new([
+        PsiOptimization::ControlFlowCleanup,
+        PsiOptimization::SparseConditionalConstantPropagation,
+        PsiOptimization::CopyPropagation,
+        PsiOptimization::GlobalValueNumbering,
+        PsiOptimization::DeadPureScalarElimination,
+        PsiOptimization::ProofCheckElision,
+    ])
+    .unwrap();
+    let selected = publish(source, all_six.clone()).unwrap();
+    assert_eq!(selected.artifact.optimization().selections(), &all_six);
+}
