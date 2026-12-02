@@ -9,7 +9,6 @@ import json
 import os
 import re
 from pathlib import Path
-import resource
 import struct
 import time
 import traceback
@@ -396,7 +395,11 @@ def run(work, vm, producer, realize, seconds):
     report = {'state': 'running', 'pid': os.getpid(), 'started': time.time(), 'stage': 'construction'}
 
     def checkpoint():
-        report['children_maxrss_kib'] = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+        if os.name == 'nt':
+            report['children_maxrss_kib'] = None
+        else:
+            import resource
+            report['children_maxrss_kib'] = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
         pending = work / 'result.json.tmp'
         pending.write_text(json.dumps(report, indent=2) + '\n')
         pending.replace(work / 'result.json')

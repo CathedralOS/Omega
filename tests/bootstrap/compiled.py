@@ -88,6 +88,21 @@ def reference(evaluator, source, payload=b"", timeout=None):
     return execute(evaluator, gamma_request(source, payload), timeout)
 
 
+def native_target():
+    """Return the host's native Gamma target name, or None if unsupported."""
+    import platform
+    system, machine = platform.system(), platform.machine()
+    if (system, machine) == ("Linux", "x86_64"):
+        return "linux"
+    if system == "Windows" and machine in ("AMD64", "x86_64"):
+        return "windows"
+    return None
+
+
+def native_extension():
+    return ".exe" if native_target() == "windows" else ".elf"
+
+
 def gamma_backend_source(target):
     """Read the complete Gamma compiler source for the requested target."""
     root = ROOT / "bootstrap/gamma/compiler"
@@ -95,6 +110,8 @@ def gamma_backend_source(target):
         backend = "alpha/alpha_backend.gamma"
     elif target == "linux":
         backend = "linux_x86_64/native.gamma"
+    elif target == "windows":
+        backend = "windows_x86_64/native.gamma"
     else:
         raise ValueError(f"unknown Gamma target {target!r}")
     return b"\n".join((root / name).read_bytes() for name in ("compiler.gamma", "frontend.gamma", backend))
@@ -112,9 +129,11 @@ def produce(compiler, source, artifact, seconds):
 
 
 def executable(artifact, target):
-    """Make a produced Linux ELF or Alpha tape runnable and return its path."""
+    """Make a produced native image or Alpha tape runnable and return its path."""
     if target == "linux":
         artifact.chmod(0o700)
+        return artifact
+    if target == "windows":
         return artifact
     if target == "alpha":
         program = artifact.with_suffix(".vm")
@@ -131,14 +150,14 @@ def gamma_program(host, runner, source, artifact, seconds):
     """
     if host == "gamma":
         return runner, gamma_request(source)
-    if host not in ("alpha", "linux"):
+    if host not in ("alpha", "linux", "windows"):
         raise ValueError(f"unknown Gamma host {host!r}")
     produce(runner, source, artifact, seconds)
     return executable(artifact, host), b""
 
 
 def compile_program(work, source, name="subject", *, compiler, realize=stamp):
-    tape = work / (name + (".tape" if realize is stamp else ".elf"))
+    tape = work / (name + (".tape" if realize is stamp else native_extension()))
     tape.write_bytes(compiler(source).compile())
     executable = work / name
     realize(tape, executable)
@@ -178,9 +197,9 @@ def controls(work, evaluator, compiler, realize=stamp, invalid=Invalid, *, secon
     cases = [*GAMMA_CASES, ("tagged frame slots 256 bytes apart", distant_pair, b"", (0, b"*")),
              ("forward calls with common prefixes", names, b"", (0, b"*")),
              ("names differing at the last byte of a keyword", lookalikes, b"", (0, b"*"))]
-    for label, text, payload, expected in cases:
+    for index, (label, text, payload, expected) in enumerate(cases):
         source = text.encode("ascii")
-        actual = execute(compile_program(work, source, compiler=compiler, realize=realize), payload, seconds)
+        actual = execute(compile_program(work, source, f"subject-{index}", compiler=compiler, realize=realize), payload, seconds)
         original = reference(evaluator, source, payload, seconds)
         assert actual == original == expected, (label, actual, original, expected)
     duplicate = names.encode("ascii") + b" (def prefix_y () Int 0)"
@@ -225,7 +244,7 @@ def customer(work, evaluator, producer, realize=stamp, *, seconds=None):
     support = pack("bootstrap/delta/compiler/support/support.gamma.sources", work / "support.bin")
     started = time.monotonic()
     compiler = compile_program(work, source, "delta", compiler=producer, realize=realize)
-    artifact = work / ("delta.tape" if realize is stamp else "delta.elf")
+    artifact = work / ("delta.tape" if realize is stamp else "delta" + native_extension())
     print(f"Delta customer: {len(source)} source bytes -> {artifact.stat().st_size} artifact bytes; compilation {time.monotonic()-started:.3f}s", flush=True)
     delta = b"(def main ((source Bytes)) Bytes (bytes_concat source source))\n"
     request = delta_request(delta, support)
@@ -262,7 +281,7 @@ def epsilon_customer(work, producer, realize=stamp, *, seconds=None):
     for label, request, expected in epsilon_observations(closure):
         actual = execute(executable, request, seconds)
         assert actual == expected, (label, actual, expected)
-    artifact = work / ("epsilon.tape" if realize is stamp else "epsilon.elf")
+    artifact = work / ("epsilon.tape" if realize is stamp else "epsilon" + native_extension())
     print(f"Epsilon customer: reconstructed bound {len(receipt)}-byte receipt in {elapsed:.3f}s; {artifact.stat().st_size} artifact bytes; exit, stdin, trap, reject and malformed-envelope observations passed", flush=True)
 
 
