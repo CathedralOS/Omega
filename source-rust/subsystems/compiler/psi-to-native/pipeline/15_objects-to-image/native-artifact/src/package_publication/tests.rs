@@ -25,11 +25,12 @@ impl Drop for PublicationDirectory {
     }
 }
 
-fn signed_executable(identifier: &str) -> Vec<u8> {
+fn signed_executable_for(target: target::NativeTarget, text: Vec<u8>, identifier: &str) -> Vec<u8> {
+    let size = text.len();
     let mut image = image::FinalImage::with_capacity(
-        target::NativeTarget::macos_arm64(),
+        target,
         image::FinalImageMemory {
-            text: 0xd65f_03c0u32.to_le_bytes().to_vec(),
+            text,
             ..Default::default()
         },
         image::FinalImageSymbolHandle::invalid(),
@@ -40,7 +41,7 @@ fn signed_executable(identifier: &str) -> Vec<u8> {
     image.symbol_table.entry_symbol = image.symbol_table.symbols.insert(image::FinalImageSymbol {
         name: "entry".into(),
         section: image::FinalImageSection::Text,
-        size: 4,
+        size,
         kind: native_object::SymbolKind::Function,
         ..Default::default()
     });
@@ -49,80 +50,96 @@ fn signed_executable(identifier: &str) -> Vec<u8> {
         .bytes
 }
 
+fn signed_executable(identifier: &str) -> Vec<u8> {
+    signed_executable_for(
+        target::NativeTarget::macos_arm64(),
+        0xd65f_03c0u32.to_le_bytes().to_vec(),
+        identifier,
+    )
+}
+
 #[test]
 fn package_publication_is_deterministic_and_binds_the_signed_identifier() {
-    let directory = PublicationDirectory::new();
-    let identifier = target::ApplicationIdentifier::new(b"org.omega.window-test").unwrap();
-    let executable = signed_executable(identifier.as_str());
-    let digest = executable_container_digest(&executable);
-    let publish = || {
-        publish_macos_application_package(
-            &directory.0,
-            "window_test",
-            &identifier,
-            &executable,
-            digest,
-        )
-        .unwrap()
-    };
-    let first = publish();
-    assert_eq!(
-        first.inner_executable_path().unwrap(),
-        directory
-            .0
-            .join("window_test.app/Contents/MacOS/window_test")
-    );
-    assert_eq!(
-        read(first.inner_executable_path().unwrap()).unwrap(),
-        executable
-    );
-    let plist_path = first.package_root().join("Contents/Info.plist");
-    let first_plist = read(&plist_path).unwrap();
-    assert_eq!(plist_identifier(&first_plist), Some(identifier.as_str()));
-    assert_eq!(first.components().len(), 2);
-    assert!(
-        !directory.0.join("window_test").exists(),
-        "no redundant flat output"
-    );
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
+    for (target, ret_instruction) in [
+        (
+            target::NativeTarget::macos_arm64(),
+            0xd65f_03c0u32.to_le_bytes().to_vec(),
+        ),
+        (target::NativeTarget::macos_x64(), vec![0xc3]),
+    ] {
+        let directory = PublicationDirectory::new();
+        let identifier = target::ApplicationIdentifier::new(b"org.omega.window-test").unwrap();
+        let executable = signed_executable_for(target, ret_instruction, identifier.as_str());
+        let digest = executable_container_digest(&executable);
+        let publish = || {
+            publish_macos_application_package(
+                &directory.0,
+                "window_test",
+                &identifier,
+                &executable,
+                digest,
+            )
+            .unwrap()
+        };
+        let first = publish();
         assert_eq!(
-            fs::metadata(first.inner_executable_path().unwrap())
-                .unwrap()
-                .permissions()
-                .mode()
-                & 0o777,
-            0o755
+            first.inner_executable_path().unwrap(),
+            directory
+                .0
+                .join("window_test.app/Contents/MacOS/window_test")
+        );
+        assert_eq!(
+            read(first.inner_executable_path().unwrap()).unwrap(),
+            executable
+        );
+        let plist_path = first.package_root().join("Contents/Info.plist");
+        let first_plist = read(&plist_path).unwrap();
+        assert_eq!(plist_identifier(&first_plist), Some(identifier.as_str()));
+        assert_eq!(first.components().len(), 2);
+        assert!(
+            !directory.0.join("window_test").exists(),
+            "no redundant flat output"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::metadata(first.inner_executable_path().unwrap())
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o755
+            );
+        }
+        assert_eq!(publish(), first);
+        assert_eq!(read(plist_path).unwrap(), first_plist);
+        assert!(first.has_consistent_package_evidence());
+        let mut changed = first.clone();
+        changed.application_identifier = target::ApplicationIdentifier::new(b"org.other").unwrap();
+        assert!(
+            !changed.has_consistent_package_evidence(),
+            "a changed identifier must fail the receipt replay"
+        );
+        let mut changed = first.clone();
+        changed.components.reverse();
+        assert!(
+            !changed.has_consistent_package_evidence(),
+            "reordered members must fail the receipt replay"
+        );
+        let mut changed = first.clone();
+        changed.package_root = directory.0.join("different.app");
+        assert!(
+            !changed.has_consistent_package_evidence(),
+            "a changed package root must fail the receipt replay"
+        );
+        let mut changed = first;
+        changed.executable_byte_count += 1;
+        assert!(
+            !changed.has_consistent_package_evidence(),
+            "an executable byte count that disagrees with its member must fail the replay"
         );
     }
-    assert_eq!(publish(), first);
-    assert_eq!(read(plist_path).unwrap(), first_plist);
-    assert!(first.has_consistent_package_evidence());
-    let mut changed = first.clone();
-    changed.application_identifier = target::ApplicationIdentifier::new(b"org.other").unwrap();
-    assert!(
-        !changed.has_consistent_package_evidence(),
-        "a changed identifier must fail the receipt replay"
-    );
-    let mut changed = first.clone();
-    changed.components.reverse();
-    assert!(
-        !changed.has_consistent_package_evidence(),
-        "reordered members must fail the receipt replay"
-    );
-    let mut changed = first.clone();
-    changed.package_root = directory.0.join("different.app");
-    assert!(
-        !changed.has_consistent_package_evidence(),
-        "a changed package root must fail the receipt replay"
-    );
-    let mut changed = first;
-    changed.executable_byte_count += 1;
-    assert!(
-        !changed.has_consistent_package_evidence(),
-        "an executable byte count that disagrees with its member must fail the replay"
-    );
 }
 
 #[test]

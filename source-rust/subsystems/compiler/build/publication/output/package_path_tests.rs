@@ -18,11 +18,12 @@ impl Drop for PublicationDirectory {
     }
 }
 
-fn signed_executable(identifier: &str) -> Vec<u8> {
+fn signed_executable(target: target::NativeTarget, text: Vec<u8>, identifier: &str) -> Vec<u8> {
+    let size = text.len();
     let mut image = image::FinalImage::with_capacity(
-        target::NativeTarget::macos_arm64(),
+        target,
         image::FinalImageMemory {
-            text: 0xd65f_03c0u32.to_le_bytes().to_vec(),
+            text,
             ..Default::default()
         },
         image::FinalImageSymbolHandle::invalid(),
@@ -33,7 +34,7 @@ fn signed_executable(identifier: &str) -> Vec<u8> {
     image.symbol_table.entry_symbol = image.symbol_table.symbols.insert(image::FinalImageSymbol {
         name: "entry".into(),
         section: image::FinalImageSection::Text,
-        size: 4,
+        size,
         kind: native_object::SymbolKind::Function,
         ..Default::default()
     });
@@ -98,206 +99,216 @@ fn rebuilt(
 
 #[test]
 fn package_path_requires_the_package_and_executable_receipts_to_agree() {
-    let directory = PublicationDirectory(
-        std::env::temp_dir().join(format!("omega-package-path-{}", std::process::id())),
-    );
-    std::fs::create_dir_all(&directory.0).unwrap();
-    let identifier = target::ApplicationIdentifier::new(b"org.omega.window-test").unwrap();
-    let executable = signed_executable(identifier.as_str());
-    let container = executable_container_digest(&executable);
-    let package = publish_macos_application_package(
-        &directory.0,
-        "window_test",
-        &identifier,
-        &executable,
-        container,
-    )
-    .unwrap();
-    let application = NativeApplicationMetadata {
-        name: Some("window_test".to_owned()),
-        identifier: Some(identifier.clone()),
-        ..Default::default()
-    };
-    let flat = || {
-        executable_receipt(
-            package.inner_executable_path().unwrap(),
-            executable.len(),
+    for (suffix, target, ret_instruction) in [
+        (
+            "arm64",
+            target::NativeTarget::macos_arm64(),
+            0xd65f_03c0u32.to_le_bytes().to_vec(),
+        ),
+        ("x64", target::NativeTarget::macos_x64(), vec![0xc3]),
+    ] {
+        let directory = PublicationDirectory(std::env::temp_dir().join(format!(
+            "omega-package-path-{suffix}-{}",
+            std::process::id()
+        )));
+        std::fs::create_dir_all(&directory.0).unwrap();
+        let identifier = target::ApplicationIdentifier::new(b"org.omega.window-test").unwrap();
+        let executable = signed_executable(target, ret_instruction, identifier.as_str());
+        let container = executable_container_digest(&executable);
+        let package = publish_macos_application_package(
+            &directory.0,
+            "window_test",
+            &identifier,
+            &executable,
             container,
         )
-    };
+        .unwrap();
+        let application = NativeApplicationMetadata {
+            name: Some("window_test".to_owned()),
+            identifier: Some(identifier.clone()),
+            ..Default::default()
+        };
+        let flat = || {
+            executable_receipt(
+                package.inner_executable_path().unwrap(),
+                executable.len(),
+                container,
+            )
+        };
 
-    let accepted = report(application.clone(), flat(), package.clone());
-    assert_eq!(
-        accepted.checked_native_package_path(),
-        Some(directory.0.join("window_test.app").as_path())
-    );
-    assert_eq!(
-        accepted.checked_native_executable_path(),
-        Some(
-            directory
-                .0
-                .join("window_test.app/Contents/MacOS/window_test")
-                .as_path()
-        )
-    );
-    assert_eq!(accepted.package_publication(), Some(&package));
-
-    let flat_only = CompletedProduct {
-        product: CompileProduct::NativeExecutable(Box::new(PublishedNativeProduct {
-            runtime_provisions: None,
-            executable: flat(),
-            package: None,
-            application: application.clone(),
-        })),
-        wrote_output: true,
-    };
-    assert_eq!(flat_only.checked_native_package_path(), None);
-    assert_eq!(flat_only.package_publication(), None);
-    assert_eq!(
-        flat_only.checked_native_executable_path(),
-        Some(
-            directory
-                .0
-                .join("window_test.app/Contents/MacOS/window_test")
-                .as_path()
-        )
-    );
-
-    let assert_refused = |product: CompletedProduct, reason: &str| {
+        let accepted = report(application.clone(), flat(), package.clone());
         assert_eq!(
-            product.checked_native_package_path(),
-            None,
-            "{reason}: checked_native_package_path must be None"
+            accepted.checked_native_package_path(),
+            Some(directory.0.join("window_test.app").as_path())
         );
         assert_eq!(
-            product.package_publication(),
-            None,
-            "{reason}: package_publication must be None"
+            accepted.checked_native_executable_path(),
+            Some(
+                directory
+                    .0
+                    .join("window_test.app/Contents/MacOS/window_test")
+                    .as_path()
+            )
         );
-        assert_eq!(
-            product.checked_native_executable_path(),
-            None,
-            "{reason}: checked_native_executable_path must be None"
-        );
-    };
+        assert_eq!(accepted.package_publication(), Some(&package));
 
-    let other_identifier = target::ApplicationIdentifier::new(b"org.other").unwrap();
-    let other_container = executable_container_digest(b"other bytes");
-    let mut reversed = package.components().to_vec();
-    reversed.reverse();
-    let refused: [(&str, NativePackagePublicationReceipt); 5] = [
-        (
-            "identifier",
-            rebuilt(
-                &package,
+        let flat_only = CompletedProduct {
+            product: CompileProduct::NativeExecutable(Box::new(PublishedNativeProduct {
+                runtime_provisions: None,
+                executable: flat(),
+                package: None,
+                application: application.clone(),
+            })),
+            wrote_output: true,
+        };
+        assert_eq!(flat_only.checked_native_package_path(), None);
+        assert_eq!(flat_only.package_publication(), None);
+        assert_eq!(
+            flat_only.checked_native_executable_path(),
+            Some(
+                directory
+                    .0
+                    .join("window_test.app/Contents/MacOS/window_test")
+                    .as_path()
+            )
+        );
+
+        let assert_refused = |product: CompletedProduct, reason: &str| {
+            assert_eq!(
+                product.checked_native_package_path(),
                 None,
-                Some(other_identifier.clone()),
+                "{reason}: checked_native_package_path must be None"
+            );
+            assert_eq!(
+                product.package_publication(),
                 None,
+                "{reason}: package_publication must be None"
+            );
+            assert_eq!(
+                product.checked_native_executable_path(),
                 None,
-                None,
+                "{reason}: checked_native_executable_path must be None"
+            );
+        };
+
+        let other_identifier = target::ApplicationIdentifier::new(b"org.other").unwrap();
+        let other_container = executable_container_digest(b"other bytes");
+        let mut reversed = package.components().to_vec();
+        reversed.reverse();
+        let refused: [(&str, NativePackagePublicationReceipt); 5] = [
+            (
+                "identifier",
+                rebuilt(
+                    &package,
+                    None,
+                    Some(other_identifier.clone()),
+                    None,
+                    None,
+                    None,
+                ),
             ),
-        ),
-        (
-            "member order",
-            rebuilt(&package, None, None, None, None, Some(reversed)),
-        ),
-        (
-            "root",
-            rebuilt(
-                &package,
-                Some(directory.0.join("different.app")),
-                None,
-                None,
-                None,
-                None,
+            (
+                "member order",
+                rebuilt(&package, None, None, None, None, Some(reversed)),
             ),
-        ),
-        (
-            "executable byte count",
-            rebuilt(&package, None, None, None, Some(executable.len() + 1), None),
-        ),
-        (
-            "container digest",
-            rebuilt(&package, None, None, Some(other_container), None, None),
-        ),
-    ];
-    for (mutation, receipt) in refused {
-        assert!(
-            !CompletedProduct::package_is_consistent(&application, &flat(), &receipt),
-            "package_is_consistent must reject a package receipt with a changed {mutation}"
+            (
+                "root",
+                rebuilt(
+                    &package,
+                    Some(directory.0.join("different.app")),
+                    None,
+                    None,
+                    None,
+                    None,
+                ),
+            ),
+            (
+                "executable byte count",
+                rebuilt(&package, None, None, None, Some(executable.len() + 1), None),
+            ),
+            (
+                "container digest",
+                rebuilt(&package, None, None, Some(other_container), None, None),
+            ),
+        ];
+        for (mutation, receipt) in refused {
+            assert!(
+                !CompletedProduct::package_is_consistent(&application, &flat(), &receipt),
+                "package_is_consistent must reject a package receipt with a changed {mutation}"
+            );
+            assert_refused(
+                report(application.clone(), flat(), receipt),
+                &format!("a package receipt with a changed {mutation} must not surface"),
+            );
+        }
+
+        let elsewhere = executable_receipt(
+            Path::new("elsewhere").to_path_buf(),
+            executable.len(),
+            container,
         );
+        assert!(!CompletedProduct::package_is_consistent(
+            &application,
+            &elsewhere,
+            &package
+        ));
         assert_refused(
-            report(application.clone(), flat(), receipt),
-            &format!("a package receipt with a changed {mutation} must not surface"),
+            report(application.clone(), elsewhere, package.clone()),
+            "a flat receipt naming another executable path must not bind the package",
+        );
+        let other_executable = executable_receipt(
+            package.inner_executable_path().unwrap(),
+            executable.len(),
+            other_container,
+        );
+        assert!(!CompletedProduct::package_is_consistent(
+            &application,
+            &other_executable,
+            &package
+        ));
+        assert_refused(
+            report(application.clone(), other_executable, package.clone()),
+            "a flat receipt for different bytes must not bind the package",
+        );
+        let other_size = executable_receipt(
+            package.inner_executable_path().unwrap(),
+            executable.len() + 1,
+            container,
+        );
+        assert!(!CompletedProduct::package_is_consistent(
+            &application,
+            &other_size,
+            &package
+        ));
+        assert_refused(
+            report(application.clone(), other_size, package.clone()),
+            "a flat receipt with another byte count must not bind the package",
+        );
+        let unnamed = NativeApplicationMetadata {
+            name: None,
+            ..application.clone()
+        };
+        assert!(!CompletedProduct::package_is_consistent(
+            &unnamed,
+            &flat(),
+            &package
+        ));
+        assert_refused(
+            report(unnamed, flat(), package.clone()),
+            "a report without the retained application name exposes no package",
+        );
+        let other_app_id = NativeApplicationMetadata {
+            identifier: Some(other_identifier),
+            ..application
+        };
+        assert!(!CompletedProduct::package_is_consistent(
+            &other_app_id,
+            &flat(),
+            &package
+        ));
+        assert_refused(
+            report(other_app_id, flat(), package),
+            "a report with a different retained application identifier exposes no package",
         );
     }
-
-    let elsewhere = executable_receipt(
-        Path::new("elsewhere").to_path_buf(),
-        executable.len(),
-        container,
-    );
-    assert!(!CompletedProduct::package_is_consistent(
-        &application,
-        &elsewhere,
-        &package
-    ));
-    assert_refused(
-        report(application.clone(), elsewhere, package.clone()),
-        "a flat receipt naming another executable path must not bind the package",
-    );
-    let other_executable = executable_receipt(
-        package.inner_executable_path().unwrap(),
-        executable.len(),
-        other_container,
-    );
-    assert!(!CompletedProduct::package_is_consistent(
-        &application,
-        &other_executable,
-        &package
-    ));
-    assert_refused(
-        report(application.clone(), other_executable, package.clone()),
-        "a flat receipt for different bytes must not bind the package",
-    );
-    let other_size = executable_receipt(
-        package.inner_executable_path().unwrap(),
-        executable.len() + 1,
-        container,
-    );
-    assert!(!CompletedProduct::package_is_consistent(
-        &application,
-        &other_size,
-        &package
-    ));
-    assert_refused(
-        report(application.clone(), other_size, package.clone()),
-        "a flat receipt with another byte count must not bind the package",
-    );
-    let unnamed = NativeApplicationMetadata {
-        name: None,
-        ..application.clone()
-    };
-    assert!(!CompletedProduct::package_is_consistent(
-        &unnamed,
-        &flat(),
-        &package
-    ));
-    assert_refused(
-        report(unnamed, flat(), package.clone()),
-        "a report without the retained application name exposes no package",
-    );
-    let other_app_id = NativeApplicationMetadata {
-        identifier: Some(other_identifier),
-        ..application
-    };
-    assert!(!CompletedProduct::package_is_consistent(
-        &other_app_id,
-        &flat(),
-        &package
-    ));
-    assert_refused(
-        report(other_app_id, flat(), package),
-        "a report with a different retained application identifier exposes no package",
-    );
 }
