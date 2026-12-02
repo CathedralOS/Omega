@@ -15,9 +15,6 @@ pub(crate) mod call_identity;
 pub(crate) mod callable_inference;
 pub(crate) mod conformance_blocks;
 pub(crate) mod domain_establishment;
-#[cfg(test)]
-mod domain_exposure_tests;
-pub(crate) mod domain_operator_homes;
 pub(crate) mod evidence_forwardings;
 
 pub(crate) mod machine_parameter_requirements;
@@ -51,25 +48,6 @@ pub(crate) const ANY_DECLARATION_LOOKUP_KINDS: &[symbols::SymbolKind] = &[
     symbols::SymbolKind::ConformanceParameter,
     symbols::SymbolKind::WireSchema,
 ];
-
-/*
-    Move every top-level operator into its exact domain's operator family.
-    Runs before symbol assignment.
-*/
-pub(crate) fn select_operator_homes(lowerer: &mut Lowerer) -> Result<(), Vec<Diagnostic>> {
-    let selection = lowerer.constant_selection.as_ref().ok_or_else(|| {
-        vec![
-            Diagnostic::error("operator homes lost the prepared declaration selector")
-                .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect),
-        ]
-    })?;
-    domain_operator_homes::normalize_domain_operator_homes(
-        &mut lowerer.symbol_resolved_trees,
-        selection,
-    )
-    .map_err(|diagnostic| vec![diagnostic])?;
-    Ok(())
-}
 
 /*
     Record the authored-selection ledger: one exact occurrence per authored

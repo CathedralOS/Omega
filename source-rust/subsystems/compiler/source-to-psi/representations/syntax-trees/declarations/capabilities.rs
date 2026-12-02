@@ -3,27 +3,6 @@ use crate::item::*;
 #[derive(
     Debug,
     Clone,
-    Default,
-    syntax_trees_derive::SyntaxEquivalent,
-    syntax_trees_derive::SyntaxRelocate,
-    record_storage::Record,
-)]
-pub struct OperatorDefinition {
-    pub is_public: bool,
-    pub is_boundary: bool,
-    pub name: HandleSpan<Identifier>,
-    pub lifetime_parameters: Vec<Identifier>,
-    pub type_parameters: HandleSpan<TypeParameter>,
-    pub parameters: HandleSpan<StateParameterHandle>,
-    pub return_type: crate::types::TypeReferenceHandle,
-    pub contracts: HandleSpan<CapabilityContract>,
-    pub spelling: Option<OperatorSpelling>,
-    pub token_count: usize,
-}
-
-#[derive(
-    Debug,
-    Clone,
     syntax_trees_derive::SyntaxEquivalent,
     syntax_trees_derive::SyntaxRelocate,
     record_storage::Record,

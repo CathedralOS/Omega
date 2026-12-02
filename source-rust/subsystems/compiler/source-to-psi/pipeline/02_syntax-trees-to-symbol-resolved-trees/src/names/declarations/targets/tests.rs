@@ -374,35 +374,6 @@ fn file_qualified_calls_and_value_receivers_have_distinct_owners() {
     }
 }
 
-/*
-    `operator kit::combine` stores the joined path. `kit.combine()` asks
-    the module receiver for that spelling and keeps the operator itself.
-*/
-#[test]
-fn module_receiver_call_resolves_a_qualified_operator() {
-    let call = resolved_call_in(
-        "kit",
-        r#"
-        operator kit::combine(left: i32, right: i32) -> i32;
-        machine caller() -> i32 { kit.combine() }
-        "#,
-        "combine",
-    );
-    assert!(call.target_symbol.is_valid());
-    assert_eq!(call.symbols_kind, SymbolKind::Operator);
-    assert_eq!(call.state_name, "kit::combine");
-}
-
-#[test]
-fn file_qualified_call_selects_its_operator() {
-    let call = resolved_file_call(
-        "operator combine(left: i32, right: i32) -> i32;",
-        "|kit|::combine",
-    );
-    assert_eq!(call.symbols_kind, SymbolKind::Operator);
-    assert_eq!(call.state_name, "combine");
-}
-
 #[test]
 fn file_qualified_call_selects_its_proposition() {
     let call = resolved_file_call(

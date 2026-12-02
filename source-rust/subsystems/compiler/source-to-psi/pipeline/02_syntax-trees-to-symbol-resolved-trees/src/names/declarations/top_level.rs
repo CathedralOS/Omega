@@ -38,7 +38,6 @@ mod domains;
 mod machines;
 mod mathematical;
 mod measures;
-mod operators;
 mod propositions;
 mod traits;
 mod type_aliases;
@@ -54,7 +53,6 @@ use crate::names::top_level::data::assign_data_symbols;
 use crate::names::top_level::domains::assign_domain_symbols;
 use crate::names::top_level::machines::assign_machine_symbols;
 use crate::names::top_level::mathematical::assign_mathematical_symbols;
-use crate::names::top_level::operators::assign_root_operator_symbols;
 use crate::names::top_level::propositions::assign_proposition_symbols;
 use crate::names::top_level::traits::assign_trait_symbols;
 use crate::source_resolved::data::MachineParameterContract;
@@ -168,7 +166,6 @@ pub(in crate::names) fn assign_top_level_symbols(
     diagnostics.extend(assign_machine_symbols(program, symbols));
     assign_proposition_symbols(program, symbols);
     assign_mathematical_symbols(program, symbols);
-    assign_root_operator_symbols(program, symbols);
     measures::assign_measure_symbols(program, symbols);
     diagnostics.extend(assign_trait_symbols(program, symbols));
 

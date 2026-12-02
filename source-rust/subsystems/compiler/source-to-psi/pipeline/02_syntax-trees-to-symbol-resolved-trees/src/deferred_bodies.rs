@@ -542,17 +542,6 @@ impl DeferredResolvedFrontier {
                 }
             }
         }
-        for operator in self.trees.operators.iter() {
-            if !operator.is_boundary {
-                continue;
-            }
-            for param in self.trees.state_parameters(operator.parameters) {
-                collect_type_head_symbols(&self.trees, &param.type_reference, &mut demanded_types);
-            }
-            if let Some(return_type) = &operator.return_type {
-                collect_type_head_symbols(&self.trees, return_type, &mut demanded_types);
-            }
-        }
 
         let type_head_symbol =
             |reference: &crate::source_resolved::types::TypeReference| -> Option<SymbolHandle> {
@@ -682,26 +671,6 @@ impl DeferredResolvedFrontier {
                 if same_source || parent_demanded {
                     push_pending(machine.symbol);
                 }
-            }
-        }
-
-        for operator in self.trees.operators.iter() {
-            if !is_pending(operator.symbol) {
-                continue;
-            }
-            let in_subject = symbols
-                .symbol_provenance_source_span(operator.symbol)
-                .is_some_and(|span| subject_sources.contains(&span.source_id));
-            let operand_demanded =
-                self.trees
-                    .state_parameters(operator.parameters)
-                    .iter()
-                    .any(|param| {
-                        type_head_symbol(&param.type_reference)
-                            .is_some_and(|sym| demanded_types.contains(&sym))
-                    });
-            if in_subject || operand_demanded {
-                push_pending(operator.symbol);
             }
         }
 
@@ -970,7 +939,6 @@ fn append_generated_declarations(
     for &item in syntax.root_item_handles().iter().skip(frontier) {
         crate::lowering::item::lower_item(lowerer, syntax, item).map_err(|error| vec![error])?;
     }
-    crate::selections::select_operator_homes(lowerer)?;
     crate::names::assign_declarations(lowerer, syntax)
 }
 

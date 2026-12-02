@@ -8,11 +8,11 @@ use crate::item::{
     DataField, DataMember, DataVariant, DomainAliasDefinition, DomainDefinition,
     GenericConformanceBound, Item, Machine, MachineParameterContract, MathematicalDefinition,
     MathematicalDefinitionBody, MathematicalParameterNode, MathematicalTypeHandle,
-    MathematicalTypeNode, MeasureDefinition, OperatorDefinition, PackageDeclaration, ProofFact,
-    ProofMembershipFact, PropositionBody, PropositionDefinition, PropositionParameterSignature,
-    QuotientDefinition, QuotientEquivalenceSelection, SatisfiesClause, StateParameterHandle,
-    StateParameterNode, StateSignature, TraitDefinition, TraitRefinementClause, TypeParameter,
-    TypeParameterKind, UseItem,
+    MathematicalTypeNode, MeasureDefinition, PackageDeclaration, ProofFact, ProofMembershipFact,
+    PropositionBody, PropositionDefinition, PropositionParameterSignature, QuotientDefinition,
+    QuotientEquivalenceSelection, SatisfiesClause, StateParameterHandle, StateParameterNode,
+    StateSignature, TraitDefinition, TraitRefinementClause, TypeParameter, TypeParameterKind,
+    UseItem,
 };
 use crate::types::TypeReferenceHandle;
 use arena::{Handle, HandleSpan};
@@ -565,12 +565,8 @@ impl SyntaxCopy<'_> {
                 classification: domain.classification,
                 predicate_presence: domain.predicate_presence,
                 facts: self.copy_domain_fact_span(other, domain.facts),
-                operators: self.copy_operator_definition_span(other, domain.operators),
             }),
             Item::Measure(measure) => Item::Measure(self.copy_measure_definition(other, measure)),
-            Item::Operator(operator) => {
-                Item::Operator(self.copy_operator_definition(other, operator))
-            }
             Item::Package(package) => Item::Package(PackageDeclaration {
                 path: self.copy_item_identifier_span(other, package.path),
             }),
@@ -670,25 +666,6 @@ impl SyntaxCopy<'_> {
         }
     }
 
-    fn copy_operator_definition(
-        &mut self,
-        other: &SyntaxTrees,
-        operator: &OperatorDefinition,
-    ) -> OperatorDefinition {
-        OperatorDefinition {
-            is_public: operator.is_public,
-            is_boundary: operator.is_boundary,
-            name: self.copy_item_identifier_span(other, operator.name),
-            lifetime_parameters: operator.lifetime_parameters.clone(),
-            type_parameters: self.copy_type_parameter_span(other, operator.type_parameters),
-            parameters: self.copy_state_parameter_handle_span(other, operator.parameters),
-            return_type: self.copy_type_reference_handle(other, operator.return_type),
-            contracts: self.copy_capability_contract_span(other, operator.contracts),
-            spelling: operator.spelling,
-            token_count: operator.token_count,
-        }
-    }
-
     fn copy_measure_definition(
         &mut self,
         other: &SyntaxTrees,
@@ -717,18 +694,6 @@ impl SyntaxCopy<'_> {
             body: self.copy_expression_handle_list(other, measure.body),
             token_count: measure.token_count,
         }
-    }
-
-    fn copy_operator_definition_span(
-        &mut self,
-        other: &SyntaxTrees,
-        span: HandleSpan<OperatorDefinition>,
-    ) -> HandleSpan<OperatorDefinition> {
-        self.copy_mapped_span(
-            other.items.operators(span),
-            |this, operator| this.copy_operator_definition(other, operator),
-            |this, operator| this.items.append_operator(operator),
-        )
     }
 
     /// Both a machine declaration and a callable signature introduce a lexical telescope.

@@ -791,10 +791,6 @@ mod compiler_machine_tests {
         };
         let entry = trees.machine_state(*entry);
         assert_eq!(trees.state_parameters(entry.parameters).len(), 1);
-        assert!(
-            trees.operators.is_empty(),
-            "no partial operator header survives"
-        );
     }
 
     const BYTE_OBSERVATION: &str = include_str!(concat!(
@@ -823,7 +819,6 @@ mod compiler_machine_tests {
                     source_declarations::TerminationGuarantee::Terminates { ref premises }
                 ) if premises.is_empty()));
         }
-        assert!(trees.operators.is_empty());
     }
 
     #[test]
@@ -1000,7 +995,6 @@ mod compiler_machine_tests {
             let entry = trees.machine_state(*entry);
             assert_eq!(trees.state_parameters(entry.parameters).len(), arity);
             assert!(entry.return_type.is_some());
-            assert!(trees.operators.is_empty());
         }
     }
 

@@ -121,7 +121,6 @@ impl SeededTypingBase {
             domain_definitions,
             machines,
             measures,
-            operators,
             propositions,
             mathematical_definitions,
             traits,
@@ -665,7 +664,6 @@ fn resolved_root_prefix_is_retained(
         domain_definitions,
         machines,
         measures,
-        operators,
         propositions,
         mathematical_definitions,
         traits,
@@ -681,7 +679,6 @@ fn retained_declaration_families_are_exact(
     candidate.type_aliases == base.type_aliases
         && candidate.domain_definitions == base.domain_definitions
         && candidate.measures == base.measures
-        && candidate.operators == base.operators
         && candidate.propositions == base.propositions
         && candidate.mathematical_definitions == base.mathematical_definitions
         && candidate.conformances == base.conformances

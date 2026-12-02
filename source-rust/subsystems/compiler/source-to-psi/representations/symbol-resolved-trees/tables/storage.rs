@@ -1,8 +1,7 @@
 //! Owned arenas for declarations, types, expressions and statements.
 
 use crate::{
-    data, domain, expression, mathematical, operator, proposition, signature, state, statement,
-    types, wire,
+    data, domain, expression, mathematical, proposition, signature, state, statement, types, wire,
 };
 use arena::{Arena, Handle};
 #[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
@@ -17,7 +16,6 @@ pub struct SymbolResolvedDeclarationStorage {
     pub(crate) proof_fact_source_spans: Vec<Option<source_text::SourceSpan>>,
     pub domain_path_members: Arena<crate::source_resolved::name::DiagnosticName>,
     pub operator_path_members: Arena<crate::source_resolved::name::DiagnosticName>,
-    pub operator_definitions: Arena<operator::OperatorDefinition>,
     pub proposition_binders: Arena<proposition::PropositionBinder>,
     pub mathematical_types: Arena<mathematical::MathematicalType>,
     pub mathematical_parameters: Arena<mathematical::MathematicalParameter>,

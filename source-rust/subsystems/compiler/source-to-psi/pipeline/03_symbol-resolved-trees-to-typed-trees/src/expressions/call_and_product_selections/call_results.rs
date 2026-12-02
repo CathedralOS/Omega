@@ -38,12 +38,6 @@ pub(crate) fn declared_call_return(
                         .and_then(|signature| signature.return_type.as_ref())
                 })
             }),
-        SymbolKind::Operator => program
-            .operators
-            .iter()
-            .find(|operator| operator.symbol == target)?
-            .return_type
-            .as_ref(),
         _ => None,
     }
 }
@@ -60,12 +54,6 @@ pub(crate) fn declared_call_type_parameters(
             .machine(program.symbols.get(target).parent)
             .map(|machine| program.machine_type_parameters(machine))
             .unwrap_or_default(),
-        SymbolKind::Operator => program
-            .operators
-            .iter()
-            .find(|operator| operator.symbol == target)
-            .map(|operator| program.data_type_parameters(operator.type_parameters))
-            .unwrap_or_default(),
         _ => &[],
     }
 }
@@ -80,12 +68,6 @@ pub(crate) fn declared_call_parameters(
     match program.symbols.get(target).kind {
         SymbolKind::State => declared_call_state(program, target)
             .map(|state| program.state_parameters(state.parameters))
-            .unwrap_or_default(),
-        SymbolKind::Operator => program
-            .operators
-            .iter()
-            .find(|operator| operator.symbol == target)
-            .map(|operator| program.state_parameters(operator.parameters))
             .unwrap_or_default(),
         _ => &[],
     }

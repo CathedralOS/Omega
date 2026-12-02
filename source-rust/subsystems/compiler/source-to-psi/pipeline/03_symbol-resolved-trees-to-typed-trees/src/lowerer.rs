@@ -9,7 +9,6 @@ use crate::declarations::items::data::lower_data_definition;
 use crate::declarations::items::domain::lower_domain_definition;
 use crate::declarations::items::machine::{lower_machine, settle_satisfied_declarations_from};
 use crate::declarations::items::mathematical::lower_mathematical_definition;
-use crate::declarations::items::operator::lower_operator_definition;
 use crate::declarations::items::proposition::lower_proposition_definition;
 use crate::declarations::items::trait_definition::lower_trait_definition;
 use crate::declarations::items::type_aliases::lower_type_alias_definition;
@@ -98,7 +97,6 @@ pub(crate) struct TypingCohort<'completed> {
     pub(crate) mathematical_definitions: usize,
     pub(crate) machines: usize,
     pub(crate) measures: usize,
-    pub(crate) operators: usize,
     pub(crate) traits: usize,
     pub(crate) conformances: usize,
     pub(crate) wire_schemas: usize,
@@ -132,7 +130,6 @@ impl<'completed> TypingCohort<'completed> {
             mathematical_definitions: resolved.mathematical_definitions.len(),
             machines: resolved.machines.len(),
             measures: resolved.measures.len(),
-            operators: resolved.operators.len(),
             traits: resolved.traits.len(),
             conformances: resolved.conformances.len(),
             wire_schemas: resolved.wire_schemas.len(),
@@ -201,7 +198,6 @@ impl<'completed> TypingCohort<'completed> {
             && self.mathematical_definitions == 0
             && self.machines == 0
             && self.measures == 0
-            && self.operators == 0
             && self.traits == 0
             && self.conformances == 0
             && self.wire_schemas == 0
@@ -274,13 +270,6 @@ impl<'completed> TypingCohort<'completed> {
                 .const_declarations()
                 .iter()
                 .skip(self.const_declarations)
-                .map(|item| item.symbol),
-        );
-        symbols.extend(
-            program
-                .operators()
-                .iter()
-                .skip(self.operators)
                 .map(|item| item.symbol),
         );
         symbols.extend(
@@ -456,14 +445,6 @@ pub(crate) fn type_resolved_cohort(
         let measure =
             crate::declarations::items::measure::lower_measure_definition(lowerer, measure)?;
         lowerer.typed_trees.push_measure(measure);
-    }
-    for operator in source.operators.iter().skip(cohort.operators) {
-        lowerer.typed_trees.begin_declaration_output();
-        let operator = lowerer
-            .with_type_reference_exposure(declaration_exposure(operator.is_public), |lowerer| {
-                lower_operator_definition(lowerer, operator)
-            })?;
-        lowerer.typed_trees.push_operator(operator);
     }
     for wire_schema in source.wire_schemas.iter().skip(cohort.wire_schemas) {
         lowerer.typed_trees.begin_declaration_output();
@@ -722,7 +703,6 @@ pub(crate) fn close_typed_cohort(
                 .types
                 .generic_application_origins
                 .len()
-        && cohort.operators == lowerer.source_trees.operators.len()
         && cohort.data_definitions == lowerer.source_trees.data_definitions.len())
     {
         validate_computed_arguments(lowerer.source_trees)?;

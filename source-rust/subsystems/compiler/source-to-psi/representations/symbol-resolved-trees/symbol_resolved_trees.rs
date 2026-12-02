@@ -157,9 +157,7 @@ pub use declaration_selection::{
     AuthoredDeclarationSelectionSuffixRebaseError, AuthoredDeclarationSelectionTarget,
     AuthoredDeclarationSelections,
 };
-pub use declarations::{
-    constant, data, domain, measure, operator, trait_definition, type_aliases, wire,
-};
+pub use declarations::{constant, data, domain, measure, trait_definition, type_aliases, wire};
 pub use evidence::{mathematical, proposition};
 pub use names::name;
 pub use type_system::types;

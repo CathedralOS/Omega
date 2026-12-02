@@ -1,9 +1,7 @@
 //! Ordered top-level declarations and machine roots.
 use crate::constant::ConstDeclaration;
 use crate::trait_definition::TraitDefinition;
-use crate::{
-    OrderedRootArena, machine_declarations, mathematical, measure, operator, proposition, wire,
-};
+use crate::{OrderedRootArena, machine_declarations, mathematical, measure, proposition, wire};
 #[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
 pub struct SymbolResolvedRoots {
     pub const_declarations: OrderedRootArena<crate::source_resolved::constant::ConstDeclaration>,
@@ -11,7 +9,6 @@ pub struct SymbolResolvedRoots {
     pub domain_definitions: OrderedRootArena<crate::source_resolved::domain::DomainDefinition>,
     pub machines: machine_declarations::MachineDeclarations,
     pub measures: OrderedRootArena<measure::MeasureDefinition>,
-    pub operators: OrderedRootArena<operator::OperatorDefinition>,
     pub propositions: OrderedRootArena<proposition::PropositionDefinition>,
     pub mathematical_definitions: OrderedRootArena<mathematical::MathematicalDefinition>,
     pub traits: OrderedRootArena<crate::source_resolved::trait_definition::TraitDefinition>,
@@ -37,7 +34,6 @@ impl SymbolResolvedRoots {
         data_definitions: OrderedRootArena<crate::source_resolved::data::DataDefinition>,
         domain_definitions: OrderedRootArena<crate::source_resolved::domain::DomainDefinition>,
         machines: OrderedRootArena<crate::source_resolved::machine::Machine>,
-        operators: OrderedRootArena<operator::OperatorDefinition>,
         traits: OrderedRootArena<crate::source_resolved::trait_definition::TraitDefinition>,
     ) -> Self {
         Self {
@@ -46,7 +42,6 @@ impl SymbolResolvedRoots {
             domain_definitions,
             machines: machines.into(),
             measures: OrderedRootArena::default(),
-            operators,
             propositions: OrderedRootArena::default(),
             mathematical_definitions: OrderedRootArena::default(),
             traits,

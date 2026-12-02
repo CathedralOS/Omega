@@ -316,8 +316,7 @@ pub(in crate::names) fn owner_parameters(
             type_aliases,
             domain_definitions,
             traits,
-            conformances,
-            operators
+            conformances
         );
         if let Some(definition) = program
             .mathematical_definitions

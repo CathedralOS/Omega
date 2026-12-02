@@ -246,12 +246,6 @@ fn authored_spelling_parameters(
         Item::Machine(machine) if machine.spelling == Some(spelling) => {
             Some(machine_parameter_types(syntax, machine))
         }
-        Item::Operator(operator) if operator.spelling == Some(spelling) => Some(vec![None, None]),
-        Item::Domain(domain) => syntax_items(syntax)
-            .operators(domain.operators)
-            .iter()
-            .any(|operator| operator.spelling == Some(spelling))
-            .then(|| vec![None, None]),
         Item::Trait(trait_definition) => syntax_items(syntax)
             .state_signatures(trait_definition.machines)
             .iter()

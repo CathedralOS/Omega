@@ -58,11 +58,9 @@ use crate::source_resolved::name::DiagnosticName;
 use crate::source_resolved::signature::StateParameter;
 use crate::source_resolved::types::TypeConstraint;
 use crate::source_resolved::types::TypeReference;
-use crate::source_symbols::JoinedPath;
 use arena::HandleSpan;
 use diagnostics::Diagnostic;
 use source_text::SourceSpan;
-use source_text::Span;
 use symbols::{SymbolHandle, SymbolKind};
 use syntax_trees::operator_spelling::OperatorSpelling;
 
@@ -110,33 +108,6 @@ pub(crate) fn reject_duplicate_direct_token_bindings(
                 .map(|spelling| machine_token_binding(program, machine, spelling))
         })
         .collect::<Vec<_>>();
-    let mut operator_bindings = program
-        .operators
-        .iter()
-        .filter(|operator| program.symbols.symbol_source_is_selected(operator.symbol))
-        .filter_map(|operator| {
-            operator
-                .spelling
-                .map(|spelling| operator_token_binding(program, operator, None, spelling))
-        })
-        .collect::<Vec<_>>();
-    for domain in program
-        .domain_definitions
-        .iter()
-        .filter(|domain| program.symbols.symbol_source_is_selected(domain.symbol))
-    {
-        operator_bindings.extend(
-            program
-                .operator_definitions(domain.operators)
-                .iter()
-                .filter(|operator| program.symbols.symbol_source_is_selected(operator.symbol))
-                .filter_map(|operator| {
-                    operator.spelling.map(|spelling| {
-                        operator_token_binding(program, operator, Some(domain), spelling)
-                    })
-                }),
-        );
-    }
     let mut bindings: Vec<TokenBinding<'_>> = Vec::new();
     let mut diagnostics = Vec::new();
     let mut pending = Vec::new();
@@ -172,29 +143,6 @@ pub(crate) fn reject_duplicate_direct_token_bindings(
             continue;
         }
         bindings.push(binding);
-    }
-    for binding in &operator_bindings {
-        if let Some(diagnostic) = binding.primitive_family_binding(program) {
-            diagnostics.push(diagnostic);
-            continue;
-        }
-        pending.extend(
-            bindings
-                .iter()
-                .filter(|earlier| earlier.needs_typed_comparison(program, binding))
-                .map(
-                    |earlier| crate::source_resolved::PendingTokenShapeComparison {
-                        earlier: earlier.symbol,
-                        later: binding.symbol,
-                    },
-                ),
-        );
-        if let Some(earlier) = bindings
-            .iter()
-            .find(|earlier| earlier.repeats(program, binding))
-        {
-            diagnostics.push(duplicate_diagnostic(binding, earlier));
-        }
     }
     if diagnostics.is_empty() {
         program.pending_token_shape_comparisons.extend(pending);
@@ -489,87 +437,6 @@ fn entry_parameters<'program>(
         return &[];
     };
     program.state_parameters(program.machine_state(*entry).parameters)
-}
-
-/*
-    Build the binding identity of a spelling-bearing `operator`-form
-    declaration: a classic `operator`, a `boundary operator`/`boundary
-    machine` requirement slot (both lower to the same operator record), or —
-    when `domain` is given — a member already homed into that domain's
-    operator family by `normalize_domain_operator_homes`.
-
-    The owner mirrors `binding_owner` for machines: a domain member takes its
-    domain (and carrier) as owner; a root `operator` with a qualified name
-    resolves its `Owner::` prefix through the same source-visible top-level
-    lookup a machine's `attached_data` uses, and a bare `operator + f` is a
-    free binding owned by its declaring module. Root operators whose owner
-    path names a domain were moved by `normalize_domain_operator_homes`
-    before this check runs, so the data-kind lookup is the whole residual
-    rule: trait and builtin owners, like unresolvable ones, stay invalid
-    symbols compared by their authored spelling.
-*/
-fn operator_token_binding<'program>(
-    program: &'program SymbolResolvedTrees,
-    operator: &'program crate::source_resolved::operator::OperatorDefinition,
-    domain: Option<&'program crate::source_resolved::domain::DomainDefinition>,
-    spelling: OperatorSpelling,
-) -> TokenBinding<'program> {
-    let members = program.operator_path_members(operator.name);
-    let leaf = members.last();
-    let name = members.joined_path();
-    let name_span = members.first().map_or_else(SourceSpan::default, |first| {
-        let first = first.source_span();
-        let last = leaf.expect("nonempty members").source_span();
-        SourceSpan::new(first.source_id, Span::new(first.span.start, last.span.end))
-    });
-    let (owner_spelling, owner) = match domain {
-        Some(domain) => (
-            domain.name.as_str().to_owned(),
-            BindingOwner::Domain {
-                domain: domain.symbol,
-            },
-        ),
-        None => {
-            let owner_members = &members[..members.len().saturating_sub(1)];
-            if owner_members.is_empty() {
-                (
-                    String::new(),
-                    BindingOwner::Module(program.symbols.symbol_module(operator.symbol)),
-                )
-            } else {
-                let owner_spelling = owner_members.joined_path();
-                let owner = program
-                    .symbols
-                    .find_top_level_by_name_and_kinds_from_source(
-                        &owner_spelling,
-                        &[SymbolKind::Data],
-                        owner_members
-                            .first()
-                            .map_or(name_span, |member| member.source_span()),
-                    )
-                    .unwrap_or_else(SymbolHandle::invalid);
-                (owner_spelling, BindingOwner::AttachedData(owner))
-            }
-        }
-    };
-    TokenBinding {
-        machine: None,
-        symbol: operator.symbol,
-        operand_types: program
-            .state_parameters(operator.parameters)
-            .iter()
-            .map(|parameter| &parameter.type_reference)
-            .collect(),
-        name,
-        name_span,
-        owner_spelling,
-        spelling,
-        owner,
-        operand_shape: ShapeNormalizer::new(program, operator.type_parameters)
-            .operand_shape(program.state_parameters(operator.parameters)),
-        operand_display: ShapeNormalizer::for_display(program, operator.type_parameters)
-            .operand_display(program.state_parameters(operator.parameters)),
-    }
 }
 
 /*

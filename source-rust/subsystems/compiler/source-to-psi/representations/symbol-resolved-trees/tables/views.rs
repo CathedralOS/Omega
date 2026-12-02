@@ -13,7 +13,7 @@ use crate::trait_definition::{TraitDefinition, TraitRequirement};
 use crate::types::TypeReference;
 use crate::{
     SymbolResolvedDeclarationStorage, SymbolResolvedTrees, data, domain, expression, mathematical,
-    operator, signature, state, statement, wire,
+    signature, state, statement, wire,
 };
 use arena::{Handle, HandleSpan};
 use source_text::SourceSpan;
@@ -135,13 +135,6 @@ impl SymbolResolvedTrees {
         span: HandleSpan<crate::source_resolved::name::DiagnosticName>,
     ) -> String {
         self.operator_path_members(span).joined_path()
-    }
-
-    pub fn operator_definitions(
-        &self,
-        span: HandleSpan<operator::OperatorDefinition>,
-    ) -> &[operator::OperatorDefinition] {
-        self.declarations().operator_definitions.span_or_empty(span)
     }
 
     pub fn measure_path_members(&self, span: HandleSpan<DiagnosticName>) -> &[DiagnosticName] {

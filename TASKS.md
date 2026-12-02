@@ -21,7 +21,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 - **OPERATOR-MACHINE-SUPPLY.** Run declared operations/premises; implement [identity](wiki/drafts/designs/index_identity.md) and [integer arithmetic](wiki/drafts/designs/computational_and_mathematical_integers.md).
   - Separate fixed identity from budgeted algebra proofs; carry generic evidence through specialization.
   - Implement `i`/`u`, exact math `/`, quotient/remainder and checked bridges; migrate existing integer-proof fixtures under the design's controls.
-  - Remove the root `operator` declaration from the [Rust parser](source-rust/subsystems/compiler/source-to-psi/pipeline/01_tokens-to-syntax-trees/src/declarations/items.rs) and its dependent representation once its source customers use machines. Lower `f64 in D` and `i32 in D` through their declared operators.
 
 ## Lowering, checker, and data-flow
 

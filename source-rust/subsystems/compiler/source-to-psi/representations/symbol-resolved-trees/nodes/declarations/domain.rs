@@ -21,7 +21,6 @@ pub struct DomainDefinition {
     pub classification: Option<language_core::DomainClassification>,
     pub predicate_presence: language_core::DomainPredicatePresence,
     pub facts: HandleSpan<ProofFact>,
-    pub operators: HandleSpan<crate::source_resolved::operator::OperatorDefinition>,
     pub semantic_id: semantic_vocabulary::SemanticDomainId,
     pub semantic_roles: source_declarations::DomainSemanticRoles,
     /// Authored core Content projections must be checked against their applied owner and algebra.

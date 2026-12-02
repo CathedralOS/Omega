@@ -102,13 +102,6 @@ pub(super) fn machine_symbol_seed<'name>(
     symbol_seed(SymbolKind::Machine, &machine.name, has_sources)
 }
 
-pub(super) fn operator_symbol_name(
-    program: &SymbolResolvedTrees,
-    operator: &crate::source_resolved::operator::OperatorDefinition,
-) -> String {
-    program.operator_path_string(operator.name)
-}
-
 pub(super) fn measure_symbol_name(
     program: &SymbolResolvedTrees,
     measure: &crate::source_resolved::measure::MeasureDefinition,
@@ -131,30 +124,5 @@ pub(super) fn measure_symbol_seed<'name>(
             },
         ),
         _ => (SymbolKind::Measure, SymbolNameRef::Borrowed(canonical_name)),
-    }
-}
-
-pub(super) fn operator_symbol_seed<'name>(
-    program: &SymbolResolvedTrees,
-    operator: &crate::source_resolved::operator::OperatorDefinition,
-    canonical_name: &'name str,
-    has_sources: bool,
-) -> SymbolSeed<'name> {
-    let source_name = program.operator_path_members(operator.name).last();
-    if has_sources && source_name.is_some_and(|name| name.is_source_backed()) {
-        (
-            SymbolKind::Operator,
-            SymbolNameRef::OwnedSource {
-                value: canonical_name,
-                source_span: source_name
-                    .expect("source-backed operator path member")
-                    .source_span(),
-            },
-        )
-    } else {
-        (
-            SymbolKind::Operator,
-            SymbolNameRef::Borrowed(canonical_name),
-        )
     }
 }

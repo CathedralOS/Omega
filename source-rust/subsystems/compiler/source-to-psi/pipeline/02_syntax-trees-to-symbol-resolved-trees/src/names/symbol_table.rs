@@ -21,12 +21,11 @@ use crate::names::symbol_table::children::{
     insert_builtin_type_symbol_children, insert_conformance_symbol_children,
     insert_data_symbol_children, insert_domain_symbol_children, insert_machine_symbol_children,
     insert_mathematical_symbol_children, insert_measure_symbol_children,
-    insert_operator_symbol_children, insert_proposition_symbol_children,
-    insert_trait_symbol_children, insert_type_alias_symbol_children,
+    insert_proposition_symbol_children, insert_trait_symbol_children,
+    insert_type_alias_symbol_children,
 };
 use crate::names::symbol_table::names::{
-    machine_symbol_seed, measure_symbol_name, measure_symbol_seed, operator_symbol_name,
-    operator_symbol_seed, symbol_seed,
+    machine_symbol_seed, measure_symbol_name, measure_symbol_seed, symbol_seed,
 };
 
 pub(super) fn extend_symbol_table(
@@ -38,23 +37,6 @@ pub(super) fn extend_symbol_table(
     const_declarations: &[crate::lowering::lowerer::PendingConstDeclaration],
 ) {
     let has_sources = true;
-    // Homing can append signatures to a retained domain, outside the new-root
-    // watermark. Its published children remain a prefix; only the added suffix
-    // needs identities in this extension.
-    let retained_operator_counts = program
-        .domain_definitions
-        .iter()
-        .take(roots.domain_definitions)
-        .map(|domain| {
-            program
-                .symbols
-                .child_handles(domain.symbol)
-                .into_iter()
-                .flatten()
-                .filter(|child| program.symbols.get(*child).kind == SymbolKind::Operator)
-                .count()
-        })
-        .collect::<Vec<_>>();
     let mut extension = std::mem::take(&mut program.symbols)
         .begin_extension(Some(sources.clone()), source_scoped_top_level_bindings);
 
@@ -73,30 +55,6 @@ pub(super) fn extend_symbol_table(
         };
     }
     extend_root_family!(domain_definitions, Domain, insert_domain_symbol_children);
-    for (domain_index, published_count) in retained_operator_counts.into_iter().enumerate() {
-        let domain = &program.domain_definitions[domain_index];
-        let operators = program.operator_definitions(domain.operators);
-        let names = operators
-            .iter()
-            .skip(published_count)
-            .map(|operator| operator_symbol_name(program, operator))
-            .collect::<Vec<_>>();
-        if names.is_empty() {
-            continue;
-        }
-        let children = extension.append_children(
-            domain.symbol,
-            names
-                .iter()
-                .zip(operators.iter().skip(published_count))
-                .map(|(name, operator)| operator_symbol_seed(program, operator, name, has_sources)),
-        );
-        for (symbol, operator) in
-            SymbolTableBuilder::child_handles(children).zip(operators.iter().skip(published_count))
-        {
-            insert_operator_symbol_children(&mut extension, program, symbol, operator, has_sources);
-        }
-    }
     extend_root_family!(
         data_definitions,
         Data,
@@ -145,18 +103,6 @@ pub(super) fn extend_symbol_table(
         MathematicalDefinition,
         insert_mathematical_symbol_children
     );
-    for index in roots.operators..program.operators.len() {
-        let operator = program.operators[index].clone();
-        let name = operator_symbol_name(program, &operator);
-        let symbol = extension.insert_top_level([operator_symbol_seed(
-            program,
-            &operator,
-            &name,
-            has_sources,
-        )])[0];
-        insert_operator_symbol_children(&mut extension, program, symbol, &operator, has_sources);
-        program.operators[index].symbol = symbol;
-    }
     for index in roots.measures..program.measures.len() {
         let measure = program.measures[index].clone();
         let name = measure_symbol_name(program, &measure);
@@ -204,11 +150,6 @@ pub(super) fn build_symbol_table(
     const_declarations: &[crate::lowering::lowerer::PendingConstDeclaration],
 ) -> SymbolTable {
     let has_sources = sources.is_some();
-    let root_operator_names = program
-        .operators
-        .iter()
-        .map(|operator| operator_symbol_name(program, operator))
-        .collect::<Vec<_>>();
     let measure_names = program
         .measures
         .iter()
@@ -266,14 +207,6 @@ pub(super) fn build_symbol_table(
                     has_sources,
                 )
             }))
-            .chain(
-                root_operator_names
-                    .iter()
-                    .zip(program.operators.iter())
-                    .map(|(name, operator)| {
-                        operator_symbol_seed(program, operator, name, has_sources)
-                    }),
-            )
             .chain(
                 measure_names
                     .iter()
@@ -351,7 +284,6 @@ pub(super) fn build_symbol_table(
         mathematical_definitions,
         insert_mathematical_symbol_children
     );
-    install_root_family!(operators, insert_operator_symbol_children);
     for ordinal in 0..program.measures.len() {
         let measure = &program.measures[ordinal];
         if let Some(measure_symbol) = root_children.next() {

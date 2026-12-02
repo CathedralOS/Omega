@@ -226,41 +226,6 @@ pub(in crate::names) fn assign_contract_reference_symbols(
             }
         }
 
-        for operator in roots
-            .operators
-            .iter()
-            .chain(roots.domain_definitions.iter().flat_map(|domain| {
-                tables
-                    .declarations
-                    .operator_definitions
-                    .span_or_empty(domain.operators)
-            }))
-        {
-            let scope = scope_context.scope(
-                operator.symbol,
-                crate::names::scopes::LexicalRequirements::none(),
-                data_type_parameters.span_or_empty(operator.type_parameters),
-                SymbolHandle::invalid(),
-                None,
-                &[],
-            );
-            assign_callable_value_symbols(
-                symbols,
-                &scope,
-                data_type_parameters.span_or_empty(operator.type_parameters),
-                &[],
-                state_parameters.span_or_empty(operator.parameters),
-                operator.return_type.as_ref(),
-                operator.symbol,
-                operator.contracts,
-                signature_contracts,
-                proof_facts,
-                domain_paths,
-                expression_table,
-                child_type_references,
-            );
-        }
-
         for (_, parameter) in data_type_parameters.iter() {
             let Some(signature) = parameter.kind.contract_signature() else {
                 continue;
