@@ -23,6 +23,12 @@ data DisjointSet {
     components: u64 in |numeric_policy|::Wrapping;
 }
 
+data Node { index: u64 in Element; }
+
+let forest(sets: DisjointSet): |proof|::Type<0> =
+    (node: Node) -> sets.parent[node.index] == node.index ||
+        sets.rank[node.index] < sets.rank[sets.parent[node.index]];
+
 data Main {
     sets: DisjointSet;
 }
@@ -52,6 +58,8 @@ machine init(sets: @mutable DisjointSet) {
 
 machine find(sets: @mutable DisjointSet, element: u64) -> u64
 requires element < 64
+requires forest($sets)
+ensures forest($sets)
 ensures result < 64
 {
     transition { _ -> chase(sets, element, element) }
