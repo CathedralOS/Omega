@@ -87,7 +87,7 @@ machine exercise_local() crashes? Trap {
         }
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 machine exercise_field() crashes? Trap {
@@ -108,7 +108,7 @@ machine exercise_field() crashes? Trap {
         }
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 machine exercise_call() crashes? Trap {
@@ -129,7 +129,7 @@ machine exercise_call() crashes? Trap {
         }
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 machine main() crashes? Trap {
@@ -159,5 +159,5 @@ machine main() crashes? Trap {
         }
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

@@ -13,5 +13,5 @@ machine main() crashes? Trap {
     let accepted: bool = consume(holder.child);
     transition accepted { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

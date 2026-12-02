@@ -17,5 +17,5 @@ machine main() crashes? Trap {
     let window: @mutable [u8] = from_local(@mutable bytes, 0);
     transition window.length == 2 { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

@@ -150,7 +150,7 @@ machine journey<const Operations: Transport>() crashes? Trap {
         false -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 machine windows_entry() crashes? Trap { journey::<WindowsTransport>(); }
 machine linux_entry() crashes? Trap { journey::<LinuxTransport>(); }

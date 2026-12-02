@@ -20,5 +20,5 @@ machine main() crashes? Trap {
     let second: u64 = consume(forward(choose(false)));
     transition first == 17 && second == 17 { true -> done(), _ -> wrong() }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }

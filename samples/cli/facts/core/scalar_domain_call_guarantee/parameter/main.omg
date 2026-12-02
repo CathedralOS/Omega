@@ -22,5 +22,5 @@ machine main() crashes? Trap {
     let value: i64 in Nonnegative = transport(17);
     transition (value as -Nonnegative) == 17 { true -> done(), _ -> wrong() }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }

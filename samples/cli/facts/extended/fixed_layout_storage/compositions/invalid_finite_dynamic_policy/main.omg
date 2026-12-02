@@ -26,5 +26,5 @@ machine main() crashes? Trap {
     let first: u64 = selected();
     transition first == 7u64 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

@@ -14,7 +14,7 @@ requires original.length == 1 && replacement.length == 1 {
         _ -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 machine forwarded<'storage>(view: @'storage [u8]) -> @'storage [u8] requires view.length == 1 ensures result.length == 1 { identity(view) }
 machine main() crashes? Trap {

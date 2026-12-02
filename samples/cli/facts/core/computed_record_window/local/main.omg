@@ -40,7 +40,7 @@ machine exercise(which: i64) crashes? Trap {
         false -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 machine main() crashes? Trap {
     exercise(0);

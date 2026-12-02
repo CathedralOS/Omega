@@ -29,5 +29,5 @@ machine exercise<'source>(first: @'source [u8; 2], second: @'source [u8; 2]) cra
     transition valid(@subject) && first[0u64] == 11u8 && second[1u64] == 47u8 { true -> done(), false -> bad() }
     machine forward<'source>(value: @mutable Subject<'source>, bytes: @'source [u8; 2]) { update(value, bytes); }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

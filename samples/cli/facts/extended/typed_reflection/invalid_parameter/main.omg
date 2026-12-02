@@ -57,7 +57,7 @@ requires Kind == u16 || Kind == u32 || Kind == u64 || Kind == bool
         _ -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
     machine scalar<Kind [copy]>(value: @Kind) -> u64
     requires Kind == u8 || Kind == u16 || Kind == u32 || Kind == u64 || Kind == bool
     {
@@ -124,5 +124,5 @@ machine main() crashes? Trap {
         _ -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

@@ -31,5 +31,5 @@ machine main() crashes? Trap {
     apply(@mutable counts);
     transition valid(@counts) { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

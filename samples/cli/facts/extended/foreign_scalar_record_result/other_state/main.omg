@@ -16,5 +16,5 @@ machine main() reaches IntegerDivision crashes? Trap {
  transition { _ -> arrived(IntegerDivision::divide(-70000000000, 3)) }
  machine arrived(value: Division) { transition receive(value) { true -> done(), _ -> failed() } }
  machine done() {}
- machine failed() { crash Trap; }
+ machine failed() crashes Trap { crash Trap; }
 }

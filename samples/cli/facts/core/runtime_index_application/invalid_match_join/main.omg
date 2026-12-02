@@ -13,5 +13,5 @@ machine main() crashes? Trap {
  let second:u32=probe(9,10,false);
  transition first==8 && second==8 { true->done(), _->bad() }
  machine done(){}
- machine bad(){crash Trap;}
+ machine bad() crashes Trap {crash Trap;}
 }

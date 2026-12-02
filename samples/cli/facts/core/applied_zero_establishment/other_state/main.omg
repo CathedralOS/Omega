@@ -11,5 +11,5 @@ machine start() crashes? Trap {
         transition code == 0u8 { true -> done(), _ -> bad() }
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

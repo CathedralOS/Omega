@@ -41,7 +41,7 @@ machine main() crashes? Trap {
         _ -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 // The value owner authorizes field visits; the core library writes the bytes.

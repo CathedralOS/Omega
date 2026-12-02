@@ -64,5 +64,5 @@ machine main() crashes? Trap {
     let second: bool = inspect(exercise(false));
     transition first && second { true -> done(), _ -> wrong() }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }

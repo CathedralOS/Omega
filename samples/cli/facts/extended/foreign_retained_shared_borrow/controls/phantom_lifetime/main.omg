@@ -42,7 +42,7 @@ machine run_main(main: @mutable Main) crashes? Trap {
     |drop|::drop(buffer);
     transition marker == 37 && value == 91 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

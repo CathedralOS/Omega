@@ -16,7 +16,7 @@ machine verify(result: i32, flag: bool) crashes? Trap {
         false -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 machine run(flag: bool) crashes? Trap {
     let result: i32 = exercise(flag);

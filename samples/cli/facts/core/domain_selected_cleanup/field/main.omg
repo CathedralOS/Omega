@@ -14,7 +14,7 @@ machine observe(keeper: @Keeper) {}
 machine check(output: @Counter) crashes? Trap {
     transition output.value == 7 && output.invocations == 1 { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 data Envelope { keeper: Keeper; }
 machine consume(envelope: Envelope) requires envelope.keeper.code == 7 {}

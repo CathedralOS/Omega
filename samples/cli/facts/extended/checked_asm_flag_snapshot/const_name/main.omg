@@ -15,5 +15,5 @@ machine main() crashes? Trap {
  }
  transition (snapshot & ZF_MASK) == ZF_MASK { true -> done(), false -> bad() }
  machine done() {}
- machine bad() { crash Trap; }
+ machine bad() crashes Trap { crash Trap; }
 }

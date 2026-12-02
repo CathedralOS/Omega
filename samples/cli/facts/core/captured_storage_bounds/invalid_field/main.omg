@@ -35,7 +35,7 @@ public machine update(counter: @mutable Counter, choose: bool) crashes? Trap {
         transition counter.pumped == 16 { true -> done(), _ -> failed() }
     }
     machine done() {}
-    machine failed() { crash Trap; }
+    machine failed() crashes Trap { crash Trap; }
 }
 machine intact(counter: @Counter, origin: u32, marker: u32) -> bool {
     counter.before == 0x13579BDF && counter.after == 0x2468ACE0
@@ -57,5 +57,5 @@ machine main() crashes? Trap {
         _ -> failed()
     }
     machine done() {}
-    machine failed() { crash Trap; }
+    machine failed() crashes Trap { crash Trap; }
 }

@@ -21,6 +21,6 @@ machine exercise(flag: bool) crashes? Trap {
         true -> done(), false -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 machine main() crashes? Trap { exercise(true); exercise(false); }

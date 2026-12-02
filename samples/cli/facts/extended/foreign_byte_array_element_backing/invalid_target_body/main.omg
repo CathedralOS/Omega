@@ -6,7 +6,7 @@ public boundary trait Text {
 machine demand(result: bool) crashes? Trap {
     transition result { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 boundary trait Measuring {
     machine measure(supplied: [u8; 8]) -> u64 reaches none

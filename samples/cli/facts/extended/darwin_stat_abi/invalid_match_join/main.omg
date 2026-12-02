@@ -55,5 +55,5 @@ machine main() reaches StatExchange crashes? Trap {
     let observed: bool = observe(record, decoy, true) && observe(decoy, record, false);
     transition observed { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

@@ -9,7 +9,7 @@ public boundary trait CharacterCase {
 machine demand(result: bool) crashes? Trap {
     transition result { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 machine start() reaches none crashes? Trap {
     let lower: i32 = CharacterCase::upper(97);

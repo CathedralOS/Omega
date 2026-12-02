@@ -50,5 +50,5 @@ machine main() crashes? Trap {
     let fourth_path: u64 = path;
     transition first && first_path == 17 && second && second_path == 23 && third && third_path == 17 && fourth && fourth_path == 23 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

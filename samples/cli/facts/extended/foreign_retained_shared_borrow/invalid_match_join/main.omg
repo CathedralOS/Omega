@@ -55,7 +55,7 @@ machine run_main(main: @mutable Main, flag: bool, expected_route: u64) reaches R
     |drop|::drop(buffer);
     transition observed == 37 && value == 37 && selected_route == expected_route { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

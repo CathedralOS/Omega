@@ -56,5 +56,5 @@ machine main() crashes? Trap {
     let remaining: u64 = 80u64 - produced();
     transition remaining == 73 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

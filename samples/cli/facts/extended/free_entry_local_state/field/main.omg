@@ -15,7 +15,7 @@ machine start() crashes? Trap {
     settle(@Mark { slot: @mutable tally, code: holder.code });
     transition tally.total == 7 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 // A hosted shape alone cannot establish this ordinary mutable argument.

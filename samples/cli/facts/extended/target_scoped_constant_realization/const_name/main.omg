@@ -23,5 +23,5 @@ machine main() crashes? Trap {
     let slack: u64 = observed - 4u64;
     transition observed == expected() && slack == expected() - 4u64 { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

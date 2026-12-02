@@ -13,5 +13,5 @@ machine probe() -> u64 { let left: u64 = choose(true); let right: u64 = choose(f
 machine main() crashes? Trap {
     transition probe() == 2 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

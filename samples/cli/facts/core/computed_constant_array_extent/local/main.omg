@@ -7,5 +7,5 @@ machine main() crashes? Trap {
     let local_arr: [u64; SIZE] = ALIAS;
     transition local_arr[0] == 3 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

@@ -21,7 +21,7 @@ machine main() crashes? Trap {
         _ -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 // Runtime verification happens after exact arithmetic has formed; it cannot
@@ -31,5 +31,5 @@ machine verify_geometry(size: u64, align: u64, diff: u64) crashes? Trap {
         true -> {},
         _ -> bad()
     }
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

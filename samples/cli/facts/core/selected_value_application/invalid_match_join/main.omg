@@ -46,6 +46,6 @@ machine exercise(choice: bool) reaches SelectedValue crashes? Trap {
         true -> done(), _ -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 machine main() reaches SelectedValue crashes? Trap { exercise(true); exercise(false); }

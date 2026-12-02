@@ -40,6 +40,6 @@ requires index <= 10
         true -> done(), _ -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 machine main() reaches SelectedValue crashes? Trap { exercise(11); }

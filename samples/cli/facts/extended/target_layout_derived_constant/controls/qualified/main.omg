@@ -22,7 +22,7 @@ machine main() crashes? Trap {
     let slack: u64 = observed - 5u64;
     transition observed == ExpectedExtent::expected() + 1u64 && slack == ExpectedExtent::expected() - 4u64 { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 machine bounded_layout(value: u64) -> u64 requires value <= 3 { value }
 const BAD: u64 = bounded_layout(size_of::<Main>() + 1u64);

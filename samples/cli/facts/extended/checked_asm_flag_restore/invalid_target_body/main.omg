@@ -28,7 +28,7 @@ X86Restore satisfies SelectedRestore {
             false -> bad()
         }
         machine done() {}
-        machine bad() { crash Trap; }
+        machine bad() crashes Trap { crash Trap; }
     }
 }
 

@@ -36,5 +36,5 @@ machine main() crashes? Trap {
     let second_slack: u64 = second - 5u64;
     transition observed == ExpectedExtent::expected() + 1u64 && slack == ExpectedExtent::expected() - 4u64 && second == ExpectedExtent::expected() + 1u64 && second_slack == ExpectedExtent::expected() - 4u64 && first_route == 17 && route == 23 { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

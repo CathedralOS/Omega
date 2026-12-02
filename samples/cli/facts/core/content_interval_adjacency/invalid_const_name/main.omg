@@ -33,7 +33,7 @@ crashes? Trap {
     |drop|::drop(right);
     transition correct { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 machine main() crashes? Trap {
     exercise(10, 20, 30, 50, true);

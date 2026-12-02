@@ -26,5 +26,5 @@ machine witness(payload: u64 in PositiveSmall) -> u64 { run(payload) }
 machine main() crashes? Trap {
     transition witness(0u64 as +PositiveSmall) == 2 { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

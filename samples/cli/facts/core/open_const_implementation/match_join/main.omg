@@ -33,5 +33,5 @@ machine main() crashes? Trap {
         && fallback.before == 13 && fallback.after == 31
     { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

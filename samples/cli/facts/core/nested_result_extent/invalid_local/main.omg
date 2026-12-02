@@ -17,5 +17,5 @@ machine main() crashes? Trap {
     let second: u64 = trial(@mutable bytes[..], @other[..], 0);
     transition first == 8 && second == 0 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

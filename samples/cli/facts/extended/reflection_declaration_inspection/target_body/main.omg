@@ -35,5 +35,5 @@ machine main() reaches Inspect crashes? Trap {
     Inspect::apply(@mutable counts);
     transition valid(@counts) { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

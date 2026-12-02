@@ -12,7 +12,7 @@ X86BodyCheck satisfies SelectedBodyCheck {
     machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
-        machine wrong() { crash Trap; }
+        machine wrong() crashes Trap { crash Trap; }
     }
 }
 
@@ -20,7 +20,7 @@ ArmBodyCheck satisfies SelectedBodyCheck {
     machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
-        machine wrong() { crash Trap; }
+        machine wrong() crashes Trap { crash Trap; }
     }
 }
 
@@ -45,7 +45,7 @@ X86Rmw satisfies SelectedRmw {
         let rows_got: i32 in |numeric_policy|::Wrapping = rows[2].data[1] + rows[2].tag;
         transition grid_got == 42 && rows_got == 49 { true -> done(), _ -> bad() }
         machine done() {}
-        machine bad() { crash Trap; }
+        machine bad() crashes Trap { crash Trap; }
     
     }
 }
@@ -65,7 +65,7 @@ ArmRmw satisfies SelectedRmw {
         let rows_got: i32 in |numeric_policy|::Wrapping = rows[2].data[1] + rows[2].tag;
         transition grid_got == 42 && rows_got == 49 { true -> done(), _ -> bad() }
         machine done() {}
-        machine bad() { crash Trap; }
+        machine bad() crashes Trap { crash Trap; }
     
     }
 }

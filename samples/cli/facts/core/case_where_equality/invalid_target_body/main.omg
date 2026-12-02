@@ -32,7 +32,7 @@ SelectedPointWidth satisfies PointWidth {
         }
     }
     machine pass() { }
-    machine fail() { crash Trap; }
+    machine fail() crashes Trap { crash Trap; }
     }
 }
 
@@ -45,5 +45,5 @@ machine entry_start() crashes? Trap {
         false -> writeback_failed()
     }
     machine observed() {}
-    machine writeback_failed() { crash Trap; }
+    machine writeback_failed() crashes Trap { crash Trap; }
 }

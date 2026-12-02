@@ -28,5 +28,5 @@ machine inspect() -> bool {
 machine main() crashes? Trap {
  transition (inspect()) && failure_arm() { true -> done(), _ -> bad() }
  machine done() {}
- machine bad() { crash Trap; }
+ machine bad() crashes Trap { crash Trap; }
 }

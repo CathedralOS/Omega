@@ -15,5 +15,5 @@ machine main() crashes? Trap {
     let remaining: u32 = 100 - observed;
     transition remaining == 59 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

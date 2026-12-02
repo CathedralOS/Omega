@@ -19,5 +19,5 @@ machine main() crashes? Trap {
     let second: u32 = observed_neighbor(false);
     transition first == 41 && second == 43 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

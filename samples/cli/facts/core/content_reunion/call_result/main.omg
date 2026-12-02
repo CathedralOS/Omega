@@ -126,5 +126,5 @@ machine main() crashes? Trap {
     let full: bool = exercise(48);
     transition empty && interior && full { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

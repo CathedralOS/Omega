@@ -64,5 +64,5 @@ machine main() blocks? crashes? Trap invokes CombineProbe {
     transition wide == 42 && narrow == 22 { true -> done(), _ -> bad() }
 
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

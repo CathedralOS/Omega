@@ -18,5 +18,5 @@ machine main() crashes? Trap {
     preserve_suffix(@mutable bytes[..]);
     transition bytes[0] == 41 && bytes[1020] == 73 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

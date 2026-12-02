@@ -61,5 +61,5 @@ machine main() reaches Reader crashes? Trap {
     |drop|::drop(second_buffer);
     transition first_value == 37 && second_value == 99 && observed_first == 37 && observed_second == 91 { true -> good(), _ -> bad() }
     machine good() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

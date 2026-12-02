@@ -190,7 +190,7 @@ machine exercise(saved: Pair, edge: Pair) crashes? Trap {
         false -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 machine forward(saved: Pair, edge: Pair) crashes? Trap {

@@ -9,7 +9,7 @@ public boundary trait CharacterCase {
 machine demand(result: bool) crashes? Trap {
     transition result { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 data Letters [copy] { before: i32; upper: i32; after: i32; }
 machine start() reaches Lettering crashes? Trap {

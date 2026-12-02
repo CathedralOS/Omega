@@ -57,7 +57,7 @@ machine main(main: @mutable Main) reaches Writer crashes? Trap {
     |drop|::drop(second);
     transition first_observed == 73 && second_observed == 73 && first_value == 73 && second_value == 73 && original == 37 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 machine entry_start() reaches Writer crashes? Trap {

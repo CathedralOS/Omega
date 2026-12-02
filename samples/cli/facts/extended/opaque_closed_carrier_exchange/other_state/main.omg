@@ -30,5 +30,5 @@ machine main() reaches AddressParts crashes? Trap {
   transition consume(first, second) { true -> done(), _ -> failed() }
  }
  machine done() {}
- machine failed() { crash Trap; }
+ machine failed() crashes Trap { crash Trap; }
 }

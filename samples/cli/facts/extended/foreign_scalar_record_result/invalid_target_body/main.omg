@@ -22,5 +22,5 @@ ObservationBody satisfies Observation {
 machine main() reaches IntegerDivision crashes? Trap {
  transition Observation::observe() { true -> done(), _ -> failed() }
  machine done() {}
- machine failed() { crash Trap; }
+ machine failed() crashes Trap { crash Trap; }
 }

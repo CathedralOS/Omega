@@ -31,7 +31,7 @@ machine verify(tallies: @Tallies, reversed: bool) crashes? Trap {
         false -> bad()
     }
     machine good() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 boundary trait TalliesProvider { machine produce() -> Tallies reaches none; }

@@ -6,5 +6,5 @@ const ALIAS: [u64; 1] = SOURCE;
 machine main() crashes? Trap {
     transition ALIAS[0] == 3 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

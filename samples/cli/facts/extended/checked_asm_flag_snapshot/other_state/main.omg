@@ -22,5 +22,5 @@ machine main() crashes? Trap {
   transition (carried & 64u64) == 64u64 { true -> done(), false -> bad() }
  }
  machine done() {}
- machine bad() { crash Trap; }
+ machine bad() crashes Trap { crash Trap; }
 }

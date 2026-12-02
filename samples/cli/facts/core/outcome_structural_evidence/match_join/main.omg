@@ -27,5 +27,5 @@ machine probe(first: bool) -> bool {
 machine main() crashes? Trap {
  transition (probe(true) && probe(false)) && failure_arm() { true -> done(), _ -> bad() }
  machine done() {}
- machine bad() { crash Trap; }
+ machine bad() crashes Trap { crash Trap; }
 }

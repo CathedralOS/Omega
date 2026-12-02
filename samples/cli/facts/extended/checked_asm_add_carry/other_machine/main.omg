@@ -14,7 +14,7 @@ machine main() crashes? Trap {
  forward(snapshot);
  transition (snapshot & 2261u64) == 85u64 { true -> done(), false -> bad() }
  machine done() {}
- machine bad() { crash Trap; }
+ machine bad() crashes Trap { crash Trap; }
 }
 
 machine forward(snapshot: u64) requires (snapshot & 2261u64) == 85u64 crashes? Trap {
@@ -30,5 +30,5 @@ machine consume(snapshot: u64) requires (snapshot & 2261u64) == 85u64 crashes? T
  }
  transition (snapshot & 2261u64) == 85u64 { true -> done(), false -> bad() }
  machine done() {}
- machine bad() { crash Trap; }
+ machine bad() crashes Trap { crash Trap; }
 }

@@ -41,6 +41,6 @@ machine finish(view: @mutable RegisterStorage in Registers::Placed, code: u8) re
     machine write(view: @mutable RegisterStorage in Registers::Placed, code: u8) requires code == 9u8 {
         |layout|::write::<|layout|::Accessor<u8>, u8>(@mutable view.transmit, code);
     }
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 machine start(view: @mutable RegisterStorage in Registers::Placed) crashes? Trap { let code: u8 = 8u8; finish(view, code); }

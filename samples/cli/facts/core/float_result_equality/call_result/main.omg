@@ -20,5 +20,5 @@ machine main() crashes? Trap {
     let saved: f64 = read_kept(@item);
     transition agree(saved, item.kept) == 7.0 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

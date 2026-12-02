@@ -190,7 +190,7 @@ machine exercise(saved: Pair, edge: Pair) crashes? Trap {
         false -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 data Delivered [copy] { value: Pair; marker: u64; }
@@ -222,7 +222,7 @@ machine verify(expected_marker: u64) reaches PairDelivery crashes? Trap {
         false -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 machine main_arm() reaches PairDelivery crashes? Trap { verify(17u64); }
 machine main_other() reaches PairDelivery crashes? Trap { verify(29u64); }

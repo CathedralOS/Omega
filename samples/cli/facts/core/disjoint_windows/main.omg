@@ -25,7 +25,7 @@ machine exercise(main: @mutable Main) crashes? Trap {
         _ -> fail(main)
     }
     machine pass(main: @mutable Main) { main.hits = (1i32) as + |numeric_policy|::Wrapping; }
-    machine fail(main: @mutable Main) { crash Trap; }
+    machine fail(main: @mutable Main) crashes Trap { crash Trap; }
 }
 
 

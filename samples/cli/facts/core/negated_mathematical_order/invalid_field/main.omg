@@ -13,5 +13,5 @@ machine probe() -> u64 { let holder: Holder = Holder { value: establish() }; 5u6
 machine main() crashes? Trap {
     transition probe() == 2 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

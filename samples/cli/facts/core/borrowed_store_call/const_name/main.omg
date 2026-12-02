@@ -32,5 +32,5 @@ const OBSERVED: bool = measured();
 machine main() crashes? Trap {
     transition OBSERVED { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

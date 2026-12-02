@@ -5,5 +5,5 @@ machine transported() -> u8 { let token: |shared_library|::Token = match true { 
 machine main() crashes? Trap {
     transition transported() == 7 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

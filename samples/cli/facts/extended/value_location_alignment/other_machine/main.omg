@@ -22,7 +22,7 @@ machine main() crashes? Trap {
         _ -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 // Runtime verification follows the subtraction; it cannot establish the
@@ -32,5 +32,5 @@ machine verify(alignment: u64, tag_alignment: u64, slack: u64) crashes? Trap {
         true -> {},
         _ -> bad()
     }
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

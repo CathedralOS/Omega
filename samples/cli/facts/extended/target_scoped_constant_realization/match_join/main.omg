@@ -39,5 +39,5 @@ machine main() crashes? Trap {
         && second_observed == expected() && second_slack == expected() - 4u64
         && first_route == 17u64 && caller_route == 23u64 { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

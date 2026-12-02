@@ -19,5 +19,5 @@ machine main() crashes? Trap {
         transition answer == 7 { true -> done(), false -> bad() }
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

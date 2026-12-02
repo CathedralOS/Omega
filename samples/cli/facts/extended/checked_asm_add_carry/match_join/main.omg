@@ -29,5 +29,5 @@ machine observe_branch(branch: bool) crashes? Trap {
  }
  transition (joined & 2261u64) == 85u64 { true -> done(), false -> bad() }
  machine done() {}
- machine bad() { crash Trap; }
+ machine bad() crashes Trap { crash Trap; }
 }

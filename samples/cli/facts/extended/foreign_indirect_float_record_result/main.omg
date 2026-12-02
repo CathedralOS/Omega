@@ -39,5 +39,5 @@ machine main() reaches AffineTransforms crashes? Trap {
         false -> failed()
     }
     machine passed() {}
-    machine failed() { crash Trap; }
+    machine failed() crashes Trap { crash Trap; }
 }

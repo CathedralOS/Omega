@@ -39,5 +39,5 @@ machine main() crashes? Trap {
     let result: u64 = bounded::<bool, 1, 7>(kept);
     transition result == 73 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

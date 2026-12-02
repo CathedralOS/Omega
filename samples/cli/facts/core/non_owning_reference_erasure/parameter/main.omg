@@ -14,5 +14,5 @@ machine main() crashes? Trap {
     write(@write storage);
     transition storage.value == 73 && storage.left_canary == 17 && storage.right_canary == 23 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

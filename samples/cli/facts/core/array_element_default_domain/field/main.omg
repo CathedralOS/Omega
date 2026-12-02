@@ -31,7 +31,7 @@ machine verify(tallies: @Tallies, reversed: bool) crashes? Trap {
         false -> bad()
     }
     machine good() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 data Envelope { tallies: Tallies; marker: u64; }
@@ -40,5 +40,5 @@ machine main() crashes? Trap {
     verify(@envelope.tallies, false);
     transition envelope.marker == 0x35 { true -> good(), false -> bad() }
     machine good() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

@@ -17,5 +17,5 @@ machine main() crashes? Trap {
     let note: Note = Note { before: 11, observed: saved, after: 13 };
     transition agree(note.observed, items[0]) == 7 && items[1] == 4 && marker == 11 && note.before == 11 && note.after == 13 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

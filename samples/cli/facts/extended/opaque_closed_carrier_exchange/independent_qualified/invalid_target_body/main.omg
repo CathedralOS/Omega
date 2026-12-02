@@ -30,5 +30,5 @@ ClassifiedExchangeObservationCode satisfies ExchangeObservation {
 machine main() reaches |producer|::AddressParts, |producer|::AddressBridge, ExchangeObservation crashes? Trap {
  transition ExchangeObservation::observe() { true -> done(), _ -> failed() }
  machine done() {}
- machine failed() { crash Trap; }
+ machine failed() crashes Trap { crash Trap; }
 }

@@ -27,7 +27,7 @@ machine main() crashes? Trap {
     machine done(v: u64) {
         let diff: u64 = v - 100u64;
     }
-    machine bad() {
+    machine bad() crashes Trap {
         crash Trap;
     }
 }

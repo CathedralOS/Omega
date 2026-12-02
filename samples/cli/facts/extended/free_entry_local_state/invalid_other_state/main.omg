@@ -11,7 +11,7 @@ machine settle(mark: @Mark) {}
 machine check(tally: @Tally) crashes? Trap {
     transition tally.total == 7 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 machine start(unprovided: @mutable Unprovided) crashes? Trap {
     transition { _ -> finish(7) }

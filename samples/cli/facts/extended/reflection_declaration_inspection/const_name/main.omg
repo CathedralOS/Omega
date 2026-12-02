@@ -31,5 +31,5 @@ machine main() crashes? Trap {
     |reflect|::inspect_record_fields::<Subject, describe>(once(@mutable counts));
     transition valid(@counts) { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

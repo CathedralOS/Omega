@@ -17,7 +17,7 @@ machine verify(value: @Text, expected: u64) reaches CText crashes? Trap {
         _ -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 machine choose(flag: bool, first: Text, second: Text) -> Text {
     match flag { true -> first, _ -> second }

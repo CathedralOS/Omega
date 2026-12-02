@@ -24,5 +24,5 @@ machine main() crashes? Trap {
     transition value == 4294967296u64 { true -> done(), false -> bad() }
     machine forwarded(value: @mutable u64) { apply(value); }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

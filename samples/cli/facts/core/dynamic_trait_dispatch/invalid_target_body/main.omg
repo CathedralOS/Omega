@@ -81,5 +81,5 @@ machine main() crashes? Trap invokes SelectedCombine {
         false -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

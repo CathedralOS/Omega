@@ -41,7 +41,7 @@ machine run_main(main: @mutable Main) reaches Reader crashes? Trap {
     Reader::release(returned);
     transition observed == 37 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

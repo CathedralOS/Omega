@@ -15,7 +15,7 @@ X86BodyCheck satisfies SelectedBodyCheck {
     machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
-        machine wrong() { crash Trap; }
+        machine wrong() crashes Trap { crash Trap; }
     }
 }
 
@@ -23,7 +23,7 @@ ArmBodyCheck satisfies SelectedBodyCheck {
     machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
-        machine wrong() { crash Trap; }
+        machine wrong() crashes Trap { crash Trap; }
     }
 }
 
@@ -71,7 +71,7 @@ machine check_subtraction(main: @mutable Main) crashes? Trap {
         _ -> fail(main)
     }
     machine pass(main: @mutable Main) { main.hits = 1i32 as + |numeric_policy|::Wrapping; }
-    machine fail(main: @mutable Main) { crash Trap; }
+    machine fail(main: @mutable Main) crashes Trap { crash Trap; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

@@ -14,5 +14,5 @@ machine main() crashes? Trap {
     let result: u32 = consume(joined);
     transition result == 73 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

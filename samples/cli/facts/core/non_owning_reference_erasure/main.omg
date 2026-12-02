@@ -24,5 +24,5 @@ machine observed_exit() -> u32 {
 machine main() crashes? Trap {
     transition observed_exit() == 0 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

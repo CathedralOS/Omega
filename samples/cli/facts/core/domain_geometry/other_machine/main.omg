@@ -22,5 +22,5 @@ machine main() crashes? Trap {
     let address: address = forward(whole, 20);
     transition address == 30 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

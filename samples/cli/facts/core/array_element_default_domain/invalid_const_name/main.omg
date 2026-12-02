@@ -31,7 +31,7 @@ machine verify(tallies: @Tallies, reversed: bool) crashes? Trap {
         false -> bad()
     }
     machine good() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 const SAMPLE: Tallies = Tallies { values: [0, 15, 16, 8] };

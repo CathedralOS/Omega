@@ -17,7 +17,7 @@ machine verify(value: @Text, expected: u64) reaches CText crashes? Trap {
         _ -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 machine consume(value: Text, expected: u64) reaches CText crashes? Trap { verify(@value, expected); }
 machine main() reaches CText crashes? Trap {

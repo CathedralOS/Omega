@@ -23,7 +23,7 @@ machine inspect(record: |macos_arm64_filesystem_abi|::DarwinStat) reaches StatEx
     let transported: |layout|::LayoutStorage<|macos_arm64_filesystem_abi|::DarwinStatRecord, OtherPolicy> = record;
     transition observe(transported) { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 machine main() reaches StatExchange crashes? Trap {
     let mutable record: |macos_arm64_filesystem_abi|::DarwinStat;

@@ -5,5 +5,5 @@ machine main() reaches |producer|::AddressBridge, |producer|::AddressParts, |pro
  let host: u32 = |producer|::AddressBridge::classified_host(address);
  transition host == 66051 { true -> done(), _ -> failed() }
  machine done() {}
- machine failed() { crash Trap; }
+ machine failed() crashes Trap { crash Trap; }
 }

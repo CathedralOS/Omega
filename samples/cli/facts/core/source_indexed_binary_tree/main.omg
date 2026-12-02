@@ -53,5 +53,5 @@ machine main() crashes? Trap {
     let result: u64 = joined(left, right);
     transition result == 73 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

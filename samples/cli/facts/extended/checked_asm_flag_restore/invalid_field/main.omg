@@ -10,7 +10,7 @@ machine main() reaches MachineControl crashes? Trap {
         false -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 machine restore(holder: @mutable Flags) reaches MachineControl crashes? Trap {

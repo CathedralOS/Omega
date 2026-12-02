@@ -41,7 +41,7 @@ machine equal_bytes(left: @[u8], right: @[u8]) -> bool {
 machine require_true(value: bool) crashes? Trap {
     transition value { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 machine check_qualification<'graph, 'expected>(payload: @|reflect|::SchemaNode<'graph>, expected_graph: @|reflect|::TypeSchema<'expected>, same: bool) crashes? Trap {

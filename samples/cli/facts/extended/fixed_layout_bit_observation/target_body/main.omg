@@ -86,7 +86,7 @@ machine verify(expected_marker: u64) reaches Delivery crashes? Trap {
         _ -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 machine main_arm() reaches Delivery crashes? Trap { verify(17u64); }
