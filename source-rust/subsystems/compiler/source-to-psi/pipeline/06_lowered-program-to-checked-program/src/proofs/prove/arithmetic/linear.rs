@@ -205,26 +205,24 @@ struct Row {
 }
 
 impl Row {
-    fn eliminate(&mut self, previous: &Row, pivot: &IntegerMathTerm) -> Option<()> {
-        let Some(&value) = self.form.atoms.get(pivot) else {
-            return Some(());
-        };
-        let leading = previous.form.atoms[pivot];
-        let (mut a, mut b) = (leading.unsigned_abs(), value.unsigned_abs());
-        while b != 0 {
-            (a, b) = (b, a % b);
-        }
-        let divisor = i128::try_from(a).ok()?;
-        let scale = leading.checked_div(divisor)?;
-        let subtract = value.checked_div(divisor)?;
-        self.form = self
-            .form
-            .scaled(scale)?
-            .plus(&previous.form, subtract.checked_neg()?)?;
-        for (count, other) in self.uses.iter_mut().zip(&previous.uses) {
-            *count = count
-                .checked_mul(scale)?
-                .checked_sub(other.checked_mul(subtract)?)?;
+    /// Eliminate `pivot` from `self` against `previous` by unimodular
+    /// Euclidean steps so `previous` keeps `gcd(leading, value)` on `pivot`
+    /// without introducing spurious scaling factors into the basis.
+    fn reduce_with(&mut self, previous: &mut Row, pivot: &IntegerMathTerm) -> Option<()> {
+        while let Some(&value) = self.form.atoms.get(pivot) {
+            let leading = previous.form.atoms[pivot];
+            if value.unsigned_abs() < leading.unsigned_abs() {
+                std::mem::swap(self, previous);
+                continue;
+            }
+            let quotient = value.checked_div(leading)?;
+            self.form = self
+                .form
+                .clone()
+                .plus(&previous.form, quotient.checked_neg()?)?;
+            for (count, other) in self.uses.iter_mut().zip(&previous.uses) {
+                *count = count.checked_sub(other.checked_mul(quotient)?)?;
+            }
         }
         Some(())
     }
@@ -233,6 +231,7 @@ impl Row {
 /// Pre-reduced linear system over a `Prover`'s fixed equation facts.
 pub(in crate::proofs::prove) struct CachedLinearSystem {
     has_math: bool,
+    has_opaque_value_equality: bool,
     values: Vec<usize>,
     equalities: Vec<Proposition>,
     has_non_value_equality_subject: bool,
@@ -329,6 +328,116 @@ impl CachedLinearSystem {
             .collect::<Option<Vec<_>>>()?;
         Some((coefficients, residual))
     }
+
+    fn solve_equality(
+        &self,
+        context: &PropositionContext,
+        goal: &Proposition,
+    ) -> Option<(
+        Proposition,
+        IntegerMathTerm,
+        IntegerMathTerm,
+        Vec<(Equation, i128)>,
+        Vec<usize>,
+    )> {
+        if !self.has_math {
+            return None;
+        }
+        let transported = self.denoted(context, goal)?;
+        let (left, right) = match &transported {
+            Proposition::Equal(left, right)
+                if left.scalar_type() == right.scalar_type()
+                    && left
+                        .scalar_type()
+                        .as_integer()
+                        .is_some_and(IntegerType::is_computational) =>
+            {
+                (
+                    IntegerMathTerm::embed(left.clone())?,
+                    IntegerMathTerm::embed(right.clone())?,
+                )
+            }
+            Proposition::IntegerMathEqual(left, right) => (left.clone(), right.clone()),
+            _ => return None,
+        };
+        let target = Form::of(&left)?.plus(&Form::of(&right)?, -1)?;
+        if target.is_zero() {
+            return None;
+        }
+        let (coefficients, residual) = self.reduce_target(&target)?;
+        if residual != 0 {
+            return None;
+        }
+        let steps = coefficients
+            .iter()
+            .try_fold(0u128, |sum, c| sum.checked_add(c.unsigned_abs()))?;
+        if steps == 0 || steps > MOST_STEPS {
+            return None;
+        }
+        let selected: Vec<(Equation, i128)> = self
+            .equations
+            .iter()
+            .zip(coefficients)
+            .filter(|(_, coefficient)| *coefficient != 0)
+            .map(|(equation, coefficient)| (equation.clone(), coefficient))
+            .collect();
+        Some((transported, left, right, selected, self.values.clone()))
+    }
+
+    fn solve_order(
+        &self,
+        context: &PropositionContext,
+        goal: &Proposition,
+        strict: bool,
+    ) -> Option<(
+        Proposition,
+        IntegerMathTerm,
+        IntegerMathTerm,
+        Vec<(Equation, i128)>,
+        Vec<usize>,
+    )> {
+        let transported = self.denoted(context, goal)?;
+        let (left, right) = match &transported {
+            Proposition::LessOrEqual(left, right) | Proposition::LessThan(left, right)
+                if left.scalar_type() == right.scalar_type()
+                    && left
+                        .scalar_type()
+                        .as_integer()
+                        .is_some_and(IntegerType::is_computational) =>
+            {
+                (
+                    IntegerMathTerm::embed(left.clone())?,
+                    IntegerMathTerm::embed(right.clone())?,
+                )
+            }
+            Proposition::IntegerMathLessOrEqual(left, right)
+            | Proposition::IntegerMathLessThan(left, right) => (left.clone(), right.clone()),
+            _ => return None,
+        };
+        let target = Form::of(&left)?.plus(&Form::of(&right)?, -1)?;
+        let (coefficients, residual) = self.reduce_target(&target)?;
+        if strict {
+            if residual >= 0 {
+                return None;
+            }
+        } else if residual > 0 {
+            return None;
+        }
+        let steps = coefficients
+            .iter()
+            .try_fold(0u128, |sum, c| sum.checked_add(c.unsigned_abs()))?;
+        if steps == 0 || steps > MOST_STEPS {
+            return None;
+        }
+        let selected: Vec<(Equation, i128)> = self
+            .equations
+            .iter()
+            .zip(coefficients)
+            .filter(|(_, coefficient)| *coefficient != 0)
+            .map(|(equation, coefficient)| (equation.clone(), coefficient))
+            .collect();
+        Some((transported, left, right, selected, self.values.clone()))
+    }
 }
 
 /// Build the upper-triangular row-echelon basis of `equations` once so every
@@ -341,8 +450,8 @@ fn build_basis(equations: &[Form]) -> Option<Vec<(IntegerMathTerm, Row)>> {
             uses: vec![0; equations.len()],
         };
         row.uses[index] = 1;
-        for (pivot, previous) in &basis {
-            row.eliminate(previous, pivot)?;
+        for (pivot, previous) in &mut basis {
+            row.reduce_with(previous, pivot)?;
         }
         if let Some((pivot, _)) = row.form.atoms.first_key_value() {
             basis.push((pivot.clone(), row));
@@ -363,6 +472,7 @@ fn combination(target: &Form, equations: &[Form]) -> Option<Vec<i128>> {
     let zero = literal_term(0)?;
     let system = CachedLinearSystem {
         has_math: true,
+        has_opaque_value_equality: false,
         values: Vec::new(),
         equalities: Vec::new(),
         has_non_value_equality_subject: false,
@@ -420,7 +530,7 @@ impl Prover<'_> {
         {
             return None;
         }
-        let values = self.acyclic_value_equalities();
+        let values = self.acyclic_value_equalities(false);
         let equalities: Vec<Proposition> = values
             .iter()
             .map(|&index| self.facts[index].proposition().clone())
@@ -784,11 +894,11 @@ impl Prover<'_> {
 
     fn linear_system(&self) -> Option<&CachedLinearSystem> {
         self.linear_system
-            .get_or_init(|| self.build_linear_system().map(Box::new))
+            .get_or_init(|| self.build_linear_system_with(false).map(Box::new))
             .as_deref()
     }
 
-    fn build_linear_system(&self) -> Option<CachedLinearSystem> {
+    fn build_linear_system_with(&self, linear_only: bool) -> Option<CachedLinearSystem> {
         let mut count = 0;
         let mut has_math = false;
         for fact in &self.facts {
@@ -805,14 +915,18 @@ impl Prover<'_> {
         if count == 0 {
             return None;
         }
-        let values = self.acyclic_value_equalities();
+        let values = self.acyclic_value_equalities(linear_only);
         let mut has_non_value_equality_subject = false;
+        let mut has_opaque_value_equality = false;
         let mut equality_value_ids = Vec::with_capacity(values.len());
         let mut equalities = Vec::with_capacity(values.len());
         for &index in &values {
             let prop = self.facts[index].proposition();
-            if let Proposition::Equal(ScalarTerm::Value { id, .. }, _) = prop {
+            if let Proposition::Equal(ScalarTerm::Value { id, .. }, definition) = prop {
                 equality_value_ids.push(*id);
+                if Form::of_scalar(definition).is_none() {
+                    has_opaque_value_equality = true;
+                }
             } else {
                 has_non_value_equality_subject = true;
             }
@@ -846,6 +960,7 @@ impl Prover<'_> {
         all_atoms.dedup();
         Some(CachedLinearSystem {
             has_math,
+            has_opaque_value_equality,
             values,
             equalities,
             has_non_value_equality_subject,
@@ -872,48 +987,14 @@ impl Prover<'_> {
         }
         let (transported, left, right, selected, values) = {
             let system = self.linear_system()?;
-            if !system.has_math {
-                return None;
-            }
-            let transported = system.denoted(self.context, goal)?;
-            let (left, right) = match &transported {
-                Proposition::Equal(left, right)
-                    if left.scalar_type() == right.scalar_type()
-                        && left
-                            .scalar_type()
-                            .as_integer()
-                            .is_some_and(IntegerType::is_computational) =>
-                {
-                    (
-                        IntegerMathTerm::embed(left.clone())?,
-                        IntegerMathTerm::embed(right.clone())?,
-                    )
+            match system.solve_equality(self.context, goal) {
+                Some(solution) => solution,
+                None if system.has_opaque_value_equality => {
+                    let linear_only = self.build_linear_system_with(true)?;
+                    linear_only.solve_equality(self.context, goal)?
                 }
-                Proposition::IntegerMathEqual(left, right) => (left.clone(), right.clone()),
-                _ => return None,
-            };
-            let target = Form::of(&left)?.plus(&Form::of(&right)?, -1)?;
-            if target.is_zero() {
-                return None;
+                None => return None,
             }
-            let (coefficients, residual) = system.reduce_target(&target)?;
-            if residual != 0 {
-                return None;
-            }
-            let steps = coefficients
-                .iter()
-                .try_fold(0u128, |sum, c| sum.checked_add(c.unsigned_abs()))?;
-            if steps == 0 || steps > MOST_STEPS {
-                return None;
-            }
-            let selected: Vec<(Equation, i128)> = system
-                .equations
-                .iter()
-                .zip(coefficients)
-                .filter(|(_, coefficient)| *coefficient != 0)
-                .map(|(equation, coefficient)| (equation.clone(), coefficient))
-                .collect();
-            (transported, left, right, selected, system.values.clone())
         };
         let mut used = Vec::with_capacity(selected.len());
         for (equation, coefficient) in &selected {
@@ -981,47 +1062,14 @@ impl Prover<'_> {
         };
         let Some((transported, left, right, selected, values)) = (|| {
             let system = self.linear_system()?;
-            let transported = system.denoted(self.context, goal)?;
-            let (left, right) = match &transported {
-                Proposition::LessOrEqual(left, right) | Proposition::LessThan(left, right)
-                    if left.scalar_type() == right.scalar_type()
-                        && left
-                            .scalar_type()
-                            .as_integer()
-                            .is_some_and(IntegerType::is_computational) =>
-                {
-                    (
-                        IntegerMathTerm::embed(left.clone())?,
-                        IntegerMathTerm::embed(right.clone())?,
-                    )
+            match system.solve_order(self.context, goal, strict) {
+                Some(solution) => Some(solution),
+                None if system.has_opaque_value_equality => {
+                    let linear_only = self.build_linear_system_with(true)?;
+                    linear_only.solve_order(self.context, goal, strict)
                 }
-                Proposition::IntegerMathLessOrEqual(left, right)
-                | Proposition::IntegerMathLessThan(left, right) => (left.clone(), right.clone()),
-                _ => return None,
-            };
-            let target = Form::of(&left)?.plus(&Form::of(&right)?, -1)?;
-            let (coefficients, residual) = system.reduce_target(&target)?;
-            if strict {
-                if residual >= 0 {
-                    return None;
-                }
-            } else if residual > 0 {
-                return None;
+                None => None,
             }
-            let steps = coefficients
-                .iter()
-                .try_fold(0u128, |sum, c| sum.checked_add(c.unsigned_abs()))?;
-            if steps == 0 || steps > MOST_STEPS {
-                return None;
-            }
-            let selected: Vec<(Equation, i128)> = system
-                .equations
-                .iter()
-                .zip(coefficients)
-                .filter(|(_, coefficient)| *coefficient != 0)
-                .map(|(equation, coefficient)| (equation.clone(), coefficient))
-                .collect();
-            Some((transported, left, right, selected, system.values.clone()))
         })() else {
             if !strict && let Proposition::IntegerMathLessOrEqual(goal_left, goal_right) = goal {
                 let candidates: Vec<(usize, IntegerMathTerm, usize)> = self
@@ -1099,7 +1147,14 @@ impl Prover<'_> {
     /// The integer value equalities among the facts that substitute without
     /// a cycle: each defines a subject not yet defined, by a term that does
     /// not reach that subject through the definitions already kept.
-    fn acyclic_value_equalities(&self) -> Vec<usize> {
+    ///
+    /// When `linear_only` is set, skip replacing a `ScalarTerm::Value` with a
+    /// term `Form::of_scalar` cannot expand (such as a layout `Application` or
+    /// `StructuralRead`): substituting that opaque term inside `ExactInteger*`
+    /// prevents both `Form::of_scalar` and the kernel's `lift_exact_integer_term`
+    /// from expanding the arithmetic, while the equality itself still enters
+    /// `linear_equations` as a linear equation.
+    fn acyclic_value_equalities(&self, linear_only: bool) -> Vec<usize> {
         let mut kept = Vec::new();
         let mut definitions: Vec<(ScalarTerm, Vec<ScalarTerm>)> = Vec::new();
         for (index, fact) in self.facts.iter().enumerate() {
@@ -1112,6 +1167,9 @@ impl Prover<'_> {
             };
             if subject == definition
                 || subject.scalar_type().as_integer().is_none()
+                || (linear_only
+                    && matches!(subject, ScalarTerm::Value { .. })
+                    && Form::of_scalar(definition).is_none())
                 || definitions.iter().any(|(defined, _)| defined == subject)
             {
                 continue;

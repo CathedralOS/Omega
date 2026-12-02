@@ -749,6 +749,9 @@ pub(super) fn validate_machine(
                 )?,
                 // A reference carries the source's exact memberships at
                 // the referent, including the source's whole-value domains.
+                // When borrowing a qualified scalar field (`@mutable cell.value`),
+                // the field's scalar qualifications live in `scalar_qualifications.fields`
+                // and mirror onto the reference's `PrimitiveScalar` referent.
                 OperationKind::EstablishReference { source, .. } => {
                     let lent = places.argument(source);
                     let mut expected = Memberships::default();
@@ -769,6 +772,49 @@ pub(super) fn validate_machine(
                             path,
                             domain: row.domain,
                         });
+                    }
+                    if let Some(StructuralTypeShape::Reference { referent, .. }) = result_type
+                        .and_then(|ty| module.structural_type(ty))
+                        .map(|row| &row.shape)
+                        && let Some((_, root, _)) = places.row(source.place)
+                        && let Some(field) = crate::runtime_structural_field(
+                            module.types.structural_types.iter(),
+                            *root,
+                            &source.path,
+                        )
+                        && let Some(field_qual) = module
+                            .types
+                            .scalar_qualifications
+                            .fields
+                            .iter()
+                            .find(|row| row.field == field.id)
+                        && !field_qual.value_type.qualifications.is_empty()
+                    {
+                        let value_decl = terminal_psi::ValueDeclaration {
+                            id: semantic_vocabulary::ValueId::new(1).expect("nonzero"),
+                            scalar_type: field_qual.value_type.scalar_type,
+                            qualifications: field_qual.value_type.qualifications,
+                        };
+                        let Some(mirrored) = crate::primitive_scalar_memberships(
+                            module.types.structural_types.iter(),
+                            module.types.structural_domains.iter(),
+                            &module.types.scalar_qualifications,
+                            *referent,
+                            &value_decl,
+                        ) else {
+                            return malformed(
+                                id,
+                                "scalar field reference lost its exact scalar membership correspondence",
+                            );
+                        };
+                        expected
+                            .projected
+                            .extend(mirrored.into_iter().map(|domain| {
+                                StructuralPathQualification {
+                                    path: vec![StructuralPathSegment::Referent],
+                                    domain,
+                                }
+                            }));
                     }
                     let expected = Memberships::of(&expected.whole, &expected.projected);
                     require_exact(

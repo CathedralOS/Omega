@@ -547,7 +547,14 @@ machine route() -> u32 {{
         )
     };
     assert_eq!(verdict(&view("location")), "accepted");
-    assert_eq!(verdict(&view("repository")), NO_CASE);
+    let unselected_view = judge_build(&view("repository")).unwrap();
+    assert!(
+        matches!(
+            &unselected_view,
+            RouteVerdict::Rejected { unestablished, .. } if !unestablished.is_empty()
+        ),
+        "{unselected_view:?}"
+    );
 
     let scalar = |before: &str| {
         format!(
@@ -632,9 +639,10 @@ machine route(source: Source, flag: bool) -> u32 {requires} {{ {body} }}
     assert_eq!(entry("requires source in Source::Path", replaced), NO_CASE);
 
     let returned = |ensures: &str, before: &str| {
+        let public_scalars = SCALARS.replace("data Source [copy]", "public data Source [copy]");
         verdict(&format!(
-            r#"{SCALARS}
-machine pick() -> Source {ensures} {{ Source::Path {{ location: 3 }} }}
+            r#"{public_scalars}
+public machine pick() -> Source {ensures} {{ Source::Path {{ location: 3 }} }}
 machine build_entry() {{ let n: u32 = route(); }}
 machine route() -> u32 {{ let mutable held: Source = pick(); {before} held.location }}
 "#

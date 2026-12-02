@@ -167,7 +167,7 @@ fn try_typed_in_package(
 /// resulting `CheckedDomainAccessPlan` directly from the typed callable
 /// reflection operands so they exercise the same `DomainIssuance::Only` paths
 /// without introducing a cyclic dependency on `source-compiler`.
-fn populate_issued_by_plans(
+pub(in crate::tests) fn populate_issued_by_plans(
     typed: &mut crate::source_state::TypedTrees,
 ) -> Result<(), diagnostics::Diagnostic> {
     use crate::source_state::domain::{

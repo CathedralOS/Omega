@@ -1247,25 +1247,29 @@ fn bool_type() -> ScalarType {
     ScalarType::Boolean
 }
 
-/// Machine 1 takes `(a: u32, flag: bool)` and calls machine 2 with `flag`;
-/// machine 2 requires its `bool` formal to equal `false`, a goal form the
-/// prover has no rule for. With `add`, machine 1 returns the call's result
-/// plus `a`, an add of two unbounded values.
+/// Machine 1 takes `(a: u32, left: bool, right: bool)` and calls machine 2
+/// with `(left, right)`; machine 2 requires `left == right`, a goal form the
+/// prover has no rule for (literal Boolean equality `flag == false` is covered,
+/// whereas equality between two Boolean values is not). With `add`, machine 1
+/// returns the call's result plus `a`, an add of two unbounded values.
 fn bool_requirement(add: bool) -> Vec<Machine> {
     let callee = Machine {
         requires: vec![Proposition::Equal(
             formal(1, bool_type()),
-            ScalarTerm::boolean(false),
+            formal(2, bool_type()),
         )],
-        ..machine(vec![bool_type()], vec![returns(unsigned(0))])
+        ..machine(vec![bool_type(), bool_type()], vec![returns(unsigned(0))])
     };
-    let called = call(2, vec![slot(1, bool_type())]);
+    let called = call(2, vec![slot(1, bool_type()), slot(2, bool_type())]);
     let result = if add {
         strict(Strict::Add, called, slot(0, u32_type()))
     } else {
         called
     };
-    let caller = machine(vec![u32_type(), bool_type()], vec![returns(result)]);
+    let caller = machine(
+        vec![u32_type(), bool_type(), bool_type()],
+        vec![returns(result)],
+    );
     vec![caller, callee]
 }
 
@@ -1273,19 +1277,24 @@ fn bool_requirement(add: bool) -> Vec<Machine> {
 fn the_prover_has_rules_for_integer_goals_and_not_for_other_forms() {
     let value = formal(1, u32_type());
     let flag = formal(1, bool_type());
+    let other_flag = formal(2, bool_type());
     assert!(crate::has_rules_for(&at_most(1, 10)));
     assert!(crate::has_rules_for(&Proposition::Equal(
         value.clone(),
         bound(u32_type(), IntegerValue::Unsigned(3)),
     )));
-    assert!(!crate::has_rules_for(&Proposition::Equal(
+    assert!(crate::has_rules_for(&Proposition::Equal(
         flag.clone(),
         ScalarTerm::boolean(false),
+    )));
+    assert!(!crate::has_rules_for(&Proposition::Equal(
+        flag.clone(),
+        other_flag.clone(),
     )));
     // One uncovered part leaves the whole goal without a rule.
     assert!(!crate::has_rules_for(&Proposition::Conjunction(vec![
         at_most(1, 10),
-        Proposition::Equal(flag, ScalarTerm::boolean(true)),
+        Proposition::Equal(flag, other_flag),
     ])));
     // A clause may state a Wrapping or Saturating operation directly
     // (`requires left +% right == 3`). The rules say nothing of what one
@@ -1310,7 +1319,7 @@ fn the_prover_has_rules_for_integer_goals_and_not_for_other_forms() {
 #[test]
 fn a_goal_form_without_a_rule_is_incomplete_not_rejected() {
     let RouteVerdict::Incomplete(unproved) = judge(lower(bool_requirement(false))).unwrap() else {
-        panic!("the prover has no rule for a bool equality");
+        panic!("the prover has no rule for equality between two bool values");
     };
     assert_eq!(unproved.len(), 1, "{unproved:?}");
     assert!(requirement(&unproved[0].kind));
@@ -5464,11 +5473,12 @@ fn a_window_is_proved_again_at_its_consumption_point_from_what_flow_adds() {
     let (elaboration, result, fresh) = program(true);
     let owed = domains(&elaboration, &result);
     assert_opens_a_window(owed[1].1);
-    // Under the guard: the copy, the call and the arm's return; each is
-    // proved. Past the guard the restoring store closes the window before
-    // the other return.
+    // Under the guard: the copy and the arm's return; each is proved.
+    // The pure disjoint call on the copied value does not duplicate the
+    // consumption check (`call_preserves_open_window`). Past the guard the
+    // restoring store closes the window before the other return.
     let consumed = windows(&result);
-    assert_eq!(consumed.len(), 3, "{consumed:?}");
+    assert_eq!(consumed.len(), 2, "{consumed:?}");
     for row in consumed {
         assert_eq!(row.opened_by, owed[1].0);
         assert_kernel_accepted(
@@ -5974,12 +5984,13 @@ fn a_window_open_on_one_way_into_a_join_is_open_after_it() {
             .map(|consumed| consumed.verdict.is_ok())
             .collect::<Vec<_>>()
     };
-    // Open on both ways: consumed at the copy after the join, the call and
-    // the return, unproved at each.
-    assert_eq!(judged(false), [false, false, false]);
+    // Open on both ways: consumed at the copy after the join and the return,
+    // unproved at each (the pure disjoint call on the copy does not duplicate
+    // the consumption check).
+    assert_eq!(judged(false), [false, false]);
     // Closed on one way only: still open at the join, and with different
     // contents on the two arrivals the clause cannot even be stated.
-    assert_eq!(judged(true), [false, false, false]);
+    assert_eq!(judged(true), [false, false]);
 }
 
 #[test]
@@ -5989,8 +6000,8 @@ fn every_consumption_point_of_an_open_window_has_exactly_one_verdict() {
     //     take(s);               // before the window: not a consumption of it
     //     s.low = 12;            // opens it
     //     let t = s;             // consumption point: a whole read
-    //     take(s);               // two: the copy, and the call
-    //     take(t);               // the copy of `t` is not one; the call is
+    //     take(s);               // consumption point: the copy of `s` (the pure disjoint call preserves open windows)
+    //     take(t);               // disjoint from `s`: not a consumption point
     //     s.high                 // one field, no premise: not one; the
     // }                          // return that ends the scope of `s` is
     let mut elaboration = elaborate_over(
@@ -6018,7 +6029,8 @@ fn every_consumption_point_of_an_open_window_has_exactly_one_verdict() {
     let window = owed[1].0;
     assert_opens_a_window(owed[1].1);
     // The consumption points this test finds for itself: after the store,
-    // the whole copies of the literal's root, every call, and the return.
+    // the whole copies of the literal's root, and the return. Pure disjoint
+    // calls on copied values do not consume the open window (`call_preserves_open_window`).
     let lowered = &elaboration.module.machines[0];
     let root = lowered
         .blocks
@@ -6039,9 +6051,6 @@ fn every_consumption_point_of_an_open_window_has_exactly_one_verdict() {
                 OperationKind::StructuralLeafCopy { source, .. } if stored && *source == root => {
                     expected.push(Construct::Operation(operation.id));
                 }
-                OperationKind::CallStructuralScalar { .. } if stored => {
-                    expected.push(Construct::Operation(operation.id));
-                }
                 _ => {}
             }
         }
@@ -6049,7 +6058,7 @@ fn every_consumption_point_of_an_open_window_has_exactly_one_verdict() {
             expected.push(Construct::Edge(*edge));
         }
     }
-    assert_eq!(expected.len(), 5);
+    assert_eq!(expected.len(), 3);
     let consumed = windows(&result);
     assert_eq!(
         consumed.iter().map(|row| row.at).collect::<Vec<_>>(),

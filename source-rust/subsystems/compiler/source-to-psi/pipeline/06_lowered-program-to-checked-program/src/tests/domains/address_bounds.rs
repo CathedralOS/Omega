@@ -219,13 +219,22 @@ machine build_entry() {}",
             "wrapping",
             "machine build_entry() { let base: address = 4096; let next: address = base +% 17u64; }",
         ),
-        (
-            "qualified count",
-            "machine probe(base: address, count: u64 in Trapping) -> address { base + count }
-machine build_entry() {}",
-        ),
     ]
     .map(|(name, source)| (name, verdict(source)));
+    let qualified_count = crate::tests::boundary_calls::try_typed(
+        "use {omega}/language/core/numeric_policy/numeric_policy.omg;
+machine probe(base: address, count: u64 in |numeric_policy|::Trapping) -> address { base + count }
+machine build_entry() {}",
+    )
+    .expect_err("a qualified Trapping count must be refused for address addition");
+    assert!(
+        qualified_count
+            .message
+            .contains("takes unqualified operands only")
+            || qualified_count.message.contains("arithmetic on an address"),
+        "{}",
+        qualified_count.message
+    );
     let overflow = judge_build(
         "machine build_entry() {
     let base: address = 18446744073709551615;
@@ -274,13 +283,19 @@ machine build_entry() {}",
 }",
     );
     assert!(wrapping.contains("arithmetic on an address"), "{wrapping}");
-    let qualified_count = verdict(
-        "machine probe(base: address, count: u64 in Trapping) -> address { base - count }
+    let qualified_count = crate::tests::boundary_calls::try_typed(
+        "use {omega}/language/core/numeric_policy/numeric_policy.omg;
+machine probe(base: address, count: u64 in |numeric_policy|::Trapping) -> address { base - count }
 machine build_entry() {}",
-    );
+    )
+    .expect_err("a qualified Trapping count must be refused for address subtraction");
     assert!(
-        qualified_count.contains("arithmetic on an address"),
-        "{qualified_count}"
+        qualified_count
+            .message
+            .contains("takes unqualified operands only")
+            || qualified_count.message.contains("arithmetic on an address"),
+        "{}",
+        qualified_count.message
     );
 }
 

@@ -813,7 +813,7 @@ machine entry(sig: @Signature) -> bool {{ walk(sig, 0, 4) }}
     assert!(
         negative.iter().any(|verdict| matches!(
             verdict, Ok(RouteVerdict::Rejected { unproved, .. })
-            if unproved.iter().any(|row| matches!(row.kind, ObligationKind::OperationSafety { .. }))
+            if unproved.iter().any(|row| matches!(row.kind, ObligationKind::CollectionRequirement { .. }))
         )),
         "an index the guard does not bound must be refused on its bound: {negative:?}"
     );

@@ -2695,6 +2695,20 @@ fn a_comparison_of_embedded_integers_is_a_mathematical_proposition() {
         program.clause(machine(), &served, carrier),
         Ok(Proposition::LessOrEqual(carrier_sum, carrier_literal(99)))
     );
+    let zero_over_ten = IntegerMathTerm::Quotient(Box::new(integer(0)), Box::new(integer(10)));
+    assert_eq!(
+        program.clause(machine(), &served, divided),
+        Ok(Proposition::Implication {
+            premise: Box::new(Proposition::IntegerMathEqual(
+                zero_over_ten.clone(),
+                zero_over_ten,
+            )),
+            conclusion: Box::new(Proposition::IntegerMathLessOrEqual(
+                embedded(1),
+                integer(990),
+            )),
+        })
+    );
     let mut detail = |scope: &ClauseScope<'_>, handle| {
         let refusal = program.clause(machine(), scope, handle).unwrap_err();
         assert_eq!(
@@ -2703,10 +2717,6 @@ fn a_comparison_of_embedded_integers_is_a_mathematical_proposition() {
         );
         refusal.detail
     };
-    assert_eq!(
-        detail(&served, divided),
-        "contract mathematical division in a clause"
-    );
     assert_eq!(
         detail(&served, mixed),
         "contract runtime value in a mathematical term without embed"

@@ -173,7 +173,7 @@ fn every_machine_lowering_cannot_plan_is_its_own_verdict() {
              let mutable owner: Inner in Stamped = value;\n\
              let local: @mutable Inner in Stamped = @mutable owner;\n\
              let taken: Inner in Stamped = move local;\n\
-             local = next;\n\
+             $local = next;\n\
              taken\n}}\n"
         )
     };

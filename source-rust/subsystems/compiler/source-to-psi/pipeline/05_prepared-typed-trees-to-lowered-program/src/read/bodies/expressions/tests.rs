@@ -220,7 +220,7 @@ fn core_integer_operator_types_follow_their_selected_signatures() {
     );
     assert_eq!(
         typed(BinaryOperator::Add, wrapping, wider, neither).unwrap_err(),
-        "typing operand types"
+        "integer arithmetic operand types differ: `u32` and `u64`; convert one operand explicitly so both share one carrier"
     );
     // A plain operand of another carrier matches no policy operator.
     let plain_wider = ValueType::Scalar(
@@ -263,7 +263,7 @@ fn a_comparison_preserves_operands_of_different_integer_carriers() {
     }
     assert_eq!(
         typed(BinaryOperator::Add, u32_, u64_, neither).unwrap_err(),
-        "typing operand types"
+        "integer arithmetic operand types differ: `u32` and `u64`; convert one operand explicitly so both share one carrier"
     );
     assert_eq!(
         typed(

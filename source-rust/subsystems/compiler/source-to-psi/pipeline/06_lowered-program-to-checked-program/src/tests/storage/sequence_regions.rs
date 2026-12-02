@@ -346,14 +346,14 @@ fn a_returned_slice_element_keeps_the_region_of_its_backing_array() {
     assert_integer_result(*accepted, 17);
 
     let out_of_range = source.replace("@mutable cells[0]", "@mutable cells[1]");
-    let refusal = match judge_build(&out_of_range) {
-        Err(crate::CompilationRefusal::Elaboration(refusal))
-        | Ok(RouteVerdict::FallBack(refusal)) => refusal,
-        other => panic!("{other:?}"),
-    };
+    let negative_index = judge_build(&out_of_range).unwrap();
     assert!(
-        refusal.detail.contains("outside its fixed array bounds"),
-        "{refusal:?}"
+        matches!(
+            negative_index,
+            RouteVerdict::Rejected { ref unproved, .. }
+            if unproved.iter().any(|row| matches!(row.kind, ObligationKind::CollectionRequirement { .. }))
+        ),
+        "{negative_index:?}"
     );
 
     let local = source.replace(
@@ -414,7 +414,7 @@ fn a_later_argument_cannot_retarget_a_borrowed_slice_element() {
         machine write(cell: @mutable Cell, value: u64) { cell.value = value; }
         machine fill(row: @mutable Row, cursor: @mutable Cursor) {
             let cells: @mutable [Cell] = @mutable row.cells[..];
-            write(@mutable cells[cursor.index], advance(@mutable cursor));
+            write(@mutable cells[cursor.index], advance(cursor));
         }
         machine build_entry() -> u32 {
             let mutable row: Row = Row { cells: [Cell { value: 3u64 }, Cell { value: 7u64 }] };

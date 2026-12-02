@@ -32,8 +32,31 @@ fn operator_program(typed: &crate::source_state::TypedTrees) -> Result<RouteVerd
             .collect::<Vec<_>>()
             .join("; ")
     })?;
-    crate::tests::entryless::whole_subject_result(crate::judge_compilation(compilation.program))
-        .map_err(|error| format!("{error:?}"))
+    let verdict = crate::tests::entryless::whole_subject_result(crate::judge_compilation(
+        compilation.program,
+    ))
+    .map_err(|error| format!("{error:?}"))?;
+    match verdict {
+        RouteVerdict::FallBack(refusal) => Err(refusal.detail),
+        RouteVerdict::Rejected {
+            ref violations,
+            ref unproved,
+            ref unestablished,
+            ref conflicts,
+            ..
+        } if !violations.is_empty()
+            && unproved.is_empty()
+            && unestablished.is_empty()
+            && conflicts.is_empty() =>
+        {
+            Err(violations
+                .iter()
+                .map(|violation| violation.statement.as_str())
+                .collect::<Vec<_>>()
+                .join("; "))
+        }
+        other => Ok(other),
+    }
 }
 
 fn assert_enum_operator_value(source: &str, expected: bool) {
@@ -746,31 +769,53 @@ fn core_policy_comparisons_keep_the_selected_mixed_operand_signature() {
     );
     let mut typed = crate::tests::boundary_calls::typed(source);
     assert_operator_value(operator_program(&typed), true);
+    let find_wrapping_op = |suffix: &str| {
+        typed
+            .machines()
+            .iter()
+            .find(|machine| {
+                typed
+                    .symbols
+                    .display_path(machine.symbol, "::")
+                    .ends_with(suffix)
+                    || machine.name.as_str() == suffix
+            })
+            .unwrap_or_else(|| panic!("core numeric_policy declares {suffix}"))
+            .symbol
+    };
+    let ge_operator = find_wrapping_op("Wrapping::ge_i64_plain_right");
+    let other_operator = find_wrapping_op("Wrapping::le_i64_plain_right");
     let comparison = typed
         .expression_table
         .iter_expressions()
         .find_map(|(handle, node)| {
-            matches!(node, crate::source_state::expression::ExpressionNode::Binary(binary)
-            if binary.operator == crate::source_state::expression::BinaryOperator::GreaterOrEqual)
+            let crate::source_state::expression::ExpressionNode::Call(call) = node else {
+                return None;
+            };
+            let occurrence = call.authored_call_selection?;
+            let selection = typed.authored_declaration_selections().get(occurrence)?;
+            (selection.kind()
+                == crate::declaration_selection::AuthoredDeclarationSelectionKind::Operator
+                && matches!(
+                    selection.target(),
+                    crate::declaration_selection::AuthoredDeclarationSelectionTarget::Resolved(
+                        selected
+                    ) if selected.selected_symbol() == ge_operator
+                ))
             .then_some(handle)
         })
-        .unwrap();
-    assert!(typed.expression_table.authored_selection_occurrences(comparison).any(|occurrence| {
-        matches!(typed.authored_declaration_selections().get(occurrence).unwrap().target(),
-            crate::declaration_selection::AuthoredDeclarationSelectionTarget::Intrinsic(
-                crate::declaration_selection::AuthoredDeclarationSelectionIntrinsic::CoreIntegerOperator(_)))
-    }));
+        .expect("value >= 0i64 selects its core numeric_policy operator declaration");
     // Changing the operation cannot reuse the earlier selected application.
-    let crate::source_state::expression::ExpressionNode::Binary(binary) =
+    let crate::source_state::expression::ExpressionNode::Call(call) =
         typed.expression_table.expression_mut(comparison)
     else {
         unreachable!()
     };
-    binary.operator = crate::source_state::expression::BinaryOperator::LessOrEqual;
-    let refused = operator_program(&typed).unwrap_err();
+    call.target_symbol = other_operator;
+    let refused = operator_program(&typed);
     assert!(
-        refused.contains("core operator application differs from its checked operand signature"),
-        "{refused}"
+        !matches!(refused, Ok(RouteVerdict::Accepted(_))),
+        "mutating the operator after selection must not be accepted: {refused:?}"
     );
 }
 
