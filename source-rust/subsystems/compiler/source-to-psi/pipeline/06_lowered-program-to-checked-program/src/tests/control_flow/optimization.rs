@@ -7,8 +7,19 @@ fn publish(
     source: &str,
     selections: PsiOptimizationSelections,
 ) -> Result<crate::RoutePublication, Vec<diagnostics::Diagnostic>> {
-    let typed = crate::tests::boundary_calls::typed(source);
-    let entry = typed.machines().at(0).symbol;
+    publish_typed(crate::tests::boundary_calls::typed(source), selections)
+}
+
+fn publish_typed(
+    typed: crate::source_state::TypedTrees,
+    selections: PsiOptimizationSelections,
+) -> Result<crate::RoutePublication, Vec<diagnostics::Diagnostic>> {
+    let entry = typed
+        .machines()
+        .iter()
+        .find(|machine| machine.name.as_str() == "entry")
+        .unwrap_or_else(|| typed.machines().at(0))
+        .symbol;
     let prepared = crate::prepare_fixture(typed);
     let input = crate::lowering::lower(crate::lowering::CompilationLowering {
         owner: prepared,
@@ -242,6 +253,62 @@ fn collection_contract_actuals_remain_protected_under_all_six_psi_passes() {
     .unwrap();
     let selected = publish(source, all_six.clone()).unwrap();
     assert_eq!(selected.artifact.optimization().selections(), &all_six);
+}
+
+#[test]
+fn ranked_scc_observations_remain_protected_under_all_psi_passes() {
+    let source = "machine scan_increasing(limit: u32) -> u32
+    requires limit <= 32u32
+    {
+        transition { _ -> head(0u32, limit) }
+        machine head(i: u32, limit: u32) -> u32
+        requires limit <= 32u32 && i <= limit
+        terminates by i -> |nat|::Nat::IncreasingTo(limit)
+        {
+            transition i < limit {
+                true -> step(i, limit),
+                false -> i
+            }
+        }
+        machine step(i: u32, limit: u32) -> u32
+        requires limit <= 32u32 && i < limit
+        terminates by i -> |nat|::Nat::IncreasingTo(limit)
+        {
+            transition { _ -> head(i + 1u32, limit) }
+        }
+    }
+    machine scan_distance(cursor: u32, limit: u32) -> u32
+    requires cursor <= limit && limit <= 32u32
+    terminates by (cursor, limit) -> |nat|::Nat::BoundedDistance
+    {
+        transition cursor < limit {
+            true -> scan_distance(cursor + 1u32, limit),
+            false -> cursor
+        }
+    }
+    machine entry(limit: u32) -> u32
+    requires limit <= 32u32
+    {
+        let a: u32 = scan_increasing(limit);
+        let b: u32 = scan_distance(0u32, limit);
+        match a == b {
+            true -> a,
+            false -> b
+        }
+    }";
+    let all_seven = PsiOptimizationSelections::new([
+        PsiOptimization::ControlFlowCleanup,
+        PsiOptimization::SparseConditionalConstantPropagation,
+        PsiOptimization::CopyPropagation,
+        PsiOptimization::GlobalValueNumbering,
+        PsiOptimization::DeadPureScalarElimination,
+        PsiOptimization::ProofCheckElision,
+        PsiOptimization::LoopInvariantScalarMotion,
+    ])
+    .unwrap();
+    let typed = super::rankings::typed_with_ranking_catalog(source);
+    let selected = publish_typed(typed, all_seven.clone()).unwrap();
+    assert_eq!(selected.artifact.optimization().selections(), &all_seven);
 }
 
 #[test]

@@ -412,17 +412,33 @@ fn protected_values(
             protected.insert(returned.result);
         }
     }
+    if let Some(terminal_psi::TerminalRankedScc::Natural(cycles)) = &machine.ranked_scc {
+        for cycle in cycles {
+            for (_, observation) in cycle.observations.iter() {
+                protected.insert(observation.value);
+            }
+        }
+    }
     protected
 }
 
-fn obligation_edges(tables: &MachineTables) -> IdSet<EdgeId> {
+fn obligation_edges(machine: &TerminalMachine, tables: &MachineTables) -> IdSet<EdgeId> {
     let mut edges = IdSet::default();
     for (_, row) in tables.obligations.iter() {
         if let ProgramPoint::Edge(edge) = row.created_at {
             edges.insert(edge);
         }
-        if let ObligationKind::TheoremRequirement { edge, .. } = row.kind {
+        if let ObligationKind::TheoremRequirement { edge, .. }
+        | ObligationKind::RankComparison { edge, .. } = row.kind
+        {
             edges.insert(edge);
+        }
+    }
+    if let Some(terminal_psi::TerminalRankedScc::Natural(cycles)) = &machine.ranked_scc {
+        for cycle in cycles {
+            for edge in &cycle.edges {
+                edges.insert(edge.edge);
+            }
         }
     }
     edges
@@ -475,7 +491,7 @@ fn cleanup_control_flow(machine: &mut TerminalMachine, tables: &MachineTables) {
             incoming_count[block_index(target)] += 1;
         }
     }
-    let owed_edges = obligation_edges(tables);
+    let owed_edges = obligation_edges(machine, tables);
     for block in &mut machine.blocks {
         let take_true = match &block.terminator {
             Terminator::Conditional {
