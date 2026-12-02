@@ -42,6 +42,7 @@ use crate::register_model::{
     X86_64_PACKED_ROUNDING_SHIFT_RIGHT_I32X4, X86_64_PACKED_ROUNDING_SHIFT_RIGHT_I32X4_REG,
     X86_64_PACKED_SHIFT_LEFT_U32X4, X86_64_PACKED_SHIFT_LEFT_U32X4_REG,
     X86_64_PACKED_SHIFT_RIGHT_I16X8, X86_64_PACKED_SHIFT_RIGHT_I16X8_REG,
+    X86_64_PACKED_SHIFT_RIGHT_I32X4, X86_64_PACKED_SHIFT_RIGHT_I32X4_REG,
     X86_64_PACKED_SHIFT_RIGHT_LOGICAL_U32X4, X86_64_PACKED_SHIFT_RIGHT_LOGICAL_U32X4_REG,
     X86_64_PACKED_SHUFFLE_GENERAL_I16X8, X86_64_PACKED_SHUFFLE_I16X8,
     X86_64_PACKED_SHUFFLE_I16X8_REG, X86_64_PACKED_STORE_32, X86_64_PACKED_STORE_64,
@@ -1264,6 +1265,11 @@ pub fn x86_64_register_constraint_catalog(
             xmm0.clone(),
         ),
         (
+            X86_64_PACKED_SHIFT_RIGHT_I32X4,
+            super::operand_lane(2, 2),
+            xmm0.clone(),
+        ),
+        (
             X86_64_PACKED_SHIFT_RIGHT_LOGICAL_U32X4,
             super::operand_lane(2, 2),
             xmm0.clone(),
@@ -1581,6 +1587,13 @@ pub fn x86_64_register_constraint_catalog(
         ),
         (
             X86_64_PACKED_SHIFT_LEFT_U32X4_REG,
+            vec![
+                allocatable(0, Access::Use, VECTOR128),
+                allocatable(1, Access::Def, VECTOR128),
+            ],
+        ),
+        (
+            X86_64_PACKED_SHIFT_RIGHT_I32X4_REG,
             vec![
                 allocatable(0, Access::Use, VECTOR128),
                 allocatable(1, Access::Def, VECTOR128),

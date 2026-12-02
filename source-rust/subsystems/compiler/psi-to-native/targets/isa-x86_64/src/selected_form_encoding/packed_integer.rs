@@ -882,7 +882,9 @@ fn spec(
                 UNARY_16_16,
             ))
         }
-        Kind::PackedShiftLeftU32x4 { count } | Kind::PackedShiftRightLogicalU32x4 { count } => {
+        Kind::PackedShiftLeftU32x4 { count }
+        | Kind::PackedShiftRightArithmeticI32x4 { count }
+        | Kind::PackedShiftRightLogicalU32x4 { count } => {
             if count >= 32 {
                 return Err(Error::EncodedFormMismatch);
             }
@@ -890,6 +892,14 @@ fn spec(
                 Kind::PackedShiftLeftU32x4 { .. } => (
                     Family::PackedShiftLeftU32x4,
                     Insn::ShiftLeftDoublewords { xmm: 0, count },
+                ),
+                Kind::PackedShiftRightArithmeticI32x4 { .. } => (
+                    Family::PackedShiftRightArithmeticI32x4,
+                    Insn::VpsradImm {
+                        destination_xmm: 0,
+                        source_xmm: 0,
+                        count,
+                    },
                 ),
                 _ => (
                     Family::PackedShiftRightLogicalU32x4,
@@ -1397,6 +1407,7 @@ fn spec(
         Kind::PackedAbsI16x8Reg
         | Kind::PackedShiftRightArithmeticI16x8Reg { .. }
         | Kind::PackedShiftLeftU32x4Reg { .. }
+        | Kind::PackedShiftRightArithmeticI32x4Reg { .. }
         | Kind::PackedShiftRightLogicalU32x4Reg { .. }
         | Kind::PackedWidenU8x8ToI16x8Reg
         | Kind::PackedNarrowI16x8ToU8x8SaturatingReg => {
@@ -1406,6 +1417,7 @@ fn spec(
                 return Err(Error::EncodedFormMismatch);
             }
             if let Kind::PackedShiftLeftU32x4Reg { count }
+            | Kind::PackedShiftRightArithmeticI32x4Reg { count }
             | Kind::PackedShiftRightLogicalU32x4Reg { count } = kind
                 && count >= 32
             {
@@ -1417,6 +1429,9 @@ fn spec(
                     Family::PackedShiftRightArithmeticI16x8Reg
                 }
                 Kind::PackedShiftLeftU32x4Reg { .. } => Family::PackedShiftLeftU32x4Reg,
+                Kind::PackedShiftRightArithmeticI32x4Reg { .. } => {
+                    Family::PackedShiftRightArithmeticI32x4Reg
+                }
                 Kind::PackedShiftRightLogicalU32x4Reg { .. } => {
                     Family::PackedShiftRightLogicalU32x4Reg
                 }
@@ -1442,6 +1457,11 @@ fn spec(
                     count,
                 },
                 Kind::PackedShiftLeftU32x4Reg { count } => Insn::VpslldImm {
+                    destination_xmm: d,
+                    source_xmm: s,
+                    count,
+                },
+                Kind::PackedShiftRightArithmeticI32x4Reg { count } => Insn::VpsradImm {
                     destination_xmm: d,
                     source_xmm: s,
                     count,

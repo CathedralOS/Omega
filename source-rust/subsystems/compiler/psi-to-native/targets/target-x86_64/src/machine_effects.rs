@@ -692,7 +692,6 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedBitSelectI16x8Reg
         | Semantic::PackedMulI16x8Reg
         | Semantic::PackedBitOrU8x16Reg
-        | Semantic::PackedShiftRightArithmeticI32x4Reg
         | Semantic::PackedSubI32x4Reg
         | Semantic::PackedPackI32x4PairToI16x8SaturatingReg
         | Semantic::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg
@@ -704,6 +703,7 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedAbsI16x8Reg => Size::ExactBytes(5),
         Semantic::PackedFromGpr64Pair => Size::ExactBytes(11),
         Semantic::PackedShiftRightArithmeticI16x8Reg
+        | Semantic::PackedShiftRightArithmeticI32x4Reg
         | Semantic::PackedShiftLeftU32x4Reg
         | Semantic::PackedShiftRightLogicalU32x4Reg => crate::encoder_resolved(5, Some(6)),
         Semantic::PackedWidenI16x4ToI32x4Reg => crate::encoder_resolved(5, Some(5)),

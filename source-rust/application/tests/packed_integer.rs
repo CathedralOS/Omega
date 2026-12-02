@@ -932,6 +932,36 @@ public machine main() crashes? Trap {{
 }
 
 #[test]
+fn signed_dword_shifts_preserve_sign_and_round_down() {
+    let lanes = [i32::MIN, -3, 3, i32::MAX];
+    let input = lanes.map(|x| format!("{x}i32")).join(", ");
+    let mut operations = String::new();
+    let mut checks = Vec::new();
+    for count in [0, 1, 7, 9, 31] {
+        operations.push_str(&format!(
+            "let r{count}: |simd|::Lanes<i32, 4> = |words|::shift_right_arithmetic_i32x4::<{count}u64>(@input);\n"
+        ));
+        for (i, value) in lanes.iter().enumerate() {
+            checks.push(format!("r{count}.values[{i}] == {}i32", value >> count));
+        }
+    }
+    let checks = checks.join(" && ");
+    assert_silent_return_under_each_selection(&format!(
+        r#"
+use {{system}}/simd/u32x4.omg as words;
+use {{system}}/simd/simd.omg as simd;
+public machine main() crashes? Trap {{
+    let input: |simd|::Lanes<i32, 4> = |simd|::Lanes {{ values: [{input}] }};
+    {operations}
+    transition {checks} {{ true -> done(), false -> wrong() }}
+    machine done() {{}}
+    machine wrong() crashes Trap {{ crash Trap; }}
+}}
+"#
+    ));
+}
+
+#[test]
 fn signed_dword_products_wrap_independently() {
     let left = [i32::MIN, i32::MAX, -65537, 12345];
     let right = [-1, 2, 65537, -7];
