@@ -455,6 +455,10 @@ impl<'t> Program<'t> {
         };
         let (arguments, parameters) = match values {
             RequirementValues::Bound(arguments) => (arguments, 0),
+            RequirementValues::BoundWithEnclosing {
+                arguments,
+                enclosing,
+            } => (arguments, enclosing.len()),
             RequirementValues::Rigid => (
                 &[][..],
                 self.requirement_value_sources(self.next_identity()?, declared)?

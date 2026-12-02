@@ -727,7 +727,7 @@ impl<'t> Program<'t> {
     }
 
     pub(super) fn const_operands(
-        &self,
+        &mut self,
         id: MachineId,
         slots: &[Slot],
         values: &[crate::read::applications::ValueArgument],
@@ -768,6 +768,13 @@ impl<'t> Program<'t> {
                         result: Some(*carrier),
                         source,
                     });
+                    continue;
+                }
+                crate::read::applications::ValueArgument::StructuralExpression {
+                    expression,
+                    carrier,
+                } => {
+                    operands.push(self.read_expression(id, slots, *expression, Some(*carrier))?);
                     continue;
                 }
             };
@@ -971,12 +978,13 @@ impl<'t> Program<'t> {
                     .map(|argument| match argument {
                         crate::read::applications::ValueArgument::Scalar(term) => Ok(term),
                         crate::read::applications::ValueArgument::Structural { .. }
-                        | crate::read::applications::ValueArgument::StructuralCase { .. } => {
-                            Err(refuse_at(
-                                id,
-                                Unserved::Call("packed operation immediate must be a scalar"),
-                            ))
-                        }
+                        | crate::read::applications::ValueArgument::StructuralCase { .. }
+                        | crate::read::applications::ValueArgument::StructuralExpression {
+                            ..
+                        } => Err(refuse_at(
+                            id,
+                            Unserved::Call("packed operation immediate must be a scalar"),
+                        )),
                     })
                     .collect::<Checked<Vec<_>>>()?
             };
