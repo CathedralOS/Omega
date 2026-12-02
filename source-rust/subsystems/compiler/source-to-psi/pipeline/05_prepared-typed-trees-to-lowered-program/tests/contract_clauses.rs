@@ -340,7 +340,7 @@ fn comparing_a_conjunction_still_checks_a_guarded_call_in_source_order() {
 
 fn guarded_by(body: &str) -> Program {
     Program::of(&format!(
-        "machine predicate() -> bool reaches none terminates {{ {body} }} \
+        "machine predicate() -> bool reaches none {{ {body} }} \
          machine guarded() requires predicate() {{}} \
          machine caller() {{ guarded(); }}"
     ))

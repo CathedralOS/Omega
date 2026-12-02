@@ -741,14 +741,14 @@ fn a_cycle_materializes_the_fields_its_members_expose() {
              data Counter {{ count: u64; }}
              data Table {{ active: Counter; rows: [Cell; {length}]; }}
              machine touch(counter: @mutable Counter) {{ counter.count = 7; }}
-             machine first(table: @mutable Table, done: bool) {{
+             machine first(table: @mutable Table, done: bool) terminates? {{
                  touch(@mutable table.active);
                  transition done {{ true -> finish(), _ -> second(table, done) }}
              }}
-             machine second(table: @mutable Table, done: bool) {{
+             machine second(table: @mutable Table, done: bool) terminates? {{
                  transition done {{ true -> finish(), _ -> third(table, done) }}
              }}
-             machine third(table: @mutable Table, done: bool) {{
+             machine third(table: @mutable Table, done: bool) terminates? {{
                  {action}
                  transition done {{ true -> finish(), _ -> first(table, done) }}
              }}

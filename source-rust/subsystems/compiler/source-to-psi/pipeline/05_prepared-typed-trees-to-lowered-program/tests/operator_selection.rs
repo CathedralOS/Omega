@@ -149,15 +149,15 @@ fn core_policy_operation(
             resolve(left);
             resolve(right);
         }
-        OperationKind::TrappingInteger { operation } => match operation {
-            terminal_psi::TrappingIntegerOperation::Add { left, right }
-            | terminal_psi::TrappingIntegerOperation::Subtract { left, right }
-            | terminal_psi::TrappingIntegerOperation::Multiply { left, right } => {
-                resolve(left);
-                resolve(right);
-            }
-            _ => {}
-        },
+        OperationKind::TrappingInteger {
+            operation:
+                terminal_psi::TrappingIntegerOperation::Add { left, right }
+                | terminal_psi::TrappingIntegerOperation::Subtract { left, right }
+                | terminal_psi::TrappingIntegerOperation::Multiply { left, right },
+        } => {
+            resolve(left);
+            resolve(right);
+        }
         _ => {}
     }
     format!("{normalized:?}")

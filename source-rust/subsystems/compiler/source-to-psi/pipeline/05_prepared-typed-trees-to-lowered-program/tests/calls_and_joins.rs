@@ -669,28 +669,28 @@ fn mutually_recursive_states_with_region_free_records_share_one_loop() {
             "data Counter {{ value: u64; }} \
              data StepMode {{ case Continue; case Stop; }} \
              data StepOutcome {{ case Done(final_value: u64); }} \
-             machine walk(counter: @mutable Counter, mode: StepMode) -> StepOutcome {{ \
+             machine walk(counter: @mutable Counter, mode: StepMode) -> StepOutcome terminates? {{ \
                  transition {{ _ -> head(counter, mode) }} \
-                 machine head(counter: @mutable Counter, mode: StepMode) -> StepOutcome {{ \
+                 machine head(counter: @mutable Counter, mode: StepMode) -> StepOutcome terminates? {{ \
                      transition mode {{ \
                          StepMode::Stop -> (StepOutcome::Done {{ final_value: counter.value }}), \
                          StepMode::Continue -> step(counter, StepMode::Continue) \
                      }} \
                  }} \
-                 machine step(counter: @mutable Counter, mode: StepMode) -> StepOutcome {{ \
+                 machine step(counter: @mutable Counter, mode: StepMode) -> StepOutcome terminates? {{ \
                      transition {guard} {{ \
                          true -> advance(counter), \
                          false -> head(counter, StepMode::Stop) \
                      }} \
                  }} \
                  machine advance(counter: @mutable Counter) -> StepOutcome \
-                     requires counter.value > 0 \
+                     requires counter.value > 0 terminates? \
                  {{ \
                      counter.value = counter.value - 1; \
                      transition {{ _ -> head(counter, StepMode::Continue) }} \
                  }} \
              }} \
-             machine caller() -> StepOutcome {{ \
+             machine caller() -> StepOutcome terminates? {{ \
                  let mutable counter: Counter = Counter {{ value: 3 }}; \
                  walk(@mutable counter, StepMode::Continue) \
              }}"
@@ -728,19 +728,19 @@ fn mutually_recursive_states_with_region_free_records_share_one_loop() {
     let borrowed_result = Program::of(
         "data Boxed { value: u64; } \
          data View<'a> { item: @'a Boxed; } \
-         machine run<'a>(item: @'a Boxed, n: u64) -> View<'a> { \
+         machine run<'a>(item: @'a Boxed, n: u64) -> View<'a> terminates? { \
              transition { _ -> a(item, n) } \
-             machine a<'a>(item: @'a Boxed, n: u64) -> View<'a> { \
+             machine a<'a>(item: @'a Boxed, n: u64) -> View<'a> terminates? { \
                  transition n > 0 { \
                      true -> b(item, n - 1), \
                      false -> (View { item: item }) \
                  } \
              } \
-             machine b<'a>(item: @'a Boxed, n: u64) -> View<'a> { \
+             machine b<'a>(item: @'a Boxed, n: u64) -> View<'a> terminates? { \
                  transition { _ -> a(item, n) } \
              } \
          } \
-         machine caller() -> u64 { \
+         machine caller() -> u64 terminates? { \
              let item: Boxed = Boxed { value: 4 }; \
              let view: View = run(@item, 2); \
              view.item.value \
@@ -780,29 +780,29 @@ fn inner_sub_cycles_retain_only_their_sub_loop_instead_of_full_component() {
             "data Counter {{ value: u64; }} \
              data Mode {{ case Skip; case Pair; case Stop; }} \
              data Outcome {{ case Done(final_value: u64); }} \
-             machine walk(counter: @mutable Counter, mode: Mode) -> Outcome {{ \
+             machine walk(counter: @mutable Counter, mode: Mode) -> Outcome terminates? {{ \
                  transition {{ _ -> outer(counter, mode) }} \
-                 machine outer(counter: @mutable Counter, mode: Mode) -> Outcome {{ \
+                 machine outer(counter: @mutable Counter, mode: Mode) -> Outcome terminates? {{ \
                      transition mode {{ \
                          Mode::Stop -> (Outcome::Done {{ final_value: counter.value }}), \
                          Mode::Skip -> skip_zeros(counter), \
                          Mode::Pair -> pair_a(counter) \
                      }} \
                  }} \
-                 machine skip_zeros(counter: @mutable Counter) -> Outcome {{ \
+                 machine skip_zeros(counter: @mutable Counter) -> Outcome terminates? {{ \
                      transition counter.value > 1 {{ \
                          true -> {{ counter.value = counter.value - 1; skip_zeros(counter) }}, \
                          false -> outer(counter, Mode::Stop) \
                      }} \
                  }} \
-                 machine pair_a(counter: @mutable Counter) -> Outcome {{ \
+                 machine pair_a(counter: @mutable Counter) -> Outcome terminates? {{ \
                      transition {guard} {{ \
                          true -> pair_b(counter), \
                          false -> outer(counter, Mode::Stop) \
                      }} \
                  }} \
                  machine pair_b(counter: @mutable Counter) -> Outcome \
-                     requires counter.value > 0 \
+                     requires counter.value > 0 terminates? \
                  {{ \
                      counter.value = counter.value - 1; \
                      transition counter.value > 0 {{ \
@@ -811,7 +811,7 @@ fn inner_sub_cycles_retain_only_their_sub_loop_instead_of_full_component() {
                      }} \
                  }} \
              }} \
-             machine caller() -> Outcome {{ \
+             machine caller() -> Outcome terminates? {{ \
                  let mutable counter: Counter = Counter {{ value: 4 }}; \
                  walk(@mutable counter, Mode::Skip) \
              }}"
@@ -877,22 +877,22 @@ fn inner_sub_cycles_retain_only_their_sub_loop_instead_of_full_component() {
     let borrowed = Program::of(
         "data Boxed { value: u64; } \
          data View<'a> { item: @'a Boxed; } \
-         machine walk<'a>(item: @'a Boxed, n: u64) -> View<'a> { \
+         machine walk<'a>(item: @'a Boxed, n: u64) -> View<'a> terminates? { \
              transition { _ -> outer(item, n) } \
-             machine outer<'a>(item: @'a Boxed, n: u64) -> View<'a> { \
+             machine outer<'a>(item: @'a Boxed, n: u64) -> View<'a> terminates? { \
                  transition n > 0 { \
                      true -> inner(item, n - 1), \
                      false -> (View { item: item }) \
                  } \
              } \
-             machine inner<'a>(item: @'a Boxed, n: u64) -> View<'a> { \
+             machine inner<'a>(item: @'a Boxed, n: u64) -> View<'a> terminates? { \
                  transition n > 1 { \
                      true -> inner(item, n - 1), \
                      false -> outer(item, n) \
                  } \
              } \
          } \
-         machine caller() -> u64 { \
+         machine caller() -> u64 terminates? { \
              let item: Boxed = Boxed { value: 4 }; \
              let view: View = walk(@item, 3); \
              view.item.value \
@@ -928,31 +928,31 @@ fn inner_sub_cycles_retain_only_their_sub_loop_instead_of_full_component() {
     // helper state inside the component must not cut the helper's later call
     // into an ordinary call.
     let subslice_taint = Program::of(
-        "machine run(n: u64, data: @[u8]) -> u64 { \
+        "machine run(n: u64, data: @[u8]) -> u64 terminates? { \
              transition { _ -> outer(n, data) } \
-             machine outer(n: u64, data: @[u8]) -> u64 { \
+             machine outer(n: u64, data: @[u8]) -> u64 terminates? { \
                  transition n > 0 { \
                      true -> build(n, data), \
                      false -> (0) \
                  } \
              } \
-             machine build(n: u64, data: @[u8]) -> u64 requires n > 0 { \
+             machine build(n: u64, data: @[u8]) -> u64 requires n > 0 terminates? { \
                  transition { _ -> pass_through(n, data, @data[0..data.length]) } \
              } \
-             machine pass_through(n: u64, data: @[u8], sub: @[u8]) -> u64 requires n > 0 { \
+             machine pass_through(n: u64, data: @[u8], sub: @[u8]) -> u64 requires n > 0 terminates? { \
                  transition sub.length > 0 { \
                      true -> drain(n, data, sub, 0), \
                      false -> outer(n - 1, data) \
                  } \
              } \
-             machine drain(n: u64, data: @[u8], sub: @[u8], i: u64) -> u64 requires n > 0 { \
+             machine drain(n: u64, data: @[u8], sub: @[u8], i: u64) -> u64 requires n > 0 terminates? { \
                  transition i < sub.length { \
                      true -> drain(n, data, sub, i + 1), \
                      false -> outer(n - 1, data) \
                  } \
              } \
          } \
-         machine caller() -> u64 { \
+         machine caller() -> u64 terminates? { \
              let buf: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; \
              run(2, @buf[..]) \
          }",
