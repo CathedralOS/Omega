@@ -206,20 +206,18 @@ impl TerminalExecution<'_> {
         };
         if kind != TerminalAccessorKind::Read
             && let Some(custody) = custody
-        {
-            if !custody.value.qualifications.is_empty()
+            && (!custody.value.qualifications.is_empty()
                 || custody.value.projected_qualifications.iter().any(|row| {
                     terminal_semantics::structural_paths_may_overlap(&row.path, &field_path)
                 })
                 || custody.storage.resident_field_has_bindings(
                     &StructuralRuntimePlace::from(&custody.value),
                     &field_path,
-                )
-            {
-                return Err(TerminalInterpretError::UnsupportedSemanticVariant(
-                    "resident scalar mutation overlaps a retained qualification or binding",
-                ));
-            }
+                ))
+        {
+            return Err(TerminalInterpretError::UnsupportedSemanticVariant(
+                "resident scalar mutation overlaps a retained qualification or binding",
+            ));
         }
         let represented_bits = descriptor
             .logical_extent()

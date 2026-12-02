@@ -8,7 +8,7 @@ use {omega}/language/core/access/access.omg as access;
 use {omega}/language/core/reflect/reflect.omg as reflect;
 
 data TestMemory {}
-data Token [linear] dropped by retire_token { id: u64; guard: u64; }
+public data Token [linear] dropped by retire_token { id: u64; guard: u64; }
 machine retire_token(token: Token) { let Token { id as _, guard as _ } = move token; }
 
 public data Word { prefix: u64; value: Token; suffix: u64; }
