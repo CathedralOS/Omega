@@ -162,7 +162,7 @@ impl ProductDeclarationIndex {
     }
 }
 
-const PRODUCT_ROLES: [ProductOperandKind; 11] = [
+const PRODUCT_ROLES: [ProductOperandKind; 12] = [
     ProductOperandKind::BoundarySubject,
     ProductOperandKind::RootGrantSubject,
     ProductOperandKind::Provider,
@@ -172,6 +172,7 @@ const PRODUCT_ROLES: [ProductOperandKind; 11] = [
     ProductOperandKind::Representation,
     ProductOperandKind::Formal,
     ProductOperandKind::Field,
+    ProductOperandKind::Case,
     ProductOperandKind::Domain,
     ProductOperandKind::CheckedMachine,
 ];
@@ -267,6 +268,21 @@ pub fn product_candidates(
                             .state_signature_parameters(signature)
                             .iter()
                             .map(move |formal| (formal.symbol, owner.is_public))
+                    })
+            })
+            .collect(),
+        ProductOperandKind::Case => program
+            .data_definitions()
+            .iter()
+            .flat_map(|data| {
+                program
+                    .data_members(data)
+                    .iter()
+                    .filter_map(move |member| match member {
+                        crate::source_state::data::DataMember::Variant(case) => {
+                            Some((case.symbol, data.is_public))
+                        }
+                        crate::source_state::data::DataMember::Field(_) => None,
                     })
             })
             .collect(),

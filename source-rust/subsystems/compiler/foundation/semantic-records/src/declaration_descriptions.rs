@@ -28,6 +28,17 @@ pub struct FieldInfoDescription {
     pub source_revision: Vec<u8>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
+pub struct CaseInfoDescription {
+    pub member_identity: Vec<u8>,
+    pub owner_identity: Vec<u8>,
+    pub owner_application: Vec<u8>,
+    pub name: Vec<u8>,
+    pub declaration_position: u64,
+    pub has_stable_number: bool,
+    pub stable_number: u64,
+}
+
 /// One Build's selection of a function pointer field and the requirement
 /// formal that lends the table containing it.
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
