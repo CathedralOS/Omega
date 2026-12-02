@@ -839,3 +839,54 @@ fn typed_local_destinations_reject_plain_and_mismatched_domain_initializers() {
         refusal.message
     );
 }
+
+#[test]
+fn a_domain_predicate_checks_subexpression_membership_on_record_fields() {
+    let source = "domain u8::Positive requires self > 0u8;
+data Packet [copy] { count: u8; }
+domain Packet::Valid requires self.count in Positive;
+machine need(x: u8) -> u8 requires x > 0u8 { x }
+machine make_valid() -> Packet in Valid { Packet { count: 1u8 } as +Valid }
+machine use_valid(p: Packet in Valid) -> u8 { need(p.count) }";
+    Program::of(source).judged(|_| {}).accepted();
+
+    let rejection = Program::of(&source.replace("count: 1u8", "count: 0u8"))
+        .judged(|_| {})
+        .rejected();
+    assert_eq!(rejection.unproved.len(), 1, "{rejection:?}");
+    assert!(rejection.violations.is_empty(), "{rejection:?}");
+}
+
+#[test]
+fn a_domain_predicate_refuses_recursive_subexpression_membership() {
+    let source = "domain u8::CycleA requires (self + 0u8) in CycleB;
+domain u8::CycleB requires (self + 0u8) in CycleA;
+machine bad(x: u8) -> u8 in CycleA { x as +CycleA }";
+    let refusal = Program::try_of(&[("product/main.omg", source)])
+        .err()
+        .expect("mutually recursive subexpression domain membership must be refused");
+    assert_eq!(refusal.stage, "lowering", "{refusal:?}");
+    assert!(
+        refusal
+            .message
+            .contains("recursive membership in a domain predicate"),
+        "{}",
+        refusal.message
+    );
+}
+
+#[test]
+fn an_indexed_domain_predicate_form_enforces_membership_facts() {
+    let source = "domain u8::Positive requires self > 0u8;
+domain<const N: u8> u8::Above<N> requires self in Positive, self >= N;
+machine need(x: u8) -> u8 requires x > 0u8 { x }
+machine check(x: u8 in Above<0>) -> u8 { need(x as -Above<0>) }
+machine build() -> u8 in Above<0> { 1u8 as +Above<0> }";
+    Program::of(source).judged(|_| {}).accepted();
+
+    let rejection = Program::of(&source.replace("1u8 as +Above<0>", "0u8 as +Above<0>"))
+        .judged(|_| {})
+        .rejected();
+    assert_eq!(rejection.unproved.len(), 1, "{rejection:?}");
+    assert!(rejection.violations.is_empty(), "{rejection:?}");
+}

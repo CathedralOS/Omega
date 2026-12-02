@@ -304,7 +304,7 @@ impl<'t> Program<'t> {
                         routes.push((cause, CrashRouteGuard::Truth));
                     }
                     for fact in facts {
-                        let guard = self.clause(id, &required, self.fact(id, fact)?)?;
+                        let guard = self.data_requirement(id, &required, fact)?;
                         routes.push((
                             cause,
                             CrashRouteGuard::Predicate(CrashPredicateTerm::new(guard)),
