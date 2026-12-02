@@ -593,10 +593,10 @@ mod meaning_equation_tests {
         let mut writer = Writer::default();
         encode_proposition(&mut writer, &original).unwrap();
         let encoded = writer.finish();
-        let decoded = decode_proposition(&mut Reader::new(&encoded)).unwrap();
+        let mut decoded = decode_proposition(&mut Reader::new(&encoded)).unwrap();
         decoded.validate().unwrap();
         assert_eq!(decoded, original);
-        let Proposition::DeclarationIdentity(mut clause) = decoded else {
+        let Proposition::DeclarationIdentity(ref mut clause) = decoded else {
             unreachable!()
         };
         let FloatMeaningClauseValue::Application { operands, .. } =
@@ -614,7 +614,7 @@ mod meaning_equation_tests {
         // carrier never reaches the wire.
         let mut writer = Writer::default();
         assert!(matches!(
-            encode_proposition(&mut writer, &Proposition::DeclarationIdentity(clause)),
+            encode_proposition(&mut writer, &decoded),
             Err(CodecError::MalformedProposition(_))
         ));
     }
