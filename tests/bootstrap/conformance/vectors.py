@@ -106,12 +106,12 @@ def epsilon_input_view_cases():
 let first: i32 = self.console.read_byte();
 let tail: &[u8] = self.console.remaining_input;
 transition original.len { 0 -> empty(first, tail) _ -> report(original, first, tail) }
-state empty(first: i32, tail: &[u8]) {
+machine empty(first: i32, tail: &[u8]) {
     transition (first == -1) && (tail.len == 0) {
         true -> self.console.exit_process(42) _ -> self.console.exit_process(9)
     }
 }
-state report(original: &[u8], first: i32, tail: &[u8]) {
+machine report(original: &[u8], first: i32, tail: &[u8]) {
     self.console.write_byte(original[0]);
     self.console.write_byte(first);
     self.console.write_line(tail);

@@ -103,7 +103,7 @@
                     (EpsilonStateBodyParseRejected reasonValue errorOffset))
                   ((EpsilonTerminalParsed terminalValue)
                     (epsilon_finish_state_terminal source bodyStart statements terminalValue))))
-              (if (eq code 15)
+              (if (eq code 14)
                 (EpsilonStateBodyParseRejected UnexpectedToken start)
                 (let statementOutcome EpsilonStatementParseOutcome (epsilon_parse_statement source start)
                   (match statementOutcome
@@ -134,7 +134,7 @@
 
 (def epsilon_parse_state ((source EpsilonSourceView) (cursor Int)) EpsilonStateParseOutcome
   (let stateStart Int (epsilon_token_start source cursor)
-    (if (eq (epsilon_token_code source stateStart) 15)
+    (if (eq (epsilon_token_code source stateStart) 14)
       (let nameStart Int (epsilon_token_start source (epsilon_token_end source stateStart))
         (if (eq (epsilon_token_code source nameStart) 1)
           (let nameEnd Int (epsilon_token_end source nameStart)
@@ -174,7 +174,7 @@
         (EpsilonMachineBodyParseRejected UnexpectedEnd start)
         (if (eq code 31)
           (epsilon_finish_machine_body source bodyStart start statements terminalValue states)
-          (if (eq code 15)
+          (if (eq code 14)
             (let stateOutcome EpsilonStateParseOutcome (epsilon_parse_state source start)
               (match stateOutcome
                 ((EpsilonStateParseRejected reasonValue errorOffset)
@@ -203,7 +203,7 @@
         (if (eq code 31)
           (epsilon_finish_machine_body source bodyStart start statements
             NoEpsilonTerminal NoEpsilonStates)
-          (if (eq code 15)
+          (if (eq code 14)
             (epsilon_parse_machine_states source bodyStart start statements
               NoEpsilonTerminal NoEpsilonStates)
             (if (eq code 18)

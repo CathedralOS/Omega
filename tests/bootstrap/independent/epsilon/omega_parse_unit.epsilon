@@ -16,19 +16,19 @@ machine Main::write_u32(&mut self, value: i32) {
 machine Main::main(&mut self) {
     transition true { true -> read(0) }
 
-    state read(length: i32) {
+    machine read(length: i32) {
         let next: i32 = self.console.read_byte();
         transition next < 0 {
             true -> parse(length)
             _ -> append(length, next)
         }
     }
-    state append(length: i32, next: i32) {
+    machine append(length: i32, next: i32) {
         assert length < 131072;
         self.source[length] = next;
         transition true { true -> read(length + 1) }
     }
-    state parse(length: i32) {
+    machine parse(length: i32) {
         self.parser.parse_view(self.source.as_slice[0..length]);
         self.write_u32(self.parser.root_count);
         self.write_u32(self.parser.machine_state_count);
@@ -44,16 +44,16 @@ machine Main::main(&mut self) {
             _ -> invalid()
         }
     }
-    state incomplete() {
+    machine incomplete() {
         self.write_u32(self.parser.incomplete_start);
         self.console.exit_process(2);
     }
-    state resource_failure() {
+    machine resource_failure() {
         self.write_u32(self.parser.diagnostic_start);
         self.write_u32(self.parser.resource_limit);
         self.console.exit_process(3);
     }
-    state invalid() {
+    machine invalid() {
         self.write_u32(self.parser.diagnostic_start);
         self.console.exit_process(1);
     }

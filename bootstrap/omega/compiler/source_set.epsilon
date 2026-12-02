@@ -22,13 +22,13 @@ machine OmegaSourceSet::equal_name(
         true -> byte(0)
         _ -> return 0
     }
-    state byte(offset: i32) {
+    machine byte(offset: i32) {
         transition offset < left.end - left.start {
             true -> compare(offset)
             _ -> return 1
         }
     }
-    state compare(offset: i32) {
+    machine compare(offset: i32) {
         transition source[left.start + offset] == source[right.start + offset] {
             true -> byte(offset + 1)
             _ -> return 0
@@ -45,19 +45,19 @@ machine OmegaSourceSet::identifier_range(&mut self, source: &[u8], start: i32, e
         true -> first()
         _ -> return 0
     }
-    state first() {
+    machine first() {
         transition omega_is_identifier_start(source[start]) {
             1 -> byte(start + 1)
             _ -> return 0
         }
     }
-    state byte(index: i32) {
+    machine byte(index: i32) {
         transition index < end {
             true -> continuation(index)
             _ -> return 1
         }
     }
-    state continuation(index: i32) {
+    machine continuation(index: i32) {
         transition omega_is_identifier_continue(source[index]) {
             1 -> byte(index + 1)
             _ -> return 0
@@ -72,13 +72,13 @@ machine OmegaSourceSet::valid(&mut self, source: &[u8]) -> i32 {
         true -> package(0)
         _ -> return 0
     }
-    state package(index: i32) {
+    machine package(index: i32) {
         transition index < self.package_count {
             true -> package_name(index, self.packages[index].name)
             _ -> edge(0)
         }
     }
-    state package_name(index: i32, name: OmegaRelativeSpan) {
+    machine package_name(index: i32, name: OmegaRelativeSpan) {
         transition (self.identifier(source, name) == 1) ||
             ((self.package_count == 1) && (self.dependency_count == 0) &&
              (name.start == 0) && (name.end == 0)) {
@@ -86,19 +86,19 @@ machine OmegaSourceSet::valid(&mut self, source: &[u8]) -> i32 {
             _ -> return 0
         }
     }
-    state package_role(index: i32) {
+    machine package_role(index: i32) {
         transition (self.packages[index].role >= 0) && (self.packages[index].role <= 2) {
             true -> prior_package(index, 0)
             _ -> return 0
         }
     }
-    state prior_package(index: i32, prior: i32) {
+    machine prior_package(index: i32, prior: i32) {
         transition prior < index {
             true -> distinct_package(index, prior)
             _ -> package(index + 1)
         }
     }
-    state distinct_package(index: i32, prior: i32) {
+    machine distinct_package(index: i32, prior: i32) {
         // Package ordinals retain identity; unrelated packages may share a name.
         // Only the invocation's trusted role must select a unique package.
         transition (self.packages[index].role == 0) ||
@@ -107,13 +107,13 @@ machine OmegaSourceSet::valid(&mut self, source: &[u8]) -> i32 {
             _ -> return 0
         }
     }
-    state edge(index: i32) {
+    machine edge(index: i32) {
         transition index < self.dependency_count {
             true -> edge_shape(index, self.dependencies[index])
             _ -> unit(0, 0)
         }
     }
-    state edge_shape(index: i32, row: OmegaSourceDependency) {
+    machine edge_shape(index: i32, row: OmegaSourceDependency) {
         transition (row.requester >= 0) && (row.requester < self.package_count) &&
             (row.target >= 0) && (row.target < self.package_count) &&
             (row.requester != row.target) && (self.identifier(source, row.alias) == 1) {
@@ -121,19 +121,19 @@ machine OmegaSourceSet::valid(&mut self, source: &[u8]) -> i32 {
             _ -> return 0
         }
     }
-    state own_name(index: i32, row: OmegaSourceDependency) {
+    machine own_name(index: i32, row: OmegaSourceDependency) {
         transition self.equal_name(source, row.alias, self.packages[row.requester].name) {
             0 -> prior_edge(index, row, 0)
             _ -> return 0
         }
     }
-    state prior_edge(index: i32, row: OmegaSourceDependency, prior: i32) {
+    machine prior_edge(index: i32, row: OmegaSourceDependency, prior: i32) {
         transition prior < index {
             true -> compare_edge(index, row, prior, self.dependencies[prior])
             _ -> edge(index + 1)
         }
     }
-    state compare_edge(index: i32, row: OmegaSourceDependency, prior: i32,
+    machine compare_edge(index: i32, row: OmegaSourceDependency, prior: i32,
         other: OmegaSourceDependency) {
         transition (row.requester == other.requester) &&
             (self.equal_name(source, row.alias, other.alias) == 1) {
@@ -141,13 +141,13 @@ machine OmegaSourceSet::valid(&mut self, source: &[u8]) -> i32 {
             _ -> prior_edge(index, row, prior + 1)
         }
     }
-    state unit(index: i32, previous_end: i32) {
+    machine unit(index: i32, previous_end: i32) {
         transition index < self.unit_count {
             true -> unit_shape(index, previous_end, self.units[index])
             _ -> return 1
         }
     }
-    state unit_shape(index: i32, previous_end: i32, row: OmegaSourceUnit) {
+    machine unit_shape(index: i32, previous_end: i32, row: OmegaSourceUnit) {
         transition (row.package >= 0) && (row.package < self.package_count) &&
             (row.start >= previous_end) && (row.end >= row.start) && (row.end <= source.len) &&
             (row.path.start >= 0) && (row.path.end >= row.path.start) && (row.path.end <= source.len) {
@@ -161,13 +161,13 @@ machine OmegaSourceSet::valid(&mut self, source: &[u8]) -> i32 {
 // type, call, field and import. A byte at a unit's end belongs to no token.
 machine OmegaSourceSet::unit_at(&mut self, offset: i32) -> i32 {
     transition true { true -> unit(0) }
-    state unit(index: i32) {
+    machine unit(index: i32) {
         transition index < self.unit_count {
             true -> contains(index, self.units[index])
             _ -> return -1
         }
     }
-    state contains(index: i32, row: OmegaSourceUnit) {
+    machine contains(index: i32, row: OmegaSourceUnit) {
         transition (offset >= row.start) && (offset < row.end) {
             true -> return index
             _ -> unit(index + 1)

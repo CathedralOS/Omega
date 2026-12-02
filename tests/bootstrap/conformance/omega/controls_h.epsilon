@@ -41,14 +41,14 @@ machine Main::main(&mut self) {
     self.console.write_byte(67);
     transition true { true -> publish(0) }
 
-    state publish(index: i32) {
+    machine publish(index: i32) {
         transition index < self.compiler.tape.payload_length() {
             true -> byte(index)
             _ -> return
         }
     }
 
-    state byte(index: i32) {
+    machine byte(index: i32) {
         self.console.write_byte(self.compiler.tape.bytes[index]);
         transition true { true -> publish(index + 1) }
     }
@@ -60,7 +60,7 @@ machine Main::complete(&mut self, length: i32) {
         _ -> self.console.exit_process(1)
     }
 
-    state check() {
+    machine check() {
         assert self.compiler.tape.finalized == 1;
         assert self.compiler.tape.payload_length() == length;
         assert self.compiler.tape.bytes[0] == 19;
@@ -76,7 +76,7 @@ machine Main::rejected(&mut self) {
         _ -> self.console.exit_process(2)
     }
 
-    state check() {
+    machine check() {
         assert self.compiler.tape.finalized == 0;
         assert self.compiler.tape.payload_length() == 0;
     }
@@ -88,7 +88,7 @@ machine Main::incomplete(&mut self) {
         _ -> self.console.exit_process(3)
     }
 
-    state check() {
+    machine check() {
         assert self.compiler.tape.finalized == 0;
         assert self.compiler.tape.payload_length() == 0;
     }

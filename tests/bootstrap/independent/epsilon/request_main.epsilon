@@ -15,19 +15,19 @@ machine Main::word(&mut self, value: i32) {
 
 machine Main::main(&mut self) {
     transition true { true -> read(0) }
-    state read(length: i32) {
+    machine read(length: i32) {
         let value: i32 = self.console.read_byte();
         transition value >= 0 {
             true -> append(length, value)
             _ -> inspect(length)
         }
     }
-    state append(length: i32, value: i32) {
+    machine append(length: i32, value: i32) {
         assert length < 4096;
         self.bytes[length] = value;
         transition true { true -> read(length + 1) }
     }
-    state inspect(length: i32) {
+    machine inspect(length: i32) {
         let request: &[u8] = self.bytes[0..length];
         self.envelope.frame_ocreq(request);
         self.structure.check(request);

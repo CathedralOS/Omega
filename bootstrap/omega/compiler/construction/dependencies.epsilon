@@ -19,7 +19,7 @@ machine OmegaScalarCompiler::build_dependency_import(&mut self, source: &[u8], r
 machine OmegaScalarCompiler::build_dependency_description(&mut self, source: &[u8], expression: i32) -> i32 {
     let row: OmegaExpressionSyntax = self.parser.expressions[expression];
     transition row.kind { OmegaExpressionKind::Call -> call(row.payload0) _ -> return -1 }
-    state call(index: i32) {
+    machine call(index: i32) {
         let row: OmegaCallExpressionSyntax = self.parser.call_expressions[index];
         transition (row.acknowledgements == 0) && (row.has_receiver == 0) && (row.name_member_count == 1) &&
             (row.machine_argument_count == 0) && (row.argument_count == 1) && (source[row.target.start] == '|') {
@@ -27,14 +27,14 @@ machine OmegaScalarCompiler::build_dependency_description(&mut self, source: &[u
             _ -> return -1
         }
     }
-    state selected(index: i32, name: OmegaRelativeSpan) {
+    machine selected(index: i32, name: OmegaRelativeSpan) {
         transition (self.parser.file_selected_name(source[0..name.end], name.start) == 1) &&
             (self.parser.scan.token_end == name.end) && (self.build_spelling(source, self.parser.selector_member, "from_source") == 1) {
             true -> binding(index, self.file_import_named(source, self.parser.sources.unit_at(name.start), self.parser.selector_alias))
             _ -> return -1
         }
     }
-    state binding(index: i32, binding: i32) {
+    machine binding(index: i32, binding: i32) {
         transition (binding >= 0) && (self.build_dependency_import(source, self.parser.uses[binding]) == 1) {
             true -> return index
             _ -> return -1
@@ -48,7 +48,7 @@ machine OmegaScalarCompiler::build_dependency_description(&mut self, source: &[u
 machine OmegaScalarCompiler::build_dependency_call(&mut self, source: &[u8], expression: i32) -> i32 {
     let row: OmegaExpressionSyntax = self.parser.expressions[expression];
     transition row.kind { OmegaExpressionKind::Call -> call(row.payload0) _ -> return -1 }
-    state call(index: i32) {
+    machine call(index: i32) {
         let row: OmegaCallExpressionSyntax = self.parser.call_expressions[index];
         transition (row.acknowledgements == 0) && (row.has_receiver == 1) && (row.name_member_count == 2) &&
             (row.machine_argument_count == 0) && (row.argument_count == 2) &&
@@ -58,13 +58,13 @@ machine OmegaScalarCompiler::build_dependency_call(&mut self, source: &[u8], exp
             _ -> return -1
         }
     }
-    state receiver(index: i32, row: OmegaExpressionSyntax) {
+    machine receiver(index: i32, row: OmegaExpressionSyntax) {
         transition row.kind { OmegaExpressionKind::Path -> path(index, row) _ -> return -1 }
     }
-    state path(index: i32, row: OmegaExpressionSyntax) {
+    machine path(index: i32, row: OmegaExpressionSyntax) {
         transition row.path_kind { OmegaPathExpressionKind::Name -> named(index, row) _ -> return -1 }
     }
-    state named(index: i32, row: OmegaExpressionSyntax) {
+    machine named(index: i32, row: OmegaExpressionSyntax) {
         transition (row.payload1 == 1) && (row.payload3 == 1) &&
             (self.build_spelling(source, self.parser.members[row.payload0], "Build") == 1) {
             true -> return index
@@ -80,46 +80,46 @@ machine OmegaScalarCompiler::check_path_registration(&mut self, source: &[u8], h
     row: OmegaLocalDataStatementSyntax) -> i32 {
     let declared: OmegaTypeReferenceSyntax = self.parser.type_references[row.type_reference];
     transition declared.kind { OmegaTypeReferenceKind::Named -> annotation(declared) _ -> return 0 }
-    state annotation(declared: OmegaTypeReferenceSyntax) {
+    machine annotation(declared: OmegaTypeReferenceSyntax) {
         transition self.span_equals(source, declared.payload0, declared.payload1, "DependencyRegistration") {
             1 -> dependency(self.build_dependency_call(source, row.initial_value))
             _ -> return 0
         }
     }
-    state dependency(index: i32) {
+    machine dependency(index: i32) {
         transition index >= 0 { true -> arguments(self.parser.call_expressions[index].first_argument) _ -> return 0 }
     }
-    state arguments(first: i32) {
+    machine arguments(first: i32) {
         let member: i32 = self.build_path_argument(first, 1);
         transition (member >= 0) && (self.parser.sources.equal_name(source, handle, self.parser.members[member]) == 1) {
             true -> description(self.build_dependency_description(source, self.parser.call_arguments[first + 1]))
             _ -> return 0
         }
     }
-    state description(index: i32) {
+    machine description(index: i32) {
         transition index >= 0 {
             true -> source_value(self.parser.expressions[self.parser.call_arguments[self.parser.call_expressions[index].first_argument]])
             _ -> return 0
         }
     }
-    state source_value(value: OmegaExpressionSyntax) {
+    machine source_value(value: OmegaExpressionSyntax) {
         transition value.kind { OmegaExpressionKind::StructLiteral -> constructor(self.parser.struct_literals[value.payload0]) _ -> return 0 }
     }
-    state constructor(value: OmegaStructLiteralSyntax) {
+    machine constructor(value: OmegaStructLiteralSyntax) {
         transition (value.type_member_count == 2) && (value.field_count == 1) && (value.has_omission == 0) {
             true -> path(self.parser.members[value.first_type_member], self.parser.members[value.first_type_member + 1],
                 self.parser.struct_literal_fields[value.first_field])
             _ -> return 0
         }
     }
-    state path(type_name: OmegaRelativeSpan, tag: OmegaRelativeSpan, field: OmegaStructLiteralFieldSyntax) {
+    machine path(type_name: OmegaRelativeSpan, tag: OmegaRelativeSpan, field: OmegaStructLiteralFieldSyntax) {
         transition (self.build_spelling(source, type_name, "Source") == 1) && (self.build_spelling(source, tag, "Path") == 1) &&
             (self.read_query(source, type_name.start, tag.end) == 2) && (self.build_spelling(source, field.name, "location") == 1) {
             true -> location(self.parser.expressions[field.value])
             _ -> return 0
         }
     }
-    state location(value: OmegaExpressionSyntax) {
+    machine location(value: OmegaExpressionSyntax) {
         transition value.kind {
             OmegaExpressionKind::String -> return self.span_equals(source, value.payload0 + 1, value.payload1 - 1,
                 self.build.location.as_slice[0..self.build.location_length])

@@ -51,7 +51,7 @@ machine Main::pick_and_log(&mut self, byte: i32, index: i32) -> i32 {
         1 -> bump_one()
         _ -> return index
     }
-    state bump_one() {
+    machine bump_one() {
         self.items[1].value = self.items[1].value + 100;
         return index;
     }
@@ -73,7 +73,7 @@ machine Main::main(&mut self) {
         _ -> self.console.exit_process(99)
     }
 
-    state run_positive() {
+    machine run_positive() {
         let a: i32 = self.items[0].bump(5);
         assert a == 5;
         assert self.items[0].value == 5;
@@ -115,22 +115,22 @@ machine Main::main(&mut self) {
         self.console.exit_process(42);
     }
 
-    state trap_oob_high_data() {
+    machine trap_oob_high_data() {
         let bad: i32 = self.items[self.pick_and_log(88, 5)].bump(self.log_and_val(89, 1));
         self.console.exit_process(bad);
     }
 
-    state trap_oob_neg_data() {
+    machine trap_oob_neg_data() {
         let bad: i32 = self.items[self.pick_and_log(88, -1)].bump(self.log_and_val(89, 1));
         self.console.exit_process(bad);
     }
 
-    state trap_oob_before_arg_trap() {
+    machine trap_oob_before_arg_trap() {
         let bad: i32 = self.items[self.pick_and_log(88, 3)].set_tag(self.log_and_val(89, 256));
         self.console.exit_process(bad);
     }
 
-    state trap_in_bounds_arg_trap() {
+    machine trap_in_bounds_arg_trap() {
         let bad: i32 = self.items[self.pick_and_log(88, 0)].set_tag(self.log_and_val(89, 256));
         self.console.exit_process(bad);
     }

@@ -74,7 +74,7 @@ Unterminated character or string literals report their opening quote.
 The universally reserved words are:
 
 ```text
-boundary trait data case machine state transition
+boundary trait data case machine transition
 let return assert true false self mut i32 u8 never
 ```
 
@@ -114,7 +114,7 @@ type           := "i32" | "u8" | "never" | IDENT
                 | "&" "[" type "]"
 
 machine_body   := "{" statement* terminal? state_decl* "}"
-state_decl     := "state" IDENT "(" parameters? ")" state_body
+state_decl     := "machine" IDENT "(" parameters? ")" state_body
 state_body     := "{" statement* terminal? "}"
 
 statement      := "let" IDENT ":" type "=" expression ";"

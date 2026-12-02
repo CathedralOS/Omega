@@ -2,52 +2,52 @@
 // including its package, determine that identity. No provider is needed to name it.
 machine OmegaScalarCompiler::check_service_declarations(&mut self, source: &[u8]) -> i32 {
     transition true { true -> item(0) }
-    state item(index: i32) {
+    machine item(index: i32) {
         transition index < self.parser.boundary_trait_count {
             true -> shape(index, self.parser.boundary_traits[index])
             _ -> return 1
         }
     }
-    state shape(index: i32, row: OmegaBoundaryTraitSyntax) {
+    machine shape(index: i32, row: OmegaBoundaryTraitSyntax) {
         transition (row.requirement_count == 0) || (self.declares_terminal_requirement(source, index) == 1) {
             true -> name(index, row.name)
             _ -> unsupported(row.boundary_keyword.start)
         }
     }
-    state name(index: i32, name: OmegaRelativeSpan) {
+    machine name(index: i32, name: OmegaRelativeSpan) {
         transition self.parser.reserved_namespace(source, name.start, name.end) {
             1 -> rejected(name.start)
             _ -> previous(index, name, self.parser.sources.unit_at(name.start), 0)
         }
     }
-    state previous(index: i32, name: OmegaRelativeSpan, unit: i32, other: i32) {
+    machine previous(index: i32, name: OmegaRelativeSpan, unit: i32, other: i32) {
         transition other < index {
             true -> compare(index, name, unit, other, self.parser.boundary_traits[other].name)
             _ -> record_name(index, name, unit, 0)
         }
     }
-    state compare(index: i32, name: OmegaRelativeSpan, unit: i32, other: i32, prior: OmegaRelativeSpan) {
+    machine compare(index: i32, name: OmegaRelativeSpan, unit: i32, other: i32, prior: OmegaRelativeSpan) {
         transition (self.parser.sources.equal_name(source, name, prior) == 1) &&
             (unit == self.parser.sources.unit_at(prior.start)) {
             true -> rejected(name.start)
             _ -> previous(index, name, unit, other + 1)
         }
     }
-    state record_name(index: i32, name: OmegaRelativeSpan, unit: i32, record: i32) {
+    machine record_name(index: i32, name: OmegaRelativeSpan, unit: i32, record: i32) {
         transition record < self.parser.data_count {
             true -> compare_record(index, name, unit, record, self.parser.data_items[record].name)
             _ -> item(index + 1)
         }
     }
-    state compare_record(index: i32, name: OmegaRelativeSpan, unit: i32, record: i32, other: OmegaRelativeSpan) {
+    machine compare_record(index: i32, name: OmegaRelativeSpan, unit: i32, record: i32, other: OmegaRelativeSpan) {
         transition (self.parser.sources.equal_name(source, name, other) == 1) &&
             (unit == self.parser.sources.unit_at(other.start)) {
             true -> rejected(name.start)
             _ -> record_name(index, name, unit, record + 1)
         }
     }
-    state unsupported(coordinate: i32) { self.record_incomplete(4, coordinate); return 0; }
-    state rejected(coordinate: i32) { self.record_reject(-1, 4, coordinate); return 0; }
+    machine unsupported(coordinate: i32) { self.record_incomplete(4, coordinate); return 0; }
+    machine rejected(coordinate: i32) { self.record_reject(-1, 4, coordinate); return 0; }
 }
 
 // Retain the selected trait for each occurrence. Repeated occurrences have
@@ -58,19 +58,19 @@ machine OmegaScalarCompiler::check_reach_clause(
     let row: OmegaMachineClauseSyntax = self.parser.machine_clauses[clause];
     self.reach_clauses[owner] = clause;
     transition true { true -> member(row, 0) }
-    state member(row: OmegaMachineClauseSyntax, index: i32) {
+    machine member(row: OmegaMachineClauseSyntax, index: i32) {
         transition index < row.member_count {
             true -> name(row, index, self.parser.members[row.first_member + index])
             _ -> return 1
         }
     }
-    state name(row: OmegaMachineClauseSyntax, index: i32, name: OmegaRelativeSpan) {
+    machine name(row: OmegaMachineClauseSyntax, index: i32, name: OmegaRelativeSpan) {
         transition self.span_equals(source, name.start, name.end, "none") {
             1 -> empty(row, name)
             _ -> service_name(row, index, name)
         }
     }
-    state service_name(row: OmegaMachineClauseSyntax, index: i32, name: OmegaRelativeSpan) {
+    machine service_name(row: OmegaMachineClauseSyntax, index: i32, name: OmegaRelativeSpan) {
         // Operational markers have their own axes and cannot name services.
         transition (self.span_equals(source, name.start, name.end, "Suspend") == 1) ||
             (self.span_equals(source, name.start, name.end, "Block") == 1) ||
@@ -81,31 +81,31 @@ machine OmegaScalarCompiler::check_reach_clause(
                 self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Service))
         }
     }
-    state empty(row: OmegaMachineClauseSyntax, name: OmegaRelativeSpan) {
+    machine empty(row: OmegaMachineClauseSyntax, name: OmegaRelativeSpan) {
         self.reach_members[row.first_member] = -1;
         transition row.member_count == 1 {
             true -> return 1
             _ -> rejected(name.start)
         }
     }
-    state resolved(row: OmegaMachineClauseSyntax, index: i32, name: OmegaRelativeSpan, service: i32) {
+    machine resolved(row: OmegaMachineClauseSyntax, index: i32, name: OmegaRelativeSpan, service: i32) {
         transition service >= 0 {
             true -> visibility(row, index, name, service)
             _ -> rejected(name.start)
         }
     }
-    state visibility(row: OmegaMachineClauseSyntax, index: i32, name: OmegaRelativeSpan, service: i32) {
+    machine visibility(row: OmegaMachineClauseSyntax, index: i32, name: OmegaRelativeSpan, service: i32) {
         transition (self.parser.machine_items[owner].is_public == 0) ||
             (self.parser.boundary_traits[service].is_public == 1) {
             true -> retain(row, index, service)
             _ -> rejected(name.start)
         }
     }
-    state retain(row: OmegaMachineClauseSyntax, index: i32, service: i32) {
+    machine retain(row: OmegaMachineClauseSyntax, index: i32, service: i32) {
         self.reach_members[row.first_member + index] = service;
         transition true { true -> member(row, index + 1) }
     }
-    state rejected(coordinate: i32) { self.record_reject(-1, 4, coordinate); return 0; }
+    machine rejected(coordinate: i32) { self.record_reject(-1, 4, coordinate); return 0; }
 }
 
 // -1 means infer from calls. An authored clause publishes its upper bound
@@ -116,25 +116,25 @@ machine OmegaScalarCompiler::authored_reach(&mut self, owner: i32, service: i32)
         true -> clause(self.parser.machine_items[owner].first_clause, last)
         _ -> return -1
     }
-    state clause(cursor: i32, last: i32) {
+    machine clause(cursor: i32, last: i32) {
         transition cursor <= last {
             true -> kind(cursor, last, self.parser.machine_clauses[cursor])
             _ -> return 0
         }
     }
-    state kind(cursor: i32, last: i32, row: OmegaMachineClauseSyntax) {
+    machine kind(cursor: i32, last: i32, row: OmegaMachineClauseSyntax) {
         transition row.kind {
             OmegaMachineClauseKind::Reaches -> member(cursor, last, row, 0)
             _ -> clause(cursor + 1, last)
         }
     }
-    state member(cursor: i32, last: i32, row: OmegaMachineClauseSyntax, index: i32) {
+    machine member(cursor: i32, last: i32, row: OmegaMachineClauseSyntax, index: i32) {
         transition index < row.member_count {
             true -> compare(cursor, last, row, index)
             _ -> clause(cursor + 1, last)
         }
     }
-    state compare(cursor: i32, last: i32, row: OmegaMachineClauseSyntax, index: i32) {
+    machine compare(cursor: i32, last: i32, row: OmegaMachineClauseSyntax, index: i32) {
         transition self.reach_members[row.first_member + index] == service {
             true -> return 1
             _ -> member(cursor, last, row, index + 1)
@@ -147,60 +147,60 @@ machine OmegaScalarCompiler::authored_reach(&mut self, owner: i32, service: i32)
 // service uses linear storage regardless of the number of service identities.
 machine OmegaScalarCompiler::check_service_calls(&mut self) -> i32 {
     transition true { true -> service(0) }
-    state service(index: i32) {
+    machine service(index: i32) {
         transition index < self.parser.boundary_trait_count {
             true -> machine_at(index, 0)
             _ -> return 1
         }
     }
-    state machine_at(index: i32, position: i32) {
+    machine machine_at(index: i32, position: i32) {
         transition position < self.call_order_count {
             true -> owner(index, position, self.call_order[position])
             _ -> service(index + 1)
         }
     }
-    state owner(index: i32, position: i32, owner: i32) {
+    machine owner(index: i32, position: i32, owner: i32) {
         let authored: i32 = self.authored_reach(owner, index);
         transition authored == 1 {
             true -> publish(index, position, owner, 1)
             _ -> direct(index, position, owner, authored)
         }
     }
-    state direct(index: i32, position: i32, owner: i32, authored: i32) {
+    machine direct(index: i32, position: i32, owner: i32, authored: i32) {
         transition (index == self.exit_service) && (self.terminal_calls[owner] >= 0) {
             true -> allowed(index, position, owner, authored)
             _ -> call(index, position, owner, authored, self.call_edge_heads[owner])
         }
     }
-    state allowed(index: i32, position: i32, owner: i32, authored: i32) {
+    machine allowed(index: i32, position: i32, owner: i32, authored: i32) {
         transition authored == 0 {
             true -> rejected(self.terminal_calls[owner])
             _ -> publish(index, position, owner, 1)
         }
     }
-    state call(index: i32, position: i32, owner: i32, authored: i32, edge: i32) {
+    machine call(index: i32, position: i32, owner: i32, authored: i32, edge: i32) {
         transition edge >= 0 {
             true -> callee(index, position, owner, authored, edge)
             _ -> publish(index, position, owner, 0)
         }
     }
-    state callee(index: i32, position: i32, owner: i32, authored: i32, edge: i32) {
+    machine callee(index: i32, position: i32, owner: i32, authored: i32, edge: i32) {
         transition self.published_reach[self.call_edge_targets[edge]] {
             1 -> contribution(index, position, owner, authored, edge)
             _ -> call(index, position, owner, authored, self.call_edge_next[edge])
         }
     }
-    state contribution(index: i32, position: i32, owner: i32, authored: i32, edge: i32) {
+    machine contribution(index: i32, position: i32, owner: i32, authored: i32, edge: i32) {
         transition authored == 0 {
             true -> rejected(self.call_edge_offsets[edge])
             _ -> publish(index, position, owner, 1)
         }
     }
-    state publish(index: i32, position: i32, owner: i32, reaches: i32) {
+    machine publish(index: i32, position: i32, owner: i32, reaches: i32) {
         self.published_reach[owner] = reaches;
         transition true { true -> machine_at(index, position + 1) }
     }
-    state rejected(coordinate: i32) { self.record_reject(-1, 4, coordinate); return 0; }
+    machine rejected(coordinate: i32) { self.record_reject(-1, 4, coordinate); return 0; }
 }
 
 // Default-domain evidence belongs to the selected data declaration. Only a
@@ -210,7 +210,7 @@ machine OmegaScalarCompiler::empty_record(&mut self, row: OmegaDataSyntax) -> i3
         true -> literal(self.parser.expressions[self.parser.requirements[row.first_requirement].expression])
         _ -> return 0
     }
-    state literal(value: OmegaExpressionSyntax) {
+    machine literal(value: OmegaExpressionSyntax) {
         transition value.kind {
             OmegaExpressionKind::Boolean -> return value.payload0 == 0
             _ -> return 0
@@ -228,31 +228,31 @@ machine OmegaScalarCompiler::terminal_signature(
         true -> parameter(self.parser.machine_parameters[self.parameter_syntax_row(first_parameter)])
         _ -> return -1
     }
-    state parameter(row: OmegaMachineParameterSyntax) {
+    machine parameter(row: OmegaMachineParameterSyntax) {
         transition (row.is_const == 0) && (row.is_mutable == 0) && (row.is_self == 0) {
             true -> parameter_type(self.parser.type_references[row.type_reference])
             _ -> return -1
         }
     }
-    state parameter_type(row: OmegaTypeReferenceSyntax) {
+    machine parameter_type(row: OmegaTypeReferenceSyntax) {
         transition row.kind {
             OmegaTypeReferenceKind::Named -> integer(row)
             _ -> return -1
         }
     }
-    state integer(row: OmegaTypeReferenceSyntax) {
+    machine integer(row: OmegaTypeReferenceSyntax) {
         transition self.span_equals(source, row.payload0, row.payload1, "i32") {
             1 -> result(self.parser.type_references[return_type])
             _ -> return -1
         }
     }
-    state result(row: OmegaTypeReferenceSyntax) {
+    machine result(row: OmegaTypeReferenceSyntax) {
         transition row.kind {
             OmegaTypeReferenceKind::Named -> record(self.resolve_data(source, row.payload0, row.payload1))
             _ -> return -1
         }
     }
-    state record(index: i32) {
+    machine record(index: i32) {
         transition (index >= 0) && (self.empty_record(self.parser.data_items[index]) == 1) &&
             ((is_public == 0) || (self.parser.data_items[index].is_public == 1)) {
             true -> return index
@@ -270,13 +270,13 @@ machine OmegaScalarCompiler::terminal_promises(
         true -> clause(0, 0)
         _ -> return 0
     }
-    state clause(offset: i32, seen: i32) {
+    machine clause(offset: i32, seen: i32) {
         transition offset < count {
             true -> kind(offset, seen, self.parser.machine_clauses[first + offset])
             _ -> return seen == 7 + 8 * supplies
         }
     }
-    state kind(offset: i32, seen: i32, row: OmegaMachineClauseSyntax) {
+    machine kind(offset: i32, seen: i32, row: OmegaMachineClauseSyntax) {
         transition row.kind {
             OmegaMachineClauseKind::Reaches -> reach(offset, seen, row)
             OmegaMachineClauseKind::CrashesNone -> clause(offset + 1, seen | 2)
@@ -285,27 +285,27 @@ machine OmegaScalarCompiler::terminal_promises(
             _ -> return 0
         }
     }
-    state reach(offset: i32, seen: i32, row: OmegaMachineClauseSyntax) {
+    machine reach(offset: i32, seen: i32, row: OmegaMachineClauseSyntax) {
         transition row.member_count == 1 {
             true -> reach_name(offset, seen, self.parser.members[row.first_member])
             _ -> return 0
         }
     }
-    state reach_name(offset: i32, seen: i32, name: OmegaRelativeSpan) {
+    machine reach_name(offset: i32, seen: i32, name: OmegaRelativeSpan) {
         transition (self.span_equals(source, name.start, name.end, "none") == 0) &&
             (self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Service) == service) {
             true -> clause(offset + 1, seen | 1)
             _ -> return 0
         }
     }
-    state requirement(offset: i32, seen: i32, row: OmegaMachineClauseSyntax) {
+    machine requirement(offset: i32, seen: i32, row: OmegaMachineClauseSyntax) {
         transition (supplies == 1) && (row.member_count == 2) && (row.has_external_binding == 0) {
             true -> requirement_name(offset, seen, self.parser.members[row.first_member],
                 self.parser.members[row.first_member + 1])
             _ -> return 0
         }
     }
-    state requirement_name(offset: i32, seen: i32, owner_name: OmegaRelativeSpan, member_name: OmegaRelativeSpan) {
+    machine requirement_name(offset: i32, seen: i32, owner_name: OmegaRelativeSpan, member_name: OmegaRelativeSpan) {
         let requirement: i32 = self.parser.boundary_traits[service].first_requirement;
         transition (self.resolve_declaration(source, owner_name.start, owner_name.end, OmegaDeclarationKind::Service) == service) &&
             (self.parser.sources.equal_name(source, member_name, self.parser.boundary_requirements[requirement].name) == 1) {
@@ -323,7 +323,7 @@ machine OmegaScalarCompiler::declares_terminal_requirement(
         true -> requirement(row.is_public, self.parser.boundary_requirements[row.first_requirement])
         _ -> return 0
     }
-    state requirement(is_public: i32, row: OmegaBoundaryRequirementSyntax) {
+    machine requirement(is_public: i32, row: OmegaBoundaryRequirementSyntax) {
         transition self.terminal_signature(source, row.first_parameter, row.parameter_count,
             row.has_return_type, row.return_type, row.predicate_count, is_public) >= 0 {
             true -> return self.terminal_promises(source, service, row.first_clause, row.clause_count, 0)
@@ -342,47 +342,47 @@ machine OmegaScalarCompiler::terminal_declaration_coordinate(
         true -> path(self.parser.members[first].start, self.parser.members[first + count - 1].end)
         _ -> primitive(name.start)
     }
-    state path(start: i32, end: i32) {
+    machine path(start: i32, end: i32) {
         transition self.read_query(source, start, name.end) {
             1 -> primitive(start)
             2 -> owner(start, end, self.resolve_declaration(source, start, end, OmegaDeclarationKind::Service))
             _ -> return -1
         }
     }
-    state primitive(start: i32) {
+    machine primitive(start: i32) {
         transition (self.exit_primitive >= 0) &&
             (self.resolve_declaration(source, start, name.end, OmegaDeclarationKind::BoundaryMachine) == self.exit_primitive) {
             true -> located(self.parser.owned_machines[self.parser.boundary_machines[self.exit_primitive]].start)
             _ -> return -1
         }
     }
-    state owner(start: i32, end: i32, index: i32) {
+    machine owner(start: i32, end: i32, index: i32) {
         transition index >= 0 {
             true -> requirement(self.parser.boundary_traits[index])
             _ -> implementation(self.resolve_declaration(source, start, end, OmegaDeclarationKind::Implementation))
         }
     }
-    state requirement(row: OmegaBoundaryTraitSyntax) {
+    machine requirement(row: OmegaBoundaryTraitSyntax) {
         transition (row.requirement_count == 1) &&
             (self.parser.sources.equal_name(source, name, self.parser.boundary_requirements[row.first_requirement].name) == 1) {
             true -> located(row.boundary_keyword.start)
             _ -> return -1
         }
     }
-    state implementation(index: i32) {
+    machine implementation(index: i32) {
         transition (index >= 0) && (self.exit_primitive >= 0) {
             true -> supplied(self.parser.implementations[index])
             _ -> return -1
         }
     }
-    state supplied(row: OmegaImplementationSyntax) {
+    machine supplied(row: OmegaImplementationSyntax) {
         let member: OmegaMachineSyntax = self.parser.owned_machines[row.first_member];
         transition self.parser.sources.equal_name(source, name, self.parser.members[member.first_path_member]) {
             1 -> located(row.name.start)
             _ -> return -1
         }
     }
-    state located(coordinate: i32) { return coordinate; }
+    machine located(coordinate: i32) { return coordinate; }
 }
 
 // First check the terminal call as an ordinary typed invocation. Even an
@@ -396,25 +396,25 @@ machine OmegaScalarCompiler::check_terminal_invocation(
         true -> arity()
         _ -> rejected(name.start)
     }
-    state arity() {
+    machine arity() {
         transition count == 1 {
             true -> status_value()
             _ -> rejected(call_start)
         }
     }
-    state status_value() {
+    machine status_value() {
         transition self.check_value(source, owner, state_index, before, self.parser.call_arguments[first], 33) {
             1 -> domain()
             _ -> return 0
         }
     }
-    state domain() {
+    machine domain() {
         transition (self.process_entry.end > 0) && (self.exit_service >= 0) {
             true -> requirement(self.parser.boundary_traits[self.exit_service])
             _ -> uninstalled()
         }
     }
-    state requirement(row: OmegaBoundaryTraitSyntax) {
+    machine requirement(row: OmegaBoundaryTraitSyntax) {
         transition (coordinate == row.boundary_keyword.start) && (row.name.start == self.build.slot_definition.start) &&
             (self.build.slot_definition.end > 0) && (self.build.provider_definition.end > 0) &&
             (self.exit_primitive >= 0) {
@@ -422,19 +422,19 @@ machine OmegaScalarCompiler::check_terminal_invocation(
             _ -> uninstalled()
         }
     }
-    state primitive(site: OmegaRelativeSpan) {
+    machine primitive(site: OmegaRelativeSpan) {
         transition (site.start == self.build.primitive_definition.start) && (site.end == self.build.primitive_definition.end) {
             true -> reached()
             _ -> uninstalled()
         }
     }
-    state reached() {
+    machine reached() {
         transition self.terminal_calls[owner] < 0 {
             true -> first_call()
             _ -> return 1
         }
     }
-    state first_call() { self.terminal_calls[owner] = call_start; return 1; }
-    state uninstalled() { self.record_incomplete(4, coordinate); return 0; }
-    state rejected(offset: i32) { self.record_reject(-1, 4, offset); return 0; }
+    machine first_call() { self.terminal_calls[owner] = call_start; return 1; }
+    machine uninstalled() { self.record_incomplete(4, coordinate); return 0; }
+    machine rejected(offset: i32) { self.record_reject(-1, 4, offset); return 0; }
 }

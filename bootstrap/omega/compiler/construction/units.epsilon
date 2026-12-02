@@ -71,14 +71,14 @@ machine OmegaScalarCompiler::prepare_construction(&mut self, source: &[u8], entr
         true -> units(0, 1)
         _ -> pooled()
     }
-    state units(unit: i32, eligible: i32) {
+    machine units(unit: i32, eligible: i32) {
         self.construction.units[unit] = self.construction.total;
         transition unit < self.parser.sources.unit_count {
             true -> parse(unit, eligible)
             _ -> finish(eligible)
         }
     }
-    state parse(unit: i32, eligible: i32) {
+    machine parse(unit: i32, eligible: i32) {
         self.parser.reset_syntax();
         self.construction.unit_root_parameters = 0;
         self.parser.unit_index = unit;
@@ -88,14 +88,14 @@ machine OmegaScalarCompiler::prepare_construction(&mut self, source: &[u8], entr
             _ -> return
         }
     }
-    state declarations(unit: i32, eligible: i32) {
+    machine declarations(unit: i32, eligible: i32) {
         self.parser.append_unit(source[0..self.parser.sources.units[unit].end], self.parser.sources.units[unit].start);
         transition self.parser.status {
             OmegaParserStatus::Complete -> index_unit(unit, eligible)
             _ -> return
         }
     }
-    state index_unit(unit: i32, eligible: i32) {
+    machine index_unit(unit: i32, eligible: i32) {
         // Lifetime arguments refer to their owner's binder spans in the pooled syntax tables.
         transition (eligible == 1) && (self.parser.first_data_lifetime < 0) && (self.parser.root_count == self.parser.machine_count + self.parser.use_count + self.parser.data_count) &&
             (self.parser.data_count <= 4096 - self.construction.total.data_count) &&
@@ -109,13 +109,13 @@ machine OmegaScalarCompiler::prepare_construction(&mut self, source: &[u8], entr
     }
     // Each retained declaration has scalar or named fields. Keep its name even
     // when an earlier file's import is checked before these fields are loaded.
-    state data_item(unit: i32, index: i32) {
+    machine data_item(unit: i32, index: i32) {
         transition index < self.parser.data_count {
             true -> data_shape(unit, index, self.parser.data_items[index])
             _ -> field(unit, 0)
         }
     }
-    state data_shape(unit: i32, index: i32, row: OmegaDataSyntax) {
+    machine data_shape(unit: i32, index: i32, row: OmegaDataSyntax) {
         // Records and sums check their predicates in the declaring file.
         // A constrained fieldless, caseless data item still needs the pooled checker.
         transition (row.requirement_count == 0) || (row.field_count > 0) || (row.case_count > 0) {
@@ -123,43 +123,43 @@ machine OmegaScalarCompiler::prepare_construction(&mut self, source: &[u8], entr
             _ -> units(unit + 1, 0)
         }
     }
-    state retain_data(unit: i32, index: i32, global: i32, row: OmegaDataSyntax) {
+    machine retain_data(unit: i32, index: i32, global: i32, row: OmegaDataSyntax) {
         self.construction.types[global].name = row.name;
         self.construction.types[global].unit = unit;
         self.construction.types[global].is_public = row.is_public;
         transition true { true -> data_item(unit, index + 1) }
     }
-    state field(unit: i32, index: i32) {
+    machine field(unit: i32, index: i32) {
         transition index < self.parser.data_field_count {
             true -> field_type(unit, index, self.parser.data_fields[index].type_reference)
             _ -> payload(unit, 0)
         }
     }
-    state field_type(unit: i32, index: i32, type_index: i32) {
+    machine field_type(unit: i32, index: i32, type_index: i32) {
         transition self.construction_field_type_supported(source, type_index) == 1 {
             true -> field(unit, index + 1)
             _ -> units(unit + 1, 0)
         }
     }
-    state payload(unit: i32, index: i32) {
+    machine payload(unit: i32, index: i32) {
         transition index < self.parser.data_payload_field_count {
             true -> payload_type(unit, index, self.parser.data_payload_fields[index].type_reference)
             _ -> parameter(unit, 0)
         }
     }
-    state payload_type(unit: i32, index: i32, type_index: i32) {
+    machine payload_type(unit: i32, index: i32, type_index: i32) {
         transition self.construction_field_type_supported(source, type_index) == 1 {
             true -> payload(unit, index + 1)
             _ -> units(unit + 1, 0)
         }
     }
-    state parameter(unit: i32, index: i32) {
+    machine parameter(unit: i32, index: i32) {
         transition index < self.parser.machine_parameter_count {
             true -> parameter_type(unit, index)
             _ -> state_item(unit, 0)
         }
     }
-    state parameter_type(unit: i32, index: i32) {
+    machine parameter_type(unit: i32, index: i32) {
         let type_index: i32 = self.parser.machine_parameters[index].type_reference;
         transition self.construction_value_type(source, type_index) {
             1 -> parameter(unit, index + 1)
@@ -168,43 +168,43 @@ machine OmegaScalarCompiler::prepare_construction(&mut self, source: &[u8], entr
     }
     // A later supplier can declare the referent. Resolve its name when
     // checking the signature with this unit's imports and visibility.
-    state parameter_shape(unit: i32, index: i32, type_index: i32, row: OmegaTypeReferenceSyntax) {
+    machine parameter_shape(unit: i32, index: i32, type_index: i32, row: OmegaTypeReferenceSyntax) {
         transition row.kind {
             OmegaTypeReferenceKind::Reference -> referent(unit, index, type_index, row)
             _ -> units(unit + 1, 0)
         }
     }
-    state referent(unit: i32, index: i32, type_index: i32, row: OmegaTypeReferenceSyntax) {
+    machine referent(unit: i32, index: i32, type_index: i32, row: OmegaTypeReferenceSyntax) {
         transition (row.payload2 == 0) && (row.payload1 < 2) {
             true -> referent_kind(unit, index, type_index, self.parser.type_references[row.payload0])
             _ -> units(unit + 1, 0)
         }
     }
-    state referent_kind(unit: i32, index: i32, type_index: i32, inner: OmegaTypeReferenceSyntax) {
+    machine referent_kind(unit: i32, index: i32, type_index: i32, inner: OmegaTypeReferenceSyntax) {
         transition inner.kind {
             OmegaTypeReferenceKind::Named -> parameter(unit, index + 1)
             _ -> reference_parameter(unit, index, self.scalar_type(source, type_index))
         }
     }
-    state reference_parameter(unit: i32, index: i32, kind: i32) {
+    machine reference_parameter(unit: i32, index: i32, kind: i32) {
         transition (kind == omega_shared_byte_slice()) || (omega_array_reference_row(kind) >= 0) {
             true -> parameter(unit, index + 1)
             _ -> units(unit + 1, 0)
         }
     }
-    state state_item(unit: i32, index: i32) {
+    machine state_item(unit: i32, index: i32) {
         transition index < self.parser.machine_state_count {
             true -> signature(unit, index, self.parser.machine_states[index])
             _ -> machine_item(unit, 0)
         }
     }
-    state signature(unit: i32, index: i32, row: OmegaMachineStateSyntax) {
+    machine signature(unit: i32, index: i32, row: OmegaMachineStateSyntax) {
         transition (row.has_return_type == 0) || (self.construction_value_type(source, row.return_type) == 1) {
             true -> retain_state(unit, index, self.construction.total.state_count + index, row)
             _ -> units(unit + 1, 0)
         }
     }
-    state retain_state(unit: i32, index: i32, global: i32, row: OmegaMachineStateSyntax) {
+    machine retain_state(unit: i32, index: i32, global: i32, row: OmegaMachineStateSyntax) {
         self.construction.states[global].first_parameter = self.construction.total.parameter_count + row.first_parameter;
         self.construction.states[global].parameter_count = row.parameter_count;
         self.construction.states[global].block_bound = row.block_bound;
@@ -215,17 +215,17 @@ machine OmegaScalarCompiler::prepare_construction(&mut self, source: &[u8], entr
             _ -> state_item(unit, index + 1)
         }
     }
-    state root_parameters(unit: i32, index: i32, count: i32) {
+    machine root_parameters(unit: i32, index: i32, count: i32) {
         self.construction.unit_root_parameters = self.construction.unit_root_parameters + count;
         transition true { true -> state_item(unit, index + 1) }
     }
-    state machine_item(unit: i32, local: i32) {
+    machine machine_item(unit: i32, local: i32) {
         transition local < self.parser.machine_count {
             true -> name(unit, local, self.parser.machine_items[local])
             _ -> next(unit)
         }
     }
-    state name(unit: i32, local: i32, row: OmegaMachineSyntax) {
+    machine name(unit: i32, local: i32, row: OmegaMachineSyntax) {
         transition (row.path_member_count == 1) && (row.state_count >= 1) &&
             (row.is_bodyless == 0) && (row.has_target == 0) {
             true -> clauses(unit, local, row, 0)
@@ -234,13 +234,13 @@ machine OmegaScalarCompiler::prepare_construction(&mut self, source: &[u8], entr
     }
     // Checked crash ceilings survive as per-machine and per-state effect facts.
     // Clauses that retain file-local names still require the pooled checker.
-    state clauses(unit: i32, local: i32, row: OmegaMachineSyntax, offset: i32) {
+    machine clauses(unit: i32, local: i32, row: OmegaMachineSyntax, offset: i32) {
         transition offset < row.clause_count {
             true -> clause(unit, local, row, offset, self.parser.machine_clauses[row.first_clause + offset].kind)
             _ -> retain(unit, local, row, self.construction.total.machine_count + local)
         }
     }
-    state clause(unit: i32, local: i32, row: OmegaMachineSyntax, offset: i32, kind: OmegaMachineClauseKind) {
+    machine clause(unit: i32, local: i32, row: OmegaMachineSyntax, offset: i32, kind: OmegaMachineClauseKind) {
         transition kind {
             OmegaMachineClauseKind::CrashesTrap -> clauses(unit, local, row, offset + 1)
             OmegaMachineClauseKind::CrashesNone -> clauses(unit, local, row, offset + 1)
@@ -248,17 +248,17 @@ machine OmegaScalarCompiler::prepare_construction(&mut self, source: &[u8], entr
             _ -> units(unit + 1, 0)
         }
     }
-    state mark_eventual(unit: i32, local: i32, row: OmegaMachineSyntax, offset: i32) {
+    machine mark_eventual(unit: i32, local: i32, row: OmegaMachineSyntax, offset: i32) {
         self.allow_recursion = 1;
         transition true { true -> clauses(unit, local, row, offset + 1) }
     }
-    state retain(unit: i32, local: i32, row: OmegaMachineSyntax, global: i32) {
+    machine retain(unit: i32, local: i32, row: OmegaMachineSyntax, global: i32) {
         self.construction.machines[global].name = self.parser.members[row.first_path_member];
         self.construction.machines[global].unit = unit;
         self.construction.machines[global].is_public = row.is_public;
         transition true { true -> machine_item(unit, local + 1) }
     }
-    state next(unit: i32) {
+    machine next(unit: i32) {
         self.construction.total.machine_count = self.construction.total.machine_count + self.parser.machine_count;
         self.construction.total.state_count = self.construction.total.state_count + self.parser.machine_state_count;
         self.construction.total.data_count = self.construction.total.data_count + self.parser.data_count;
@@ -273,11 +273,11 @@ machine OmegaScalarCompiler::prepare_construction(&mut self, source: &[u8], entr
             _ -> units(unit + 1, 1)
         }
     }
-    state largest_unit(unit: i32, count: i32) {
+    machine largest_unit(unit: i32, count: i32) {
         self.construction.max_nested_parameters = count;
         transition true { true -> units(unit + 1, 1) }
     }
-    state finish(eligible: i32) {
+    machine finish(eligible: i32) {
         transition (eligible == 1) && (self.construction.total.machine_count > 0) &&
             (self.entry_unit >= 0) && (self.entry_unit < self.parser.sources.unit_count) &&
             (self.construction.total.root_parameters <= 16384 - self.construction.max_nested_parameters) {
@@ -285,8 +285,8 @@ machine OmegaScalarCompiler::prepare_construction(&mut self, source: &[u8], entr
             _ -> pooled()
         }
     }
-    state pooled() { self.parser.parse_set(source); }
-    state install() {
+    machine pooled() { self.parser.parse_set(source); }
+    machine install() {
         self.parser.reset_syntax();
         self.construction.active = 1;
         self.construction.compact_parameters = self.construction.total.parameter_count > 16384;
@@ -295,19 +295,19 @@ machine OmegaScalarCompiler::prepare_construction(&mut self, source: &[u8], entr
         self.parser.machine_count = self.construction.total.machine_count;
         transition true { true -> entry_machine(self.construction.units[self.entry_unit].machine_count) }
     }
-    state entry_machine(index: i32) {
+    machine entry_machine(index: i32) {
         transition index < self.construction.units[self.entry_unit + 1].machine_count {
             true -> entry_name(index, self.construction.machines[index].name)
             _ -> return
         }
     }
-    state entry_name(index: i32, name: OmegaRelativeSpan) {
+    machine entry_name(index: i32, name: OmegaRelativeSpan) {
         transition self.span_equals(source, name.start, name.end, entry) {
             1 -> select(index)
             _ -> entry_machine(index + 1)
         }
     }
-    state select(index: i32) { self.selected_machine = index; }
+    machine select(index: i32) { self.selected_machine = index; }
 }
 
 // Machine/state/parameter ordinal ranges are disjoint across units. Checking
@@ -338,68 +338,68 @@ machine OmegaScalarCompiler::load_construction_unit(&mut self, source: &[u8], un
     }
     // The parser wrote only this file's state rows. Rebase links, including
     // nested lexical scopes, onto the program's source-ordered label IDs.
-    state machine_states(index: i32) {
+    machine machine_states(index: i32) {
         transition index < self.construction.unit_end {
             true -> machine_range(index)
             _ -> state_links(0)
         }
     }
-    state machine_range(index: i32) {
+    machine machine_range(index: i32) {
         self.parser.machine_items[index].first_state = self.construction.state_first + self.parser.machine_items[index].first_state;
         transition true { true -> machine_states(index + 1) }
     }
-    state state_links(row: i32) {
+    machine state_links(row: i32) {
         transition row < self.parser.machine_state_count {
             true -> state_end(row)
             _ -> parameter_layout()
         }
     }
-    state state_end(row: i32) {
+    machine state_end(row: i32) {
         self.parser.machine_states[row].subtree_end = self.construction.state_first + self.parser.machine_states[row].subtree_end;
         transition self.parser.machine_states[row].lexical_parent >= 0 {
             true -> parent(row)
             _ -> state_links(row + 1)
         }
     }
-    state parent(row: i32) {
+    machine parent(row: i32) {
         self.parser.machine_states[row].lexical_parent = self.construction.state_first + self.parser.machine_states[row].lexical_parent;
         transition true { true -> state_links(row + 1) }
     }
-    state parameter_layout() {
+    machine parameter_layout() {
         transition self.construction.compact_parameters {
             1 -> parameter_state(0, self.construction.units[unit].root_parameters, self.construction.total.root_parameters)
             _ -> expose_signatures()
         }
     }
-    state parameter_state(row: i32, root: i32, nested: i32) {
+    machine parameter_state(row: i32, root: i32, nested: i32) {
         transition row < self.parser.machine_state_count {
             true -> parameter_owner(row, root, nested, self.parser.machine_states[row])
             _ -> expose_signatures()
         }
     }
-    state parameter_owner(row: i32, root: i32, nested: i32, state_row: OmegaMachineStateSyntax) {
+    machine parameter_owner(row: i32, root: i32, nested: i32, state_row: OmegaMachineStateSyntax) {
         transition state_row.lexical_parent < 0 {
             true -> parameter_range(row, root + state_row.parameter_count, nested, root, state_row)
             _ -> parameter_range(row, root, nested + state_row.parameter_count, nested, state_row)
         }
     }
-    state parameter_range(row: i32, root: i32, nested: i32, slot: i32, state_row: OmegaMachineStateSyntax) {
+    machine parameter_range(row: i32, root: i32, nested: i32, slot: i32, state_row: OmegaMachineStateSyntax) {
         self.construction.states[self.construction.state_first + row].first_parameter = slot;
         self.parser.machine_states[row].first_parameter = slot;
         transition true { true -> parameter_row(row, root, nested, slot, state_row.first_parameter, state_row.parameter_count) }
     }
-    state parameter_row(row: i32, root: i32, nested: i32, slot: i32, syntax: i32, count: i32) {
+    machine parameter_row(row: i32, root: i32, nested: i32, slot: i32, syntax: i32, count: i32) {
         transition count > 0 {
             true -> bind_parameter(row, root, nested, slot, syntax, count)
             _ -> parameter_state(row + 1, root, nested)
         }
     }
-    state bind_parameter(row: i32, root: i32, nested: i32, slot: i32, syntax: i32, count: i32) {
+    machine bind_parameter(row: i32, root: i32, nested: i32, slot: i32, syntax: i32, count: i32) {
         self.construction.parameter_rows[slot] = syntax;
         transition true { true -> parameter_row(row, root, nested, slot + 1, syntax + 1, count - 1) }
     }
 
-    state expose_signatures() {
+    machine expose_signatures() {
         self.parser.machine_count = self.construction.total.machine_count;
         self.parser.data_count = self.construction.total.data_count;
         self.parser.data_field_count = self.construction.total.field_count;
@@ -407,8 +407,8 @@ machine OmegaScalarCompiler::load_construction_unit(&mut self, source: &[u8], un
         self.parser.data_payload_field_count = self.construction.total.payload_count;
         transition self.construction.compact_parameters { 1 -> return _ -> all_parameters() }
     }
-    state all_parameters() { self.parser.machine_parameter_count = self.construction.total.parameter_count; }
-    state internal() { self.parser.status = OmegaParserStatus::InternalFailure; }
+    machine all_parameters() { self.parser.machine_parameter_count = self.construction.total.parameter_count; }
+    machine internal() { self.parser.status = OmegaParserStatus::InternalFailure; }
 }
 
 // All declarations in this file are known. Resolve its fields while its
@@ -417,23 +417,23 @@ machine OmegaScalarCompiler::load_construction_unit(&mut self, source: &[u8], un
 // Direct fields and case payloads have separate, disjoint checked field IDs.
 machine OmegaScalarCompiler::retain_construction_field_types(&mut self, source: &[u8], unit: i32) {
     transition true { true -> fields(self.construction.units[unit].field_count, self.construction.units[unit + 1].field_count) }
-    state fields(index: i32, limit: i32) {
+    machine fields(index: i32, limit: i32) {
         transition index < limit {
             true -> field(index, limit)
             _ -> payloads(self.construction.units[unit].payload_count, self.construction.units[unit + 1].payload_count)
         }
     }
-    state field(index: i32, limit: i32) {
+    machine field(index: i32, limit: i32) {
         self.retain_construction_field(source, index, self.parser.data_fields[index].type_reference);
         transition true { true -> fields(index + 1, limit) }
     }
-    state payloads(index: i32, limit: i32) {
+    machine payloads(index: i32, limit: i32) {
         transition index < limit {
             true -> payload(index, limit)
             _ -> return
         }
     }
-    state payload(index: i32, limit: i32) {
+    machine payload(index: i32, limit: i32) {
         self.retain_construction_field(source, 16384 + index, self.parser.data_payload_fields[index].type_reference);
         transition true { true -> payloads(index + 1, limit) }
     }
@@ -449,13 +449,13 @@ machine OmegaScalarCompiler::construction_field_array(&mut self, source: &[u8], 
         OmegaTypeReferenceKind::Constrained -> qualification(row)
         _ -> return -1
     }
-    state qualification(row: OmegaTypeReferenceSyntax) {
+    machine qualification(row: OmegaTypeReferenceSyntax) {
         transition self.span_equals(source, row.payload1, row.payload2, "Trapping") {
             1 -> base(row.payload0)
             _ -> return -1
         }
     }
-    state base(array: i32) {
+    machine base(array: i32) {
         transition self.parser.type_references[array].kind {
             OmegaTypeReferenceKind::FixedArray -> return array
             _ -> return -1
@@ -477,12 +477,12 @@ machine OmegaScalarCompiler::retain_construction_field(&mut self, source: &[u8],
         true -> retain(array)
         _ -> ordinary()
     }
-    state retain(array: i32) {
+    machine retain(array: i32) {
         self.construction.arrays[slot].element = self.array_element_kind(source, array);
         self.construction.arrays[slot].count = self.array_count(source, array);
         self.field_types[slot] = omega_fixed_array_type(16384 + slot, index != array);
     }
-    state ordinary() { self.field_types[slot] = self.scalar_type(source, index); }
+    machine ordinary() { self.field_types[slot] = self.scalar_type(source, index); }
 }
 
 // Named data types are resolved by their declaring package and imports during
@@ -501,14 +501,14 @@ machine OmegaScalarCompiler::select_construction_unit(&mut self, source: &[u8], 
         true -> load()
         _ -> return 1
     }
-    state load() {
+    machine load() {
         self.load_construction_unit(source, unit);
         transition self.parser.status {
             OmegaParserStatus::Complete -> return 1
             _ -> internal()
         }
     }
-    state internal() { self.record_internal(); return 0; }
+    machine internal() { self.record_internal(); return 0; }
 }
 
 // Global signatures and effect proofs use retained state facts. Body, source
@@ -583,13 +583,13 @@ machine OmegaScalarCompiler::prepare_nested_parameters(&mut self, source: &[u8],
             (self.construction.units[unit + 1].root_parameters - self.construction.units[unit].root_parameters))
         _ -> return 1
     }
-    state slots(slot: i32, limit: i32) {
+    machine slots(slot: i32, limit: i32) {
         transition slot < limit {
             true -> assign(slot, limit, self.parameter_type(source, slot))
             _ -> return 1
         }
     }
-    state assign(slot: i32, limit: i32, kind: i32) {
+    machine assign(slot: i32, limit: i32, kind: i32) {
         self.parameter_types[slot] = kind;
         transition self.require_cell(source, slot, kind) {
             1 -> slots(slot + 1, limit)

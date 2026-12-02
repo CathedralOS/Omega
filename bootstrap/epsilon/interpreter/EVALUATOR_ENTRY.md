@@ -23,7 +23,7 @@ no observation can produce.
 | Artifact | Bytes | SHA-256 |
 | --- | ---: | --- |
 | Gamma evaluator tape `gamma_evaluator_bytecode.tape` | 8,447 | `b2d35f99f8886985306dba1c5bc5309fb2c389b1c80b1fe79b79ed69f7042a0a` |
-| packed Epsilon evaluator closure | 615,652 | `691122629a7f47ab7a929289a1ec33aae27577b9a955b874c06a8fe444e86ab2` |
+| packed Epsilon evaluator closure | 615,624 | `d75451773605e992224acc0ff5c641e00b1654ee5d73d763e4898f04796c8410` |
 | canonical entry `interpreter.delta` | 6,359 | `bb5cbcde90d66cf4e54057815d4953a1e8d2452f918cab122ebb116393b10869` |
 | Delta support section | 4,301 | `439fef90e10007baec81920e84b89f50ad815a27af80499e4240e1dcd55f9243` |
 | canonical evaluator receipt | 700,335 | `b2e5836d46ba4d5c7c745803ed10a368d26cdca5834a376c47a5c37faccb9d5a` |

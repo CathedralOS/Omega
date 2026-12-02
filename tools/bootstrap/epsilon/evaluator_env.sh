@@ -18,9 +18,9 @@
 # not a proof that the evaluator implements Epsilon. Changing a member or the
 # manifest invalidates the dependent evidence and must update every record.
 EPSILON_EVALUATOR_MANIFEST_SIZE=16780
-EPSILON_EVALUATOR_MANIFEST_SHA256=c81aa3fbd3c06311cc2aa199e16fb7b0012f7f7e4a676351d93470e14dc6f9a7
-EPSILON_EVALUATOR_PACKED_SIZE=615652
-EPSILON_EVALUATOR_PACKED_SHA256=691122629a7f47ab7a929289a1ec33aae27577b9a955b874c06a8fe444e86ab2
+EPSILON_EVALUATOR_MANIFEST_SHA256=fb982f1a2909322f3423d1df1a405df2c721a5efe62a069e3e12dfb5733b7995
+EPSILON_EVALUATOR_PACKED_SIZE=615624
+EPSILON_EVALUATOR_PACKED_SHA256=d75451773605e992224acc0ff5c641e00b1654ee5d73d763e4898f04796c8410
 
 # The interpreted Omega executable gate appends its private driver to the
 # evaluator closure. These pins bind that diagnostic entry and its reconstructed

@@ -90,14 +90,14 @@
 (def epsilon_runtime_write ((place EpsilonRuntimePlace)
   (value EpsilonRuntimeValue) (store EpsilonRuntimeStore))
   EpsilonRuntimeStoreOutcome
-  (match (epsilon_runtime_read place store)
-    (NoEpsilonRuntimeValue EpsilonRuntimeStoreInternal)
-    ((SomeEpsilonRuntimeValue previous)
-      (match place
-        ((EpsilonRuntimePlaceAt identifier path leafType)
-          (let status Int (epsilon_runtime_store_status leafType value)
-            (if (eq status 0)
-              (epsilon_runtime_write_root identifier path value store)
+  (match place
+    ((EpsilonRuntimePlaceAt identifier path leafType)
+      (let status Int (epsilon_runtime_store_status leafType value)
+        (if (eq status 0)
+          (epsilon_runtime_write_root identifier path value store)
+          (match (epsilon_runtime_read place store)
+            (NoEpsilonRuntimeValue EpsilonRuntimeStoreInternal)
+            ((SomeEpsilonRuntimeValue previous)
               (if (eq status 5)
                 (EpsilonRuntimeStoreTrapped 5)
                 EpsilonRuntimeStoreInternal))))))))

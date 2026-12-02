@@ -67,7 +67,7 @@ machine Main::positive(&mut self, source: &[u8], expected: i32, failure: i32) {
         OmegaScalarCompilationStatus::Complete -> publish()
         _ -> self.console.exit_process(failure)
     }
-    state publish() {
+    machine publish() {
         assert self.compiler.tape.finalized == 1;
         self.console.write_byte(expected);
         let length: i32 = self.compiler.tape.payload_length();
@@ -77,13 +77,13 @@ machine Main::positive(&mut self, source: &[u8], expected: i32, failure: i32) {
         self.console.write_byte((length / 16777216) % 256);
         transition true { true -> byte(0) }
     }
-    state byte(index: i32) {
+    machine byte(index: i32) {
         transition index < self.compiler.tape.payload_length() {
             true -> write(index)
             _ -> return
         }
     }
-    state write(index: i32) {
+    machine write(index: i32) {
         self.console.write_byte(self.compiler.tape.bytes[index]);
         transition true { true -> byte(index + 1) }
     }
@@ -95,7 +95,7 @@ machine Main::refusal(&mut self, source: &[u8], expected: i32, failure: i32) {
         OmegaScalarCompilationStatus::Incomplete -> check(2)
         _ -> self.console.exit_process(failure)
     }
-    state check(actual: i32) {
+    machine check(actual: i32) {
         assert (expected == 0) || (expected == actual);
         assert self.compiler.tape.finalized == 0;
         assert self.compiler.tape.payload_length() == 0;
