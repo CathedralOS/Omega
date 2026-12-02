@@ -262,3 +262,256 @@ fn saved_psi_consumes_after_producer_exits_across_all_hosted_targets() {
         );
     }
 }
+
+#[cfg(all(
+    target_os = "macos",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+#[test]
+fn macos_host_consumes_saved_psi_with_foreign_imports_and_agrees_natively() {
+    let target_name = if cfg!(target_arch = "x86_64") {
+        "macos_x86_64"
+    } else {
+        "macos_arm64"
+    };
+    let expected_cpu_type: [u8; 4] = if cfg!(target_arch = "x86_64") {
+        0x0100_0007u32.to_le_bytes()
+    } else {
+        0x0100_000cu32.to_le_bytes()
+    };
+
+    let workspace = TemporaryDirectory::create("macos-saved-psi-foreign", false).unwrap();
+    let producer = workspace.path().join("producer");
+    let consumer = workspace.path().join("consumer");
+    fs::create_dir_all(&producer).unwrap();
+    fs::create_dir_all(&consumer).unwrap();
+
+    fs::write(
+        producer.join("main.omg"),
+        r#"use {omega}/language/core/process_authority.omg;
+
+public data Transform [copy] { a: f64; b: f64; c: f64; d: f64; tx: f64; ty: f64; }
+
+public boundary trait AffineTransforms {
+    machine make(a: f64, b: f64, c: f64, d: f64, tx: f64, ty: f64) -> Transform reaches none;
+}
+
+public boundary trait Streams {
+    machine write(fd: i32, bytes: @[u8; 3], count: u64) -> i64
+    requires count <= 3u64
+    reaches |process_authority|::StandardOutput;
+}
+
+machine main() reaches AffineTransforms + |process_authority|::StandardOutput crashes? Trap {
+    let t: Transform = AffineTransforms::make(1.25, -2.5, 3.75, -4.0, 5.5, -6.25);
+    transition t.a == 1.25
+        && t.b == -2.5
+        && t.c == 3.75
+        && t.d == -4.0
+        && t.tx == 5.5
+        && t.ty == -6.25
+    {
+        true -> emit(),
+        false -> failed(),
+    }
+    machine emit() reaches |process_authority|::StandardOutput crashes? Trap {
+        let mutable message: [u8; 3];
+        message[0] = 79u8;
+        message[1] = 75u8;
+        message[2] = 10u8;
+        let written: i64 = Streams::write(1i32, @message, 3u64);
+        transition written == 3i64 {
+            true -> ok(),
+            false -> failed(),
+        }
+    }
+    machine ok() {}
+    machine failed() crashes Trap { crash Trap; }
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        producer.join("build.omg"),
+        format!(
+            r#"use main.omg as app;
+use {{omega}}/language/core/external_binding.omg as native;
+
+machine build(builder: @mutable BuildPlan) {{
+    builder.product = BuildProduct::Application {{ name: "macos_saved_psi_foreign" }};
+    Build::bind(builder, {target_name}::ProgramEntry, |app|::main);
+    Build::bind_native::<|app|::AffineTransforms::make>(builder, {target_name},
+        |native|::ForeignBinding::DllImport {{ import: |native|::DllImport::MachODylibSymbol {{
+            install_name: "/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics",
+            symbol: "_CGAffineTransformMake"
+        }} }});
+    Build::bind_native::<|app|::Streams::write>(builder, {target_name},
+        |native|::ForeignBinding::DllImport {{ import: |native|::DllImport::MachODylibSymbol {{
+            install_name: "/usr/lib/libSystem.B.dylib",
+            symbol: "_write"
+        }} }});
+}}
+"#
+        ),
+    )
+    .unwrap();
+
+    let saved_path = consumer.join("product.psi");
+    let issued = project::omega(
+        &producer,
+        &[
+            "--emit-psi",
+            saved_path.to_str().unwrap(),
+            "--target",
+            target_name,
+            "build.omg",
+        ],
+    );
+    assert!(
+        issued.status.success(),
+        "{}",
+        String::from_utf8_lossy(&issued.stderr)
+    );
+    let manifest = String::from_utf8(issued.stdout)
+        .unwrap()
+        .lines()
+        .find_map(|line| line.strip_prefix("Psi manifest "))
+        .expect("emit-psi reports manifest identity")
+        .to_owned();
+
+    // Record the host's reviewed native bindings in a lock file before removing the producer tree.
+    let review = project::omega(
+        &producer,
+        &[
+            "packages",
+            "update",
+            "--project",
+            ".",
+            "--offline",
+            "--target",
+            target_name,
+            "--build-input",
+            "build.omg",
+            "--build-input",
+            "main.omg",
+            "--dangerously-accept-all",
+        ],
+    );
+    assert!(
+        review.status.success(),
+        "packages update failed: {}",
+        String::from_utf8_lossy(&review.stderr)
+    );
+    let lock = workspace.path().join("approved.lock");
+    fs::rename(producer.join("omega.lock"), &lock).unwrap();
+    let approval = {
+        use sha2::{Digest, Sha256};
+        format!("{:x}", Sha256::digest(fs::read(&lock).unwrap()))
+    };
+
+    // Remove producer source tree after the producer exits.
+    fs::remove_dir_all(&producer).unwrap();
+    assert!(!producer.exists());
+
+    let consumer_omega = |arguments: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_omega"))
+            .env("OMEGA_LIBRARY_ROOT", consumer.join("absent-sdk"))
+            .env("OMEGA_HOST_PACKAGE_LOCK", &lock)
+            .env("OMEGA_HOST_PACKAGE_LOCK_SHA256", &approval)
+            .args(arguments)
+            .current_dir(&consumer)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap()
+    };
+
+    // Untrusted native compilation from saved Psi must be refused.
+    let untrusted = consumer_omega(&[
+        "--target",
+        target_name,
+        "--build-dir",
+        "untrusted_out",
+        "product.psi",
+    ]);
+    assert!(!untrusted.status.success(), "{untrusted:?}");
+    assert!(
+        String::from_utf8_lossy(&untrusted.stderr).contains("requires --trusted-artifact"),
+        "{}",
+        String::from_utf8_lossy(&untrusted.stderr)
+    );
+    assert!(!consumer.join("untrusted_out").exists());
+
+    // Contained (untrusted) and trusted Psi runs both execute the reviewed CoreGraphics
+    // and libSystem imports with identical stdout and exit status.
+    for args in [
+        vec!["run", "--target", target_name, "product.psi"],
+        vec![
+            "run",
+            "--trusted-artifact",
+            &manifest,
+            "--target",
+            target_name,
+            "product.psi",
+        ],
+    ] {
+        let psi = consumer_omega(&args);
+        let psi_stderr = String::from_utf8_lossy(&psi.stderr);
+        assert!(psi.status.success(), "{args:?} failed: {psi_stderr}");
+        assert_eq!(psi.stdout, b"OK\n", "{args:?} unexpected Psi stdout");
+        assert!(
+            psi_stderr.lines().any(|line| line == "Psi exit 0"),
+            "{args:?} missing Psi exit 0: {psi_stderr}"
+        );
+    }
+
+    // Trusted native compilation from saved Psi emits a Mach-O binary for this host.
+    let built = consumer_omega(&[
+        "--trusted-artifact",
+        &manifest,
+        "--target",
+        target_name,
+        "--build-dir",
+        "out",
+        "product.psi",
+    ]);
+    assert!(
+        built.status.success(),
+        "native build from saved Psi failed: {}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let report = String::from_utf8(built.stdout).unwrap();
+    let executable = report
+        .lines()
+        .find_map(|line| line.strip_prefix("executable "))
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| panic!("missing executable line in report:\n{report}"));
+    let bytes = fs::read(&executable).unwrap();
+    assert!(
+        bytes.starts_with(b"\xcf\xfa\xed\xfe"),
+        "expected Mach-O 64-bit magic"
+    );
+    assert_eq!(
+        &bytes[4..8],
+        &expected_cpu_type,
+        "expected Mach-O CPU type for {target_name}"
+    );
+
+    // Execute the emitted native binary and verify exact native/Psi agreement.
+    let native = std::process::Command::new(&executable)
+        .current_dir(&consumer)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        native.status.success(),
+        "native exit {:?}, stderr={}",
+        native.status.code(),
+        String::from_utf8_lossy(&native.stderr)
+    );
+    assert_eq!(native.stdout, b"OK\n", "native/Psi stdout diverged");
+    assert!(
+        native.stderr.is_empty(),
+        "unexpected native stderr: {}",
+        String::from_utf8_lossy(&native.stderr)
+    );
+}
