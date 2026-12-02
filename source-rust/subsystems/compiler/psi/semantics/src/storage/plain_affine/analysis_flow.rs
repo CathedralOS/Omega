@@ -766,6 +766,15 @@ impl<'a> Analysis<'a> {
                             actions.push(TerminalAffineCleanupAction::RetireHome(place));
                             outgoing.regions[raw] = None;
                         } else {
+                            if root.multiplicity
+                                == terminal_psi::StructuralMultiplicity::Unrestricted
+                                && let Some(Some(there)) =
+                                    owned_there.map(|there| there.regions[raw].as_ref())
+                                && there != region
+                                && region.intersection(there) == *there
+                            {
+                                outgoing.regions[raw] = Some(there.clone());
+                            }
                             retained.push(place);
                         }
                         continue;

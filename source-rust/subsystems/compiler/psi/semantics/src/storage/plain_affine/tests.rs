@@ -2803,3 +2803,179 @@ fn structural_case_arm_keeps_forwarded_borrowed_address_live() {
         "borrowed header forwarded by a StructuralCase arm must be live at that terminator"
     );
 }
+
+#[test]
+fn copyable_root_reconciles_one_sided_reference_release_at_join_and_rejects_post_join_use() {
+    use terminal_psi::{
+        Block, BoundaryParameterKind, MachineContract, Operation, OperationKind, OperationResult,
+        StructuralMultiplicity, StructuralParameterDeclaration, StructuralPlaceDeclaration,
+        StructuralTypeShape, SuccessorEdge, TerminalIdentityIndex as Identity, Terminator,
+        ValueDeclaration,
+    };
+
+    let mut types = reconvergence_types();
+    types[0].multiplicity = StructuralMultiplicity::Unrestricted;
+    types[1].multiplicity = StructuralMultiplicity::Unrestricted;
+    types[1].shape = StructuralTypeShape::Reference {
+        referent: id(3),
+        access: StructuralAccess::SharedBorrow,
+    };
+    types[2].multiplicity = StructuralMultiplicity::Unrestricted;
+
+    let mut contract = MachineContract::empty(id(1));
+    contract.parameters = vec![ValueDeclaration {
+        id: id(1),
+        scalar_type: semantic_vocabulary::ScalarType::Boolean,
+        qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
+    }];
+    contract.structural_parameters = vec![StructuralParameterDeclaration {
+        place: id(1),
+        position: 1,
+        structural_type: id(1),
+        multiplicity: StructuralMultiplicity::Unrestricted,
+        access: StructuralAccess::Owned,
+        qualifications: Vec::new(),
+        projected_qualifications: Vec::new(),
+        additional_input_qualifications: Vec::new(),
+    }];
+    contract.parameter_order = vec![
+        BoundaryParameterKind::Scalar,
+        BoundaryParameterKind::Structural,
+    ];
+    let edge = |raw, target| SuccessorEdge {
+        edge: id(raw),
+        target: id(target),
+        arguments: Vec::new(),
+        erased_arguments: Vec::new(),
+        erased_proof_arguments: Vec::new(),
+        structural_arguments: Vec::new(),
+        cleanup_actions: Vec::new(),
+    };
+    let field_path = vec![StructuralPathSegment::Field(Identity(1))];
+    let block1 = Block::plain(
+        id(1),
+        Vec::new(),
+        Terminator::Conditional {
+            condition: id(1),
+            when_true: edge(1, 2),
+            when_false: edge(2, 3),
+        },
+    );
+    let mut block2 = Block::plain(
+        id(2),
+        Vec::new(),
+        Terminator::Jump {
+            edge: id(3),
+            target: id(3),
+            arguments: Vec::new(),
+            erased_arguments: Vec::new(),
+            erased_proof_arguments: Vec::new(),
+            structural_arguments: Vec::new(),
+            cleanup_actions: Vec::new(),
+        },
+    );
+    block2.operations.push(Operation::unsuspended(
+        id(1),
+        OperationResult::Unit,
+        OperationKind::ReleaseReference {
+            source: id(1),
+            path: field_path.clone(),
+        },
+    ));
+    let block3 = Block::plain(
+        id(3),
+        Vec::new(),
+        Terminator::ReturnUnit {
+            edge: id(4),
+            cleanup_actions: Vec::new(),
+        },
+    );
+    let machine = TerminalMachine {
+        assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
+        id: id(1),
+        attachment: None,
+        ranked_scc: None,
+        contract,
+        structural_places: vec![StructuralPlaceDeclaration {
+            id: id(1),
+            kind: StructuralPlaceKind::Parameter { position: 1 },
+        }],
+        call_formations: Vec::new(),
+        block_entry_claims: Vec::new(),
+        loan_completions: Vec::new(),
+        content_identity_reshuffles: Vec::new(),
+        content_partition_compositions: Vec::new(),
+        entry: id(1),
+        blocks: vec![block1, block2, block3],
+    };
+
+    let mut module = terminal_psi::TerminalModule::for_entry(id(1));
+    module.types.structural_types = types.to_vec();
+    module.machines = vec![machine];
+
+    // Positive: releasing a reference field of an Unrestricted root on one
+    // branch reconciles the join frontier when the join does not read it.
+    let planned = plan_in(&module, id(1))
+        .expect("one-sided ReleaseReference on a copyable root should reconcile at the join");
+    assert!(planned.unavailable.is_empty());
+    let mut verified_module = module.clone();
+    for (edge, actions) in &planned.cleanup {
+        for block in &mut verified_module.machines[0].blocks {
+            match &mut block.terminator {
+                Terminator::ReturnUnit {
+                    edge: at,
+                    cleanup_actions,
+                }
+                | Terminator::Jump {
+                    edge: at,
+                    cleanup_actions,
+                    ..
+                } if at == edge => {
+                    *cleanup_actions = actions.clone();
+                }
+                Terminator::Conditional {
+                    when_true,
+                    when_false,
+                    ..
+                } => {
+                    if when_true.edge == *edge {
+                        when_true.cleanup_actions = actions.clone();
+                    }
+                    if when_false.edge == *edge {
+                        when_false.cleanup_actions = actions.clone();
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    verify_in(&verified_module, id(1)).expect("planned schedule should verify cleanly");
+
+    // Negative twin: using the released field after the join must still be
+    // rejected as unavailable.
+    let post_join_use = OperationId::new(2).unwrap();
+    module.machines[0].blocks[2]
+        .operations
+        .push(Operation::unsuspended(
+            post_join_use,
+            OperationResult::Unit,
+            OperationKind::ReleaseReference {
+                source: id(1),
+                path: field_path,
+            },
+        ));
+    let negative = plan_in(&module, id(1))
+        .expect("analysis should complete and record the post-join unavailability");
+    assert!(
+        matches!(
+            negative.unavailable.as_slice(),
+            [Unavailable {
+                site: Site::Operation(at),
+                place,
+                reason: UnavailableReason::Use,
+            }] if *at == post_join_use && *place == id(1)
+        ),
+        "post-join use of the released reference field must be flagged unavailable, got {:?}",
+        negative.unavailable
+    );
+}

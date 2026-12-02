@@ -1,1 +1,1 @@
-does not outlive the call
+local storage cannot establish that promise

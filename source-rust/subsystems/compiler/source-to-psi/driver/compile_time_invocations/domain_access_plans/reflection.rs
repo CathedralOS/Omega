@@ -66,8 +66,20 @@ pub(super) fn subject_schema(
 /// One description a `reflect::callable(..)` query of this program returns,
 /// with the route it names.
 pub(super) struct Description {
+    scope: Option<source_provenance::DependencyScope>,
     route: DomainEstablishmentRoute,
     callable: CallableDescription,
+}
+
+pub(super) fn symbol_dependency_scope(
+    typed: &TypedTrees,
+    symbol: SymbolHandle,
+) -> Option<source_provenance::DependencyScope> {
+    typed
+        .symbols
+        .symbol_provenance_source_span(symbol)
+        .and_then(|span| typed.symbols.source_file(span))
+        .map(|file| file.dependency_scope)
 }
 
 /// Every callable description the program's checked `reflect::callable`
@@ -150,6 +162,7 @@ pub(super) fn callable_descriptions(typed: &TypedTrees) -> Result<Vec<Descriptio
             }
         };
         descriptions.push(Description {
+            scope: symbol_dependency_scope(typed, selected.symbol),
             route,
             callable: (requirement, identities),
         });
@@ -158,14 +171,20 @@ pub(super) fn callable_descriptions(typed: &TypedTrees) -> Result<Vec<Descriptio
 }
 
 /// The declaration a returned `CallableInfo` names, matched on every byte
-/// it carries.
+/// it carries within the domain's dependency scope (Build vs Product).
 pub(super) fn authenticated_route(
     descriptions: &[Description],
+    domain_scope: Option<source_provenance::DependencyScope>,
     route: &CallableDescription,
 ) -> Result<DomainEstablishmentRoute, String> {
     let mut routes = descriptions
         .iter()
-        .filter(|description| &description.callable == route)
+        .filter(|description| {
+            &description.callable == route
+                && (domain_scope.is_none()
+                    || description.scope.is_none()
+                    || description.scope == domain_scope)
+        })
         .map(|description| description.route);
     let route = routes
         .next()
