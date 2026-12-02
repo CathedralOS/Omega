@@ -221,10 +221,34 @@ enum Reading {
     Alternative(Vec<AlternativeValue>),
 }
 
+impl Program<'_> {
+    /// The opaque relation names the borrowed place, even when its contents are scalar.
+    pub(in crate::read) fn callback_subject_type(
+        &mut self,
+        id: MachineId,
+        signature: &Signature,
+        position: usize,
+        ty: ValueType,
+    ) -> Checked<ValueType> {
+        if let ValueType::Scalar(scalar, _) = ty
+            && signature.borrowed(position).is_some()
+        {
+            let reference = self.plain_scalar_reference(id, scalar)?;
+            return Ok(ValueType::record(self.storage_type(
+                id,
+                reference,
+                ValueType::plain(scalar),
+            )?));
+        }
+        Ok(ty)
+    }
+}
+
 /// Build the opaque per-invocation callback result-relation statement
 /// `F::ensures(a_0, ..., a_{n-1}, result) == true` over an abstract callback
 /// requirement's formals and result (immutable arguments first scope).
 fn callback_result_relation_statement(
+    program: &mut Program<'_>,
     id: MachineId,
     parameter: SymbolHandle,
     signature: &Signature,
@@ -246,9 +270,8 @@ fn callback_result_relation_statement(
     let mut scalar_count = 0u64;
     let mut place_count = 0u64;
     for (position, &ty) in signature.parameters.iter().enumerate() {
-        let is_borrowed = signature.borrowed(position).is_some();
-        let (carrier, operand) = match ty {
-            ValueType::Scalar(scalar_type, _) if !is_borrowed => {
+        let (carrier, operand) = match program.callback_subject_type(id, signature, position, ty)? {
+            ValueType::Scalar(scalar_type, _) => {
                 scalar_count += 1;
                 let value =
                     ValueId::new(scalar_count).ok_or_else(|| unavailable("formal identity"))?;

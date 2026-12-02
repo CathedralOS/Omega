@@ -501,12 +501,9 @@ impl Program<'_> {
                 .clone();
             if !req_sig.erased.is_empty()
                 || req_sig.borrowed.iter().any(|b| b.access.is_exclusive())
-                || req_sig.parameters.iter().enumerate().any(|(position, ty)| {
-                    matches!(ty, ValueType::Scalar(..)) && req_sig.borrowed(position).is_some()
-                })
             {
                 return Err(unavailable(
-                    "callback result relation over mutable, borrowed-scalar, or erased arguments is not supported yet",
+                    "callback result relation over mutable or erased arguments is not supported yet",
                 ));
             }
             let mut expected: Vec<ValueType> = req_sig.parameters.clone();
@@ -520,10 +517,30 @@ impl Program<'_> {
             }
             let mut values = Vec::new();
             let mut arg_indices = Vec::with_capacity(actuals.len());
-            for (ty, actual) in expected.into_iter().zip(actuals) {
-                let operand = self
-                    .clause_term(id, scope, actual, ClauseUse::Operand(ty, &mut values))?
-                    .operand(id)?;
+            for (position, (ty, actual)) in expected.into_iter().zip(actuals).enumerate() {
+                let operand = if req_sig.borrowed(position).is_some()
+                    && matches!(ty, ValueType::Scalar(..))
+                {
+                    let (_, (root, path)) =
+                        self.bind_shared_borrowed_clause_argument(id, scope, target, ty, actual)?;
+                    let ValueType::Record(record, ..) =
+                        self.callback_subject_type(id, &req_sig, position, ty)?
+                    else {
+                        return Err(unavailable("borrowed callback subject has no storage type"));
+                    };
+                    let index = u32::try_from(values.len())
+                        .map_err(|_| unavailable("clause term table overflow"))?;
+                    values.push(ClauseValue {
+                        carrier: ClauseCarrier::Structural(record),
+                        operand: ClauseOperand::Input(
+                            semantic_vocabulary::StructuralCaseSubject::new(root, path),
+                        ),
+                    });
+                    index
+                } else {
+                    self.clause_term(id, scope, actual, ClauseUse::Operand(ty, &mut values))?
+                        .operand(id)?
+                };
                 arg_indices.push(operand);
             }
             let left = u32::try_from(values.len())
@@ -566,16 +583,9 @@ impl Program<'_> {
                 .borrowed
                 .iter()
                 .any(|b| b.access.is_exclusive())
-            || selected_sig
-                .parameters
-                .iter()
-                .enumerate()
-                .any(|(position, ty)| {
-                    matches!(ty, ValueType::Scalar(..)) && selected_sig.borrowed(position).is_some()
-                })
         {
             return Err(unavailable(
-                "callback result relation over mutable, borrowed-scalar, or erased arguments is not supported yet",
+                "callback result relation over mutable or erased arguments is not supported yet",
             ));
         }
         let mut expected: Vec<ValueType> = selected_sig.parameters.clone();
@@ -589,7 +599,13 @@ impl Program<'_> {
         }
         let mut scalar_values = Vec::new();
         let mut structural_values = Vec::new();
-        for (ty, actual) in expected.into_iter().zip(actuals) {
+        for (position, (ty, actual)) in expected.into_iter().zip(actuals).enumerate() {
+            if selected_sig.borrowed(position).is_some() && matches!(ty, ValueType::Scalar(..)) {
+                let (_, (root, path)) =
+                    self.bind_shared_borrowed_clause_argument(id, scope, target, ty, actual)?;
+                structural_values.push(semantic_vocabulary::StructuralCaseSubject::new(root, path));
+                continue;
+            }
             match ty {
                 ValueType::Scalar(scalar_type, _) => {
                     let term = match self.clause_term(

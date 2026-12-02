@@ -1409,3 +1409,66 @@ machine main() reaches none crashes? Trap terminates? {
     let (output, report) = program::invoke(&implies_no_progress, &["--check"]);
     assert!(!output.status.success(), "{report}");
 }
+
+#[test]
+fn borrowed_callback_result_relation_follows_the_supplied_borrow() {
+    let generic = r#"
+public data Reader = machine(value: @u64) -> u64 reaches none;
+
+public machine forward<const F: Reader>(x: @u64, y: @u64) -> u64
+ensures F::ensures(x, result)
+reaches none { F(x) }
+
+"#;
+    let open = format!("{generic}machine main() reaches none {{}}");
+    let (output, report) = program::invoke(&open, &["--check"]);
+    assert!(output.status.success(), "{report}");
+    let twin = open.replace("F::ensures(x, result)", "F::ensures(y, result)");
+    let (output, report) = program::invoke(&twin, &["--check"]);
+    assert!(!output.status.success() && report.contains("cannot prove ensures contract for exit from forward at statement 0: ensures(y, result)"), "{report}");
+
+    let selected = r#"
+machine read(value: @u64) -> u64 ensures result == $value reaches none { $value }
+
+machine require_four(value: u64) requires value == 4u64 reaches none {}
+machine main() reaches none {
+    let x: u64 = 4u64;
+    let y: u64 = 9u64;
+    require_four(forward::<read>(@x, @y));
+}
+"#;
+    let source = [generic, selected].concat();
+    let directory = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "borrowed-callback-result",
+        false,
+    )
+    .unwrap();
+    let path = directory.path().join("forward.psi");
+    let (output, report) = program::invoke(&source, &["--emit-psi", path.to_str().unwrap()]);
+    assert!(output.status.success(), "{report}");
+    let saved =
+        terminal_codec::CanonicalTerminalArtifact::from_bytes(&std::fs::read(path).unwrap())
+            .unwrap();
+    let module = saved.semantic_module();
+    let forward = module
+        .machines
+        .iter()
+        .find(|m| m.contract.parameter_order.len() == 2)
+        .unwrap();
+    let read = module
+        .machines
+        .iter()
+        .find(|m| m.contract.parameter_order.len() == 1 && !m.contract.ensures.is_empty())
+        .unwrap();
+    assert_eq!(forward.contract.ensures.len(), 1);
+    assert_eq!(
+        forward.contract.ensures[0].proposition,
+        read.contract.ensures[0].proposition
+    );
+    let (output, report) = program::observations::run(&directory, &["run"], &["forward.psi"]);
+    assert!(
+        output.status.success() && report.contains("Psi exit 0"),
+        "{report}"
+    );
+    program::assert_silent_return(&source);
+}

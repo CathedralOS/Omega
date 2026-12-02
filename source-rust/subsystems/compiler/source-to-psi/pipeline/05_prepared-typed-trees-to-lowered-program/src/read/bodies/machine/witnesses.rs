@@ -478,7 +478,7 @@ impl<'t> Program<'t> {
             program.retain_requirement_policy(id, declared, declared.symbol)?;
             if let RequirementHeaderOrigin::CallableParameter(parameter) = origin
                 && let Some((declaration, statement)) =
-                    callback_result_relation_statement(id, parameter, &signature)?
+                    callback_result_relation_statement(program, id, parameter, &signature)?
                 && !program
                     .callback_result_relations
                     .iter()
