@@ -60,6 +60,7 @@ machine Main::inspect(@mutable self, source: @[u8], offset: i32) {
             OmegaPunctuationKind::At -> self.console.write_line("@")
             OmegaPunctuationKind::Backslash -> self.console.write_line("\\")
             OmegaPunctuationKind::Dollar -> self.console.write_line("$")
+            OmegaPunctuationKind::Question -> self.console.write_line("?")
         }
     }
 }
