@@ -1,0 +1,117 @@
+// Verify per-file multi-unit compilation with boundary traits, reaches,
+// blocks?, terminates?, nested blocks?/terminates?, and blocks? calls.
+//
+// Stdin selector byte:
+//   'p' -> terminates?? negative control + positive 2-unit per-file compilation
+//          (emits 'S' + Alpha tape bytes, exit 0)
+//   'n' -> two 2-unit per-file negative controls: missing blocks?
+//          acknowledgement and reaches-none calling O-reaching helper
+//          (emits 'N', exit 0)
+boundary trait Console {
+    machine exit_process(return_code: i32) -> never;
+    machine write_byte(value: i32);
+    machine read_byte() -> i32;
+    machine write_line(text: @[u8]);
+}
+
+data Main {
+    console: Console;
+    compiler: OmegaScalarCompiler;
+}
+
+machine Main::setup_two_unit(@mutable self, u0_end: i32, u1_end: i32) {
+    self.compiler.parser.sources.package_count = 1;
+    self.compiler.parser.sources.packages[0].name.start = 0;
+    self.compiler.parser.sources.packages[0].name.end = 1;
+    self.compiler.parser.sources.packages[0].role = 0;
+    self.compiler.parser.sources.dependency_count = 0;
+    self.compiler.parser.sources.unit_count = 2;
+    self.compiler.parser.sources.units[0].package = 0;
+    self.compiler.parser.sources.units[0].path.start = 1;
+    self.compiler.parser.sources.units[0].path.end = 6;
+    self.compiler.parser.sources.units[0].start = 11;
+    self.compiler.parser.sources.units[0].end = u0_end;
+    self.compiler.parser.sources.units[1].package = 0;
+    self.compiler.parser.sources.units[1].path.start = 6;
+    self.compiler.parser.sources.units[1].path.end = 11;
+    self.compiler.parser.sources.units[1].start = u0_end;
+    self.compiler.parser.sources.units[1].end = u1_end;
+}
+
+machine Main::run_positive(@mutable self) {
+    // Negative 1: double question mark terminates?? rejects with no output.
+    self.compiler.compile("machine m()->u8 terminates??{1}", "m");
+    transition self.compiler.status {
+        OmegaScalarCompilationStatus::Reject -> positive_multi_unit()
+        _ -> self.console.exit_process(30)
+    }
+    machine positive_multi_unit() {
+        assert self.compiler.tape.finalized == 0;
+        assert self.compiler.tape.payload_length() == 0;
+        // Positive: 2-unit program with cross-file boundary trait, reaches,
+        // blocks?, terminates?, nested blocks?/terminates?, and blocks? |h|::w().
+        let src: @[u8] = "ah.omgm.omgpublic boundary trait O{}public machine w()->u8 reaches O blocks? terminates?{transition true{true->blocks? k(),_->0}machine k()->u8 blocks? terminates?{42}}use h.omg;machine m()->u8 reaches |h|::O blocks? terminates?{blocks? |h|::w()}";
+        self.setup_two_unit(168, src.len);
+        self.compiler.compile_set(src, 1, "m");
+        transition self.compiler.status {
+            OmegaScalarCompilationStatus::Complete -> publish_header()
+            _ -> self.console.exit_process(33)
+        }
+    }
+    machine publish_header() {
+        assert self.compiler.construction.active == 1;
+        assert self.compiler.tape.finalized == 1;
+        assert self.compiler.tape.payload_length() > 0;
+        self.console.write_byte(83);
+        transition true { true -> publish(0) }
+    }
+    machine publish(index: i32) {
+        transition index < self.compiler.tape.payload_length() {
+            true -> emit_byte(index)
+            _ -> return
+        }
+    }
+    machine emit_byte(index: i32) {
+        self.console.write_byte(self.compiler.tape.bytes[index]);
+        transition true { true -> publish(index + 1) }
+    }
+}
+
+machine Main::run_negatives(@mutable self) {
+    // Negative 2: missing blocks? acknowledgement on cross-file blocks? callee rejects.
+    let src: @[u8] = "ah.omgm.omgpublic boundary trait O{}public machine w()->u8 reaches O blocks? terminates?{42}use h.omg;machine m()->u8 reaches |h|::O blocks? terminates?{|h|::w()}";
+    self.setup_two_unit(92, src.len);
+    self.compiler.compile_set(src, 1, "m");
+    transition self.compiler.status {
+        OmegaScalarCompilationStatus::Reject -> neg_excess_reach()
+        _ -> self.console.exit_process(31)
+    }
+    machine neg_excess_reach() {
+        assert self.compiler.construction.active == 1;
+        assert self.compiler.tape.finalized == 0;
+        assert self.compiler.tape.payload_length() == 0;
+        // Negative 3: reaches none calling O-reaching helper rejects in per-file mode.
+        let src: @[u8] = "ah.omgm.omgpublic boundary trait O{}public machine w()->u8 reaches O{42}use h.omg;machine m()->u8 reaches none{|h|::w()}";
+        self.setup_two_unit(72, src.len);
+        self.compiler.compile_set(src, 1, "m");
+        transition self.compiler.status {
+            OmegaScalarCompilationStatus::Reject -> done()
+            _ -> self.console.exit_process(32)
+        }
+    }
+    machine done() {
+        assert self.compiler.construction.active == 1;
+        assert self.compiler.tape.finalized == 0;
+        assert self.compiler.tape.payload_length() == 0;
+        self.console.write_byte(78);
+    }
+}
+
+machine Main::main(@mutable self) {
+    let mode: i32 = self.console.read_byte();
+    transition mode {
+        112 -> self.run_positive()
+        110 -> self.run_negatives()
+        _ -> self.console.exit_process(39)
+    }
+}

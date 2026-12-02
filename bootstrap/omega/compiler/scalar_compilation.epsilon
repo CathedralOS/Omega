@@ -305,9 +305,11 @@ data OmegaScalarCompiler {
     // Completed DFS order places every admitted callee before its callers.
     call_order: [i32; 4096];
     call_order_count: i32;
-    // An omitted ceiling is -1. Each resolved service member is a trait row.
+    // An omitted ceiling is -1; an authored ceiling records its first reach_members slot.
     reach_clauses: [i32; 4096];
+    reach_counts: [i32; 4096];
     reach_members: [i32; 16384];
+    reach_member_count: i32;
     // Reused for one service identity at a time in call order.
     published_reach: [i32; 4096];
     call_walk: [i32; 4096];
@@ -4024,6 +4026,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     self.rt_shr_label = -1;
     self.call_order_count = 0;
     self.state_invocation_count = 0;
+    self.reach_member_count = 0;
     self.loan_count = 0;
     self.layout_depth = 0;
     self.tape.initialize();
@@ -4211,6 +4214,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         self.call_colors[index] = 0;
         self.block_bounds[index] = -1;
         self.reach_clauses[index] = -1;
+        self.reach_counts[index] = 0;
         self.terminal_calls[index] = -1;
         transition true { true -> reset_call_graph(index + 1) }
     }

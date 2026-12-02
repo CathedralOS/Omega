@@ -4,8 +4,14 @@ machine OmegaScalarCompiler::check_service_declarations(@mutable self, source: @
     transition true { true -> item(0) }
     machine item(index: i32) {
         transition index < self.parser.boundary_trait_count {
-            true -> shape(index, self.parser.boundary_traits[index])
+            true -> item_mode(index)
             _ -> return 1
+        }
+    }
+    machine item_mode(index: i32) {
+        transition self.construction.active {
+            1 -> name(index, self.declaration_name(OmegaDeclarationKind::Service, index))
+            _ -> shape(index, self.parser.boundary_traits[index])
         }
     }
     machine shape(index: i32, row: OmegaBoundaryTraitSyntax) {
@@ -22,7 +28,7 @@ machine OmegaScalarCompiler::check_service_declarations(@mutable self, source: @
     }
     machine previous(index: i32, name: OmegaRelativeSpan, unit: i32, other: i32) {
         transition other < index {
-            true -> compare(index, name, unit, other, self.parser.boundary_traits[other].name)
+            true -> compare(index, name, unit, other, self.declaration_name(OmegaDeclarationKind::Service, other))
             _ -> record_name(index, name, unit, 0)
         }
     }
@@ -35,7 +41,7 @@ machine OmegaScalarCompiler::check_service_declarations(@mutable self, source: @
     }
     machine record_name(index: i32, name: OmegaRelativeSpan, unit: i32, record: i32) {
         transition record < self.parser.data_count {
-            true -> compare_record(index, name, unit, record, self.parser.data_items[record].name)
+            true -> compare_record(index, name, unit, record, self.declaration_name(OmegaDeclarationKind::Data, record))
             _ -> item(index + 1)
         }
     }
@@ -50,14 +56,22 @@ machine OmegaScalarCompiler::check_service_declarations(@mutable self, source: @
     machine rejected(coordinate: i32) { self.record_reject(-1, 4, coordinate); return 0; }
 }
 
-// Retain the selected trait for each occurrence. Repeated occurrences have
-// the same identity; an explicit empty row has the sole member handle -1.
+// Retain each resolved service identity in a compact per-machine range that
+// survives per-file syntax resets. Repeated occurrences keep the same identity;
+// an authored empty ceiling records a zero-length range.
 machine OmegaScalarCompiler::check_reach_clause(
     @mutable self, source: @[u8], owner: i32, clause: i32
 ) -> i32 {
     let row: OmegaMachineClauseSyntax = self.parser.machine_clauses[clause];
-    self.reach_clauses[owner] = clause;
-    transition true { true -> member(row, 0) }
+    transition self.reach_clauses[owner] < 0 {
+        true -> begin_owner(row)
+        _ -> member(row, 0)
+    }
+    machine begin_owner(row: OmegaMachineClauseSyntax) {
+        self.reach_clauses[owner] = self.reach_member_count;
+        self.reach_counts[owner] = 0;
+        transition true { true -> member(row, 0) }
+    }
     machine member(row: OmegaMachineClauseSyntax, index: i32) {
         transition index < row.member_count {
             true -> name(row, index, self.parser.members[row.first_member + index])
@@ -82,7 +96,6 @@ machine OmegaScalarCompiler::check_reach_clause(
         }
     }
     machine empty(row: OmegaMachineClauseSyntax, name: OmegaRelativeSpan) {
-        self.reach_members[row.first_member] = -1;
         transition row.member_count == 1 {
             true -> return 1
             _ -> rejected(name.start)
@@ -95,49 +108,46 @@ machine OmegaScalarCompiler::check_reach_clause(
         }
     }
     machine visibility(row: OmegaMachineClauseSyntax, index: i32, name: OmegaRelativeSpan, service: i32) {
-        transition (self.parser.machine_items[owner].is_public == 0) ||
-            (self.parser.boundary_traits[service].is_public == 1) {
-            true -> retain(row, index, service)
+        transition (self.declaration_public(OmegaDeclarationKind::Machine, owner) == 0) ||
+            (self.declaration_public(OmegaDeclarationKind::Service, service) == 1) {
+            true -> capacity(row, index, name, service)
             _ -> rejected(name.start)
         }
     }
+    machine capacity(row: OmegaMachineClauseSyntax, index: i32, name: OmegaRelativeSpan, service: i32) {
+        transition self.reach_member_count < 16384 {
+            true -> retain(row, index, service)
+            _ -> unsupported(name.start)
+        }
+    }
     machine retain(row: OmegaMachineClauseSyntax, index: i32, service: i32) {
-        self.reach_members[row.first_member + index] = service;
+        self.reach_members[self.reach_member_count] = service;
+        self.reach_member_count = self.reach_member_count + 1;
+        self.reach_counts[owner] = self.reach_counts[owner] + 1;
         transition true { true -> member(row, index + 1) }
     }
+    machine unsupported(coordinate: i32) { self.record_incomplete(4, coordinate); return 0; }
     machine rejected(coordinate: i32) { self.record_reject(-1, 4, coordinate); return 0; }
 }
 
 // -1 means infer from calls. An authored clause publishes its upper bound
 // even when this implementation uses fewer services.
 machine OmegaScalarCompiler::authored_reach(@mutable self, owner: i32, service: i32) -> i32 {
-    let last: i32 = self.reach_clauses[owner];
-    transition last >= 0 {
-        true -> clause(self.parser.machine_items[owner].first_clause, last)
+    let first: i32 = self.reach_clauses[owner];
+    transition first >= 0 {
+        true -> member(first, first + self.reach_counts[owner])
         _ -> return -1
     }
-    machine clause(cursor: i32, last: i32) {
-        transition cursor <= last {
-            true -> kind(cursor, last, self.parser.machine_clauses[cursor])
+    machine member(cursor: i32, limit: i32) {
+        transition cursor < limit {
+            true -> compare(cursor, limit)
             _ -> return 0
         }
     }
-    machine kind(cursor: i32, last: i32, row: OmegaMachineClauseSyntax) {
-        transition row.kind {
-            OmegaMachineClauseKind::Reaches -> member(cursor, last, row, 0)
-            _ -> clause(cursor + 1, last)
-        }
-    }
-    machine member(cursor: i32, last: i32, row: OmegaMachineClauseSyntax, index: i32) {
-        transition index < row.member_count {
-            true -> compare(cursor, last, row, index)
-            _ -> clause(cursor + 1, last)
-        }
-    }
-    machine compare(cursor: i32, last: i32, row: OmegaMachineClauseSyntax, index: i32) {
-        transition self.reach_members[row.first_member + index] == service {
+    machine compare(cursor: i32, limit: i32) {
+        transition self.reach_members[cursor] == service {
             true -> return 1
-            _ -> member(cursor, last, row, index + 1)
+            _ -> member(cursor + 1, limit)
         }
     }
 }
@@ -357,7 +367,7 @@ machine OmegaScalarCompiler::terminal_declaration_coordinate(
         }
     }
     machine owner(start: i32, end: i32, index: i32) {
-        transition index >= 0 {
+        transition (index >= 0) && (self.construction.active == 0) {
             true -> requirement(self.parser.boundary_traits[index])
             _ -> implementation(self.resolve_declaration(source, start, end, OmegaDeclarationKind::Implementation))
         }

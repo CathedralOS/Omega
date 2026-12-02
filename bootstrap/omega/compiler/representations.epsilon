@@ -1471,6 +1471,30 @@ data OmegaParser {
     match_start: i32;
     match_subject: i32;
     match_true_expr: i32;
+    // Streaming multi-unit parse mode resets syntax arenas after each
+    // completed top-level declaration and accumulates totals here.
+    streaming: i32;
+    stream_unit_count: i32;
+    stream_root_count: i32;
+    stream_machine_count: i32;
+    stream_state_count: i32;
+    stream_data_count: i32;
+    stream_use_count: i32;
+    stream_boundary_trait_count: i32;
+    stream_ordinary_trait_count: i32;
+    stream_domain_count: i32;
+    stream_implementation_count: i32;
+    stream_boundary_machine_count: i32;
+    stream_member_count: i32;
+    stream_parameter_count: i32;
+    stream_type_reference_count: i32;
+    stream_statement_count: i32;
+    stream_expression_count: i32;
+    stream_peak_members: i32;
+    stream_peak_parameters: i32;
+    stream_peak_types: i32;
+    stream_peak_expressions: i32;
+    stream_first_data_lifetime: i32;
     status: OmegaParserStatus;
     diagnostic_code: OmegaParseDiagnosticCode;
     diagnostic_start: i32;

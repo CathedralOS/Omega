@@ -21,6 +21,7 @@ machine OmegaParser::parse_view(
     @mutable self,
     source: @[u8]
 ) {
+    self.streaming = 0;
     self.sources.single(source.len);
     self.parse_set(source);
 }
@@ -88,6 +89,10 @@ machine OmegaParser::reset_syntax(@mutable self) {
     self.call_argument_count = 0;
     self.struct_literal_count = 0;
     self.struct_literal_field_count = 0;
+    self.pending_struct_field_count = 0;
+    self.struct_literal_frame_count = 0;
+    self.struct_literal_pending_head = -1;
+    self.struct_literal_pending_tail = -1;
     self.data_member_count = 0;
     self.data_field_count = 0;
     self.data_payload_field_count = 0;
@@ -95,10 +100,173 @@ machine OmegaParser::reset_syntax(@mutable self) {
     self.type_reference_count = 0;
 }
 
+machine OmegaParser::reset_stream_totals(@mutable self) {
+    self.stream_unit_count = 0;
+    self.stream_root_count = 0;
+    self.stream_machine_count = 0;
+    self.stream_state_count = 0;
+    self.stream_data_count = 0;
+    self.stream_use_count = 0;
+    self.stream_boundary_trait_count = 0;
+    self.stream_ordinary_trait_count = 0;
+    self.stream_domain_count = 0;
+    self.stream_implementation_count = 0;
+    self.stream_boundary_machine_count = 0;
+    self.stream_member_count = 0;
+    self.stream_parameter_count = 0;
+    self.stream_type_reference_count = 0;
+    self.stream_statement_count = 0;
+    self.stream_expression_count = 0;
+    self.stream_peak_members = 0;
+    self.stream_peak_parameters = 0;
+    self.stream_peak_types = 0;
+    self.stream_peak_expressions = 0;
+    self.stream_first_data_lifetime = -1;
+}
+
+// Accumulate one completed top-level declaration's counts and clear the
+// syntax arenas so large files and multi-unit closures never exhaust the
+// 16,384-slot tables across items.
+machine OmegaParser::flush_stream_item(@mutable self) {
+    self.stream_root_count = self.stream_root_count + self.root_count;
+    self.stream_machine_count = self.stream_machine_count + self.machine_count;
+    self.stream_state_count = self.stream_state_count + self.machine_state_count;
+    self.stream_data_count = self.stream_data_count + self.data_count;
+    self.stream_use_count = self.stream_use_count + self.use_count;
+    self.stream_boundary_trait_count = self.stream_boundary_trait_count + self.boundary_trait_count;
+    self.stream_ordinary_trait_count = self.stream_ordinary_trait_count + self.ordinary_trait_count;
+    self.stream_domain_count = self.stream_domain_count + self.domain_count;
+    self.stream_implementation_count = self.stream_implementation_count + self.implementation_count;
+    self.stream_boundary_machine_count = self.stream_boundary_machine_count + self.boundary_machine_count;
+    self.stream_member_count = self.stream_member_count + self.member_count;
+    self.stream_parameter_count = self.stream_parameter_count + self.machine_parameter_count;
+    self.stream_type_reference_count = self.stream_type_reference_count + self.type_reference_count;
+    self.stream_statement_count = self.stream_statement_count + self.statement_count;
+    self.stream_expression_count = self.stream_expression_count + self.expression_count;
+    transition (self.stream_first_data_lifetime < 0) && (self.first_data_lifetime >= 0) {
+        true -> save_lifetime()
+        _ -> peak_members()
+    }
+    machine save_lifetime() {
+        self.stream_first_data_lifetime = self.first_data_lifetime;
+        transition true { true -> peak_members() }
+    }
+    machine peak_members() {
+        transition self.member_count > self.stream_peak_members {
+            true -> set_peak_members()
+            _ -> peak_parameters()
+        }
+    }
+    machine set_peak_members() {
+        self.stream_peak_members = self.member_count;
+        transition true { true -> peak_parameters() }
+    }
+    machine peak_parameters() {
+        transition self.machine_parameter_count > self.stream_peak_parameters {
+            true -> set_peak_parameters()
+            _ -> peak_types()
+        }
+    }
+    machine set_peak_parameters() {
+        self.stream_peak_parameters = self.machine_parameter_count;
+        transition true { true -> peak_types() }
+    }
+    machine peak_types() {
+        transition self.type_reference_count > self.stream_peak_types {
+            true -> set_peak_types()
+            _ -> peak_expressions()
+        }
+    }
+    machine set_peak_types() {
+        self.stream_peak_types = self.type_reference_count;
+        transition true { true -> peak_expressions() }
+    }
+    machine peak_expressions() {
+        transition self.expression_count > self.stream_peak_expressions {
+            true -> set_peak_expressions()
+            _ -> finish()
+        }
+    }
+    machine set_peak_expressions() {
+        self.stream_peak_expressions = self.expression_count;
+        transition true { true -> finish() }
+    }
+    machine finish() {
+        self.reset_syntax();
+    }
+}
+
+machine OmegaParser::parse_unit_streaming(@mutable self, source: @[u8], unit_start: i32) {
+    self.streaming = 1;
+    self.reset_syntax();
+    self.append_unit(source, unit_start);
+    transition self.status {
+        OmegaParserStatus::Complete -> flush()
+        _ -> done()
+    }
+    machine flush() {
+        transition self.root_count > 0 {
+            true -> flush_tail()
+            _ -> done()
+        }
+    }
+    machine flush_tail() {
+        self.flush_stream_item();
+        transition true { true -> done() }
+    }
+    machine done() {
+        self.streaming = 0;
+    }
+}
+
+// Parse every unit in the sealed source set with fresh per-item syntax tables.
+// Single-unit parse_view keeps its pooled table limits and resource diagnostics.
+machine OmegaParser::parse_set_streaming(@mutable self, source: @[u8]) {
+    self.reset_stream_totals();
+    self.reset_syntax();
+    transition self.sources.valid(source) {
+        1 -> unit(0)
+        _ -> invalid_source_set()
+    }
+    machine unit(index: i32) {
+        transition index < self.sources.unit_count {
+            true -> parse_unit(index)
+            _ -> done()
+        }
+    }
+    machine parse_unit(index: i32) {
+        self.unit_index = index;
+        self.retain_unit_namespace(source, index, self.sources.units[index].path);
+        transition self.status {
+            OmegaParserStatus::Complete -> declarations(index)
+            _ -> return
+        }
+    }
+    machine declarations(index: i32) {
+        self.parse_unit_streaming(source[0..self.sources.units[index].end],
+            self.sources.units[index].start);
+        transition self.status {
+            OmegaParserStatus::Complete -> next(index)
+            _ -> return
+        }
+    }
+    machine next(index: i32) {
+        self.stream_unit_count = self.stream_unit_count + 1;
+        transition true { true -> unit(index + 1) }
+    }
+    machine done() { self.status = OmegaParserStatus::Complete; }
+    machine invalid_source_set() {
+        self.status = OmegaParserStatus::Incomplete;
+        self.incomplete_start = 0;
+        self.incomplete_end = 0;
+    }
+}
+
 // Unit parsing appends into the same arenas only after independent lexical
 // preflight. All retained spans stay absolute; lookup recovers their exact
 // source owner from the admitted disjoint ranges.
 machine OmegaParser::parse_set(@mutable self, source: @[u8]) {
+    self.streaming = 0;
     self.reset_syntax();
     transition self.sources.valid(source) {
         1 -> unit(0)
@@ -457,6 +625,18 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
 
     machine scan_semantic(purpose: i32) {
+        transition (purpose == 0) && (self.streaming == 1) && (self.root_count > 0) {
+            true -> flush_before_root()
+            _ -> scan_semantic_token(purpose)
+        }
+    }
+
+    machine flush_before_root() {
+        self.flush_stream_item();
+        transition true { true -> scan_semantic_token(0) }
+    }
+
+    machine scan_semantic_token(purpose: i32) {
         transition self.scan_significant_token(source) {
             OmegaParserScanResult::Token -> semantic_token(purpose)
             OmegaParserScanResult::End -> end_of_view(purpose)
@@ -624,6 +804,8 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
             170 -> match_false_guard()
             171 -> match_false_arrow()
             172 -> match_after_trailing_comma()
+            173 -> question_acknowledgement_mark()
+            174 -> second_question_block()
             _ -> internal_failure()
         }
     }
@@ -1102,6 +1284,8 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
             155 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedTraitStaticParameterEnd, source.len, source.len)
             165 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedInvokesBinding, source.len, source.len)
             166 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedMachineBody, source.len, source.len)
+            173 -> restore_ordinary_callee()
+            174 -> invalid_acknowledgement()
             122 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedExpressionPathMember, source.len, source.len)
             _ -> internal_failure()
         }
@@ -2202,6 +2386,13 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     machine block_clause_value() {
         transition self.scan.token_kind {
             OmegaTokenKind::Keyword -> block_clause_keyword()
+            OmegaTokenKind::Punctuation -> block_clause_punctuation()
+            _ -> machine_header_end_token()
+        }
+    }
+    machine block_clause_punctuation() {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::Question -> finish_block_clause(OmegaMachineClauseKind::Blocks)
             _ -> machine_header_end_token()
         }
     }
@@ -3388,6 +3579,13 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     machine nested_block_value() {
         transition self.scan.token_kind {
             OmegaTokenKind::Keyword -> nested_block_keyword()
+            OmegaTokenKind::Punctuation -> nested_block_punctuation()
+            _ -> explicit_state_header_token()
+        }
+    }
+    machine nested_block_punctuation() {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::Question -> finish_nested_block(1)
             _ -> explicit_state_header_token()
         }
     }
@@ -5752,6 +5950,18 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     machine suspend_prefix(path_kind: i32) {
         transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "suspend") {
             1 -> start_acknowledgement(path_kind, 2)
+            _ -> blocks_question_prefix(path_kind)
+        }
+    }
+    machine blocks_question_prefix(path_kind: i32) {
+        transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "blocks") {
+            1 -> start_question_acknowledgement(path_kind, 1)
+            _ -> suspends_question_prefix(path_kind)
+        }
+    }
+    machine suspends_question_prefix(path_kind: i32) {
+        transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "suspends") {
+            1 -> start_question_acknowledgement(path_kind, 2)
             _ -> ordinary_path(path_kind)
         }
     }
@@ -5769,8 +5979,31 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         self.cursor = self.scan.next_cursor;
         transition true { true -> scan_semantic(114) }
     }
-    machine acknowledgement_target() {
+    machine start_question_acknowledgement(path_kind: i32, marks: i32) {
+        self.acknowledgement_path_kind = path_kind;
+        self.acknowledgement_start = self.scan.token_start;
+        self.pending_acknowledgements = marks;
+        self.cursor = self.scan.next_cursor;
+        transition true { true -> scan_semantic(173) }
+    }
+    machine question_acknowledgement_mark() {
         transition self.scan.token_kind {
+            OmegaTokenKind::Punctuation -> question_acknowledgement_punctuation()
+            _ -> restore_ordinary_callee()
+        }
+    }
+    machine question_acknowledgement_punctuation() {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::Question -> consume_question_acknowledgement()
+            _ -> restore_ordinary_callee()
+        }
+    }
+    machine consume_question_acknowledgement() {
+        self.cursor = self.scan.next_cursor;
+        transition true { true -> scan_semantic(114) }
+    }
+    machine acknowledgement_target() {
+        transition self.reference_token(source) {
             OmegaTokenKind::Punctuation -> acknowledgement_punctuation()
             _ -> acknowledgement_name()
         }
@@ -5782,6 +6015,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         }
     }
     machine restore_ordinary_callee() {
+        self.pending_acknowledgements = 0;
         self.cursor = self.acknowledgement_start;
         transition true { true -> scan_semantic(115) }
     }
@@ -5789,15 +6023,44 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         transition true { true -> ordinary_path(self.acknowledgement_path_kind) }
     }
     machine acknowledgement_identifier() {
-        transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "suspend") {
-            1 -> invalid_acknowledgement()
+        transition (self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "suspend") == 1) ||
+            (self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "suspends") == 1) {
+            true -> invalid_acknowledgement()
             _ -> maybe_second_block()
         }
     }
     machine maybe_second_block() {
         transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "block") {
             1 -> second_block()
+            _ -> maybe_second_question_block()
+        }
+    }
+    machine maybe_second_question_block() {
+        transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "blocks") {
+            1 -> second_question_block_check()
             _ -> mark_callee()
+        }
+    }
+    machine second_question_block_check() {
+        transition self.pending_acknowledgements {
+            2 -> consume_second_question_block_prefix()
+            _ -> invalid_acknowledgement()
+        }
+    }
+    machine consume_second_question_block_prefix() {
+        self.cursor = self.scan.next_cursor;
+        transition true { true -> scan_semantic(174) }
+    }
+    machine second_question_block() {
+        transition self.scan.token_kind {
+            OmegaTokenKind::Punctuation -> second_question_block_punctuation()
+            _ -> invalid_acknowledgement()
+        }
+    }
+    machine second_question_block_punctuation() {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::Question -> consume_second_block()
+            _ -> invalid_acknowledgement()
         }
     }
     machine second_block() {
@@ -5812,6 +6075,12 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         transition true { true -> scan_semantic(116) }
     }
     machine acknowledgement_name() {
+        transition self.reference_token(source) {
+            OmegaTokenKind::Identifier -> acknowledgement_identifier()
+            _ -> acknowledgement_ordinary()
+        }
+    }
+    machine acknowledgement_ordinary() {
         transition self.ordinary_name_token() {
             1 -> acknowledgement_identifier()
             _ -> incomplete_root()

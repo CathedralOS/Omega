@@ -113,10 +113,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,247,191 bytes with SHA-256
-`0ddcc35854f88f17a5d402e43f74d630a31970c3fa21dc5b52341c245550e6c4`.
+The manifest materializes 1,267,451 bytes with SHA-256
+`f5ab318fda15fc9a2afedd068c7a5afdb317cf41bcd519941aaa415d598207c8`.
 The manifest itself is 3,249 bytes, SHA-256
-`2a8187c43661d6b528114d5ee0aa100d6239cc86bad967cdbe87b804941d6f05`;
+`5a4b71d4aa9a150918afb42bc2f68aedc7ce3940f1b11bb1ae3c715b56838837`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -1353,3 +1353,31 @@ exercise signatures, lexical visibility, runtime capture, entry requirements,
 blocking and trapping ceilings, and mixed ordinary/terminal cycles. The test
 retains exact requests and observations. This does not claim that a development
 source model alone establishes the closed-set construction route.
+
+### Per-item streaming syntax tables and `?` operational modality
+
+Multi-unit parsing and compilation no longer force every file into a single
+pooled 16,384-slot syntax arena. `OmegaParser::parse_unit_streaming` and
+`OmegaParser::parse_set_streaming` flush completed top-level items into
+accumulated totals and reset the syntax arenas before the next root, while
+single-unit `parse_view` preserves its existing pooled `ResourceFailure`
+diagnostics.
+
+`OmegaScalarCompiler::prepare_construction` now retains memberless
+`boundary trait` services and `reaches`, `blocks?`, `blocks false`, and
+`terminates?` clauses in per-file tables (`construction.active == 1`), storing
+resolved service reaches in compact per-machine ranges that survive per-file
+syntax resets. When a single unit exceeds the pooled 16,384-slot arena,
+`prepare_construction` streams it to surface lexical or syntax errors and
+reports `Incomplete` at the first unsupported construct instead of falling back
+into a false pooled `PathMembers` overflow. The parser also accepts `blocks?`
+on machine and nested-machine headers and call-site `blocks?` / `suspends?`
+acknowledgements (including `blocks? |alias|::member(...)`).
+
+`python3 tests/bootstrap/independent/streaming_parse.py EVALUATOR` verifies
+streaming parsing on bundled product files (`never.omg`, `codec.omg`), the
+preserved single-unit `PathMembers` 16,384/16,385 boundary, and per-file
+multi-unit compilation of `boundary trait` / `reaches` / `blocks?` /
+`terminates?` / `blocks? |h|::w()` with positive and negative twins on a
+seed-built Alpha Epsilon evaluator.
+

@@ -16,7 +16,7 @@ machine OmegaScalarCompiler::declaration_name(
 ) -> OmegaRelativeSpan {
     transition kind {
         OmegaDeclarationKind::Data -> record_name()
-        OmegaDeclarationKind::Service -> return self.parser.boundary_traits[index].name
+        OmegaDeclarationKind::Service -> service_name()
         OmegaDeclarationKind::BoundaryMachine -> return self.parser.members[self.parser.owned_machines[self.parser.boundary_machines[index]].first_path_member]
         OmegaDeclarationKind::Implementation -> return self.parser.implementations[index].name
         OmegaDeclarationKind::Machine -> machine_name()
@@ -25,6 +25,12 @@ machine OmegaScalarCompiler::declaration_name(
         transition self.construction.active {
             1 -> return self.construction.types[index].name
             _ -> return self.parser.data_items[index].name
+        }
+    }
+    machine service_name() {
+        transition self.construction.active {
+            1 -> return self.construction.services[index].name
+            _ -> return self.parser.boundary_traits[index].name
         }
     }
     machine machine_name() {
@@ -40,7 +46,7 @@ machine OmegaScalarCompiler::declaration_public(
 ) -> i32 {
     transition kind {
         OmegaDeclarationKind::Data -> record_visibility()
-        OmegaDeclarationKind::Service -> return self.parser.boundary_traits[index].is_public
+        OmegaDeclarationKind::Service -> service_visibility()
         OmegaDeclarationKind::BoundaryMachine -> return self.parser.owned_machines[self.parser.boundary_machines[index]].is_public
         OmegaDeclarationKind::Implementation -> return self.parser.implementations[index].is_public
         OmegaDeclarationKind::Machine -> machine_visibility()
@@ -49,6 +55,12 @@ machine OmegaScalarCompiler::declaration_public(
         transition self.construction.active {
             1 -> return self.construction.types[index].is_public
             _ -> return self.parser.data_items[index].is_public
+        }
+    }
+    machine service_visibility() {
+        transition self.construction.active {
+            1 -> return self.construction.services[index].is_public
+            _ -> return self.parser.boundary_traits[index].is_public
         }
     }
     machine machine_visibility() {

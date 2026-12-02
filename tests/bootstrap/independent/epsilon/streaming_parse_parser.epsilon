@@ -1,0 +1,164 @@
+// Verify per-file/per-item streaming syntax tables against real product files
+// and single-unit PathMembers boundary controls (parser-only subset).
+//
+// Stdin wire format (zero-copy remaining_input arena):
+//   u32 unit_count, u32 pkg_start, u32 pkg_end
+//   repeated unit_count times: u32 path_start, path_end, src_start, src_end
+//   arena bytes (read via self.console.remaining_input)
+boundary trait Console {
+    machine exit_process(return_code: i32) -> never;
+    machine write_byte(value: i32);
+    machine read_byte() -> i32;
+    machine write_line(text: @[u8]);
+}
+
+data Main {
+    console: Console;
+    parser: OmegaParser;
+}
+
+machine Main::read_u32(@mutable self) -> i32 {
+    transition true { true -> byte(0, 1, 0) }
+    machine byte(index: i32, scale: i32, value: i32) {
+        let next: i32 = self.console.read_byte();
+        transition (next >= 0) && ((index < 3) || (next < 128)) {
+            true -> step(index, scale, value + next * scale)
+            _ -> self.console.exit_process(90)
+        }
+    }
+    machine step(index: i32, scale: i32, value: i32) {
+        transition index {
+            3 -> return value
+            _ -> byte(index + 1, scale * 256, value)
+        }
+    }
+}
+
+machine Main::check_real_product_units(@mutable self) {
+    let count: i32 = self.read_u32();
+    assert count > 0;
+    assert count <= 64;
+    self.parser.sources.package_count = 1;
+    self.parser.sources.packages[0].name.start = self.read_u32();
+    self.parser.sources.packages[0].name.end = self.read_u32();
+    self.parser.sources.packages[0].role = 0;
+    self.parser.sources.dependency_count = 0;
+    self.parser.sources.unit_count = count;
+    transition true { true -> read_unit(0, count) }
+    machine read_unit(index: i32, total: i32) {
+        transition index < total {
+            true -> unit_row(index, total)
+            _ -> parse(total, self.console.remaining_input)
+        }
+    }
+    machine unit_row(index: i32, total: i32) {
+        self.parser.sources.units[index].package = 0;
+        self.parser.sources.units[index].path.start = self.read_u32();
+        self.parser.sources.units[index].path.end = self.read_u32();
+        self.parser.sources.units[index].start = self.read_u32();
+        self.parser.sources.units[index].end = self.read_u32();
+        transition true { true -> read_unit(index + 1, total) }
+    }
+    machine parse(total: i32, arena: @[u8]) {
+        self.parser.parse_set_streaming(arena);
+        transition self.parser.status {
+            OmegaParserStatus::Complete -> check_counts(total)
+            _ -> self.console.exit_process(10)
+        }
+    }
+    machine check_counts(total: i32) {
+        assert self.parser.stream_unit_count == total;
+        assert self.parser.stream_root_count > 0;
+        assert self.parser.root_count == 0;
+        assert self.parser.member_count == 0;
+    }
+}
+
+machine Main::setup_two_unit(@mutable self, u0_end: i32, u1_end: i32) {
+    self.parser.sources.package_count = 1;
+    self.parser.sources.packages[0].name.start = 0;
+    self.parser.sources.packages[0].name.end = 1;
+    self.parser.sources.packages[0].role = 0;
+    self.parser.sources.dependency_count = 0;
+    self.parser.sources.unit_count = 2;
+    self.parser.sources.units[0].package = 0;
+    self.parser.sources.units[0].path.start = 1;
+    self.parser.sources.units[0].path.end = 7;
+    self.parser.sources.units[0].start = 13;
+    self.parser.sources.units[0].end = u0_end;
+    self.parser.sources.units[1].package = 0;
+    self.parser.sources.units[1].path.start = 7;
+    self.parser.sources.units[1].path.end = 13;
+    self.parser.sources.units[1].start = u0_end;
+    self.parser.sources.units[1].end = u1_end;
+}
+
+machine Main::check_streaming_ceilings(@mutable self) {
+    let ok_src: @[u8] = "bu0.omgu1.omgmachine a(x:u8)->u8{x}machine b(y:u8)->u8{y}machine c(x:u8)->u8{x}machine d(y:u8)->u8{y}";
+    self.setup_two_unit(57, ok_src.len);
+    self.parser.parse_set_streaming(ok_src);
+    transition self.parser.status {
+        OmegaParserStatus::Complete -> check_totals()
+        _ -> self.console.exit_process(20)
+    }
+    machine check_totals() {
+        assert self.parser.stream_unit_count == 2;
+        assert self.parser.stream_root_count == 4;
+        assert self.parser.stream_machine_count == 4;
+        assert self.parser.stream_parameter_count == 4;
+        assert self.parser.stream_type_reference_count == 8;
+        assert self.parser.stream_peak_parameters == 1;
+        assert self.parser.stream_peak_types == 2;
+        assert self.parser.member_count == 0;
+        assert self.parser.machine_parameter_count == 0;
+        assert self.parser.type_reference_count == 0;
+        // Late syntax error in unit 1 after streaming reset.
+        let bad_src: @[u8] = "bu0.omgu1.omgmachine a()->u8{1}machine 7(){}";
+        self.setup_two_unit(31, bad_src.len);
+        self.parser.parse_set_streaming(bad_src);
+        transition self.parser.status {
+            OmegaParserStatus::SyntaxFailure -> check_late_error()
+            _ -> self.console.exit_process(21)
+        }
+    }
+    machine check_late_error() {
+        assert self.parser.diagnostic_start == 39;
+        // Single-unit pooled PathMembers boundary (16,384 -> 16,385) stays intact.
+        self.parser.parse_view("");
+        self.parser.member_count = 16383;
+        self.parser.append_unit("machine f()->u8{1}machine g()->u8{2}", 0);
+        transition self.parser.status {
+            OmegaParserStatus::ResourceFailure -> check_single_resource()
+            _ -> self.console.exit_process(22)
+        }
+    }
+    machine check_single_resource() {
+        transition self.parser.resource {
+            OmegaParserResource::PathMembers -> check_streaming_clears_boundary()
+            _ -> self.console.exit_process(23)
+        }
+    }
+    machine check_streaming_clears_boundary() {
+        assert self.parser.resource_limit == 16384;
+        assert self.parser.resource_requested == 16385;
+        // Same input under streaming mode resets arenas and completes cleanly.
+        self.parser.reset_stream_totals();
+        self.parser.parse_unit_streaming("machine f()->u8{1}machine g()->u8{2}", 0);
+        transition self.parser.status {
+            OmegaParserStatus::Complete -> check_stream_pair()
+            _ -> self.console.exit_process(24)
+        }
+    }
+    machine check_stream_pair() {
+        assert self.parser.stream_root_count == 2;
+        assert self.parser.stream_member_count == 2;
+        assert self.parser.stream_peak_members == 1;
+        assert self.parser.member_count == 0;
+    }
+}
+
+machine Main::main(@mutable self) {
+    self.check_real_product_units();
+    self.check_streaming_ceilings();
+    self.console.write_byte(80);
+}
