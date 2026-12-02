@@ -1243,7 +1243,10 @@ mod tests {
         assert!(call.arguments(&[descriptor(999), offset]).is_err());
     }
 
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[cfg(all(
+        target_os = "macos",
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ))]
     #[test]
     fn positioned_imports_require_the_exact_contract_and_filesystem_supply() {
         use language_core::core_vocabulary::FilesystemService;
@@ -1311,12 +1314,22 @@ mod tests {
                 .find(|row| program.module().core_filesystem_service(row.id).ok() == Some(reach))
                 .unwrap()
                 .id;
+            let target = if cfg!(target_arch = "aarch64") {
+                target::TargetProfile::MacosArm64
+            } else {
+                target::TargetProfile::MacosX64
+            };
+            let policy = if cfg!(target_arch = "aarch64") {
+                calling_conventions::CallingPolicy::DarwinAapcs64
+            } else {
+                calling_conventions::CallingPolicy::SystemVAMD64
+            };
             let locator = target::normalize_foreign_locator(
                 target::ForeignLocatorCandidate::MachODylibSymbol {
                     install_name: b"/usr/lib/libSystem.B.dylib".to_vec(),
                     symbol: symbol.to_vec(),
                 },
-                target::TargetProfile::MacosArm64,
+                target,
             )
             .unwrap();
             let signature = calling_conventions::CallSignature {
@@ -1330,8 +1343,7 @@ mod tests {
             };
             let binding = NormalizedForeignCallBinding {
                 boundary_entry_plan: calling_conventions::evaluate_ordinary_boundary_entry_plan(
-                    calling_conventions::CallingPolicy::DarwinAapcs64,
-                    &signature,
+                    policy, &signature,
                 )
                 .unwrap()
                 .plan()

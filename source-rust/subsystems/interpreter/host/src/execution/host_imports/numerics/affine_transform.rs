@@ -27,8 +27,9 @@ impl AffineTransformImport {
         let Some(locator) = binding.foreign_import_locator() else {
             return Ok(None);
         };
-        if !cfg!(all(target_os = "macos", target_arch = "aarch64"))
-            || locator.target() != TargetProfile::MacosArm64
+        let target = locator.target();
+        if !matches!(target, TargetProfile::MacosArm64 | TargetProfile::MacosX64)
+            || !super::super::host_supplies_target(target)
         {
             return Ok(None);
         }
@@ -39,7 +40,7 @@ impl AffineTransformImport {
                         .to_vec(),
                 symbol: b"_CGAffineTransformMake".to_vec(),
             },
-            TargetProfile::MacosArm64,
+            target,
         )
         .map_err(|_| {
             TerminalRuntimeError::InvalidProvision("CoreGraphics host locator is invalid")

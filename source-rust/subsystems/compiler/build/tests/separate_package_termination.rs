@@ -24,10 +24,14 @@ fn repository_root() -> PathBuf {
 fn host_or_linux_target() -> (TargetProfile, &'static str) {
     if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
         (TargetProfile::MacosArm64, "macos_arm64")
+    } else if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+        (TargetProfile::MacosX64, "macos_x86_64")
     } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
         (TargetProfile::LinuxArm64, "linux_arm64")
     } else if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
         (TargetProfile::WindowsX64, "windows_x86_64")
+    } else if cfg!(all(target_os = "windows", target_arch = "aarch64")) {
+        (TargetProfile::WindowsArm64, "windows_arm64")
     } else {
         (TargetProfile::LinuxX64, "linux_x86_64")
     }

@@ -218,7 +218,7 @@ pub(super) fn unprovisioned(message: &'static str) -> impl Fn() -> TerminalRunti
     move || TerminalRuntimeError::InvalidProvision(message)
 }
 
-fn host_supplies_target(target: TargetProfile) -> bool {
+pub(super) fn host_supplies_target(target: TargetProfile) -> bool {
     match target {
         TargetProfile::LinuxX64 => cfg!(all(target_os = "linux", target_arch = "x86_64")),
         TargetProfile::LinuxArm64 => cfg!(all(target_os = "linux", target_arch = "aarch64")),
