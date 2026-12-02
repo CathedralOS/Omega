@@ -217,6 +217,11 @@ pub enum Instruction {
         left_xmm: u8,
         right_xmm: u8,
     },
+    Vpshufb {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
     Vpcmpeqb {
         destination_xmm: u8,
         left_xmm: u8,
@@ -468,6 +473,21 @@ impl Instruction {
                 left_xmm,
                 right_xmm,
             } => reg_bin(1, 0x65, destination_xmm, left_xmm, right_xmm),
+            Self::Vpshufb {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: left_xmm,
+                opcode: 0,
+                reg: destination_xmm,
+                rm: right_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
             Self::Vpcmpeqb {
                 destination_xmm,
                 left_xmm,
@@ -852,6 +872,14 @@ impl Instruction {
                 ),
                 (1, 1, false, 0x65) => (
                     Self::Vpcmpgtw {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (2, 1, false, 0x00) => (
+                    Self::Vpshufb {
                         destination_xmm: reg,
                         left_xmm: vvvv,
                         right_xmm: rm,
@@ -2058,6 +2086,18 @@ mod tests {
                 assert!(!bytes_target.is_empty());
             }
         }
+    }
+
+    #[test]
+    fn byte_shuffle_registers_match_the_vex_encoding() {
+        assert_eq!(
+            encode_check(Vpshufb {
+                destination_xmm: 8,
+                left_xmm: 9,
+                right_xmm: 10
+            }),
+            [0xc4, 0x42, 0x31, 0x00, 0xc2]
+        );
     }
 
     #[test]
