@@ -319,6 +319,12 @@ pub enum Instruction {
         destination_xmm: u8,
         source_xmm: u8,
     },
+    Vpclmulqdq {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+        high: bool,
+    },
     Vfmadd231ps {
         destination_xmm: u8,
         a_xmm: u8,
@@ -630,6 +636,22 @@ impl Instruction {
                 mem_disp: None,
                 imm8: None,
             }),
+            Self::Vpclmulqdq {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+                high,
+            } => Some(VexSpec {
+                map: 3,
+                pp: 1,
+                w: false,
+                vvvv: left_xmm,
+                opcode: 0x44,
+                reg: destination_xmm,
+                rm: right_xmm,
+                mem_disp: None,
+                imm8: Some(if high { 0x11 } else { 0 }),
+            }),
             Self::Vfmadd231ps {
                 destination_xmm,
                 a_xmm,
@@ -755,6 +777,23 @@ impl Instruction {
         let low_rm = rm & 7;
         if mode == 3 {
             let (instruction, tail) = match (map, pp, w, opcode) {
+                (3, 1, false, 0x44) => {
+                    let (&halves, tail) = after_modrm.split_first()?;
+                    let high = match halves {
+                        0x00 => false,
+                        0x11 => true,
+                        _ => return None,
+                    };
+                    (
+                        Self::Vpclmulqdq {
+                            destination_xmm: reg,
+                            left_xmm: vvvv,
+                            right_xmm: rm,
+                            high,
+                        },
+                        tail,
+                    )
+                }
                 (1, 1, false, 0xef) => (
                     Self::Vpxor {
                         destination_xmm: reg,

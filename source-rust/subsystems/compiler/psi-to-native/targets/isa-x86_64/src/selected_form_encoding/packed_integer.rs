@@ -275,6 +275,7 @@ fn spec(
         | Kind::PackedBitAndU8x16
         | Kind::PackedBitAndU32x4
         | Kind::PackedBitAndNotU32x4
+        | Kind::PackedBitXorU64x2
         | Kind::PackedBitXorU32x4
         | Kind::PackedBitOrU32x4
         | Kind::PackedAddU32x4 => {
@@ -356,8 +357,12 @@ fn spec(
                         source_xmm: 1,
                     },
                 ),
-                Kind::PackedBitXorU32x4 => (
-                    Family::PackedBitXorU32x4,
+                Kind::PackedBitXorU32x4 | Kind::PackedBitXorU64x2 => (
+                    if matches!(kind, Kind::PackedBitXorU64x2) {
+                        Family::PackedBitXorU64x2
+                    } else {
+                        Family::PackedBitXorU32x4
+                    },
                     Insn::XorPacked {
                         destination_xmm: 0,
                         source_xmm: 1,
@@ -428,6 +433,50 @@ fn spec(
                 ],
                 operands,
                 XMM01,
+                BINARY_MEM,
+            ))
+        }
+        Kind::PackedClmulStepU64x2 => {
+            let [left, right, dst] = loop_regs::<3>(
+                physical,
+                alternative,
+                Family::PackedClmulStepU64x2,
+                operands,
+                3,
+            )?;
+            Ok(mem_spec(
+                vec![
+                    Insn::LoadUnaligned {
+                        destination_xmm: 0,
+                        base: left,
+                    },
+                    Insn::LoadUnaligned {
+                        destination_xmm: 1,
+                        base: right,
+                    },
+                    Insn::Vpclmulqdq {
+                        destination_xmm: 2,
+                        left_xmm: 0,
+                        right_xmm: 1,
+                        high: true,
+                    },
+                    Insn::Vpclmulqdq {
+                        destination_xmm: 0,
+                        left_xmm: 0,
+                        right_xmm: 1,
+                        high: false,
+                    },
+                    Insn::XorPacked {
+                        destination_xmm: 0,
+                        source_xmm: 2,
+                    },
+                    Insn::StoreUnaligned {
+                        base: dst,
+                        source_xmm: 0,
+                    },
+                ],
+                operands,
+                &["xmm0", "xmm1", "xmm2"],
                 BINARY_MEM,
             ))
         }
