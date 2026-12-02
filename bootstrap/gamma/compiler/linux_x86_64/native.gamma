@@ -26,6 +26,42 @@
 (def e_move_args ((s Int) (words Int)) Int
   (i_call (i_imm s 11 words) 42))
 
+; Load unsigned 32-bit or signed/64-bit immediates into host scratch rax/rbx
+; for immediate handoff to the shared runtime helpers below.
+(def n_load_u32_a ((s Int) (value Int)) Int
+  (if (eq value 0)
+    (i_field s 2 49201) ; xor eax, eax
+    (i_field s 5 (+ 184 (* 256 value))))) ; mov eax, imm32
+(def n_load_u32_b ((s Int) (value Int)) Int
+  (if (eq value 0)
+    (i_field s 2 56113) ; xor ebx, ebx
+    (i_field s 5 (+ 187 (* 256 value))))) ; mov ebx, imm32
+(def n_load_imm_a ((s Int) (value Int)) Int
+  (if (lt value 0)
+    (if (lt value -2147483648)
+      (i_field (i_field s 2 47176) 8 value) ; movabs rax, imm64
+      (i_field s 7 (+ 12633928 (* 16777216 value)))) ; mov rax, imm32
+    (if (lt value 4294967296)
+      (n_load_u32_a s value)
+      (i_field (i_field s 2 47176) 8 value)))) ; movabs rax, imm64
+
+(def e_push_imm ((s Int) (value Int)) Int
+  (i_call (n_load_imm_a s value) 56))
+(def e_load_local ((s Int) (slot Int)) Int
+  (i_call (n_load_u32_a s (* slot 16)) 57))
+(def e_store_local ((s Int) (slot Int)) Int
+  (i_call (n_load_u32_a s (* slot 16)) 58))
+(def e_branch_if_zero ((s Int) (label Int)) Int
+  (i_address (i_field (i_call s 59) 2 33807) label)) ; call 59; je rel32
+(def e_call_direct ((s Int) (id Int)) Int
+  (e_push (i_call (i_call s 60) id)))
+(def e_call_tail ((s Int) (id Int) (argc Int) (parameters Int)) Int
+  (i_jmp (i_call (n_load_u32_b (n_load_u32_a s (* parameters 16)) argc) 61) id))
+(def e_enter_frame ((s Int) (parameters Int) (locals Int)) Int
+  (i_call (n_load_u32_b (n_load_u32_a s (* parameters 16)) (* locals 16)) 62))
+(def e_return ((s Int) (parameters Int)) Int
+  (i_jmp (n_load_u32_a s (* parameters 16)) 63))
+
 ; Gamma pairs are immutable. Allocate into the first 8 MiB of the pair area;
 ; when full, promote its reachable pairs into the rest of the area. Previously
 ; promoted pairs cannot refer to younger objects. The only initial roots are
@@ -101,13 +137,34 @@
   (let address Int (i_add (i_mov (s_mark s (+ 40 store)) 10 247) 10 11)
     (i_ret (e_slot_at address store))))
 
+; Labels 56..63 share literal push, local slot access, boolean branch test,
+; call-depth check, tail-call frame transfer, function entry, and return.
+(def n_frame_helpers ((s Int)) Int
+  (let ((h56 Int (i_jmp (i_imm (n_store (s_mark s 56) 0) 1 0) 14))
+        (h57 Int (i_jmp (e_slot_at (n_store (n_register (s_mark h56 57) 8782665 247) 10) 0) 14))
+        (h58 Int (i_jmp (e_pop (n_store (s_mark h57 58) 11) 0) 41))
+        (h59 Int (i_ret (i_field (i_jnz (e_pop (s_mark h58 59) 0) 1 1) 4 4096841)))
+        (h60 Int (i_ret (e_bound (e_add (s_mark h59 60) 243 1) 243 131072 2)))
+        (t0 Int (n_store (i_field (n_store (s_mark h60 61) 11) 3 14190920) 13))
+        (t1 Int (i_mov (i_call t0 40) 14 0))
+        (t2 Int (i_mov (i_mov t1 8 246) 11 13))
+        (t3 Int (i_add (i_mul (i_imm t2 12 -16) 11 12) 8 11))
+        (t4 Int (i_add (i_mov (i_mov t3 9 247) 11 13) 11 13))
+        (h61 Int (i_ret (i_mov (i_mov (i_call t4 42) 246 9) 247 14)))
+        (p0 Int (n_store (i_field (n_store (s_mark h61 62) 11) 3 14190920) 14))
+        (p1 Int (i_sub (i_mov (i_imm (i_mov p0 0 247) 1 0) 247 246) 247 11))
+        (h62 Int (i_ret (e_bound (i_add (e_push p1) 246 14) 246 134217728 2)))
+        (r0 Int (i_mov (i_mov (e_pop (n_store (s_mark h62 63) 11) 0) 6 0) 7 1))
+        (r1 Int (i_mov (i_mov (i_call r0 40) 246 247) 247 0)))
+    (i_ret (e_add (i_mov (i_mov r1 0 6) 1 7) 243 -1))))
+
 (def i_stack_runtime ((s Int)) Int
   (let ((primitives Int (n_primitive_helpers (e_stack_helpers s) 7))
         (slots Int (n_slot_helper (n_slot_helper primitives 0) 1))
         (loop Int (s_mark slots 42))
         (copy Int (e_move_arg_word (i_jz loop 11 43)))
         (next Int (e_add copy 11 -1)))
-    (n_pair_helpers (i_ret (s_mark (i_jmp next 42) 43)))))
+    (n_frame_helpers (n_pair_helpers (i_ret (s_mark (i_jmp next 42) 43))))))
 
 ; x86 adds the signed displacement to the address after its four-byte field.
 ; The target's suffix and the bytes following the field share the same code end.

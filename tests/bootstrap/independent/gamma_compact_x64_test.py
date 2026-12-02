@@ -44,7 +44,7 @@ def run_suite(host_dir, work_dir):
     g2 = compile_gamma(g1, native_src, work_dir / "gamma-2")
     g3 = compile_gamma(g2, native_src, work_dir / "gamma-3")
     assert g2.read_bytes() == g3.read_bytes(), "native Gamma self-hosting fixpoint mismatch"
-    assert g2.stat().st_size < 180000, f"expected compact compiler < 180 KiB, got {g2.stat().st_size}"
+    assert g2.stat().st_size < 70000, f"expected compact compiler < 70 KiB, got {g2.stat().st_size}"
     print(f"PASS fixpoint: {g2.stat().st_size} bytes", flush=True)
 
     # Build Alpha compiler for differential checks against stamped Alpha executables.
@@ -73,8 +73,8 @@ def run_suite(host_dir, work_dir):
             assert nat.stdout == expected_out, (name, nat.stdout.hex(), expected_out.hex())
         print(f"PASS diff-{name}: rc={nat.returncode} out={len(nat.stdout)}B", flush=True)
 
-    # 2. Signed 32-bit vs 64-bit immediate boundaries, sign-extension, 64-bit zero checks,
-    #    in-place add/sub (including self-aliasing), and signed 64-bit comparisons.
+    # 2. Signed/unsigned 32-bit vs 64-bit immediate boundaries, zero/sign-extension,
+    #    64-bit zero checks, in-place add/sub, and signed 64-bit comparisons.
     imm_and_branch_src = b"""(def $application () Int 1)
 (def emit_u64 ((v Int) (k Int)) Int
   (if (eq k 0) 0
@@ -88,6 +88,7 @@ def run_suite(host_dir, work_dir):
         (i32_max Int 2147483647)
         (below_i32 Int -2147483649)
         (above_i32 Int 2147483648)
+        (u32_max Int 4294967295)
         (i64_min Int -9223372036854775808)
         (i64_max Int 9223372036854775807)
         (hi32 Int 4294967296)
@@ -98,6 +99,7 @@ def run_suite(host_dir, work_dir):
         (u1 Int (emit i32_max))
         (u2 Int (emit below_i32))
         (u3 Int (emit above_i32))
+        (u3b Int (emit u32_max))
         (u4 Int (emit i64_min))
         (u5 Int (emit i64_max))
         (u6 Int (emit (- i32_min 1)))
@@ -118,16 +120,18 @@ def run_suite(host_dir, work_dir):
         (u21 Int (write (eq hi32 0)))
         (u22 Int (write (eq hi32 4294967296)))
         (u23 Int (write (eq (- i32_min 1) below_i32)))
-        (u24 Int (write (eq (+ i32_max 1) above_i32))))
+        (u24 Int (write (eq (+ i32_max 1) above_i32)))
+        (u25 Int (write (eq (+ u32_max 1) hi32))))
     (pair 0 1)))
 """
     expected_imm_out = (
         struct.pack(
-            "<qqqqqqqqqqq",
+            "<qqqqqqqqqqqq",
             -2147483648,
             2147483647,
             -2147483649,
             2147483648,
+            4294967295,
             -9223372036854775808,
             9223372036854775807,
             -2147483649,
@@ -136,7 +140,7 @@ def run_suite(host_dir, work_dir):
             0,
             0,
         )
-        + bytes([0, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 1, 1, 1])
+        + bytes([0, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 1, 1, 1, 1])
     )
     check_differential("imm-branch-arith", imm_and_branch_src, expected_out=expected_imm_out)
 
@@ -155,6 +159,29 @@ def run_suite(host_dir, work_dir):
     (pair 0 1)))
 """
     check_differential("wide-frame", wide_frame_src, expected_out=bytes([(210 - 1) % 256]))
+
+    # 3b. Tail-call frame reuse across 0-arg and multi-arg functions beyond call-depth 131072,
+    #     plus non-tail call-depth overflow trap parity against Alpha.
+    tail_loop_src = b"""(def $application () Int 1)
+(def zero_tail () Int 77)
+(def loop ((n Int) (acc Int)) Int
+  (if (eq n 0)
+    (let ((u Int (write (% acc 256))))
+      (zero_tail))
+    (let ((next Int (+ acc 3)))
+      (loop (- n 1) next))))
+(def main () Int
+  (let ((r Int (loop 140000 0))
+        (u Int (write r)))
+    (pair 0 1)))
+"""
+    check_differential("tail-loop", tail_loop_src, expected_out=bytes([(140000 * 3) % 256, 77]))
+    check_differential(
+        "trap-call-depth",
+        b"(def sink ((n Int)) Int (if (eq n 0) 0 (+ 1 (sink (- n 1)))))\n(def main () Int (sink 131073))",
+        expected_rc=3,
+        expected_out=b"",
+    )
 
     # 4. Trap controls (differential against Alpha): div-by-zero, INT64_MIN / -1, pair-in-if, oob read.
     check_differential("trap-div-zero", b"(def main () Int (/ 10 0))", expected_rc=2, expected_out=b"")

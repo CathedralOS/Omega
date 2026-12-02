@@ -358,15 +358,7 @@
   (let ((a Int (i_load s 0 8)) (b Int (i_store a 9 0)))
     (e_add (e_add b 8 8) 9 8)))
 (def e_call ((s Int) (id Int) (argc Int) (tail Int) (parameters Int)) Int
-  (if tail
-    (let ((a Int (e_slot s parameters 0))
-          (b Int (i_mov a 14 0)) (c Int (i_mov b 8 246))
-          (d Int (e_add c 8 (* -16 argc))) (e Int (i_mov d 9 247))
-          (f Int (e_move_args e (* 2 argc)))
-          (g Int (i_mov f 246 9)) (h Int (i_mov g 247 14)))
-      (i_jmp h id))
-    (let ((a Int (e_add s 243 1)) (b Int (e_bound a 243 131072 2)))
-      (e_push (i_call b id)))))
+  (if tail (e_call_tail s id argc parameters) (e_call_direct s id)))
 
 (def e_pair_fields ((s Int) (reg Int)) Int
   (if (lt reg 4)
@@ -444,9 +436,9 @@
   (let ((node Int (c_a payload)) (env Int (c_b payload))
         (tail Int (c_c payload)) (tag Int (first node)))
     (if (eq tag 1)
-      (c_loop (e_push (i_imm (i_imm s 0 (second node)) 1 0)) work functions parameters)
+      (c_loop (e_push_imm s (second node)) work functions parameters)
       (if (eq tag 2)
-        (c_loop (e_push (e_slot s (c_env_get env node) 0)) work functions parameters)
+        (c_loop (e_load_local s (c_env_get env node)) work functions parameters)
         (let ((xs Int (c_list node)) (op Int (c_name (p_head xs)))
               (kind Int (c_kind op)) (args Int (p_tail xs)))
           (if (eq kind 5)
@@ -495,8 +487,7 @@
             (c_loop (e_call s (c_a payload) (c_b payload) (c_c payload) parameters)
               rest functions parameters)
             (if (eq tag 3)
-              (let a Int (i_jnz (e_pop s 0) 1 1)
-                (c_loop (i_jz a 0 (c_a payload)) rest functions parameters))
+              (c_loop (e_branch_if_zero s (c_a payload)) rest functions parameters)
               (if (eq tag 4)
                 (c_loop (s_mark (i_jmp s (c_a payload)) (c_b payload))
                   rest functions parameters)
@@ -505,7 +496,7 @@
                   (if (eq tag 6) (c_bind_action s rest functions parameters payload)
                     (if (eq tag 7)
                       (let ((slot Int (s_slots s))
-                            (a Int (s_local (e_slot (e_pop s 0) slot 1) (+ slot 1)))
+                            (a Int (s_local (e_store_local s slot) (+ slot 1)))
                             (context Int (c_d payload))
                             (env Int (c_env_add (first context) (c_a payload) slot))
                             (next Int (a_simple 6 (c_b payload) (c_c payload)
@@ -514,18 +505,7 @@
                       (p_fail)))))))))) s))
 
 (def e_prologue ((s Int) (id Int) (parameters Int) (locals Int)) Int
-  (let ((a Int (s_local (s_mark s id) (+ parameters 1)))
-        (b Int (i_mov a 0 247)) (c Int (i_imm b 1 0))
-        (d Int (i_mov c 247 246)) (e Int (e_add d 247 (* -16 parameters)))
-        (f Int (e_push e)) (g Int (e_add f 246 (* 16 locals))))
-    (e_bound g 246 134217728 2)))
-(def e_return ((s Int) (parameters Int)) Int
-  (let ((a Int (e_pop s 0)) (b Int (i_mov a 6 0))
-        (c Int (i_mov b 7 1)) (d Int (e_slot c parameters 0))
-        (e Int (i_mov d 246 247)) (f Int (i_mov e 247 0))
-        (g Int (i_mov f 0 6)) (h Int (i_mov g 1 7))
-        (i Int (e_add h 243 -1)))
-    (i_ret i)))
+  (e_enter_frame (s_local (s_mark s id) (+ parameters 1)) parameters locals))
 (def c_functions ((s Int) (remaining Int) (functions Int)) Int
   (if (p_length remaining)
     (let ((f Int (p_head remaining)) (parameters Int (p_length (c_b f)))
