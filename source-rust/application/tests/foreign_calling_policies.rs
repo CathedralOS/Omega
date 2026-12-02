@@ -1,6 +1,6 @@
 //! Verify that the Omega calling policies under `source/library/system/targets/`
 //! own foreign aggregate classification, register placement, stack layout,
-//! indirect copy reservation, and clobber rules for all five hosted targets,
+//! indirect copy reservation, and clobber rules for all six hosted targets,
 //! and agree with target primitives (`calling-conventions`) and clang ABI
 //! comparisons on both positive and negative twins.
 
@@ -39,7 +39,7 @@ struct TargetSpec {
     clang_triple: &'static str,
 }
 
-const HOSTED_TARGETS: [TargetSpec; 5] = [
+const HOSTED_TARGETS: [TargetSpec; 6] = [
     TargetSpec {
         name: "linux_arm64",
         wrapper: "eval_linux_arm64",
@@ -63,6 +63,12 @@ const HOSTED_TARGETS: [TargetSpec; 5] = [
         wrapper: "eval_linux_x86_64",
         policy: CallingPolicy::SystemVAMD64,
         clang_triple: "x86_64-linux-gnu",
+    },
+    TargetSpec {
+        name: "macos_x86_64",
+        wrapper: "eval_macos_x86_64",
+        policy: CallingPolicy::SystemVAMD64,
+        clang_triple: "x86_64-apple-macos",
     },
     TargetSpec {
         name: "windows_x86_64",
@@ -103,6 +109,7 @@ use {system}/targets/linux_arm64/calling.omg as linux_arm64_abi;
 use {system}/targets/macos_arm64/calling.omg as macos_arm64_abi;
 use {system}/targets/windows_arm64/calling.omg as windows_arm64_abi;
 use {system}/targets/linux_x86_64/calling.omg as linux_x86_64_abi;
+use {system}/targets/macos_x86_64/calling.omg as macos_x86_64_abi;
 use {system}/targets/windows_x86_64/calling.omg as windows_x86_64_abi;
 
 public machine eval_linux_arm64(sig: |abi|::BoundarySignature) -> |abi|::BoundaryPlanResult {
@@ -121,6 +128,10 @@ public machine eval_linux_x86_64(sig: |abi|::BoundarySignature) -> |abi|::Bounda
     |linux_x86_64_abi|::LinuxX86_64CCalling::plan(sig)
 }
 
+public machine eval_macos_x86_64(sig: |abi|::BoundarySignature) -> |abi|::BoundaryPlanResult {
+    |macos_x86_64_abi|::MacosX86_64CCalling::plan(sig)
+}
+
 public machine eval_windows_x86_64(sig: |abi|::BoundarySignature) -> |abi|::BoundaryPlanResult {
     |windows_x86_64_abi|::WindowsX86_64CCalling::plan(sig)
 }
@@ -131,6 +142,7 @@ public machine entry_start() {
     _ = eval_macos_arm64(sig);
     _ = eval_windows_arm64(sig);
     _ = eval_linux_x86_64(sig);
+    _ = eval_macos_x86_64(sig);
     _ = eval_windows_x86_64(sig);
 }
 "#;
@@ -1252,7 +1264,7 @@ fn omega_calling_policies_cover_nested_arrays_zero_sized_and_negative_twins() {
 }
 
 #[test]
-fn end_to_end_compiler_admits_all_five_target_c_policies_and_refuses_syscall_mismatch() {
+fn end_to_end_compiler_admits_all_six_target_c_policies_and_refuses_syscall_mismatch() {
     let cases = [
         (
             "linux_arm64",
@@ -1277,6 +1289,12 @@ fn end_to_end_compiler_admits_all_five_target_c_policies_and_refuses_syscall_mis
             "use {system}/targets/linux_x86_64/calling.omg as c_abi;",
             "|c_abi|::LinuxX86_64CCalling",
             r#"|native|::ForeignBinding::DllImport { import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "pair_op", version: "GLIBC_2.2.5" } }"#,
+        ),
+        (
+            "macos_x86_64",
+            "use {system}/targets/macos_x86_64/calling.omg as c_abi;",
+            "|c_abi|::MacosX86_64CCalling",
+            r#"|native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_pair_op" } }"#,
         ),
         (
             "windows_x86_64",
