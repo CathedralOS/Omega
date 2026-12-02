@@ -790,13 +790,13 @@ machine entry() {
     fn recursive_declarations_keep_both_entry_and_folded_head_origins() {
         let source = accepted_source(
             r#"
-machine repeat(index: u64) {
+machine repeat(index: u64) terminates? {
     transition index < 3 {
         true -> repeat(index + 1),
         _ -> {}
     }
 }
-machine entry() { repeat(0); }
+machine entry() terminates? { repeat(0); }
 "#,
             &[],
         );
