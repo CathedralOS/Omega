@@ -3572,20 +3572,31 @@ machine append_direct_parents(prog: @ProgramArena, tdid: u64, tas: u64, tal: u64
 // Allocated exclusively in CLI leaf frames (never inside `ProgramArena` or `CfgStates`),
 // so self-tests and Gate 2 Psi incur zero memory or reset overhead.
 
-public const MAX_STREAM_DECLS: u64 = 4096;
-public const STREAM_DECL_BUCKETS: u64 = 4096;
+public const MAX_STREAM_DECLS: u64 = 8192;
+public const STREAM_DECL_BUCKETS: u64 = 8192;
+public const MAX_STREAM_FIELDS: u64 = 4096;
+public const MAX_STREAM_PARAMS: u64 = 16384;
 public const MAX_STREAM_ALIASES: u64 = 64;
 
 public data StreamDeclSummary [copy] {
     name_hash: u64;       // 64-bit FNV-1a of declaration name.
+    const_val: u64;       // Full 64-bit const_val (DECL_CONST) or byte_size (DECL_DATA).
     file_path_hash: u32;  // Low 32 bits of FNV-1a of canonical relative file path.
-    byte_size: u32;       // Data byte_size (DECL_DATA) or scalar const low32 (DECL_CONST).
+    first_sub: u16;       // 0-based start in fields[] (DECL_DATA) or param_tys[] (DECL_MACHINE).
+    sub_count: u16;       // Recorded field count (DECL_DATA) or param count (DECL_MACHINE).
     pkg_id: u16;          // Owning package ID (PKG_ROOT=0, ..., PKG_OMEGA=16).
     ret_ty: u16;          // Resolved scalar ret_ty (DECL_MACHINE) or align (DECL_DATA).
     kind: u8;             // DECL_* kind.
     flags: u8;            // FLAG_* bitmask.
     copy_kind: u8;        // COPY_* multiplicity.
     param_count: u8;      // Param count (DECL_MACHINE) or field count (DECL_DATA), capped at 255.
+}
+
+public data StreamFieldSummary [copy] {
+    name_hash: u64;       // 64-bit FNV-1a of field name.
+    byte_offset: u32;     // Field byte offset inside owning data record.
+    type_id: u16;         // Resolved scalar/array/borrow/slice TypeId.
+    reserved: u16;
 }
 
 public data StreamAliasEntry [copy] {
@@ -3596,13 +3607,17 @@ public data StreamAliasEntry [copy] {
 }
 
 public data StreamDeclIndex {
-    entries: [StreamDeclSummary; 4096]; // Slot 0 = ZII sentinel; live 1..=count.
-    buckets: [u16; 4096];               // Hash head indexed by (name_hash & 4095); 0 = empty.
-    next_chain: [u16; 4096];            // Chained next 1-based entry index; 0 = end.
+    entries: [StreamDeclSummary; 8192]; // Slot 0 = ZII sentinel; live 1..=count.
+    buckets: [u16; 8192];               // Hash head indexed by (name_hash & 8191); 0 = empty.
+    next_chain: [u16; 8192];            // Chained next 1-based entry index; 0 = end.
+    fields: [StreamFieldSummary; 4096]; // Flattened DECL_DATA field summaries.
+    param_tys: [u16; 16384];            // Flattened DECL_MACHINE parameter scalar/borrow types.
     cur_aliases: [StreamAliasEntry; 64];// Current file's `use` aliases persisted across batches.
     cur_alias_count: u64;               // Always <= 64.
-    count: u64;                         // Always <= 4095.
-    overflow_count: u64;                // Declarations skipped after hitting 4095.
+    count: u64;                         // Always <= 8191.
+    field_count: u64;                   // Always <= 4096.
+    param_ty_count: u64;                // Always <= 16384.
+    overflow_count: u64;                // Declarations skipped after hitting 8191.
     cur_file_hash: u32;                 // Active file path hash during streaming.
     cur_pkg_id: u16;                    // Active package ID during streaming.
     active: u8;                         // 1 if populated during streaming mode; 0 otherwise.
@@ -3616,6 +3631,8 @@ public machine reset_stream_decl_index(sidx: @mutable StreamDeclIndex) terminate
     let was: u8 = sidx.active;
     sidx.active = 0;
     sidx.count = 0;
+    sidx.field_count = 0;
+    sidx.param_ty_count = 0;
     sidx.overflow_count = 0;
     sidx.cur_alias_count = 0;
     sidx.cur_file_hash = 0;
@@ -3625,13 +3642,13 @@ public machine reset_stream_decl_index(sidx: @mutable StreamDeclIndex) terminate
         _ -> {}
     };
     machine clear_b(sidx: @mutable StreamDeclIndex, i: u64) terminates? {
-        transition i < 4096 {
+        transition i < 8192 {
             true -> step_b(sidx, i),
             _ -> {}
         }
     }
     machine step_b(sidx: @mutable StreamDeclIndex, i: u64)
-    requires i < 4096 terminates? {
+    requires i < 8192 terminates? {
         sidx.buckets[i] = 0;
         transition { _ -> clear_b(sidx, i + 1) }
     }
@@ -3724,14 +3741,19 @@ machine resolve_stream_scalar_ty(src: @[u8], s: u64, l: u64) -> u16 terminates? 
         span_eq_lit_a(src, s, l, @k_addr[..]) -> 24,
         span_eq_lit_a(src, s, l, @k_f32[..])  -> 25,
         span_eq_lit_a(src, s, l, @k_f64[..])  -> 26,
-        s < 1000000000 && l >= 2 && s + 1 < src.length && src[s] == 64 -> chk_at(src, s + 1),
+        s < 1000000000 && l >= 2 && s < src.length && src[s] == 91 -> 6, // TY_ARRAY ([T; N])
+        s < 1000000000 && l >= 2 && s + 1 < src.length && src[s] == 64 -> chk_at(src, s + 1, l - 1),
         _ -> 0
     }
-    machine chk_at(src: @[u8], p1: u64) -> u16
+    machine chk_at(src: @[u8], p1: u64, rem: u64) -> u16
     requires p1 < src.length terminates? {
-        transition src[p1] == 91 {
-            true -> 10, // TY_SLICE (@[...])
-            _ -> 7      // TY_BORROW (@...)
+        let k_mut: [u8; 7] = "mutable";
+        let k_wr: [u8; 5] = "write";
+        transition {
+            src[p1] == 91 -> 10, // TY_SLICE (@[...])
+            rem >= 7 && span_eq_lit_a(src, p1, 7, @k_mut[..]) -> 8, // TY_BORROW_MUT
+            rem >= 5 && span_eq_lit_a(src, p1, 5, @k_wr[..]) -> 18, // TY_BORROW_WRITE
+            _ -> 7 // TY_BORROW
         }
     }
     machine span_eq_lit_a(src: @[u8], s: u64, l: u64, lit: @[u8]) -> bool terminates? {
@@ -3765,17 +3787,17 @@ public machine stream_decl_lookup(
     require_pub: bool
 ) -> u64 terminates? {
     transition sidx.active != 0 && name_hash != 0 {
-        true -> walk(sidx, pkg_id, file_path_hash, name_hash, want_kind, require_pub, sidx.buckets[name_hash & 4095] as u64, 0),
+        true -> walk(sidx, pkg_id, file_path_hash, name_hash, want_kind, require_pub, sidx.buckets[name_hash & 8191] as u64, 0),
         _ -> 0
     }
     machine walk(sidx: @StreamDeclIndex, pkg_id: u16, fhash: u32, nh: u64, wk: u8, rpub: bool, cur: u64, steps: u64) -> u64 terminates? {
-        transition cur > 0 && cur < 4096 && steps < 64 {
+        transition cur > 0 && cur < 8192 && steps < 64 {
             true -> step(sidx, pkg_id, fhash, nh, wk, rpub, cur, steps),
             _ -> 0
         }
     }
     machine step(sidx: @StreamDeclIndex, pkg_id: u16, fhash: u32, nh: u64, wk: u8, rpub: bool, cur: u64, steps: u64) -> u64
-    requires cur < 4096, steps < 64 terminates? {
+    requires cur < 8192, steps < 64 terminates? {
         let e: StreamDeclSummary = sidx.entries[cur];
         let hit: bool = e.name_hash == nh
             && e.pkg_id == pkg_id
@@ -3811,17 +3833,17 @@ public machine stream_decl_record_batch(
         let is_top: bool = d.parent_decl == 0 && d.kind != DECL_NONE && d.name_len > 0;
         let is_pub: bool = (d.flags & FLAG_PUBLIC) != 0;
         match is_top && (is_pub || inc_priv) {
-            true -> record_one(src, d, pkg_id, fhash, sidx),
+            true -> record_one(src, prog, d, pkg_id, fhash, sidx),
             _ -> {}
         };
         transition { _ -> walk(src, prog, pkg_id, fhash, inc_priv, sidx, did + 1) }
     }
-    machine record_one(src: @[u8], d: Decl, pkg_id: u16, fhash: u32, sidx: @mutable StreamDeclIndex) terminates? {
+    machine record_one(src: @[u8], prog: @ProgramArena, d: Decl, pkg_id: u16, fhash: u32, sidx: @mutable StreamDeclIndex) terminates? {
         let nh: u64 = fnv1a_span(src, d.name_start, d.name_len);
         let dup: u64 = stream_decl_lookup(sidx, pkg_id, fhash, nh, d.kind, false);
         transition {
             dup > 0 -> {},
-            sidx.count < 4095 -> insert_one(src, d, nh, pkg_id, fhash, sidx),
+            sidx.count < 8191 -> insert_one(src, prog, d, nh, pkg_id, fhash, sidx),
             _ -> {
                 match sidx.overflow_count < 1000000000 {
                     true -> { sidx.overflow_count = sidx.overflow_count + 1; },
@@ -3830,10 +3852,60 @@ public machine stream_decl_record_batch(
             }
         }
     }
-    machine insert_one(src: @[u8], d: Decl, nh: u64, pkg_id: u16, fhash: u32, sidx: @mutable StreamDeclIndex)
-    requires sidx.count < 4095 terminates? {
+    machine record_data_fields(src: @[u8], prog: @ProgramArena, fm: u64, mc: u64, sidx: @mutable StreamDeclIndex, k: u64, acc: u16) -> u16 terminates? {
+        transition k < mc && k < 256 && fm < 512 && fm + k < 512 && sidx.field_count < 4096 {
+            true -> step_f(src, prog, fm, mc, sidx, k, fm + k, acc),
+            _ -> acc
+        }
+        machine step_f(src: @[u8], prog: @ProgramArena, fm: u64, mc: u64, sidx: @mutable StreamDeclIndex, k: u64, mslot: u64, acc: u16) -> u16
+        requires k < 256, mslot < 512, sidx.field_count < 4096 terminates? {
+            let m: Member = prog.members[mslot];
+            let fnh: u64 = match m.name_len > 0 { true -> fnv1a_span(src, m.name_start, m.name_len), _ -> m.name_start };
+            let rty: u16 = match m.type_id > 0 && m.type_id < 100 {
+                true -> m.type_id,
+                _ -> resolve_stream_scalar_ty(src, m.type_start, m.type_len)
+            };
+            let fty: u16 = match rty != 0 {
+                true -> rty,
+                _ -> match m.type_id > 0 && m.type_id < 256 {
+                    true -> match prog.types[m.type_id as u64].kind == TYK_ARRAY {
+                        true -> 6,
+                        _ -> match prog.types[m.type_id as u64].kind == TYK_SLICE { true -> 10, _ -> 0 }
+                    },
+                    _ -> 0
+                }
+            };
+            let boff: u32 = match m.byte_offset <= 4294967295u64 { true -> (m.byte_offset as u32), _ -> 4294967295u32 };
+            let fidx: u64 = sidx.field_count;
+            sidx.fields[fidx] = StreamFieldSummary { name_hash: fnh, byte_offset: boff, type_id: fty, reserved: 0 };
+            sidx.field_count = fidx + 1;
+            let nacc: u16 = match acc < 65535 { true -> acc + 1, _ -> acc };
+            transition { _ -> record_data_fields(src, prog, fm, mc, sidx, k + 1, nacc) }
+        }
+    }
+    machine record_mach_params(src: @[u8], prog: @ProgramArena, fp: u64, pc: u64, sidx: @mutable StreamDeclIndex, k: u64, acc: u16) -> u16 terminates? {
+        transition k < pc && k < 64 && fp < 1024 && fp + k < 1024 && sidx.param_ty_count < 16384 {
+            true -> step_p(src, prog, fp, pc, sidx, k, fp + k, acc),
+            _ -> acc
+        }
+        machine step_p(src: @[u8], prog: @ProgramArena, fp: u64, pc: u64, sidx: @mutable StreamDeclIndex, k: u64, pslot: u64, acc: u16) -> u16
+        requires k < 64, pslot < 1024, sidx.param_ty_count < 16384 terminates? {
+            let p: Param = prog.params[pslot];
+            let pty: u16 = match p.type_id > 0 && p.type_id < 100 {
+                true -> p.type_id,
+                _ -> resolve_stream_scalar_ty(src, p.type_start, p.type_len)
+            };
+            let pidx: u64 = sidx.param_ty_count;
+            sidx.param_tys[pidx] = pty;
+            sidx.param_ty_count = pidx + 1;
+            let nacc: u16 = match acc < 65535 { true -> acc + 1, _ -> acc };
+            transition { _ -> record_mach_params(src, prog, fp, pc, sidx, k + 1, nacc) }
+        }
+    }
+    machine insert_one(src: @[u8], prog: @ProgramArena, d: Decl, nh: u64, pkg_id: u16, fhash: u32, sidx: @mutable StreamDeclIndex)
+    requires sidx.count < 8191 terminates? {
         let slot: u64 = sidx.count + 1;
-        let b: u64 = nh & 4095;
+        let b: u64 = nh & 8191;
         let rty: u16 = match d.kind == DECL_MACHINE {
             true -> resolve_stream_scalar_ty(src, d.ret_type_start, d.ret_type_len),
             _ -> match d.kind == DECL_DATA {
@@ -3841,16 +3913,34 @@ public machine stream_decl_record_batch(
                 _ -> resolve_stream_scalar_ty(src, d.ret_type_start, d.ret_type_len)
             }
         };
-        let bsz: u32 = match d.kind == DECL_CONST {
-            true -> ((d.const_val & 4294967295u64) as u32),
-            _ -> match d.byte_size <= 4294967295u64 { true -> (d.byte_size as u32), _ -> 4294967295u32 }
+        let cval: u64 = match d.kind == DECL_CONST {
+            true -> d.const_val,
+            _ -> d.byte_size
+        };
+        let is_rec: bool = d.kind == DECL_DATA && (d.flags & FLAG_IS_SUM) == 0 && d.member_count > 0;
+        let is_mach: bool = d.kind == DECL_MACHINE && d.param_count > 0;
+        let fsub: u16 = match is_rec {
+            true -> match sidx.field_count < 65536 { true -> (sidx.field_count as u16), _ -> 0 },
+            _ -> match is_mach {
+                true -> match sidx.param_ty_count < 65536 { true -> (sidx.param_ty_count as u16), _ -> 0 },
+                _ -> 0
+            }
+        };
+        let scnt: u16 = match is_rec {
+            true -> record_data_fields(src, prog, d.first_member, d.member_count, sidx, 0, 0),
+            _ -> match is_mach {
+                true -> record_mach_params(src, prog, d.first_param, d.param_count, sidx, 0, 0),
+                _ -> 0
+            }
         };
         let ar_raw: u64 = match d.kind == DECL_DATA { true -> d.member_count, _ -> d.param_count };
         let ar: u8 = match ar_raw <= 255 { true -> (ar_raw as u8), _ -> 255 };
         sidx.entries[slot] = StreamDeclSummary {
             name_hash: nh,
+            const_val: cval,
             file_path_hash: fhash,
-            byte_size: bsz,
+            first_sub: fsub,
+            sub_count: scnt,
             pkg_id: pkg_id,
             ret_ty: rty,
             kind: d.kind,

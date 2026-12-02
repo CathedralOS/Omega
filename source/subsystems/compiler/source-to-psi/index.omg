@@ -9259,6 +9259,10 @@ public machine begin_stream_file_batch(
     }
 }
 
+public machine resolve_batch_layouts(src: @[u8], prog: @mutable |arena|::ProgramArena) -> bool terminates? {
+    resolve_layouts(src, prog)
+}
+
 public machine finish_stream_file_batch(
     src: @[u8],
     fid: u64,
