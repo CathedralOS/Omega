@@ -832,7 +832,7 @@ impl<'a> super::super::Storage<'a> {
         module: &terminal_psi::TerminalModule,
     ) -> Checked<()> {
         let Some(result) = self.lowered.result.structural().filter(|result| {
-            terminal_psi::structural_type_contains_reference_by(
+            terminal_psi::structural_type_contains_concrete_reference_by(
                 |id| module.structural_type(id),
                 result.structural_type,
             )

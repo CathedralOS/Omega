@@ -28,20 +28,23 @@ pub(super) fn subject_schema(
     definition: &crate::source_state::domain::DomainDefinition,
     schema_type: SymbolHandle,
 ) -> Result<(SemanticSchemaGraph, BuildTimeValue, Vec<u8>), String> {
-    let subject = crate::source_state::reflection::construction::schema_subject_symbol(
-        typed,
-        definition.target_type,
-    )?;
-    let authority = crate::source_state::reflection::construction::schema_query_authority(
-        typed,
-        definition.symbol,
-        subject,
-    )?;
+    let subject = typed
+        .data_application_definition(definition.target_type)
+        .map(|data| data.symbol)
+        .map_or_else(
+            || {
+                crate::source_state::reflection::construction::schema_subject_symbol(
+                    typed,
+                    definition.target_type,
+                )
+            },
+            Ok,
+        )?;
     let graph =
         crate::source_state::reflection::construction::construct_semantic_schema_graph_for_type(
             typed,
             definition.target_type,
-            authority,
+            crate::source_state::reflection::construction::SchemaQuery::Authored(definition.symbol),
         )?;
     let revision =
         crate::source_state::reflection::construction::schema_subject_revision(typed, subject)?;

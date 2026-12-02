@@ -222,20 +222,48 @@ machine main() suspends? blocks? {
 
 #[test]
 fn choosing_activation_storage_alone_does_not_establish_custody() {
-    for (entry, outcome) in [("start", "Task<T>"), ("try_start", "StartOutcome<T, T>")] {
-        let source = format!(
+    for (entry, outcome) in [
+        ("start", "Task<u32> in |task|::Task::Live<u32>"),
+        ("try_start", "StartOutcome<u32, u32>"),
+    ] {
+        let missing_authority = format!(
             r#"
 use {{omega}}/language/core/task.omg;
-machine schedule<T, const Worker: |task|::TaskWorker<T, T>, const Plan: |task|::ActivationStorage>(job: T) -> |task|::{outcome}
-reaches |task|::TaskRuntime invokes |task|::TaskRuntime crashes Trap crashes Abort {{
-    |task|::TaskRuntime::{entry}::<T, T, Worker, Plan>(job)
+machine schedule<const Worker: |task|::TaskWorker<u32, u32>, const Plan: |task|::ActivationStorage>(job: u32) -> |task|::{outcome}
+reaches |task|::TaskRuntime invokes |task|::TaskRuntime blocks? crashes? Trap crashes? Abort {{
+    blocks? |task|::TaskRuntime::{entry}::<u32, u32, Worker, Plan>(job)
 }}
 machine main() {{}}
 "#
         );
-        let (output, report) = program::invoke(&source, &["--check"]);
-        assert!(!output.status.success(), "{entry}: {report}");
-        assert!(report.contains("execution custody"), "{entry}: {report}");
+        let (output, report) = program::invoke(&missing_authority, &["--check"]);
+        assert!(
+            !output.status.success(),
+            "{entry} missing authority: {report}"
+        );
+
+        let unqualified_authority = format!(
+            r#"
+use {{omega}}/language/core/task.omg;
+machine schedule<const Worker: |task|::TaskWorker<u32, u32>, const Plan: |task|::ActivationStorage>(
+    authority: |task|::TaskRuntimeAuthority,
+    job: u32
+) -> |task|::{outcome}
+reaches |task|::TaskRuntime invokes |task|::TaskRuntime blocks? crashes? Trap crashes? Abort {{
+    blocks? |task|::TaskRuntime::{entry}::<u32, u32, Worker, Plan>(authority, job)
+}}
+machine main() {{}}
+"#
+        );
+        let (output, report) = program::invoke(&unqualified_authority, &["--check"]);
+        assert!(
+            !output.status.success(),
+            "{entry} unqualified authority: {report}"
+        );
+        assert!(
+            report.contains("TaskRuntimeAuthority::Authorized"),
+            "{entry} unqualified authority: {report}"
+        );
     }
 }
 

@@ -71,14 +71,97 @@ pub fn prepare_replay<'source>(
         .filter(|machine| !requirements.contains(&machine.id))
         .map(|machine| machine.id)
         .collect::<Vec<_>>();
+    // Expose prepared provider candidates during qualification validation so
+    // BoundaryRequirement establishment routes recognize declared conformers
+    // before static_contracts::publish finalizes the canonical candidate table.
+    let saved_provider_candidates =
+        std::mem::take(&mut elaboration.module.interfaces.provider_candidates);
+    if saved_provider_candidates.is_empty() {
+        elaboration
+            .module
+            .interfaces
+            .provider_candidates
+            .extend(elaboration.provider_candidate_intents.iter().cloned());
+        elaboration
+            .module
+            .interfaces
+            .provider_candidates
+            .extend(elaboration.witness_boundary_candidates.iter().cloned());
+        for question in &elaboration.static_conformances {
+            let Some(source) = &question.provider else {
+                continue;
+            };
+            let terminal_check_tables::contracts::StaticImplementation::Machine(candidate) =
+                question.implementation
+            else {
+                continue;
+            };
+            let Some(boundary) = elaboration.module.boundary_machine(source.boundary) else {
+                continue;
+            };
+            let requirement = boundary.identity;
+            let callable = elaboration
+                .module
+                .machine(candidate)
+                .and_then(|m| m.declaration.as_ref())
+                .map_or(terminal_psi::TerminalIdentityIndex::ABSENT, |d| d.callable);
+            elaboration.module.interfaces.provider_candidates.push(
+                terminal_psi::ProviderCandidateConformance {
+                    boundary: source.boundary,
+                    requirement_identity: requirement,
+                    source_requirement_identity: requirement,
+                    declaration_application: terminal_psi::TerminalIdentityIndex::ABSENT,
+                    receiving_application: terminal_psi::TerminalIdentityIndex::ABSENT,
+                    receiving_region_arguments: Vec::new(),
+                    provider_identity: source.declaration.identity(),
+                    provider_declaration: source.declaration.clone(),
+                    candidate_identity: callable,
+                    source_candidate_identity: callable,
+                    source_candidate_package_identity: None,
+                    candidate,
+                    signature: terminal_psi::ProviderSignature::empty(),
+                    refinement: terminal_psi::ProviderRefinement::empty(),
+                },
+            );
+        }
+    } else {
+        elaboration.module.interfaces.provider_candidates = saved_provider_candidates.clone();
+    }
     // The structural judgment below reads the membership facts this scalar
     // judgment proves for the same unedited module and bodies.
     let memberships =
         terminal_semantics::scalar_qualifications::validate_for_bodies_keeping_memberships(
             &elaboration.module,
             &bodies,
+        );
+    let structural_result = memberships.map(|memberships| {
+        (
+            memberships,
+            terminal_semantics::owned_structure::validate_intrinsic_claim_roots(
+                &elaboration.module.types.structural_types,
+            ),
         )
-        .map_err(|error| {
+    });
+    let memberships = match structural_result {
+        Ok((memberships, intrinsic_roots)) => {
+            if let Err(detail) = intrinsic_roots {
+                elaboration.module.interfaces.provider_candidates = saved_provider_candidates;
+                return Err(crate::refusal(
+                    RefusalReason::ForeignIdentity,
+                    elaboration
+                        .module
+                        .machines
+                        .first()
+                        .map(|machine| machine.id)
+                        .unwrap_or_else(|| MachineId::new(1).expect("one is a machine identity")),
+                    Construct::Machine,
+                    detail,
+                ));
+            }
+            memberships
+        }
+        Err(error) => {
+            elaboration.module.interfaces.provider_candidates = saved_provider_candidates;
             let fallback = || {
                 elaboration
                     .module
@@ -90,7 +173,7 @@ pub fn prepare_replay<'source>(
             use terminal_semantics::scalar_qualifications::ScalarQualificationError;
             let (machine, detail) = match error {
                 ScalarQualificationError::DeniedEstablishment(denied) => {
-                    return denied_domain_cast(elaboration, denied);
+                    return Err(denied_domain_cast(elaboration, denied));
                 }
                 ScalarQualificationError::UnmetInputMembership {
                     machine,
@@ -103,7 +186,12 @@ pub fn prepare_replay<'source>(
                         }
                         terminal_psi::CallSite::Edge(edge) => Construct::Edge(edge),
                     };
-                    return crate::refusal(RefusalReason::Violation, machine, construct, detail);
+                    return Err(crate::refusal(
+                        RefusalReason::Violation,
+                        machine,
+                        construct,
+                        detail,
+                    ));
                 }
                 ScalarQualificationError::NormalResultMembership { machine, detail } => (
                     machine.unwrap_or_else(fallback),
@@ -118,79 +206,65 @@ pub fn prepare_replay<'source>(
                     format!("invalid declared scalar qualifications: {other:?}"),
                 ),
             };
-            crate::refusal(
+            return Err(crate::refusal(
                 RefusalReason::ForeignIdentity,
                 machine,
                 Construct::Machine,
                 &detail,
-            )
-        })?;
-    // Declared linear leaves owe their claims even when the producer omitted
-    // every claim row. Check that premise before following the supplied rows.
-    terminal_semantics::owned_structure::validate_intrinsic_claim_roots(
-        &elaboration.module.types.structural_types,
-    )
-    .map_err(|detail| {
-        crate::refusal(
-            RefusalReason::ForeignIdentity,
-            elaboration
-                .module
-                .machines
-                .first()
-                .map(|machine| machine.id)
-                .unwrap_or_else(|| MachineId::new(1).expect("one is a machine identity")),
-            Construct::Machine,
-            detail,
-        )
-    })?;
+            ));
+        }
+    };
     // A record formal, result or field in a domain is a contract of the
     // lowered form, judged here before anything is inferred from it.
     use terminal_semantics::structural_qualifications::validate_generic_shape_with_memberships;
-    validate_generic_shape_with_memberships(&memberships, &elaboration.static_reach_parameters)
-        .map_err(|error| {
-            use terminal_semantics::structural_qualifications::QualificationViolation;
-            if let Some(violation) = error.violation {
-                return match violation {
-                    QualificationViolation::Establishment(denied) => {
-                        denied_domain_cast(elaboration, denied)
-                    }
-                    QualificationViolation::Conservation {
-                        machine,
-                        obligation,
-                    } => crate::unproved_conservation(machine, obligation, error.detail),
-                    QualificationViolation::Operation { machine, operation } => crate::refusal(
-                        RefusalReason::Violation,
-                        machine,
-                        Construct::Operation(operation),
-                        error.detail,
-                    ),
-                    QualificationViolation::Block { machine, block } => crate::refusal(
-                        RefusalReason::Violation,
-                        machine,
-                        Construct::Block(block),
-                        error.detail,
-                    ),
-                };
-            }
-            crate::refusal(
-                RefusalReason::ForeignIdentity,
-                error
-                    .machine
-                    .or_else(|| {
-                        elaboration
-                            .module
-                            .machines
-                            .first()
-                            .map(|machine| machine.id)
-                    })
-                    .unwrap_or_else(|| MachineId::new(1).expect("one is a machine identity")),
-                Construct::Machine,
-                &format!(
-                    "invalid declared structural qualifications: {}",
-                    error.detail
+    let generic_shape_result =
+        validate_generic_shape_with_memberships(&memberships, &elaboration.static_reach_parameters);
+    drop(memberships);
+    elaboration.module.interfaces.provider_candidates = saved_provider_candidates;
+    generic_shape_result.map_err(|error| {
+        use terminal_semantics::structural_qualifications::QualificationViolation;
+        if let Some(violation) = error.violation {
+            return match violation {
+                QualificationViolation::Establishment(denied) => {
+                    denied_domain_cast(elaboration, denied)
+                }
+                QualificationViolation::Conservation {
+                    machine,
+                    obligation,
+                } => crate::unproved_conservation(machine, obligation, error.detail),
+                QualificationViolation::Operation { machine, operation } => crate::refusal(
+                    RefusalReason::Violation,
+                    machine,
+                    Construct::Operation(operation),
+                    error.detail,
                 ),
-            )
-        })?;
+                QualificationViolation::Block { machine, block } => crate::refusal(
+                    RefusalReason::Violation,
+                    machine,
+                    Construct::Block(block),
+                    error.detail,
+                ),
+            };
+        }
+        crate::refusal(
+            RefusalReason::ForeignIdentity,
+            error
+                .machine
+                .or_else(|| {
+                    elaboration
+                        .module
+                        .machines
+                        .first()
+                        .map(|machine| machine.id)
+                })
+                .unwrap_or_else(|| MachineId::new(1).expect("one is a machine identity")),
+            Construct::Machine,
+            &format!(
+                "invalid declared structural qualifications: {}",
+                error.detail
+            ),
+        )
+    })?;
     module(
         &elaboration.module,
         &elaboration.predicate_sources,

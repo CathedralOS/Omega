@@ -346,6 +346,7 @@ pub struct Elaboration {
     /// body/refinement judgments. Final catalog formation moves these rows
     /// into the module only after those obligations have been discharged.
     pub provider_candidate_intents: Vec<terminal_psi::ProviderCandidateConformance>,
+    pub witness_boundary_candidates: Vec<terminal_psi::ProviderCandidateConformance>,
     /// The machines of a compilation's module that were given no declaration
     /// identity, each with the reason (`declare`). A module that lists one is
     /// judged like any other and is never published. Empty outside

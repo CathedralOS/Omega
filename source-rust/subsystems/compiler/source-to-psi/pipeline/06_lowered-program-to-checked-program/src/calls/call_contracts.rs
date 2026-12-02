@@ -546,7 +546,23 @@ fn provider_forwards_result_memberships(
                 .declaration
                 .as_ref()
                 .map(|callable| &callable.source.state),
-        );
+        ) || boundary
+            .declaration
+            .as_ref()
+            .and_then(|callable| callable.source.specialization.as_ref())
+            .is_some_and(|spec| {
+                domain.establishment_routes.as_ref().is_some_and(|routes| {
+                    routes.iter().any(|route| {
+                        matches!(
+                            route,
+                            terminal_psi::StructuralEstablishmentRoute::BoundaryRequirement {
+                                requirement_identity,
+                                ..
+                            } if *requirement_identity == spec.template_callable
+                        )
+                    })
+                })
+            });
         let prerequisites = domain.missing_membership_requirements(
             &module.types.structural_domains,
             &result.qualifications,

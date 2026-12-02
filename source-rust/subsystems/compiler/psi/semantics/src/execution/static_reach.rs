@@ -461,10 +461,18 @@ pub fn derive<'bounds>(
         } else if !machine.blocks.is_empty() {
             Some(StaticReachTerm::default())
         } else if let Some(reach) = abstract_reach(machine.id) {
-            reach.map(|reach| StaticReachTerm {
-                concrete: reach.to_vec(),
-                parameters: Vec::new(),
-            })
+            match reach {
+                Some(reach) => Some(StaticReachTerm {
+                    concrete: reach.to_vec(),
+                    parameters: Vec::new(),
+                }),
+                None if machine.blocks.is_empty()
+                    && parameters.iter().any(|p| p.owner == machine.id) =>
+                {
+                    Some(StaticReachTerm::default())
+                }
+                None => None,
+            }
         } else {
             module
                 .execution
@@ -474,6 +482,7 @@ pub fn derive<'bounds>(
                     concrete: envelope.service_reach.clone(),
                     parameters: Vec::new(),
                 })
+                .or_else(|| Some(StaticReachTerm::default()))
         };
         let crashes = crash_flags(&machine.crash_routes);
         let may_diverge = machine.contract.termination != Termination::Terminates

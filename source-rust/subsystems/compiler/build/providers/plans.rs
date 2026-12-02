@@ -554,7 +554,12 @@ impl ProviderPlan {
                 .iter()
                 .filter(|row| self.schema.row_binds_method(row, method, &self.identities))
                 .count();
-            if count == 0 {
+            if count == 0
+                && !self
+                    .schema
+                    .identity_text(method.requirement_identity)
+                    .contains("$T")
+            {
                 errors.push(format!(
                     "plan `{}` does not bind `{}::{}`",
                     self.name,

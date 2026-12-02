@@ -1,34 +1,7 @@
 use access/access.omg;
 use layout.omg;
+use option.omg;
 use reflect/reflect.omg;
-
-// Core task-lifecycle vocabulary (task runtime TR2).
-//
-// `Task<T>` is the owned lifecycle CLAIM for one provider-held activation. It
-// is deliberately not a stack, continuation frame, pool slot, or scheduler
-// object. The runtime/provider layers establish values of this type; this core
-// module only gives the claim a source home.
-//
-// The integer fields are the bootstrap carrier for provider and activation
-// identity. They are not public proof that a provider accepted custody: TR4's
-// boundary requirement and admission path own establishment of real claims.
-public data Task<T> [linear] {
-    provider: u64;
-    activation: u64;
-}
-
-// The bits of a Task can describe a provider and activation. Only a start
-// whose provider accepts custody may issue the matching lifecycle claim.
-public domain<T> Task<T>::Live<T> access TaskClaimAccess;
-
-public TaskClaimAccess satisfies |layout|::AccessPolicy {
-    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
-    reaches none {
-        |access|::new_plan(@schema, |layout|::Issuance::Only {
-            routes: [|reflect|::callable(TaskRuntime::start), |reflect|::callable(TaskRuntime::try_start)]
-        })
-    }
-}
 
 // Provider/lifecycle failures are ordinary affine records. Concrete providers
 // may wrap richer diagnostics; the core outcomes keep the runtime boundary
@@ -52,9 +25,69 @@ public data TaskOutcome<T> {
     case Failed(receipt: TaskFailureReceipt);
 }
 
+// Core task-lifecycle vocabulary (task runtime TR2).
+//
+// `Task<T>` is the owned lifecycle CLAIM for one provider-held activation. It
+// is deliberately not a stack, continuation frame, pool slot, or scheduler
+// object. The runtime/provider layers establish values of this type; this core
+// module only gives the claim a source home.
+//
+// The integer fields carry provider and activation identity, and `outcome`
+// permits inline completion to embed an outcome without settling the returned
+// linear claim. Constructing these fields supplies only the unqualified
+// carrier: only an admitted `TaskRuntime::start` or `TaskRuntime::try_start`
+// provider may establish `Task<T>::Live<T>`.
+public data Task<T> [linear] {
+    provider: u64;
+    activation: u64;
+    outcome: |option|::Optional<TaskOutcome<T>>;
+}
+
+// The bits of a Task can describe a provider and activation. Only a start
+// whose provider accepts custody may issue the matching lifecycle claim.
+public domain<T> Task<T>::Live<T> access TaskClaimAccess;
+
+public TaskClaimAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+    reaches none {
+        |access|::new_plan(@schema, |layout|::Issuance::Only {
+            routes: [|reflect|::callable(TaskRuntime::start), |reflect|::callable(TaskRuntime::try_start)]
+        })
+    }
+}
+
 public data StartOutcome<T, Arguments> {
     case Started(task: Task<T> in Live<T>);
     case Rejected(arguments: Arguments, reason: StartRejection);
+}
+
+// Explicit runtime-authority handle binding a caller to one admitted runtime
+// instance and execution context. Constructing the numeric fields supplies
+// only the unqualified carrier; only an admitted
+// `TaskRuntimeAuthorityIssuer::authorize` provider route may establish
+// `TaskRuntimeAuthority::Authorized`.
+public data TaskRuntimeAuthority [copy] {
+    runtime: u64;
+    context: u64;
+}
+
+public domain TaskRuntimeAuthority::Authorized access TaskRuntimeAuthorityAccess;
+
+public TaskRuntimeAuthorityAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+    reaches none {
+        |access|::new_plan(@schema, |layout|::Issuance::Only {
+            routes: [|reflect|::callable(TaskRuntimeAuthorityIssuer::authorize)]
+        })
+    }
+}
+
+// Admitted entry/bootstrap boundary for establishing initial runtime
+// authority. Provider selection chooses the implementation without granting
+// ambient authority to callers that do not reach this issuer boundary.
+public boundary trait TaskRuntimeAuthorityIssuer {
+    machine authorize(runtime: u64, context: u64) -> TaskRuntimeAuthority in Authorized
+    reaches none crashes? Trap crashes? Abort;
 }
 
 // Cancellation requests retain the linear claim. `finish` is the terminal
@@ -77,18 +110,21 @@ public data ActivationStorage [copy] {
 // acknowledges the suspension and blocking permitted by this contract.
 public data TaskWorker<Arguments, T> = machine(arguments: Arguments) -> T suspends? blocks? crashes? Trap crashes? Abort terminates?;
 
-// Provider selection chooses the implementation. Activation admission must
-// still establish caller authority, backing and execution custody.
+// Provider selection chooses the implementation. Startup requires an explicit
+// authorized runtime-authority handle before the job arguments; provider
+// selection alone grants no caller authority.
 public boundary trait TaskRuntime {
     machine start<T, Arguments, const Target: TaskWorker<Arguments, T>, const Plan: ActivationStorage>(
+        authority: TaskRuntimeAuthority in Authorized,
         arguments: Arguments
     ) -> Task<T> in Live<T>
     ensures true reaches none
-    crashes? Trap crashes? Abort;
+    blocks? crashes? Trap crashes? Abort;
 
     machine try_start<T, Arguments, const Target: TaskWorker<Arguments, T>, const Plan: ActivationStorage>(
+        authority: TaskRuntimeAuthority in Authorized,
         arguments: Arguments
     ) -> StartOutcome<T, Arguments>
     ensures true reaches none
-    crashes? Trap crashes? Abort;
+    blocks? crashes? Trap crashes? Abort;
 }

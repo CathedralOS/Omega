@@ -86,6 +86,51 @@ pub(crate) fn issuer_route_authorizes(
                         })
                 })
             }),
-        StructuralEstablishmentRoute::BoundaryRequirement { .. } => false,
+        StructuralEstablishmentRoute::BoundaryRequirement {
+            declaration: issuer,
+            requirement_identity,
+        } => {
+            module
+                .interfaces
+                .provider_candidates
+                .iter()
+                .any(|candidate| {
+                    candidate.candidate == machine.id
+                        && (candidate.source_requirement_identity == *requirement_identity
+                            || module
+                                .boundary_machine(candidate.boundary)
+                                .and_then(|boundary| boundary.declaration.as_ref())
+                                .is_some_and(|boundary_decl| {
+                                    let same_direct = boundary_decl.source.state == *issuer
+                                        && (candidate.source_requirement_identity
+                                            == *requirement_identity
+                                            || boundary_decl.source.callable
+                                                == *requirement_identity);
+                                    let same_specialized =
+                                        boundary_decl.source.specialization.as_ref().is_some_and(
+                                            |spec| spec.template_callable == *requirement_identity,
+                                        );
+                                    same_direct || same_specialized
+                                }))
+                })
+                || module
+                    .proofs
+                    .closed_conformance_applications
+                    .iter()
+                    .any(|application| {
+                        application.rows.iter().any(|row| {
+                            row.public_requirement_identity == *requirement_identity
+                                && row.requirement_declaration == *issuer
+                                && row.realization_callable_identity == Some(declaration.callable)
+                                && application.realization_callables.iter().any(|callable| {
+                                    callable.source_callable_identity == declaration.callable
+                                        && callable.callable
+                                            == terminal_psi::TargetMachineCallable::Machine(
+                                                machine.id,
+                                            )
+                                })
+                        })
+                    })
+        }
     }
 }

@@ -65,6 +65,7 @@ impl Program<'_> {
             types,
             active: Vec::new(),
             allow_borrowing_opaque: allow_borrowing_opaque_result,
+            allow_rigid_non_reference: allow_borrowing_opaque_result,
             saw_borrowing_opaque: false,
         };
         let mut results = Vec::new();
@@ -159,6 +160,7 @@ impl Program<'_> {
             types,
             active: Vec::new(),
             allow_borrowing_opaque: false,
+            allow_rigid_non_reference: false,
             saw_borrowing_opaque: false,
         };
         let inputs = reader
@@ -299,6 +301,7 @@ struct Frontier<'program, 'typed> {
     types: &'program [StructuralTypeDeclaration],
     active: Vec<StructuralTypeId>,
     allow_borrowing_opaque: bool,
+    allow_rigid_non_reference: bool,
     saw_borrowing_opaque: bool,
 }
 
@@ -486,7 +489,7 @@ impl Frontier<'_, '_> {
     ) -> Checked<bool> {
         match value {
             ValueType::Scalar(..) => Ok(true),
-            ValueType::Rigid(_) => Ok(false),
+            ValueType::Rigid(_) => Ok(self.allow_rigid_non_reference),
             ValueType::Record(record, _, regions) => {
                 let tuple = self
                     .program
@@ -523,7 +526,7 @@ impl Frontier<'_, '_> {
             .find(|row| row.id == record)
             .ok_or("declared reference frontier lost its canonical type")?;
         match &source.shape {
-            StorageShape::TypeParameter(_) => return Ok(false),
+            StorageShape::TypeParameter(_) => return Ok(self.allow_rigid_non_reference),
             StorageShape::Reference { access, referent } => {
                 let Some(region) = regions.first() else {
                     return Err("reference result has no declared outer region");
@@ -571,6 +574,16 @@ impl Frontier<'_, '_> {
                     .map_err(|_| "opaque occurrence lost its supplied regions")?;
                 super::record_lifetime_bindings(&own, regions)?;
                 self.saw_borrowing_opaque = true;
+                if self.allow_rigid_non_reference && !self.allow_borrowing_opaque {
+                    for region in regions {
+                        members.push((
+                            *region,
+                            path.clone(),
+                            terminal_psi::StructuralAccess::MutableBorrow,
+                        ));
+                    }
+                    return Ok(true);
+                }
                 return Ok(self.allow_borrowing_opaque);
             }
             StorageShape::AtomicCell(_)

@@ -41,7 +41,8 @@ pub fn validate_access_policy(
         .filter(|identity| !identity.is_empty())
         .ok_or_else(|| error("domain access subject has no exact applied identity"))?;
     if plan.schema.declaration().owner_identity != owner
-        || plan.schema.declaration().application_identity.as_deref() != Some(subject)
+        || (plan.schema.declaration().parameter_references.is_empty()
+            && plan.schema.declaration().application_identity.as_deref() != Some(subject))
     {
         return Err(error(
             "domain access schema describes another subject declaration or application",

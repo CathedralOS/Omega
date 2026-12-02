@@ -92,6 +92,51 @@ pub fn structural_type_contains_reference_by<'types>(
     )
 }
 
+/// Like `structural_type_contains_reference_by`, but ignores uninstantiated
+/// `TypeParameter` leaves (which carry no concrete borrowed storage until a
+/// closed specialization supplies a concrete reference type).
+pub fn structural_type_contains_concrete_reference_by<'types>(
+    lookup: impl Fn(StructuralTypeId) -> Option<&'types StructuralTypeDeclaration>,
+    root: StructuralTypeId,
+) -> bool {
+    let mut pending = vec![root];
+    let mut visited = std::collections::BTreeSet::new();
+    while let Some(current) = pending.pop() {
+        if !visited.insert(current) {
+            continue;
+        }
+        let Some(declaration) = lookup(current) else {
+            continue;
+        };
+        if matches!(declaration.shape, StructuralTypeShape::Reference { .. }) {
+            return true;
+        }
+        match &declaration.shape {
+            StructuralTypeShape::Record { fields, .. } => {
+                pending.extend(structural_children(fields));
+            }
+            StructuralTypeShape::Sum { cases } => {
+                for case in cases {
+                    pending.extend(structural_children(&case.fields));
+                }
+            }
+            StructuralTypeShape::Mixed { fields, cases } => {
+                pending.extend(structural_children(fields));
+                for case in cases {
+                    pending.extend(structural_children(&case.fields));
+                }
+            }
+            StructuralTypeShape::FixedArray { element, length }
+                if *length != crate::ArrayExtent::Literal(0) =>
+            {
+                pending.push(*element);
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 pub fn structural_type_has_borrowed_storage_by<'types>(
     lookup: impl Fn(StructuralTypeId) -> Option<&'types StructuralTypeDeclaration>,
     root: StructuralTypeId,

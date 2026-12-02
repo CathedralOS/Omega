@@ -283,16 +283,40 @@ fn selected_logical_providers(
                         app == service_identity || name == service_identity
                     })
             };
-            let first = selected
+            let first = match selected
                 .iter()
                 .find(|candidate| chosen_for_schema(candidate))
-                .ok_or_else(|| ProviderSelectionError::MissingCheckedRow {
-                    provider_declaration: choice.provider_declaration,
-                    provider_identity: choice.provider_identity,
-                    schema_declaration: schema.declaration,
-                    schema_application: schema.application,
-                    requirement_identity: requirement.to_owned(),
-                })?;
+            {
+                Some(first) => first,
+                None => {
+                    let is_generic_template = requirement.contains("$T");
+                    let method_reached = reached.iter().any(|&boundary| {
+                        module
+                            .boundary_machine(boundary)
+                            .and_then(|decl| module.identities.text(decl.identity))
+                            .is_some_and(|identity| identity == requirement)
+                    });
+                    let has_required_instance = module
+                        .interfaces
+                        .provider_instance_requirements
+                        .iter()
+                        .any(|obligations| {
+                            obligations.package == method.requirement_owner_package_identity
+                                && module.identities.text(obligations.template) == Some(requirement)
+                                && !obligations.required_instances.is_empty()
+                        });
+                    if is_generic_template && !method_reached && !has_required_instance {
+                        continue;
+                    }
+                    return Err(ProviderSelectionError::MissingCheckedRow {
+                        provider_declaration: choice.provider_declaration,
+                        provider_identity: choice.provider_identity,
+                        schema_declaration: schema.declaration,
+                        schema_application: schema.application,
+                        requirement_identity: requirement.to_owned(),
+                    });
+                }
+            };
             if selected
                 .iter()
                 .filter(|candidate| chosen_for_schema(candidate))

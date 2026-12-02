@@ -106,10 +106,50 @@ pub(super) fn selected_sampler(
             "record machine argument that names no closed machine",
         ));
     }
+    let same = |selected: TypeReferenceHandle, declared: TypeReferenceHandle| {
+        let actual = signature_scope.type_identity(typed, selected);
+        let expected = signature_scope.type_identity(typed, declared);
+        selected.is_valid() && declared.is_valid() && actual == expected
+    };
     let owner = match typed.symbols.get(symbol).kind {
         symbols::SymbolKind::Machine => symbol,
         symbols::SymbolKind::State => typed.symbols.get(symbol).parent,
-        symbols::SymbolKind::MachineParameter | symbols::SymbolKind::TypeParameter => {
+        symbols::SymbolKind::MachineParameter => {
+            let parent = typed.symbols.get(symbol).parent;
+            let Some(crate::source_state::data::TypeParameterKind::Machine {
+                contract: crate::source_state::data::MachineParameterContract::Structural(supplied),
+            }) = typed
+                .declaration_type_parameters(parent)
+                .iter()
+                .find(|param| param.symbol == symbol)
+                .map(|param| &param.kind)
+            else {
+                return Err(Unserved(
+                    "record machine argument still names an unbound parameter",
+                ));
+            };
+            let formals = typed
+                .state_parameters
+                .span(supplied.parameters)
+                .unwrap_or_default();
+            let declared = typed
+                .state_parameters
+                .span(required.parameters)
+                .unwrap_or_default();
+            if formals.len() != declared.len()
+                || formals
+                    .iter()
+                    .zip(declared.iter())
+                    .any(|(formal, declared)| !same(formal.type_reference, declared.type_reference))
+                || !same(supplied.return_type, required.return_type)
+            {
+                return Err(Rejected(
+                    "a static machine argument must have its parameter's formals and result",
+                ));
+            }
+            return Ok(symbol);
+        }
+        symbols::SymbolKind::TypeParameter => {
             return Err(Unserved(
                 "record machine argument still names an unbound parameter",
             ));
@@ -131,12 +171,6 @@ pub(super) fn selected_sampler(
             "record machine argument selects a state other than the machine entry",
         ));
     }
-    let same = |selected: TypeReferenceHandle, declared: TypeReferenceHandle| {
-        let expected = signature_scope.type_identity(typed, declared);
-        selected.is_valid()
-            && declared.is_valid()
-            && typed.normalized_type_identity(selected) == expected
-    };
     let formals = typed
         .state_parameters
         .span(entry.parameters)

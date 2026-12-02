@@ -14,7 +14,11 @@ pub(crate) fn validate_input_region<'types>(
     if !required.admits(access) {
         return Err("dynamic reference region exceeds input access");
     }
-    let mut borrowed = access != StructuralAccess::Owned;
+    let mut borrowed = access != StructuralAccess::Owned
+        || (path.is_empty()
+            && crate::runtime_structural_path_tip(types.clone(), root, &[]).is_some_and(|row| {
+                matches!(row.shape, StructuralTypeShape::BorrowingOpaque { .. })
+            }));
     for (position, segment) in path.iter().enumerate() {
         let field_view = crate::runtime_structural_field(types.clone(), root, &path[..=position])
             .and_then(|field| field.field_type.byte_sequence_carrier());

@@ -1011,13 +1011,19 @@ impl Program<'_> {
                 // declares no edge and gets none: "its body was checked
                 // without that authority, and a machine that relies on it
                 // rejects at its own declaration".
-                let edges = match self.typed.machine_by_symbol(machine) {
+                let template = self
+                    .typed
+                    .executable_application_template(machine)
+                    .ok()
+                    .flatten()
+                    .unwrap_or(machine);
+                let edges = match self.typed.machine_by_symbol(template) {
                     Some(declared) => self.typed.machine_trait_conformances(declared),
                     None => arena::RootRows::from_slice(&[]),
                 };
                 let routed = routes.iter().any(|route| match route {
                     DomainEstablishmentRoute::ExactMachine { machine: origin } => {
-                        *origin == machine
+                        *origin == machine || *origin == template
                     }
                     DomainEstablishmentRoute::CheckedRequirement {
                         trait_definition,
@@ -1025,9 +1031,31 @@ impl Program<'_> {
                     } => edges.iter().any(|edge| {
                         edge.symbol == *trait_definition && edge.requirement_symbol == *requirement
                     }),
-                    // A boundary requirement "additionally requires provider
-                    // selection and admission", which is not followed here.
-                    DomainEstablishmentRoute::BoundaryRequirement { .. } => false,
+                    DomainEstablishmentRoute::BoundaryRequirement {
+                        boundary_trait: trait_definition,
+                        requirement,
+                    } => {
+                        edges.iter().any(|edge| {
+                            edge.symbol == *trait_definition
+                                && edge.requirement_symbol == *requirement
+                        }) || self.supplied.iter().any(|row| {
+                            row.machine == id
+                                && self
+                                    .typed
+                                    .closed_requirement_application(row.requirement)
+                                    .map_or(row.requirement, |closed| closed.template)
+                                    == *requirement
+                        }) || self.witness_boundary_requirement.is_some_and(
+                            |(witness_machine, witness_req)| {
+                                witness_machine == id
+                                    && self
+                                        .typed
+                                        .closed_requirement_application(witness_req)
+                                        .map_or(witness_req, |closed| closed.template)
+                                        == *requirement
+                            },
+                        )
+                    }
                 });
                 // "Naming a machine is neither trait sealing nor an implicit
                 // grant to other machines in its package." So when no route

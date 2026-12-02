@@ -602,6 +602,7 @@ pub(crate) struct Program<'t> {
     /// The machine each chosen provider gives each requirement it supplies,
     /// recorded by `supplied_slots`.
     pub supplied: Vec<crate::SuppliedRequirement>,
+    pub witness_boundary_requirement: Option<(MachineId, SymbolHandle)>,
     /// `Some` while a compilation reports every refusal it meets
     /// (`elaborate_source_for`): a declaration or body that is refused is
     /// recorded here and reading goes on with the next one, so one run names
@@ -846,6 +847,7 @@ impl<'t> Program<'t> {
             conformance_witnesses: Vec::new(),
             callback_witnesses: Vec::new(),
             supplied: Vec::new(),
+            witness_boundary_requirement: None,
             collected: None,
             refused_signatures: Vec::new(),
             block_slots: Vec::new(),

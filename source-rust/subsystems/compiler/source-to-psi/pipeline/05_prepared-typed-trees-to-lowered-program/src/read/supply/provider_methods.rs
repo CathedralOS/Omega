@@ -106,7 +106,20 @@ impl<'program> Program<'program> {
         }
         let mut bindings = Vec::new();
         let mut sources = Vec::new();
-        for (public, private) in parameters.iter().zip(member_parameters.iter()) {
+        let authored = typed.lifetime_declaration_owner(member.symbol);
+        let template_parameters = typed
+            .closed_requirement_application(required.symbol)
+            .map(|closed| closed.template)
+            .or_else(|| {
+                typed
+                    .owned_conformance_realization(authored)
+                    .map(|(_, row)| row.requirement)
+            })
+            .and_then(|req| typed.trait_machine_signature(req))
+            .map(|(_, signature)| typed.state_signature_type_parameters(signature));
+        for (index, (public, private)) in
+            parameters.iter().zip(member_parameters.iter()).enumerate()
+        {
             if matches!(
                 public.kind,
                 TypeParameterKind::Const { .. } | TypeParameterKind::Value { .. }
@@ -143,11 +156,20 @@ impl<'program> Program<'program> {
                     crate::read::unavailable(context, "the implementation lost its type parameter")
                 })?;
             bindings.push((public.symbol, value));
-            if let Some(reference) = typed
+            let private_reference = typed
                 .type_reference_table
-                .find_named_type_reference(private.symbol)
-            {
+                .find_named_type_reference(private.symbol);
+            if let Some(reference) = private_reference {
                 sources.push((public.symbol, reference));
+            }
+            if let Some(template_public) = template_parameters.and_then(|params| params.get(index))
+                && template_public.symbol != public.symbol
+                && template_public.kind == TypeParameterKind::Type
+            {
+                bindings.push((template_public.symbol, value));
+                if let Some(reference) = private_reference {
+                    sources.push((template_public.symbol, reference));
+                }
             }
         }
         let outer = self.extended_source_scope(sources);

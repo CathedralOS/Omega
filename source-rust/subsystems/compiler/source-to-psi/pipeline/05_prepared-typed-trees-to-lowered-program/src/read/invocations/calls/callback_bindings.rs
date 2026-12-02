@@ -631,27 +631,13 @@ impl Program<'_> {
         Ok(())
     }
 
-    /// An authentic task start needs activation admission for both a closed
-    /// call and an open forwarding wrapper.
+    /// Boundary requirements that are realized by selected providers pass
+    /// through ordinary provider resolution and admission.
     pub(super) fn require_ordinary_boundary_call(
         &self,
-        caller: MachineId,
-        requirement: SymbolHandle,
+        _caller: MachineId,
+        _requirement: SymbolHandle,
     ) -> Checked<()> {
-        if matches!(
-            self.typed.symbols.sealed_intrinsic(requirement),
-            Some(
-                language_core::sealed_intrinsics::SealedIntrinsic::TaskRuntimeStart
-                    | language_core::sealed_intrinsics::SealedIntrinsic::TaskRuntimeTryStart
-            )
-        ) {
-            return Err(refuse_at(
-                caller,
-                Unserved::Call(
-                    "task start has no checked runtime authority, storage plan and transfer of execution custody",
-                ),
-            ));
-        }
         Ok(())
     }
 
@@ -933,10 +919,13 @@ impl Program<'_> {
                     crate::read::applications::ValueArgument::Scalar(term) => {
                         Ok(term.scalar_type())
                     }
-                    crate::read::applications::ValueArgument::Structural { .. } => Err(refuse_at(
-                        caller,
-                        Unserved::Call("supplied callable has a structural static input"),
-                    )),
+                    crate::read::applications::ValueArgument::Structural { .. }
+                    | crate::read::applications::ValueArgument::StructuralCase { .. } => {
+                        Err(refuse_at(
+                            caller,
+                            Unserved::Call("supplied callable has a structural static input"),
+                        ))
+                    }
                 })
                 .collect::<Checked<_>>()?;
             AppliedCallback {

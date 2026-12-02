@@ -155,8 +155,23 @@ pub(crate) fn publish_requirements(
 ) -> Checked<()> {
     let unavailable =
         |machine: MachineId, reason| refuse(machine, Construct::Machine, Unserved::Call(reason));
-    for requirement in requirements {
-        let requirement = *requirement;
+    let mut targets: Vec<MachineId> = requirements.to_vec();
+    for machine in &module.machines {
+        if machine.blocks.is_empty()
+            && machine.contract.result_lifetimes.is_none()
+            && !targets.contains(&machine.id)
+            && program
+                .machine_symbol(machine.id)
+                .ok()
+                .and_then(|sym| program.typed.machine_by_symbol(sym))
+                .is_some_and(|declared| {
+                    declared.supply_mode == source_declarations::MachineSupplyMode::Boundary
+                })
+        {
+            targets.push(machine.id);
+        }
+    }
+    for requirement in targets {
         let machine = module
             .machine(requirement)
             .ok_or_else(|| unavailable(requirement, "requirement result lost its declaration"))?;
@@ -639,7 +654,7 @@ fn publish_results(
                 .result
                 .structural()
                 .filter(|result| {
-                    terminal_psi::structural_type_contains_reference_by(
+                    terminal_psi::structural_type_contains_concrete_reference_by(
                         |id| module.structural_type(id),
                         result.structural_type,
                     )
@@ -699,8 +714,20 @@ fn publish_results(
             .result
             .structural()
             .ok_or_else(|| unavailable(id, "reference result lost its structural declaration"))?;
-        let contents = analysis.result_contents(module, id).ok_or_else(|| {
-            analysis
+        let Some(contents) = analysis.result_contents(module, id) else {
+            if analysis.preparation_error(id).is_none()
+                && matches!(
+                    analysis.local_return_backing(id),
+                    terminal_semantics::descriptor_results::LocalReturnBacking::Unobserved
+                )
+                && !terminal_psi::structural_type_contains_concrete_reference_by(
+                    |id| module.structural_type(id),
+                    result.structural_type,
+                )
+            {
+                continue;
+            }
+            return Err(analysis
                 .preparation_error(id)
                 .map(|error| graph_unavailable(module, error))
                 .unwrap_or_else(|| {
@@ -719,8 +746,8 @@ fn publish_results(
                             "reference result has no complete actual return-source correspondence",
                         ),
                     }
-                })
-        })?;
+                }));
+        };
         let mappings = terminal_semantics::reference_result_contents(
             &module.types.structural_types,
             &machine.structural_parameters,

@@ -21,21 +21,14 @@ impl<'t> Program<'t> {
                 self.required_machine(id, implementation, "generic witness implementation")?;
             self.scope = self.generic_scope(id, machine)?;
             self.retain_rigid_scope();
-            let mut source = (*self.source_scope).clone();
-            source.rigid_parameters.extend(
-                self.typed
-                    .machine_type_parameters(machine)
-                    .iter()
-                    .filter_map(|parameter| {
-                        matches!(
-                            parameter.kind,
-                            crate::source_state::data::TypeParameterKind::Const { .. }
-                                | crate::source_state::data::TypeParameterKind::Value { .. }
-                        )
-                        .then_some(parameter.symbol)
-                    }),
-            );
-            self.source_scope = std::sync::Arc::new(source);
+            std::sync::Arc::make_mut(&mut self.source_scope)
+                .rigid_parameters
+                .extend(
+                    self.typed
+                        .machine_type_parameters(machine)
+                        .iter()
+                        .map(|parameter| parameter.symbol),
+                );
         }
         let mut declared = self.declared_requirement(id, declaring_trait, requirement)?;
         // An owning body's unique map is also the witness's application.
