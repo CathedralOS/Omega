@@ -16,6 +16,10 @@ pub(in crate::read) enum ValueArgument {
         formal: SymbolHandle,
         carrier: ValueType,
     },
+    StructuralCase {
+        case: usize,
+        carrier: ValueType,
+    },
 }
 
 #[derive(Debug)]
@@ -241,7 +245,7 @@ impl<'source> Program<'source> {
                         unavailable("structural static argument has no supplying formal")
                     })?,
             };
-            let supplied = typed
+            if let Some(supplied) = typed
                 .declaration_type_parameters(caller)
                 .iter()
                 .find(|actual| actual.symbol == formal)
@@ -252,18 +256,45 @@ impl<'source> Program<'source> {
                     }
                     _ => None,
                 })
-                .ok_or_else(|| {
-                    unavailable("structural static argument is outside the caller's telescope")
-                })?;
-            if typed.normalized_type_identity(supplied)
-                != typed.normalized_type_identity(type_reference)
-                || !crate::source_state::canonical_const_carrier_is_supported(typed, type_reference)
             {
-                return Err(unavailable(
-                    "structural static argument has another carrier",
-                ));
+                if typed.normalized_type_identity(supplied)
+                    != typed.normalized_type_identity(type_reference)
+                    || !crate::source_state::canonical_const_carrier_is_supported(
+                        typed,
+                        type_reference,
+                    )
+                {
+                    return Err(unavailable(
+                        "structural static argument has another carrier",
+                    ));
+                }
+                return Ok(ValueArgument::Structural { formal, carrier });
             }
-            return Ok(ValueArgument::Structural { formal, carrier });
+            if crate::source_state::canonical_const_carrier_is_supported(typed, type_reference)
+                && let Some(data_symbol) = typed
+                    .type_reference_table
+                    .type_reference(type_reference)
+                    .as_named_symbol()
+                && let Some(data) = typed.unique_data_definition_by_symbol(data_symbol)
+                && let Some(case) =
+                    typed
+                        .data_members(data)
+                        .iter()
+                        .enumerate()
+                        .find_map(|(position, member)| {
+                            let crate::source_state::data::DataMember::Variant(variant) = member
+                            else {
+                                return None;
+                            };
+                            (variant.symbol == formal && variant.payload.is_empty())
+                                .then_some(position)
+                        })
+            {
+                return Ok(ValueArgument::StructuralCase { case, carrier });
+            }
+            return Err(unavailable(
+                "structural static argument is outside the caller's telescope",
+            ));
         };
         Ok(ValueArgument::Scalar(if let Some(reference) = reference {
             self.bound_scalar_value(id, scalar_type, reference, true)?

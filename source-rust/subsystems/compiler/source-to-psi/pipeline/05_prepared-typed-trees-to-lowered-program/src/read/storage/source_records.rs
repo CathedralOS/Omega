@@ -89,10 +89,11 @@ pub(super) enum SelectedMachine {
 pub(super) fn selected_sampler(
     typed: &crate::source_state::TypedTrees,
     required: &crate::source_state::signature::StateSignature,
-    argument: TypeReferenceHandle,
+    supplied: &crate::source_state::SourceTypeApplication,
     signature_scope: &crate::source_state::SourceTypeScope,
 ) -> Result<SymbolHandle, SelectedMachine> {
     use SelectedMachine::{Rejected, Unserved};
+    let argument = supplied.reference;
     let selected = typed
         .static_operand_from_type_reference(argument)
         .map_err(|_| Unserved("record machine argument that names no machine"))?;
@@ -110,9 +111,60 @@ pub(super) fn selected_sampler(
         symbols::SymbolKind::Machine => symbol,
         symbols::SymbolKind::State => typed.symbols.get(symbol).parent,
         symbols::SymbolKind::MachineParameter | symbols::SymbolKind::TypeParameter => {
-            return Err(Unserved(
-                "record machine argument still names an unbound parameter",
-            ));
+            if !supplied.scope.admits_argument(typed, argument) {
+                return Err(Unserved(
+                    "record machine argument still names an unbound parameter",
+                ));
+            }
+            let parent = typed.symbols.get(symbol).parent;
+            let contract = typed
+                .declaration_type_parameters(parent)
+                .iter()
+                .find(|parameter| parameter.symbol == symbol)
+                .and_then(|parameter| match &parameter.kind {
+                    crate::source_state::data::TypeParameterKind::Machine { contract } => {
+                        typed.machine_parameter_contract_view(contract)
+                    }
+                    _ => None,
+                })
+                .ok_or(Unserved(
+                    "record machine argument still names an unbound parameter",
+                ))?;
+            let actual = match contract {
+                crate::source_state::data::MachineParameterContractView::Structural(signature) => {
+                    signature
+                }
+                crate::source_state::data::MachineParameterContractView::Nominal {
+                    requirement,
+                    ..
+                } => requirement,
+            };
+            let same = |selected: TypeReferenceHandle, declared: TypeReferenceHandle| {
+                let expected = signature_scope.type_identity(typed, declared);
+                selected.is_valid()
+                    && declared.is_valid()
+                    && supplied.scope.type_identity(typed, selected) == expected
+            };
+            let formals = typed
+                .state_parameters
+                .span(actual.parameters)
+                .unwrap_or_default();
+            let declared = typed
+                .state_parameters
+                .span(required.parameters)
+                .unwrap_or_default();
+            if formals.len() != declared.len()
+                || formals
+                    .iter()
+                    .zip(declared.iter())
+                    .any(|(formal, declared)| !same(formal.type_reference, declared.type_reference))
+                || !same(actual.return_type, required.return_type)
+            {
+                return Err(Rejected(
+                    "a static machine argument must have its parameter's formals and result",
+                ));
+            }
+            return Ok(symbol);
         }
         _ => return Err(Unserved("record machine argument that names no machine")),
     };

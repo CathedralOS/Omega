@@ -908,10 +908,13 @@ impl Program<'_> {
                     crate::read::applications::ValueArgument::Scalar(term) => {
                         Ok(term.scalar_type())
                     }
-                    crate::read::applications::ValueArgument::Structural { .. } => Err(refuse_at(
-                        caller,
-                        Unserved::Call("supplied callable has a structural static input"),
-                    )),
+                    crate::read::applications::ValueArgument::Structural { .. }
+                    | crate::read::applications::ValueArgument::StructuralCase { .. } => {
+                        Err(refuse_at(
+                            caller,
+                            Unserved::Call("supplied callable has a structural static input"),
+                        ))
+                    }
                 })
                 .collect::<Checked<_>>()?;
             AppliedCallback {

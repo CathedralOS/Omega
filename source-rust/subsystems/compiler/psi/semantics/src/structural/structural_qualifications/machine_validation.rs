@@ -8,6 +8,7 @@ pub(super) fn validate_change(
     destination: &Memberships,
     target: BlockId,
     facts: &crate::membership_facts::MembershipFacts,
+    pending_providers: &[(semantic_vocabulary::BoundaryMachineId, MachineId)],
 ) -> Judged<()> {
     let machine = places.machine();
     if !source.path.is_empty() || change.source != source.place {
@@ -191,7 +192,12 @@ pub(super) fn validate_change(
                     .is_some_and(|plan| plan.issuance.as_ref().is_some_and(Vec::is_empty));
                 if membership == Some(false)
                     && (!routes.is_empty() || explicitly_empty)
-                    && excludes_machine(module, places.machine, routes)
+                    && excludes_machine_with_providers(
+                        module,
+                        places.machine,
+                        routes,
+                        pending_providers,
+                    )
                 {
                     error.violation =
                         Some(QualificationViolation::Establishment(DeniedEstablishment {
@@ -207,7 +213,13 @@ pub(super) fn validate_change(
                     return malformed(machine, "a structural issuer lost its checked declaration");
                 };
                 let authorized = routes.get(row.route as usize).is_some_and(|route| {
-                    issuer_route_authorizes(module, places.machine, declaration, route)
+                    issuer_route_authorizes_with_providers(
+                        module,
+                        places.machine,
+                        declaration,
+                        route,
+                        pending_providers,
+                    )
                 });
                 if !authorized {
                     return malformed(
@@ -340,6 +352,7 @@ pub(super) fn validate_machine(
     machine: &TerminalMachine,
     facts: &crate::membership_facts::MembershipFacts,
     mut incoming: Option<&mut crate::descriptor_results::DescriptorAnalysis<'_>>,
+    pending_providers: &[(semantic_vocabulary::BoundaryMachineId, MachineId)],
 ) -> Judged<Vec<(EdgeId, bool)>> {
     let module = rows.module();
     let field_keeps_domains = |operation: &terminal_psi::Operation,
@@ -426,6 +439,7 @@ pub(super) fn validate_machine(
                             &expected,
                             target.id,
                             facts,
+                            pending_providers,
                         )?;
                         if let Some(established) = byte_change_judgment(
                             module,

@@ -98,16 +98,20 @@ impl<'t> Program<'t> {
             // any definition frame; actual scalar input identities are still
             // allocated by const_inputs.
             let mut source = (*self.source_scope).clone();
+            let all_type_parameters_rigid = !matches!(reading, Reading::Alternative(_));
             source.rigid_parameters.extend(
                 self.typed
                     .machine_type_parameters(machine)
                     .iter()
                     .filter_map(|parameter| {
-                        matches!(
+                        (matches!(
                             parameter.kind,
                             crate::source_state::data::TypeParameterKind::Const { .. }
                                 | crate::source_state::data::TypeParameterKind::Value { .. }
-                        )
+                                | crate::source_state::data::TypeParameterKind::Machine { .. }
+                        ) || (all_type_parameters_rigid
+                            && parameter.kind
+                                == crate::source_state::data::TypeParameterKind::Type))
                         .then_some(parameter.symbol)
                     }),
             );

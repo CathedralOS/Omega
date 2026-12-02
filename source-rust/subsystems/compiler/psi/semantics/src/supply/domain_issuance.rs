@@ -1,6 +1,6 @@
 //! Which machines may establish a domain under its checked issuance plan.
 
-use semantic_vocabulary::{DomainSemanticId, EdgeId, MachineId};
+use semantic_vocabulary::{BoundaryMachineId, DomainSemanticId, EdgeId, MachineId};
 use terminal_psi::{StructuralEstablishmentRoute, TerminalMachine, TerminalModule};
 
 /// The cast has no membership to forward and its machine is outside the
@@ -19,10 +19,25 @@ pub(crate) fn excludes_machine(
     machine: &TerminalMachine,
     routes: &[StructuralEstablishmentRoute],
 ) -> bool {
+    excludes_machine_with_providers(module, machine, routes, &[])
+}
+
+pub(crate) fn excludes_machine_with_providers(
+    module: &TerminalModule,
+    machine: &TerminalMachine,
+    routes: &[StructuralEstablishmentRoute],
+    pending_providers: &[(BoundaryMachineId, MachineId)],
+) -> bool {
     machine.declaration.as_ref().is_some_and(|declaration| {
-        routes
-            .iter()
-            .all(|route| !issuer_route_authorizes(module, machine, declaration, route))
+        routes.iter().all(|route| {
+            !issuer_route_authorizes_with_providers(
+                module,
+                machine,
+                declaration,
+                route,
+                pending_providers,
+            )
+        })
     })
 }
 
@@ -34,6 +49,16 @@ pub(crate) fn issuer_route_authorizes(
     machine: &TerminalMachine,
     declaration: &terminal_psi::CheckedMachineDeclaration,
     route: &StructuralEstablishmentRoute,
+) -> bool {
+    issuer_route_authorizes_with_providers(module, machine, declaration, route, &[])
+}
+
+pub(crate) fn issuer_route_authorizes_with_providers(
+    module: &TerminalModule,
+    machine: &TerminalMachine,
+    declaration: &terminal_psi::CheckedMachineDeclaration,
+    route: &StructuralEstablishmentRoute,
+    pending_providers: &[(BoundaryMachineId, MachineId)],
 ) -> bool {
     match route {
         StructuralEstablishmentRoute::ExactMachine {
@@ -95,26 +120,36 @@ pub(crate) fn issuer_route_authorizes(
         StructuralEstablishmentRoute::BoundaryRequirement {
             declaration: issuer,
             requirement_identity,
-        } => module
-            .interfaces
-            .provider_candidates
-            .iter()
-            .any(|candidate| {
-                candidate.candidate == machine.id
-                    && module
-                        .boundary_machine(candidate.boundary)
-                        .and_then(|boundary| boundary.declaration.as_ref())
-                        .is_some_and(|boundary| {
-                            let source = &boundary.source;
-                            (source.state == *issuer
-                                && (source.callable == *requirement_identity
-                                    || candidate.source_requirement_identity
-                                        == *requirement_identity))
-                                || source.specialization.as_ref().is_some_and(|spec| {
-                                    spec.template == *issuer
-                                        && spec.template_callable == *requirement_identity
-                                })
-                        })
-            }),
+        } => {
+            let boundary_matches = |boundary_id, source_req| {
+                module
+                    .boundary_machine(boundary_id)
+                    .and_then(|boundary| boundary.declaration.as_ref())
+                    .is_some_and(|boundary| {
+                        let source = &boundary.source;
+                        (source.state == *issuer
+                            && (source.callable == *requirement_identity
+                                || source_req == Some(*requirement_identity)))
+                            || source.specialization.as_ref().is_some_and(|spec| {
+                                spec.template == *issuer
+                                    && spec.template_callable == *requirement_identity
+                            })
+                    })
+            };
+            module
+                .interfaces
+                .provider_candidates
+                .iter()
+                .any(|candidate| {
+                    candidate.candidate == machine.id
+                        && boundary_matches(
+                            candidate.boundary,
+                            Some(candidate.source_requirement_identity),
+                        )
+                })
+                || pending_providers.iter().any(|&(boundary, candidate)| {
+                    candidate == machine.id && boundary_matches(boundary, None)
+                })
+        }
     }
 }

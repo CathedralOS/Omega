@@ -289,7 +289,7 @@ pub(super) fn checked_source_application(
                     let supplied = scope
                         .supplied_type_reference(typed, *argument)
                         .map_err(|why| malformed(machine, why))?;
-                    selected_sampler(typed, required, supplied.reference, &signature_scope())
+                    selected_sampler(typed, required, &supplied, &signature_scope())
                         .map_err(|stop| match stop {
                             SelectedMachine::Unserved(what) => {
                                 let mut refusal = unavailable(what);

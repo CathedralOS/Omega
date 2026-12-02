@@ -145,8 +145,26 @@ pub fn prepare_replay<'source>(
     })?;
     // A record formal, result or field in a domain is a contract of the
     // lowered form, judged here before anything is inferred from it.
-    use terminal_semantics::structural_qualifications::validate_generic_shape_with_memberships;
-    validate_generic_shape_with_memberships(&memberships, &elaboration.static_reach_parameters)
+    let pending_providers: Vec<_> = elaboration
+        .provider_candidate_intents
+        .iter()
+        .map(|candidate| (candidate.boundary, candidate.candidate))
+        .chain(elaboration.static_conformances.iter().filter_map(|question| {
+            let stated = question.provider.as_ref()?;
+            match question.implementation {
+                terminal_check_tables::contracts::StaticImplementation::Machine(id) => {
+                    Some((stated.boundary, id))
+                }
+                _ => None,
+            }
+        }))
+        .collect();
+    use terminal_semantics::structural_qualifications::validate_generic_shape_with_memberships_and_providers;
+    validate_generic_shape_with_memberships_and_providers(
+        &memberships,
+        &elaboration.static_reach_parameters,
+        &pending_providers,
+    )
         .map_err(|error| {
             use terminal_semantics::structural_qualifications::QualificationViolation;
             if let Some(violation) = error.violation {

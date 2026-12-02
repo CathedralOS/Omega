@@ -45,7 +45,10 @@ use terminal_psi::{
 };
 
 use crate::descriptors::row_source::DescriptorRowSource;
-use crate::domain_issuance::{DeniedEstablishment, excludes_machine, issuer_route_authorizes};
+use crate::domain_issuance::{
+    DeniedEstablishment, excludes_machine_with_providers, issuer_route_authorizes,
+    issuer_route_authorizes_with_providers,
+};
 
 /// The one rule a lowered structural value breaks, and in which machine.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -463,7 +466,7 @@ fn validate_shape_for_bodies_from(
             detail: error.detail,
         }
     })?;
-    validate_shape_from_facts(rows, &facts, &[])
+    validate_shape_from_facts(rows, &facts, &[], &[])
 }
 
 /// `validate_shape_for_bodies` over the bodies whose memberships the scalar
@@ -483,12 +486,23 @@ pub fn validate_generic_shape_with_memberships(
     memberships: &crate::membership_facts::BodyMemberships<'_>,
     static_parameters: &[terminal_psi::static_reach::StaticReachParameter],
 ) -> Judged<()> {
+    validate_generic_shape_with_memberships_and_providers(memberships, static_parameters, &[])
+}
+
+/// Validates structural qualifications before `static_contracts::publish`
+/// promotes admitted boundary provider candidates into `module.interfaces`.
+pub fn validate_generic_shape_with_memberships_and_providers(
+    memberships: &crate::membership_facts::BodyMemberships<'_>,
+    static_parameters: &[terminal_psi::static_reach::StaticReachParameter],
+    pending_providers: &[(semantic_vocabulary::BoundaryMachineId, MachineId)],
+) -> Judged<()> {
     let module = memberships.module();
     validate_access_policies(module)?;
     validate_shape_from_facts(
         &DescriptorRowSource::new(module),
         memberships.facts(),
         static_parameters,
+        pending_providers,
     )
 }
 
@@ -496,10 +510,11 @@ fn validate_shape_from_facts(
     rows: &DescriptorRowSource<'_, '_>,
     facts: &crate::membership_facts::MembershipFacts,
     static_parameters: &[terminal_psi::static_reach::StaticReachParameter],
+    pending_providers: &[(semantic_vocabulary::BoundaryMachineId, MachineId)],
 ) -> Judged<()> {
     let module = rows.module();
     for machine in &module.machines {
-        validate_machine(rows, machine, facts, None)?;
+        validate_machine(rows, machine, facts, None, pending_providers)?;
     }
     operation_permissions::validate(rows, static_parameters)?;
     validate_change_owners(module)
@@ -656,7 +671,7 @@ fn validate_from(rows: &DescriptorRowSource<'_, '_>) -> Judged<()> {
         &graph,
     );
     for machine in &module.machines {
-        if validate_machine(rows, machine, &facts, Some(&mut analysis))?
+        if validate_machine(rows, machine, &facts, Some(&mut analysis), &[])?
             .iter()
             .any(|(_, established)| !established)
         {

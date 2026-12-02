@@ -566,6 +566,19 @@ impl<'t> Program<'t> {
                     });
                     continue;
                 }
+                crate::read::applications::ValueArgument::StructuralCase { case, carrier } => {
+                    operands.push(Expression {
+                        call_context: None,
+                        kind: ExpressionKind::Case {
+                            case: *case,
+                            fields: Vec::new(),
+                            erased: Vec::new(),
+                        },
+                        result: Some(*carrier),
+                        source,
+                    });
+                    continue;
+                }
             };
             let scalar_type = value.scalar_type();
             let kind = match value {
@@ -737,7 +750,8 @@ impl<'t> Program<'t> {
                     .into_iter()
                     .map(|argument| match argument {
                         crate::read::applications::ValueArgument::Scalar(term) => Ok(term),
-                        crate::read::applications::ValueArgument::Structural { .. } => {
+                        crate::read::applications::ValueArgument::Structural { .. }
+                        | crate::read::applications::ValueArgument::StructuralCase { .. } => {
                             Err(refuse_at(
                                 id,
                                 Unserved::Call("packed operation immediate must be a scalar"),
