@@ -287,6 +287,7 @@ pub fn substitute_formals(
     let substituted = terminal_semantics::substitution::clauses::substitute_clause(
         proposition,
         &mut ScalarFormals {
+            binders: Vec::new(),
             values: actuals,
             places,
             sources,
@@ -335,11 +336,17 @@ pub fn canonical_clause(mut proposition: Proposition) -> Result<Proposition, Str
                 conclusion: Box::new(canonical_clause(conclusion)?),
             })
         }
+        Proposition::Universal { body, .. } => {
+            let original = std::mem::replace(body.as_mut(), Proposition::Truth);
+            **body = canonical_clause(original)?;
+            Ok(proposition)
+        }
         _ => Ok(proposition),
     }
 }
 
 struct ScalarFormals<'a, S> {
+    binders: Vec<FormalStorage>,
     values: &'a [ValueId],
     /// The storage each structural formal stands for, or `None` when its
     /// actual has none to name.
@@ -349,6 +356,9 @@ struct ScalarFormals<'a, S> {
 
 impl<S> ScalarFormals<'_, S> {
     fn place(&self, formal: PlaceId) -> Result<&FormalStorage, &'static str> {
+        if let Some(bound) = self.binders.iter().rev().find(|bound| bound.root == formal) {
+            return Ok(bound);
+        }
         usize::try_from(formal.get())
             .ok()
             .and_then(|position| position.checked_sub(1))
@@ -401,6 +411,39 @@ impl<S: RestatedSources> terminal_semantics::substitution::clauses::ClauseBindin
     for ScalarFormals<'_, S>
 {
     type Error = &'static str;
+
+    fn enter_binder(
+        &mut self,
+        binder: PlaceId,
+        _: semantic_vocabulary::StructuralTypeId,
+    ) -> Result<(), Self::Error> {
+        // A renamed free read must never become bound, including a read in
+        // the selector of a projected actual.
+        for actual in self.places.iter().flatten() {
+            let mut captured = actual.root == binder;
+            for step in &actual.prefix {
+                if let ScalarReadProjection::Index(index) = step {
+                    index.visit_terms(|term| {
+                        captured |= matches!(term,
+                            ScalarTerm::IntegerField { root, .. } | ScalarTerm::BooleanField { root, .. } |
+                            ScalarTerm::IeeeFloatField { root, .. } | ScalarTerm::ViewExtent { root, .. } |
+                            ScalarTerm::StructuralRead { root, .. } | ScalarTerm::ByteSequencePredicate { root, .. }
+                            if *root == binder
+                        );
+                    });
+                }
+            }
+            if captured {
+                return Err("a restated quantifier would capture an actual storage place");
+            }
+        }
+        self.binders.push(FormalStorage::whole(binder));
+        Ok(())
+    }
+
+    fn leave_binder(&mut self) {
+        self.binders.pop();
+    }
 
     fn value(
         &mut self,
@@ -660,6 +703,34 @@ mod tests {
                 .unwrap_err()
                 .contains("no canonical path")
         );
+    }
+
+    #[test]
+    fn restating_a_quantifier_renames_only_free_storage() {
+        let formal = PlaceId::new(1).unwrap();
+        let actual = PlaceId::new(4).unwrap();
+        let binder = PlaceId::new(9).unwrap();
+        let predicate = |root| Proposition::Universal {
+            carrier: semantic_vocabulary::StructuralTypeId::new(1).unwrap(),
+            binder,
+            body: Box::new(Proposition::Equal(
+                ScalarTerm::boolean_field_path(binder, vec![]),
+                ScalarTerm::boolean_field_path(root, vec![]),
+            )),
+        };
+        let restate = |input| {
+            substitute_formals(
+                &predicate(formal),
+                &[],
+                &[Some(FormalStorage::whole(input))],
+                &mut CallActuals,
+            )
+        };
+        assert_eq!(
+            restate(actual).unwrap(),
+            canonical_clause(predicate(actual)).unwrap()
+        );
+        assert!(restate(binder).unwrap_err().contains("capture"));
     }
 
     /// An actual that lends an element chosen at run time (`@rows[row]`)
