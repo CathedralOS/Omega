@@ -89,14 +89,20 @@ impl<'t> Program<'t> {
                 {
                     return Err(unserved("static value lost its retained type reference"));
                 }
-                let symbol = match self.typed.type_reference_table.type_reference(reference) {
-                    crate::source_state::types::TypeReferenceNode::Named { symbol, .. } => *symbol,
-                    _ => SymbolHandle::invalid(),
-                };
                 let operand = self
                     .typed
                     .static_operand_from_type_reference(reference)
                     .map_err(unserved)?;
+                let symbol = if operand.symbol.is_valid() {
+                    operand.symbol
+                } else {
+                    match self.typed.type_reference_table.type_reference(reference) {
+                        crate::source_state::types::TypeReferenceNode::Named { symbol, .. } => {
+                            *symbol
+                        }
+                        _ => SymbolHandle::invalid(),
+                    }
+                };
                 (symbol, std::borrow::Cow::Owned(operand))
             }
             StaticValue::Operand(operand) => (operand.symbol, std::borrow::Cow::Borrowed(operand)),

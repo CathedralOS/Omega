@@ -1455,3 +1455,35 @@ machine build(plan: @mutable BuildPlan) {
     );
     assert!(ran.stdout.is_empty() && ran.stderr.is_empty());
 }
+
+#[test]
+fn a_generic_machine_forwards_a_const_array_extent_to_a_boundary_requirement() {
+    let valid = r#"
+boundary trait Host {
+    machine send_bytes<const Count: u64>(text: @[u8; Count]) -> u64 reaches none;
+}
+
+public machine forward<const Count: u64>(text: @[u8; Count]) -> u64
+requires Count > 0
+reaches none {
+    Host::send_bytes::<Count>(text)
+}
+"#;
+    let (output, report) = program::invoke(valid, &["--check"]);
+    assert!(output.status.success(), "{report}");
+
+    let mismatched = r#"
+boundary trait Host {
+    machine send_bytes<const Count: u64>(text: @[u8; Count]) -> u64 reaches none;
+}
+
+public machine forward<const Count: u64, const Other: u64>(text: @[u8; Count]) -> u64
+requires Count > 0
+requires Other > 0
+reaches none {
+    Host::send_bytes::<Other>(text)
+}
+"#;
+    let (output, report) = program::invoke(mismatched, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+}

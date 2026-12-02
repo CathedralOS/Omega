@@ -136,8 +136,21 @@ impl Program<'_> {
         use semantic_vocabulary::{IntegerValue, ScalarTerm};
 
         let unavailable = |detail| refuse_at(machine, Unserved::Type(detail));
-        let (term, owner) = if let Some(argument) = self.source_scope.argument_for_parameter(symbol)
-        {
+        let key = (symbol.arena_index(), symbol.generation());
+        let own_const = self
+            .const_scope
+            .binary_search_by_key(&key, |binding| {
+                (binding.symbol.arena_index(), binding.symbol.generation())
+            })
+            .ok()
+            .map(|position| self.const_scope[position])
+            .filter(|binding| binding.owner == machine);
+        let (term, owner) = if let Some(binding) = own_const {
+            (
+                ScalarTerm::value(binding.value, binding.scalar_type),
+                binding.owner,
+            )
+        } else if let Some(argument) = self.source_scope.argument_for_parameter(symbol) {
             let argument = argument
                 .scope
                 .supplied_type_reference(self.typed, argument.reference)
