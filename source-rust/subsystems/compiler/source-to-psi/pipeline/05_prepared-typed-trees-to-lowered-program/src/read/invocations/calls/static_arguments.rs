@@ -503,7 +503,28 @@ impl<'t> Program<'t> {
             self.packed_integer_requirement(id, target)?
         } else {
             let mut sources = arguments.type_sources;
-            sources.extend(arguments.const_sources.iter().copied());
+            // Scalar const binders remain rigid in the callee's own
+            // `const_scope`; only non-scalar (structural/enum) const binders
+            // substitute through `source_scope`.
+            sources.extend(
+                arguments
+                    .const_sources
+                    .iter()
+                    .copied()
+                    .filter(|(binder, _)| {
+                        !self
+                            .typed
+                            .data_type_parameter_by_symbol(*binder)
+                            .is_some_and(|parameter| {
+                                matches!(
+                                    parameter.kind,
+                                    TypeParameterKind::Const { type_reference }
+                                        | TypeParameterKind::Value { type_reference }
+                                        if self.typed.primitive_type_reference(type_reference).is_some()
+                                )
+                            })
+                    }),
+            );
             sources.extend(
                 arguments
                     .callables
