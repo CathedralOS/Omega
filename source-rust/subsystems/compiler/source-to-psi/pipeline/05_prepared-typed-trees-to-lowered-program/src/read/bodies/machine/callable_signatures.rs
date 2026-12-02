@@ -411,6 +411,26 @@ impl<'t> Program<'t> {
             }
             _ => requirement.symbol,
         };
+        let mut rigid = rigid;
+        if let Some(view_owner) = self.signature_view_owner {
+            let enclosing_conformance = self
+                .typed
+                .enclosing_source_conformance(view_owner)
+                .map(|conformance| conformance.symbol);
+            for binding in &self.const_scope {
+                let parent = self.typed.symbols.get(binding.symbol).parent;
+                if (parent == view_owner || enclosing_conformance == Some(parent))
+                    && !rigid.iter().any(|b| b.symbol == binding.symbol)
+                    && !bound.iter().any(|(symbol, _)| *symbol == binding.symbol)
+                {
+                    rigid.push(ValueBinder {
+                        symbol: binding.symbol,
+                        name: self.typed.symbols.name(binding.symbol).to_owned(),
+                        value_type: ValueType::plain(binding.scalar_type),
+                    });
+                }
+            }
+        }
         let outer = std::mem::replace(&mut self.const_scope, inputs);
         let outer_source = if rigid.is_empty() {
             None

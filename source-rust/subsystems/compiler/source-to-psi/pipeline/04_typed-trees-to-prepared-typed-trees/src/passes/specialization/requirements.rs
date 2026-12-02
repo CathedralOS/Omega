@@ -315,6 +315,10 @@ pub(super) fn apply_requirement(
                     ))?,
             )
         } else {
+            let requirement_application = match site.call(program) {
+                Some(StaticArgumentCall::Expression(_, call)) => call.requirement_application,
+                _ => crate::source_state::types::TypeReferenceHandle::invalid(),
+            };
             let member = match site.call(program) {
                 Some(StaticArgumentCall::Expression(_, call)) => {
                     program.named_conformance_call_member(call)
@@ -332,15 +336,24 @@ pub(super) fn apply_requirement(
             .map_err(unserved)?;
             member
                 .map(|(conformance, row, _)| {
-                    crate::source_state::trait_definition::AppliedTraitScope::from_conformance(
-                        program,
-                        conformance,
-                    )
-                    .and_then(|scope| scope.declaring_scope(program, row.declaring_trait))
-                    .map(|scope| scope.environment())
-                    .ok_or(unserved(
-                        "selected requirement lost its declaring trait application",
-                    ))
+                    let scope = if requirement_application.is_valid() {
+                        crate::source_state::trait_definition::AppliedTraitScope::from_conformance_type_reference(
+                            program,
+                            requirement_application,
+                            lexical_owner,
+                        )
+                    } else {
+                        crate::source_state::trait_definition::AppliedTraitScope::from_conformance(
+                            program,
+                            conformance,
+                        )
+                    };
+                    scope
+                        .and_then(|scope| scope.declaring_scope(program, row.declaring_trait))
+                        .map(|scope| scope.environment())
+                        .ok_or(unserved(
+                            "selected requirement lost its declaring trait application",
+                        ))
                 })
                 .transpose()?
         }

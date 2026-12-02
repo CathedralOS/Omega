@@ -195,19 +195,23 @@ impl Operand {
                     .static_record_schema(*type_reference, program.symbols.get(parameter).parent)
                     .is_some() =>
             {
+                let reference = program
+                    .static_operand_type_reference(argument)
+                    .map_err(unserved)?;
                 let selected = named_static_record(
                     program,
                     parameter,
                     *type_reference,
                     argument,
+                    reference,
                     supplying_owner,
                     earlier,
                 )?;
-                let reference = program
-                    .static_operand_type_reference(argument)
-                    .map_err(unserved)?;
                 let identity = match selected {
                     StaticRecordSelection::Parameter(parameter) => Identity::Declaration(parameter),
+                    StaticRecordSelection::AppliedImplementation => {
+                        Identity::Type(program.normalized_type_identity(reference))
+                    }
                     StaticRecordSelection::Target(target) => {
                         let sources =
                             source_admission::source_identity::toolchain_source_identities(
@@ -300,6 +304,7 @@ impl Operand {
                     match closed_scalar(program, resolved_type, argument) {
                         Ok(scalar) => {
                             let mut bare_scalar = None;
+                            let mut open_expression = None;
                             let identity = match scalar {
                                 Scalar::Closed(value) => {
                                     let identity = Identity::Scalar(value.spelled());
@@ -340,6 +345,10 @@ impl Operand {
                                     )));
                                 }
                                 Scalar::Parameter(symbol) => Identity::Declaration(symbol),
+                                Scalar::OpenExpression(reference) => {
+                                    open_expression = Some(reference);
+                                    Identity::Type(program.normalized_type_identity(reference))
+                                }
                             };
                             let reference = if let Some(value) = &bare_scalar {
                                 let node = value.expression(program)?;
@@ -347,6 +356,8 @@ impl Operand {
                                 program
                                     .type_reference_table
                                     .insert(TypeReferenceNode::ConstExpression(expression))
+                            } else if let Some(reference) = open_expression {
+                                reference
                             } else {
                                 program
                                     .static_operand_type_reference(argument)
@@ -580,7 +591,25 @@ impl Operand {
                 .ok_or(unserved(
                     "a static record binder needs its call's static arguments",
                 ))?;
-            require_static_record_schema(program, &required, operand.argument.symbol)?;
+            if let Some(conformance) = applied_implementation(program, &operand.argument)
+                && !program.implementation_is_closed_value(conformance.symbol)
+            {
+                let StaticMachineBindingValue::Const(reference) = operand.value else {
+                    return Err(Stop::Defect(
+                        "an applied static record operand lost its retained type reference",
+                    ));
+                };
+                require_applied_implementation_schema(
+                    program,
+                    operand.parameter,
+                    conformance.symbol,
+                    reference,
+                    supplying_owner,
+                    &required,
+                )?;
+            } else {
+                require_static_record_schema(program, &required, operand.argument.symbol)?;
+            }
         }
         Ok(())
     }
@@ -607,7 +636,7 @@ impl Operand {
             return !crate::source_state::domain::index_argument_is_closed(program, type_reference);
         }
         (self.argument.application.is_some()
-            && !closed_implementation_application(program, &self.argument))
+            && applied_implementation(program, &self.argument).is_none())
             || !crate::source_state::domain::static_argument_is_closed(program, &self.argument)
     }
 
@@ -1020,13 +1049,18 @@ enum Scalar {
     Closed(Value),
     /// A value parameter of the enclosing generic machine, passed on.
     Parameter(SymbolHandle),
+    /// An open constant expression referencing an enclosing static binder
+    /// (such as `Base + 4`), retained as its typed expression until the
+    /// enclosing generic machine is specialized.
+    OpenExpression(TypeReferenceHandle),
 }
 
 /// The value a static argument gives a value parameter of type
 /// `parameter_type`, when the argument is closed: one integer literal and
 /// nothing else, for a parameter of a fixed-width builtin integer type;
 /// `true` or `false` and nothing else, for a parameter of type `bool`; or
-/// only the name of a parameter in scope. A literal that states another type
+/// only the name of a parameter in scope; or an open constant expression
+/// mentioning an enclosing static binder. A literal that states another type
 /// than the parameter's is not the parameter's value. An argument that
 /// names a completed constant uses its canonical value; no machine runs here.
 fn closed_scalar(
@@ -1052,6 +1086,23 @@ fn closed_scalar(
         && program.symbols.get(symbol).kind == SymbolKind::TypeParameter
     {
         return Ok(Scalar::Parameter(symbol));
+    }
+    if argument.application.is_none()
+        && argument.evidence_projection.is_none()
+        && argument.const_literal.is_none()
+        && argument.type_reference.is_valid()
+        && program
+            .type_reference_table
+            .contains_type_reference(argument.type_reference)
+        && matches!(
+            program
+                .type_reference_table
+                .type_reference(argument.type_reference),
+            TypeReferenceNode::ConstExpression(_)
+        )
+        && !crate::source_state::domain::static_argument_is_closed(program, argument)
+    {
+        return Ok(Scalar::OpenExpression(argument.type_reference));
     }
     Err(unserved(reason))
 }
@@ -1148,27 +1199,31 @@ fn named_callable(program: &TypedTrees, argument: &StaticMachineArgument) -> Ser
 /// constructor argument creates no additional identity", so two names that
 /// construct one value are one argument, and the application is keyed by the
 /// first declaration constructing it (`implementation_value_head`).
-fn closed_implementation_application(
-    program: &TypedTrees,
+fn applied_implementation<'a>(
+    program: &'a TypedTrees,
     argument: &StaticMachineArgument,
-) -> bool {
-    let Some(application) = &argument.application else {
-        return false;
-    };
+) -> Option<&'a crate::source_state::trait_definition::Conformance> {
+    let application = argument.application.as_ref()?;
     if application.member.is_valid()
         || argument.evidence_projection.is_some()
         || argument.const_literal.is_some()
         || !argument.symbol.is_valid()
         || !program.symbols.symbols().nodes().is_valid(argument.symbol)
     {
-        return false;
+        return None;
     }
-    let Some(named) = program.conformance_by_symbol(argument.symbol) else {
-        return false;
-    };
-    program.implementation_is_closed_value(argument.symbol)
-        && application.lifetime_arguments.len() == named.lifetime_parameters.len()
-        && application.arguments.len() == program.conformance_type_parameters(named).len()
+    let named = program.conformance_by_symbol(argument.symbol)?;
+    (application.lifetime_arguments.len() == named.lifetime_parameters.len()
+        && application.arguments.len() == program.conformance_type_parameters(named).len())
+    .then_some(named)
+}
+
+fn closed_implementation_application(
+    program: &TypedTrees,
+    argument: &StaticMachineArgument,
+) -> bool {
+    applied_implementation(program, argument)
+        .is_some_and(|named| program.implementation_is_closed_value(named.symbol))
 }
 
 fn named_implementation(
@@ -1234,8 +1289,8 @@ fn named_implementation(
 }
 
 /// Whether an implementation's trait arguments are its binder's bound
-/// arguments with each earlier type binder replaced by its operand. A bound
-/// argument still naming an open binder matches no closed implementation.
+/// arguments with each earlier type or const binder replaced by its operand.
+/// A bound argument still naming an open binder matches no closed implementation.
 fn bound_arguments_match(
     program: &mut TypedTrees,
     owner: SymbolHandle,
@@ -1246,7 +1301,12 @@ fn bound_arguments_match(
     let substitutions = earlier
         .iter()
         .filter_map(|operand| match operand.value {
-            StaticMachineBindingValue::Type(reference) => Some((operand.parameter, reference)),
+            StaticMachineBindingValue::Type(reference)
+            | StaticMachineBindingValue::Const(reference)
+                if reference.is_valid() =>
+            {
+                Some((operand.parameter, reference))
+            }
             _ => None,
         })
         .collect::<Vec<_>>();
@@ -1264,6 +1324,10 @@ fn bound_arguments_match(
 /// What a static record operand resolves to before specialization.
 enum StaticRecordSelection {
     Parameter(SymbolHandle),
+    /// A generic named implementation applied to explicit static arguments
+    /// (`Selected<Base + 4>` or `Selected<7>`) whose resulting value depends
+    /// on those arguments.
+    AppliedImplementation,
     Target(crate::source_state::trait_definition::StaticRecordTarget),
 }
 
@@ -1281,16 +1345,47 @@ pub fn require_static_record_schema(
     selected_static_record(program, required, symbol, true).map(|_| ())
 }
 
+fn require_applied_implementation_schema(
+    program: &TypedTrees,
+    parameter: SymbolHandle,
+    conformance_symbol: SymbolHandle,
+    reference: TypeReferenceHandle,
+    supplying_owner: SymbolHandle,
+    required: &crate::source_state::trait_definition::AppliedTraitScope<'_>,
+) -> Served<()> {
+    let actual =
+        crate::source_state::trait_definition::AppliedTraitScope::from_conformance_type_reference(
+            program,
+            reference,
+            supplying_owner,
+        )
+        .ok_or_else(|| unserved("a static record operand lost its complete schema application"))?;
+    let matches = required.same_application(program, &actual)
+        || required
+            .same_family_index_differences(program, &actual)
+            .is_some();
+    if !matches {
+        return Err(Stop::Rejected(format!(
+            "cannot bind `{}` to conformance `{}`: expected a complete `{}` implementation with the instantiated trait arguments",
+            program.symbols.name(parameter),
+            program.symbols.name(conformance_symbol),
+            required.declaration.name.as_str(),
+        )));
+    }
+    Ok(())
+}
+
 fn named_static_record(
     program: &TypedTrees,
     parameter: SymbolHandle,
     declared_type: TypeReferenceHandle,
     argument: &StaticMachineArgument,
+    reference: TypeReferenceHandle,
     supplying_owner: SymbolHandle,
     earlier: &[Operand],
 ) -> Served<StaticRecordSelection> {
-    let closed_applied = closed_implementation_application(program, argument);
-    if (!only_a_name(program, argument) && !closed_applied)
+    let applied = applied_implementation(program, argument);
+    if (!only_a_name(program, argument) && applied.is_none())
         || argument.const_literal.is_some()
         || !program.symbols.symbols().nodes().is_valid(argument.symbol)
     {
@@ -1319,7 +1414,7 @@ fn named_static_record(
         declared_type,
         &earlier_bindings,
     );
-    let required = if !earlier_bindings.is_empty() && closed_schema {
+    let required = if !earlier_bindings.is_empty() {
         required
             .clone()
             .under_invocation(program, owner, supplying_owner, &earlier_bindings, &[])
@@ -1327,6 +1422,19 @@ fn named_static_record(
     } else {
         required
     };
+    if let Some(conformance) = applied
+        && !program.implementation_is_closed_value(conformance.symbol)
+    {
+        require_applied_implementation_schema(
+            program,
+            parameter,
+            conformance.symbol,
+            reference,
+            supplying_owner,
+            &required,
+        )?;
+        return Ok(StaticRecordSelection::AppliedImplementation);
+    }
     selected_static_record(program, &required, argument.symbol, closed_schema)
 }
 

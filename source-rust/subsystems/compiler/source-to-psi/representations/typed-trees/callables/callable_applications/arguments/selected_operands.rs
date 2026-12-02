@@ -480,6 +480,51 @@ impl CallableApplication {
                     &expression::NamePath::resolved_from_iter([name], symbol, symbol),
                 ))
             }
+            types::TypeReferenceNode::Generic {
+                base_symbol,
+                base_name,
+                ..
+            } if base_symbol.is_valid() && program.conformance_by_symbol(base_symbol).is_some() => {
+                if !program
+                    .type_reference_table
+                    .contains_type_reference(carrier)
+                    || !matches!(
+                        program.type_reference_node(carrier),
+                        types::TypeReferenceNode::Named { .. }
+                            | types::TypeReferenceNode::Generic { .. }
+                    )
+                {
+                    return Err("callable record value lost its exact declared carrier");
+                }
+                let required =
+                    crate::source_state::trait_definition::AppliedTraitScope::from_type_reference(
+                        program,
+                        carrier,
+                        lexical_owner,
+                    )
+                    .ok_or("callable record value lost its exact declared carrier")?;
+                let actual =
+                    crate::source_state::trait_definition::AppliedTraitScope::from_conformance_type_reference(
+                        program,
+                        reference,
+                        lexical_owner,
+                    )
+                    .ok_or("callable record value lost its complete schema application")?;
+                let matches = required.same_application(program, &actual)
+                    || required
+                        .same_family_index_differences(program, &actual)
+                        .is_some();
+                if !matches {
+                    return Err("callable record value has another declared schema");
+                }
+                Ok(program.expression_table.insert_name_path(
+                    &expression::NamePath::resolved_from_iter(
+                        [base_name],
+                        base_symbol,
+                        base_symbol,
+                    ),
+                ))
+            }
             _ => Err("nominal callable expression application needs an expression-valued argument"),
         }
     }
