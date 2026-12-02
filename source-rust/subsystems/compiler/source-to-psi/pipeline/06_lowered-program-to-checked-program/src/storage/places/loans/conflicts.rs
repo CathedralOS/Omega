@@ -682,6 +682,39 @@ impl<'a> super::super::Storage<'a> {
         )
     }
 
+    /// Every edge into a block checks its loans together. Distinct borrowed
+    /// inputs of that entry therefore separate their inline storage if either
+    /// input is exclusive, even when later iterations swap their addresses.
+    fn disjoint_arrival_borrows(
+        &self,
+        left: &LoanRegion,
+        right: &LoanRegion,
+        edge: EdgeId,
+    ) -> Checked<bool> {
+        let (LoanRegion::Storage(left), LoanRegion::Storage(right)) = (left, right) else {
+            return Ok(false);
+        };
+        let (Some((block, a)), Some((other_block, b))) =
+            (left.inline_borrowed_input(), right.inline_borrowed_input())
+        else {
+            return Ok(false);
+        };
+        if block != other_block || a == b {
+            return Ok(false);
+        }
+        let access = |place| {
+            terminal_semantics::arrival_parameter(self.lowered, place)
+                .and_then(|parameter| reference_access(parameter.access))
+        };
+        let (Some(a), Some(b)) = (access(a), access(b)) else {
+            return Ok(false);
+        };
+        Ok((a.is_exclusive() || b.is_exclusive())
+            && self
+                .graph
+                .dominates(ProgramPoint::BlockEntry(block), ProgramPoint::Edge(edge))?)
+    }
+
     /// An edge transports the original borrow, not a fresh incoming resource.
     /// Capture all actuals before binding names or cleaning the old frontier.
     pub(super) fn successor_borrows(
@@ -747,6 +780,7 @@ impl<'a> super::super::Storage<'a> {
                     for (other_access, other) in &captured {
                         if let Some(conflict) =
                             competing_borrows(access, &backing, *other_access, other)
+                            && !self.disjoint_arrival_borrows(&backing, other, edge)?
                         {
                             return Err(self.successor_conflict(concerns, conflict));
                         }
