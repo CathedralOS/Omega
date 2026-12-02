@@ -32,6 +32,7 @@ machine build(builder: @mutable BuildPlan) {{
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
 }}
 "
     );
@@ -127,11 +128,13 @@ machine build(builder: @mutable BuildPlan) {
     Build::select_provider::<|process_exit|::ProcessExit, |app|::LocalExit>(builder, linux_x86_64);
     Build::select_provider::<|process_exit|::ProcessExit, |app|::LocalExit>(builder, linux_arm64);
     Build::select_provider::<|process_exit|::ProcessExit, |app|::LocalExit>(builder, macos_arm64);
+    Build::select_provider::<|process_exit|::ProcessExit, |app|::LocalExit>(builder, macos_x86_64);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
 }
 ";
     let honest = "use {omega}/language/core/never.omg;
@@ -180,12 +183,14 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
 }
 "#;
     for target in [
         "linux_x86_64",
         "linux_arm64",
         "macos_arm64",
+        "macos_x86_64",
         "windows_x86_64",
         "windows_arm64",
     ] {
@@ -294,6 +299,7 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
 }
 "#;
     for (status, report) in run_build("exit-no-grant", unauthorized_build, QUIT) {

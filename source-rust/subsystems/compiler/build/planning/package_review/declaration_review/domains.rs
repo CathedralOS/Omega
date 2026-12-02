@@ -74,12 +74,7 @@ impl PolicySource<'_> {
         Vec<Diagnostic>,
     > {
         let Some(policy) = &domain.access_policy else {
-            let issuance = if domain.establishment_routes.is_empty() {
-                None
-            } else {
-                Some(self.review_establishment_routes(&domain.establishment_routes)?)
-            };
-            return Ok((issuance, None));
+            return Ok((None, None));
         };
         let AccessPlanJudgment::Checked(checked) = &policy.plan else {
             return Err(unavailable("domain issuance authority"));
