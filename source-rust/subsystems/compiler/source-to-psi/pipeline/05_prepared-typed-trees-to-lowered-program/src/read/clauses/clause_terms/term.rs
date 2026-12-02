@@ -1478,9 +1478,14 @@ impl Program<'_> {
             // written for it where the proposition was applied.
             if let ExpressionNode::Name(path) = table.expression(expression)
                 && let Some(expected) = expected
-                && let Some(actual) = self.proposition_argument(path.symbol)
+                && let Some((actual, owner)) = self.proposition_argument(path.symbol)
             {
-                return self.clause_term(id, scope, actual, ClauseUse::Operand(expected, values));
+                return self.clause_term(
+                    id,
+                    &ClauseScope { owner, ..*scope },
+                    actual,
+                    ClauseUse::Operand(expected, values),
+                );
             }
             let operand = match (table.expression(expression), expected) {
                 // The value a for-every definition being read binds.

@@ -133,8 +133,8 @@ impl Program<'_> {
                     && !path.reserved_result_of.is_valid()
                     && table.name_path_members(path.members).len() == 1 =>
             {
-                if let Some(actual) = self.proposition_argument(path.symbol) {
-                    return self.clause_receiver_type(id, scope, actual);
+                if let Some((actual, owner)) = self.proposition_argument(path.symbol) {
+                    return self.clause_receiver_type(id, &ClauseScope { owner, ..*scope }, actual);
                 }
                 match self.universal_binder(path.symbol) {
                     Some((_, value_type)) => Some(value_type),

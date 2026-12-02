@@ -77,6 +77,7 @@ fn compare_conditions(
 /// proposition was applied. For the body of a generic mathematical machine:
 /// no declaration, and each `let` with its value.
 pub(in crate::read) struct AppliedProposition {
+    pub(in crate::read) argument_owner: SymbolHandle,
     pub(in crate::read) declaration: Option<SymbolHandle>,
     pub(in crate::read) arguments: Vec<(SymbolHandle, ExpressionHandle)>,
 }

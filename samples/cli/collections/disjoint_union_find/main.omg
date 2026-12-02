@@ -25,9 +25,9 @@ data DisjointSet {
 
 data Node { index: u64 in Element; }
 
-let forest(sets: DisjointSet): |proof|::Type<0> =
-    (node: Node) -> sets.parent[node.index] == node.index ||
-        sets.rank[node.index] < sets.rank[sets.parent[node.index]];
+let forest(sets: @DisjointSet): |proof|::Type<0> =
+    (node: Node) -> (sets.parent[node.index as -Element] as -Element) == (node.index as -Element) ||
+        sets.rank[node.index as -Element] < sets.rank[sets.parent[node.index as -Element] as -Element];
 
 data Main {
     sets: DisjointSet;
@@ -58,8 +58,8 @@ machine init(sets: @mutable DisjointSet) {
 
 machine find(sets: @mutable DisjointSet, element: u64) -> u64
 requires element < 64
-requires forest($sets)
-ensures forest($sets)
+requires forest(sets)
+ensures forest(sets)
 ensures result < 64
 {
     transition { _ -> chase(sets, element, element) }

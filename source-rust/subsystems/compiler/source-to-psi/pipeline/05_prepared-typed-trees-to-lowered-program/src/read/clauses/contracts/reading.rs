@@ -132,6 +132,7 @@ impl Program<'_> {
                     return Err(unserved("recursive named proposition"));
                 }
                 self.applied_propositions.push(AppliedProposition {
+                    argument_owner: scope.owner,
                     declaration: Some(definition.symbol),
                     arguments: parameters
                         .iter()
@@ -256,12 +257,14 @@ impl Program<'_> {
     pub(in crate::read) fn proposition_argument(
         &self,
         parameter: SymbolHandle,
-    ) -> Option<ExpressionHandle> {
-        self.applied_propositions
-            .iter()
-            .flat_map(|applied| &applied.arguments)
-            .find(|(bound, _)| *bound == parameter)
-            .map(|(_, argument)| *argument)
+    ) -> Option<(ExpressionHandle, SymbolHandle)> {
+        self.applied_propositions.iter().find_map(|applied| {
+            applied
+                .arguments
+                .iter()
+                .find(|(bound, _)| *bound == parameter)
+                .map(|(_, argument)| (*argument, applied.argument_owner))
+        })
     }
 
     /// A contract fact that is an expression. Memberships are outside the

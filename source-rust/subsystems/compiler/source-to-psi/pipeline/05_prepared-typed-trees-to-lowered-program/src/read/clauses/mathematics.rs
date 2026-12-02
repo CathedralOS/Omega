@@ -912,6 +912,7 @@ impl<'t> Program<'t> {
         }
         self.applied_propositions
             .push(crate::read::contracts::AppliedProposition {
+                argument_owner: scope.owner,
                 declaration: Some(definition.symbol),
                 arguments: parameters
                     .iter()
@@ -925,7 +926,14 @@ impl<'t> Program<'t> {
                 .iter()
                 .map(|&(symbol, place, value_type, _)| (symbol, place, value_type)),
         );
-        let read = self.clause(id, scope, body);
+        let read = self.clause(
+            id,
+            &ClauseScope {
+                owner: definition.symbol,
+                ..*scope
+            },
+            body,
+        );
         self.universal_binders.truncate(depth);
         self.applied_propositions.pop();
         let body = bound
