@@ -1877,8 +1877,26 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             53 -> emit_pk_bsl(plan, pc, aux, vd, vn, vm, out),             // bsl.16b / bif.16b / bit.16b
             54 -> emit_pk_mla(plan, pc, aux, vd, vn, vm, out),             // mla.4s (0x4ea09400)
             55 -> emit_pk_sqrshrn(aux, vd, vn, vm, out),                   // sqrshrn.4h + sqrshrn2.8h
+            56 -> emit_word(out, enc_neon_rrr(1847626752u32, vd, vn, vm)), // vpcmpeqb: cmeq.16b (0x6e208c00)
+            57 -> emit_word(out, enc_neon_rrr(1310733312u32, vd, vn, vm)), // vpcmpgtb: cmgt.16b (0x4e203400)
+            58 -> emit_word(out, enc_neon_rrr(1310727168u32, vd, vn, vm)), // vpand_u8x16: and.16b (0x4e201c00)
+            59 -> emit_pk_movmskb(vd, vn, out),                            // vpmovmskb: 16-byte sign-bit mask
             _ -> false
         }
+    }
+    machine emit_pk_movmskb(vd: u32, vn: u32, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        // sshr.16b v30, vn, #7; mov x16, 0x8040201008040201; dup.2d v31, x16;
+        // and.16b v30, v30, v31; ext.16b v31, v30, v30, #8;
+        // addv.8b b30, v30; addv.8b b31, v31; ins.b v30[1], v31[0]; mov.16b vd, v30
+        emit_word(out, (1325990912u32 | ((vn & 31) << 5) | REG_V30))          // sshr.16b v30, vn, #7 (0x4f090400)
+            && emit_mov_imm64(out, REG_X16, 9241421688590303745u64)           // 0x8040201008040201
+            && emit_word(out, (1309150208u32 | (REG_X16 << 5) | REG_V31))     // dup.2d v31, x16 (0x4e080c00)
+            && emit_word(out, enc_neon_rrr(1310727168u32, REG_V30, REG_V30, REG_V31)) // and.16b v30, v30, v31
+            && emit_word(out, (1845510144u32 | (REG_V30 << 16) | (REG_V30 << 5) | REG_V31)) // ext.16b v31, v30, v30, #8 (0x6e004000)
+            && emit_word(out, enc_neon_rr(238139392u32, REG_V30, REG_V30))    // addv.8b b30, v30 (0x0e31b800)
+            && emit_word(out, enc_neon_rr(238139392u32, REG_V31, REG_V31))    // addv.8b b31, v31 (0x0e31b800)
+            && emit_word(out, enc_neon_rr(1845691392u32, REG_V30, REG_V31))   // ins.b v30[1], v31[0] (0x6e030400)
+            && a64_mov_v16b(vd, REG_V30, out)
     }
     machine emit_pk_sh16(base: u32, cnt: u64, vd: u32, vn: u32, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
         transition cnt == 0 {

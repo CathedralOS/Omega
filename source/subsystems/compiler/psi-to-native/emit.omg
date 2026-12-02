@@ -725,13 +725,25 @@ machine emit_qword_mov2(out: @mutable OutputBuffer, src_off: u64, dst_off: u64) 
     machine fail14(out: @mutable OutputBuffer) -> bool terminates? { out.ok = false; false }
 }
 
+// Emit `F3 0F <op> 85 <disp32>` (`movdqu xmm0, [rbp - off]` / `movdqu [rbp - off], xmm0`).
+machine emit_xmm0_rbp_movdqu(out: @mutable OutputBuffer, op: u8, off: u64) -> bool terminates? {
+    transition off > 0 && off <= 32768 {
+        true -> (push_u8(out, 243) && push_u8(out, 15) && push_u8(out, op) && push_u8(out, 133)
+            && push_u32_le(out, neg_disp32(off as u32))),
+        _ -> false
+    }
+}
+
 machine emit_read(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, dst_v: u64, src_p: u64, ty: u16) -> bool terminates? {
     transition vb <= 8192 && dst_v > 0 && dst_v <= 512 && src_p > 0 && src_p <= ir.place_count && src_p < 128 {
-        true -> match ty == |fir|::TY_U64 || ty == |fir|::TY_I64 || ty == |fir|::TY_BORROW || ty == |fir|::TY_BORROW_MUT || ty == |fir|::TY_U64_WRAP {
-            true -> emit_qword_mov2(out, place_off(ir, src_p), val_off(vb, dst_v)),
-            _ -> match |fir|::is_data_type(ty) {
-                true -> (emit_rbp_byte(out, 141, place_off(ir, src_p)) && emit_rbp_byte(out, 137, val_off(vb, dst_v))),
-                _    -> (emit_rbp_load_typed(out, place_off(ir, src_p), ty) && emit_rbp_byte(out, 137, val_off(vb, dst_v)))
+        true -> match |fir|::is_simd_type(ty) {
+            true -> (emit_xmm0_rbp_movdqu(out, 111, place_off(ir, src_p)) && emit_xmm0_rbp_movdqu(out, 127, val_off(vb, dst_v))),
+            _ -> match ty == |fir|::TY_U64 || ty == |fir|::TY_I64 || ty == |fir|::TY_BORROW || ty == |fir|::TY_BORROW_MUT || ty == |fir|::TY_U64_WRAP {
+                true -> emit_qword_mov2(out, place_off(ir, src_p), val_off(vb, dst_v)),
+                _ -> match |fir|::is_data_type(ty) {
+                    true -> (emit_rbp_byte(out, 141, place_off(ir, src_p)) && emit_rbp_byte(out, 137, val_off(vb, dst_v))),
+                    _    -> (emit_rbp_load_typed(out, place_off(ir, src_p), ty) && emit_rbp_byte(out, 137, val_off(vb, dst_v)))
+                }
             }
         },
         _ -> false
@@ -753,17 +765,20 @@ machine emit_mem_zero(out: @mutable OutputBuffer, n: u64) -> bool terminates? {
 
 machine emit_store(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, dst_p: u64, src_v: u64, ty: u16) -> bool terminates? {
     transition vb <= 8192 && src_v > 0 && src_v < 512 && dst_p > 0 && dst_p <= ir.place_count && dst_p < 128 {
-        true -> match ty == |fir|::TY_U64 || ty == |fir|::TY_I64 || ty == |fir|::TY_BORROW || ty == |fir|::TY_BORROW_MUT || ty == |fir|::TY_U64_WRAP {
-            true -> emit_qword_mov2(out, val_off(vb, src_v), place_off(ir, dst_p)),
-            _ -> match |fir|::is_data_type(ty) {
-                true -> match ir.vals[src_v].kind == |fir|::VAL_CONST_INT {
-                    true -> (emit_rbp_rex_byte(out, 76, 141, 157, place_off(ir, dst_p))
-                        && emit_mem_zero(out, type_byte_size(prog, ty))),
-                    _ -> (emit_rbp_rex_byte(out, 76, 139, 149, val_off(vb, src_v))
-                        && emit_rbp_rex_byte(out, 76, 141, 157, place_off(ir, dst_p))
-                        && emit_mem_copy(out, type_byte_size(prog, ty)))
-                },
-                _    -> (emit_rbp_byte(out, 139, val_off(vb, src_v)) && emit_rbp_store_typed(out, place_off(ir, dst_p), ty))
+        true -> match |fir|::is_simd_type(ty) {
+            true -> (emit_xmm0_rbp_movdqu(out, 111, val_off(vb, src_v)) && emit_xmm0_rbp_movdqu(out, 127, place_off(ir, dst_p))),
+            _ -> match ty == |fir|::TY_U64 || ty == |fir|::TY_I64 || ty == |fir|::TY_BORROW || ty == |fir|::TY_BORROW_MUT || ty == |fir|::TY_U64_WRAP {
+                true -> emit_qword_mov2(out, val_off(vb, src_v), place_off(ir, dst_p)),
+                _ -> match |fir|::is_data_type(ty) {
+                    true -> match ir.vals[src_v].kind == |fir|::VAL_CONST_INT {
+                        true -> (emit_rbp_rex_byte(out, 76, 141, 157, place_off(ir, dst_p))
+                            && emit_mem_zero(out, type_byte_size(prog, ty))),
+                        _ -> (emit_rbp_rex_byte(out, 76, 139, 149, val_off(vb, src_v))
+                            && emit_rbp_rex_byte(out, 76, 141, 157, place_off(ir, dst_p))
+                            && emit_mem_copy(out, type_byte_size(prog, ty)))
+                    },
+                    _    -> (emit_rbp_byte(out, 139, val_off(vb, src_v)) && emit_rbp_store_typed(out, place_off(ir, dst_p), ty))
+                }
             }
         },
         _ -> false
@@ -4532,6 +4547,16 @@ machine emit_sse_rbp_x1(out: @mutable OutputBuffer, prefix: u8, op: u8, off: u64
     }
 }
 
+// Emit `<p0> 0F <op> 95 <disp32>` (`xmm2` <-> `[rbp - off]`).
+machine emit_sse_rbp_x2(out: @mutable OutputBuffer, prefix: u8, op: u8, off: u64) -> bool terminates? {
+    transition off > 0 && off <= 32768 {
+        true -> ((match prefix != 0 { true -> push_u8(out, prefix), _ -> true })
+            && push_u8(out, 15) && push_u8(out, op) && push_u8(out, 149)
+            && push_u32_le(out, neg_disp32(off as u32))),
+        _ -> false
+    }
+}
+
 // OP_CONST_FLOAT (88): mov rax, imm64; mov [rbp - dst], rax
 machine emit_const_float(out: @mutable OutputBuffer, vb: u64, dst_v: u64, bits: u64) -> bool terminates? {
     transition vb <= 8192 && dst_v > 0 && dst_v <= 512 {
@@ -4809,6 +4834,283 @@ machine emit_simd_op(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, in
     }
 }
 
+// Emit SSE2 2-byte opcode `66 0F <op> <modrm>` (reg-reg XMM).
+machine emit_sse2_rr(out: @mutable OutputBuffer, op: u8, modrm: u8) -> bool terminates? {
+    push_u8(out, 102) && push_u8(out, 15) && push_u8(out, op) && push_u8(out, modrm)
+}
+
+// Emit SSSE3/SSE4.1 3-byte opcode `66 0F 38 <op> <modrm>` (reg-reg XMM).
+machine emit_ssse3_rr(out: @mutable OutputBuffer, op: u8, modrm: u8) -> bool terminates? {
+    push_u8(out, 102) && push_u8(out, 15) && push_u8(out, 56) && push_u8(out, op) && push_u8(out, modrm)
+}
+
+// Emit SSE packed-float `0F <op> <modrm>` (reg-reg XMM).
+machine emit_sse_ps_rr(out: @mutable OutputBuffer, op: u8, modrm: u8) -> bool terminates? {
+    push_u8(out, 15) && push_u8(out, op) && push_u8(out, modrm)
+}
+
+// Emit SSE2 shift-immediate `66 0F <op> <modrm> <imm8>`.
+machine emit_sse2_sh_imm(out: @mutable OutputBuffer, op: u8, modrm: u8, imm: u8) -> bool terminates? {
+    push_u8(out, 102) && push_u8(out, 15) && push_u8(out, op) && push_u8(out, modrm) && push_u8(out, imm)
+}
+
+// OP_SIMD_PACKED (105): x86-64 SSE2/SSSE3/SSE4.1/PCLMUL/FMA3 packed SIMD emitter.
+// All operands and destinations live in stack value slots `[rbp - val_off(vb, vid)]`
+// (regalloc pins x86-64 OP_SIMD_PACKED operands). Uses only caller-saved `xmm0..xmm4` and `eax`.
+machine emit_simd_packed(out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst) -> bool terminates? {
+    let pk: u64 = ins.imm & 255;
+    let aux: u64 = ins.imm >> 8;
+    let shape: u64 = |fir|::simd_pk_shape(pk);
+    transition vb <= 8192 && ins.dst > 0 && ins.dst <= 512 && ins.arg0 > 0 && ins.arg0 <= 512 {
+        true -> check_shape(out, vb, ins, pk, aux, shape),
+        _ -> false
+    }
+
+    machine check_shape(out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst, pk: u64, aux: u64, shape: u64) -> bool
+    requires vb <= 8192, ins.dst <= 512, ins.arg0 <= 512 terminates? {
+        let shape_ok: bool = shape == 1
+            || (shape == 2 && ins.arg1 > 0 && ins.arg1 <= 512)
+            || (shape == 3 && ((pk == 21 && aux < 16) || (pk != 21 && aux < 32)))
+            || (shape == 4 && ins.arg1 > 0 && ins.arg1 <= 512 && aux > 0 && aux <= 512)
+            || (shape == 5 && ins.arg1 > 0 && ins.arg1 <= 512 && aux < 32);
+        transition shape > 0 && shape_ok {
+            true -> do_pk(out, vb, ins, pk, aux, shape),
+            _ -> false
+        }
+    }
+
+    machine do_pk(out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst, pk: u64, aux: u64, shape: u64) -> bool
+    requires vb <= 8192, ins.dst <= 512, ins.arg0 <= 512 terminates? {
+        let ok0: bool = match pk == 32 {
+            true -> emit_sse_rbp(out, 243, 126, val_off(vb, ins.arg0)), // vmovq: movq xmm0, [a0] (zero-extends upper 64b)
+            _ -> emit_sse_rbp(out, 243, 111, val_off(vb, ins.arg0))     // movdqu xmm0, [a0]
+        };
+        let ok1: bool = ok0 && match (shape == 2 || shape == 4 || shape == 5) && ins.arg1 <= 512 {
+            true -> load_a1(out, vb, ins.arg1),
+            _ -> (shape == 1 || shape == 3)
+        };
+        let ok2: bool = ok1 && match shape == 4 && aux <= 512 {
+            true -> load_a2(out, vb, aux),
+            _ -> (shape != 4)
+        };
+        let ok_core: bool = ok2 && emit_pk_x64_core(out, pk, aux);
+        ok_core && match pk == 59 {
+            true -> emit_rbp_byte(out, 137, val_off(vb, ins.dst)),      // vpmovmskb: mov [dst], rax (zero-extended eax)
+            _ -> emit_sse_rbp(out, 243, 127, val_off(vb, ins.dst))      // movdqu [dst], xmm0
+        }
+    }
+    machine load_a1(out: @mutable OutputBuffer, vb: u64, a1: u64) -> bool
+    requires vb <= 8192, a1 <= 512 terminates? {
+        emit_sse_rbp_x1(out, 243, 111, val_off(vb, a1))
+    }
+    machine load_a2(out: @mutable OutputBuffer, vb: u64, a2: u64) -> bool
+    requires vb <= 8192, a2 <= 512 terminates? {
+        emit_sse_rbp_x2(out, 243, 111, val_off(vb, a2))
+    }
+    machine emit_pk_x64_core(out: @mutable OutputBuffer, pk: u64, aux: u64) -> bool terminates? {
+        transition pk {
+            1  -> emit_sse2_rr(out, 253, 193), // vpaddw: paddw xmm0, xmm1 (66 0F FD C1)
+            2  -> emit_sse2_rr(out, 249, 193), // vpsubw: psubw xmm0, xmm1 (66 0F F9 C1)
+            3  -> emit_sse2_rr(out, 252, 193), // vpaddb: paddb xmm0, xmm1 (66 0F FC C1)
+            4  -> emit_sse2_rr(out, 234, 193), // vpminsw: pminsw xmm0, xmm1 (66 0F EA C1)
+            5  -> emit_sse2_rr(out, 101, 193), // vpcmpgtw: pcmpgtw xmm0, xmm1 (66 0F 65 C1)
+            6  -> emit_sse2_rr(out, 219, 193), // vpand: pand xmm0, xmm1 (66 0F DB C1)
+            7  -> emit_sse2_rr(out, 223, 193), // vpandn: pandn xmm0, xmm1 (66 0F DF C1)
+            8  -> emit_ssse3_rr(out, 29, 192), // vpabsw: pabsw xmm0, xmm0 (66 0F 38 1D C0)
+            9  -> (emit_sse2_rr(out, 111, 208) && emit_sse2_rr(out, 238, 193)
+                   && emit_sse2_rr(out, 234, 209) && emit_sse2_rr(out, 249, 194)), // vpabsdiffw: max(a,b) - min(a,b)
+            10 -> emit_sse2_rr(out, 213, 193), // vpmullw: pmullw xmm0, xmm1 (66 0F D5 C1)
+            11 -> emit_ssse3_rr(out, 0, 193),  // vpshufb: pshufb xmm0, xmm1 (66 0F 38 00 C1)
+            12 -> emit_sse2_rr(out, 235, 193), // vpor: por xmm0, xmm1 (66 0F EB C1)
+            13 -> emit_sse2_rr(out, 254, 193), // vpaddd_i32: paddd xmm0, xmm1 (66 0F FE C1)
+            14 -> emit_ssse3_rr(out, 64, 193), // vpmulld: pmulld xmm0, xmm1 (66 0F 38 40 C1)
+            15 -> emit_sse2_sh_imm(out, 114, 224, (aux & 31) as u8), // vpsrad: psrad xmm0, imm8 (66 0F 72 E0 ib)
+            16 -> (emit_sse2_rr(out, 97, 192) && emit_sse2_sh_imm(out, 114, 224, 16)), // vpmovsxwd_low4: punpcklwd + psrad 16
+            17 -> emit_sse2_rr(out, 107, 192), // vpackssdw_low4: packssdw xmm0, xmm0 (66 0F 6B C0)
+            18 -> emit_sse2_rr(out, 250, 193), // vpsubd_i32: psubd xmm0, xmm1 (66 0F FA C1)
+            19 -> emit_sse2_rr(out, 107, 193), // vpackssdw_i16x8: packssdw xmm0, xmm1 (66 0F 6B C1)
+            20 -> emit_sse2_rr(out, 108, 193), // vconcat_u8x8: punpcklqdq xmm0, xmm1 (66 0F 6C C1)
+            21 -> emit_sse2_sh_imm(out, 113, 224, (aux & 15) as u8), // vpsraw: psraw xmm0, imm8 (66 0F 71 E0 ib)
+            22 -> emit_sse2_rr(out, 97, 193),  // vpunpcklwd: punpcklwd xmm0, xmm1 (66 0F 61 C1)
+            23 -> emit_sse2_rr(out, 105, 193), // vpunpckhwd: punpckhwd xmm0, xmm1 (66 0F 69 C1)
+            24 -> emit_sse2_rr(out, 98, 193),  // vpunpckldq: punpckldq xmm0, xmm1 (66 0F 62 C1)
+            25 -> emit_sse2_rr(out, 106, 193), // vpunpckhdq: punpckhdq xmm0, xmm1 (66 0F 6A C1)
+            26 -> emit_sse2_rr(out, 108, 193), // vpunpcklqdq: punpcklqdq xmm0, xmm1 (66 0F 6C C1)
+            27 -> emit_sse2_rr(out, 109, 193), // vpunpckhqdq: punpckhqdq xmm0, xmm1 (66 0F 6D C1)
+            28 -> (emit_sse2_rr(out, 239, 201) && emit_sse2_rr(out, 96, 193)),  // vpmovzxbw: pxor xmm1,xmm1; punpcklbw xmm0,xmm1
+            29 -> emit_sse2_rr(out, 103, 192), // vpackuswb: packuswb xmm0, xmm0 (66 0F 67 C0)
+            30 -> (emit_sse2_rr(out, 239, 201) && emit_sse2_rr(out, 96, 193)),  // vpmovzxbw_low4
+            31 -> emit_sse2_rr(out, 103, 192), // vpackuswb_low4
+            32 -> true,                        // vmovq: already loaded & zero-extended via movq xmm0, [a0]
+            33 -> emit_sse2_rr(out, 254, 193), // vpaddd: paddd xmm0, xmm1 (66 0F FE C1)
+            34 -> emit_pk_x64_udot(out),       // vudot: pure SSE2 4-way unsigned byte dot-product
+            35 -> emit_sse2_rr(out, 239, 193), // vpxor: pxor xmm0, xmm1 (66 0F EF C1)
+            36 -> emit_pk_x64_clmul(out),      // vclmul_step: pclmulqdq 0x00 ^ pclmulqdq 0x11
+            37 -> emit_sse_ps_rr(out, 88, 193), // vaddps: addps xmm0, xmm1 (0F 58 C1)
+            38 -> emit_sse_ps_rr(out, 92, 193), // vsubps: subps xmm0, xmm1 (0F 5C C1)
+            39 -> emit_sse_ps_rr(out, 89, 193), // vmulps: mulps xmm0, xmm1 (0F 59 C1)
+            40 -> (push_u8(out, 196) && push_u8(out, 226) && push_u8(out, 113) && push_u8(out, 168) && push_u8(out, 194)), // vfmadd213ps xmm0, xmm1, xmm2 (C4 E2 71 A8 C2)
+            41 -> emit_sse2_rr(out, 103, 193), // vpackuswb_u8x16: packuswb xmm0, xmm1 (66 0F 67 C1)
+            42 -> (emit_sse2_rr(out, 96, 192) && emit_sse2_rr(out, 239, 201) && emit_sse2_rr(out, 96, 193)), // vwiden_dup_u8x4_i16x8
+            43 -> emit_pk_x64_srshrd(out, aux), // vsrshrd: rounding arithmetic right shift i32x4
+            44 -> (emit_sse2_rr(out, 97, 192) && emit_sse2_sh_imm(out, 114, 224, 16)),  // vwiden_low_i16x8
+            45 -> (emit_sse2_rr(out, 105, 192) && emit_sse2_sh_imm(out, 114, 224, 16)), // vwiden_high_i16x8
+            53 -> (emit_sse2_rr(out, 219, 200) && emit_sse2_rr(out, 223, 194) && emit_sse2_rr(out, 235, 193)), // bsl: (m&a)|(~m&b)
+            54 -> (emit_ssse3_rr(out, 64, 193) && emit_sse2_rr(out, 254, 194)), // mla_i32: pmulld xmm0,xmm1; paddd xmm0,xmm2
+            55 -> emit_pk_x64_sqrshrn(out, aux), // sqrshrn_pair: rounding shift + packssdw
+            56 -> emit_sse2_rr(out, 116, 193), // vpcmpeqb: pcmpeqb xmm0, xmm1 (66 0F 74 C1)
+            57 -> emit_sse2_rr(out, 100, 193), // vpcmpgtb: pcmpgtb xmm0, xmm1 (66 0F 64 C1)
+            58 -> emit_sse2_rr(out, 219, 193), // vpand_u8x16: pand xmm0, xmm1 (66 0F DB C1)
+            59 -> emit_sse2_rr(out, 215, 192), // vpmovmskb: pmovmskb eax, xmm0 (66 0F D7 C0)
+            _ -> false
+        }
+    }
+    machine emit_pk_x64_udot(out: @mutable OutputBuffer) -> bool terminates? {
+        // Pure SSE2 unsigned 4-way byte dot-product: lane j = sum_{k=0..4} a[4j+k] * b[4j+k].
+        emit_sse2_rr(out, 239, 228)                                    // pxor xmm4, xmm4
+            && emit_sse2_rr(out, 111, 208)                             // movdqa xmm2, xmm0
+            && emit_sse2_rr(out, 96, 212)                              // punpcklbw xmm2, xmm4
+            && emit_sse2_rr(out, 111, 217)                             // movdqa xmm3, xmm1
+            && emit_sse2_rr(out, 96, 220)                              // punpcklbw xmm3, xmm4
+            && emit_sse2_rr(out, 245, 211)                             // pmaddwd xmm2, xmm3
+            && emit_sse2_rr(out, 104, 196)                             // punpckhbw xmm0, xmm4
+            && emit_sse2_rr(out, 104, 204)                             // punpckhbw xmm1, xmm4
+            && emit_sse2_rr(out, 245, 193)                             // pmaddwd xmm0, xmm1
+            && emit_sse2_rr(out, 111, 202)                             // movdqa xmm1, xmm2
+            && push_u8(out, 15) && push_u8(out, 198) && push_u8(out, 208) && push_u8(out, 136) // shufps xmm2, xmm0, 0x88
+            && push_u8(out, 15) && push_u8(out, 198) && push_u8(out, 200) && push_u8(out, 221) // shufps xmm1, xmm0, 0xDD
+            && emit_sse2_rr(out, 254, 209)                             // paddd xmm2, xmm1
+            && emit_sse2_rr(out, 111, 194)                             // movdqa xmm0, xmm2
+    }
+    machine emit_pk_x64_clmul(out: @mutable OutputBuffer) -> bool terminates? {
+        emit_sse2_rr(out, 111, 208)                                    // movdqa xmm2, xmm0
+            && push_u8(out, 102) && push_u8(out, 15) && push_u8(out, 58) && push_u8(out, 68) && push_u8(out, 193) && push_u8(out, 0)  // pclmulqdq xmm0, xmm1, 0x00
+            && push_u8(out, 102) && push_u8(out, 15) && push_u8(out, 58) && push_u8(out, 68) && push_u8(out, 209) && push_u8(out, 17) // pclmulqdq xmm2, xmm1, 0x11
+            && emit_sse2_rr(out, 239, 194)                             // pxor xmm0, xmm2
+    }
+    machine emit_pk_x64_srshrd(out: @mutable OutputBuffer, cnt: u64) -> bool terminates? {
+        transition cnt > 0 && cnt < 32 {
+            true -> do_sr(out, cnt),
+            _ -> (cnt == 0)
+        }
+        machine do_sr(out: @mutable OutputBuffer, cnt: u64) -> bool
+        requires cnt > 0, cnt < 32 terminates? {
+            let bias: u32 = 1u32 << ((cnt - 1) as u32);
+            push_u8(out, 184) && push_u32_le(out, bias)                // mov eax, 1 << (cnt - 1)
+                && emit_sse2_rr(out, 110, 200)                         // movd xmm1, eax
+                && emit_sse2_sh_imm(out, 112, 201, 0)                  // pshufd xmm1, xmm1, 0
+                && emit_sse2_rr(out, 254, 193)                         // paddd xmm0, xmm1
+                && emit_sse2_sh_imm(out, 114, 224, cnt as u8)          // psrad xmm0, cnt
+        }
+    }
+    machine emit_pk_x64_sqrshrn(out: @mutable OutputBuffer, cnt: u64) -> bool terminates? {
+        transition cnt > 0 && cnt < 32 {
+            true -> do_sq(out, cnt),
+            _ -> (cnt == 0 && emit_sse2_rr(out, 107, 193))
+        }
+        machine do_sq(out: @mutable OutputBuffer, cnt: u64) -> bool
+        requires cnt > 0, cnt < 32 terminates? {
+            let bias: u32 = 1u32 << ((cnt - 1) as u32);
+            push_u8(out, 184) && push_u32_le(out, bias)                // mov eax, 1 << (cnt - 1)
+                && emit_sse2_rr(out, 110, 208)                         // movd xmm2, eax
+                && emit_sse2_sh_imm(out, 112, 210, 0)                  // pshufd xmm2, xmm2, 0
+                && emit_sse2_rr(out, 254, 194)                         // paddd xmm0, xmm2
+                && emit_sse2_sh_imm(out, 114, 224, cnt as u8)          // psrad xmm0, cnt
+                && emit_sse2_rr(out, 254, 202)                         // paddd xmm1, xmm2
+                && emit_sse2_sh_imm(out, 114, 225, cnt as u8)          // psrad xmm1, cnt
+                && emit_sse2_rr(out, 107, 193)                         // packssdw xmm0, xmm1
+        }
+    }
+}
+
+// OP_SIMD_PACKED_MEM (106): x86-64 AoS <-> SoA structure load/store primitives (46..=50).
+// Uses only caller-saved GPRs (`rax`, `rcx`, `rdx`, `r8`, `r9`) so both Win64 and SysV64 ABIs are preserved.
+machine emit_simd_packed_mem(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst) -> bool terminates? {
+    let pk: u64 = ins.imm & 255;
+    transition vb <= 8192 && ins.dst > 0 && ins.dst <= ir.place_count && ins.dst < 128 && ins.arg0 > 0 && ins.arg0 <= 512 {
+        true -> do_pm(ir, out, vb, ins.dst, ins.arg0, pk),
+        _ -> false
+    }
+
+    machine do_pm(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, dst_pid: u64, src_vid: u64, pk: u64) -> bool
+    requires vb <= 8192, dst_pid < 128, src_vid <= 512 terminates? {
+        let poff: u64 = place_off(ir, dst_pid);
+        transition poff > 0 && poff <= 32768 {
+            true -> run_pm(out, poff, val_off(vb, src_vid), pk),
+            _ -> false
+        }
+    }
+    machine run_pm(out: @mutable OutputBuffer, dst_off: u64, src_off: u64, pk: u64) -> bool
+    requires dst_off > 0, dst_off <= 32768 terminates? {
+        // lea rdx, [rbp - dst_off] (48 8D 95 <disp32>); mov rax, [rbp - src_off] (48 8B 85 <disp32>)
+        let ok_hdr: bool = push_u8(out, 72) && push_u8(out, 141) && push_u8(out, 149)
+            && push_u32_le(out, neg_disp32(dst_off as u32))
+            && emit_rbp_byte(out, 139, src_off);
+        ok_hdr && match pk {
+            46 -> emit_aos_soa_loop(out, 3, 16, false), // vdeinterleave3_u8x16
+            47 -> emit_aos_soa_loop(out, 3, 16, true),  // vinterleave3_u8x16
+            48 -> emit_aos_soa_loop(out, 4, 16, false), // vdeinterleave4_u8x16
+            49 -> emit_aos_soa_loop(out, 4, 16, true),  // vinterleave4_u8x16
+            50 -> emit_aos_soa_loop(out, 4, 8, true),   // vinterleave4_u8x8
+            _ -> false
+        }
+    }
+    machine emit_aos_soa_loop(out: @mutable OutputBuffer, ch: u8, lanes: u8, is_interleave: bool) -> bool terminates? {
+        // Setup: mov r8, (rdx if interleave else rax); xor ecx, ecx
+        let ok_init: bool = push_u8(out, 73) && push_u8(out, 137) && push_u8(out, match is_interleave { true -> 208, _ -> 192 })
+            && push_u8(out, 49) && push_u8(out, 201);
+        let loop_pos: u64 = out.len;
+        let ok_c0: bool = ok_init && emit_ch_copy(out, 0, 0, is_interleave);
+        let ok_c1: bool = ok_c0 && emit_ch_copy(out, 1, lanes, is_interleave);
+        let ok_c2: bool = ok_c1 && emit_ch_copy(out, 2, lanes + lanes, is_interleave);
+        let ok_c3: bool = ok_c2 && match ch == 4 {
+            true -> emit_ch_copy(out, 3, lanes + lanes + lanes, is_interleave),
+            _ -> true
+        };
+        // add r8, ch (49 83 C0 <ch>); inc rcx (48 FF C1); cmp rcx, lanes (48 83 F9 <lanes>)
+        let ok_step: bool = ok_c3
+            && push_u8(out, 73) && push_u8(out, 131) && push_u8(out, 192) && push_u8(out, ch)
+            && push_u8(out, 72) && push_u8(out, 255) && push_u8(out, 193)
+            && push_u8(out, 72) && push_u8(out, 131) && push_u8(out, 249) && push_u8(out, lanes);
+        let cur_len: u64 = out.len;
+        transition ok_step && cur_len <= 65534 {
+            true -> finish_jb(out, cur_len + 2, loop_pos),
+            _ -> false
+        }
+        machine finish_jb(out: @mutable OutputBuffer, next_pos: u64, loop_pos: u64) -> bool terminates? {
+            transition next_pos >= loop_pos && (next_pos - loop_pos) >= 1 && (next_pos - loop_pos) <= 128 {
+                true -> emit_jb(out, next_pos - loop_pos),
+                _ -> false
+            }
+        }
+        machine emit_jb(out: @mutable OutputBuffer, back: u64) -> bool
+        requires back >= 1, back <= 128 terminates? {
+            let rel8: u64 = 256 - back;
+            push_u8(out, 114) && push_u8(out, rel8 as u8) // jb rel8
+        }
+    }
+    machine emit_ch_copy(out: @mutable OutputBuffer, aos_off: u8, soa_off: u8, is_interleave: bool) -> bool terminates? {
+        transition is_interleave {
+            // SoA -> AoS: mov r9b, [rax + rcx + soa_off]; mov [r8 + aos_off], r9b
+            true -> (emit_soa_mem(out, 138, 8, soa_off) && emit_aos_mem(out, 136, aos_off)),
+            // AoS -> SoA: mov r9b, [r8 + aos_off]; mov [rdx + rcx + soa_off], r9b
+            _ -> (emit_aos_mem(out, 138, aos_off) && emit_soa_mem(out, 136, 10, soa_off))
+        }
+    }
+    machine emit_aos_mem(out: @mutable OutputBuffer, op: u8, disp: u8) -> bool terminates? {
+        transition disp == 0 {
+            true -> (push_u8(out, 69) && push_u8(out, op) && push_u8(out, 8)),
+            _ -> (push_u8(out, 69) && push_u8(out, op) && push_u8(out, 72) && push_u8(out, disp))
+        }
+    }
+    machine emit_soa_mem(out: @mutable OutputBuffer, op: u8, sib: u8, disp: u8) -> bool terminates? {
+        transition disp == 0 {
+            true -> (push_u8(out, 68) && push_u8(out, op) && push_u8(out, 12) && push_u8(out, sib)),
+            _ -> (push_u8(out, 68) && push_u8(out, op) && push_u8(out, 76) && push_u8(out, sib) && push_u8(out, disp))
+        }
+    }
+}
+
     machine dispatch(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, cur_blk: u64, ins: |fir|::Inst, abi: u8, sret_save_off: u64, call_sret_off: u64, cs_base_off: u64, out: @mutable OutputBuffer) -> bool terminates? {
         let vb: u64 = val_base(ir);
         let bty: u16 = match ins.type_id > |fir|::TY_QUAL_BASE || ins.type_id == |fir|::TY_U32_WRAP || ins.type_id == |fir|::TY_U64_WRAP {
@@ -4921,6 +5223,8 @@ machine emit_simd_op(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, in
             102 -> emit_simd_op(ir, out, vb, ins),                // OP_SIMD_UNOP
             103 -> emit_simd_op(ir, out, vb, ins),                // OP_SIMD_SHUFFLE
             104 -> emit_simd_op(ir, out, vb, ins),                // OP_SIMD_LANE
+            105 -> emit_simd_packed(out, vb, ins),                // OP_SIMD_PACKED
+            106 -> emit_simd_packed_mem(ir, out, vb, ins),        // OP_SIMD_PACKED_MEM
             110 -> emit_m16_op(ir, out, vb, ins),                 // OP_SELECT_MACHINE
             111 -> emit_m16_op(ir, out, vb, ins),                 // OP_CALL_INDIRECT
             112 -> emit_m16_op(ir, out, vb, ins),                 // OP_PACK_SOME

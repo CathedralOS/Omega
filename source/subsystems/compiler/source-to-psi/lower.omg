@@ -5092,6 +5092,10 @@ machine lookup_simd_packed_op(src: @[u8], s: u64, l: u64) -> u64 terminates? {
     let m48: [u8; 20] = "vdeinterleave4_u8x16";
     let m49: [u8; 18] = "vinterleave4_u8x16";
     let m50: [u8; 17] = "vinterleave4_u8x8";
+    let m56: [u8; 8]  = "vpcmpeqb";
+    let m57: [u8; 8]  = "vpcmpgtb";
+    let m58: [u8; 11] = "vpand_u8x16";
+    let m59: [u8; 9]  = "vpmovmskb";
     transition {
         span_eq(src, s, l, @m1[..])  -> |fir|::SIMD_PK_VPADDW,
         span_eq(src, s, l, @m2[..])  -> |fir|::SIMD_PK_VPSUBW,
@@ -5143,6 +5147,10 @@ machine lookup_simd_packed_op(src: @[u8], s: u64, l: u64) -> u64 terminates? {
         span_eq(src, s, l, @m48[..]) -> |fir|::SIMD_PK_VDEINTERLEAVE4_U8X16,
         span_eq(src, s, l, @m49[..]) -> |fir|::SIMD_PK_VINTERLEAVE4_U8X16,
         span_eq(src, s, l, @m50[..]) -> |fir|::SIMD_PK_VINTERLEAVE4_U8X8,
+        span_eq(src, s, l, @m56[..]) -> |fir|::SIMD_PK_VPCMPEQB,
+        span_eq(src, s, l, @m57[..]) -> |fir|::SIMD_PK_VPCMPGTB,
+        span_eq(src, s, l, @m58[..]) -> |fir|::SIMD_PK_VPAND_U8X16,
+        span_eq(src, s, l, @m59[..]) -> |fir|::SIMD_PK_VPMOVMSKB,
         _ -> 0
     }
 }
