@@ -151,7 +151,7 @@ impl<'a> ModuleDemand<'a> {
         // Build binds an entry per target, so a program that binds different
         // entries to different targets is asked on each for what any of
         // them reaches, until the entry of one target is selected here.
-        let roots = roster
+        let mut roots = roster
             .entries
             .iter()
             .map(|entry| {
@@ -168,7 +168,17 @@ impl<'a> ModuleDemand<'a> {
                         ]
                     })
             })
-            .collect::<Result<_, _>>()?;
+            .collect::<Result<Vec<_>, _>>()?;
+        for exported in &roster.exported_machines {
+            if let Some(machine) = elaboration
+                .machines
+                .iter()
+                .find_map(|(machine, symbol)| (*symbol == *exported).then_some(machine))
+                && !roots.contains(&machine)
+            {
+                roots.push(machine);
+            }
+        }
         Ok(Self {
             evidence,
             declared,

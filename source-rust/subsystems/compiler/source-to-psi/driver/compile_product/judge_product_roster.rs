@@ -184,6 +184,12 @@ pub(super) fn prepare_roster(
         // bound entries and arrivals, and settle supply from those entries.
         selected.extend(external_roots.iter().copied());
     }
+    let mut exported_machines = Vec::new();
+    for export in &pass.native_export_machines {
+        if !exported_machines.contains(&export.symbol) {
+            exported_machines.push(export.symbol);
+        }
+    }
     let mut roster = source_roster::SourceCompilationRoster {
         declaration_metadata,
         entries: external_roots,
@@ -194,6 +200,7 @@ pub(super) fn prepare_roster(
         supplies: Vec::new(),
         normalization: Default::default(),
         exported_data: Vec::new(),
+        exported_machines,
     };
     let preparation_compilation = roster.preparation_compilation()?;
     let mut details = if pass.timings.is_enabled() {
@@ -225,13 +232,18 @@ pub(super) fn prepare_roster(
     };
     let program = prepared.trees();
     if !pass.native_export_constants.is_empty() {
-        let (exported_data, _callback_roots) =
+        let (exported_data, callback_roots) =
             crate::compile_product::bindings::native_export_data::materialize_exported_constants(
                 program,
                 &pass.native_export_constants,
                 &pass.explicit_providers,
             )?;
         roster.exported_data = exported_data;
+        for callback in callback_roots {
+            if !roster.exported_machines.contains(&callback) {
+                roster.exported_machines.push(callback);
+            }
+        }
     }
     let specialized = pass.roots.specialized(&prepared)?;
     let root_bindings = if let Some(entry) = &specialized {

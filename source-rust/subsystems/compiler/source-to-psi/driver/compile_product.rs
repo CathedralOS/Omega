@@ -641,7 +641,12 @@ fn predicted_default_layouts(
     pass: &mut ProductSourcePass<'_, '_>,
     typed: &crate::source_state::TypedTrees,
 ) -> Result<Vec<provider_settlement::ChosenDefaultLayout>, Vec<Diagnostic>> {
-    let roots = program_roots(pass.roots.direct());
+    let mut roots = program_roots(pass.roots.direct());
+    for export in &pass.native_export_machines {
+        if !roots.contains(&export.symbol) {
+            roots.push(export.symbol);
+        }
+    }
     let targets = pass
         .inputs
         .targets

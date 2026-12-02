@@ -229,6 +229,22 @@ impl ProviderReach<'_> {
         selected_requirements: &[BoundaryMachineId],
         numeric_support: Option<&language_core::float_operations::NumericTargetCapabilities>,
     ) -> Result<ClosedLogicalProviderReach, Vec<Diagnostic>> {
+        let roots: Vec<MachineId> = entry.into_iter().collect();
+        self.close_roots_with_numeric_support(
+            target,
+            &roots,
+            selected_requirements,
+            numeric_support,
+        )
+    }
+
+    pub fn close_roots_with_numeric_support(
+        &self,
+        target: &str,
+        entry_roots: &[MachineId],
+        selected_requirements: &[BoundaryMachineId],
+        numeric_support: Option<&language_core::float_operations::NumericTargetCapabilities>,
+    ) -> Result<ClosedLogicalProviderReach, Vec<Diagnostic>> {
         let module = self.module;
         let program = match self.identity {
             Some(identity) => identity,
@@ -256,13 +272,17 @@ impl ProviderReach<'_> {
                     .reach(entry, Some(target))
                     .map_err(|error| vec![error])
             };
-            let (mut reached, mut invoked_machines) = match entry {
-                Some(entry) => {
-                    let reach = reach_from(entry)?;
-                    (reach.boundaries, reach.reached_machines)
+            let mut reached = Vec::new();
+            let mut invoked_machines = Vec::new();
+            for &root in entry_roots {
+                if invoked_machines.binary_search(&root).is_err() {
+                    let sub = reach_from(root)?;
+                    reached.extend(sub.boundaries);
+                    invoked_machines.extend(sub.reached_machines);
+                    invoked_machines.sort_unstable();
+                    invoked_machines.dedup();
                 }
-                None => (Vec::new(), Vec::new()),
-            };
+            }
             // Walk callback-free selected provider roots before those with
             // callable formals and accumulate reached machines, so a selected
             // provider called by another selected root (such as a physical
@@ -389,7 +409,7 @@ impl ProviderReach<'_> {
             }
             if next == bindings {
                 return Ok(ClosedLogicalProviderReach {
-                    entry,
+                    entry: entry_roots.first().copied(),
                     selected_requirements: selected_requirements.to_vec(),
                     selection: selected,
                     bindings,

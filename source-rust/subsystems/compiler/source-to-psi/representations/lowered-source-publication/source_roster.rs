@@ -129,6 +129,9 @@ pub struct SourceCompilationRoster {
     /// Target-scoped evaluated immutable `CLayout`/`LayoutStorage` data exports
     /// requested via `Build::export_native`, with `PrivateCallbackSlot` symbols.
     pub exported_data: Vec<PreparedExportedDataObject>,
+    /// Exported `BuildProduct::SharedLibrary` machines and `PrivateCallbackSlot`
+    /// callback targets whose calls must drive provider settlement alongside `entries`.
+    pub exported_machines: Vec<symbols::SymbolHandle>,
 }
 
 impl SourceCompilationRoster {

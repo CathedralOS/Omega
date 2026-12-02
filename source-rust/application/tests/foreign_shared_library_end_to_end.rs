@@ -839,3 +839,128 @@ machine build(builder: @mutable BuildPlan) {
         assert!(path.is_file(), "expected emitted library at {path:?}");
     }
 }
+
+#[test]
+fn shared_library_exported_machine_settles_default_providers() {
+    let project_dir = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "foreign-shared-library-default-providers-src",
+        false,
+    )
+    .expect("create source temp dir");
+    let main_source = r#"
+public machine init_dll() -> u8 reaches none {
+    1u8
+}
+
+public machine add_f32(a: f32, b: f32) -> f32 reaches none {
+    a + b
+}
+"#;
+    let build_source = r#"
+use {omega}/build/dependency.omg;
+use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/unsafe.omg as trust;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::SharedLibrary { name: "float_export_plugin" };
+    Build::enable_unsafe::<|trust|::RawMemoryRead>(builder);
+    let allowed: [BoundaryServiceReference; 1] = [Build::service::<|trust|::RawMemoryRead>(builder)];
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    _ = |dependency|::add(builder, system, @allowed[..]);
+    Build::export_native::<init_dll>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignExport::PeByName {
+            export: "init_dll",
+            section: "",
+        },
+    );
+    Build::export_native::<add_f32>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignExport::PeByName {
+            export: "add_f32",
+            section: "",
+        },
+    );
+    Build::export_native::<init_dll>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignExport::ElfVersioned {
+            symbol: "init_dll",
+            version: "",
+            section: "",
+        },
+    );
+    Build::export_native::<add_f32>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignExport::ElfVersioned {
+            symbol: "add_f32",
+            version: "",
+            section: "",
+        },
+    );
+}
+"#;
+    write_shared_library_project(project_dir.path(), main_source, build_source);
+
+    let win_out = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "foreign-shared-library-default-providers-win-out",
+        false,
+    )
+    .expect("create win out dir");
+    let dll_path = compile_shared_library(
+        project_dir.path(),
+        TargetProfile::WindowsX64,
+        win_out.path(),
+    )
+    .expect("compile windows_x86_64 shared library settling default float providers");
+    assert!(dll_path.is_file());
+
+    let lin_out = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "foreign-shared-library-default-providers-linux-out",
+        false,
+    )
+    .expect("create linux out dir");
+    let so_path =
+        compile_shared_library(project_dir.path(), TargetProfile::LinuxX64, lin_out.path())
+            .expect("compile linux_x86_64 shared library settling default float providers");
+    assert!(so_path.is_file());
+
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    {
+        use std::ffi::{CString, c_void};
+
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn LoadLibraryA(lp_lib_file_name: *const i8) -> *mut c_void;
+            fn GetProcAddress(h_module: *mut c_void, lp_proc_name: *const i8) -> *const c_void;
+            fn FreeLibrary(h_lib_module: *mut c_void) -> i32;
+        }
+
+        let dll_c = CString::new(dll_path.to_str().expect("utf-8 dll path")).expect("cstr");
+        let init_c = CString::new("init_dll").expect("cstr");
+        let add_c = CString::new("add_f32").expect("cstr");
+        unsafe {
+            let module = LoadLibraryA(dll_c.as_ptr());
+            assert!(
+                !module.is_null(),
+                "LoadLibraryA failed for {}",
+                dll_path.display()
+            );
+
+            let init_ptr = GetProcAddress(module, init_c.as_ptr());
+            assert!(!init_ptr.is_null(), "GetProcAddress(init_dll) failed");
+            let init_dll: extern "C" fn() -> u8 = std::mem::transmute(init_ptr);
+            assert_eq!(init_dll(), 1);
+
+            let add_ptr = GetProcAddress(module, add_c.as_ptr());
+            assert!(!add_ptr.is_null(), "GetProcAddress(add_f32) failed");
+            let add_f32: extern "C" fn(f32, f32) -> f32 = std::mem::transmute(add_ptr);
+            assert_eq!(add_f32(1.5, 2.25), 3.75);
+
+            assert_ne!(FreeLibrary(module), 0, "FreeLibrary failed");
+        }
+    }
+}
