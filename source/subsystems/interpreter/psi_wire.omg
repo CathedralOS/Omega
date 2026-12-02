@@ -801,20 +801,20 @@ public machine append_checked_ir_to_psi(ir: @|fir|::FlatIR, cs: @|chk|::CheckSta
         walk_blks(ir, m, 1)
     }
     machine walk_blks(ir: @|fir|::FlatIR, m: @mutable PsiModule, bi: u64) -> bool terminates? {
-        transition bi <= ir.block_count && bi < 128 {
+        transition bi <= ir.block_count && bi < 256 {
             true -> step_blk(ir, m, bi),
             _ -> finish_m(m)
         }
     }
     machine step_blk(ir: @|fir|::FlatIR, m: @mutable PsiModule, bi: u64) -> bool
-    requires bi < 128 terminates? {
+    requires bi < 256 terminates? {
         transition m.blk_count < 511 && m.op_count < 2048 {
             true -> emit_blk(ir, m, bi),
             _ -> fail_m(m, PSI_ERR_LIMIT)
         }
     }
     machine emit_blk(ir: @|fir|::FlatIR, m: @mutable PsiModule, bi: u64) -> bool
-    requires bi < 128, m.blk_count < 511, m.op_count < 2048 terminates? {
+    requires bi < 256, m.blk_count < 511, m.op_count < 2048 terminates? {
         let b: |fir|::Block = ir.blocks[bi];
         let bslot: u64 = m.blk_count + 1;
         let first_op: u64 = m.op_count + 1;
@@ -837,20 +837,20 @@ public machine append_checked_ir_to_psi(ir: @|fir|::FlatIR, cs: @|chk|::CheckSta
         walk_i(ir, m, bslot, first_i, cnt, 0)
         machine walk_i(ir: @|fir|::FlatIR, m: @mutable PsiModule, bslot: u64, first_i: u64, cnt: u64, off: u64) -> bool
         requires bslot < 512 terminates? {
-            transition first_i < 512 && off < cnt {
+            transition first_i < 1024 && off < cnt {
                 true -> check_i(ir, m, bslot, first_i, cnt, off),
                 _ -> true
             }
         }
         machine check_i(ir: @|fir|::FlatIR, m: @mutable PsiModule, bslot: u64, first_i: u64, cnt: u64, off: u64) -> bool
-        requires bslot < 512, first_i < 512 terminates? {
-            transition off < 512 - first_i {
+        requires bslot < 512, first_i < 1024 terminates? {
+            transition off < 1024 - first_i {
                 true -> step_i(ir, m, bslot, first_i, cnt, off),
                 _ -> true
             }
         }
         machine step_i(ir: @|fir|::FlatIR, m: @mutable PsiModule, bslot: u64, first_i: u64, cnt: u64, off: u64) -> bool
-        requires bslot < 512, first_i < 512, off < 512 - first_i terminates? {
+        requires bslot < 512, first_i < 1024, off < 1024 - first_i terminates? {
             transition process_one_inst(ir, m, bslot, first_i + off) {
                 true -> walk_i(ir, m, bslot, first_i, cnt, off + 1),
                 _ -> false
@@ -858,7 +858,7 @@ public machine append_checked_ir_to_psi(ir: @|fir|::FlatIR, cs: @|chk|::CheckSta
         }
     }
     machine process_one_inst(ir: @|fir|::FlatIR, m: @mutable PsiModule, bslot: u64, idx: u64) -> bool
-    requires bslot < 512, idx < 512 terminates? {
+    requires bslot < 512, idx < 1024 terminates? {
         let flags: u8 = ir.inst_flags[idx];
         transition (flags & |fir|::INST_ERASED) != 0 {
             true -> true,
@@ -985,27 +985,27 @@ public machine append_checked_ir_to_psi(ir: @|fir|::FlatIR, cs: @|chk|::CheckSta
         }
     }
     machine copy_ca(ir: @|fir|::FlatIR, m: @mutable PsiModule, fir_first: u64, n_args: u64, k: u64) -> bool terminates? {
-        transition k < n_args && k < 128 {
+        transition k < n_args && k < 512 {
             true -> step_ca(ir, m, fir_first, n_args, k),
             _ -> true
         }
     }
     machine step_ca(ir: @|fir|::FlatIR, m: @mutable PsiModule, fir_first: u64, n_args: u64, k: u64) -> bool
-    requires k < 128 terminates? {
-        transition fir_first < 128 && m.call_arg_count < 511 {
+    requires k < 512 terminates? {
+        transition fir_first < 512 && m.call_arg_count < 511 {
             true -> chk_ca(ir, m, fir_first, n_args, k),
             _ -> false
         }
     }
     machine chk_ca(ir: @|fir|::FlatIR, m: @mutable PsiModule, fir_first: u64, n_args: u64, k: u64) -> bool
-    requires k < 128, fir_first < 128, m.call_arg_count < 511 terminates? {
-        transition k < 128 - fir_first {
+    requires k < 512, fir_first < 512, m.call_arg_count < 511 terminates? {
+        transition k < 512 - fir_first {
             true -> do_ca(ir, m, fir_first, n_args, k),
             _ -> false
         }
     }
     machine do_ca(ir: @|fir|::FlatIR, m: @mutable PsiModule, fir_first: u64, n_args: u64, k: u64) -> bool
-    requires k < 128, fir_first < 128, k < 128 - fir_first, m.call_arg_count < 511 terminates? {
+    requires k < 512, fir_first < 512, k < 512 - fir_first, m.call_arg_count < 511 terminates? {
         let next_ca: u64 = m.call_arg_count + 1;
         m.call_args[next_ca] = ir.call_args[fir_first + k];
         m.call_arg_offs[next_ca] = (ir.call_arg_offs[fir_first + k] & 65535) as u16;
