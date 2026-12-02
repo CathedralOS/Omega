@@ -625,33 +625,25 @@ machine private_progress(src: @[u8], efid: u64, ens: u64, enl: u64, loaded: bool
     let mutable bodies: |progress|::Bodies;
     let mutable mt: |mono|::MonoTable;
     |mono|::reset_mono(@mutable mt);
-    walk(src, efid, ens, enl, loaded, ts, prog, ir, cs, @mutable bodies, @mutable mt, 1, 0, true)
-    machine walk(src: @[u8], efid: u64, ens: u64, enl: u64, loaded: bool, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, b: @mutable |progress|::Bodies, mt: @mutable |mono|::MonoTable, did: u64, root: u64, complete: bool) -> bool terminates? {
+    walk(src, efid, ens, enl, loaded, ts, prog, ir, cs, @mutable bodies, @mutable mt, 1, 0)
+    machine walk(src: @[u8], efid: u64, ens: u64, enl: u64, loaded: bool, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, b: @mutable |progress|::Bodies, mt: @mutable |mono|::MonoTable, did: u64, root: u64) -> bool terminates? {
         transition did <= prog.decl_count && did < 512 {
-            true -> one(src, efid, ens, enl, loaded, ts, prog, ir, cs, b, mt, did, root, complete),
-            _ -> finish(b, root, complete, cs)
+            true -> one(src, efid, ens, enl, loaded, ts, prog, ir, cs, b, mt, did, root),
+            _ -> |chk|::check_closed_progress(prog, b, root, cs)
         }
     }
-    machine one(src: @[u8], efid: u64, ens: u64, enl: u64, loaded: bool, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, b: @mutable |progress|::Bodies, mt: @mutable |mono|::MonoTable, did: u64, root: u64, complete: bool) -> bool
+    machine one(src: @[u8], efid: u64, ens: u64, enl: u64, loaded: bool, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, b: @mutable |progress|::Bodies, mt: @mutable |mono|::MonoTable, did: u64, root: u64) -> bool
     requires did < 512 terminates? {
         let d: |arena|::Decl = prog.decls[did];
         let body: bool = d.kind == |arena|::DECL_MACHINE && (d.flags & |arena|::FLAG_HAS_BODY) != 0 && !decl_is_generic_tpl(prog, did) && (!loaded || decl_is_user_pkg(prog, d));
-        let entry: bool = body && d.parent_decl == 0 && match loaded {
+        let entry: bool = body && match loaded {
             true -> decl_matches_entry(src, d, efid, ens, enl), _ -> is_main_decl_name(src, d.name_start, d.name_len)
         };
-        let next_root: u64 = match entry { true -> did, _ -> root };
-        let valid: bool = !body || (lower_decl_with_mono(src, prog, mt, did, ts, ir) && |chk|::check_for_progress_summary(prog, ir, cs));
-        match valid && body && ir.has_atomic_receiver { true -> { b.needed = true; }, _ -> {} };
-        let kept: bool = valid && complete && (!body || |progress|::retain(prog, ir, b));
+        let next_root: u64 = match { !entry -> root, root == 0 -> did, _ -> 512 };
+        let valid: bool = !body || (lower_decl_with_mono(src, prog, mt, did, ts, ir) && |chk|::check_and_retain_machine(prog, ir, b, cs));
         transition valid {
-            true -> walk(src, efid, ens, enl, loaded, ts, prog, ir, cs, b, mt, did + 1, next_root, kept), _ -> false
+            true -> walk(src, efid, ens, enl, loaded, ts, prog, ir, cs, b, mt, did + 1, next_root), _ -> false
         }
-    }
-    machine finish(b: @|progress|::Bodies, root: u64, complete: bool, cs: @mutable |chk|::CheckState) -> bool terminates? {
-        let result: |progress|::Result = match !complete && b.needed {
-            true -> |progress|::Result { error: |progress|::UNPROVED, pos: 0 }, _ -> |progress|::verify(b, root)
-        };
-        result.error == 0 || |chk|::refuse_progress(cs, result.error, result.pos)
     }
 }
 

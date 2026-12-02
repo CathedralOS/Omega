@@ -16,6 +16,7 @@ public data Bodies {
     args: [u64; 1024];
     arg_count: u64;
     needed: bool;
+    incomplete: bool;
 }
 
 public machine retain(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, bodies: @mutable Bodies) -> bool terminates? {
@@ -34,7 +35,6 @@ public machine retain(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, bodies: 
         b.params[did] = prog.decls[did].param_count;
         b.count = base + ir.inst_count;
         b.arg_count = args + ir.call_arg_count;
-        b.needed = b.needed || ir.has_atomic_receiver;
         parameters(ir, 1, b.params[did]) && copy_args(ir, b, args, 1) && instructions(prog, ir, b, base, args, 1)
     }
     machine parameters(ir: @|fir|::FlatIR, i: u64, n: u64) -> bool terminates? {
@@ -71,6 +71,8 @@ public machine retain(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, bodies: 
     machine instruction(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, b: @mutable Bodies, base: u64, args: u64, i: u64) -> bool
     requires i < 1024, base < 2048, i < 2048 - base, args < 1024 terminates? {
         let mutable op: |fir|::Inst = ir.insts[i];
+        // Erased proof operations cannot supply a runtime value or release.
+        match (ir.inst_flags[i] & |fir|::INST_ERASED) != 0 { true -> { op.op = |fir|::OP_NOP; }, _ -> {} };
         match {
             op.op == |fir|::OP_BRANCH -> { op.arg1 = target(ir, op.arg1, base); op.imm = target(ir, op.imm, base); },
             op.op == |fir|::OP_JUMP -> { op.arg0 = target(ir, op.arg0, base); },
@@ -185,6 +187,13 @@ machine store(op: |fir|::Inst, f: @mutable Frame, mem: @mutable Memory) -> bool 
     }
 }
 
+machine constant_word(op: |fir|::Inst) -> u64 terminates? {
+    let bits: u64 = match op.arg0 != 0 && op.imm > 0 { true -> ~(op.imm - 1), _ -> op.imm };
+    match |fir|::scalar_byte_size(op.type_id) {
+        1 -> bits & 255, 2 -> bits & 65535, 4 -> bits & 4294967295, _ -> bits
+    }
+}
+
 machine value_op(op: |fir|::Inst, f: @mutable Frame) -> bool terminates? {
     transition op.dst > 0 && op.dst < 1024 && op.arg0 < 1024 {
         true -> evaluate(op, f), _ -> false
@@ -194,7 +203,7 @@ machine value_op(op: |fir|::Inst, f: @mutable Frame) -> bool terminates? {
         let left: Value = f.vals[op.arg0];
         let right: Value = match op.arg1 < 1024 { true -> f.vals[op.arg1], _ -> scalar(0, false) };
         transition {
-            op.op == |fir|::OP_CONST_INT -> write(f, op.dst, scalar(op.imm, false)),
+            op.op == |fir|::OP_CONST_INT -> write(f, op.dst, scalar(constant_word(op), false)),
             op.op == |fir|::OP_READ && op.arg0 < 128 -> write(f, op.dst, place),
             (op.op == |fir|::OP_BORROW || op.op == |fir|::OP_BORROW_FIELD || op.op == |fir|::OP_REBORROW) && op.arg0 < 128 -> project(op, f, place),
             op.arg1 < 1024 && (op.op == |fir|::OP_CMP_EQ || op.op == |fir|::OP_CMP_NEQ) -> compare(op, f, left, right),
@@ -252,8 +261,12 @@ machine bind_args(b: @Bodies, op: |fir|::Inst, caller: @Frame, callee: @mutable 
     }
     machine save(b: @Bodies, op: |fir|::Inst, caller: @Frame, callee: @mutable Frame, i: u64, value: Value) -> bool
     requires i < 127 terminates? {
-        callee.places[i + 1] = value;
-        callee.inputs[i + 1] = value;
+        // A scalar argument is a snapshot. Only a fresh observation in this
+        // activation can establish that its recursive call waits for a change.
+        let mutable input: Value = value;
+        input.observed = false;
+        callee.places[i + 1] = input;
+        callee.inputs[i + 1] = input;
         bind_args(b, op, caller, callee, i + 1)
     }
 }
@@ -330,6 +343,8 @@ machine path(b: @Bodies, did: u64, pc: u64, stack: @mutable Frames, mem: @mutabl
         let mutable child: Frame;
         child.at_entry = mem.changed;
         let bound: bool = bind_args(b, op, @stack.rows[depth], @mutable child, 0);
+        // Re-entering on the same arguments repeats the observed branch if no
+        // private cell changed during this activation. Its other branch returns.
         let stuck: bool = bound && op.arg0 == did && stack.rows[depth].wait_branch && stack.rows[depth].at_entry == mem.changed
             && same_args(@stack.rows[depth], @child, 1, op.imm);
         stack.rows[depth + 1] = child;
