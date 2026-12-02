@@ -447,7 +447,7 @@ fn specialize_conformance(
             ))?
             .environment();
             let retained_scope = scope_env.retain(program).map_err(unserved)?;
-            let capture = program.prepare_conformance_application_capture(
+            let capture = program.prepare_conformance_application_capture_with_arguments(
                 template_symbol,
                 supplying_owner,
                 retained_scope,
