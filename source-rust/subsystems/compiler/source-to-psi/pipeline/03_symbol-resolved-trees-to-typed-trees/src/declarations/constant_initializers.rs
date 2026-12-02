@@ -793,19 +793,26 @@ mod tests {
 
     #[test]
     fn refuses_cyclic_and_undetermined_unannotated_constants() {
-        for source in [
-            "const first = second; const second = first; machine main() -> u8 { 0u8 }",
-            "const bad = 2u8 + 3u16; machine main() -> u8 { 0u8 }",
-            "const bad = [1, 2]; machine main() -> u8 { 0u8 }",
+        for (source, expected) in [
+            (
+                "const first = second; const second = first; machine main() -> u8 { 0u8 }",
+                diagnostics::TypingRefusalKind::ConstantInitializerInvalid,
+            ),
+            (
+                "const bad = 2u8 + 3u16; machine main() -> u8 { 0u8 }",
+                diagnostics::TypingRefusalKind::ConstantTypeUndetermined,
+            ),
+            (
+                "const bad = [1, 2]; machine main() -> u8 { 0u8 }",
+                diagnostics::TypingRefusalKind::ConstantTypeUndetermined,
+            ),
         ] {
             let resolved = crate::resolve_fixture(source);
             let error = crate::lower_symbol_resolved_trees(&resolved)
                 .expect_err(&format!("expected refusal for: {source}"));
             assert_eq!(
                 error.refusal_kind,
-                Some(diagnostics::RefusalKind::Typing(
-                    diagnostics::TypingRefusalKind::ConstantTypeUndetermined,
-                )),
+                Some(diagnostics::RefusalKind::Typing(expected)),
                 "{source}: got `{}`",
                 error.message
             );
