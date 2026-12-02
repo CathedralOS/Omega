@@ -14,16 +14,16 @@ public data Lattice {
 }
 
 public machine enumerate(lattice: @mutable Lattice) {
-    transition { _ -> capacity(lattice, 0, 1) }
+    transition { _ -> capacity(lattice, 0, 1 as u64 + |numeric_policy|::Trapping) }
     machine capacity(lattice: @mutable Lattice, position: u64, count: u64 in |numeric_policy|::Trapping) {
         transition position < lattice.sites {
             true -> capacity(lattice, position + 1, count * 2),
-            false -> configuration(lattice, 0, count)
+            false -> configuration(lattice, 0 as u64 + |numeric_policy|::Trapping, count)
         }
     }
     machine configuration(lattice: @mutable Lattice, code: u64 in |numeric_policy|::Trapping, count: u64 in |numeric_policy|::Trapping) {
         transition code < count {
-            true -> vertex(lattice, code, count, 0, 1, 0, 0, 0, 1),
+            true -> vertex(lattice, code, count, 0, 1 as u64 + |numeric_policy|::Trapping, 0 as u64 + |numeric_policy|::Trapping, 0 as u64 + |numeric_policy|::Trapping, 0 as u64 + |numeric_policy|::Trapping, 1 as u64 + |numeric_policy|::Trapping),
             false -> done()
         }
     }
@@ -51,7 +51,7 @@ public machine enumerate(lattice: @mutable Lattice) {
         let active_weight: u64 in |numeric_policy|::Trapping = weight * lattice.activity;
         transition bit == 1 {
             true -> active(lattice, code, count, position, divisor, occupied, previous, first, active_weight),
-            false -> vertex(lattice, code, count, position + 1, divisor * 2, occupied, 0, first, weight)
+            false -> vertex(lattice, code, count, position + 1, divisor * 2, occupied, 0 as u64 + |numeric_policy|::Trapping, first, weight)
         }
     }
     machine active(lattice: @mutable Lattice, code: u64 in |numeric_policy|::Trapping, count: u64 in |numeric_policy|::Trapping,
@@ -59,8 +59,8 @@ public machine enumerate(lattice: @mutable Lattice) {
                  previous: u64 in |numeric_policy|::Trapping, first: u64 in |numeric_policy|::Trapping, weight: u64 in |numeric_policy|::Trapping) {
         let bonded_weight: u64 in |numeric_policy|::Trapping = weight * lattice.bond;
         transition previous == 1 {
-            true -> vertex(lattice, code, count, position + 1, divisor * 2, occupied + 1, 1, first, bonded_weight),
-            false -> vertex(lattice, code, count, position + 1, divisor * 2, occupied + 1, 1, first, weight)
+            true -> vertex(lattice, code, count, position + 1, divisor * 2, occupied + 1, 1 as u64 + |numeric_policy|::Trapping, first, bonded_weight),
+            false -> vertex(lattice, code, count, position + 1, divisor * 2, occupied + 1, 1 as u64 + |numeric_policy|::Trapping, first, weight)
         }
     }
     machine close(lattice: @mutable Lattice, code: u64 in |numeric_policy|::Trapping, count: u64 in |numeric_policy|::Trapping,

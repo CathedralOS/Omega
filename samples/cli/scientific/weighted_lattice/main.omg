@@ -53,18 +53,18 @@ machine main() reaches |process_exit|::ProcessExit + |process_authority|::Standa
         |enumeration|::enumerate(@mutable lattice);
         |console|::Console::write_line("weighted_lattice v1");
         |numbers|::number_line("sites=", lattice.sites);
-        |numbers|::number_line("configurations=", lattice.configurations as u64);
-        |numbers|::number_line("Z=", lattice.partition as u64);
-        |numbers|::number_line("K numerator=", lattice.first as u64);
-        |numbers|::number_line("K2 numerator=", lattice.second as u64);
-        |numbers|::number_line("moment denominator=", lattice.partition as u64);
+        |numbers|::number_line("configurations=", lattice.configurations as - |numeric_policy|::Trapping);
+        |numbers|::number_line("Z=", lattice.partition as - |numeric_policy|::Trapping);
+        |numbers|::number_line("K numerator=", lattice.first as - |numeric_policy|::Trapping);
+        |numbers|::number_line("K2 numerator=", lattice.second as - |numeric_policy|::Trapping);
+        |numbers|::number_line("moment denominator=", lattice.partition as - |numeric_policy|::Trapping);
         |console|::Console::write_line("histogram: occupied weighted_count");
         transition { _ -> row(@lattice, 0) }
     }
     machine row(lattice: @|enumeration|::Lattice, occupied: u64) requires occupied < 9 {
         |numbers|::decimal(occupied);
         |console|::Console::write(" ");
-        |numbers|::decimal(lattice.histogram[occupied] as u64);
+        |numbers|::decimal(lattice.histogram[occupied] as - |numeric_policy|::Trapping);
         |console|::Console::write_line("");
         transition occupied < lattice.sites && occupied + 1 < 9 {
             true -> row(lattice, occupied + 1),
