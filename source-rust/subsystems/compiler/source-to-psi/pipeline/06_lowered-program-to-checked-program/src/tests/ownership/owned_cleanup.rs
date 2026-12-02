@@ -697,3 +697,116 @@ machine build_entry() {{
         "expected unconsumed linear refusal, got {linear:?}"
     );
 }
+
+#[test]
+fn anonymous_borrowed_projection_and_array_cleanup_agrees_with_negative_twin() {
+    let source = |seed_code: u64| {
+        format!(
+            r#"
+use {{omega}}/language/core/numeric_policy/numeric_policy.omg;
+data CapturedReceipt<'view> dropped by drop_captured_receipt {{ code: u64; counter: @'view mutable [u64; 1]; }}
+machine drop_captured_receipt(receipt: CapturedReceipt) requires receipt.code == 7 {{
+    let CapturedReceipt {{ code as _, counter }} = move receipt;
+    counter[0] = ((counter[0] as u64 + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping;
+}}
+data CapturedView<'borrow, 'view> {{ receipt: @'borrow CapturedReceipt<'view>; }}
+machine capture<'borrow, 'view>(receipt: @'borrow CapturedReceipt<'view>) -> CapturedView<'borrow, 'view> {{
+    CapturedView {{ receipt: receipt }}
+}}
+machine read_captured(receipt: @CapturedReceipt) -> u64 {{
+    transition receipt.counter[0] == 0 {{ true -> (receipt.code), false -> (0) }}
+}}
+data Receipt [linear] dropped by drop_receipt {{ code: u64; }}
+machine drop_receipt(receipt: Receipt) requires receipt.code == 7 {{ let Receipt {{ code as _ }} = move receipt; }}
+data Pair dropped by drop_pair {{ first: Receipt; second: Receipt; }}
+machine drop_pair(pair: Pair) requires pair.first.code == 7 && pair.second.code == 7 {{
+    let Pair {{ first as _, second as _ }} = move pair;
+}}
+machine inspect(receipt: @Receipt) -> u64 {{ receipt.code }}
+machine build_entry() -> u64 {{
+    let code: u64 = {seed_code};
+    let projected: u64 = inspect(@Pair {{ first: Receipt {{ code: 7 }}, second: Receipt {{ code: code }} }}.second);
+    let mutable direct_drops: [u64; 1] = [0];
+    let direct_code: u64 = capture(@CapturedReceipt {{ code: code, counter: @mutable direct_drops }}).receipt.code;
+    let mutable call_drops: [u64; 1] = [0];
+    let call_code: u64 = read_captured([capture(@CapturedReceipt {{ code: code, counter: @mutable call_drops }}).receipt][0]);
+    let indexed_code: u64 = inspect([Receipt {{ code: 7 }}, Receipt {{ code: code }}][1]);
+    transition projected == 7 && direct_code == 7 && call_code == 7 && indexed_code == 7
+        && direct_drops[0] == 1 && call_drops[0] == 1 {{
+        true -> (30u64),
+        _ -> (0u64)
+    }}
+}}
+"#
+        )
+    };
+
+    // Positive: code 7 proves every automatic cleanup precondition and runs
+    // statement-end cleanup before the drop counters are read.
+    let positive = crate::tests::build_purpose::judge_build(&source(7))
+        .expect("anonymous borrowed projection cleanup must reach the checker");
+    let RouteVerdict::Accepted(accepted) = positive else {
+        panic!("code 7 positive must be admitted: {positive:?}");
+    };
+    let publication = accepted.publish_invocation().unwrap();
+    let program =
+        terminal_interpreter::TerminalProgram::borrow(publication.artifact.view()).unwrap();
+    let mut instance = program.instantiate(Default::default()).unwrap();
+    let status = instance
+        .invoke(&mut terminal_work::WorkMeter::with_budget(10_000))
+        .unwrap();
+    assert!(
+        matches!(
+            status,
+            terminal_interpreter::TerminalExecutionStatus::Complete(
+                terminal_interpreter::TerminalExecutionResult::Scalar(
+                    terminal_interpreter::TerminalScalarValue::Integer {
+                        value: semantic_vocabulary::IntegerValue::Unsigned(30),
+                        ..
+                    }
+                )
+            )
+        ),
+        "expected 7+7+7+7+1+1 = 30 from Psi execution, got {status:?}"
+    );
+
+    // Negative twin 1: changing only `code` to 6 rejects at the pinned
+    // automatic cleanup `requires` obligations.
+    let negative = judged(&source(6)).expect("code 6 negative twin must reach the checker");
+    assert!(
+        matches!(
+            negative,
+            RouteVerdict::Rejected { ref unproved, .. }
+                if unproved
+                    .iter()
+                    .filter(|row| matches!(row.kind, ObligationKind::CallRequirement { clause: 0, .. }))
+                    .count()
+                    >= 2
+        ),
+        "expected code 6 cleanup requires refusals, got {negative:?}"
+    );
+
+    // Negative twin 2: a fixed array of linear elements without `dropped by`
+    // is still refused as unconsumed linear storage.
+    let undroppable_array = judged(
+        r#"
+data RawLinear [linear] { code: u64; }
+machine inspect(raw: @RawLinear) -> u64 { raw.code }
+machine build_entry() -> u64 {
+    inspect([RawLinear { code: 7 }][0])
+}
+"#,
+    );
+    let detail = match undroppable_array {
+        Err(crate::CompilationRefusal::Elaboration(refusal))
+        | Ok(RouteVerdict::FallBack(refusal)) => refusal.detail,
+        Ok(RouteVerdict::Rejected { violations, .. }) if !violations.is_empty() => {
+            violations[0].statement.clone()
+        }
+        other => panic!("expected unconsumed linear refusal, got {other:?}"),
+    };
+    assert!(
+        detail.contains("a linear value is still held"),
+        "expected unconsumed linear refusal, got {detail}"
+    );
+}

@@ -814,30 +814,72 @@ impl Program<'_> {
         expected: Option<ValueType>,
         source: SourceOrigin,
     ) -> Checked<Expression> {
+        let supplied = self.typed.expression_table.expression_handles(supplied);
         // A literal constructs the bare carrier, whatever its context
         // expects: a qualified destination then refuses the plain value.
-        let Some(ValueType::Record(array, _, regions)) = expected else {
-            return Err(refuse_at(
-                machine,
-                Unserved::Type("array literal without a closed contextual type"),
-            ));
-        };
-        let (element, qualification, extent) =
-            self.array_element(machine, crate::read::authority::Opened::constructing(array))?;
-        // An array value holds its elements' regions (`array_type`).
-        let element_regions = self.collection_element_regions(machine, array, regions, false)?;
-        let declared = crate::read::places::with_regions(
-            self.storage_value_type(machine, element, qualification)?,
-            element_regions,
-        );
-        let supplied = self.typed.expression_table.expression_handles(supplied);
-        if let CollectionExtent::Fixed(extent) = extent
-            && u64::try_from(supplied.len()).ok() != Some(extent)
-        {
-            return Err(refuse_at(machine, Unserved::Typing("array literal extent")));
-        }
-        let mut elements = Vec::with_capacity(supplied.len());
-        for handle in supplied {
+        let (array, regions, declared, mut elements, start_index) =
+            if let Some(ValueType::Record(array, _, regions)) = expected {
+                let (element, qualification, extent) = self
+                    .array_element(machine, crate::read::authority::Opened::constructing(array))?;
+                // An array value holds its elements' regions (`array_type`).
+                let element_regions =
+                    self.collection_element_regions(machine, array, regions, false)?;
+                let declared = crate::read::places::with_regions(
+                    self.storage_value_type(machine, element, qualification)?,
+                    element_regions,
+                );
+                if let CollectionExtent::Fixed(extent) = extent
+                    && u64::try_from(supplied.len()).ok() != Some(extent)
+                {
+                    return Err(refuse_at(machine, Unserved::Typing("array literal extent")));
+                }
+                (
+                    array,
+                    regions,
+                    declared,
+                    Vec::with_capacity(supplied.len()),
+                    0,
+                )
+            } else {
+                let Some(&first_handle) = supplied.first() else {
+                    return Err(refuse_at(
+                        machine,
+                        Unserved::Type("array literal without a closed contextual type"),
+                    ));
+                };
+                let first = self.expression(machine, slots, first_handle, None)?;
+                // Without an expected type, `observed` crosses a reference
+                // field or element to its referent; keep the descriptor itself
+                // as the array's element unless the source explicitly wrote `*`/`$`.
+                let first = match first.kind {
+                    ExpressionKind::Referent(inner)
+                        if !matches!(
+                            self.node(machine, first_handle)?,
+                            ExpressionNode::Unary(_)
+                        ) =>
+                    {
+                        *inner
+                    }
+                    _ => first,
+                };
+                let Some(first_type) = first.result else {
+                    return Err(refuse_at(
+                        machine,
+                        Unserved::Type("array literal without a closed contextual type"),
+                    ));
+                };
+                let (array, regions) = self.inferred_fixed_array_type(
+                    machine,
+                    first_type,
+                    u64::try_from(supplied.len()).map_err(|_| {
+                        refuse_at(machine, Unserved::Typing("array literal extent"))
+                    })?,
+                )?;
+                let mut elements = Vec::with_capacity(supplied.len());
+                elements.push(first);
+                (array, regions, first_type, elements, 1)
+            };
+        for handle in &supplied[start_index..] {
             let element = self.expression(machine, slots, *handle, Some(declared))?;
             if !self.agrees(element.result, Some(declared)) {
                 return Err(self.mistyped(
@@ -857,6 +899,72 @@ impl Program<'_> {
             result: Some(ValueType::Record(array, Qualification::NONE, regions)),
             source,
         })
+    }
+
+    fn inferred_fixed_array_type(
+        &mut self,
+        machine: MachineId,
+        value: ValueType,
+        length: u64,
+    ) -> Checked<(StructuralTypeId, crate::body::Regions)> {
+        let (element, qualification) = match value {
+            ValueType::Record(element, qualification, _) => (element, qualification),
+            ValueType::Scalar(scalar, qualification) if qualification.policy.is_none() => {
+                (self.plain_scalar_storage(machine, scalar)?, qualification)
+            }
+            _ => {
+                return Err(refuse_at(
+                    machine,
+                    Unserved::Type("array literal without a closed contextual type"),
+                ));
+            }
+        };
+        let extent = terminal_psi::ArrayExtent::Literal(length);
+        if let Some(&(_, _, _, id)) =
+            self.fixed_array_records
+                .iter()
+                .find(|(known_el, known_q, known_len, _)| {
+                    *known_el == element && *known_q == qualification && *known_len == extent
+                })
+        {
+            return Ok((id, value.regions()));
+        }
+        let shape = StorageShape::FixedArray {
+            element,
+            qualification,
+            length: extent,
+        };
+        let (multiplicity, element_identity) = {
+            let data = self.data_type(machine, element)?;
+            (data.multiplicity, data.identity.clone())
+        };
+        let constant_input_owner = self.storage_constant_input_owner(machine, &shape)?;
+        let identity = crate::read::places::storage_identity_for_inputs(
+            format!("array({element_identity},{length})"),
+            constant_input_owner,
+        );
+        let record_type = RecordType {
+            multiplicity,
+            cleanup: None,
+            identity,
+            shape,
+            requires: Vec::new(),
+            authored_layout: false,
+            has_erased_lifetimes: false,
+            erased: Vec::new(),
+        };
+        let source = RecordSource {
+            constant_input_owner,
+            declaration: SymbolHandle::invalid(),
+            cleanup: None,
+            application: None,
+            region_owner: SymbolHandle::invalid(),
+            fields: Vec::new(),
+            cases: Vec::new(),
+            erased: Vec::new(),
+        };
+        let id = self.push_record_row(record_type, source);
+        Ok((id, value.regions()))
     }
 
     pub(in crate::read) fn indexed(

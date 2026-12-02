@@ -246,17 +246,36 @@ impl BlockBindings {
                             &cleanup.subject,
                         )?;
                     } else {
-                        let owned = crate::engine::custody::validate_complete_affine_frontier(
-                            &types,
-                            &values,
-                            cases,
-                            &frontier,
-                            remaining_claims().map(|(_, claim)| claim),
-                            &cleanup.subject,
-                            cleanup.structural_type,
-                        )?;
-                        for entry in owned {
-                            frontier.discard(&entry)?;
+                        let decomposed_linear_component = !cleanup.subject.path.is_empty()
+                            && matches!(
+                                held.as_slice(),
+                                [(_, claim)]
+                                    if claim.path.is_empty()
+                                        && claim.multiplicity
+                                            == Some(StructuralMultiplicity::Linear)
+                            );
+                        let component = terminal_psi::StructuralAffineDiscard {
+                            place: cleanup.subject.place,
+                            path: cleanup.subject.path.clone(),
+                            structural_type: cleanup.structural_type,
+                        };
+                        if decomposed_linear_component
+                            && frontier.entries().any(|entry| entry == &component)
+                        {
+                            frontier.discard(&component)?;
+                        } else {
+                            let owned = crate::engine::custody::validate_complete_affine_frontier(
+                                &types,
+                                &values,
+                                cases,
+                                &frontier,
+                                remaining_claims().map(|(_, claim)| claim),
+                                &cleanup.subject,
+                                cleanup.structural_type,
+                            )?;
+                            for entry in owned {
+                                frontier.discard(&entry)?;
+                            }
                         }
                         for (id, _) in held {
                             removed_claims.insert(id, ())?;

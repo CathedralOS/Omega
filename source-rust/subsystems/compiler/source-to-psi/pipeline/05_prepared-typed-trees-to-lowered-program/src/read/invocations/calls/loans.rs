@@ -185,11 +185,18 @@ impl<'t> Program<'t> {
                 } else {
                     formal.access == ReferenceAccess::Shared && self.is_borrowed_view(expected)
                 };
+                let anonymous_producer = matches!(
+                    self.node(id, operand)?,
+                    ExpressionNode::StructLiteral(_)
+                        | ExpressionNode::ArrayLiteral(_)
+                        | ExpressionNode::Call(_)
+                        | ExpressionNode::ZeroValue(_)
+                );
                 let place = self.place(
                     id,
                     slots,
                     operand,
-                    retain_descriptor.then_some(expected),
+                    (retain_descriptor || anonymous_producer).then_some(expected),
                     if access == ReferenceAccess::Shared {
                         Access::Borrow
                     } else {
@@ -374,7 +381,15 @@ impl<'t> Program<'t> {
                 if access.is_exclusive() && lender.borrowed.is_none() && !lender.assignable {
                     return unserved("exclusive loan of an immutable binding");
                 }
-            } else if !(explicit && matches!(root.kind, ExpressionKind::OwnedTemporary { .. })) {
+            } else if matches!(root.kind, ExpressionKind::OwnedTemporary { .. }) {
+                if !explicit
+                    && !(formal.access == ReferenceAccess::Shared
+                        && formal.referent == crate::body::BorrowedReferent::Value
+                        && self.same_type(place.result, expected))
+                {
+                    return unserved("argument for a borrowed formal that is not a borrow");
+                }
+            } else {
                 // A reference produced here (including the inner @ in @@x) or a
                 // fresh structural call result (such as `@make_choice()`) has
                 // its own owned storage. Borrowing that complete value gives it

@@ -605,6 +605,27 @@ impl<'a> Analysis<'a> {
                 return Ok(());
             }
         }
+        if let StructuralTypeShape::FixedArray { element, length } = declaration.shape
+            && let Some(count) = length.literal()
+            && !declaration.owns_linear_claim
+        {
+            // Literal fixed arrays clean live elements in decreasing index
+            // order (ownership.md, "Construction and disposal order").
+            for index in (0..count).rev() {
+                let mut child_path = path.clone();
+                child_path.push(StructuralPathSegment::FixedIndex(index));
+                let child_region = region.view(&[Segment::FixedIndex(index)]);
+                self.dispose_components(
+                    place,
+                    element,
+                    &child_region,
+                    child_path,
+                    max_residuals,
+                    actions,
+                )?;
+            }
+            return Ok(());
+        }
         if region.mode != Mode::Components
             && (declaration.nominal_cleanup.is_some()
                 || declaration.multiplicity == terminal_psi::StructuralMultiplicity::Linear)
@@ -670,10 +691,16 @@ impl<'a> Analysis<'a> {
             .cloned()
             .ok_or(Error::malformed("missing affine owner"))?;
         let declaration = &self.types[index(info.structural_type.get())?];
+        let linear_whole_disposable = region.whole
+            && declaration.multiplicity == info.multiplicity
+            && (declaration.nominal_cleanup.is_some()
+                || (!declaration.owns_linear_claim
+                    && matches!(
+                        declaration.shape,
+                        StructuralTypeShape::FixedArray { length, .. } if length.literal().is_some()
+                    )));
         if (info.multiplicity != terminal_psi::StructuralMultiplicity::Linear
-            || (region.whole
-                && declaration.nominal_cleanup.is_some()
-                && declaration.multiplicity == info.multiplicity))
+            || linear_whole_disposable)
             && self.can_dispose(info.structural_type)?
         {
             return Ok(false);

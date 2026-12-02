@@ -644,6 +644,7 @@ impl<'a> Lowering<'a> {
             place_value_indices: std::collections::HashMap::new(),
             selected: Vec::new(),
             observed: Vec::new(),
+            statement_temporaries: Vec::new(),
             scalar_subjects: Vec::new(),
             slot_types: std::borrow::Cow::Borrowed(slot_types),
             slot_homes: &[],
@@ -1018,6 +1019,10 @@ struct Lowering<'a> {
     /// scalar payload field arrived as.
     selected: Vec<places::Chosen>,
     observed: Vec<places::Located>,
+    /// Anonymous `OwnedTemporary` roots materialized during the current
+    /// statement, in creation order, retired in reverse order when the
+    /// statement completes without retaining a reference into them.
+    statement_temporaries: Vec<PlaceId>,
     scalar_subjects: Vec<(
         arena::Handle<crate::source_state::expression::CompletedValueCapture>,
         ValueId,

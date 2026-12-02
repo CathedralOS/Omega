@@ -456,13 +456,32 @@ impl Program<'_> {
                     }
                     None => None,
                 };
-                let index = match index.result {
+                let index_ref = match index.result {
                     Some(operand) => {
                         self.structural_operator_operand_reference(machine, indexed.index, operand)?
                     }
                     None => None,
                 };
-                self.complete_builtin_operator(machine, owner, expression, &[collection, index])
+                // An unannotated fixed-array literal has no source type
+                // reference of its own; indexing it with an unqualified scalar
+                // uses the builtin fixed-array index operation.
+                let anonymous_fixed_array = collection.is_none()
+                    && matches!(
+                        base.result,
+                        Some(ValueType::Record(record, crate::body::Qualification::NONE, _))
+                            if matches!(
+                                self.records.get(record).map(|row| &row.shape),
+                                Some(crate::StorageShape::FixedArray { .. })
+                            )
+                    )
+                    && index.result.is_some_and(|ty| ty.qualification().is_none());
+                self.complete_operator(
+                    machine,
+                    owner,
+                    expression,
+                    &[collection, index_ref],
+                    anonymous_fixed_array,
+                )
             }
             (
                 ExpressionKind::Strict { left, right, .. }

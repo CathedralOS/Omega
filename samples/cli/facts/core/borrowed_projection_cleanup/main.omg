@@ -23,7 +23,7 @@ machine verify_captured(code: u64, counter: @[u64; 1]) crashes? Trap {
 data CapturedToken [linear] dropped by drop_captured_token { code: u64; }
 machine drop_captured_token(token: CapturedToken) requires token.code == 7 { let CapturedToken { code as _ } = move token; }
 data CapturedPair<'view> dropped by drop_captured_pair { first: CapturedToken; second: CapturedToken; counter: @'view mutable [u64; 1]; }
-machine drop_captured_pair(pair: CapturedPair) {
+machine drop_captured_pair(pair: CapturedPair) requires pair.first.code == 7 && pair.second.code == 7 {
     let CapturedPair { first as _, second as _, counter } = move pair;
     counter[0] = ((counter[0] as u64 + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping;
 }
