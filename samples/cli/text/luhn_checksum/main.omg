@@ -36,7 +36,8 @@ machine scan(digits: @[i32; 11], r: u64, sum: i32 in |numeric_policy|::Wrapping)
 requires r <= 10
 terminates by r {
     let d: i32 in |numeric_policy|::Wrapping = digits[r] as + |numeric_policy|::Wrapping;
-    let next: i32 in |numeric_policy|::Wrapping = sum + contribution(r, d);
+    let digit_sum: i32 in |numeric_policy|::Wrapping = contribution(r, d);
+    let next: i32 in |numeric_policy|::Wrapping = sum + digit_sum;
     transition r > 0 {
         true -> scan(digits, r - 1, next),
         false -> next
