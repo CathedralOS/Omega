@@ -14,10 +14,11 @@ into omitted checks or lowering them to native code.
 ## Exact selection
 
 The build vocabulary exposes exact named selections through
-`builder.optimizations.enable(...)`. The selection is duplicate-free,
-canonical, versioned, and identity-bearing. Human report emission is a separate
-explicit request. No target, environment variable, compiler default, build
-mode, or broad `O1`/`O2`/`O3` level implicitly enables an optimization.
+`builder.optimizations.enable(...)`. Each optimization has one stable canonical
+name, and a selection is duplicate-free and canonically ordered. Human report
+emission is a separate explicit request. No target, environment variable,
+compiler default, build mode, or broad `O1`/`O2`/`O3` level implicitly enables
+an optimization.
 
 Every optimization has exactly one phase owner. The complete selection projects
 into closed phase-local sets, one for each optimization phase the compiler
@@ -37,8 +38,8 @@ required architecture, and actual architecture on rejection. Independent rule
 validation checks applicability again. Custody coordinators consume the selected
 entry, not a duplicate name-to-rule table.
 
-Unknown selection or encoding versions, unsupported targets, and unsupported
-compositions reject rather than dropping a rule or guessing compatibility.
+Unknown optimization names, unsupported targets, and unsupported compositions
+reject rather than dropping a rule or guessing compatibility.
 Catalog presence is not evidence of universal program-shape or publication
 support. Mandatory normalization, legalization, allocation, and realization
 remain necessary whether or not optional profitability rewrites are selected.

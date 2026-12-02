@@ -18,6 +18,8 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 - **NEGATIVE-TWIN-REASONS.** (covers **REQUIRES-UNIFICATION**) Make each maintained negative program reach its pinned obligation and reject there. Start with a failing positive/negative pair and preserve its input difference and expected diagnostic.
 
+- **OPTIMIZATION-SELECTION-CLEANUP.** Drop the `V1` suffix from all backend optimization rule names and delete the unused `OMGOPT\0\0` selection wire codec (`SELECTION_ENCODING_VERSION`, `encode`, `decode`, `SelectionDecodeError`, and its codec-version tests) in [optimization-selections](source-rust/subsystems/compiler/foundation/optimization-selections/src/lib.rs) and [rules.md](source-rust/subsystems/compiler/foundation/optimization-selections/rules.md). Keep one stable canonical name per optimization (upgrading passes in place) and represent in-process backend selections as a plain canonical set without versioned wire serialization. Acceptance: no optimization rule name ends in `V1`, `OMGOPT\0\0` and `SELECTION_ENCODING_VERSION` / `SelectionDecodeError` are deleted from `optimization-selections`, and affected compiler tests pass.
+
 ## Immediate product closure
 
 - **SAMPLE-CORPUS.** (covers **CANARY-CORPUS**, **SQUALR-HEADLESS**, **MACOS-APPLICATION-PUBLICATION**) Run the release programs, [Squalr](samples/apps/README.md) and [macOS application bundles](wiki/spec/build/macos_application.md) under the [release matrix](wiki/drafts/reference/rust_compiler_completion.md#release-matrix).
