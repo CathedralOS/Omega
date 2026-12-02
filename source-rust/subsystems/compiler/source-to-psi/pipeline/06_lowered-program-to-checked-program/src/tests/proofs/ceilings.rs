@@ -667,10 +667,10 @@ blocks?
 
 {
     blocks? helper()
-    machine helper() -> u32 {
+    machine helper() -> u32 blocks? {
         transition true { true -> blocks? sibling(), false -> 0u32 }
     }
-    machine sibling() -> u32 {
+    machine sibling() -> u32 blocks? {
         blocks? Selected::wait()
     }
 }
@@ -787,10 +787,7 @@ blocks?
 
     // Remove only the caller's permission; both actual call acknowledgements
     // and the originating record requirement remain unchanged.
-    let denied = SOURCE.replace(
-        "reaches Output\nblocks\ncrashes none\nterminates\n{",
-        "reaches Output\nblocks false\ncrashes none\nterminates\n{",
-    );
+    let denied = SOURCE.replace("reaches Output\nblocks?\n\n{", "reaches Output\n\n{");
     assert_ne!(denied, SOURCE);
     let source = typed(&denied);
     let mut form = crate::lowering::elaborate_generic(&source, entry(&source)).unwrap();

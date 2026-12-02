@@ -159,15 +159,18 @@ fn an_unsigned_remainder_is_below_a_positive_divisor() {
 fn policy_remainder_is_below_its_own_positive_unsigned_divisor() {
     for policy in ["Wrapping", "Saturating"] {
         let source = format!(
-            "machine sample(a: u32 in {policy}, divisor: u32 in {policy}, other: u32) -> u32
-             requires divisor > 0 ensures result < divisor {{
-                 let dividend: u32 in {policy} = a + 3u32;
-                 transition {{ _ -> ((dividend % divisor) as u32) }}
+            "use {{omega}}/language/core/numeric_policy/numeric_policy.omg;
+             machine sample(a: u32 in |numeric_policy|::{policy}, divisor: u32 in |numeric_policy|::{policy}, other: u32) -> u32
+             requires (divisor as - |numeric_policy|::{policy}) > 0 ensures result < (divisor as - |numeric_policy|::{policy}) {{
+                 let dividend: u32 in |numeric_policy|::{policy} = a + 3u32;
+                 transition {{ _ -> ((dividend % divisor) as - |numeric_policy|::{policy}) }}
              }}"
         );
         for relation in ["<", "<="] {
-            let expected =
-                source.replace("result < divisor", &format!("result {relation} divisor"));
+            let expected = source.replace(
+                &format!("result < (divisor as - |numeric_policy|::{policy})"),
+                &format!("result {relation} (divisor as - |numeric_policy|::{policy})"),
+            );
             let accepted = crate::tests::entryless::judged(&expected, false);
             assert!(
                 matches!(accepted, RouteVerdict::Accepted(_)),
@@ -175,7 +178,10 @@ fn policy_remainder_is_below_its_own_positive_unsigned_divisor() {
             );
         }
 
-        let foreign = source.replace("ensures result < divisor", "ensures result < other");
+        let foreign = source.replace(
+            &format!("ensures result < (divisor as - |numeric_policy|::{policy})"),
+            "ensures result < other",
+        );
         let unproved = match crate::tests::entryless::judged(&foreign, false) {
             RouteVerdict::Rejected { unproved, .. } | RouteVerdict::Incomplete(unproved) => {
                 unproved

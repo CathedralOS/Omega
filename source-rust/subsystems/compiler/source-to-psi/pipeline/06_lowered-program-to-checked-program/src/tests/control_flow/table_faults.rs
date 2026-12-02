@@ -616,10 +616,7 @@ fn an_invocation_row_for_a_call_the_machine_does_not_make_is_refused() {
             requirements: Vec::new(),
         });
     });
-    assert_refused(
-        verdict,
-        "an invocation row restates no call of this machine",
-    );
+    assert_refused(verdict, "a call does not have exactly one invocation row");
 }
 
 #[test]
@@ -1243,10 +1240,7 @@ fn an_initial_content_with_a_cyclic_owner_is_refused() {
             segment,
         };
     });
-    assert_refused(
-        verdict,
-        "a place row is not the projection its parent lists",
-    );
+    assert_refused(verdict, "a storage snapshot names no structural root");
 }
 
 #[test]

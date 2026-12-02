@@ -43,7 +43,7 @@ machine main() crashes? Trap {
         true -> finish(bytes, alignment),
         _ -> bad()
     }
-    machine finish(bytes: u64, alignment: u64) {
+    machine finish(bytes: u64, alignment: u64) crashes? Trap {
         let padding_extent: u64 = bytes - alignment;
         transition padding_extent == 8 {
             true -> done(),
@@ -51,5 +51,5 @@ machine main() crashes? Trap {
         }
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

@@ -155,23 +155,46 @@ fn the_boundary_and_declaration_keep_the_same_input_and_result_content() {
 }
 
 fn with_content(source: &str) -> crate::source_state::TypedTrees {
+    const ACCESS: &str =
+        include_str!("../../../../../../../../../source/library/core/access/access.omg");
     const CONTENT: &str =
         include_str!("../../../../../../../../../source/library/core/content.omg");
+    const DEVICE: &str = include_str!("../../../../../../../../../source/library/core/device.omg");
+    const DROP: &str = include_str!("../../../../../../../../../source/library/core/drop.omg");
+    const EXTENT: &str = include_str!("../../../../../../../../../source/library/core/extent.omg");
+    const FOUNDATION: &str =
+        include_str!("../../../../../../../../../source/library/core/foundation.omg");
+    const LAYOUT: &str = include_str!("../../../../../../../../../source/library/core/layout.omg");
     const NAT: &str = include_str!("../../../../../../../../../source/library/core/nat.omg");
+    const OPTION: &str = include_str!("../../../../../../../../../source/library/core/option.omg");
+    const REFLECT: &str =
+        include_str!("../../../../../../../../../source/library/core/reflect/reflect.omg");
+    const RUN: &str = include_str!("../../../../../../../../../source/library/core/run.omg");
     const ALGEBRA: &str =
         include_str!("../../../../../../../../../source/library/core/algebra.omg");
-    frontier_with_core(
+    let mut typed = frontier_with_core(
         source,
         "machine builder() {}",
         DependencyScope::Product,
         &[
+            ("access/access.omg", "AccessPolicy", ACCESS),
             ("content.omg", "Content", CONTENT),
             ("content.omg", "CountedQuantity", CONTENT),
             ("content.omg", "IntervalSet", CONTENT),
+            ("device.omg", "DeviceMemory", DEVICE),
+            ("drop.omg", "Drop", DROP),
+            ("extent.omg", "Extent", EXTENT),
+            ("foundation.omg", "Identity", FOUNDATION),
+            ("layout.omg", "IssuedBy", LAYOUT),
             ("nat.omg", "Nat", NAT),
+            ("option.omg", "Optional", OPTION),
+            ("reflect/reflect.omg", "Callable", REFLECT),
+            ("run.omg", "Run", RUN),
             ("algebra.omg", "CommutativeSemiring", ALGEBRA),
         ],
-    )
+    );
+    crate::tests::boundary_calls::populate_issued_by_plans(&mut typed).unwrap();
+    typed
 }
 
 #[test]

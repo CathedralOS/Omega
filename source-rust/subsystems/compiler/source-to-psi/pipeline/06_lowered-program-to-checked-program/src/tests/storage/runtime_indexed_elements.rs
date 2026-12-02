@@ -14,8 +14,9 @@ use crate::tests::build_purpose::judge_build;
 use crate::tests::*;
 
 const DATA: &str = r#"
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Kind { case First; case Second; }
-data Table { reports: u8 in Saturating; selected: [u8 in Saturating; 4]; }
+data Table { reports: u8 in |numeric_policy|::Saturating; selected: [u8 in |numeric_policy|::Saturating; 4]; }
 machine keep(table: Table) { }
 "#;
 
@@ -53,7 +54,7 @@ machine count(table: @mutable Table, kind: Kind) {{
     let slot: u64 = slot_of(kind);
     table.selected[slot] = table.selected[slot] + 1;
 }}
-machine read(table: @Table, kind: Kind) -> u8 in Saturating {{
+machine read(table: @Table, kind: Kind) -> u8 in |numeric_policy|::Saturating {{
     let slot: u64 = slot_of(kind);
     table.selected[slot]
 }}
@@ -78,7 +79,7 @@ fn an_element_chosen_at_run_time_is_read_and_written_through_a_lent_record() {
             3,
             "machine build_entry(kind: Kind) {
     let table: Table;
-    let seen: u8 in Saturating = read(@table, kind);
+    let seen: u8 in |numeric_policy|::Saturating = read(@table, kind);
 }"
         )),
         "accepted"
@@ -109,7 +110,7 @@ machine build_entry(kind: Kind) {{
     let table: Table;
     keep(table);
     let slot: u64 = slot_of(kind);
-    let seen: u8 in Saturating = table.selected[slot];
+    let seen: u8 in |numeric_policy|::Saturating = table.selected[slot];
 }}
 "#
     ));

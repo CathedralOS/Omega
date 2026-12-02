@@ -196,11 +196,10 @@ fn a_sum_of_bounded_terms_proves_the_packed_call_requirement() {
     assert_kernel_accepted(&elaboration, 1, obligation, evidence);
 
     // If count can reach 10, the caller permits 9 + 10 * 10 = 109.
-    // Failure to bound this compound expression is reported as incomplete.
     let (elaboration, result) = requirement_of(machines(10));
     let verdict = verdicts(&elaboration, &result, 1, requirement)[0].1;
-    assert_eq!(cause_of(verdict), UnprovedCause::NoRuleForGoalForm);
-    let RouteVerdict::Incomplete(unproved) = judge(lower(machines(10))).unwrap() else {
+    assert_eq!(cause_of(verdict), UnprovedCause::NoDerivation);
+    let RouteVerdict::Rejected { unproved, .. } = judge(lower(machines(10))).unwrap() else {
         panic!("the caller's bounds do not establish the packed requirement");
     };
     assert_eq!(unproved.len(), 1);

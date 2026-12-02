@@ -496,6 +496,20 @@ impl Signature {
             ValueType::Record(record, _, _) => StaticValueType::Record(record),
             ValueType::Rigid(rigid) => StaticValueType::Rigid(rigid),
         };
+        let ensures = terminal_codec::contract_forms::clauses(
+            self.ensures
+                .iter()
+                .filter(|clause| {
+                    !matches!(
+                        clause,
+                        semantic_vocabulary::Proposition::ContentConservation(_)
+                    )
+                })
+                .cloned()
+                .collect(),
+            terminal_codec::contract_forms::RepeatedClauses::Merge,
+        )
+        .unwrap_or_else(|_| self.ensures.clone());
         StaticSignature {
             parameters: self.parameters.iter().copied().map(carrier).collect(),
             erased: self.erased.clone(),
@@ -509,7 +523,7 @@ impl Signature {
                 .collect(),
             result: self.result.map(carrier),
             requires: self.requires.clone(),
-            ensures: self.ensures.clone(),
+            ensures,
             crashes: self.crashes.clone(),
         }
     }

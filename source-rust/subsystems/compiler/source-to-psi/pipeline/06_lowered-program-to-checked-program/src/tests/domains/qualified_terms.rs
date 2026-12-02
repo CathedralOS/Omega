@@ -776,16 +776,21 @@ fn a_mutable_reference_that_keeps_its_domain_checks_each_store() {
     };
     let at_limit = invocation(&program(100)).unwrap();
     assert!(
-        at_limit
+        !at_limit
             .module
             .types
             .scalar_qualifications
-            .primitives
-            .iter()
-            .any(|home| {
-                home.value_type.qualifications
-                    != semantic_vocabulary::ScalarQualificationSetId::ZERO
-            })
+            .domains
+            .is_empty()
+            && at_limit
+                .module
+                .types
+                .structural_types
+                .iter()
+                .any(|ty| matches!(
+                    ty.shape,
+                    terminal_psi::StructuralTypeShape::PrimitiveScalar(_)
+                ))
     );
     let accepted = judge(Ok(at_limit)).unwrap();
     assert!(
@@ -806,7 +811,7 @@ fn mutable_scalar_domain_removal_keeps_its_reference_type() {
     let text = format!(
         r#"
 {DOMAIN}
-machine clear(value: @mutable i64) {{ value = 0; }}
+machine clear(value: @mutable i64) {{ $value = 0; }}
 machine borrow_remove(value: @mutable i64 in Classified) {{ clear(value as -Classified); }}
 machine entry() {{
     let mutable handle: i64 in Classified = issue(7);
@@ -843,13 +848,12 @@ machine entry() {{
             ..
         }
     ));
-    // Qualified scalar loans remain unsupported before this body is read.
-    // This case checks its reference type, not restoration of the predicate.
-    let refused = invocation(&text).unwrap_err();
-    assert_eq!(refused.reason, RefusalReason::Unsupported);
+    // Dropping a restricted scalar domain from a mutable reference and writing
+    // through it without re-establishing Classified must be refused.
+    let verdict = judge(invocation(&text));
     assert!(
-        refused.detail.contains("reference to a qualified scalar"),
-        "{refused:?}"
+        !matches!(verdict, Ok(RouteVerdict::Accepted(_))),
+        "unrestored removal of Classified on a mutable scalar reference must not be accepted: {verdict:?}"
     );
 }
 

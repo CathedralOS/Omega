@@ -560,14 +560,37 @@ impl<'a> Prover<'a> {
                     }
                 }
                 // `a % d < d` for an unsigned remainder when `0 < d`.
-                Proposition::Equal(output, expression)
-                    if output == at && expression.integer_remainder_operands().is_some() =>
+                // Applies uniformly to operation axioms and call-ensures/contract
+                // equalities (such as `Wrapping::rem_u32` and `Saturating::rem_u32`).
+                Proposition::Equal(left_side, right_side)
+                    if (left_side == at && right_side.integer_remainder_operands().is_some())
+                        || (right_side == at
+                            && left_side.integer_remainder_operands().is_some()) =>
                 {
-                    if let Some(axiom) = axiom
+                    let (expression, reverse) = if left_side == at {
+                        (right_side, false)
+                    } else {
+                        (left_side, true)
+                    };
+                    if let Some(axiom) = axiom.filter(|_| !reverse)
                         && let Some((divisor, below)) =
-                            self.remainder_below_divisor(Some(axiom), output, expression)
+                            self.remainder_below_divisor(Some(axiom), at, expression)
                     {
                         steps.push((divisor, below, true));
+                    } else if let Some((divisor, expr_below)) =
+                        self.remainder_below_divisor(None, expression, expression)
+                    {
+                        let eq = self.facts[index].proof(&self.facts);
+                        let weakened = if reverse {
+                            flip(eq).and_then(weaken)
+                        } else {
+                            weaken(eq)
+                        };
+                        if let Ok(at_le_expr) = weakened
+                            && let Ok(chained) = chain(at_le_expr, expr_below)
+                        {
+                            steps.push((divisor, chained, true));
+                        }
                     }
                 }
                 // `a & b <= a` and `a & b <= b` whenever the kernel's pointwise

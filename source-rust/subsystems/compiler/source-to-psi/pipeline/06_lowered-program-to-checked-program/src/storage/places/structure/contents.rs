@@ -643,6 +643,42 @@ impl crate::Bindings for EntryOwner<'_, '_> {
         self.observation(&self.beneath(root, path)?, scalar_type)
     }
 
+    fn structural_read(
+        &mut self,
+        root: PlaceId,
+        path: &[semantic_vocabulary::ScalarReadProjection],
+        ty: ScalarType,
+    ) -> Result<ScalarTerm, crate::Unbound> {
+        let mut actual = self.beneath(root, &[])?;
+        let entry = ProgramPoint::BlockEntry(self.storage.lowered.entry);
+        for step in path {
+            let segment = match step {
+                semantic_vocabulary::ScalarReadProjection::Static(segment) => {
+                    actual = extended(actual, std::slice::from_ref(segment))?;
+                    continue;
+                }
+                semantic_vocabulary::ScalarReadProjection::Referent => Segment::Referent,
+                semantic_vocabulary::ScalarReadProjection::Extent => Segment::Extent,
+                semantic_vocabulary::ScalarReadProjection::Alignment => {
+                    return Err(crate::Unbound::Unsupported(
+                        "location alignment has no scalar storage cell",
+                    ));
+                }
+                semantic_vocabulary::ScalarReadProjection::Index(term) => {
+                    super::super::reads::read_selectors::index_segment(
+                        self.storage,
+                        self.tables,
+                        &actual,
+                        term,
+                        entry,
+                    )?
+                }
+            };
+            actual.segments.push(segment);
+        }
+        self.observation(&actual, ty)
+    }
+
     fn extent(
         &mut self,
         root: PlaceId,
