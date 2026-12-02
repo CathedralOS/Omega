@@ -282,8 +282,12 @@ fn prepare_one_applied_implementation_argument(
         .ok_or_else(|| unserved("applied implementation has no complete trait scope"))?
         .environment();
     let scope = scope_env.retain(program).map_err(unserved)?;
-    let record =
-        program.prepare_conformance_application_capture(declaration, owner, scope, &static_arg)?;
+    let record = program.prepare_conformance_application_capture_from_argument(
+        declaration,
+        owner,
+        scope,
+        &static_arg,
+    )?;
     prepare_conformance_capture_bodies(
         program,
         owner,

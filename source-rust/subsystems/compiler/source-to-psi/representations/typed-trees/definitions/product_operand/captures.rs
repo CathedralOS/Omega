@@ -35,12 +35,17 @@ impl TypedTrees {
         let owner = selected.owner;
         let scope = selected.scope;
         let argument = selected.argument.clone();
-        self.prepare_conformance_application_capture(declaration, owner, scope, &argument)
+        self.prepare_conformance_application_capture_from_argument(
+            declaration,
+            owner,
+            scope,
+            &argument,
+        )
     }
 
     /// Bind an applied implementation's own static parameters and produce its
     /// closed conformance capture record, ready for body preparation.
-    pub fn prepare_conformance_application_capture(
+    pub fn prepare_conformance_application_capture_from_argument(
         &mut self,
         declaration: symbols::SymbolHandle,
         owner: symbols::SymbolHandle,
