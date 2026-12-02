@@ -2204,6 +2204,7 @@ machine check_add_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |f
         let in_range: bool = erased || exact_safe;
         transition {
             cs.val_known[a0] != 1 || cs.val_known[a1] != 1 -> reject(cs, CHK_BAD_IR, idx, ins.src_tok),
+            ins.imm == |fir|::ARITH_WRAP && exact_safe -> commit(ir, dst, a0, a1, lo0, lo1, hi1, rlo.val, rhi_val, cs),
             ins.imm == |fir|::ARITH_WRAP -> set_val_bounds(dst, cmin, cmax, cs),
             ins.imm == |fir|::ARITH_SAT -> do_sat(dst, cmin, cmax, rlo, rhi_ok, rhi_val, cs),
             ins.imm == |fir|::ARITH_TRAP -> do_trap(dst, cmin, cmax, rlo, rhi_ok, rhi_val, exact_safe, idx, ins.src_tok, cs),
@@ -2339,6 +2340,7 @@ machine check_sub_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |f
         let in_range: bool = erased || exact_safe;
         transition {
             cs.val_known[a0] != 1 || cs.val_known[a1] != 1 -> reject(cs, CHK_BAD_IR, idx, ins.src_tok),
+            ins.imm == |fir|::ARITH_WRAP && exact_safe -> commit(dst, a0, lo1, rlo.val, rhi.val, cs),
             ins.imm == |fir|::ARITH_WRAP -> set_val_bounds(dst, cmin, cmax, cs),
             ins.imm == |fir|::ARITH_SAT -> do_sat(dst, cmin, cmax, rlo, rhi, cs),
             ins.imm == |fir|::ARITH_TRAP -> do_trap(dst, cmin, cmax, rlo, rhi, exact_safe, idx, ins.src_tok, cs),
@@ -2396,6 +2398,7 @@ machine check_neg_inst(prog: @|arena|::ProgramArena, ins: |fir|::Inst, idx: u64,
         };
         transition {
             cs.val_known[a0] != 1 -> reject(cs, CHK_BAD_IR, idx, ins.src_tok),
+            ins.imm == |fir|::ARITH_WRAP && exact_safe -> set_val_bounds(dst, rlo.val, rhi.val, cs),
             ins.imm == |fir|::ARITH_WRAP -> set_val_bounds(dst, cmin, cmax, cs),
             ins.imm == |fir|::ARITH_SAT && !is_sig -> set_val_bounds(dst, z, z, cs),
             ins.imm == |fir|::ARITH_SAT -> do_sat(dst, cmin, cmax, rlo, rhi, cs),
@@ -2588,28 +2591,33 @@ machine check_cmp_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @muta
         let is_sl: bool = ir.vals[a0].type_id == |fir|::TY_SLICE || ir.vals[a1].type_id == |fir|::TY_SLICE;
         let is_flt: bool = |fir|::is_float_type(ir.vals[a0].type_id) || |fir|::is_float_type(ir.vals[a1].type_id);
         let same: bool = !is_sl && !is_flt && same_val_source(ir, a0, a1);
+        let has_rel: bool = cs.rel_count > 0 || cs.rel_le_count > 0;
+        let rel_lt_01: bool = has_rel && has_rel_lt(ir, cs, a0, a1);
+        let rel_lt_10: bool = has_rel && has_rel_lt(ir, cs, a1, a0);
+        let rel_le_01: bool = cs.rel_le_count > 0 && has_rel_le(ir, cs, a0, a1);
+        let rel_le_10: bool = cs.rel_le_count > 0 && has_rel_le(ir, cs, a1, a0);
         let op: u8 = ins.op;
         let always_t: bool = match is_sl || is_flt {
             true -> false,
             _ -> match op {
-                8  -> (sm_le(hi0, lo1) || same || (cs.rel_le_count > 0 && has_rel_le(ir, cs, a0, a1)) || (cs.rel_count > 0 && has_rel_lt(ir, cs, a0, a1))), // OP_CMP_LE
-                7  -> (sm_lt(hi0, lo1) || ((cs.rel_count > 0 || cs.rel_le_count > 0) && has_rel_lt(ir, cs, a0, a1))),                                      // OP_CMP_LT
-                9  -> (same || (sm_eq(lo0, hi0) && sm_eq(lo1, hi1) && sm_eq(lo0, lo1))),                                                                  // OP_CMP_EQ
-                10 -> (sm_lt(hi0, lo1) || sm_lt(hi1, lo0)),                                                                                               // OP_CMP_NEQ
-                28 -> (cs.val_lo[a0] == 1 && cs.val_hi[a0] == 1 && cs.val_lo[a1] == 1 && cs.val_hi[a1] == 1),                                             // OP_LOG_AND
-                29 -> ((cs.val_lo[a0] == 1 && cs.val_hi[a0] == 1) || (cs.val_lo[a1] == 1 && cs.val_hi[a1] == 1)),                                         // OP_LOG_OR
+                8  -> (sm_le(hi0, lo1) || same || rel_le_01 || rel_lt_01),                                                // OP_CMP_LE
+                7  -> (sm_lt(hi0, lo1) || rel_lt_01),                                                                     // OP_CMP_LT
+                9  -> (same || (sm_eq(lo0, hi0) && sm_eq(lo1, hi1) && sm_eq(lo0, lo1))),                                  // OP_CMP_EQ
+                10 -> (sm_lt(hi0, lo1) || sm_lt(hi1, lo0) || rel_lt_01 || rel_lt_10),                                     // OP_CMP_NEQ
+                28 -> (cs.val_lo[a0] == 1 && cs.val_hi[a0] == 1 && cs.val_lo[a1] == 1 && cs.val_hi[a1] == 1),             // OP_LOG_AND
+                29 -> ((cs.val_lo[a0] == 1 && cs.val_hi[a0] == 1) || (cs.val_lo[a1] == 1 && cs.val_hi[a1] == 1)),         // OP_LOG_OR
                 _  -> false
             }
         };
-        let always_f: bool = match always_t || is_sl {
+        let always_f: bool = match always_t || is_sl || is_flt {
             true -> false,
             _ -> match op {
-                8  -> sm_lt(hi1, lo0),
-                7  -> (sm_le(hi1, lo0) || same),
-                9  -> (sm_lt(hi0, lo1) || sm_lt(hi1, lo0)),
-                10 -> (same || (sm_eq(lo0, hi0) && sm_eq(lo1, hi1) && sm_eq(lo0, lo1))),
-                28 -> ((cs.val_lo[a0] == 0 && cs.val_hi[a0] == 0) || (cs.val_lo[a1] == 0 && cs.val_hi[a1] == 0)),
-                29 -> (cs.val_lo[a0] == 0 && cs.val_hi[a0] == 0 && cs.val_lo[a1] == 0 && cs.val_hi[a1] == 0),
+                8  -> (sm_lt(hi1, lo0) || rel_lt_10),                                                                     // OP_CMP_LE
+                7  -> (sm_le(hi1, lo0) || same || rel_le_10 || rel_lt_10),                                                // OP_CMP_LT
+                9  -> (sm_lt(hi0, lo1) || sm_lt(hi1, lo0) || rel_lt_01 || rel_lt_10),                                     // OP_CMP_EQ
+                10 -> (same || (sm_eq(lo0, hi0) && sm_eq(lo1, hi1) && sm_eq(lo0, lo1))),                                  // OP_CMP_NEQ
+                28 -> ((cs.val_lo[a0] == 0 && cs.val_hi[a0] == 0) || (cs.val_lo[a1] == 0 && cs.val_hi[a1] == 0)),         // OP_LOG_AND
+                29 -> (cs.val_lo[a0] == 0 && cs.val_hi[a0] == 0 && cs.val_lo[a1] == 0 && cs.val_hi[a1] == 0),             // OP_LOG_OR
                 _  -> false
             }
         };
@@ -4382,6 +4390,7 @@ machine check_mul_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |f
         let in_range: bool = erased || exact_safe;
         transition {
             cs.val_known[a0] != 1 || cs.val_known[a1] != 1 -> reject(cs, CHK_BAD_IR, idx, ins.src_tok),
+            ins.imm == |fir|::ARITH_WRAP && exact_safe -> set_val_bounds(dst, rlo, rhi, cs),
             ins.imm == |fir|::ARITH_WRAP -> set_val_bounds(dst, cmin, cmax, cs),
             ins.imm == |fir|::ARITH_SAT -> do_sat(dst, cmin, cmax, all_ok, rlo, rhi, cs),
             ins.imm == |fir|::ARITH_TRAP -> do_trap(dst, cmin, cmax, all_ok, rlo, rhi, exact_safe, idx, ins.src_tok, cs),
@@ -4426,24 +4435,34 @@ machine check_divmod_inst(prog: @|arena|::ProgramArena, ins: |fir|::Inst, idx: u
         let is_ws: bool = ins.imm == |fir|::ARITH_WRAP || ins.imm == |fir|::ARITH_SAT;
         transition {
             cs.val_known[a0] != 1 || cs.val_known[a1] != 1 -> reject(cs, CHK_DIV_ZERO, idx, ins.src_tok),
-            ins.imm == |fir|::ARITH_TRAP -> do_trap(dst, cmin, cmax, div_nonzero && !min_div_neg1, idx, ins.src_tok, cs),
+            ins.imm == |fir|::ARITH_TRAP -> do_trap(dst, is_sig, is_mod, cmin, cmax, lo0, hi0, lo1, hi1, div_nonzero, min_div_neg1, idx, ins.src_tok, cs),
             !div_nonzero -> reject(cs, CHK_DIV_ZERO, idx, ins.src_tok),
             min_div_neg1 && !is_ws -> reject(cs, CHK_ADD_OVERFLOW, idx, ins.src_tok),
             min_div_neg1 && is_ws -> set_val_bounds(dst, cmin, cmax, cs),
+            true -> record_divmod_bounds(dst, is_sig, is_mod, cmin, cmax, lo0, hi0, lo1, hi1, cs)
+        }
+    }
+    machine record_divmod_bounds(dst: u64, is_sig: bool, is_mod: bool, cmin: SmInt, cmax: SmInt, lo0: SmInt, hi0: SmInt, lo1: SmInt, hi1: SmInt, cs: @mutable CheckState) -> bool
+    requires dst < 512 terminates? {
+        transition {
             is_sig && !is_mod && lo1.mag > 0 && hi1.mag > 0 -> record_sig_div(dst, lo0, hi0, lo1, hi1, cs),
             is_sig && is_mod && lo1.mag > 0 && hi1.mag > 0 -> record_sig_mod(dst, lo0, hi0, lo1, hi1, cs),
             is_sig -> set_val_bounds(dst, cmin, cmax, cs),
             is_mod && lo1.mag > 0 && hi1.mag > 0 -> record_unsig_mod(dst, lo0, hi0, lo1, hi1, cs),
             !is_mod && lo1.mag > 0 && hi1.mag > 0 -> set_val_bounds(dst, SmInt { neg: 0, mag: lo0.mag / hi1.mag }, SmInt { neg: 0, mag: hi0.mag / lo1.mag }, cs),
-            _ -> reject(cs, CHK_DIV_ZERO, idx, ins.src_tok)
+            _ -> set_val_bounds(dst, cmin, cmax, cs)
         }
     }
-    machine do_trap(dst: u64, cmin: SmInt, cmax: SmInt, exact_safe: bool, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
+    machine do_trap(dst: u64, is_sig: bool, is_mod: bool, cmin: SmInt, cmax: SmInt, lo0: SmInt, hi0: SmInt, lo1: SmInt, hi1: SmInt, div_nonzero: bool, min_div_neg1: bool, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
     requires dst < 512 terminates? {
+        let exact_safe: bool = div_nonzero && !min_div_neg1;
         let ok: bool = exact_safe || check_trap_effect(idx, pos, cs);
-        transition ok {
-            true -> set_val_bounds(dst, cmin, cmax, cs),
-            _ -> false
+        let unsig_nz: bool = !is_sig && lo1.neg == 0 && lo1.mag == 0 && hi1.neg == 0 && hi1.mag > 0;
+        transition {
+            !ok -> false,
+            exact_safe -> record_divmod_bounds(dst, is_sig, is_mod, cmin, cmax, lo0, hi0, lo1, hi1, cs),
+            unsig_nz -> record_divmod_bounds(dst, is_sig, is_mod, cmin, cmax, lo0, hi0, SmInt { neg: 0, mag: 1 }, hi1, cs),
+            _ -> set_val_bounds(dst, cmin, cmax, cs)
         }
     }
     machine record_sig_div(dst: u64, lo0: SmInt, hi0: SmInt, lo1: SmInt, hi1: SmInt, cs: @mutable CheckState) -> bool
@@ -4549,6 +4568,14 @@ machine check_bitwise_inst(prog: @|arena|::ProgramArena, ins: |fir|::Inst, idx: 
     }
 }
 
+machine sm_bit_not_sig(v: SmInt) -> SmInt terminates? {
+    transition {
+        v.neg == 1 && v.mag > 0 -> sm_make(0, v.mag - 1),
+        v.neg == 0 && v.mag < U64_MAX -> sm_make(1, v.mag + 1),
+        _ -> SmInt { neg: 1, mag: I64_MIN_MAG }
+    }
+}
+
 machine check_bit_not_inst(prog: @|arena|::ProgramArena, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool terminates? {
     transition ins.dst > 0 && ins.dst < 512 && ins.arg0 > 0 && ins.arg0 < 512 {
         true -> prove(prog, ins, idx, ins.dst, ins.arg0, cs),
@@ -4556,8 +4583,26 @@ machine check_bit_not_inst(prog: @|arena|::ProgramArena, ins: |fir|::Inst, idx: 
     }
     machine prove(prog: @|arena|::ProgramArena, ins: |fir|::Inst, idx: u64, dst: u64, a0: u64, cs: @mutable CheckState) -> bool
     requires dst < 512, a0 < 512 terminates? {
+        let bty: u16 = |fir|::strip_domains(prog, ins.type_id);
+        let cmin: SmInt = carrier_min(bty);
+        let cmax: SmInt = carrier_max_sm(bty);
+        let is_sig: bool = |fir|::is_signed_type(bty);
+        let lo0: SmInt = SmInt { neg: cs.val_lo_neg[a0], mag: cs.val_lo[a0] };
+        let hi0: SmInt = SmInt { neg: cs.val_hi_neg[a0], mag: cs.val_hi[a0] };
+        let in_carrier: bool = sm_le(cmin, lo0) && sm_le(lo0, hi0) && sm_le(hi0, cmax);
+        let unsig_ok: bool = !is_sig && in_carrier && lo0.neg == 0 && hi0.neg == 0 && hi0.mag <= cmax.mag && lo0.mag <= cmax.mag;
+        let rlo: SmInt = match {
+            is_sig && in_carrier -> sm_clamp(sm_bit_not_sig(hi0), cmin, cmax),
+            unsig_ok -> SmInt { neg: 0, mag: cmax.mag - hi0.mag },
+            _ -> cmin
+        };
+        let rhi: SmInt = match {
+            is_sig && in_carrier -> sm_clamp(sm_bit_not_sig(lo0), cmin, cmax),
+            unsig_ok -> SmInt { neg: 0, mag: cmax.mag - lo0.mag },
+            _ -> cmax
+        };
         transition cs.val_known[a0] == 1 {
-            true -> set_val_bounds(dst, carrier_min_p(prog, ins.type_id), carrier_max_sm_p(prog, ins.type_id), cs),
+            true -> set_val_bounds(dst, rlo, rhi, cs),
             _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
         }
     }
@@ -4593,8 +4638,12 @@ machine check_select_inst(ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -
         let hi1: SmInt = SmInt { neg: cs.val_hi_neg[v1], mag: cs.val_hi[v1] };
         let lo2: SmInt = SmInt { neg: cs.val_lo_neg[v2], mag: cs.val_lo[v2] };
         let hi2: SmInt = SmInt { neg: cs.val_hi_neg[v2], mag: cs.val_hi[v2] };
+        let c_true: bool = cs.val_lo_neg[c] == 0 && cs.val_hi_neg[c] == 0 && cs.val_lo[c] == 1 && cs.val_hi[c] == 1;
+        let c_false: bool = cs.val_lo_neg[c] == 0 && cs.val_hi_neg[c] == 0 && cs.val_lo[c] == 0 && cs.val_hi[c] == 0;
+        let rlo: SmInt = match { c_true -> lo1, c_false -> lo2, _ -> sm_min(lo1, lo2) };
+        let rhi: SmInt = match { c_true -> hi1, c_false -> hi2, _ -> sm_max(hi1, hi2) };
         transition cs.val_known[c] == 1 && cs.val_known[v1] == 1 && cs.val_known[v2] == 1 {
-            true -> set_val_bounds(dst, sm_min(lo1, lo2), sm_max(hi1, hi2), cs),
+            true -> set_val_bounds(dst, rlo, rhi, cs),
             _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
         }
     }
@@ -4663,7 +4712,7 @@ machine check_shift_inst(prog: @|arena|::ProgramArena, ins: |fir|::Inst, idx: u6
         };
         transition {
             cs.val_known[a0] != 1 || cs.val_known[a1] != 1 -> reject(cs, CHK_SHIFT_RANGE, idx, ins.src_tok),
-            ins.imm == |fir|::ARITH_WRAP && !is_shl && tight_ok -> set_val_bounds(dst, rlo, rhi, cs),
+            ins.imm == |fir|::ARITH_WRAP && tight_ok -> set_val_bounds(dst, rlo, rhi, cs),
             ins.imm == |fir|::ARITH_WRAP -> set_val_bounds(dst, cmin, cmax, cs),
             ins.imm == |fir|::ARITH_SAT -> do_sat(dst, rlo, rhi, cnt_ok, idx, ins.src_tok, cs),
             ins.imm == |fir|::ARITH_TRAP -> do_trap(dst, rlo, rhi, exact_ok, idx, ins.src_tok, cs),

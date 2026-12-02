@@ -2153,6 +2153,58 @@ machine test_check_shift_and_bitwise_bounds(
     ok_p1 && ok_n1 && ok_p2 && ok_n2 && ok_p3 && ok_n3 && ok_p4 && ok_n4 && ok_p5 && ok_n5 && ok_p6 && ok_n6
 }
 
+machine test_check_bitnot_wrap_trap_rel_bounds(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) -> bool terminates? {
+    // Positive 1: unsigned ~x for u16 in [65280, 65535] is in [0, 255], so exact cast to u8 succeeds.
+    let pos1: [u8; 58] = "machine f(x: u16) -> u8 requires x >= 65280 { (~x) as u8 }";
+    let ok_p1: bool = compile_and_check(@pos1[..], ts, prog, mono, ir, cs) && cs.ok;
+    // Negative 1: x == 65279 yields ~x == 256, overflowing u8 -> CHK_CONST_RANGE.
+    let neg1: [u8; 58] = "machine f(x: u16) -> u8 requires x >= 65279 { (~x) as u8 }";
+    let ok_n1: bool = !compile_and_check(@neg1[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_CONST_RANGE;
+
+    // Positive 2: signed ~x for i8 in [-16, 15] is in [-16, 15], so (~x) + 112 <= 127.
+    let pos2: [u8; 68] = "machine f(x: i8) -> i8 requires x >= -16 && x <= 15 { (~x) + 112i8 }";
+    let ok_p2: bool = compile_and_check(@pos2[..], ts, prog, mono, ir, cs) && cs.ok;
+    // Negative 2: x == -17 yields ~x == 16, so 16 + 112 overflows i8 -> CHK_ADD_OVERFLOW.
+    let neg2: [u8; 68] = "machine f(x: i8) -> i8 requires x >= -17 && x <= 15 { (~x) + 112i8 }";
+    let ok_n2: bool = !compile_and_check(@neg2[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_ADD_OVERFLOW;
+
+    // Positive 3: non-overflowing wrapping add ([0, 50] +% [0, 50]) stays in [0, 100], so + 155 <= 255.
+    let pos3: [u8; 76] = "machine f(a: u8, b: u8) -> u8 requires a <= 50 && b <= 50 { (a +% b) + 155 }";
+    let ok_p3: bool = compile_and_check(@pos3[..], ts, prog, mono, ir, cs) && cs.ok;
+    // Negative 3: b <= 51 allows (a +% b) == 101, so 101 + 155 overflows u8 -> CHK_ADD_OVERFLOW.
+    let neg3: [u8; 76] = "machine f(a: u8, b: u8) -> u8 requires a <= 50 && b <= 51 { (a +% b) + 155 }";
+    let ok_n3: bool = !compile_and_check(@neg3[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_ADD_OVERFLOW;
+
+    // Positive 4: trapping unsigned remainder with b <= 10 has non-trapping result in [0, 9], so + 246 <= 255.
+    let pos4: [u8; 79] = "machine f(a: u8, b: u8) -> u8 requires b <= 10 crashes? Trap { (a %! b) + 246 }";
+    let ok_p4: bool = compile_and_check(@pos4[..], ts, prog, mono, ir, cs) && cs.ok;
+    // Negative 4: b <= 11 allows remainder 10, so 10 + 246 overflows u8 -> CHK_ADD_OVERFLOW.
+    let neg4: [u8; 79] = "machine f(a: u8, b: u8) -> u8 requires b <= 11 crashes? Trap { (a %! b) + 246 }";
+    let ok_n4: bool = !compile_and_check(@neg4[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_ADD_OVERFLOW;
+
+    // Positive 5: relational a < b proves a != b.
+    let pos5: [u8; 65] = "machine f(a: u8, b: u8) -> u8 requires a < b ensures a != b { 1 }";
+    let ok_p5: bool = compile_and_check(@pos5[..], ts, prog, mono, ir, cs) && cs.ok;
+    // Negative 5: a <= b allows a == b -> CHK_POSTCOND.
+    let neg5: [u8; 66] = "machine f(a: u8, b: u8) -> u8 requires a <= b ensures a != b { 1 }";
+    let ok_n5: bool = !compile_and_check(@neg5[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_POSTCOND;
+
+    // Positive 6: relational a < b proves b <= a is always false, so the true arm is dead.
+    let pos6: [u8; 92] = "machine f(a: u8, b: u8) -> u8 requires a < b { match b <= a { true -> 250u8 + 10, _ -> 1 } }";
+    let ok_p6: bool = compile_and_check(@pos6[..], ts, prog, mono, ir, cs) && cs.ok;
+    // Negative 6: a <= b allows b <= a when a == b, so 250u8 + 10 is reachable -> CHK_ADD_OVERFLOW.
+    let neg6: [u8; 93] = "machine f(a: u8, b: u8) -> u8 requires a <= b { match b <= a { true -> 250u8 + 10, _ -> 1 } }";
+    let ok_n6: bool = !compile_and_check(@neg6[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_ADD_OVERFLOW;
+
+    ok_p1 && ok_n1 && ok_p2 && ok_n2 && ok_p3 && ok_n3 && ok_p4 && ok_n4 && ok_p5 && ok_n5 && ok_p6 && ok_n6
+}
+
 public machine run_shard_0_diag(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 terminates? {
     transition {
         !|chk|::lifecycle_example() -> 1,
@@ -2161,6 +2213,7 @@ public machine run_shard_0_diag(ts: @mutable |lex|::TokenStream, prog: @mutable 
         !test_check_nested_machine_unification(ts, prog, mono, ir, cs) -> 101,
         !test_check_divmod_remainder_bounds(ts, prog, mono, ir, cs) -> 102,
         !test_check_shift_and_bitwise_bounds(ts, prog, mono, ir, cs) -> 103,
+        !test_check_bitnot_wrap_trap_rel_bounds(ts, prog, mono, ir, cs) -> 104,
         !test_check_pos_const_add(ts, prog, mono, ir, cs) -> 2,
         !test_check_pos_mutable_flow(ts, prog, mono, ir, cs) -> 3,
         !test_check_neg_overflow_and_underflow(ts, prog, mono, ir, cs) -> 4,
