@@ -1,8 +1,38 @@
 use {omega}/language/core/process_authority.omg;
+use {system}/calling.omg as abi;
+use {system}/posix_byte_view_calling.omg as byte_views;
 
 boundary trait Streams {
     machine read(fd: i32, byte: @mutable u8, count: u64) -> i64 reaches |process_authority|::StandardInput;
     machine write(fd: i32, byte: @u8, count: u64) -> i64 reaches |process_authority|::StandardOutput;
+}
+
+boundary trait LinuxX86Streams: |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling> {
+    machine read(fd: i32, byte: @mutable u8, count: u64) -> i64 reaches |process_authority|::StandardInput;
+    machine write(fd: i32, byte: @u8, count: u64) -> i64 reaches |process_authority|::StandardOutput;
+}
+
+boundary trait LinuxArm64Streams: |abi|::Calling<|byte_views|::LinuxArm64ByteViewCalling> {
+    machine read(fd: i32, byte: @mutable u8, count: u64) -> i64 reaches |process_authority|::StandardInput;
+    machine write(fd: i32, byte: @u8, count: u64) -> i64 reaches |process_authority|::StandardOutput;
+}
+
+LinuxX86StreamsProvider satisfies Streams {
+    machine read(fd: i32, byte: @mutable u8, count: u64) -> i64 reaches |process_authority|::StandardInput {
+        LinuxX86Streams::read(fd, byte, count)
+    }
+    machine write(fd: i32, byte: @u8, count: u64) -> i64 reaches |process_authority|::StandardOutput {
+        LinuxX86Streams::write(fd, byte, count)
+    }
+}
+
+LinuxArm64StreamsProvider satisfies Streams {
+    machine read(fd: i32, byte: @mutable u8, count: u64) -> i64 reaches |process_authority|::StandardInput {
+        LinuxArm64Streams::read(fd, byte, count)
+    }
+    machine write(fd: i32, byte: @u8, count: u64) -> i64 reaches |process_authority|::StandardOutput {
+        LinuxArm64Streams::write(fd, byte, count)
+    }
 }
 
 trait Checks {
