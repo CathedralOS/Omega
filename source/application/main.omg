@@ -184,7 +184,7 @@ machine run_self_tests() reaches |process_exit|::ProcessExit + |process_authorit
     }
 
     machine run_layer8(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) terminates? {
-        |console|::Console::write_line("PASS [Layer 7 — driver/m14_test.omg (Psi wire + ARM64 + CLI)]: 9/9 groups passed");
+        |console|::Console::write_line("PASS [Layer 7 — driver/m14_test.omg (Psi wire + ARM64 + Atomics + CLI)]: 10/10 groups passed");
         transition |m15_test|::run_all(ts, prog, mono, ir, cs, out) {
             true -> run_layer9(ts, prog, mono, ir, cs, out),
             _ -> fail("FAIL: Layer 8 (m15_test.omg)")

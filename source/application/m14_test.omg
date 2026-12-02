@@ -452,6 +452,197 @@ machine test_group9_build_and_cli(
     p_all && cli_pos && neg_tgt && neg_dup && neg_miss
 }
 
+// --- Group 10: AArch64 Atomic Instruction Emission (`OP_ATOMIC_LOAD..FENCE`, ops 71..76) ---
+
+machine buf_contains_word(out: @|emit|::OutputBuffer, target: u32) -> bool terminates? {
+    walk(out, 0, target)
+    machine walk(out: @|emit|::OutputBuffer, off: u64, target: u32) -> bool terminates? {
+        transition off <= 65532 && off + 4 <= out.len {
+            true -> step(out, off, target),
+            _ -> false
+        }
+    }
+    machine step(out: @|emit|::OutputBuffer, off: u64, target: u32) -> bool
+    requires off <= 65532 terminates? {
+        transition read_u32_le_arr(@out.bytes[..], off) == target {
+            true -> true,
+            _ -> walk(out, off + 4, target)
+        }
+    }
+}
+
+machine buf_contains_pair(out: @|emit|::OutputBuffer, w0: u32, w1: u32) -> bool terminates? {
+    walk(out, 0, w0, w1)
+    machine walk(out: @|emit|::OutputBuffer, off: u64, w0: u32, w1: u32) -> bool terminates? {
+        transition off <= 65528 && off + 8 <= out.len {
+            true -> step(out, off, w0, w1),
+            _ -> false
+        }
+    }
+    machine step(out: @|emit|::OutputBuffer, off: u64, w0: u32, w1: u32) -> bool
+    requires off <= 65528 terminates? {
+        transition read_u32_le_arr(@out.bytes[..], off) == w0 && read_u32_le_arr(@out.bytes[..], off + 4) == w1 {
+            true -> true,
+            _ -> walk(out, off + 4, w0, w1)
+        }
+    }
+}
+
+machine build_atomic_ir(
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    op: u8,
+    elem_ty: u16,
+    imm: u64
+) -> bool terminates? {
+    |arena|::reset_program(prog);
+    |fir|::reset_flat_ir(ir);
+    ir.decl_id = 1;
+    ir.ret_type = elem_ty;
+    |chk|::reset_check_state(cs);
+    let pid: u64 = |fir|::push_place(ir, |fir|::Place {
+        kind: |fir|::PLACE_LOCAL,
+        mutable_flag: 1,
+        copy_kind: 1,
+        lifetime_origin: 0,
+        type_id: elem_ty,
+        elem_type: 0,
+        name_start: 0,
+        name_len: 0,
+        byte_offset: 0,
+        check_slot: 0,
+        field_count: 1
+    }, 0);
+    let b1: u64 = |fir|::push_block(ir, |fir|::Block { first_inst: 1, inst_count: 4, term_inst: 4 }, 0);
+    let c1: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_CONST_INT, type_id: elem_ty, def_inst: 1, src_tok: 0 }, 0);
+    let _i1: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: elem_ty, dst: c1, arg0: 0, arg1: 0, imm: 1, src_tok: 0 }, 0);
+    let c2: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_CONST_INT, type_id: elem_ty, def_inst: 2, src_tok: 0 }, 0);
+    let _i2: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: elem_ty, dst: c2, arg0: 0, arg1: 0, imm: 2, src_tok: 0 }, 0);
+    let ca: u64 = match op == |fir|::OP_ATOMIC_CAS {
+        true -> push_cas_args(ir, c1, c2),
+        _ -> 0
+    };
+    let has_dst: bool = op == |fir|::OP_ATOMIC_LOAD || op == |fir|::OP_ATOMIC_SWAP || op == |fir|::OP_ATOMIC_CAS || op == |fir|::OP_ATOMIC_RMW;
+    let res_v: u64 = match has_dst {
+        true -> |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: elem_ty, def_inst: 3, src_tok: 0 }, 0),
+        _ -> 0
+    };
+    let a0: u64 = match op == |fir|::OP_ATOMIC_FENCE { true -> 0, _ -> pid };
+    let a1: u64 = match op {
+        72 -> c1,
+        73 -> c1,
+        74 -> ca,
+        75 -> c1,
+        _ -> 0
+    };
+    let _ia: u64 = |fir|::push_inst(ir, |fir|::Inst { op: op, type_id: elem_ty, dst: res_v, arg0: a0, arg1: a1, imm: imm, src_tok: 0 }, 0);
+    let ret_v: u64 = match has_dst { true -> res_v, _ -> c1 };
+    let _ir: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: elem_ty, dst: 0, arg0: ret_v, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    ir.ok = pid > 0 && b1 > 0 && c1 > 0 && c2 > 0;
+    cs.ok = ir.ok;
+    ir.ok
+
+    machine push_cas_args(ir: @mutable |fir|::FlatIR, v0: u64, v1: u64) -> u64 terminates? {
+        let f: u64 = |fir|::push_call_arg(ir, v0, 0);
+        let _s: u64 = |fir|::push_call_arg(ir, v1, 0);
+        f
+    }
+}
+
+machine test_group10_arm64_atomics(
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer
+) -> bool terminates? {
+    // 1. Direct AArch64 instruction encoding checks (32-bit & 64-bit):
+    let enc_ok: bool =
+        |a64|::enc_ldar(2, |a64|::REG_X17, |a64|::REG_X16) == 2296380945u32    // 0x88DFFE11: ldar w17, [x16]
+        && |a64|::enc_ldar(3, |a64|::REG_X17, |a64|::REG_X16) == 3370122769u32 // 0xC8DFFE11: ldar x17, [x16]
+        && |a64|::enc_stlr(2, |a64|::REG_X17, |a64|::REG_X16) == 2292186641u32 // 0x889FFE11: stlr w17, [x16]
+        && |a64|::enc_stlr(3, |a64|::REG_X17, |a64|::REG_X16) == 3365928465u32 // 0xC89FFE11: stlr x17, [x16]
+        && |a64|::enc_ldaxr(2, |a64|::REG_X8, |a64|::REG_X16) == 2287992328u32 // 0x885FFE08: ldaxr w8, [x16]
+        && |a64|::enc_ldaxr(3, |a64|::REG_X8, |a64|::REG_X16) == 3361734152u32 // 0xC85FFE08: ldaxr x8, [x16]
+        && |a64|::enc_stlxr(2, |a64|::REG_X17, |a64|::REG_X7, |a64|::REG_X16) == 2282880519u32 // 0x8811FE07
+        && |a64|::enc_stlxr(3, |a64|::REG_X17, |a64|::REG_X6, |a64|::REG_X16) == 3356622342u32 // 0xC811FE06
+        && |a64|::enc_dmb_ish() == 3573758911u32                               // 0xD5033BBF
+        && |a64|::enc_dmb_ishld() == 3573758399u32                             // 0xD50339BF
+        && |a64|::enc_clrex() == 3573759839u32                                 // 0xD5033F5F
+        && |a64|::enc_cbnz_w(|a64|::REG_X17, 524286) == 905969617u32           // 0x35FFFFD1: cbnz w17, #-2
+        && |a64|::enc_cbnz_w(|a64|::REG_X17, 524285) == 905969585u32           // 0x35FFFFB1: cbnz w17, #-3
+        && |a64|::enc_cbnz_w(|a64|::REG_X17, 524284) == 905969553u32;          // 0x35FFFF91: cbnz w17, #-4
+
+    // 2. OP_ATOMIC_LOAD (71) 32-bit & 64-bit:
+    let ld32_ok: bool = build_atomic_ir(prog, ir, cs, |fir|::OP_ATOMIC_LOAD, |fir|::TY_U32, |fir|::ORD_RECEIVE)
+        && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_AAPCS64, out)
+        && buf_contains_word(out, 2296380945u32)
+        && check_no_x18_in_prologue_and_body(out);
+    let ld64_ok: bool = build_atomic_ir(prog, ir, cs, |fir|::OP_ATOMIC_LOAD, |fir|::TY_U64, |fir|::ORD_GLOBAL_ORDER)
+        && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_WIN_ARM64, out)
+        && buf_contains_word(out, 3370122769u32)
+        && check_no_x18_in_prologue_and_body(out);
+
+    // 3. OP_ATOMIC_STORE (72) 32-bit & 64-bit:
+    let st32_ok: bool = build_atomic_ir(prog, ir, cs, |fir|::OP_ATOMIC_STORE, |fir|::TY_U32, |fir|::ORD_PUBLISH)
+        && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_AAPCS64, out)
+        && buf_contains_word(out, 2292186641u32);
+    let st64_ok: bool = build_atomic_ir(prog, ir, cs, |fir|::OP_ATOMIC_STORE, |fir|::TY_U64, |fir|::ORD_GLOBAL_ORDER)
+        && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_MACOS_ARM64, out)
+        && buf_contains_word(out, 3365928465u32);
+
+    // 4. OP_ATOMIC_SWAP (73) 32-bit & 64-bit: ldaxr + stlxr + cbnz w17, #-2 + dmb ish
+    let sw32_ok: bool = build_atomic_ir(prog, ir, cs, |fir|::OP_ATOMIC_SWAP, |fir|::TY_U32, |fir|::ORD_RECEIVE_PUBLISH)
+        && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_AAPCS64, out)
+        && buf_contains_pair(out, 2287992328u32, 2282880519u32)
+        && buf_contains_pair(out, 905969617u32, 3573758911u32);
+    let sw64_ok: bool = build_atomic_ir(prog, ir, cs, |fir|::OP_ATOMIC_SWAP, |fir|::TY_U64, |fir|::ORD_GLOBAL_ORDER)
+        && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_WIN_ARM64, out)
+        && buf_contains_pair(out, 3361734152u32, |a64|::enc_stlxr(3, |a64|::REG_X17, |a64|::REG_X7, |a64|::REG_X16))
+        && buf_contains_pair(out, 905969617u32, 3573758911u32);
+
+    // 5. OP_ATOMIC_CAS (74) 32-bit & 64-bit: ldaxr + cmp + b.ne +5 + stlxr + cbnz w17, #-4 + ... + clrex + ... + dmb ish
+    let cas_imm: u64 = (|fir|::ORD_RECEIVE << 4) | |fir|::ORD_RECEIVE_PUBLISH;
+    let cas32_ok: bool = build_atomic_ir(prog, ir, cs, |fir|::OP_ATOMIC_CAS, |fir|::TY_U32, cas_imm)
+        && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_AAPCS64, out)
+        && buf_contains_pair(out, 2287992328u32, |a64|::enc_cmp_w(|a64|::REG_X8, |a64|::REG_X7))
+        && buf_contains_pair(out, |a64|::enc_stlxr(2, |a64|::REG_X17, |a64|::REG_X6, |a64|::REG_X16), 905969553u32)
+        && buf_contains_word(out, 3573759839u32)
+        && buf_contains_word(out, 3573758911u32);
+    let cas64_ok: bool = build_atomic_ir(prog, ir, cs, |fir|::OP_ATOMIC_CAS, |fir|::TY_U64, cas_imm)
+        && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_WIN_ARM64, out)
+        && buf_contains_pair(out, 3361734152u32, |a64|::enc_cmp(|a64|::REG_X8, |a64|::REG_X7))
+        && buf_contains_pair(out, 3356622342u32, 905969553u32)
+        && buf_contains_word(out, 3573759839u32);
+
+    // 6. OP_ATOMIC_RMW (75, RMW_ADD = fetch_add) 32-bit & 64-bit: ldaxr + add + stlxr + cbnz w17, #-3 + dmb ish
+    let rmw_add_imm: u64 = (|fir|::RMW_ADD << 4) | |fir|::ORD_RECEIVE_PUBLISH;
+    let rmw32_ok: bool = build_atomic_ir(prog, ir, cs, |fir|::OP_ATOMIC_RMW, |fir|::TY_U32, rmw_add_imm)
+        && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_AAPCS64, out)
+        && buf_contains_pair(out, 2287992328u32, |a64|::enc_alu_w_or_x(false, 184549376u32, |a64|::REG_X6, |a64|::REG_X8, |a64|::REG_X7))
+        && buf_contains_pair(out, |a64|::enc_stlxr(2, |a64|::REG_X17, |a64|::REG_X6, |a64|::REG_X16), 905969585u32)
+        && buf_contains_word(out, 3573758911u32);
+    let rmw64_ok: bool = build_atomic_ir(prog, ir, cs, |fir|::OP_ATOMIC_RMW, |fir|::TY_U64, rmw_add_imm)
+        && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_MACOS_ARM64, out)
+        && buf_contains_pair(out, 3361734152u32, |a64|::enc_alu_w_or_x(true, 184549376u32, |a64|::REG_X6, |a64|::REG_X8, |a64|::REG_X7))
+        && buf_contains_pair(out, 3356622342u32, 905969585u32)
+        && buf_contains_word(out, 3573758911u32);
+
+    // 7. OP_ATOMIC_FENCE (76): Receive -> DMB ISHLD, GlobalOrder -> DMB ISH, invalid -> fail-closed
+    let f_acq_ok: bool = build_atomic_ir(prog, ir, cs, |fir|::OP_ATOMIC_FENCE, |fir|::TY_U64, |fir|::ORD_RECEIVE)
+        && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_AAPCS64, out)
+        && buf_contains_word(out, 3573758399u32);
+    let f_seq_ok: bool = build_atomic_ir(prog, ir, cs, |fir|::OP_ATOMIC_FENCE, |fir|::TY_U64, |fir|::ORD_GLOBAL_ORDER)
+        && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_WIN_ARM64, out)
+        && buf_contains_word(out, 3573758911u32);
+    let f_neg_ok: bool = build_atomic_ir(prog, ir, cs, |fir|::OP_ATOMIC_FENCE, |fir|::TY_U64, |fir|::ORD_INVALID)
+        && !|a64|::emit_arm64(prog, ir, cs, |a64|::ABI_AAPCS64, out)
+        && !out.ok;
+
+    enc_ok && ld32_ok && ld64_ok && st32_ok && st64_ok && sw32_ok && sw64_ok
+        && cas32_ok && cas64_ok && rmw32_ok && rmw64_ok && f_acq_ok && f_seq_ok && f_neg_ok
+}
+
 public machine run_all(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
@@ -468,4 +659,5 @@ public machine run_all(
         && test_group7_macos_arm64_macho(ts, prog, ir, cs, out)
         && test_group8_windows_arm64_pe(ts, prog, ir, cs, out)
         && test_group9_build_and_cli(ts, prog, ir, cs, out)
+        && test_group10_arm64_atomics(prog, ir, cs, out)
 }
