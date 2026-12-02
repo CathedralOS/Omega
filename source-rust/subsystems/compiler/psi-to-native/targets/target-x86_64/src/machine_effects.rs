@@ -220,7 +220,7 @@ fn declaration(
                 1,
                 MachineAlternativeApplicability::OptimizationSelected {
                     optimization:
-                        optimization_selections::Optimization::X86SelectXorZeroI64MaterializationV1,
+                        optimization_selections::Optimization::X86SelectXorZeroI64Materialization,
                 },
                 Size::ExactBytes(3),
             )?,

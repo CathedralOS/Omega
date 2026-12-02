@@ -41,7 +41,7 @@ pub enum AllocatorAvailabilityRequirement {
     /// leaf needs no callee-saved preservation.
     FramelessLeafCallerSavedViews,
     /// The two fixed views the active-resident rematerialization rule reasons about.
-    ActiveResidentImmediateU64MultiUseRematerializationV1,
+    ActiveResidentImmediateU64MultiUseRematerialization,
 }
 
 fn materialize_availability(
@@ -55,7 +55,7 @@ fn materialize_availability(
         AllocatorAvailabilityRequirement::FramelessLeafCallerSavedViews => {
             policies::frameless_leaf_caller_saved_views(ranges)
         }
-        AllocatorAvailabilityRequirement::ActiveResidentImmediateU64MultiUseRematerializationV1 => {
+        AllocatorAvailabilityRequirement::ActiveResidentImmediateU64MultiUseRematerialization => {
             policies::active_resident_immediate_u64_multi_use_rematerialization_v1(ranges)
         }
     }

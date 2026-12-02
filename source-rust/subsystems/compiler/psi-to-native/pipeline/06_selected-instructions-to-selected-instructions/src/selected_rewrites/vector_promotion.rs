@@ -1,5 +1,5 @@
 /*
-  The `SelectedPackedVectorPromotionV1` rewrite: promotion of
+  The `SelectedPackedVectorPromotion` rewrite: promotion of
   memory-based `Packed*` selected instructions to 128-bit `VECTOR128` register
   operations (`Packed*Reg`, `PackedLoad*`, `PackedStore*`,
   `PackedMaterializeZero`, `PackedFromGpr64*`, AoS/SoA `MemToRegs`/`RegsToMem`),
@@ -60,7 +60,7 @@ pub(crate) fn promote_and_simplify(
     let keys = environment.selected_keys();
     let packed_keys = PackedRegKeys::from_keys(&keys, environment).ok_or(
         StructuralRewriteError::UnsupportedTarget {
-            optimization: optimization_core::Optimization::SelectedPackedVectorPromotionV1,
+            optimization: optimization_core::Optimization::SelectedPackedVectorPromotion,
         },
     )?;
     let copy_row = constraint_row(environment, keys.copy_i64)?;
