@@ -610,9 +610,5 @@ for inclusion in this repository shall be dual licensed as above, without any
 additional terms or conditions.
 
 <p align="center">
-  <img alt="Omega Cathedral Steps Footer" src="wiki/assets/readme/footer-stairs-dark.svg#gh-dark-mode-only" width="900"><img alt="Omega Cathedral Steps Footer" src="wiki/assets/readme/footer-stairs-light.svg#gh-light-mode-only" width="900">
-</p>
-
-<p align="center">
-  <img alt="Omega Cathedral Portal Base Footer" src="wiki/assets/readme/footer-portal-dark.svg#gh-dark-mode-only" width="900"><img alt="Omega Cathedral Portal Base Footer" src="wiki/assets/readme/footer-portal-light.svg#gh-light-mode-only" width="900">
+  <img alt="Omega Cathedral Colonnade Footer" src="wiki/assets/readme/footer-portal-dark.svg#gh-dark-mode-only" width="900"><img alt="Omega Cathedral Colonnade Footer" src="wiki/assets/readme/footer-portal-light.svg#gh-light-mode-only" width="900">
 </p>
