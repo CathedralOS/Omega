@@ -391,6 +391,21 @@ pub fn discover_samples(
     Ok(out)
 }
 
+fn pending_non_row_decisions(review_bytes: &[u8]) -> Vec<String> {
+    let mut pending = Vec::new();
+    for line in review_bytes.split_inclusive(|&byte| byte == b'\n') {
+        let content = line.strip_suffix(b"\n").unwrap_or(line);
+        let body = content.strip_suffix(b"\r").unwrap_or(content);
+        if body.starts_with(b"decision ")
+            && body.ends_with(b" pending")
+            && !body.starts_with(b"decision row ")
+        {
+            pending.push(String::from_utf8_lossy(body).into_owned());
+        }
+    }
+    pending
+}
+
 fn accept_pending_decisions(review_bytes: &[u8]) -> Option<Vec<u8>> {
     let mut changed = false;
     let mut out = Vec::with_capacity(review_bytes.len());
@@ -488,34 +503,52 @@ fn settle_review(
     let review_path = sample_dir
         .join("build/package-manager")
         .join(format!("review-{target}.txt"));
-    if let Ok(bytes) = fs::read(&review_path)
-        && let Some(accepted) = accept_pending_decisions(&bytes)
-    {
-        fs::write(evidence.join("pending-review.txt"), &bytes).map_err(|e| e.to_string())?;
-        fs::write(&review_path, &accepted)
-            .map_err(|e| format!("failed writing {}: {e}", review_path.display()))?;
-        fs::write(evidence.join("accepted-review.txt"), &accepted).map_err(|e| e.to_string())?;
-        execution::write_json(
-            &evidence.join("accepted-review.json"),
-            &serde_json::json!({"source_path": review_path,
-            "sha256": execution::digest(&review_path)?, "modified_unix_nanos": fs::metadata(&review_path).and_then(|m| m.modified()).map_err(|e| e.to_string())?
-                .duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos()}),
-        )?;
-        let resume = execution::output(
-            cli.command()
-                .args(["packages", "update", "--project"])
-                .arg(sample_dir)
-                .arg("--resume")
-                .stdin(Stdio::null()),
-            evidence,
-            "resume",
-        )?;
-        if !resume.status.success() {
+    if let Ok(bytes) = fs::read(&review_path) {
+        let non_row = pending_non_row_decisions(&bytes);
+        if !non_row.is_empty() {
+            fs::write(evidence.join("pending-review.txt"), &bytes).map_err(|e| e.to_string())?;
             return Err(format!(
-                "resume-failed ({}): {}{}",
-                resume.status,
-                String::from_utf8_lossy(&resume.stdout),
-                String::from_utf8_lossy(&resume.stderr)
+                "review {} requires non-row decision(s) that sample-gate does not auto-accept: {} (if a gitignored omega.lock is stale from an earlier library revision, remove omega.lock and build/package-manager in {} and re-run)",
+                review_path.display(),
+                non_row.join(", "),
+                sample_dir.display(),
+            ));
+        }
+        if let Some(accepted) = accept_pending_decisions(&bytes) {
+            fs::write(evidence.join("pending-review.txt"), &bytes).map_err(|e| e.to_string())?;
+            fs::write(&review_path, &accepted)
+                .map_err(|e| format!("failed writing {}: {e}", review_path.display()))?;
+            fs::write(evidence.join("accepted-review.txt"), &accepted)
+                .map_err(|e| e.to_string())?;
+            execution::write_json(
+                &evidence.join("accepted-review.json"),
+                &serde_json::json!({"source_path": review_path,
+                "sha256": execution::digest(&review_path)?, "modified_unix_nanos": fs::metadata(&review_path).and_then(|m| m.modified()).map_err(|e| e.to_string())?
+                    .duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos()}),
+            )?;
+            let resume = execution::output(
+                cli.command()
+                    .args(["packages", "update", "--project"])
+                    .arg(sample_dir)
+                    .arg("--resume")
+                    .stdin(Stdio::null()),
+                evidence,
+                "resume",
+            )?;
+            if !resume.status.success() {
+                return Err(format!(
+                    "resume-failed ({}): {}{}",
+                    resume.status,
+                    String::from_utf8_lossy(&resume.stdout),
+                    String::from_utf8_lossy(&resume.stderr)
+                ));
+            }
+        } else if !out.status.success() {
+            return Err(format!(
+                "update failed ({}): {}{}",
+                out.status,
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
             ));
         }
     } else if !out.status.success() {
@@ -1960,6 +1993,13 @@ esac
         let input = b"decision root-role pending\r\ndecision row abcd pending\r\ndecision source-replacement 1234 pending\n";
         let expected = b"decision root-role pending\r\ndecision row abcd accept\r\ndecision source-replacement 1234 pending\n";
         assert_eq!(accept_pending_decisions(input).unwrap(), expected);
+        assert_eq!(
+            pending_non_row_decisions(input),
+            vec![
+                "decision root-role pending".to_owned(),
+                "decision source-replacement 1234 pending".to_owned(),
+            ]
+        );
     }
 
     #[test]

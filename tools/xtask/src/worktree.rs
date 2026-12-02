@@ -461,6 +461,22 @@ fn reset_slot_to(worktree_path: &Path, commit: &str) -> bool {
     if !clean_ok {
         return false;
     }
+    // Remove gitignored host-local package locks and build directories under
+    // source trees so a recycled worktree never carries stale omega.lock or
+    // pending package-manager proposals across revisions, while keeping /target/.
+    for dir in ["samples", "tests", "source"] {
+        if worktree_path.join(dir).is_dir() {
+            let clean_ignored_ok = Command::new("git")
+                .args(["clean", "-fdx", "--", dir])
+                .current_dir(worktree_path)
+                .stdin(Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success());
+            if !clean_ignored_ok {
+                return false;
+            }
+        }
+    }
     if let Err(error) = remove_dangling_target(&worktree_path.join("target")) {
         eprintln!(
             "worktree: cannot recover the cached target for `{}`: {error}",
@@ -1253,7 +1269,11 @@ mod tests {
         let worker = scratch.0.join("worker-1");
         fs::create_dir_all(repository.join("src")).unwrap();
         fs::create_dir_all(repository.join("samples")).unwrap();
-        fs::write(repository.join(".gitignore"), "/target/\n").unwrap();
+        fs::write(
+            repository.join(".gitignore"),
+            "/target/\n/samples/**/omega.lock\n/samples/**/build/\n",
+        )
+        .unwrap();
         // Pin checkout line endings as the repository's own `.gitattributes`
         // does, so a host `core.autocrlf` cannot rewrite the restored bytes.
         fs::write(repository.join(".gitattributes"), "* text=auto eol=lf\n").unwrap();
@@ -1282,8 +1302,23 @@ mod tests {
         assert!(git(&worker, &["status", "--porcelain"]).is_empty());
         fs::create_dir(worker.join("target")).unwrap();
         fs::write(worker.join("target/keep"), "warm build").unwrap();
+        fs::create_dir_all(worker.join("samples/app/build/package-manager")).unwrap();
+        fs::write(worker.join("samples/app/omega.lock"), "stale lock").unwrap();
+        fs::write(
+            worker.join("samples/app/build/package-manager/proposal"),
+            "stale proposal",
+        )
+        .unwrap();
 
         assert!(super::reset_slot_to(&worker, &head));
+        assert!(
+            !worker.join("samples/app/omega.lock").exists(),
+            "a recycled worker must discard stale gitignored omega.lock files"
+        );
+        assert!(
+            !worker.join("samples/app/build").exists(),
+            "a recycled worker must discard stale gitignored sample build state"
+        );
         assert!(
             worker.join("samples/input.omg").is_file(),
             "a worker must restore every tracked test input"
