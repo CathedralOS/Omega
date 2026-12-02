@@ -363,7 +363,11 @@ impl FlowAdapter<'_> {
                             if *element == parameter.structural_type
                     ) && self
                         .slot_kind
-                        .owned_inventory(types, parameter.place, parameter.structural_type)
+                        .owned_inventory_indexed(
+                            self.zeroed_cases.types(),
+                            parameter.place,
+                            parameter.structural_type,
+                        )
                         .is_some();
                     step.may_escape |= !tracked_element;
                 }
@@ -640,8 +644,8 @@ impl FlowAdapter<'_> {
             ) {
                 *self.failure_detail =
                     Some("descriptor normal exit has no complete borrowed parameter slots");
-                let inventory = self.slot_kind.inventory(
-                    &self.module.types.structural_types,
+                let inventory = self.slot_kind.inventory_indexed(
+                    self.zeroed_cases.types(),
                     parameter.place,
                     parameter.structural_type,
                 )?;

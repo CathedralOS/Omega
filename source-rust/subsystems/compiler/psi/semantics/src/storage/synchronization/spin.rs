@@ -711,6 +711,10 @@ pub fn spin_wait(module: &TerminalModule, machine: &TerminalMachine) -> Option<S
 /// A local atomic retry both observes a cell and traverses a control cycle.
 /// Every cycle contains an edge to an equal or lower block ID, regardless of
 /// allocation order. A backwards edge alone does not establish a wait.
+pub(super) fn may_any_machine_spin(module: &TerminalModule) -> bool {
+    returned::may_any_machine_spin(module)
+}
+
 pub(super) fn may_spin(module: &TerminalModule, machine: &TerminalMachine) -> bool {
     machine.blocks.iter().any(|block| {
         block
@@ -743,6 +747,18 @@ pub(super) fn has_atomic_dependent_same_arg_cycle(
 ) -> bool {
     // 1. Collect scalar values and structural places tainted by an atomic
     //    observation (directly or through a helper that may observe an atomic cell).
+    let mut observed_callees = Facts::<semantic_vocabulary::MachineId, bool>::default();
+    let mut callee_may_observe = |callee: TargetMachineCallable| -> bool {
+        let TargetMachineCallable::Machine(id) = callee else {
+            return false;
+        };
+        if let Some(&known) = observed_callees.get(&id) {
+            return known;
+        }
+        let observed = returned::may_observe(module, callee);
+        observed_callees.insert(id, observed);
+        observed
+    };
     let mut tainted_values = Facts::<ValueId, ()>::default();
     let mut tainted_places = Facts::<PlaceId, ()>::default();
     let mut changed = true;
@@ -755,8 +771,7 @@ pub(super) fn has_atomic_dependent_same_arg_cycle(
                         !matches!(event, AtomicAccessEvent::Store { .. })
                     }
                     _ => op.declared_invocation().is_some_and(|call| {
-                        !call.structural_arguments.is_empty()
-                            && returned::may_observe(module, call.callee)
+                        !call.structural_arguments.is_empty() && callee_may_observe(call.callee)
                     }),
                 };
                 let mut uses_tainted_scalar = false;
@@ -891,8 +906,7 @@ pub(super) fn has_atomic_dependent_same_arg_cycle(
         for op in &block.operations {
             let touches_atomic = matches!(op.kind, OperationKind::AtomicAccess { .. })
                 || op.declared_invocation().is_some_and(|call| {
-                    !call.structural_arguments.is_empty()
-                        && returned::may_observe(module, call.callee)
+                    !call.structural_arguments.is_empty() && callee_may_observe(call.callee)
                 });
             if touches_atomic {
                 op.kind.clone().map_scalar_uses(&mut |v| {

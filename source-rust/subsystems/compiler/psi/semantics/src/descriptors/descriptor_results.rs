@@ -77,7 +77,9 @@ pub use scalar_captures::{
 pub use scalar_contracts::{case_payload_scalar_types, instantiate_payload_scalar_guarantees};
 pub use transfer_sources::validate_transfer_source_memberships;
 pub(crate) mod owned_shape;
-pub(crate) use owned_shape::{owned_shared_byte_descriptor_shape, plain_owned_shape};
+pub(crate) use owned_shape::{
+    owned_shared_byte_descriptor_shape, plain_owned_shape, plain_owned_shape_indexed,
+};
 pub(crate) mod invocation;
 mod private_parameters;
 pub use private_parameters::PrivateStorage;
