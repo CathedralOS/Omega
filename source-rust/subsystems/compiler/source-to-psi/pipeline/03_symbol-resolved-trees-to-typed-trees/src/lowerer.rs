@@ -666,6 +666,10 @@ pub(crate) fn close_typed_cohort(
         &mut owners,
         &cast_destinations,
     )?;
+    crate::types::type_reference::domain_constraints::refresh_indexed_domain_applications(
+        &mut lowerer.typed_trees,
+        cohort.typed_type_references,
+    )?;
     #[cfg(test)]
     owners.assert_covers_fresh(&lowerer.typed_trees, cohort, "after qualification_casts");
     // Finish any remaining unannotated constants whose initializer type was

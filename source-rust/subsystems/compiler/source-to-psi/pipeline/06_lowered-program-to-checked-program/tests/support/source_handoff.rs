@@ -372,18 +372,28 @@ impl Program {
         self.judged_with_policy(ProofWorkPolicy::default(), change)
     }
 
+    /// Stage 06's full verdict list (closure, generic forms, witnesses, laws)
+    /// under an explicit `ProofWorkPolicy`.
+    pub fn judged_all_with_policy(
+        &self,
+        policy: ProofWorkPolicy,
+        change: impl FnOnce(&mut Elaboration),
+    ) -> Vec<Result<RouteVerdict, CompilationRefusal>> {
+        let mut altered = self.lowered.clone();
+        change(altered.closure.as_mut().unwrap());
+        judge_compilation_with_policy(TerminalCompilation::Prepared(altered), policy)
+    }
+
     /// Stage 06's verdict under an explicit `ProofWorkPolicy`.
     pub fn judged_with_policy(
         &self,
         policy: ProofWorkPolicy,
         change: impl FnOnce(&mut Elaboration),
     ) -> Verdict {
-        let mut altered = self.lowered.clone();
-        change(altered.closure.as_mut().unwrap());
-        let mut verdicts =
-            judge_compilation_with_policy(TerminalCompilation::Prepared(altered), policy)
-                .into_iter()
-                .map(verdict);
+        let mut verdicts = self
+            .judged_all_with_policy(policy, change)
+            .into_iter()
+            .map(verdict);
         let program = verdicts.next().expect("the program has a verdict");
         match program {
             Verdict::Accepted => verdicts

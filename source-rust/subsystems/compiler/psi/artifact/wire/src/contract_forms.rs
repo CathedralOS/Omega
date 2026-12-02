@@ -28,18 +28,37 @@ pub fn equal(left: ScalarTerm, right: ScalarTerm) -> Result<Proposition, String>
             .any(|term| matches!(term, ScalarTerm::DeclarationApplication { .. }))
     {
         use semantic_vocabulary::{ClauseCarrier, ClauseIdentity, ClauseOperand, ClauseValue};
-        let carrier = ClauseCarrier::Scalar(left.scalar_type());
-        let values = [left, right]
-            .into_iter()
-            .map(|term| ClauseValue {
-                carrier,
-                operand: ClauseOperand::Scalar(term),
-            })
-            .collect();
+        fn push_scalar(term: &ScalarTerm, values: &mut Vec<ClauseValue>) -> Result<u32, String> {
+            let carrier = ClauseCarrier::Scalar(term.scalar_type());
+            let operand = match term {
+                ScalarTerm::DeclarationApplication {
+                    declaration,
+                    arguments,
+                    ..
+                } => {
+                    let mut arg_indices = Vec::with_capacity(arguments.len());
+                    for argument in arguments {
+                        arg_indices.push(push_scalar(argument, values)?);
+                    }
+                    ClauseOperand::Application {
+                        declaration: *declaration,
+                        arguments: arg_indices,
+                    }
+                }
+                other => ClauseOperand::Scalar(other.clone()),
+            };
+            let index = u32::try_from(values.len())
+                .map_err(|_| String::from("clause term table overflow"))?;
+            values.push(ClauseValue { carrier, operand });
+            Ok(index)
+        }
+        let mut values = Vec::new();
+        let left = push_scalar(&left, &mut values)?;
+        let right = push_scalar(&right, &mut values)?;
         return Ok(Proposition::DeclarationIdentity(ClauseIdentity {
             values,
-            left: 0,
-            right: 1,
+            left,
+            right,
         }));
     }
 
@@ -696,5 +715,78 @@ mod tests {
             ))
             .unwrap()
         );
+    }
+
+    #[test]
+    fn equal_flattens_declaration_applications_for_portable_publication() {
+        use semantic_vocabulary::{
+            ClauseDeclaration, ClauseOperand, IntegerSign, IntegerType, ScalarType,
+        };
+        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let val = |id| ScalarTerm::value(ValueId::new(id).unwrap(), u64_ty);
+        let selected_add = ClauseDeclaration::selected("Canonical", "add", "Canonical::add");
+        let selected_mul =
+            ClauseDeclaration::selected("Canonical", "multiply", "Canonical::multiply");
+        let lhs = ScalarTerm::DeclarationApplication {
+            declaration: selected_mul,
+            arguments: vec![
+                val(1),
+                ScalarTerm::DeclarationApplication {
+                    declaration: selected_add,
+                    arguments: vec![val(2), val(3)],
+                    scalar_type: u64_ty,
+                },
+            ],
+            scalar_type: u64_ty,
+        };
+        let rhs = ScalarTerm::DeclarationApplication {
+            declaration: selected_add,
+            arguments: vec![
+                ScalarTerm::DeclarationApplication {
+                    declaration: selected_mul,
+                    arguments: vec![val(1), val(2)],
+                    scalar_type: u64_ty,
+                },
+                ScalarTerm::DeclarationApplication {
+                    declaration: selected_mul,
+                    arguments: vec![val(1), val(3)],
+                    scalar_type: u64_ty,
+                },
+            ],
+            scalar_type: u64_ty,
+        };
+        let proposition = equal(lhs, rhs).unwrap();
+        let Proposition::DeclarationIdentity(identity) = &proposition else {
+            panic!("expected DeclarationIdentity, got {proposition:?}");
+        };
+        assert!(identity.is_portable());
+        assert!(identity.values.iter().all(|value| !matches!(
+            value.operand,
+            ClauseOperand::Scalar(ScalarTerm::DeclarationApplication { .. })
+        )));
+        let mut writer = crate::Writer::default();
+        crate::encode_proposition(&mut writer, &proposition).unwrap();
+        let bytes = writer.finish();
+        let mut reader = crate::Reader::new(&bytes);
+        assert_eq!(crate::decode_proposition(&mut reader).unwrap(), proposition);
+
+        let unportable = equal(
+            ScalarTerm::DeclarationApplication {
+                declaration: ClauseDeclaration::Source {
+                    supplier: None,
+                    member: (1, 1),
+                },
+                arguments: vec![val(1)],
+                scalar_type: u64_ty,
+            },
+            val(1),
+        )
+        .unwrap();
+        let Proposition::DeclarationIdentity(source_identity) = &unportable else {
+            panic!("expected DeclarationIdentity, got {unportable:?}");
+        };
+        assert!(!source_identity.is_portable());
+        let mut writer = crate::Writer::default();
+        assert!(crate::encode_proposition(&mut writer, &unportable).is_err());
     }
 }

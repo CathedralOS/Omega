@@ -238,8 +238,10 @@ fn check_compilation_arrivals(
     }
 }
 
-/// Forms and modular witnesses share only immutable `laws`, so they run
-/// concurrently when workers are available and merge in deterministic order.
+/// Examine generic forms before modular witnesses so specialized machines
+/// inside provider witnesses can carry already-checked generic proofs (such as
+/// `RecordIndexCompatibility`) instead of re-searching without the generic
+/// check form's Identity table.
 fn examine_forms_and_witnesses(
     forms: Vec<terminal_check_tables::compilation::GenericForms>,
     witnesses: Vec<Checked<Elaboration>>,
@@ -248,36 +250,8 @@ fn examine_forms_and_witnesses(
     activity: &mut crate::ProofSearchActivity,
     further: &mut Vec<Refusal>,
 ) -> (Vec<GenericForm>, Vec<WitnessExamination>) {
-    let (forms, examined) =
-        if worker_budget::current_workers() == 1 || forms.is_empty() || witnesses.is_empty() {
-            let forms = examine_generic_forms(forms, laws, identities, activity, further);
-            let examined = examine_witnesses(witnesses, laws, activity);
-            (forms, examined)
-        } else {
-            let mode = activity.mode();
-            let expansion_terms = activity.index_expansion_terms();
-            let mut forms_further = Vec::new();
-            let mut forms_activity = crate::ProofSearchActivity::with_mode(mode);
-            forms_activity.set_index_expansion_terms(expansion_terms);
-            let mut witness_activity = crate::ProofSearchActivity::with_mode(mode);
-            witness_activity.set_index_expansion_terms(expansion_terms);
-            let (forms, examined) = rayon::join(
-                || {
-                    examine_generic_forms(
-                        forms,
-                        laws,
-                        identities,
-                        &mut forms_activity,
-                        &mut forms_further,
-                    )
-                },
-                || examine_witnesses(witnesses, laws, &mut witness_activity),
-            );
-            further.extend(forms_further);
-            activity.merge(forms_activity);
-            activity.merge(witness_activity);
-            (forms, examined)
-        };
+    let forms = examine_generic_forms(forms, laws, identities, activity, further);
+    let examined = examine_witnesses(witnesses, &forms, laws, activity);
     let mut examined_witnesses = Vec::with_capacity(examined.len());
     for (examined, local_further) in examined {
         further.extend(local_further);
