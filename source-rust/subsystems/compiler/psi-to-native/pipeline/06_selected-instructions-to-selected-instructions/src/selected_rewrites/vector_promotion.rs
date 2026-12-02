@@ -1497,6 +1497,7 @@ fn promote_function(
     // Prune dead virtual registers (keeping all parameter registers) and unused local slots,
     // ensuring every VirtualRegisterOrigin instruction still exists before renumber_function.
     prune_dead_metadata(function);
+    invariant_materializations::hoist(function, &cfg);
 
     renumber_function(function);
     Ok(())
@@ -1506,6 +1507,7 @@ mod block_promotion;
 mod block_state;
 mod cleanup;
 mod external_coalescing;
+mod invariant_materializations;
 mod slot_analysis;
 
 use block_promotion::is_call_like_inst;
