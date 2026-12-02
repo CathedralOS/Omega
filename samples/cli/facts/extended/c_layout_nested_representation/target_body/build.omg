@@ -4,6 +4,7 @@ machine build(builder: @mutable BuildPlan) {
     Build::select_provider::<|app|::RecordDelivery, |app|::SecondDelivery>(builder, windows_x86_64);
     Build::select_provider::<|app|::RecordDelivery, |app|::SecondDelivery>(builder, linux_x86_64);
     Build::select_provider::<|app|::RecordDelivery, |app|::FirstDelivery>(builder, macos_arm64);
+    Build::select_provider::<|app|::RecordDelivery, |app|::FirstDelivery>(builder, macos_x86_64);
     Build::select_provider::<|app|::RecordDelivery, |app|::SecondDelivery>(builder, linux_arm64);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main_second);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main_second);

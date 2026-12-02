@@ -17,6 +17,7 @@ machine build(builder: @mutable BuildPlan) {
     Build::select_provider::<|app|::TargetText, |app|::WindowsText>(builder, windows_x86_64);
     Build::select_provider::<|app|::TargetText, |app|::LinuxX86Text>(builder, linux_x86_64);
     Build::select_provider::<|app|::TargetText, |app|::MacText>(builder, macos_arm64);
+    Build::select_provider::<|app|::TargetText, |app|::MacText>(builder, macos_x86_64);
     Build::select_provider::<|app|::TargetText, |app|::LinuxArmText>(builder, linux_arm64);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);

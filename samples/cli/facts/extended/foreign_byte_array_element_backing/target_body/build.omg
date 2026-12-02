@@ -6,11 +6,13 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::start);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::start);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::start);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::start);
     Build::accept_boundary::<|app|::CountingMeasuring>(builder);
     Build::select_provider::<|app|::Measuring, |app|::CountingMeasuring>(builder, windows_x86_64);
     Build::select_provider::<|app|::Measuring, |app|::CountingMeasuring>(builder, linux_x86_64);
     Build::select_provider::<|app|::Measuring, |app|::CountingMeasuring>(builder, linux_arm64);
     Build::select_provider::<|app|::Measuring, |app|::CountingMeasuring>(builder, macos_arm64);
+    Build::select_provider::<|app|::Measuring, |app|::CountingMeasuring>(builder, macos_x86_64);
     Build::bind_native::<|app|::Text::length>(builder, windows_x86_64, |native|::ForeignBinding::DllImport {
         import: |native|::DllImport::PeByName { library: "msvcrt.dll", export: "strlen" }
     });

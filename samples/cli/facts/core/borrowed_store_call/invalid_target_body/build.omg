@@ -4,6 +4,7 @@ machine build(builder: @mutable BuildPlan) {
     Build::select_provider::<|app|::Inspect, |app|::WindowsInspect>(builder, windows_x86_64);
     Build::select_provider::<|app|::Inspect, |app|::LinuxX86Inspect>(builder, linux_x86_64);
     Build::select_provider::<|app|::Inspect, |app|::MacInspect>(builder, macos_arm64);
+    Build::select_provider::<|app|::Inspect, |app|::MacInspect>(builder, macos_x86_64);
     Build::select_provider::<|app|::Inspect, |app|::LinuxArmInspect>(builder, linux_arm64);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);

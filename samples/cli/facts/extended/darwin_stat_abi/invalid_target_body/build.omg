@@ -5,6 +5,7 @@ machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "darwin_stat_abi_target_body_invalid" };
     let system_registration: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Bundled { name: "system" }));
     Build::select_provider::<|app|::StatDelivery, |app|::FirstDelivery>(builder, macos_arm64);
+    Build::select_provider::<|app|::StatDelivery, |app|::FirstDelivery>(builder, macos_x86_64);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::main_first);
     Build::select_provider::<|app|::StatDelivery, |app|::SecondDelivery>(builder, windows_x86_64);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main_second);

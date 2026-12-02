@@ -3,6 +3,7 @@ use {omega}/language/core/external_binding.omg as native;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "foreign_indirect_float_record_result" };
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
@@ -12,6 +13,7 @@ machine build(builder: @mutable BuildPlan) {
             symbol: "_CGAffineTransformMake"
         } });
     Build::select_provider::<|app|::AffineObservation, |app|::NativeAffineObservation>(builder, macos_arm64);
+    Build::select_provider::<|app|::AffineObservation, |app|::NativeAffineObservation>(builder, macos_x86_64);
     Build::select_provider::<|app|::AffineObservation, |app|::NativeAffineObservation>(builder, linux_x86_64);
     Build::select_provider::<|app|::AffineObservation, |app|::NativeAffineObservation>(builder, linux_arm64);
     Build::select_provider::<|app|::AffineObservation, |app|::NativeAffineObservation>(builder, windows_x86_64);

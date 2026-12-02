@@ -4,6 +4,7 @@ machine build(builder: @mutable BuildPlan) {
     Build::select_provider::<|app|::CodecProbe, |app|::StoredCursorProbe>(builder, linux_x86_64);
     Build::select_provider::<|app|::CodecProbe, |app|::StoredCursorProbe>(builder, linux_arm64);
     Build::select_provider::<|app|::CodecProbe, |app|::StoredCursorProbe>(builder, macos_arm64);
+    Build::select_provider::<|app|::CodecProbe, |app|::StoredCursorProbe>(builder, macos_x86_64);
     Build::select_provider::<|app|::CodecProbe, |app|::StoredCursorProbe>(builder, windows_x86_64);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);

@@ -6,6 +6,7 @@ machine build(builder: @mutable BuildPlan) {
     Build::select_provider::<|app|::PairDelivery, |app|::SecondDelivery>(builder, linux_x86_64);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main_other);
     Build::select_provider::<|app|::PairDelivery, |app|::FirstDelivery>(builder, macos_arm64);
+    Build::select_provider::<|app|::PairDelivery, |app|::FirstDelivery>(builder, macos_x86_64);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::main_arm);
     Build::select_provider::<|app|::PairDelivery, |app|::SecondDelivery>(builder, linux_arm64);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::main_other);

@@ -19,7 +19,9 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, windows_x86_64::ProgramEntry, |product|::main);
     Build::select_provider::<|producer|::Lending, |producer|::Writer>(builder, macos_arm64, CompositionMode::Independent);
     Build::select_provider::<|producer|::Observation, |producer|::NoObservation>(builder, macos_arm64);
+    Build::select_provider::<|producer|::Observation, |producer|::NoObservation>(builder, macos_x86_64);
     Build::select_provider::<|product|::Selected, |product|::SelectedBody>(builder, macos_arm64);
+    Build::select_provider::<|product|::Selected, |product|::SelectedBody>(builder, macos_x86_64);
     Build::select_provider::<|producer|::Reading, |producer|::Reader>(builder, macos_arm64, CompositionMode::Independent);
     Build::bind(builder, macos_arm64::ProgramEntry, |product|::main);
     Build::select_provider::<|producer|::Lending, |producer|::Writer>(builder, linux_arm64, CompositionMode::Independent);

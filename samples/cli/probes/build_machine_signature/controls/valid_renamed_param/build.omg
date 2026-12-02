@@ -5,6 +5,7 @@ machine build(context: @mutable BuildPlan) {
     Build::bind(context, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind(context, linux_arm64::ProgramEntry, |app|::main);
     Build::bind(context, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(context, macos_x86_64::ProgramEntry, |app|::main);
     Build::bind(context, windows_x86_64::ProgramEntry, |app|::main);
     Build::bind(context, windows_arm64::ProgramEntry, |app|::main);
 }
