@@ -373,6 +373,21 @@ impl ImmutableSourceParseCheckpoint {
         }
         let core_root = crate::source::source_imports::bundled_core_root()?;
         seed_core_vocabulary(&mut imports, &core_root, source_scope);
+        // Final Product assembly still retains Build-scope sources so Build
+        // recheck can rejoin and verify the Build entry's bodies; keep the
+        // Build-scope core catalog cohort present alongside Product's.
+        if source_scope != source_provenance::DependencyScope::Build
+            && source_storage
+                .sources
+                .selected_files()
+                .any(|file| file.dependency_scope == source_provenance::DependencyScope::Build)
+        {
+            seed_core_vocabulary(
+                &mut imports,
+                &core_root,
+                source_provenance::DependencyScope::Build,
+            );
+        }
         if sources_mention_floats(&source_storage, source_provenance::DependencyScope::Build) {
             imports.seed(
                 core_root.join("float_operations.omg"),
