@@ -840,9 +840,6 @@ fn validate_non_return_effects(
             | SelectedInstructionKind::PackedSubI32x4
             | SelectedInstructionKind::PackedPackI32x4PairToI16x8Saturating
             | SelectedInstructionKind::PackedConcatU8x8
-            | SelectedInstructionKind::PackedInterleaveRgBToRgba32
-            | SelectedInstructionKind::PackedYuv420Bt601Row16ToRgba
-            | SelectedInstructionKind::PackedYuv420Bt601Chroma32
             | SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16Saturating,
             MachineEncodedMemoryEffect::PackedBinary16BytesV1 {
                 left_pointer_operand: 0,
@@ -889,10 +886,11 @@ fn validate_non_return_effects(
             | SelectedInstructionKind::PackedWidenLowI16x8ToI32x4
             | SelectedInstructionKind::PackedWidenHighI16x8ToI32x4
             | SelectedInstructionKind::PackedAbsI16x8
-            | SelectedInstructionKind::PackedRgb24ToRgba16
-            | SelectedInstructionKind::PackedRgbaToRgb24_16
-            | SelectedInstructionKind::PackedRgb24ToRgba64
-            | SelectedInstructionKind::PackedRgbaToRgb24_64,
+            | SelectedInstructionKind::PackedDeinterleave3U8x16
+            | SelectedInstructionKind::PackedInterleave3U8x16
+            | SelectedInstructionKind::PackedDeinterleave4U8x16
+            | SelectedInstructionKind::PackedInterleave4U8x16
+            | SelectedInstructionKind::PackedInterleave4U8x8,
             MachineEncodedMemoryEffect::PackedUnary16To16BytesV1 {
                 source_pointer_operand: 0,
                 destination_pointer_operand: 1,
@@ -966,18 +964,6 @@ fn validate_non_return_effects(
             effects.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1
                 && effects.external_operand_reads == [0]
                 && effects.external_operand_writes == [1]
-        }
-        (
-            SelectedInstructionKind::PackedInterleaveRgBToRgba32Reg,
-            MachineEncodedMemoryEffect::PackedVectorStoreBytesV1 {
-                pointer_operand: 0,
-                byte_count: 32,
-            },
-            None,
-        ) => {
-            effects.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1
-                && effects.external_operand_reads == [0, 1, 2]
-                && effects.external_operand_writes.is_empty()
         }
         (
             SelectedInstructionKind::PackedStore128 { .. },
@@ -1324,13 +1310,13 @@ fn validate_non_return_effects(
                 | SelectedInstructionKind::PackedNarrowI32x4ToI16x4Saturating
                 | SelectedInstructionKind::PackedSubI32x4
                 | SelectedInstructionKind::PackedPackI32x4PairToI16x8Saturating
-                | SelectedInstructionKind::PackedRgb24ToRgba16
-                | SelectedInstructionKind::PackedRgbaToRgb24_16
+                | SelectedInstructionKind::PackedDeinterleave3U8x16
+                | SelectedInstructionKind::PackedInterleave3U8x16
+                | SelectedInstructionKind::PackedDeinterleave4U8x16
+                | SelectedInstructionKind::PackedInterleave4U8x16
+                | SelectedInstructionKind::PackedInterleave4U8x8
                 | SelectedInstructionKind::PackedConcatU8x8
-                | SelectedInstructionKind::PackedInterleaveRgBToRgba32
                 | SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16Saturating
-                | SelectedInstructionKind::PackedRgb24ToRgba64
-                | SelectedInstructionKind::PackedRgbaToRgb24_64
                 | SelectedInstructionKind::PackedWidenDupU8x4ToI16x8
                 | SelectedInstructionKind::PackedRoundingShiftRightArithmeticI32x4 { .. }
                 | SelectedInstructionKind::PackedWidenLowI16x8ToI32x4

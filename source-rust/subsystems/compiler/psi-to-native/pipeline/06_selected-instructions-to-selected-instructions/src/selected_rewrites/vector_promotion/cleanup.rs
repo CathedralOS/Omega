@@ -1297,14 +1297,7 @@ pub(super) fn dce_and_copy_prop(
                                 | SelectedInstructionKind::ZeroBytes
                         ) || pointer_access(&inst.kind).is_some()))
                         || (pos == 1 && matches!(inst.kind, SelectedInstructionKind::CopyBytes))
-                        || packed_op_spec(&inst.kind).is_some_and(|spec| pos <= spec.in_count)
-                        || (pos < 2
-                            && matches!(
-                                inst.kind,
-                                SelectedInstructionKind::PackedInterleaveRgBToRgba32
-                                    | SelectedInstructionKind::PackedYuv420Bt601Row16ToRgba
-                                    | SelectedInstructionKind::PackedYuv420Bt601Chroma32
-                            ));
+                        || packed_op_spec(&inst.kind).is_some_and(|spec| pos <= spec.in_count);
                     let is_call_arg = matches!(
                         inst.kind,
                         SelectedInstructionKind::CallUnit { .. }

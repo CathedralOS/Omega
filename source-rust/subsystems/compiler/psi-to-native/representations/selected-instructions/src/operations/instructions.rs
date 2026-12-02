@@ -232,21 +232,19 @@ pub enum SelectedInstructionKind {
     PackedNarrowI32x4ToI16x4Saturating,
     PackedSubI32x4,
     PackedPackI32x4PairToI16x8Saturating,
-    PackedRgb24ToRgba16,
-    PackedRgbaToRgb24_16,
+    PackedDeinterleave3U8x16,
+    PackedInterleave3U8x16,
+    PackedDeinterleave4U8x16,
+    PackedInterleave4U8x16,
+    PackedInterleave4U8x8,
     PackedConcatU8x8,
-    PackedInterleaveRgBToRgba32,
     PackedNarrowPairI16x8ToU8x16Saturating,
-    PackedRgb24ToRgba64,
-    PackedRgbaToRgb24_64,
     PackedWidenDupU8x4ToI16x8,
     PackedRoundingShiftRightArithmeticI32x4 {
         count: u8,
     },
     PackedWidenLowI16x8ToI32x4,
     PackedWidenHighI16x8ToI32x4,
-    PackedYuv420Bt601Row16ToRgba,
-    PackedYuv420Bt601Chroma32,
     PackedAbsI16x8,
     PackedLoad128 {
         byte_offset: u32,
@@ -313,7 +311,6 @@ pub enum SelectedInstructionKind {
     },
     PackedWidenLowI16x8ToI32x4Reg,
     PackedWidenHighI16x8ToI32x4Reg,
-    PackedInterleaveRgBToRgba32Reg,
     PackedAbsI16x8Reg,
     PackedMulAddI32x4Reg,
     PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg {
@@ -651,19 +648,17 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedNarrowI32x4ToI16x4Saturating
             | $crate::SelectedInstructionKind::PackedSubI32x4
             | $crate::SelectedInstructionKind::PackedPackI32x4PairToI16x8Saturating
-            | $crate::SelectedInstructionKind::PackedRgb24ToRgba16
-            | $crate::SelectedInstructionKind::PackedRgbaToRgb24_16
+            | $crate::SelectedInstructionKind::PackedDeinterleave3U8x16
+            | $crate::SelectedInstructionKind::PackedInterleave3U8x16
+            | $crate::SelectedInstructionKind::PackedDeinterleave4U8x16
+            | $crate::SelectedInstructionKind::PackedInterleave4U8x16
+            | $crate::SelectedInstructionKind::PackedInterleave4U8x8
             | $crate::SelectedInstructionKind::PackedConcatU8x8
-            | $crate::SelectedInstructionKind::PackedInterleaveRgBToRgba32
             | $crate::SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16Saturating
-            | $crate::SelectedInstructionKind::PackedRgb24ToRgba64
-            | $crate::SelectedInstructionKind::PackedRgbaToRgb24_64
             | $crate::SelectedInstructionKind::PackedWidenDupU8x4ToI16x8
             | $crate::SelectedInstructionKind::PackedRoundingShiftRightArithmeticI32x4 { .. }
             | $crate::SelectedInstructionKind::PackedWidenLowI16x8ToI32x4
             | $crate::SelectedInstructionKind::PackedWidenHighI16x8ToI32x4
-            | $crate::SelectedInstructionKind::PackedYuv420Bt601Row16ToRgba
-            | $crate::SelectedInstructionKind::PackedYuv420Bt601Chroma32
             | $crate::SelectedInstructionKind::PackedAbsI16x8
             | $crate::SelectedInstructionKind::PackedLoad128 { .. }
             | $crate::SelectedInstructionKind::PackedStore128 { .. }
@@ -710,7 +705,6 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedRoundingShiftRightArithmeticI32x4Reg { .. }
             | $crate::SelectedInstructionKind::PackedWidenLowI16x8ToI32x4Reg
             | $crate::SelectedInstructionKind::PackedWidenHighI16x8ToI32x4Reg
-            | $crate::SelectedInstructionKind::PackedInterleaveRgBToRgba32Reg
             | $crate::SelectedInstructionKind::PackedAbsI16x8Reg
             | $crate::SelectedInstructionKind::PackedMulAddI32x4Reg
             | $crate::SelectedInstructionKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg {

@@ -139,18 +139,15 @@ pub fn aarch64_selected_constraint_keys(target: NativeTarget) -> Option<Selected
             packed_pack_i32x4_pair_to_i16x8_saturating: Some(
                 crate::AARCH64_PACKED_PACK_I32X4_PAIR_TO_I16X8_SATURATING,
             ),
-            packed_rgb24_to_rgba16: Some(crate::AARCH64_PACKED_RGB24_TO_RGBA16),
-            packed_rgba_to_rgb24_16: Some(crate::AARCH64_PACKED_RGBA_TO_RGB24_16),
+            packed_deinterleave3_u8x16: Some(crate::AARCH64_PACKED_DEINTERLEAVE3_U8X16),
+            packed_interleave3_u8x16: Some(crate::AARCH64_PACKED_INTERLEAVE3_U8X16),
             packed_concat_u8x8: Some(crate::AARCH64_PACKED_CONCAT_U8X8),
-            packed_interleave_rg_b_to_rgba32: Some(crate::AARCH64_PACKED_INTERLEAVE_RG_B_TO_RGBA32),
-            packed_yuv420_bt601_row16_to_rgba: Some(
-                crate::AARCH64_PACKED_YUV420_BT601_ROW16_TO_RGBA,
-            ),
+            packed_deinterleave4_u8x16: Some(crate::AARCH64_PACKED_DEINTERLEAVE4_U8X16),
             packed_narrow_pair_i16x8_to_u8x16_saturating: Some(
                 crate::AARCH64_PACKED_NARROW_PAIR_I16X8_TO_U8X16_SATURATING,
             ),
-            packed_rgb24_to_rgba64: Some(crate::AARCH64_PACKED_RGB24_TO_RGBA64),
-            packed_rgba_to_rgb24_64: Some(crate::AARCH64_PACKED_RGBA_TO_RGB24_64),
+            packed_interleave4_u8x16: Some(crate::AARCH64_PACKED_INTERLEAVE4_U8X16),
+            packed_interleave4_u8x8: Some(crate::AARCH64_PACKED_INTERLEAVE4_U8X8),
             packed_widen_dup_u8x4_to_i16x8: Some(crate::AARCH64_PACKED_WIDEN_DUP_U8X4_TO_I16X8),
             packed_rounding_shift_right_i32x4: Some(
                 crate::AARCH64_PACKED_ROUNDING_SHIFT_RIGHT_I32X4,
@@ -205,9 +202,6 @@ pub fn aarch64_selected_constraint_keys(target: NativeTarget) -> Option<Selected
             ),
             packed_widen_high_i16x8_to_i32x4_reg: Some(
                 crate::AARCH64_PACKED_WIDEN_HIGH_I16X8_TO_I32X4_REG,
-            ),
-            packed_interleave_rg_b_to_rgba32_reg: Some(
-                crate::AARCH64_PACKED_INTERLEAVE_RG_B_TO_RGBA32_REG,
             ),
             copy_bytes: Some(crate::AARCH64_COPY_BYTES),
             zero_bytes: Some(crate::AARCH64_ZERO_BYTES),

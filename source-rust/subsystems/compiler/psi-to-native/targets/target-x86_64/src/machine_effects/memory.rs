@@ -45,15 +45,13 @@ macro_rules! declared_semantics {
             | Semantic::PackedNarrowI32x4ToI16x4Saturating
             | Semantic::PackedSubI32x4
             | Semantic::PackedPackI32x4PairToI16x8Saturating
-            | Semantic::PackedRgb24ToRgba16
-            | Semantic::PackedRgbaToRgb24_16
+            | Semantic::PackedDeinterleave3U8x16
+            | Semantic::PackedInterleave3U8x16
+            | Semantic::PackedDeinterleave4U8x16
+            | Semantic::PackedInterleave4U8x16
+            | Semantic::PackedInterleave4U8x8
             | Semantic::PackedConcatU8x8
-            | Semantic::PackedInterleaveRgBToRgba32
-            | Semantic::PackedYuv420Bt601Row16ToRgba
-            | Semantic::PackedYuv420Bt601Chroma32
             | Semantic::PackedNarrowPairI16x8ToU8x16Saturating
-            | Semantic::PackedRgb24ToRgba64
-            | Semantic::PackedRgbaToRgb24_64
             | Semantic::PackedWidenDupU8x4ToI16x8
             | Semantic::PackedRoundingShiftRightArithmeticI32x4
             | Semantic::PackedWidenLowI16x8ToI32x4
@@ -64,7 +62,6 @@ macro_rules! declared_semantics {
             | Semantic::PackedStore64
             | Semantic::PackedLoad32ZeroExtend
             | Semantic::PackedStore32
-            | Semantic::PackedInterleaveRgBToRgba32Reg
             | Semantic::CopyBytes
             | Semantic::ZeroBytes
             | Semantic::LoadEncodedScalar
@@ -149,9 +146,6 @@ pub(super) fn declaration(
         | Semantic::PackedSubI32x4
         | Semantic::PackedPackI32x4PairToI16x8Saturating
         | Semantic::PackedConcatU8x8
-        | Semantic::PackedInterleaveRgBToRgba32
-        | Semantic::PackedYuv420Bt601Row16ToRgba
-        | Semantic::PackedYuv420Bt601Chroma32
         | Semantic::PackedNarrowPairI16x8ToU8x16Saturating => (
             MachineMemoryEffect::PackedBinary16BytesV1,
             MachineTrapBehavior::MayArchitecturalFaultV1,
@@ -207,10 +201,11 @@ pub(super) fn declaration(
         | Semantic::PackedWidenLowI16x8ToI32x4
         | Semantic::PackedWidenHighI16x8ToI32x4
         | Semantic::PackedAbsI16x8
-        | Semantic::PackedRgb24ToRgba16
-        | Semantic::PackedRgbaToRgb24_16
-        | Semantic::PackedRgb24ToRgba64
-        | Semantic::PackedRgbaToRgb24_64 => (
+        | Semantic::PackedDeinterleave3U8x16
+        | Semantic::PackedInterleave3U8x16
+        | Semantic::PackedDeinterleave4U8x16
+        | Semantic::PackedInterleave4U8x16
+        | Semantic::PackedInterleave4U8x8 => (
             MachineMemoryEffect::PackedUnary16To16BytesV1,
             MachineTrapBehavior::MayArchitecturalFaultV1,
             vec![0, 1],
@@ -287,17 +282,6 @@ pub(super) fn declaration(
                 byte_count: 16,
             },
             crate::encoder_resolved(4, Some(10)),
-        ),
-        Semantic::PackedInterleaveRgBToRgba32Reg => (
-            MachineMemoryEffect::PackedVectorStoreBytesV1,
-            MachineTrapBehavior::MayArchitecturalFaultV1,
-            vec![0, 1, 2],
-            vec![],
-            MachineEncodedMemoryEffect::PackedVectorStoreBytesV1 {
-                pointer_operand: 0,
-                byte_count: 32,
-            },
-            crate::encoder_resolved(12, Some(32)),
         ),
         Semantic::PackedStore128 => (
             MachineMemoryEffect::PackedVectorStoreBytesV1,

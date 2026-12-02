@@ -247,9 +247,6 @@ fn declaration(
                 | MachineSemanticKind::PackedSubI32x4
                 | MachineSemanticKind::PackedPackI32x4PairToI16x8Saturating
                 | MachineSemanticKind::PackedConcatU8x8
-                | MachineSemanticKind::PackedInterleaveRgBToRgba32
-                | MachineSemanticKind::PackedYuv420Bt601Row16ToRgba
-                | MachineSemanticKind::PackedYuv420Bt601Chroma32
                 | MachineSemanticKind::PackedNarrowPairI16x8ToU8x16Saturating
         ) {
             MachineMemoryEffect::PackedBinary16BytesV1
@@ -267,7 +264,6 @@ fn declaration(
             MachineSemanticKind::PackedStore128
                 | MachineSemanticKind::PackedStore64
                 | MachineSemanticKind::PackedStore32
-                | MachineSemanticKind::PackedInterleaveRgBToRgba32Reg
         ) {
             MachineMemoryEffect::PackedVectorStoreBytesV1
         } else if matches!(
@@ -278,10 +274,11 @@ fn declaration(
                 | MachineSemanticKind::PackedRoundingShiftRightArithmeticI32x4
                 | MachineSemanticKind::PackedWidenLowI16x8ToI32x4
                 | MachineSemanticKind::PackedWidenHighI16x8ToI32x4
-                | MachineSemanticKind::PackedRgb24ToRgba16
-                | MachineSemanticKind::PackedRgbaToRgb24_16
-                | MachineSemanticKind::PackedRgb24ToRgba64
-                | MachineSemanticKind::PackedRgbaToRgb24_64
+                | MachineSemanticKind::PackedDeinterleave3U8x16
+                | MachineSemanticKind::PackedInterleave3U8x16
+                | MachineSemanticKind::PackedDeinterleave4U8x16
+                | MachineSemanticKind::PackedInterleave4U8x16
+                | MachineSemanticKind::PackedInterleave4U8x8
         ) {
             MachineMemoryEffect::PackedUnary16To16BytesV1
         } else if matches!(
@@ -362,9 +359,6 @@ fn declaration(
                 | MachineSemanticKind::PackedSubI32x4
                 | MachineSemanticKind::PackedPackI32x4PairToI16x8Saturating
                 | MachineSemanticKind::PackedConcatU8x8
-                | MachineSemanticKind::PackedInterleaveRgBToRgba32
-                | MachineSemanticKind::PackedYuv420Bt601Row16ToRgba
-                | MachineSemanticKind::PackedYuv420Bt601Chroma32
                 | MachineSemanticKind::PackedNarrowPairI16x8ToU8x16Saturating
                 | MachineSemanticKind::PackedAbsI16x8
                 | MachineSemanticKind::PackedShiftRightArithmeticI16x8
@@ -372,11 +366,11 @@ fn declaration(
                 | MachineSemanticKind::PackedRoundingShiftRightArithmeticI32x4
                 | MachineSemanticKind::PackedWidenLowI16x8ToI32x4
                 | MachineSemanticKind::PackedWidenHighI16x8ToI32x4
-                | MachineSemanticKind::PackedInterleaveRgBToRgba32Reg
-                | MachineSemanticKind::PackedRgb24ToRgba16
-                | MachineSemanticKind::PackedRgbaToRgb24_16
-                | MachineSemanticKind::PackedRgb24ToRgba64
-                | MachineSemanticKind::PackedRgbaToRgb24_64
+                | MachineSemanticKind::PackedDeinterleave3U8x16
+                | MachineSemanticKind::PackedInterleave3U8x16
+                | MachineSemanticKind::PackedDeinterleave4U8x16
+                | MachineSemanticKind::PackedInterleave4U8x16
+                | MachineSemanticKind::PackedInterleave4U8x8
                 | MachineSemanticKind::PackedLoadI16x4ZeroExtend
                 | MachineSemanticKind::PackedWidenU8x8ToI16x8
                 | MachineSemanticKind::PackedWidenI16x4ToI32x4
@@ -870,80 +864,22 @@ fn encoded_effects(
             effects.implicit_unit_clobbers = units("q31")?;
             effects
         }
-        S::PackedInterleaveRgBToRgba32Reg => {
+        S::PackedDeinterleave3U8x16 | S::PackedInterleave3U8x16 => {
             let mut effects = memory(
-                vec![0, 1, 2],
+                vec![0, 1],
                 vec![],
-                MachineEncodedMemoryEffect::PackedVectorStoreBytesV1 {
-                    pointer_operand: 0,
-                    byte_count: 32,
+                MachineEncodedMemoryEffect::PackedUnary16To16BytesV1 {
+                    source_pointer_operand: 0,
+                    destination_pointer_operand: 1,
                 },
             );
             let mut clobbers = units("q0")?;
             clobbers.extend(units("q1")?);
             clobbers.extend(units("q2")?);
-            clobbers.extend(units("q3")?);
             effects.implicit_unit_clobbers = clobbers;
             effects
         }
-        S::PackedInterleaveRgBToRgba32 => {
-            let mut effects = memory(
-                vec![0, 1, 2],
-                vec![],
-                MachineEncodedMemoryEffect::PackedBinary16BytesV1 {
-                    left_pointer_operand: 0,
-                    right_pointer_operand: 1,
-                    destination_pointer_operand: 2,
-                },
-            );
-            let mut clobbers = units("q0")?;
-            clobbers.extend(units("q1")?);
-            clobbers.extend(units("q2")?);
-            clobbers.extend(units("q3")?);
-            effects.implicit_unit_clobbers = clobbers;
-            effects
-        }
-        S::PackedYuv420Bt601Row16ToRgba => {
-            let mut effects = memory(
-                vec![0, 1, 2],
-                vec![],
-                MachineEncodedMemoryEffect::PackedBinary16BytesV1 {
-                    left_pointer_operand: 0,
-                    right_pointer_operand: 1,
-                    destination_pointer_operand: 2,
-                },
-            );
-            let mut clobbers = Vec::new();
-            for name in [
-                "x13", "x14", "x15", "x16", "x17", "nzcv", "q0", "q1", "q2", "q3", "q4", "q5",
-                "q6", "q7", "q16", "q17", "q18", "q19", "q20", "q21", "q22", "q23", "q24", "q25",
-                "q26", "q27", "q28", "q29",
-            ] {
-                clobbers.extend(units(name)?);
-            }
-            clobbers.sort_unstable();
-            clobbers.dedup();
-            effects.implicit_unit_clobbers = clobbers;
-            effects
-        }
-        S::PackedYuv420Bt601Chroma32 => {
-            let mut effects = memory(
-                vec![0, 1, 2],
-                vec![],
-                MachineEncodedMemoryEffect::PackedBinary16BytesV1 {
-                    left_pointer_operand: 0,
-                    right_pointer_operand: 1,
-                    destination_pointer_operand: 2,
-                },
-            );
-            let mut clobbers = units("q0")?;
-            clobbers.extend(units("q1")?);
-            clobbers.extend(units("q2")?);
-            clobbers.extend(units("q3")?);
-            effects.implicit_unit_clobbers = clobbers;
-            effects
-        }
-        S::PackedRgb24ToRgba16 | S::PackedRgbaToRgb24_16 => {
+        S::PackedDeinterleave4U8x16 | S::PackedInterleave4U8x16 | S::PackedInterleave4U8x8 => {
             let mut effects = memory(
                 vec![0, 1],
                 vec![],
@@ -956,48 +892,6 @@ fn encoded_effects(
             clobbers.extend(units("q1")?);
             clobbers.extend(units("q2")?);
             clobbers.extend(units("q3")?);
-            effects.implicit_unit_clobbers = clobbers;
-            effects
-        }
-        S::PackedRgb24ToRgba64 => {
-            let mut effects = memory(
-                vec![0, 1],
-                vec![],
-                MachineEncodedMemoryEffect::PackedUnary16To16BytesV1 {
-                    source_pointer_operand: 0,
-                    destination_pointer_operand: 1,
-                },
-            );
-            let mut clobbers = Vec::new();
-            for name in [
-                "x14", "x15", "x16", "x17", "nzcv", "q0", "q1", "q2", "q3", "q4", "q5", "q16",
-                "q17", "q18", "q19", "q20", "q21", "q22", "q23", "q24", "q25", "q26", "q27", "q28",
-            ] {
-                clobbers.extend(units(name)?);
-            }
-            clobbers.sort_unstable();
-            clobbers.dedup();
-            effects.implicit_unit_clobbers = clobbers;
-            effects
-        }
-        S::PackedRgbaToRgb24_64 => {
-            let mut effects = memory(
-                vec![0, 1],
-                vec![],
-                MachineEncodedMemoryEffect::PackedUnary16To16BytesV1 {
-                    source_pointer_operand: 0,
-                    destination_pointer_operand: 1,
-                },
-            );
-            let mut clobbers = Vec::new();
-            for name in [
-                "x14", "x15", "x16", "x17", "nzcv", "q0", "q1", "q2", "q3", "q4", "q5", "q6", "q7",
-                "q16", "q17", "q18", "q20", "q21", "q22", "q23", "q24", "q25",
-            ] {
-                clobbers.extend(units(name)?);
-            }
-            clobbers.sort_unstable();
-            clobbers.dedup();
             effects.implicit_unit_clobbers = clobbers;
             effects
         }
@@ -1164,7 +1058,6 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
         | MachineSemanticKind::PackedMulI32x4
         | MachineSemanticKind::PackedSubI32x4
         | MachineSemanticKind::PackedConcatU8x8
-        | MachineSemanticKind::PackedInterleaveRgBToRgba32
         | MachineSemanticKind::PackedWidenDupU8x4ToI16x8 => MachineSizeKnowledge::ExactBytes(16),
         MachineSemanticKind::PackedUdotU8x16ToU32x4
         | MachineSemanticKind::PackedFmaF32x4
@@ -1172,10 +1065,6 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
         | MachineSemanticKind::PackedNarrowPairI16x8ToU8x16Saturating => {
             MachineSizeKnowledge::ExactBytes(20)
         }
-        MachineSemanticKind::PackedRgb24ToRgba64 => MachineSizeKnowledge::ExactBytes(204),
-        MachineSemanticKind::PackedRgbaToRgb24_64 => MachineSizeKnowledge::ExactBytes(144),
-        MachineSemanticKind::PackedYuv420Bt601Row16ToRgba => MachineSizeKnowledge::ExactBytes(268),
-        MachineSemanticKind::PackedYuv420Bt601Chroma32 => MachineSizeKnowledge::ExactBytes(32),
         MachineSemanticKind::PackedClmulStepU64x2 => MachineSizeKnowledge::ExactBytes(24),
         MachineSemanticKind::PackedUdotU8x16ToU32x4Reg
         | MachineSemanticKind::PackedFmaF32x4Reg
@@ -1194,12 +1083,6 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
             minimum_bytes: 4,
             maximum_bytes: Some(8),
         },
-        MachineSemanticKind::PackedInterleaveRgBToRgba32Reg => {
-            MachineSizeKnowledge::EncoderResolved {
-                minimum_bytes: 12,
-                maximum_bytes: Some(24),
-            }
-        }
         MachineSemanticKind::PackedPackI32x4PairToI16x8SaturatingReg
         | MachineSemanticKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg
         | MachineSemanticKind::PackedNarrowPairI16x8ToU8x16SaturatingReg => {
@@ -1219,10 +1102,15 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
         | MachineSemanticKind::PackedNarrowI16x8ToU8x8Saturating
         | MachineSemanticKind::PackedNarrowI32x4ToI16x4Saturating
         | MachineSemanticKind::PackedWidenU8x4ToI16x8
-        | MachineSemanticKind::PackedNarrowI16x8ToU8x4Saturating
-        | MachineSemanticKind::PackedRgb24ToRgba16 => MachineSizeKnowledge::ExactBytes(12),
+        | MachineSemanticKind::PackedNarrowI16x8ToU8x4Saturating => {
+            MachineSizeKnowledge::ExactBytes(12)
+        }
         MachineSemanticKind::PackedLoadI16x4ZeroExtend
-        | MachineSemanticKind::PackedRgbaToRgb24_16 => MachineSizeKnowledge::ExactBytes(8),
+        | MachineSemanticKind::PackedDeinterleave3U8x16
+        | MachineSemanticKind::PackedInterleave3U8x16
+        | MachineSemanticKind::PackedDeinterleave4U8x16
+        | MachineSemanticKind::PackedInterleave4U8x16
+        | MachineSemanticKind::PackedInterleave4U8x8 => MachineSizeKnowledge::ExactBytes(8),
         MachineSemanticKind::LoadEncodedScalar | MachineSemanticKind::StoreEncodedScalar => {
             MachineSizeKnowledge::EncoderResolved {
                 minimum_bytes: 16,

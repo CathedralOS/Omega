@@ -54,10 +54,7 @@ pub enum PackedIntegerBinaryOperation {
     WrappingSubI32x4,
     PackI32x4PairToI16x8Saturating,
     ConcatU8x8,
-    InterleaveRgBToRgba32,
     NarrowPairI16x8ToU8x16Saturating,
-    Yuv420Bt601Row16ToRgba,
-    Yuv420Bt601Chroma32,
 }
 
 /// One read-only packed array produces a fresh fixed array.
@@ -73,10 +70,11 @@ pub enum PackedIntegerUnaryOperation {
     ShiftRightArithmeticI32x4 { count: u8 },
     WidenI16x4ToI32x4,
     NarrowI32x4ToI16x4Saturating,
-    Rgb24ToRgba16,
-    RgbaToRgb24_16,
-    Rgb24ToRgba64,
-    RgbaToRgb24_64,
+    Deinterleave3U8x16,
+    Interleave3U8x16,
+    Deinterleave4U8x16,
+    Interleave4U8x16,
+    Interleave4U8x8,
     WidenDupU8x4ToI16x8,
     RoundingShiftRightArithmeticI32x4 { count: u8 },
     WidenLowI16x8ToI32x4,

@@ -257,41 +257,33 @@ impl<'t> Program<'t> {
                     PackedIntegerBinaryOperation::PackI32x4PairToI16x8Saturating,
                 )
             }
-            PackedIntegerPrimitive::Rgb24ToRgba16 => crate::body::PackedIntegerOperation::Unary(
-                PackedIntegerUnaryOperation::Rgb24ToRgba16,
+            PackedIntegerPrimitive::Deinterleave3U8x16 => {
+                crate::body::PackedIntegerOperation::Unary(
+                    PackedIntegerUnaryOperation::Deinterleave3U8x16,
+                )
+            }
+            PackedIntegerPrimitive::Interleave3U8x16 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::Interleave3U8x16,
             ),
-            PackedIntegerPrimitive::RgbaToRgb24_16 => crate::body::PackedIntegerOperation::Unary(
-                PackedIntegerUnaryOperation::RgbaToRgb24_16,
+            PackedIntegerPrimitive::Deinterleave4U8x16 => {
+                crate::body::PackedIntegerOperation::Unary(
+                    PackedIntegerUnaryOperation::Deinterleave4U8x16,
+                )
+            }
+            PackedIntegerPrimitive::Interleave4U8x16 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::Interleave4U8x16,
+            ),
+            PackedIntegerPrimitive::Interleave4U8x8 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::Interleave4U8x8,
             ),
             PackedIntegerPrimitive::ConcatU8x8 => crate::body::PackedIntegerOperation::Binary(
                 PackedIntegerBinaryOperation::ConcatU8x8,
             ),
-            PackedIntegerPrimitive::InterleaveRgBToRgba32 => {
-                crate::body::PackedIntegerOperation::Binary(
-                    PackedIntegerBinaryOperation::InterleaveRgBToRgba32,
-                )
-            }
             PackedIntegerPrimitive::NarrowPairI16x8ToU8x16Saturating => {
                 crate::body::PackedIntegerOperation::Binary(
                     PackedIntegerBinaryOperation::NarrowPairI16x8ToU8x16Saturating,
                 )
             }
-            PackedIntegerPrimitive::Yuv420Bt601Row16ToRgba => {
-                crate::body::PackedIntegerOperation::Binary(
-                    PackedIntegerBinaryOperation::Yuv420Bt601Row16ToRgba,
-                )
-            }
-            PackedIntegerPrimitive::Yuv420Bt601Chroma32 => {
-                crate::body::PackedIntegerOperation::Binary(
-                    PackedIntegerBinaryOperation::Yuv420Bt601Chroma32,
-                )
-            }
-            PackedIntegerPrimitive::Rgb24ToRgba64 => crate::body::PackedIntegerOperation::Unary(
-                PackedIntegerUnaryOperation::Rgb24ToRgba64,
-            ),
-            PackedIntegerPrimitive::RgbaToRgb24_64 => crate::body::PackedIntegerOperation::Unary(
-                PackedIntegerUnaryOperation::RgbaToRgb24_64,
-            ),
             PackedIntegerPrimitive::WidenDupU8x4ToI16x8 => {
                 crate::body::PackedIntegerOperation::Unary(
                     PackedIntegerUnaryOperation::WidenDupU8x4ToI16x8,

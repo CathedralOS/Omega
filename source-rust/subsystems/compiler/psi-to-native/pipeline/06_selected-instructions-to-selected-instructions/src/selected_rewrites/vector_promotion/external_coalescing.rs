@@ -173,7 +173,9 @@ pub(super) fn coalesce_external_stores(
     Ok(())
 }
 
-/// Folds `PackedRgb24ToRgba16` / `PackedRgbaToRgb24_16` / `PackedInterleaveRgBToRgba32`
+/// Folds generic AoS<->SoA structure-transpose instructions
+/// (`PackedDeinterleave3U8x16` / `PackedInterleave3U8x16` /
+/// `PackedDeinterleave4U8x16` / `PackedInterleave4U8x16` / `PackedInterleave4U8x8`)
 /// writing into a dead local stack temporary followed immediately by `n_words` contiguous
 /// `Load64` + `Store(8)` pairs copying that temporary into `dst_ptr`. Rewrites the packed
 /// instruction to write directly to `dst_ptr` and deletes the `2 * n_words` copy instructions.
@@ -227,13 +229,11 @@ pub(super) fn coalesce_packed_dest_copies(
             continue;
         }
         let (dest_op, n_words) = match insts[i].kind {
-            SelectedInstructionKind::PackedRgb24ToRgba16 => (1usize, 8usize),
-            SelectedInstructionKind::PackedRgbaToRgb24_16 => (1usize, 6usize),
-            SelectedInstructionKind::PackedRgb24ToRgba64 => (1usize, 8192usize),
-            SelectedInstructionKind::PackedRgbaToRgb24_64 => (1usize, 6144usize),
-            SelectedInstructionKind::PackedInterleaveRgBToRgba32 => (2usize, 4usize),
-            SelectedInstructionKind::PackedYuv420Bt601Row16ToRgba => (2usize, 128usize),
-            SelectedInstructionKind::PackedYuv420Bt601Chroma32 => (2usize, 16usize),
+            SelectedInstructionKind::PackedDeinterleave3U8x16
+            | SelectedInstructionKind::PackedInterleave3U8x16 => (1usize, 6usize),
+            SelectedInstructionKind::PackedDeinterleave4U8x16
+            | SelectedInstructionKind::PackedInterleave4U8x16 => (1usize, 8usize),
+            SelectedInstructionKind::PackedInterleave4U8x8 => (1usize, 4usize),
             _ => {
                 i += 1;
                 continue;

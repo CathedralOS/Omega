@@ -169,9 +169,6 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedSubI32x4
         | MachineSemanticKind::PackedPackI32x4PairToI16x8Saturating
         | MachineSemanticKind::PackedConcatU8x8
-        | MachineSemanticKind::PackedInterleaveRgBToRgba32
-        | MachineSemanticKind::PackedYuv420Bt601Row16ToRgba
-        | MachineSemanticKind::PackedYuv420Bt601Chroma32
         | MachineSemanticKind::PackedNarrowPairI16x8ToU8x16Saturating => {
             crate::MachineMemoryEffect::PackedBinary16BytesV1
         }
@@ -180,10 +177,11 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedShiftRightArithmeticI32x4
         | MachineSemanticKind::PackedRoundingShiftRightArithmeticI32x4
         | MachineSemanticKind::PackedAbsI16x8
-        | MachineSemanticKind::PackedRgb24ToRgba16
-        | MachineSemanticKind::PackedRgbaToRgb24_16
-        | MachineSemanticKind::PackedRgb24ToRgba64
-        | MachineSemanticKind::PackedRgbaToRgb24_64
+        | MachineSemanticKind::PackedDeinterleave3U8x16
+        | MachineSemanticKind::PackedInterleave3U8x16
+        | MachineSemanticKind::PackedDeinterleave4U8x16
+        | MachineSemanticKind::PackedInterleave4U8x16
+        | MachineSemanticKind::PackedInterleave4U8x8
         | MachineSemanticKind::PackedWidenLowI16x8ToI32x4
         | MachineSemanticKind::PackedWidenHighI16x8ToI32x4 => {
             crate::MachineMemoryEffect::PackedUnary16To16BytesV1
@@ -211,8 +209,7 @@ pub(super) fn validate_declaration_header(
         }
         MachineSemanticKind::PackedStore128
         | MachineSemanticKind::PackedStore64
-        | MachineSemanticKind::PackedStore32
-        | MachineSemanticKind::PackedInterleaveRgBToRgba32Reg => {
+        | MachineSemanticKind::PackedStore32 => {
             crate::MachineMemoryEffect::PackedVectorStoreBytesV1
         }
         MachineSemanticKind::CopyBytes => crate::MachineMemoryEffect::CopyBytesV1,
@@ -313,20 +310,17 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedNarrowI32x4ToI16x4Saturating
         | MachineSemanticKind::PackedSubI32x4
         | MachineSemanticKind::PackedPackI32x4PairToI16x8Saturating
-        | MachineSemanticKind::PackedRgb24ToRgba16
-        | MachineSemanticKind::PackedRgbaToRgb24_16
+        | MachineSemanticKind::PackedDeinterleave3U8x16
+        | MachineSemanticKind::PackedInterleave3U8x16
+        | MachineSemanticKind::PackedDeinterleave4U8x16
+        | MachineSemanticKind::PackedInterleave4U8x16
+        | MachineSemanticKind::PackedInterleave4U8x8
         | MachineSemanticKind::PackedConcatU8x8
-        | MachineSemanticKind::PackedInterleaveRgBToRgba32
         | MachineSemanticKind::PackedNarrowPairI16x8ToU8x16Saturating
-        | MachineSemanticKind::PackedRgb24ToRgba64
-        | MachineSemanticKind::PackedRgbaToRgb24_64
         | MachineSemanticKind::PackedWidenDupU8x4ToI16x8
         | MachineSemanticKind::PackedRoundingShiftRightArithmeticI32x4
         | MachineSemanticKind::PackedWidenLowI16x8ToI32x4
         | MachineSemanticKind::PackedWidenHighI16x8ToI32x4
-        | MachineSemanticKind::PackedInterleaveRgBToRgba32Reg
-        | MachineSemanticKind::PackedYuv420Bt601Row16ToRgba
-        | MachineSemanticKind::PackedYuv420Bt601Chroma32
         | MachineSemanticKind::PackedAbsI16x8
         | MachineSemanticKind::PackedLoad128
         | MachineSemanticKind::PackedStore128
