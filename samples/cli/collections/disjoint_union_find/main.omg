@@ -28,7 +28,8 @@ machine init(sets: @mutable DisjointSet) {
     sets.components = 64 as + |numeric_policy|::Wrapping;
     transition { _ -> loop_init(sets, 0) }
 
-    machine loop_init(sets: @mutable DisjointSet, index: u64) {
+    machine loop_init(sets: @mutable DisjointSet, index: u64)
+    terminates by (index, 64) -> Nat::BoundedDistance {
         transition index < 64 {
             true -> body(sets, index),
             _ -> done()
@@ -36,6 +37,7 @@ machine init(sets: @mutable DisjointSet) {
     }
 
     machine body(sets: @mutable DisjointSet, index: u64)
+    terminates by (index, 64) -> Nat::BoundedDistance
     requires index < 64 {
         sets.parent[index] = index;
         sets.rank[index] = 0 as + |numeric_policy|::Wrapping;
@@ -156,7 +158,8 @@ requires left < 64 && right < 64
 machine run_waves(sets: @mutable DisjointSet) {
     transition { _ -> wave1(sets, 0) }
 
-    machine wave1(sets: @mutable DisjointSet, group: u64) {
+    machine wave1(sets: @mutable DisjointSet, group: u64)
+    terminates by (group, 32) -> Nat::BoundedDistance {
         transition group < 32 {
             true -> wave1_step(sets, group),
             _ -> wave2(sets, 0)
@@ -164,6 +167,7 @@ machine run_waves(sets: @mutable DisjointSet) {
     }
 
     machine wave1_step(sets: @mutable DisjointSet, group: u64)
+    terminates by (group, 32) -> Nat::BoundedDistance
     requires group < 32 {
         let first: u64 = group * 2;
         let second: u64 = group * 2 + 1;
@@ -174,12 +178,14 @@ machine run_waves(sets: @mutable DisjointSet) {
     }
 
     machine wave1_union(sets: @mutable DisjointSet, group: u64, first: u64, second: u64)
+    terminates by (group, 32) -> Nat::BoundedDistance
     requires group < 32 && first < 64 && second < 64 {
         _ = union_sets(sets, first, second);
         transition { _ -> wave1(sets, group + 1) }
     }
 
-    machine wave2(sets: @mutable DisjointSet, group: u64) {
+    machine wave2(sets: @mutable DisjointSet, group: u64)
+    terminates by (group, 16) -> Nat::BoundedDistance {
         transition group < 16 {
             true -> wave2_step(sets, group),
             _ -> wave3(sets, 0)
@@ -187,6 +193,7 @@ machine run_waves(sets: @mutable DisjointSet) {
     }
 
     machine wave2_step(sets: @mutable DisjointSet, group: u64)
+    terminates by (group, 16) -> Nat::BoundedDistance
     requires group < 16 {
         let first: u64 = group * 4;
         let second: u64 = group * 4 + 2;
@@ -197,12 +204,14 @@ machine run_waves(sets: @mutable DisjointSet) {
     }
 
     machine wave2_union(sets: @mutable DisjointSet, group: u64, first: u64, second: u64)
+    terminates by (group, 16) -> Nat::BoundedDistance
     requires group < 16 && first < 64 && second < 64 {
         _ = union_sets(sets, first, second);
         transition { _ -> wave2(sets, group + 1) }
     }
 
-    machine wave3(sets: @mutable DisjointSet, group: u64) {
+    machine wave3(sets: @mutable DisjointSet, group: u64)
+    terminates by (group, 4) -> Nat::BoundedDistance {
         transition group < 4 {
             true -> wave3_step(sets, group),
             _ -> wave4(sets)
@@ -210,6 +219,7 @@ machine run_waves(sets: @mutable DisjointSet) {
     }
 
     machine wave3_step(sets: @mutable DisjointSet, group: u64)
+    terminates by (group, 4) -> Nat::BoundedDistance
     requires group < 4 {
         let first: u64 = group * 8;
         let second: u64 = group * 8 + 4;
@@ -220,6 +230,7 @@ machine run_waves(sets: @mutable DisjointSet) {
     }
 
     machine wave3_union(sets: @mutable DisjointSet, group: u64, first: u64, second: u64)
+    terminates by (group, 4) -> Nat::BoundedDistance
     requires group < 4 && first < 64 && second < 64 {
         _ = union_sets(sets, first, second);
         transition { _ -> wave3(sets, group + 1) }
@@ -259,7 +270,8 @@ machine verify_workload(sets: @mutable DisjointSet) -> bool {
         _ -> failed()
     }
 
-    machine checksum_loop(sets: @mutable DisjointSet, index: u64, acc: u64 in |numeric_policy|::Wrapping) -> bool {
+    machine checksum_loop(sets: @mutable DisjointSet, index: u64, acc: u64 in |numeric_policy|::Wrapping) -> bool
+    terminates by (index, 64) -> Nat::BoundedDistance {
         transition index < 64 {
             true -> checksum_step(sets, index, acc),
             _ -> check_done(acc)
@@ -267,6 +279,7 @@ machine verify_workload(sets: @mutable DisjointSet) -> bool {
     }
 
     machine checksum_step(sets: @mutable DisjointSet, index: u64, acc: u64 in |numeric_policy|::Wrapping) -> bool
+    terminates by (index, 64) -> Nat::BoundedDistance
     requires index < 64 {
         let rep: u64 = find(sets, index);
         let rep_wrapping: u64 in |numeric_policy|::Wrapping = (rep as u64) as u64 + |numeric_policy|::Wrapping;
