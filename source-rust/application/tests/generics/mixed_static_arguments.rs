@@ -984,16 +984,38 @@ machine main() blocks? crashes? Trap crashes? Abort terminates? {
     let host = psi_authorization::HostProducerTrust::accept("split budget pause test");
     let authorized = psi_authorization::authorize_terminal_artifact(received, Some(&host)).unwrap();
     let prepared = terminal_interpreter::TerminalProgram::admit(&authorized);
+    let linux_machines =
+        psi_target_layouts::terminal_target_context(authorized.artifact().view(), "linux_x86_64");
+    let linux_layouts = psi_target_layouts::admit_target_layouts(
+        authorized.artifact().view(),
+        &linux_machines,
+        &psi_target_layouts::LayoutTargetFacts {
+            profile: "linux_x86_64".into(),
+            pointer_size: 8,
+            pointer_alignment: 8,
+            case_tag_size: 4,
+            case_tag_alignment: 4,
+            little_endian: true,
+        },
+    )
+    .unwrap();
+    let installation = prepared
+        .admit_runtime_supplies(terminal_interpreter::TerminalRuntimeSupplyRequest {
+            native_code_layouts: None,
+            x86_flags: None,
+            memory_ordering: None,
+            entry: None,
+            installation: None,
+            host_imports: &[],
+            external_completions: &[],
+            target_machines: Some(&linux_machines),
+            target_layouts: Some(&linux_layouts),
+        })
+        .unwrap();
     let mut instance = prepared
         .instantiate(terminal_interpreter::TerminalInstantiation {
-            float_evaluation: Default::default(),
-            scalar_arguments: &[],
-            structural_inputs: Default::default(),
-            installation: None,
-            account: None,
-            entry_results: None,
-            scalar_application: None,
-            scalar_admission: None,
+            installation: Some(&installation),
+            ..Default::default()
         })
         .unwrap();
     let mut pauses = 0usize;
