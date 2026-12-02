@@ -20,7 +20,7 @@ and [another target body](target_body/main.omg). Each has
 `Other` satisfies `Loose`, whose `floor` ensures `result >= 6`, and does not
 satisfy `Reading`. The required minimum, the default call, and the consuming
 subtraction stay the same. The [root](main.omg) copies the local transport.
-Each positive binds all four hosted `ProgramEntry` targets and expects exit 0.
+Each positive binds all six hosted `ProgramEntry` targets and expects exit 0.
 
 Applicable requirements:
 
@@ -45,7 +45,7 @@ Applicable requirements:
 - **Omega 03–06:** scalar subtraction and the selected `floor` body keep the
   authored result.
 - **Omega 07–09 and emission:** the native image exits 0 and agrees with
-  Terminal Psi on the host that was run. Declaring the other three hosted
+  Terminal Psi on the host that was run. Declaring the other five hosted
   targets does not execute them.
 
 The governing clauses are
