@@ -18,14 +18,13 @@ requirement by construction: two calls of one machine on the same argument
 terms unfold to the same proposition, and no fact about the call outlives its
 argument terms.
 
-Only a machine whose meaning is exactly one body expression the clause reader
-itself accepts is unfolded, so the call adds no operation a clause could not
-already state. The callee must be closed (no type parameters or static
-arguments) and end in a single value expression. Scalar arguments retain
+Each unfolded result uses the clause reader or an exhaustive Boolean dispatch
+over immutable scalar locals. Recursive dispatch requires decreasing concrete
+operands and independent executable admission. Scalar arguments retain
 their exact qualification through the call. Proof-only IEEE views may
 declare result guarantees that their checked body establishes for every
 input (`float_meaning`). The caller must establish each precondition before
-unfolding the body. Recursion through unfolding is refused.
+unfolding the body.
 */
 
 use crate::source_state::expression::TableCallExpression;
@@ -234,11 +233,10 @@ impl Program<'_> {
         let typed = self.typed;
         let (declaration, state) = self.declaration(id, machine)?;
         self.served(id, machine)?;
-        if self.unfolding_calls.len() >= 96
-            || self
-                .unfolding_calls
-                .iter()
-                .any(|frame| frame.machine == machine && !frame.reading_dispatch)
+        if self
+            .unfolding_calls
+            .iter()
+            .any(|frame| frame.machine == machine && !frame.reading_dispatch)
         {
             return unserved("recursive call in a clause");
         }
@@ -401,6 +399,9 @@ impl Program<'_> {
             .rev()
             .find(|f| f.machine == machine)
         {
+            if self.unfolding_calls.len() >= 96 {
+                return unserved("recursive predicate exceeds the clause expansion budget");
+            }
             let before = &previous.closed_arguments;
             let after = Self::closed_unfolding_arguments(&bound);
             if before.len() != after.len()
@@ -1214,7 +1215,6 @@ impl Program<'_> {
         scope: &ClauseScope<'_>,
         machine: SymbolHandle,
     ) -> Checked<semantic_vocabulary::Proposition> {
-        use crate::read::clause_terms::ClauseTerm;
         use crate::source_state::expression::ExpressionNode;
         use crate::source_state::statement::{StatementNode, TransitionExit, TransitionTargetNode};
         use semantic_vocabulary::Proposition;
@@ -1299,6 +1299,18 @@ impl Program<'_> {
             return Err(unsupported(
                 "predicate dispatch arms do not cover one Boolean subject",
             ));
+        }
+        let boolean = self
+            .operator_operand_reference(ValueType::plain(semantic_vocabulary::ScalarType::Boolean));
+        for arm in [first, second] {
+            let [pattern] = typed.statement_table.transition_patterns(arm.patterns) else {
+                unreachable!("checked above")
+            };
+            let crate::source_state::statement::TransitionGuardNode::When(guard) = arm.guard else {
+                unreachable!("checked above")
+            };
+            self.complete_contract_operator(id, scope, guard, [boolean; 2])?;
+            self.complete_contract_operator(id, scope, pattern.pattern.condition, [boolean; 2])?;
         }
         let mut bindings = scope.bound.to_vec();
         let mut subject = subject;
@@ -1389,17 +1401,17 @@ impl Program<'_> {
                         ..Default::default()
                     };
                     let args = typed.statement_table.expression_handles(*arguments);
-                    match self.unfold_term(
+                    let unfolded = self.unfold(id, &local_scope, *source_span, args, &call)?;
+                    self.within_clause_call(
                         id,
-                        &local_scope,
                         *source_span,
-                        &call,
-                        args,
-                        ClauseUse::Proposition,
-                    )? {
-                        ClauseTerm::Proposition(prop) => prop,
-                        _ => return Err(unsupported("predicate arm has a non-Boolean result")),
-                    }
+                        unfolded,
+                        true,
+                        |program, callee, body, result, places| {
+                            let value = program.predicate_body(id, callee, body, result)?;
+                            Self::rebind_clause_proposition(id, &value, places)
+                        },
+                    )?
                 }
                 _ => {
                     return Err(unsupported(
