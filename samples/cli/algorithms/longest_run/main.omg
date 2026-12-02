@@ -16,6 +16,7 @@ data Main {
 }
 
 machine main(context: @mutable Main)
+terminates?
 blocks?
 reaches |process|::ProcessExit + |streams|::StandardInput + |streams|::StandardOutput {
     |console|::Console::write_line("longest_run: finding the longest run of equal bytes in aaabbbbccdaa");
@@ -28,12 +29,12 @@ reaches |process|::ProcessExit + |streams|::StandardInput + |streams|::StandardO
     |process|::ProcessExit::exit_process(maximum as - |numeric_policy|::Wrapping);
 }
 
-machine longest_run(text: @[u8; 12] in Utf8) -> i32 in |numeric_policy|::Wrapping {
+machine longest_run(text: @[u8; 12] in Utf8) -> i32 in |numeric_policy|::Wrapping terminates? {
     let zero: i32 in |numeric_policy|::Wrapping = 0i32 as + |numeric_policy|::Wrapping;
     transition { _ -> scan(text as -Utf8, 0, 0, zero, zero) }
 
     machine scan(bytes: @[u8; 12], index: u64, previous: u8,
-                 run: i32 in |numeric_policy|::Wrapping, longest: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
+                 run: i32 in |numeric_policy|::Wrapping, longest: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping terminates? {
         transition index < bytes.length {
             true -> consume(bytes, index, previous, run, longest),
             _ -> longest
@@ -42,7 +43,8 @@ machine longest_run(text: @[u8; 12] in Utf8) -> i32 in |numeric_policy|::Wrappin
 
     machine consume(bytes: @[u8; 12], index: u64, previous: u8,
                     run: i32 in |numeric_policy|::Wrapping, longest: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping
-    requires index < bytes.length {
+    requires index < bytes.length
+    terminates? {
         let byte: u8 = bytes[index];
         let next_run: i32 in |numeric_policy|::Wrapping = match byte == previous {
             true -> run + 1,
@@ -58,6 +60,7 @@ machine longest_run(text: @[u8; 12] in Utf8) -> i32 in |numeric_policy|::Wrappin
 
 // The entry owns ordinary local state; selection supplies no context.
 public machine entry_start()
+terminates?
 blocks?
 reaches |process|::ProcessExit + |streams|::StandardInput + |streams|::StandardOutput {
     let mutable entry_storage: Main;
