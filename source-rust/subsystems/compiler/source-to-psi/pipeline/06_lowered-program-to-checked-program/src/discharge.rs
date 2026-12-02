@@ -1110,7 +1110,7 @@ mod reuse_tests {
             public data Pair { first: u8; second: u8; }
             machine read_pair(p: @Pair) -> u8 { p.first }
             machine bump(x: u8) -> u8 { x + 1u8 }
-            machine fail() -> u8 { crash Trap; }
+            machine fail() -> u8 crashes Trap { crash Trap; }
             machine guarded(p: @Pair, x: u8) -> u8 {
                 transition x == 0u8 {
                     true -> fail(),

@@ -9,8 +9,9 @@ fn enum_operator(text: &str) -> Result<RouteVerdict, String> {
 
 fn operator_program(typed: &crate::source_state::TypedTrees) -> Result<RouteVerdict, String> {
     let entry = crate::tests::boundary_calls::entry(typed);
-    let elaboration = crate::lowering::elaborate_for(
-        typed,
+    let prepared = crate::prepare_fixture(typed.clone());
+    let compilation = crate::lowering::prepare_compilation(
+        &prepared,
         crate::lowering::Compilation {
             calling: None,
             providers: None,
@@ -24,8 +25,15 @@ fn operator_program(typed: &crate::source_state::TypedTrees) -> Result<RouteVerd
         },
         terminal_codec::TerminalPublication::Invocation,
     )
-    .map_err(|refusal| refusal.detail)?;
-    judge(Ok(elaboration)).map_err(|error| format!("{error:?}"))
+    .map_err(|diagnostics| {
+        diagnostics
+            .into_iter()
+            .map(|diagnostic| diagnostic.message)
+            .collect::<Vec<_>>()
+            .join("; ")
+    })?;
+    crate::tests::entryless::whole_subject_result(crate::judge_compilation(compilation.program))
+        .map_err(|error| format!("{error:?}"))
 }
 
 fn assert_enum_operator_value(source: &str, expected: bool) {
@@ -35,7 +43,7 @@ fn assert_enum_operator_value(source: &str, expected: bool) {
 fn assert_operator_value(verdict: Result<RouteVerdict, String>, expected: bool) {
     let verdict = verdict.unwrap();
     let RouteVerdict::Accepted(accepted) = verdict else {
-        panic!("enum operator was not accepted");
+        panic!("enum operator was not accepted: {verdict:?}");
     };
     let publication = accepted.publish_invocation().unwrap();
     let program =
@@ -335,20 +343,28 @@ fn qualified_index_requires_a_matching_declaration() {
     let read = |declaration: &str| {
         let source = format!(
             r#"
+use {{omega}}/language/core/numeric_policy/numeric_policy.omg;
 data Cell [copy] {{ value: u32; }}
 {declaration}
 machine entry() -> bool {{
     let cells: [Cell; 1];
-    let index: u64 in Wrapping = 0u64 as +Wrapping;
+    let index: u64 in |numeric_policy|::Wrapping = 0u64 as + |numeric_policy|::Wrapping;
     cells[index].value == 7u32
 }}
 "#
         );
         let typed = crate::tests::boundary_calls::typed(&source);
-        let prepared = crate::preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
-        operator_program(prepared.trees())
+        operator_program(&typed)
     };
-    let missing = read("").expect_err("a qualified index needs a declaration");
+    let missing = match read("") {
+        Err(detail) => detail,
+        Ok(RouteVerdict::Rejected { violations, .. }) => violations
+            .into_iter()
+            .map(|violation| violation.statement)
+            .collect::<Vec<_>>()
+            .join("; "),
+        Ok(other) => panic!("a qualified index needs a declaration: {other:?}"),
+    };
     assert!(
         missing.contains("no `[]` declaration accepts collection"),
         "{missing}"
@@ -356,7 +372,7 @@ machine entry() -> bool {{
     assert!(missing.contains("Wrapping"), "{missing}");
 
     let supplied = read(
-        "machine [] at(cells: @[Cell; 1], index: u64 in Wrapping) -> Cell { Cell { value: 7u32 } }",
+        "machine [] at(cells: @[Cell; 1], index: u64 in |numeric_policy|::Wrapping) -> Cell { Cell { value: 7u32 } }",
     );
     assert_operator_value(supplied, true);
 }
@@ -777,12 +793,14 @@ fn core_policy_selection_cannot_remove_an_additional_domain() {
 fn core_policy_selection_cannot_combine_different_operand_policies() {
     let refused = enum_operator(
         r#"
-        machine entry(left: i64 in Wrapping, right: i64 in Saturating) -> bool { left >= right }
+        use {omega}/language/core/numeric_policy/numeric_policy.omg;
+        machine entry(left: i64 in |numeric_policy|::Wrapping, right: i64 in |numeric_policy|::Saturating) -> bool { left >= right }
     "#,
     )
     .unwrap_err();
     assert!(
-        refused.contains("operands under two arithmetic policies"),
+        refused.contains("takes unqualified operands only")
+            && refused.contains("no operator `>=` is declared for it"),
         "{refused}"
     );
 }

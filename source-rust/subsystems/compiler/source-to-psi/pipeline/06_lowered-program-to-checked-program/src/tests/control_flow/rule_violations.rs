@@ -201,6 +201,17 @@ fn invalid_contract_arithmetic_is_not_an_implementation_gap() {
         "machine sum(left: u32, right: u32) -> u32 \
          ensures result == left +| right { left +| right }",
     );
+    {
+        let text = "domain u32::Tagged; machine sum(left: u32 in Tagged, right: u32) \
+             requires left +% right == right { }";
+        let error = crate::tests::boundary_calls::try_typed(text)
+            .expect_err("qualified operand to builtin +% must be refused at typing");
+        assert_eq!(
+            error.refusal_kind,
+            Some(diagnostics::TypingRefusalKind::OperatorQualifiedBuiltinOperand.into()),
+            "{text}: {error:?}"
+        );
+    }
     for (text, rule) in [
         (
             "machine sum(left: u32, right: u32) -> u32 \
@@ -212,12 +223,8 @@ fn invalid_contract_arithmetic_is_not_an_implementation_gap() {
             "policy operator on a wholly anonymous tree",
         ),
         (
-            "machine sum(left: u32 in Wrapping, right: u32) \
-             requires left +% right == right { }",
-            "not an unqualified integer",
-        ),
-        (
-            "domain u32::Tagged; machine sum(left: u32 in Tagged, right: u32) \
+            "use {omega}/language/core/numeric_policy/numeric_policy.omg; \
+             machine sum(left: u32 in |numeric_policy|::Wrapping, right: u32) \
              requires left +% right == right { }",
             "not an unqualified integer",
         ),
@@ -238,7 +245,8 @@ fn invalid_contract_arithmetic_is_not_an_implementation_gap() {
             "policy operator on a wholly anonymous tree",
         ),
         (
-            "machine sum(left: u32 in Wrapping, right: u32) -> u32 { left +% right }",
+            "use {omega}/language/core/numeric_policy/numeric_policy.omg; \
+             machine sum(left: u32 in |numeric_policy|::Wrapping, right: u32) -> u32 { left +% right }",
             "not an unqualified integer",
         ),
     ] {

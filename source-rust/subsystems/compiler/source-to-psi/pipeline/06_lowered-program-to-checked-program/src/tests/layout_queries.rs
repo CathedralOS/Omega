@@ -298,7 +298,7 @@ domain Wrapped::Tagged;
 machine difference() -> u64
 requires size_of::<u32>() == 4, align_of::<u32>() == 4
 { size_of::<u32>() - 4 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition size_of::<u32>() == 4 && align_of::<u32>() == 4 &&
         size_of::<f64>() == 8 && align_of::<f64>() == 8 &&
         size_of::<address>() == 8 && align_of::<address>() == 8 &&
@@ -307,11 +307,11 @@ machine main() crashes Trap {
         true -> finish(difference()),
         false -> bad()
     }
-    machine finish(value: u64) crashes Trap {
+    machine finish(value: u64) crashes? Trap {
         transition value == 0 { true -> done(), false -> bad() }
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 "#;
     let negative = positive.replace(

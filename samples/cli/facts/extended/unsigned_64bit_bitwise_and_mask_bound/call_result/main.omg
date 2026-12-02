@@ -21,7 +21,7 @@ ensures result >= 40u64 && result <= 63u64
         _ -> bad()
     }
     machine pass(m: u64) -> u64 { m }
-    machine bad() -> u64 { crash Trap; }
+    machine bad() -> u64 crashes Trap { crash Trap; }
 }
 
 machine exercise(raw: u64) -> u64 crashes? Trap {
@@ -36,5 +36,5 @@ machine main() crashes? Trap {
         _ -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

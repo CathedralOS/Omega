@@ -135,16 +135,17 @@ fn boolean_operands_cannot_reach_integer_ordering_in_the_optimizer() {
 
 #[test]
 fn six_core_psi_passes_execute_and_recheck_together() {
-    let source = "machine entry(x: u64 in Wrapping) -> u64 in Wrapping {
+    let source = "use {omega}/language/core/numeric_policy/numeric_policy.omg;
+        machine entry(x: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
         let same: bool = x == x;
-        let dead: u64 in Wrapping = x + 1u64;
-        let a: u64 in Wrapping = x * x;
-        let b: u64 in Wrapping = x * x;
+        let dead: u64 in |numeric_policy|::Wrapping = x + 1u64;
+        let a: u64 in |numeric_policy|::Wrapping = x * x;
+        let b: u64 in |numeric_policy|::Wrapping = x * x;
         transition same {
             true -> done(a + b),
             false -> done(dead)
         }
-        machine done(result: u64 in Wrapping) -> u64 in Wrapping { result }
+        machine done(result: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping { result }
     }";
     let all_six = PsiOptimizationSelections::new([
         PsiOptimization::ControlFlowCleanup,

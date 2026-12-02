@@ -975,12 +975,12 @@ fn copied_loop_bodies_keep_the_original_callback_parameter() {
     const SOURCE: &str = r#"
 data Counter { value: u64; }
 trait Operations { machine apply(counter: @mutable Counter) reaches none; }
-machine entry<const Left: Operations, const Right: Operations>(counter: @mutable Counter) reaches none {
+machine entry<const Left: Operations, const Right: Operations>(counter: @mutable Counter) reaches none terminates? {
     first(counter, true)
-    machine first(counter: @mutable Counter, again: bool) reaches none {
+    machine first(counter: @mutable Counter, again: bool) reaches none terminates? {
         transition again { true -> second(counter, false), false -> done() }
     }
-    machine second(counter: @mutable Counter, again: bool) reaches none {
+    machine second(counter: @mutable Counter, again: bool) reaches none terminates? {
         Left::apply(counter);
         first(counter, again)
     }

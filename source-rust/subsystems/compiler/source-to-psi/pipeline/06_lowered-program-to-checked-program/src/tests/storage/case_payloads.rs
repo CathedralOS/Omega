@@ -114,9 +114,11 @@ data Frame [copy] {
     case Directory(handle: i64 in FileHandle);
 }
 machine entry(frames: @mutable [Frame; 2], depth: u64, restart: u8) -> i64
+terminates?
 requires depth > 0 && depth <= 2 && restart <= 1 {
     transition { _ -> blocks? next(frames, depth, restart) }
     machine next(frames: @mutable [Frame; 2], depth: u64, restart: u8) -> i64
+    terminates?
     requires depth > 0 && depth <= 2 && restart <= 1 {
         transition frames[depth - 1] {
             Frame::Directory { handle } -> blocks? directory(frames, depth, restart, handle),
@@ -125,6 +127,7 @@ requires depth > 0 && depth <= 2 && restart <= 1 {
     }
     machine directory(frames: @mutable [Frame; 2], depth: u64, restart: u8,
         handle: i64 in FileHandle) -> i64
+    terminates?
     requires depth > 0 && depth <= 2 && restart <= 1 {
         transition restart == 1 {
             true -> blocks? next(frames, depth, 0u8),
@@ -157,7 +160,7 @@ requires depth > 0 && depth <= 2 && restart <= 1 {
 
         // Each lowered copy of the nested cycle may contain this authored
         // call. Bind its source position to the destination's actual arrival.
-        let callee_start = source.find("block directory(").unwrap() + "block ".len();
+        let callee_start = source.find("blocks? directory(").unwrap() + "blocks? ".len();
         let mut arrivals = Vec::new();
         for (machine, sources) in elaboration.sources.iter() {
             let tables = elaboration.tables.machines.get(machine).unwrap();
@@ -266,9 +269,11 @@ data Frame [copy] {
     case Directory(handle: i64 in FileHandle);
 }
 machine entry(frames: @mutable [Frame; 2], count: u64, original: u32) -> u32
+terminates?
 requires count <= 2 {
     transition { _ -> blocks? next(frames, count, original) }
     machine next(frames: @mutable [Frame; 2], count: u64, original: u32) -> u32
+    terminates?
     requires count <= 2 {
         transition count > 0 {
             true -> blocks? pop(frames, count, original),
@@ -276,6 +281,7 @@ requires count <= 2 {
         }
     }
     machine pop(frames: @mutable [Frame; 2], count: u64, original: u32) -> u32
+    terminates?
     requires count > 0 && count <= 2 {
         let frame: Frame = frames[count - 1];
         frames[count - 1] = Frame::Empty;
@@ -286,6 +292,7 @@ requires count <= 2 {
     }
     machine close(frames: @mutable [Frame; 2], count: u64, original: u32,
         handle: i64 in FileHandle) -> u32
+    terminates?
     requires count < 2 {
         transition (handle as -FileHandle) != 0 {
             true -> blocks? release(frames, count, original, handle),
@@ -294,6 +301,7 @@ requires count <= 2 {
     }
     machine release(frames: @mutable [Frame; 2], count: u64, original: u32,
         handle: i64 in FileHandle) -> u32
+    terminates?
     requires count < 2 && (handle as -FileHandle) != 0 {
         transition { _ -> blocks? next(frames, count, original) }
     }
@@ -318,7 +326,7 @@ requires count <= 2 {
             terminal_codec::TerminalPublication::Invocation,
         )
         .expect("the copied frame cycle lowers");
-        let callee_start = source.find("block close(").unwrap() + "block ".len();
+        let callee_start = source.find("blocks? close(").unwrap() + "blocks? ".len();
         let mut arrivals = Vec::new();
         for (machine, sources) in elaboration.sources.iter() {
             let tables = elaboration.tables.machines.get(machine).unwrap();
@@ -327,6 +335,16 @@ requires count <= 2 {
                     .span()
                     .is_none_or(|span| span.span.start != callee_start)
                 {
+                    continue;
+                }
+                let edge_row = tables.edges.get(edge).unwrap();
+                let terminal_check_tables::edges::Destination::Block(head) = edge_row.destination
+                else {
+                    continue;
+                };
+                if !sources.heads.iter().any(|(block, member)| {
+                    *block == head && elaboration.names.get(*member).unwrap().machine == "close"
+                }) {
                     continue;
                 }
                 let (obligation, row) = tables
@@ -357,13 +375,24 @@ requires count <= 2 {
                     formations, violations, unproved, unestablished, conflicts, exceeded
                 } if formations.is_empty() && violations.is_empty() && unestablished.is_empty()
                     && conflicts.is_empty() && exceeded.is_empty() && !unproved.is_empty()
+                    && arrivals.iter().any(|&(machine, obligation, edge, origin)| {
+                        unproved.iter().any(|row| {
+                            row.machine == machine
+                                && row.source == crate::ObligationSource::Lowered(obligation)
+                                && row.kind == (ObligationKind::ArrivalInvariant { edge })
+                                && row.site == origin
+                        })
+                    })
                     && unproved.iter().all(|row| {
                         row.cause == UnprovedCause::NoDerivation
                             && row.statement.contains("call close from pop")
                             && arrivals.iter().any(|&(machine, obligation, edge, origin)| {
-                                row.machine == machine && row.source == crate::ObligationSource::Lowered(obligation)
+                                (row.machine == machine
+                                    && row.source == crate::ObligationSource::Lowered(obligation)
                                     && row.kind == (ObligationKind::ArrivalInvariant { edge })
-                                    && row.site == origin
+                                    && row.site == origin)
+                                    || (matches!(row.kind, ObligationKind::CallRequirement { .. })
+                                        && row.site == origin)
                             })
                     })),
                 "the stricter count must refuse its exact authored close arrival: {verdict:?}"
@@ -742,7 +771,7 @@ fn a_scalar_payload_loan_preserves_the_enclosing_case() {
             let mutable held:Slot=Slot::Full {n:1};
             transition read(@mutable held)==9 { true->done(), _->bad() }
             machine done() {}
-            machine bad() { crash Trap; }
+            machine bad() crashes Trap { crash Trap; }
         }
     "#,
     );

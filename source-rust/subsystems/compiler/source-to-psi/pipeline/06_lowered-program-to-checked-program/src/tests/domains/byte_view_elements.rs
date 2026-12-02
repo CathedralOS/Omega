@@ -1862,13 +1862,16 @@ requires count > {minimum} && count <= items.length
 fn loop_arrivals_prove_the_selected_views_own_extent() {
     const SOURCE: &str = r#"
 machine build_entry(bytes: @[u8], other: @[u8], position: u64)
+terminates?
 requires position < bytes.length {
     let byte: u8 = scan(bytes, other, position);
 }
 machine scan(bytes: @[u8], other: @[u8], position: u64) -> u8
+terminates?
 requires position < bytes.length {
     transition { _ -> read(bytes, other, position) }
     machine read(bytes: @[u8], other: @[u8], position: u64) -> u8
+    terminates?
     requires position < bytes.length {
         transition position > 0 {
             true -> scan(bytes, other, position - 1),

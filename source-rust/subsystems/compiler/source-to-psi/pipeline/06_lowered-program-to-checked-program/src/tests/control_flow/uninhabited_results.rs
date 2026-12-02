@@ -137,7 +137,7 @@ machine main() crashes? Trap {{
     let value: u32 = checked_value(7u32, false);
     transition value == 7u32 {{ true -> done(), false -> wrong() }}
     machine done() {{}}
-    machine wrong() {{ crash Trap; }}
+    machine wrong() crashes Trap {{ crash Trap; }}
 }}
 "#
     )
@@ -592,7 +592,7 @@ fn empty_results_keep_call_requirements_crash_coverage_and_progress() {
 
     let termination = program(
         "public data Empty requires false {} \
-         public machine recur() -> Empty terminates { recur() } \
+         public machine recur() -> Empty { recur() } \
          machine main() {}",
     );
     assert!(
@@ -637,7 +637,7 @@ machine main() crashes? Trap {
         false -> wrong()
     }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }
 "#;
     let borrowed = text
@@ -773,10 +773,10 @@ fn a_public_false_postcondition_keeps_u32_without_a_normal_receiver() {
 fn a_conditional_public_postcondition_uses_the_actual_boolean_argument() {
     for actual in [true, false] {
         let source = format!(
-            "public machine stop(fatal: bool) -> u32 ensures !fatal crashes Trap {{ \
+            "public machine stop(fatal: bool) -> u32 ensures !fatal crashes? Trap {{ \
              transition fatal {{ true -> fail(), false -> 7u32 }} \
              machine fail() -> u32 crashes Trap {{ crash Trap; }} }} \
-             machine main() -> u32 crashes Trap {{ stop({actual}) }}"
+             machine main() -> u32 crashes? Trap {{ stop({actual}) }}"
         );
         scalar_postcondition_call(
             &accepted(&source),
@@ -793,10 +793,10 @@ fn a_conditional_public_postcondition_uses_the_actual_boolean_argument() {
 fn a_conditional_public_postcondition_uses_the_actual_integer_argument() {
     for actual in [0, 1] {
         let source = format!(
-            "public machine stop(fatal: u32) -> u32 ensures fatal == 0 crashes Trap {{ \
+            "public machine stop(fatal: u32) -> u32 ensures fatal == 0 crashes? Trap {{ \
              transition fatal == 0 {{ true -> 7u32, false -> fail() }} \
              machine fail() -> u32 crashes Trap {{ crash Trap; }} }} \
-             machine main() -> u32 crashes Trap {{ stop({actual}) }}"
+             machine main() -> u32 crashes? Trap {{ stop({actual}) }}"
         );
         let judged = accepted(&source);
         scalar_postcondition_call(
@@ -850,14 +850,14 @@ fn a_conditional_public_postcondition_uses_the_actual_integer_argument() {
 
 #[test]
 fn an_integer_postcondition_uses_the_requirement_instead_of_the_private_member() {
-    let source = "trait Answer { machine answer(fatal: u32) -> u32 crashes Trap ensures fatal == 0; } \
+    let source = "trait Answer { machine answer(fatal: u32) -> u32 crashes? Trap ensures fatal == 0; } \
                   Stops satisfies Answer { \
-                    machine answer(fatal: u32) -> u32 crashes Trap ensures fatal == 0 { \
+                    machine answer(fatal: u32) -> u32 crashes? Trap ensures fatal == 0 { \
                       transition fatal == 0 { true -> 7u32, false -> fail() } \
                       machine fail() -> u32 crashes Trap { crash Trap; } \
                     } \
                   } \
-                  machine main() crashes Trap { Stops::answer(1); }";
+                  machine main() crashes? Trap { Stops::answer(1); }";
     let judged = accepted(source);
     let module = &judged.elaboration.module;
     let semantic_vocabulary::TargetMachineCallable::Machine(entry) = module.entry.unwrap() else {
@@ -893,14 +893,14 @@ fn an_integer_postcondition_uses_the_requirement_instead_of_the_private_member()
 
 #[test]
 fn a_computed_integer_actual_uses_the_public_postcondition_and_receiving_source() {
-    let source = "trait Answer { machine answer(fatal: u32) -> u32 crashes Trap ensures fatal == 0; } \
+    let source = "trait Answer { machine answer(fatal: u32) -> u32 crashes? Trap ensures fatal == 0; } \
                   Stops satisfies Answer { \
-                    machine answer(fatal: u32) -> u32 crashes Trap ensures fatal == 0 { \
+                    machine answer(fatal: u32) -> u32 crashes? Trap ensures fatal == 0 { \
                       transition fatal == 0 { true -> 7u32, false -> fail() } \
                       machine fail() -> u32 crashes Trap { crash Trap; } \
                     } \
                   } \
-                  machine main() crashes Trap { Stops::answer(0u32 + 1); }";
+                  machine main() crashes? Trap { Stops::answer(0u32 + 1); }";
     let judged = accepted(source);
     let module = &judged.elaboration.module;
     let semantic_vocabulary::TargetMachineCallable::Machine(entry) = module.entry.unwrap() else {
@@ -1348,9 +1348,11 @@ machine main(terminal: @mutable |handoff|::UefiOsHandoffTerminal, ready: bool) -
         core!("conversion.omg"),
         core!("device.omg"),
         core!("extent.omg"),
+        core!("integer/integer.omg"),
         core!("layout.omg"),
         core!("nat.omg"),
         core!("never.omg"),
+        core!("numeric_policy/numeric_policy.omg"),
         core!("option.omg"),
         core!("reflect/reflect.omg"),
         core!("representation.omg"),
@@ -1457,9 +1459,10 @@ MyWork satisfies |static_interrupt|::StaticInterruptWork<Ctx> {
     }
 }
 machine main(ctx: @Ctx) -> u32
-reaches |assembly|::MachineControl + |assembly|::PortIo
+reaches |assembly|::MachineControl + |assembly|::PortIo + |assembly|::InterruptControl
 invokes |static_interrupt|::StaticInterruptWork<Ctx>
-crashes? Trap {
+crashes? Trap
+terminates? {
     |static_interrupt|::StaticInterruptWork::<Ctx>::run(ctx)
 }
 "#;
@@ -1582,7 +1585,7 @@ machine main() crashes? Trap {
         false -> wrong()
     }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }
 "#;
     accepted(nested_and_multi).publish_invocation().unwrap();

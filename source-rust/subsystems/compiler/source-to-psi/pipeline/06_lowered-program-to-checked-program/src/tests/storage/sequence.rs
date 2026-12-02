@@ -84,7 +84,7 @@ data M {{
 }}
 
 data Sampler<S> = machine(state: S, n: N) -> N
-    reaches none terminates;
+    reaches none;
 
 data Sequence<S, const At: Sampler<S>> {{
     state: S;
@@ -392,7 +392,7 @@ ensures |proof|::Identity::<N>(sample(pack(f), n), apply(f, n)) {}",
 
 #[test]
 fn a_function_state_requires_unconditional_termination() {
-    let partial = FUNCTION_STATE.replace("terminates", "crashes none");
+    let partial = FUNCTION_STATE.replace("reaches none;", "reaches none terminates?;");
     let verdicts = judged(&sequences(
         &partial,
         "machine law(f: Fn, n: N)
