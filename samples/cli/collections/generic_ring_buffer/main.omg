@@ -7,6 +7,7 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // borrow the ring explicitly; popped values and console input are locals.
 // The scripted sequence leaves 50, 5, 15 in slots 3, 4, 5: sum 70.
 // Expected exit: 70.
+// Expected output contains: PASS: size=3, last pop 40, remaining sum 70 (exit 70)
 
 data Ring [copy] requires head < 8, tail < 8 {
     slots: [i32 in |numeric_policy|::Saturating; 8];
@@ -31,8 +32,38 @@ machine pop(ring: @mutable Ring) -> i32 in |numeric_policy|::Saturating {
     (value)
 }
 
+machine wrap_at_capacity() -> bool {
+    let mutable ring: Ring;
+    push_pair(@mutable ring, 1, 2);
+    push_pair(@mutable ring, 3, 4);
+    push_pair(@mutable ring, 5, 6);
+    push_pair(@mutable ring, 7, 8);
+    let full: bool = ring.head == 0 && ring.tail == 0 && ring.size == 8;
+
+    let first: i32 in |numeric_policy|::Saturating = pop(@mutable ring);
+    push(@mutable ring, 9i32 as + |numeric_policy|::Saturating);
+    let second: i32 in |numeric_policy|::Saturating = pop(@mutable ring);
+    let a: bool = pop_pair(@mutable ring, 3, 4);
+    let b: bool = pop_pair(@mutable ring, 5, 6);
+    let c: bool = pop_pair(@mutable ring, 7, 8);
+    let last: i32 in |numeric_policy|::Saturating = pop(@mutable ring);
+    (full && first == 1 && second == 2 && a && b && c && last == 9
+        && ring.head == 1 && ring.tail == 1 && ring.size == 0)
+}
+
+machine push_pair(ring: @mutable Ring, first: i32, second: i32) {
+    push(ring, first as + |numeric_policy|::Saturating);
+    push(ring, second as + |numeric_policy|::Saturating);
+}
+
+machine pop_pair(ring: @mutable Ring, first: i32, second: i32) -> bool {
+    let a: i32 in |numeric_policy|::Saturating = pop(ring);
+    let b: i32 in |numeric_policy|::Saturating = pop(ring);
+    (a == first && b == second)
+}
+
 data Main { }
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable ring: Ring;
     |console|::Console::write_line("generic_ring_buffer: pushes and pops through a fixed 8-slot ring");
     push(@mutable ring, 20i32 as + |numeric_policy|::Saturating);
@@ -49,36 +80,46 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         _ -> blocks? bad_size()
     }
 
-    machine check_popped(ring: @Ring, first: i32 in |numeric_policy|::Saturating, second: i32 in |numeric_policy|::Saturating, last: i32 in |numeric_policy|::Saturating) blocks? {
+    machine check_popped(ring: @Ring, first: i32 in |numeric_policy|::Saturating, second: i32 in |numeric_policy|::Saturating, last: i32 in |numeric_policy|::Saturating) terminates? blocks? {
         transition first == 20 && second == 30 && last == 40 {
             true -> blocks? check_sum(ring),
             _ -> blocks? bad_pop()
         }
     }
-    machine check_sum(ring: @Ring) blocks? {
+    machine check_sum(ring: @Ring) terminates? blocks? {
         let sum: i32 in |numeric_policy|::Saturating = ring.slots[3] + ring.slots[4] + ring.slots[5];
         transition sum == 70 {
-            true -> blocks? good(),
+            true -> blocks? check_wrap(),
             _ -> blocks? bad_sum()
         }
     }
-    machine good() blocks? {
+    machine check_wrap() terminates? blocks? {
+        transition wrap_at_capacity() {
+            true -> blocks? good(),
+            _ -> blocks? bad_wrap()
+        }
+    }
+    machine bad_wrap() terminates? blocks? {
+        |console|::Console::write_line("FAIL: wrong full, empty, or wraparound result (exit 74)");
+        transition { _ -> blocks? finish(74) }
+    }
+    machine good() terminates? blocks? {
         |console|::Console::write_line("PASS: size=3, last pop 40, remaining sum 70 (exit 70)");
         transition { _ -> blocks? finish(70) }
     }
-    machine bad_size() blocks? {
+    machine bad_size() terminates? blocks? {
         |console|::Console::write_line("FAIL: wrong ring size (exit 71)");
         transition { _ -> blocks? finish(71) }
     }
-    machine bad_pop() blocks? {
+    machine bad_pop() terminates? blocks? {
         |console|::Console::write_line("FAIL: wrong last-popped value (exit 72)");
         transition { _ -> blocks? finish(72) }
     }
-    machine bad_sum() blocks? {
+    machine bad_sum() terminates? blocks? {
         |console|::Console::write_line("FAIL: wrong sum of remaining slots (exit 73)");
         transition { _ -> blocks? finish(73) }
     }
-    machine finish(code: i32) blocks? {
+    machine finish(code: i32) terminates? blocks? {
         |console|::Console::write_line("[press Enter to close]");
         let mutable pause: [u8; 256];
         _ = blocks? |console|::Console::read_line(@mutable pause[..]);
@@ -87,7 +128,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }
