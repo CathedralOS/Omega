@@ -58,7 +58,7 @@ machine main(main: @mutable Main) blocks? terminates? reaches |process_exit|::Pr
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(70);
     }
-    machine invalid(main: @mutable Main) blocks? terminates? terminates? {
+    machine invalid(main: @mutable Main) blocks? terminates? {
         |console|::Console::write_line("FAIL: Luhn sum not a multiple of 10, number invalid (exit 71)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
