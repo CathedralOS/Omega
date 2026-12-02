@@ -518,7 +518,15 @@ impl Program<'_> {
         if subject.qualified(Qualification::NONE) != Some(plain)
             && !self.represented_domain_carrier(id, plain, subject, definition)?
         {
-            return unserved("constrained by a domain declared on another carrier");
+            return Err(crate::reject(
+                id,
+                at,
+                format!(
+                    "membership in {} uses a domain declared on another carrier `{}`",
+                    self.domain_named(domain),
+                    typed.display_type_reference(definition.target_type),
+                ),
+            ));
         }
         if let Some(missing) = required
             .domains

@@ -1,8 +1,7 @@
 # Tagged scalar-field loans
 
-Parent: **reference local-binding routes** in [TASKS.md](../../../../../TASKS.md).
-This also supplies the ordinary-loan prerequisite exposed while implementing
-**DOMAIN-ACCESS-AUTHORITY** for Cathedral; it does not implement access policy.
+This row exercises the ordinary-loan prerequisite for tagged scalar fields; it
+does not implement access policy.
 
 Fact: a shared tagged scalar-field loan keeps its original backing and value 73
 while computing `value ^ 0`.

@@ -27,8 +27,8 @@ same raw carrier; it must reject missing `Claim::Issued` provenance.
 
 ## Pinned Fixtures
 
-The tenant of record is **DOMAIN-ISSUER-ROUTES** (`TASKS.md`): preserve the selected-domain
-qualification rule and the exact claim transport that `facts/linear_routed_label` pins.
+Preserve the selected-domain qualification rule and the exact claim transport
+that `facts/linear_routed_label` pins.
 
 ## Requirements exercised
 

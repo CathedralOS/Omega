@@ -1028,9 +1028,18 @@ impl Program<'_> {
                     DomainEstablishmentRoute::CheckedRequirement {
                         trait_definition,
                         requirement,
-                    } => edges.iter().any(|edge| {
-                        edge.symbol == *trait_definition && edge.requirement_symbol == *requirement
-                    }),
+                    } => {
+                        edges.iter().any(|edge| {
+                            edge.symbol == *trait_definition
+                                && edge.requirement_symbol == *requirement
+                        }) || self
+                            .typed
+                            .owned_conformance_realization(template)
+                            .is_some_and(|(_, row)| {
+                                row.declaring_trait == *trait_definition
+                                    && row.requirement == *requirement
+                            })
+                    }
                     DomainEstablishmentRoute::BoundaryRequirement {
                         boundary_trait: trait_definition,
                         requirement,

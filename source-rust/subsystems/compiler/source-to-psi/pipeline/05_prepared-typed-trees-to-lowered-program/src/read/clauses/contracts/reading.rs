@@ -392,6 +392,7 @@ impl Program<'_> {
         expression: ExpressionHandle,
     ) -> Checked<Proposition> {
         let (clause, arguments) = self.with_clause_arguments(id, |program| {
+            program.check_executable_domain_tests(id, scope, expression)?;
             let mut operands = [None, None];
             let clause = program.read_clause(id, scope, expression, &mut operands)?;
             program.complete_contract_operator(id, scope, expression, operands)?;

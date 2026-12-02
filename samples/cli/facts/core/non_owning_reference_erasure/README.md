@@ -3,9 +3,6 @@
 Fact: explicit non-owning reference erasure writes 73 to the original record
 without minting routed membership.
 
-Parents: Build-owned target selection and `DOMAIN-ACCESS-AUTHORITY` in
-[TASKS.md](../../../../../TASKS.md).
-
 The [root](main.omg) and nine places carry an issued record through an explicit
 bare write-only view, write 73, and read the original backing afterward. Nonzero
 17/23 fields surround the written slot and remain unchanged. The matching

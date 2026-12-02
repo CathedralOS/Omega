@@ -510,6 +510,21 @@ impl<S: RestatedSources> terminal_semantics::substitution::clauses::ClauseBindin
     ) -> Result<terminal_semantics::substitution::clauses::CaseAnswer, Self::Error> {
         Err("clause restatement has no captured structural entry case")
     }
+
+    fn case_predicate(
+        &mut self,
+        root: semantic_vocabulary::PlaceId,
+        path: &[semantic_vocabulary::CanonicalStructuralPathSegment],
+        case: semantic_vocabulary::StructuralCaseId,
+    ) -> Result<Proposition, Self::Error> {
+        let (root, path) = self
+            .static_path(root, path)?
+            .ok_or("a case test names storage below an element chosen at run time")?;
+        Ok(Proposition::StructuralCaseMembership {
+            subject: semantic_vocabulary::StructuralCaseSubject::new(root, path),
+            case,
+        })
+    }
 }
 
 #[cfg(test)]

@@ -9,8 +9,7 @@ place to `u8` and nothing else.
 
 One sentence: `A u16 value is a member of the u16 domain Small (self <= 10) only on its own u16 carrier, so 10 - value is exact.`
 
-Owning task: **DOMAIN-CARRIER-FORMATION** in [TASKS.md](../../../../../TASKS.md),
-specified by
+Specified by
 [carrier-exact membership](../../../../../wiki/spec/language/domains.md#carrier-exact-membership).
 
 | Place | Positive | Reject twin | Corpus pass | Corpus fail |

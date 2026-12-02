@@ -157,7 +157,7 @@ impl Program<'_> {
         })
     }
 
-    pub(super) fn check_executable_domain_tests(
+    pub(in crate::read::clauses) fn check_executable_domain_tests(
         &mut self,
         id: MachineId,
         scope: &ClauseScope<'_>,
@@ -175,9 +175,10 @@ impl Program<'_> {
                     },
                 )?)
             } else {
-                typed
-                    .domain_definition(test.domain)
-                    .filter(|domain| domain.alias.is_some() && domain.type_parameters.is_empty())
+                typed.domain_definition(test.domain).filter(|domain| {
+                    typed.domain_type_parameters(domain).is_empty()
+                        && domain.index_arguments.is_empty()
+                })
             };
             let Some(definition) = definition else {
                 continue;
@@ -186,7 +187,11 @@ impl Program<'_> {
             let actual = if let Some((_, _, actual)) = self.projected(id, scope, test.subject)? {
                 actual
             } else {
-                self.clause_term(id, scope, test.subject, ClauseUse::Scalar(carrier.scalar()))?
+                let landing = self
+                    .wholly_anonymous(test.subject)
+                    .then_some(carrier.scalar())
+                    .flatten();
+                self.clause_term(id, scope, test.subject, ClauseUse::Scalar(landing))?
                     .scalar(id)?
                     .1
             };

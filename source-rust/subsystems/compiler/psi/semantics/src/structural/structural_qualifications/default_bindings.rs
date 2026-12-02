@@ -568,4 +568,19 @@ impl crate::substitution::clauses::ClauseBindings for Rerooted {
     ) -> Result<crate::substitution::clauses::CaseAnswer, Self::Error> {
         Err("a structural cast's predicate tests a case")
     }
+
+    fn case_predicate(
+        &mut self,
+        root: PlaceId,
+        path: &[CanonicalStructuralPathSegment],
+        case: StructuralCaseId,
+    ) -> Result<Proposition, Self::Error> {
+        Ok(Proposition::StructuralCaseMembership {
+            subject: semantic_vocabulary::StructuralCaseSubject::new(
+                self.root,
+                self.path(root, path)?,
+            ),
+            case,
+        })
+    }
 }
