@@ -1172,6 +1172,7 @@ machine OmegaLexScan::scan_punctuation(
         transition first {
             '&' -> ampersand(second)
             '$' -> self.set_punctuation(OmegaPunctuationKind::Dollar, 1)
+            '?' -> self.set_punctuation(OmegaPunctuationKind::Question, 1)
             '\\' -> self.set_punctuation(OmegaPunctuationKind::Backslash, 1)
             '@' -> self.set_punctuation(OmegaPunctuationKind::At, 1)
             '\x27' -> self.set_punctuation(OmegaPunctuationKind::Apostrophe, 1)

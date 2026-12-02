@@ -244,8 +244,13 @@ machine OmegaScalarCompiler::prepare_construction(&mut self, source: &[u8], entr
         transition kind {
             OmegaMachineClauseKind::CrashesTrap -> clauses(unit, local, row, offset + 1)
             OmegaMachineClauseKind::CrashesNone -> clauses(unit, local, row, offset + 1)
+            OmegaMachineClauseKind::EventualTermination -> mark_eventual(unit, local, row, offset)
             _ -> units(unit + 1, 0)
         }
+    }
+    state mark_eventual(unit: i32, local: i32, row: OmegaMachineSyntax, offset: i32) {
+        self.allow_recursion = 1;
+        transition true { true -> clauses(unit, local, row, offset + 1) }
     }
     state retain(unit: i32, local: i32, row: OmegaMachineSyntax, global: i32) {
         self.construction.machines[global].name = self.parser.members[row.first_path_member];
