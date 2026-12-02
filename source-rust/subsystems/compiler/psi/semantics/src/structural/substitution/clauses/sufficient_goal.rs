@@ -280,4 +280,16 @@ impl<Error: From<&'static str>> ClauseBindings for GoalAlternatives<'_, Error> {
     fn computed(&mut self, term: ScalarTerm) -> Result<ScalarTerm, Error> {
         self.bindings.computed(term)
     }
+
+    fn computed_integer_math(&mut self, term: IntegerMathTerm) -> Result<IntegerMathTerm, Error> {
+        self.bindings.computed_integer_math(term)
+    }
+
+    fn push_implication_premise(&mut self, premise: &Proposition) -> usize {
+        self.bindings.push_implication_premise(premise)
+    }
+
+    fn pop_implication_premise(&mut self, count: usize) {
+        self.bindings.pop_implication_premise(count)
+    }
 }

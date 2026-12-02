@@ -231,6 +231,16 @@ pub trait ClauseBindings {
     ) -> Result<IntegerMathTerm, Self::Error> {
         Ok(term)
     }
+
+    /// Push a formed implication premise onto the formation scope while forming
+    /// its conclusion, returning the number of premises added so the caller can
+    /// pop them unconditionally afterward.
+    fn push_implication_premise(&mut self, _premise: &Proposition) -> usize {
+        0
+    }
+
+    /// Remove premises added by a matching `push_implication_premise`.
+    fn pop_implication_premise(&mut self, _count: usize) {}
 }
 
 /// Substitute actual scalar and structural subjects from a callback result
@@ -549,18 +559,18 @@ pub fn substitute_clause_with_computation_names<Error: From<&'static str>>(
         Proposition::Implication {
             premise,
             conclusion,
-        } => Proposition::Implication {
-            premise: Box::new(substitute_clause_with_computation_names(
-                premise,
-                bindings,
-                computation_names,
-            )?),
-            conclusion: Box::new(substitute_clause_with_computation_names(
-                conclusion,
-                bindings,
-                computation_names,
-            )?),
-        },
+        } => {
+            let formed_premise =
+                substitute_clause_with_computation_names(premise, bindings, computation_names)?;
+            let pushed = bindings.push_implication_premise(&formed_premise);
+            let formed_conclusion =
+                substitute_clause_with_computation_names(conclusion, bindings, computation_names);
+            bindings.pop_implication_premise(pushed);
+            Proposition::Implication {
+                premise: Box::new(formed_premise),
+                conclusion: Box::new(formed_conclusion?),
+            }
+        }
         Proposition::Conjunction(parts) => connective(parts, bindings, computation_names, true)?,
         Proposition::Disjunction(parts) => connective(parts, bindings, computation_names, false)?,
         _ => {

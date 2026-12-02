@@ -152,6 +152,19 @@ pub(in crate::read) enum ResultTerm {
 /// negation by implication to false, including unordered IEEE comparisons.
 fn negated(mut clause: Proposition) -> Proposition {
     match &mut clause {
+        Proposition::Truth => Proposition::Falsehood,
+        Proposition::Falsehood => Proposition::Truth,
+        Proposition::Equal(left, right)
+            if left.scalar_type() == right.scalar_type()
+                && left.scalar_type().as_integer().is_some() =>
+        {
+            let left = std::mem::replace(left, ScalarTerm::Boolean(false));
+            let right = std::mem::replace(right, ScalarTerm::Boolean(false));
+            Proposition::Disjunction(vec![
+                Proposition::LessThan(left.clone(), right.clone()),
+                Proposition::LessThan(right, left),
+            ])
+        }
         Proposition::LessThan(left, right) => {
             let left = std::mem::replace(left, ScalarTerm::Boolean(false));
             let right = std::mem::replace(right, ScalarTerm::Boolean(false));
@@ -161,6 +174,17 @@ fn negated(mut clause: Proposition) -> Proposition {
             let left = std::mem::replace(left, ScalarTerm::Boolean(false));
             let right = std::mem::replace(right, ScalarTerm::Boolean(false));
             Proposition::LessThan(right, left)
+        }
+        Proposition::IntegerMathEqual(left, right) => {
+            let zero = semantic_vocabulary::IntegerMathTerm::literal(
+                semantic_vocabulary::IntegerValue::Unsigned(0),
+            );
+            let left = std::mem::replace(left, zero.clone());
+            let right = std::mem::replace(right, zero);
+            Proposition::Disjunction(vec![
+                Proposition::IntegerMathLessThan(left.clone(), right.clone()),
+                Proposition::IntegerMathLessThan(right, left),
+            ])
         }
         Proposition::IntegerMathLessThan(left, right) => {
             let zero = semantic_vocabulary::IntegerMathTerm::literal(
@@ -178,6 +202,28 @@ fn negated(mut clause: Proposition) -> Proposition {
             let right = std::mem::replace(right, zero);
             Proposition::IntegerMathLessThan(right, left)
         }
+        Proposition::Disjunction(parts) if parts.len() == 2 => match (&parts[0], &parts[1]) {
+            (Proposition::LessThan(a, b), Proposition::LessThan(c, d)) if a == d && b == c => {
+                if a <= b {
+                    Proposition::Equal(a.clone(), b.clone())
+                } else {
+                    Proposition::Equal(b.clone(), a.clone())
+                }
+            }
+            (Proposition::IntegerMathLessThan(a, b), Proposition::IntegerMathLessThan(c, d))
+                if a == d && b == c =>
+            {
+                if a <= b {
+                    Proposition::IntegerMathEqual(a.clone(), b.clone())
+                } else {
+                    Proposition::IntegerMathEqual(b.clone(), a.clone())
+                }
+            }
+            _ => Proposition::Implication {
+                premise: Box::new(clause),
+                conclusion: Box::new(Proposition::Falsehood),
+            },
+        },
         _ => Proposition::Implication {
             premise: Box::new(clause),
             conclusion: Box::new(Proposition::Falsehood),
