@@ -1260,7 +1260,12 @@ impl DescriptorSlotKind {
         ty: StructuralTypeId,
     ) -> bool {
         match self {
-            Self::BorrowedStorage => Self::References.is_slot_indexed(types, ty),
+            Self::BorrowedStorage => {
+                Self::References.is_slot_indexed(types, ty)
+                    || types
+                        .find(ty)
+                        .is_some_and(|declaration| declaration.has_erased_lifetimes)
+            }
             Self::Views => false,
             Self::References | Self::AccessOrigins => self.is_slot_indexed(types, ty),
         }
