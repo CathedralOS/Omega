@@ -2179,14 +2179,18 @@ machine check_add_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |f
         let rlo: SmOpt = sm_add_checked(lo0, lo1);
         let rhi_raw: SmOpt = sm_add_checked(hi0, hi1);
         let sb: SmOpt = match cs.sum_count > 0 { true -> lookup_sum_hi(ir, cs, a0, a1), _ -> SmOpt { val: SmInt { neg: 0, mag: 0 }, ok: false } };
-        let sub_lim: u64 = match cs.rel_le_count > 0 && lo0.neg == 0 && lo1.neg == 0 {
+        let sub_lim0: u64 = match cs.rel_le_count > 0 && lo0.neg == 0 && lo1.neg == 0 {
             true -> lookup_sub_sum_bound(ir, cs, a0, a1),
             _ -> 0
+        };
+        let sub_lim: u64 = match sub_lim0 == 0 && lo0.neg == 0 && lo1.neg == 0 && (cs.rel_count > 0 || cs.rel_le_count > 0) {
+            true -> lookup_rel_add_bound(ir, cs, a0, a1, lo0, hi0, lo1, hi1),
+            _ -> sub_lim0
         };
         let sub_lim_known: bool = sub_lim > 0 && sub_lim < 512 && cs.val_known[sub_lim] == 1 && cs.val_lo_neg[sub_lim] == 0;
         let sub_lim_ty_ok: bool = sub_lim > 0 && sub_lim < 512 && cmin.neg == 0 && |fir|::strip_domains(prog, ir.vals[sub_lim].type_id) == bty;
         let has_sub_lim: bool = sub_lim_known || sub_lim_ty_ok;
-        let sub_lim_hi: SmInt = match sub_lim_known {
+        let sub_lim_hi: SmInt = match sub_lim_known && sub_lim < 512 {
             true -> SmInt { neg: cs.val_hi_neg[sub_lim], mag: cs.val_hi[sub_lim] },
             _ -> cmax
         };
@@ -2239,6 +2243,60 @@ machine check_add_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |f
             transition hit {
                 true -> rins.arg0,
                 _ -> scan_ssb(ir, cs, a0, a1, k + 1)
+            }
+        }
+    }
+    // Derive an upper-bound ValId for `a0 + a1` when one operand is a constant C
+    // and an existing relational fact `base + K < lim` (with C <= K + 1) or
+    // `base + K <= lim` (with C <= K) bounds the sum by `lim`.
+    machine lookup_rel_add_bound(ir: @|fir|::FlatIR, cs: @CheckState, a0: u64, a1: u64, lo0: SmInt, hi0: SmInt, lo1: SmInt, hi1: SmInt) -> u64 terminates? {
+        let a1_c: bool = lo1.neg == 0 && hi1.neg == 0 && lo1.mag == hi1.mag;
+        let a0_c: bool = lo0.neg == 0 && hi0.neg == 0 && lo0.mag == hi0.mag;
+        transition {
+            a1_c -> find_for_base(ir, cs, a0, lo1.mag),
+            a0_c -> find_for_base(ir, cs, a1, lo0.mag),
+            _ -> 0
+        }
+        machine find_for_base(ir: @|fir|::FlatIR, cs: @CheckState, base: u64, add_c: u64) -> u64 terminates? {
+            let qb: DecomposedOff = decompose_add_const(ir, cs, base);
+            transition qb.off <= 18446744073709551615 - add_c {
+                true -> scan_lt(ir, cs, qb.base, qb.off + add_c, 0),
+                _ -> 0
+            }
+        }
+        machine scan_lt(ir: @|fir|::FlatIR, cs: @CheckState, base: u64, total_off: u64, k: u64) -> u64 terminates? {
+            transition k < cs.rel_count && k < 32 {
+                true -> step_lt(ir, cs, base, total_off, k),
+                _ -> scan_le(ir, cs, base, total_off, 0)
+            }
+        }
+        machine step_lt(ir: @|fir|::FlatIR, cs: @CheckState, base: u64, total_off: u64, k: u64) -> u64
+        requires k < 32 terminates? {
+            let lhs: u64 = cs.rel_lhs[k];
+            let rhs: u64 = cs.rel_rhs[k];
+            let la: DecomposedOff = decompose_add_const(ir, cs, lhs);
+            let off_ok: bool = match total_off > 0 { true -> (total_off - 1) <= la.off, _ -> true };
+            let hit: bool = lhs > 0 && rhs > 0 && off_ok && same_leaf_source(ir, la.base, base);
+            transition hit {
+                true -> rhs,
+                _ -> scan_lt(ir, cs, base, total_off, k + 1)
+            }
+        }
+        machine scan_le(ir: @|fir|::FlatIR, cs: @CheckState, base: u64, total_off: u64, k: u64) -> u64 terminates? {
+            transition k < cs.rel_le_count && k < 32 {
+                true -> step_le(ir, cs, base, total_off, k),
+                _ -> 0
+            }
+        }
+        machine step_le(ir: @|fir|::FlatIR, cs: @CheckState, base: u64, total_off: u64, k: u64) -> u64
+        requires k < 32 terminates? {
+            let lhs: u64 = cs.rel_le_lhs[k];
+            let rhs: u64 = cs.rel_le_rhs[k];
+            let la: DecomposedOff = decompose_add_const(ir, cs, lhs);
+            let hit: bool = lhs > 0 && rhs > 0 && total_off <= la.off && same_leaf_source(ir, la.base, base);
+            transition hit {
+                true -> rhs,
+                _ -> scan_le(ir, cs, base, total_off, k + 1)
             }
         }
     }
@@ -2799,7 +2857,7 @@ machine decompose_add_const(ir: @|fir|::FlatIR, cs: @CheckState, v: u64) -> Deco
     machine chk_ins(ir: @|fir|::FlatIR, cs: @CheckState, v: u64, di: u64) -> DecomposedOff
     requires di < 512 terminates? {
         let ins: |fir|::Inst = ir.insts[di];
-        transition ins.op == |fir|::OP_ADD_TRAP && ins.arg0 > 0 && ins.arg0 < 512 && ins.arg1 > 0 && ins.arg1 < 512 {
+        transition ins.op == |fir|::OP_ADD_TRAP && ins.imm != |fir|::ARITH_WRAP && ins.imm != |fir|::ARITH_SAT && ins.arg0 > 0 && ins.arg0 < 512 && ins.arg1 > 0 && ins.arg1 < 512 {
             true -> chk_ops(cs, v, ins.arg0, ins.arg1),
             _ -> DecomposedOff { base: v, off: 0 }
         }
@@ -3191,7 +3249,7 @@ machine tighten_branch(ir: @|fir|::FlatIR, cond_v: u64, is_true: bool, cs: @muta
                 -> establish_finite_val(ir, ins.arg0, cs),
             ins.op == |fir|::OP_LOG_NOT && ins.arg0 > 0 && ins.arg0 < 512 -> invert_not(ir, ins.arg0, !is_t, cs),
             is_t && ins.op == |fir|::OP_LOG_AND -> tighten_and(ir, ins.arg0, ins.arg1, cs),
-            is_t && ins.op == |fir|::OP_READ && di >= 6 -> tighten_sc_and(ir, di, ins.arg0, cs),
+            is_t && ins.op == |fir|::OP_READ && di >= 3 -> tighten_sc_and(ir, di, ins.arg0, cs),
             is_t && ins.op == |fir|::OP_LOG_OR && ins.arg0 > 0 && ins.arg0 < 512 && ins.arg1 > 0 && ins.arg1 < 512
                 -> tighten_or_true(ir, ins.arg0, ins.arg1, cs),
             !is_t && ins.op == |fir|::OP_LOG_AND && ins.arg0 > 0 && ins.arg0 < 512 && ins.arg1 > 0 && ins.arg1 < 512
@@ -3233,30 +3291,89 @@ machine tighten_branch(ir: @|fir|::FlatIR, cond_v: u64, is_true: bool, cs: @muta
         };
     }
     machine tighten_sc_and(ir: @|fir|::FlatIR, di: u64, res_p: u64, cs: @mutable CheckState) -> u64
-    requires di >= 6, di < 512 terminates? {
+    requires di >= 3, di < 512 terminates? {
         let ok_pat: bool = res_p > 0
             && ir.insts[di - 1].op == |fir|::OP_JUMP
-            && ir.insts[di - 2].op == |fir|::OP_STORE && ir.insts[di - 2].dst == res_p
-            && ir.insts[di - 3].op == |fir|::OP_CONST_INT && ir.insts[di - 3].imm == 0 && ir.insts[di - 3].dst == ir.insts[di - 2].arg0
-            && ir.insts[di - 4].op == |fir|::OP_JUMP
-            && ir.insts[di - 5].op == |fir|::OP_STORE && ir.insts[di - 5].dst == res_p;
+            && ir.insts[di - 2].op == |fir|::OP_STORE && ir.insts[di - 2].dst == res_p;
         transition ok_pat {
-            true -> do_sc_and(ir, di, ir.insts[di - 5].arg0, cs),
+            true -> find_init(ir, di, res_p, ir.insts[di - 1].arg0, ir.insts[di - 2].arg0, di - 3, 0, cs),
             _ -> 0
         }
-    }
-    machine do_sc_and(ir: @|fir|::FlatIR, di: u64, rhs_v: u64, cs: @mutable CheckState) -> u64
-    requires di >= 6, di < 512 terminates? {
-        tighten_leaf(ir, rhs_v, cs);
-        find_sc_branch(ir, di - 6, 0)
-    }
-    machine find_sc_branch(ir: @|fir|::FlatIR, k: u64, steps: u64) -> u64
-    requires k < 512 terminates? {
-        let is_br: bool = k > 0 && ir.insts[k].op == |fir|::OP_BRANCH;
-        transition {
-            is_br -> ir.insts[k].arg0,
-            k > 1 && steps < 24 -> find_sc_branch(ir, k - 1, steps + 1),
-            _ -> 0
+        machine find_init(ir: @|fir|::FlatIR, di: u64, res_p: u64, join_blk: u64, rhs_v: u64, k: u64, steps: u64, cs: @mutable CheckState) -> u64
+        requires di >= 3, di < 512, k < 512 terminates? {
+            let is_init: bool = k > 0 && ir.insts[k].op == |fir|::OP_STORE && ir.insts[k].dst == res_p;
+            transition {
+                is_init -> verify_zero_init(ir, di, join_blk, rhs_v, k, ir.insts[k].arg0, cs),
+                k > 1 && steps < 192 -> find_init(ir, di, res_p, join_blk, rhs_v, k - 1, steps + 1, cs),
+                _ -> 0
+            }
+        }
+        machine verify_zero_init(ir: @|fir|::FlatIR, di: u64, join_blk: u64, rhs_v: u64, init_k: u64, init_v: u64, cs: @mutable CheckState) -> u64
+        requires di >= 3, di < 512, init_k < 512 terminates? {
+            let vdi: u64 = match init_v > 0 && init_v < 512 { true -> ir.vals[init_v].def_inst, _ -> 0 };
+            let is_z: bool = vdi > 0 && vdi < 512 && ir.insts[vdi].op == |fir|::OP_CONST_INT && ir.insts[vdi].imm == 0;
+            transition is_z && init_k + 1 < 512 {
+                true -> walk_branches(ir, di, join_blk, rhs_v, init_k + 1, 0, cs),
+                _ -> 0
+            }
+        }
+        machine walk_branches(ir: @|fir|::FlatIR, di: u64, join_blk: u64, rhs_v: u64, k: u64, first_cv: u64, cs: @mutable CheckState) -> u64
+        requires di >= 3, di < 512, k < 512 terminates? {
+            transition k <= di - 3 {
+                true -> check_br(ir, di, join_blk, rhs_v, k, first_cv, cs),
+                _ -> finish_sc(ir, rhs_v, first_cv, cs)
+            }
+        }
+        machine check_br(ir: @|fir|::FlatIR, di: u64, join_blk: u64, rhs_v: u64, k: u64, first_cv: u64, cs: @mutable CheckState) -> u64
+        requires di >= 3, di < 512, k < 512 terminates? {
+            let is_sc_br: bool = ir.insts[k].op == |fir|::OP_BRANCH && ir.insts[k].imm == join_blk;
+            let cv: u64 = match is_sc_br { true -> ir.insts[k].arg0, _ -> 0 };
+            let r1: u64 = peel_conj(ir, cv, cs);
+            let r2: u64 = peel_conj(ir, r1, cs);
+            let r3: u64 = peel_conj(ir, r2, cs);
+            _ = peel_conj(ir, r3, cs);
+            let next_first: u64 = match first_cv == 0 && cv > 0 { true -> cv, _ -> first_cv };
+            transition k + 1 < 512 {
+                true -> walk_branches(ir, di, join_blk, rhs_v, k + 1, next_first, cs),
+                _ -> finish_sc(ir, rhs_v, next_first, cs)
+            }
+        }
+        machine finish_sc(ir: @|fir|::FlatIR, rhs_v: u64, first_cv: u64, cs: @mutable CheckState) -> u64 terminates? {
+            let r1: u64 = peel_conj(ir, rhs_v, cs);
+            let r2: u64 = peel_conj(ir, r1, cs);
+            let r3: u64 = peel_conj(ir, r2, cs);
+            _ = peel_conj(ir, r3, cs);
+            first_cv
+        }
+        machine peel_conj(ir: @|fir|::FlatIR, cv: u64, cs: @mutable CheckState) -> u64 terminates? {
+            transition cv > 0 && cv < 512 {
+                true -> inspect_conj(ir, cv, cs),
+                _ -> 0
+            }
+        }
+        machine inspect_conj(ir: @|fir|::FlatIR, cv: u64, cs: @mutable CheckState) -> u64
+        requires cv < 512 terminates? {
+            let cdi: u64 = ir.vals[cv].def_inst;
+            transition cdi > 0 && cdi < 512 {
+                true -> step_conj(ir, cv, cdi, cs),
+                _ -> 0
+            }
+        }
+        machine step_conj(ir: @|fir|::FlatIR, cv: u64, cdi: u64, cs: @mutable CheckState) -> u64
+        requires cv < 512, cdi < 512 terminates? {
+            let cins: |fir|::Inst = ir.insts[cdi];
+            transition cins.op == |fir|::OP_LOG_AND {
+                true -> split_conj(ir, cins.arg0, cins.arg1, cs),
+                _ -> do_leaf(ir, cv, cs)
+            }
+        }
+        machine split_conj(ir: @|fir|::FlatIR, a: u64, b: u64, cs: @mutable CheckState) -> u64 terminates? {
+            tighten_leaf(ir, b, cs);
+            a
+        }
+        machine do_leaf(ir: @|fir|::FlatIR, cv: u64, cs: @mutable CheckState) -> u64 terminates? {
+            tighten_leaf(ir, cv, cs);
+            0
         }
     }
     machine tighten_or_true(ir: @|fir|::FlatIR, a: u64, b: u64, cs: @mutable CheckState) -> u64
@@ -3389,7 +3506,7 @@ machine tighten_branch(ir: @|fir|::FlatIR, cond_v: u64, is_true: bool, cs: @muta
     machine check_sum_def(ir: @|fir|::FlatIR, di: u64, bound: u64, cs: @mutable CheckState)
     requires di < 512 terminates? {
         let ins: |fir|::Inst = ir.insts[di];
-        transition ins.op == |fir|::OP_ADD_TRAP && ins.arg0 > 0 && ins.arg0 < 512 && ins.arg1 > 0 && ins.arg1 < 512 {
+        transition ins.op == |fir|::OP_ADD_TRAP && ins.imm != |fir|::ARITH_WRAP && ins.imm != |fir|::ARITH_SAT && ins.arg0 > 0 && ins.arg0 < 512 && ins.arg1 > 0 && ins.arg1 < 512 {
             true -> commit_sum(ir, ins.arg0, ins.arg1, bound, cs),
             _ -> {}
         }
@@ -3435,7 +3552,7 @@ machine tighten_branch(ir: @|fir|::FlatIR, cond_v: u64, is_true: bool, cs: @muta
     machine chk_sum_eq_def(ir: @|fir|::FlatIR, di: u64, cval: SmInt, cs: @mutable CheckState)
     requires di < 512 terminates? {
         let ins: |fir|::Inst = ir.insts[di];
-        transition ins.op == |fir|::OP_ADD_TRAP && ins.arg0 > 0 && ins.arg0 < 512 && ins.arg1 > 0 && ins.arg1 < 512 {
+        transition ins.op == |fir|::OP_ADD_TRAP && ins.imm != |fir|::ARITH_WRAP && ins.imm != |fir|::ARITH_SAT && ins.arg0 > 0 && ins.arg0 < 512 && ins.arg1 > 0 && ins.arg1 < 512 {
             true -> tighten_sum_pair(ir, ins.arg0, ins.arg1, cval, cs),
             _ -> {}
         }
