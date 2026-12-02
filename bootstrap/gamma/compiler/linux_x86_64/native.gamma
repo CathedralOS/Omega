@@ -4,10 +4,14 @@
 ; values across instructions. Native calls use the separately bounded stack.
 ; Byte constants below are little-endian x86 instructions, not an Alpha VM.
 
-; Each register access has a three-byte opcode followed by a four-byte
-; displacement (reg * 8) into r14's register slots.
+; Each register access uses [r14] (reg=0, 3B), [r14+disp8] (1<=reg<16, 4B),
+; or [r14+disp32] (reg>=16, 7B). opcode carries ModRM mod=10 (0x86/0x9e).
 (def n_register ((s Int) (opcode Int) (reg Int)) Int
-  (i_field s 7 (+ opcode (* 16777216 (* reg 8)))))
+  (if (eq reg 0)
+    (i_field s 3 (- opcode 8388608))
+    (if (lt reg 16)
+      (i_field s 4 (+ (- opcode 4194304) (* 16777216 (* reg 8))))
+      (i_field s 7 (+ opcode (* 16777216 (* reg 8)))))))
 (def n_load_a ((s Int) (reg Int)) Int (n_register s 8817481 reg)) ; 49 8b 86
 (def n_load_b ((s Int) (reg Int)) Int (n_register s 10390345 reg)) ; 49 8b 9e
 (def n_store ((s Int) (reg Int)) Int (n_register s 8816969 reg)) ; 49 89 86
@@ -151,18 +155,27 @@
 (def i_halt ((s Int) (reg Int)) Int
   (i_field (i_field (n_load_a s reg) 8 260798122312) 2 1295))
 
+; Signed 32-bit immediates write directly to [r14+reg*8] via mov qword [mem], imm32.
+(def n_fits_i32 ((value Int)) Int
+  (if (lt value -2147483648) 0 (lt value 2147483648)))
 (def i_imm ((s Int) (reg Int) (value Int)) Int
-  (n_store (i_field (i_field s 2 47176) 8 value) reg)) ; 48 b8 imm64
+  (if (n_fits_i32 value)
+    (if (eq reg 0)
+      (i_field s 7 (+ 444233 (* 16777216 value))) ; 49 c7 06 imm32
+      (if (lt reg 16)
+        (i_field s 8 (+ (+ 4638537 (* 16777216 (* reg 8))) (* 4294967296 value))) ; 49 c7 46 disp8 imm32
+        (i_field (i_field s 7 (+ 8832841 (* 16777216 (* reg 8)))) 4 value))) ; 49 c7 86 disp32 imm32
+    (n_store (i_field (i_field s 2 47176) 8 value) reg))) ; 48 b8 imm64
 (def i_mov ((s Int) (dst Int) (src Int)) Int
   (n_store (n_load_a s src) dst))
 
-; Arithmetic operates on rax and rbx, then writes the result to a's slot.
+; add and sub modify [r14+a*8] in place; mul and div/mod operate on rax and rbx.
 (def n_operands ((s Int) (a Int) (b Int)) Int
   (n_load_b (n_load_a s a) b))
 (def i_add ((s Int) (a Int) (b Int)) Int
-  (n_store (i_field (n_operands s a b) 3 14156104) a)) ; 48 01 d8
+  (n_register (n_load_a s b) 8782153 a)) ; 49 01 86 (add [r14+a*8], rax)
 (def i_sub ((s Int) (a Int) (b Int)) Int
-  (n_store (i_field (n_operands s a b) 3 14166344) a)) ; 48 29 d8
+  (n_register (n_load_a s b) 8792393 a)) ; 49 29 86 (sub [r14+a*8], rax)
 (def i_mul ((s Int) (a Int) (b Int)) Int
   (n_store (i_field (n_operands s a b) 4 3283029832) a)) ; 48 0f af c3
 
@@ -183,15 +196,19 @@
 (def i_store ((s Int) (addr Int) (src Int)) Int
   (i_field (n_load_a (n_load_b s addr) src) 4 520390985)) ; 49 89 04 1f
 
-; Branch directly on the flags from test rax,rax or cmp rax,rbx.
-(def n_test_zero ((s Int) (reg Int)) Int
-  (i_field (n_load_a s reg) 3 12617032)) ; 48 85 c0
+; Branch directly on cmp qword [r14+reg*8], 0 or cmp rax, [r14+b*8].
+(def n_branch_zero ((s Int) (reg Int) (jcc Int) (label Int)) Int
+  (if (eq reg 0)
+    (i_address (i_field s 6 (+ 4096841 (* 4294967296 jcc))) label) ; 49 83 3e 00 0f 8x
+    (if (lt reg 16)
+      (i_address (i_field s 7 (+ (+ 8291145 (* 16777216 (* reg 8))) (* 1099511627776 jcc))) label) ; 49 83 7e disp8 00 0f 8x
+      (i_address (i_field (i_field s 8 (+ 12485449 (* 16777216 (* reg 8)))) 2 jcc) label)))) ; 49 83 be disp32 00 0f 8x
 (def n_compare ((s Int) (a Int) (b Int)) Int
-  (i_field (n_operands s a b) 3 14170440)) ; 48 39 d8
+  (n_register (n_load_a s a) 8797001 b)) ; 49 3b 86 (cmp rax, [r14+b*8])
 (def i_jz ((s Int) (reg Int) (label Int)) Int
-  (i_address (i_field (n_test_zero s reg) 2 33807) label)) ; 0f 84 rel32
+  (n_branch_zero s reg 33807 label)) ; 0f 84 rel32
 (def i_jnz ((s Int) (reg Int) (label Int)) Int
-  (i_address (i_field (n_test_zero s reg) 2 34063) label)) ; 0f 85 rel32
+  (n_branch_zero s reg 34063 label)) ; 0f 85 rel32
 (def i_jlt ((s Int) (a Int) (b Int) (label Int)) Int
   (i_address (i_field (n_compare s a b) 2 35855) label)) ; 0f 8c rel32
 (def i_jeq ((s Int) (a Int) (b Int) (label Int)) Int

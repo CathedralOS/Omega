@@ -33,8 +33,8 @@ def identity(data):
 def run(work, vm, producer, realize, seconds):
     work = Path(work) / "compiled-omega"
     work.mkdir(parents=True, exist_ok=True)
-    ext = vm.native_extension()
-    delta_exe = work.parent / ("delta" + ext)
+    exe_ext = ".exe" if os.name == "nt" else ""
+    delta_exe = work.parent / ("delta" + exe_ext)
     support = (work.parent / "support.bin").read_bytes()
 
     def observe(executable, payload=b""):
@@ -79,7 +79,7 @@ def run(work, vm, producer, realize, seconds):
     linked = composition.program_source(module, runtime=runtime)
     def_count = len(re.findall(rb"\(def [^\s(]+", linked))
     omega_exe, omega_gamma, dt_o_delta, dt_o_gamma = compile_delta_p2(linked, "omega-ocreq")
-    image_bytes = (work / ("omega-ocreq" + ext)).read_bytes()
+    image_bytes = omega_exe.read_bytes()
 
     # Stage 5: Execute compiled native Omega compiler on OCREQ V1 program.omg and controls.
     valid_req = ocreq_request((gate / "program.omg").read_bytes(), b"program.omg")
@@ -94,7 +94,7 @@ def run(work, vm, producer, realize, seconds):
     assert vm.execute(work / "omega-program", timeout=seconds) == (expected_exit, b"")
 
     # Compare byte-for-byte with the fresh interpreted native Epsilon evaluator on program.omg.
-    evaluator_exe = work.parent / ("epsilon" + ext)
+    evaluator_exe = work.parent / ("epsilon" + exe_ext)
     ref_obs = observe(evaluator_exe, epsilon_request(evaluator_delta, source, valid_req))
     assert actual_obs == ref_obs, ("program.omg mismatch", actual_obs.hex(), ref_obs.hex())
 
@@ -127,7 +127,7 @@ def run(work, vm, producer, realize, seconds):
 
     report = {
         "source": identity(source),
-        "epsilon_compiler_p2_image": identity((work / ("epsilon-compiler-p2" + ext)).read_bytes()),
+        "epsilon_compiler_p2_image": identity(ep_compiler.read_bytes()),
         "linked_delta": identity(linked),
         "linked_delta_defs": def_count,
         "omega_gamma": identity(omega_gamma),
