@@ -966,10 +966,17 @@ pub(crate) fn counterexample(
             crate::prove::CounterexampleSubject::Read(other) => format!("{other:?}"),
         }
     };
+    // A field read and its evaluated call argument can describe the same
+    // assignment. Keep different values, even when their source names coincide.
+    let mut seen = std::collections::HashSet::new();
     counterexample
         .assignments
         .iter()
-        .map(|(subject, value)| format!("{} = {value}", format_subject(subject)))
+        .filter_map(|(subject, value)| {
+            let name = format_subject(subject);
+            let assignment = format!("{name} = {value}");
+            seen.insert((name, value)).then_some(assignment)
+        })
         .collect::<Vec<_>>()
         .join(", ")
 }
