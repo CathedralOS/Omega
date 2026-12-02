@@ -41,12 +41,24 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     advance(main);  // Red    -> Green,  advances = 1
     advance(main);  // Green  -> Yellow, advances = 2
     advance(main);  // Yellow -> Red,    advances = 3
-    advance(main);  // Red    -> Green,  advances = 4
+    transition main.light.phase {
+        Phase::Red -> blocks? fourth_advance(main),
+        _ -> blocks? bad_rollover(main)
+    }
 
-    // After 4 advances the light should be Green and advances == 4.
-    transition main.light.advances == 4 {
-        true -> blocks? check_phase(main),
-        false -> blocks? bad_count(main)
+    machine fourth_advance(main: @mutable Main) blocks? {
+        advance(main);  // Red -> Green, advances = 4
+        transition main.light.advances == 4 {
+            true -> blocks? check_phase(main),
+            false -> blocks? bad_count(main)
+        }
+    }
+
+    machine bad_rollover(main: @mutable Main) blocks? {
+        |console|::Console::write_line("FAIL: the third advance did not return to Red (exit 73)");
+        |console|::Console::write_line("[press Enter to close]");
+        _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
+        |process_exit|::ProcessExit::exit_process(73);
     }
 
     machine check_phase(main: @mutable Main) blocks? {
