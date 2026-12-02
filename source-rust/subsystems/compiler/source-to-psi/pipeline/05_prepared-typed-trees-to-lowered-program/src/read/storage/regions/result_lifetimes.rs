@@ -65,6 +65,7 @@ impl Program<'_> {
             types,
             active: Vec::new(),
             allow_borrowing_opaque: allow_borrowing_opaque_result,
+            record_borrowing_opaque_regions: false,
             saw_borrowing_opaque: false,
         };
         let mut results = Vec::new();
@@ -74,7 +75,8 @@ impl Program<'_> {
         if results.is_empty() {
             return Ok((!reader.saw_borrowing_opaque).then(Vec::new));
         }
-        reader.allow_borrowing_opaque = false;
+        reader.allow_borrowing_opaque = allow_borrowing_opaque_result;
+        reader.record_borrowing_opaque_regions = allow_borrowing_opaque_result;
         let Some(inputs) = reader.inputs(signature)? else {
             return Ok(None);
         };
@@ -159,6 +161,7 @@ impl Program<'_> {
             types,
             active: Vec::new(),
             allow_borrowing_opaque: false,
+            record_borrowing_opaque_regions: false,
             saw_borrowing_opaque: false,
         };
         let inputs = reader
@@ -299,6 +302,7 @@ struct Frontier<'program, 'typed> {
     types: &'program [StructuralTypeDeclaration],
     active: Vec<StructuralTypeId>,
     allow_borrowing_opaque: bool,
+    record_borrowing_opaque_regions: bool,
     saw_borrowing_opaque: bool,
 }
 
@@ -570,7 +574,15 @@ impl Frontier<'_, '_> {
                     .map_err(|_| "opaque occurrence lost its supplied regions")?;
                 super::record_lifetime_bindings(&own, regions)?;
                 self.saw_borrowing_opaque = true;
-                return Ok(self.allow_borrowing_opaque);
+                if self.allow_borrowing_opaque {
+                    if self.record_borrowing_opaque_regions {
+                        for &region in regions.iter().take(lifetime_count.get() as usize) {
+                            members.push((region, path.clone(), StructuralAccess::MutableBorrow));
+                        }
+                    }
+                    return Ok(true);
+                }
+                return Ok(false);
             }
             StorageShape::AtomicCell(_)
             | StorageShape::PrimitiveScalar { .. }

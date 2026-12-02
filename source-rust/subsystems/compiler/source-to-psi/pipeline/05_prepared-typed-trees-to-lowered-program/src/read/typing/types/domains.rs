@@ -92,10 +92,41 @@ impl<'t> Program<'t> {
                                     )
                                     .is_some())
                     });
+                let admits_dual_scope_rigid = |argument: TypeReferenceHandle| {
+                    let Some(sym) = self
+                        .typed
+                        .type_reference_table
+                        .type_reference(argument)
+                        .as_named_symbol()
+                    else {
+                        return false;
+                    };
+                    if self.typed.symbols.get(sym).kind != symbols::SymbolKind::TypeParameter {
+                        return false;
+                    }
+                    let Ok(expected) = self.typed.normalized_hermetic_symbol_identity(sym) else {
+                        return false;
+                    };
+                    std::iter::successors(Some(scope), |frame| frame.parent.as_deref()).any(
+                        |frame| {
+                            frame.rigid_parameters.iter().any(|rigid| {
+                                self.typed.symbols.get(*rigid).kind
+                                    == symbols::SymbolKind::TypeParameter
+                                    && self
+                                        .typed
+                                        .normalized_hermetic_symbol_identity(*rigid)
+                                        .ok()
+                                        .as_deref()
+                                        == Some(expected.as_str())
+                            })
+                        },
+                    )
+                };
                 application.arguments.iter().all(|argument| {
                     let retained = self.typed.normalized_type_identity(*argument);
                     retained.is_valid()
-                        && scope.admits_argument(self.typed, *argument)
+                        && (scope.admits_argument(self.typed, *argument)
+                            || admits_dual_scope_rigid(*argument))
                         && (invariant_theory
                             || scope.type_identity(self.typed, *argument) == retained)
                 })
