@@ -59,7 +59,7 @@ pub(crate) fn parse_satisfies_traits<'tokens, 'source>(
     });
     clauses.push_contiguous(handle);
     input = rest;
-    if input.at_punctuation(PunctuationKind::Comma) {
+    if input.at_punctuation(PunctuationKind::Comma) || input.at_contextual("satisfies") {
         return Err(crate::errors::parse_error::ParseError::with_kind(
             diagnostics::ParseRefusalKind::RetiredSyntax,
             "a machine declares at most one requirement; keep the machine plain and bind it to each requirement with a selection row or `(machine satisfies Trait::member)`",

@@ -41,29 +41,55 @@ fn only_the_bundled_installer_requires_interrupt_registration_operands() {
 
 #[test]
 fn a_requirement_keeps_its_declaration_in_a_machine_slot_and_its_contract_in_a_type() {
+    use crate::source_state::expression::ExpressionNode;
     use crate::source_state::types::TypeReferenceNode;
 
+    let files = bundled_core_sources();
     let source = "
+        use {omega}/language/core/reflect/reflect.omg as reflect;
         boundary trait Timer { machine tick() reaches none; }
         trait Slot<const Requirement: |reflect|::CallableInfo> {}
-        TimerSlot satisfies Slot<Timer::tick> {}
+        TimerSlot satisfies Slot<|reflect|::callable(Timer::tick)> {}
         machine receive(callback: Timer::tick) {}
         machine main() {}
     ";
-    let trees = packages(&[(31, "main.omg", source)], &[]).unwrap();
-    let slot = &trees.conformances()[0];
+    let mut units = files
+        .iter()
+        .map(|(name, text)| (0, name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    units.push((31, "main.omg", source));
+    let trees = packages(&units, &[]).unwrap();
+    let slot = trees
+        .conformances()
+        .iter()
+        .find(|conformance| {
+            conformance
+                .alias
+                .as_ref()
+                .is_some_and(|name| name.as_str() == "TimerSlot")
+        })
+        .unwrap();
     let [argument] = trees
         .type_reference_table
         .type_reference_handles(slot.arguments)
     else {
-        panic!("expected one machine argument");
+        panic!("expected one CallableInfo argument");
     };
-    let TypeReferenceNode::Named { symbol, .. } =
+    let TypeReferenceNode::ConstExpression(expression) =
         trees.type_reference_table.type_reference(*argument)
     else {
-        panic!("the slot needs a nominal machine declaration");
+        panic!("the slot needs a `|reflect|::callable(..)` description");
     };
-    let (owner, requirement) = trees.trait_machine_signature(*symbol).unwrap();
+    let ExpressionNode::Call(call) = trees.expression_table.expression(*expression) else {
+        panic!("expected callable description call");
+    };
+    let [operand] = trees.expression_table.expression_handles(call.arguments) else {
+        panic!("expected one declaration path operand");
+    };
+    let selected = trees
+        .declaration_operand_from_expression(*operand)
+        .expect("Timer::tick operand");
+    let (owner, requirement) = trees.trait_machine_signature(selected.symbol).unwrap();
     assert_eq!(owner.name.as_str(), "Timer");
     assert_eq!(requirement.name.as_str(), "tick");
 
@@ -82,24 +108,31 @@ fn a_requirement_keeps_its_declaration_in_a_machine_slot_and_its_contract_in_a_t
     };
     assert_eq!(
         trees.runtime_callable_contract(*contract).signature.symbol,
-        *symbol
+        selected.symbol
     );
 }
 
 #[test]
 fn a_record_and_a_bound_read_the_requirement_declared_by_their_trait() {
     use crate::source_state::data::TypeParameterKind;
+    use crate::source_state::expression::ExpressionNode;
     use crate::source_state::types::TypeReferenceNode;
 
+    let files = bundled_core_sources();
     let source = "
+        use {omega}/language/core/reflect/reflect.omg as reflect;
         boundary trait Timer { machine tick() reaches none; }
         trait Slot<const Requirement: |reflect|::CallableInfo> {}
-        TimerSlot satisfies Slot<Timer::tick> {}
-        machine record<const C: Slot<Timer::tick>>() {}
-        machine bounded<const C: Slot<Timer::tick>>() {}
-        machine main() { record::<TimerSlot>(); bounded::<TimerSlot>(); }
+        TimerSlot satisfies Slot<|reflect|::callable(Timer::tick)> {}
+        machine record<const C: Slot<|reflect|::callable(Timer::tick)>>() {}
+        machine main() { record::<TimerSlot>(); }
     ";
-    let trees = packages(&[(31, "main.omg", source)], &[]).unwrap();
+    let mut units = files
+        .iter()
+        .map(|(name, text)| (0, name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    units.push((31, "main.omg", source));
+    let trees = packages(&units, &[]).unwrap();
     let types = &trees.type_reference_table;
     let machine = |name| {
         trees
@@ -108,7 +141,17 @@ fn a_record_and_a_bound_read_the_requirement_declared_by_their_trait() {
             .find(|m| m.name.as_str() == name)
             .unwrap()
     };
-    let [slot] = types.type_reference_handles(trees.conformances()[0].arguments) else {
+    let timer_slot = trees
+        .conformances()
+        .iter()
+        .find(|conformance| {
+            conformance
+                .alias
+                .as_ref()
+                .is_some_and(|name| name.as_str() == "TimerSlot")
+        })
+        .unwrap();
+    let [slot] = types.type_reference_handles(timer_slot.arguments) else {
         panic!("the conformance names one slot");
     };
     let TypeParameterKind::Const { type_reference } =
@@ -122,17 +165,20 @@ fn a_record_and_a_bound_read_the_requirement_declared_by_their_trait() {
     let [record] = types.type_reference_handles(*arguments) else {
         panic!("the record type names one slot");
     };
-    let [bound] = machine("bounded").conformance_bounds[0]
-        .arguments
-        .as_slice()
-    else {
-        panic!("the generic bound names one slot");
-    };
-    for argument in [slot, record, bound] {
-        let TypeReferenceNode::Named { symbol, .. } = types.type_reference(*argument) else {
-            panic!("the operand must name the requirement declaration");
+    for argument in [slot, record] {
+        let TypeReferenceNode::ConstExpression(expression) = types.type_reference(*argument) else {
+            panic!("the operand must be a callable description expression");
         };
-        let (owner, member) = trees.trait_machine_signature(*symbol).unwrap();
+        let ExpressionNode::Call(call) = trees.expression_table.expression(*expression) else {
+            panic!("expected callable description call");
+        };
+        let [operand] = trees.expression_table.expression_handles(call.arguments) else {
+            panic!("expected one declaration path operand");
+        };
+        let selected = trees
+            .declaration_operand_from_expression(*operand)
+            .expect("Timer::tick operand");
+        let (owner, member) = trees.trait_machine_signature(selected.symbol).unwrap();
         assert_eq!(
             (owner.name.as_str(), member.name.as_str()),
             ("Timer", "tick")

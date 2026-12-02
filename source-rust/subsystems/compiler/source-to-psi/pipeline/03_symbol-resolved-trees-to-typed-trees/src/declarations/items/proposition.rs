@@ -35,7 +35,10 @@ pub(crate) fn lower_proposition_definition(
             }
             resolved::proposition::PropositionBinderKind::Const { type_reference } => {
                 typed::proposition::PropositionBinderKind::Const {
-                    type_reference: lower_type_reference_into_table(lowerer, type_reference)?,
+                    type_reference: crate::types::type_reference::lower_static_parameter_type_reference_into_table(
+                        lowerer,
+                        type_reference,
+                    )?,
                 }
             }
             resolved::proposition::PropositionBinderKind::Machine => {

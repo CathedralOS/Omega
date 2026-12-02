@@ -10,7 +10,7 @@ trait Layout<T> { machine measure(value: T) -> u64; }
 WordLayout satisfies Layout<Word> { machine measure(value: Word) -> u64 { value.bits } }
 OtherLayout satisfies Layout<Other> { machine measure(value: Other) -> u64 { 0u64 } }
 "#;
-    for parameter in ["Policy satisfies Layout<T>", "const Policy: Layout<T>"] {
+    for parameter in ["const Policy: Layout<T>"] {
         let source = format!("{declarations}data Storage<T, {parameter}> {{ value: T; }}");
         for (holder, closed) in [
             (

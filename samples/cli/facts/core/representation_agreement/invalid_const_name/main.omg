@@ -21,9 +21,9 @@ trait FrameValidity<Frame> {
     machine valid(frame: Frame) -> bool reaches none;
 }
 trait PairAgreement<Frame,
-    Encode satisfies ValueConversion<Pair, Frame, Failure>,
-    Decode satisfies ValueConversion<Frame, Pair, Failure>,
-    Validity satisfies FrameValidity<Frame>>
+    const Encode: ValueConversion<Pair, Frame, Failure>,
+    const Decode: ValueConversion<Frame, Pair, Failure>,
+    const Validity: FrameValidity<Frame>>
 {
     machine encode_covers(value: Pair) reaches none
     ensures Encode::try_from(value) in |conversion|::Result::Ok;
@@ -108,17 +108,17 @@ SecondAgreement satisfies PairAgreement<SecondFrame, WriteSecond, ReadSecond, Se
 }
 
 machine require_round_trip<Frame,
-    Encode satisfies ValueConversion<Pair, Frame, Failure>,
-    Decode satisfies ValueConversion<Frame, Pair, Failure>>
+    const Encode: ValueConversion<Pair, Frame, Failure>,
+    const Decode: ValueConversion<Frame, Pair, Failure>>
     (value: Pair, frame: Frame)
 requires same_result::<|conversion|::Result<Pair, Failure>>(Decode::try_from(frame), |conversion|::Result::Ok { value: value })
 { }
 
 machine use_agreement<Frame,
-    Encode satisfies ValueConversion<Pair, Frame, Failure>,
-    Decode satisfies ValueConversion<Frame, Pair, Failure>,
-    Validity satisfies FrameValidity<Frame>,
-    Agreement satisfies PairAgreement<Frame, Encode, Decode, Validity>>
+    const Encode: ValueConversion<Pair, Frame, Failure>,
+    const Decode: ValueConversion<Frame, Pair, Failure>,
+    const Validity: FrameValidity<Frame>,
+    const Agreement: PairAgreement<Frame, Encode, Decode, Validity>>
     (value: Pair, frame: Frame, malformed: Frame)
 requires |proof|::Identity::<|conversion|::Result<Frame, Failure>>(Encode::try_from(value), |conversion|::Result::Ok { value: frame })
 requires !Validity::valid(malformed)
@@ -134,8 +134,8 @@ requires !Validity::valid(malformed)
 // Runtime observation deliberately receives only the ordinary fallible maps,
 // so the agreement theorem is not a premise of its executable verdict.
 machine observe<Frame,
-    Encode satisfies |conversion|::TryFrom<Pair, Frame, Failure>,
-    Decode satisfies |conversion|::TryFrom<Frame, Pair, Failure>>
+    const Encode: |conversion|::TryFrom<Pair, Frame, Failure>,
+    const Decode: |conversion|::TryFrom<Frame, Pair, Failure>>
     (value: Pair, malformed: Frame) -> bool
 {
     let encoded: |conversion|::Result<Frame, Failure> = |conversion|::convert::<Pair, Frame, Failure, Encode>(value);
@@ -364,9 +364,9 @@ machine standard_rejects(decoded: |conversion|::Result<|representation|::Represe
     }
 }
 machine observe_standard<'value, 'frame, Frame,
-    Encode satisfies |conversion|::TryFrom<|representation|::RepresentationRequest<@'value Pair, NoResources>, Frame, Failure>,
-    Decode satisfies |conversion|::TryFrom<|representation|::RepresentationDecodeRequest<'frame, Frame, NoResources>, |representation|::RepresentationRequest<Pair, NoResources>, Failure>,
-    OriginalDecode satisfies |conversion|::TryFrom<Frame, Pair, Failure>>
+    const Encode: |conversion|::TryFrom<|representation|::RepresentationRequest<@'value Pair, NoResources>, Frame, Failure>,
+    const Decode: |conversion|::TryFrom<|representation|::RepresentationDecodeRequest<'frame, Frame, NoResources>, |representation|::RepresentationRequest<Pair, NoResources>, Failure>,
+    const OriginalDecode: |conversion|::TryFrom<Frame, Pair, Failure>>
     (value: @'value Pair, frame: @'frame Frame, malformed: @'frame Frame, first: u8, last: u8) -> bool
 {
     let encoded: |conversion|::Result<Frame, Failure> = Encode::try_from(|representation|::RepresentationRequest { value: value, resources: NoResources { } });
@@ -378,11 +378,11 @@ machine observe_standard<'value, 'frame, Frame,
     encoded_ok && decoded_ok && invalid_ok
 }
 machine standard_agreement<'value, 'frame, Frame,
-    Model satisfies |representation|::RepresentationModel<Pair, Frame>,
-    Encode satisfies |representation|::RepresentationEncoding<'value, Pair, NoResources, Frame, Failure, Model>,
-    Decode satisfies |representation|::RepresentationDecoding<'frame, Pair, NoResources, Frame, Failure, Model>,
-    Agreement satisfies |representation|::Representation<'value, 'frame, Pair, NoResources, NoResources, Frame, Failure, Failure, Model, Encode, Decode>,
-    OriginalDecode satisfies |conversion|::TryFrom<Frame, Pair, Failure>>
+    const Model: |representation|::RepresentationModel<Pair, Frame>,
+    const Encode: |representation|::RepresentationEncoding<'value, Pair, NoResources, Frame, Failure, Model>,
+    const Decode: |representation|::RepresentationDecoding<'frame, Pair, NoResources, Frame, Failure, Model>,
+    const Agreement: |representation|::Representation<'value, 'frame, Pair, NoResources, NoResources, Frame, Failure, Failure, Model, Encode, Decode>,
+    const OriginalDecode: |conversion|::TryFrom<Frame, Pair, Failure>>
     (value: @'value Pair, frame: @'frame Frame, malformed: @'frame Frame, first: u8, last: u8) -> bool
 requires Model::valid(frame)
 requires Model::represents(frame, value)

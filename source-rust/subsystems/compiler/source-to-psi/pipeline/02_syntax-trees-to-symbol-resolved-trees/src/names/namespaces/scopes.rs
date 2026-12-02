@@ -354,15 +354,61 @@ pub(in crate::names) enum BinderRole {
 }
 
 impl BinderRole {
-    pub(in crate::names) fn of(kind: &crate::source_resolved::data::TypeParameterKind) -> Self {
+    pub(in crate::names) fn of(
+        symbols: &SymbolTable,
+        kind: &crate::source_resolved::data::TypeParameterKind,
+    ) -> Self {
         use crate::source_resolved::data::TypeParameterKind;
         match kind {
             TypeParameterKind::Type | TypeParameterKind::SomeType => Self::Type,
-            TypeParameterKind::Const { .. } | TypeParameterKind::Value { .. } => Self::Value,
+            TypeParameterKind::Const { type_reference } => {
+                if type_reference_names_trait(symbols, type_reference) {
+                    Self::Implementation
+                } else {
+                    Self::Value
+                }
+            }
+            TypeParameterKind::Value { .. } => Self::Value,
             TypeParameterKind::Machine { .. } | TypeParameterKind::Proof { .. } => Self::Callable,
             TypeParameterKind::Implementation => Self::Implementation,
             TypeParameterKind::Proposition { .. } => Self::Declaration,
         }
+    }
+}
+
+fn type_reference_names_trait(
+    symbols: &SymbolTable,
+    reference: &crate::source_resolved::types::TypeReference,
+) -> bool {
+    use crate::source_resolved::types::TypeReference;
+    use symbols::SymbolKind;
+    match reference {
+        TypeReference::Named { symbol, name, .. } => {
+            let target = if symbol.is_valid() {
+                *symbol
+            } else {
+                crate::names::lookup::top_level_symbol_for_source(symbols, SymbolKind::Trait, name)
+            };
+            target.is_valid()
+                && symbols.symbols().nodes().is_valid(target)
+                && symbols.get(target).kind == SymbolKind::Trait
+        }
+        TypeReference::Generic(application) => {
+            let target = if application.base_symbol.is_valid() {
+                application.base_symbol
+            } else {
+                crate::names::lookup::top_level_symbol_for_source(
+                    symbols,
+                    SymbolKind::Trait,
+                    &application.base_name,
+                )
+            };
+            target.is_valid()
+                && symbols.symbols().nodes().is_valid(target)
+                && symbols.get(target).kind == SymbolKind::Trait
+        }
+        TypeReference::AliasUse { expansion, .. } => type_reference_names_trait(symbols, expansion),
+        _ => false,
     }
 }
 
@@ -399,7 +445,11 @@ impl BinderRoles {
             {
                 roles.extend([BinderRole::Declaration; 2]);
             }
-            roles.extend(binders.iter().map(|binder| BinderRole::of(&binder.kind)));
+            roles.extend(
+                binders
+                    .iter()
+                    .map(|binder| BinderRole::of(symbols, &binder.kind)),
+            );
             declarations.push((machine.symbol, start, roles.len() as u32));
         }
         for definition in &program.traits {
@@ -407,7 +457,11 @@ impl BinderRoles {
                 let binders = program.data_type_parameters(requirement.type_parameters);
                 if requirement.symbol.is_valid() && !binders.is_empty() {
                     let start = roles.len() as u32;
-                    roles.extend(binders.iter().map(|binder| BinderRole::of(&binder.kind)));
+                    roles.extend(
+                        binders
+                            .iter()
+                            .map(|binder| BinderRole::of(symbols, &binder.kind)),
+                    );
                     declarations.push((requirement.symbol, start, roles.len() as u32));
                 }
             }
@@ -417,7 +471,11 @@ impl BinderRoles {
             let indices = domain.index_binders(binders);
             if domain.symbol.is_valid() && !indices.is_empty() {
                 let start = roles.len() as u32;
-                roles.extend(indices.iter().map(|binder| BinderRole::of(&binder.kind)));
+                roles.extend(
+                    indices
+                        .iter()
+                        .map(|binder| BinderRole::of(symbols, &binder.kind)),
+                );
                 declarations.push((domain.symbol, start, roles.len() as u32));
             }
         }

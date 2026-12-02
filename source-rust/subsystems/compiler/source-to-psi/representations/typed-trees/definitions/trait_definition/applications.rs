@@ -718,7 +718,7 @@ impl<'program> AppliedTraitScope<'program> {
             .iter()
             .find(|declared| declared.symbol == parameter)
             .ok_or("implementation binder is not declared by this trait scope")?;
-        let bound_trait_symbol = match declared.kind {
+        let required_trait = match declared.kind {
             crate::source_state::data::TypeParameterKind::Implementation => {
                 let mut bounds = self
                     .declaration
@@ -734,18 +734,15 @@ impl<'program> AppliedTraitScope<'program> {
                 bound.trait_symbol
             }
             crate::source_state::data::TypeParameterKind::Const { type_reference } => {
-                let base = program
-                    .type_reference_table
-                    .unconstrained_type_reference(type_reference);
-                let TypeReferenceNode::Named { symbol, .. } =
-                    program.type_reference_table.type_reference(base)
-                else {
-                    return Err("trait argument is not an implementation binder");
-                };
-                if program.trait_definition_by_symbol(*symbol).is_none() {
-                    return Err("trait argument is not an implementation binder");
+                let schema = program
+                    .static_record_schema(type_reference, self.declaration.symbol)
+                    .ok_or("trait argument is not an implementation binder")?;
+                if !schema.substitutions.is_empty()
+                    || !schema.declaration.lifetime_parameters.is_empty()
+                {
+                    return Err("applied implementation bound needs closed source preparation");
                 }
-                *symbol
+                schema.declaration.symbol
             }
             _ => return Err("trait argument is not an implementation binder"),
         };
@@ -764,7 +761,7 @@ impl<'program> AppliedTraitScope<'program> {
         let selected = program
             .conformance_by_symbol(*symbol)
             .ok_or("implementation argument does not name an exact operation record")?;
-        if selected.trait_symbol != bound_trait_symbol {
+        if selected.trait_symbol != required_trait {
             return Err("implementation argument supplies another nominal trait");
         }
         if !selected.arguments.is_empty()
@@ -842,26 +839,73 @@ impl<'program> AppliedTraitScope<'program> {
         if ambiguous { None } else { selected }
     }
 
+    /// Match `self` against `required` either directly or through a unique
+    /// declared parent application (deduplicating diamond inheritance of the
+    /// same parent application), returning the matched scope at
+    /// `required.declaration`.
+    pub fn matched_schema_scope(
+        &self,
+        program: &'program TypedTrees,
+        required: &AppliedTraitScope<'program>,
+        closed_schema: bool,
+    ) -> Option<Self> {
+        let mut matched: Option<Self> = None;
+        let mut ambiguous = false;
+        self.visit(program, &mut |scope| {
+            if scope.declaration.symbol != required.declaration.symbol {
+                return;
+            }
+            let fits = if closed_schema {
+                required.same_application(program, scope)
+                    || required
+                        .same_family_index_differences(program, scope)
+                        .is_some()
+            } else {
+                true
+            };
+            if !fits {
+                return;
+            }
+            if let Some(known) = &matched {
+                ambiguous |= !known.same_application(program, scope);
+            } else {
+                matched = Some(scope.clone());
+            }
+        });
+        if ambiguous { None } else { matched }
+    }
+
     pub fn bound_scope(&self, program: &'program TypedTrees, binder: SymbolHandle) -> Option<Self> {
         let mut bounds = self
             .declaration
             .conformance_bounds
             .iter()
             .filter(|bound| bound.binder == binder);
-        let bound = bounds.next()?;
-        if bounds.next().is_some() {
-            return None;
+        if let Some(bound) = bounds.next() {
+            if bounds.next().is_some() {
+                return None;
+            }
+            let nested = Self::new(
+                program,
+                program.trait_definition_by_symbol(bound.trait_symbol)?,
+                TraitApplicationArguments {
+                    lexical_owner: self.declaration.symbol,
+                    enclosing_data_applications: &[],
+                    arguments: &bound.arguments,
+                    lifetimes: &bound.lifetime_arguments,
+                },
+            )?;
+            return Some(nested.preceded_by(self));
         }
-        let nested = Self::new(
-            program,
-            program.trait_definition_by_symbol(bound.trait_symbol)?,
-            TraitApplicationArguments {
-                lexical_owner: self.declaration.symbol,
-                enclosing_data_applications: &[],
-                arguments: &bound.arguments,
-                lifetimes: &bound.lifetime_arguments,
-            },
-        )?;
+        let declared = program
+            .trait_type_parameters(self.declaration)
+            .iter()
+            .find(|parameter| parameter.symbol == binder)?;
+        let crate::source_state::data::TypeParameterKind::Const { type_reference } = declared.kind
+        else {
+            return None;
+        };
+        let nested = program.static_record_schema(type_reference, self.declaration.symbol)?;
         Some(nested.preceded_by(self))
     }
 

@@ -1,0 +1,491 @@
+//! Typed static parameters and explicit requirement-binding contracts enforced
+//! across Stage 02, Stage 03, and `typed-trees`.
+
+use crate::qualified_operator_home_tests::{bundled_core_sources, packages, packages_diagnostic};
+use crate::source_state::trait_definition::AppliedTraitScope;
+use diagnostics::{RefusalKind, ResolutionRefusalKind, TypingRefusalKind};
+
+#[test]
+fn declared_conformer_cannot_be_more_visible_than_its_requirement() {
+    let private_trait_public_conformer = r#"
+        trait Secret {
+            machine step(x: u64) -> u64 reaches none;
+        }
+        public machine exposed(x: u64) -> u64 satisfies Secret::step reaches none {
+            x
+        }
+    "#;
+    let error = packages_diagnostic(&[(31, "main.omg", private_trait_public_conformer)], &[])
+        .expect_err("a public machine satisfying a private trait requirement must reject");
+    assert_eq!(
+        error.refusal_kind,
+        Some(RefusalKind::Typing(
+            TypingRefusalKind::MachineDeclarationInvalid
+        )),
+        "{error:?}"
+    );
+    assert!(
+        error.message.contains("more visible than the requirement"),
+        "{}",
+        error.message
+    );
+
+    let private_conformer = private_trait_public_conformer.replace("public machine", "machine");
+    packages(&[(31, "main.omg", &private_conformer)], &[])
+        .expect("a private machine satisfying a private trait requirement is accepted");
+
+    let public_trait_public_conformer =
+        private_trait_public_conformer.replace("trait Secret", "public trait Secret");
+    packages(&[(31, "main.omg", &public_trait_public_conformer)], &[])
+        .expect("a public machine satisfying a public trait requirement is accepted");
+}
+
+#[test]
+fn calling_vocabulary_and_named_implementation_argument_accept_const_policy() {
+    let source = r#"
+        public data BoundarySignature { tag: u8; }
+        public data BoundaryPlanResult { tag: u8; }
+        public trait CallingPolicy {
+            machine plan(signature: BoundarySignature) -> BoundaryPlanResult reaches none;
+        }
+        public trait Calling<const Policy: CallingPolicy> {}
+        public StandardC satisfies CallingPolicy {
+            machine plan(signature: BoundarySignature) -> BoundaryPlanResult reaches none {
+                BoundaryPlanResult { tag: signature.tag }
+            }
+        }
+        public boundary trait ForeignApi: Calling<StandardC> {
+            machine ping() reaches none;
+        }
+    "#;
+    let typed = packages(&[(31, "calling.omg", source)], &[]).unwrap();
+    let vocabularies =
+        crate::source_state::calling_vocabulary::standard_calling_vocabularies(&typed);
+    assert_eq!(
+        vocabularies.len(),
+        1,
+        "Calling<const Policy: CallingPolicy> must be recognized as a calling vocabulary"
+    );
+    let (calling, policy) = vocabularies[0];
+    assert_eq!(calling.name.as_str(), "Calling");
+    assert_eq!(policy.name.as_str(), "CallingPolicy");
+
+    let foreign = typed
+        .traits()
+        .iter()
+        .find(|definition| definition.name.as_str() == "ForeignApi")
+        .unwrap();
+    let Some([parent]) = typed.trait_requirements(foreign).as_array() else {
+        panic!("expected one Calling<StandardC> parent requirement");
+    };
+    let calling_scope = AppliedTraitScope::new(
+        &typed,
+        calling,
+        crate::source_state::trait_definition::TraitApplicationArguments {
+            lexical_owner: foreign.symbol,
+            enclosing_data_applications: &[],
+            arguments: typed
+                .type_reference_table
+                .type_reference_handles(parent.arguments),
+            lifetimes: &parent.lifetime_arguments,
+        },
+    )
+    .expect("Calling<StandardC> scope");
+    let Some([policy_param]) = typed.trait_type_parameters(calling).as_array() else {
+        panic!("expected one Policy parameter");
+    };
+    let selected = calling_scope
+        .named_implementation_argument(&typed, policy_param.symbol)
+        .expect("const Policy: CallingPolicy must resolve StandardC");
+    assert_eq!(selected.alias.as_ref().unwrap().as_str(), "StandardC");
+}
+
+#[test]
+fn const_implementation_and_callable_info_parameters_resolve_on_data_and_traits() {
+    use crate::source_state::data::TypeParameterKind;
+    use crate::source_state::types::TypeReferenceNode;
+
+    let files = bundled_core_sources();
+    let app = r#"
+        use {omega}/language/core/layout.omg as layout;
+        use {omega}/language/core/reflect/reflect.omg as reflect;
+
+        public data Packet { value: u64; }
+        public boundary trait Timer {
+            machine tick() reaches none;
+        }
+        public PacketLayout satisfies |layout|::FixedLayout<Packet> {
+            machine plan(
+                schema: |layout|::Schema,
+                target: |layout|::LayoutTarget
+            ) -> |layout|::LayoutPlan reaches none {
+                |layout|::layout_plan_place_private::<DirectSlot>(
+                    |layout|::layout_plan_empty(),
+                    8
+                )
+            }
+        }
+        public DirectSlot satisfies |layout|::PrivateCallbackSlot<
+            Packet,
+            PacketLayout,
+            |reflect|::callable(Timer::tick)
+        > {}
+        public ForwardedSlot<const Req: |reflect|::CallableInfo> satisfies |layout|::PrivateCallbackSlot<
+            Packet,
+            PacketLayout,
+            Req
+        > {}
+        public data CustomStorage<T, const Policy: |layout|::FixedLayout<T>> {
+            tag: u8;
+        }
+        public data Holder {
+            bundled: |layout|::LayoutStorage<Packet, PacketLayout>;
+            custom: CustomStorage<Packet, PacketLayout>;
+        }
+        const BAD_CONST: u64 = 7u64;
+    "#;
+
+    let mut units = files
+        .iter()
+        .map(|(name, text)| (0, name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    units.push((31, "main.omg", app));
+    let mut typed = packages(&units, &[])
+        .expect("bundled LayoutStorage and PrivateCallbackSlot const parameters must type");
+
+    // 1. Bundled `LayoutStorage<T, const Policy: FixedLayout<T>>` and custom
+    //    `CustomStorage<T, const Policy: FixedLayout<T>>` both resolve cleanly.
+    let holder = typed
+        .data_definitions()
+        .iter()
+        .find(|data| data.name.as_str() == "Holder")
+        .unwrap();
+    let fields: Vec<_> = typed
+        .data_member_fields(typed.data_members(holder))
+        .collect();
+    let bundled_args = typed
+        .layout_storage_arguments(fields[0].type_reference)
+        .expect("bundled LayoutStorage<Packet, PacketLayout> must be recognized");
+    assert_eq!(
+        typed.symbols.name(
+            typed
+                .type_reference_table
+                .type_symbol(bundled_args.semantic_type)
+        ),
+        "Packet"
+    );
+
+    let custom_storage = typed
+        .data_definitions()
+        .iter()
+        .find(|data| data.name.as_str() == "CustomStorage")
+        .unwrap();
+    let Some([_, policy_param]) = typed.data_type_parameters(custom_storage).as_array() else {
+        panic!("expected two parameters on CustomStorage");
+    };
+    let TypeParameterKind::Const { type_reference } = policy_param.kind else {
+        panic!("expected const Policy parameter");
+    };
+    let schema = typed
+        .static_record_schema(type_reference, custom_storage.symbol)
+        .expect("CustomStorage const Policy must resolve FixedLayout<T> schema");
+    assert_eq!(schema.declaration.name.as_str(), "FixedLayout");
+
+    let TypeReferenceNode::Generic { arguments, .. } = typed
+        .type_reference_table
+        .type_reference(fields[1].type_reference)
+    else {
+        panic!("expected CustomStorage generic application");
+    };
+    let [_, supplied_policy] = typed
+        .type_reference_table
+        .type_reference_handles(*arguments)
+    else {
+        panic!("expected two arguments to CustomStorage");
+    };
+    let TypeReferenceNode::Named { symbol, .. } =
+        typed.type_reference_table.type_reference(*supplied_policy)
+    else {
+        panic!("expected PacketLayout argument");
+    };
+    assert_eq!(
+        typed.symbols.get(*symbol).kind,
+        symbols::SymbolKind::Conformance,
+        "const FixedLayout<T> argument on data declaration must resolve to Conformance"
+    );
+
+    // 2. Bundled `PrivateCallbackSlot<T, const Layout: FixedLayout<T>, const Requirement: |reflect|::CallableInfo>`
+    //    resolves end-to-end through `private_callback_slot_application`, verifying both
+    //    `AppliedTraitScope::bound_scope` and `|reflect|::callable(Timer::tick)`.
+    let direct_slot = typed
+        .conformances()
+        .iter()
+        .find(|c| {
+            c.alias
+                .as_ref()
+                .is_some_and(|name| name.as_str() == "DirectSlot")
+        })
+        .unwrap()
+        .symbol;
+    let plan_owner = typed
+        .conformances()
+        .iter()
+        .find(|c| {
+            c.alias
+                .as_ref()
+                .is_some_and(|name| name.as_str() == "PacketLayout")
+        })
+        .unwrap()
+        .symbol;
+    let place_argument = typed
+        .expression_table
+        .iter_backing_expressions()
+        .find_map(|(_, expression)| {
+            let crate::source_state::expression::ExpressionNode::Call(call) = expression else {
+                return None;
+            };
+            call.private_layout_operation
+                .as_ref()
+                .filter(|request| request.selected_slot.symbol == direct_slot)
+                .map(|request| request.selected_slot.clone())
+        })
+        .expect("layout_plan_place_private::<DirectSlot> private_layout_operation");
+    let slot_app = typed
+        .private_callback_slot_application(&place_argument, plan_owner, &[])
+        .expect(
+            "bundled PrivateCallbackSlot with const Layout and const CallableInfo must resolve",
+        );
+    assert_eq!(slot_app.application.declaration, direct_slot);
+    assert!(
+        slot_app.selection.requirement_identity.contains("Timer")
+            && slot_app.selection.requirement_identity.contains("tick"),
+        "{}",
+        slot_app.selection.requirement_identity
+    );
+
+    // 3. Reject non-description arguments to `const Requirement: |reflect|::CallableInfo`.
+    for bad_arg in ["Timer::tick", "u64", "7u64", "BAD_CONST"] {
+        let bad_app = app.replace(
+            "DirectSlot satisfies |layout|::PrivateCallbackSlot<\n            Packet,\n            PacketLayout,\n            |reflect|::callable(Timer::tick)\n        >",
+            &format!(
+                "DirectSlot satisfies |layout|::PrivateCallbackSlot<\n            Packet,\n            PacketLayout,\n            {bad_arg}\n        >"
+            ),
+        );
+        let mut bad_units = files
+            .iter()
+            .map(|(name, text)| (0, name.as_str(), text.as_str()))
+            .collect::<Vec<_>>();
+        bad_units.push((31, "main.omg", &bad_app));
+        let error = packages_diagnostic(&bad_units, &[])
+            .expect_err(&format!("PrivateCallbackSlot with `{bad_arg}` must reject"));
+        assert_eq!(
+            error.refusal_kind,
+            Some(RefusalKind::Resolution(
+                ResolutionRefusalKind::NonCallableRequirementArgument
+            )),
+            "unexpected error for `{bad_arg}`: {error:?}"
+        );
+    }
+
+    // 4. Reject forwarding a non-CallableInfo type parameter to `const Requirement: |reflect|::CallableInfo`.
+    let bad_forward = app.replace(
+        "ForwardedSlot<const Req: |reflect|::CallableInfo>",
+        "ForwardedSlot<Req>",
+    );
+    let mut bad_units = files
+        .iter()
+        .map(|(name, text)| (0, name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    bad_units.push((31, "main.omg", &bad_forward));
+    let error = packages_diagnostic(&bad_units, &[])
+        .expect_err("forwarding a type parameter into const CallableInfo must reject");
+    assert_eq!(
+        error.refusal_kind,
+        Some(RefusalKind::Resolution(
+            ResolutionRefusalKind::NonCallableRequirementArgument
+        )),
+        "unexpected error for non-CallableInfo type parameter: {error:?}"
+    );
+}
+
+#[test]
+fn const_trait_schema_parameter_does_not_materialize_runtime_operation_record() {
+    let static_only = r#"
+public trait OpenPolicy {
+    machine plan(x: u64) -> u64;
+}
+
+public trait Calling<const Policy: OpenPolicy> {}
+
+public machine run<const Policy: OpenPolicy>(x: u64) -> u64 {
+    Policy::plan(x)
+}
+"#;
+    let typed_static = packages(&[(31, "main.omg", static_only)], &[])
+        .expect("open trait as static const schema must type");
+    let open_policy = typed_static
+        .traits()
+        .iter()
+        .find(|t| t.name.as_str() == "OpenPolicy")
+        .expect("OpenPolicy trait")
+        .symbol;
+    assert!(
+        typed_static
+            .data_definition_by_symbol(open_policy)
+            .is_none(),
+        "static const parameter schema must not synthesize a runtime operation-record DataDefinition"
+    );
+
+    let runtime_use = r#"
+public trait OpenPolicy {
+    machine plan(x: u64) -> u64;
+}
+
+public machine take(policy: OpenPolicy) -> u64 {
+    policy.plan(1u64)
+}
+"#;
+    let typed_runtime = packages(&[(31, "main.omg", runtime_use)], &[])
+        .expect("runtime trait type lowers for stage 05 check");
+    let runtime_policy = typed_runtime
+        .traits()
+        .iter()
+        .find(|t| t.name.as_str() == "OpenPolicy")
+        .expect("OpenPolicy trait")
+        .symbol;
+    assert!(
+        typed_runtime
+            .data_definition_by_symbol(runtime_policy)
+            .is_some(),
+        "runtime value position must still synthesize the operation-record DataDefinition"
+    );
+}
+
+#[test]
+fn static_record_schema_matches_inherited_parent_trait_and_rejects_unrelated_or_mismatched() {
+    let source = r#"
+public trait Parent<T> {
+    machine apply(value: T) -> T reaches none;
+}
+
+public trait Child<T>: Parent<T> {
+    machine extra(value: T) -> T reaches none;
+}
+
+public trait Other<T> {
+    machine apply(value: T) -> T reaches none;
+}
+
+public ChildU64 satisfies Child<u64> {
+    machine apply(value: u64) -> u64 reaches none { value }
+    machine extra(value: u64) -> u64 reaches none { value }
+}
+
+public OtherU64 satisfies Other<u64> {
+    machine apply(value: u64) -> u64 reaches none { value }
+}
+
+public machine use_parent<T, const P: Parent<T>>(value: T) -> T reaches none {
+    P::apply(value)
+}
+
+public machine forward_child<T, const C: Child<T>>(value: T) -> T reaches none {
+    use_parent::<T, C>(value)
+}
+
+public machine call_direct(value: u64) -> u64 reaches none {
+    use_parent::<u64, ChildU64>(value)
+}
+"#;
+    let typed = packages(&[(31, "main.omg", source)], &[])
+        .expect("inherited static record trait schemas must type");
+
+    let parent_u64 = {
+        let parent_trait = typed
+            .traits()
+            .iter()
+            .find(|t| t.name.as_str() == "Parent")
+            .unwrap();
+        let child_u64 = typed
+            .conformances()
+            .iter()
+            .find(|c| c.alias.as_ref().is_some_and(|n| n.as_str() == "ChildU64"))
+            .unwrap();
+        AppliedTraitScope::from_conformance(&typed, child_u64)
+            .and_then(|scope| scope.declaring_scope(&typed, parent_trait.symbol))
+            .expect("ChildU64 inherits Parent<u64>")
+    };
+
+    let child_u64 = typed
+        .conformances()
+        .iter()
+        .find(|c| c.alias.as_ref().is_some_and(|n| n.as_str() == "ChildU64"))
+        .unwrap()
+        .symbol;
+    let other_u64 = typed
+        .conformances()
+        .iter()
+        .find(|c| c.alias.as_ref().is_some_and(|n| n.as_str() == "OtherU64"))
+        .unwrap()
+        .symbol;
+
+    let (_, matched, _) = typed
+        .resolve_static_record_target(child_u64, &parent_u64, true)
+        .expect("ChildU64 satisfies inherited Parent<u64>");
+    assert!(
+        parent_u64.same_application(&typed, &matched),
+        "resolved inherited scope must match required Parent<u64>"
+    );
+
+    assert!(
+        typed
+            .resolve_static_record_target(other_u64, &parent_u64, true)
+            .is_err(),
+        "unrelated trait conformance OtherU64 must not match Parent<u64>"
+    );
+
+    let forward_child = typed
+        .machines()
+        .iter()
+        .find(|m| m.name.as_str() == "forward_child")
+        .unwrap();
+    let c_param = typed
+        .machine_type_parameters(forward_child)
+        .iter()
+        .find(|p| p.name.as_str() == "C")
+        .unwrap();
+    let crate::source_state::data::TypeParameterKind::Const {
+        type_reference: c_type,
+    } = c_param.kind
+    else {
+        panic!("expected const C parameter");
+    };
+    let use_parent = typed
+        .machines()
+        .iter()
+        .find(|m| m.name.as_str() == "use_parent")
+        .unwrap();
+    let p_param = typed
+        .machine_type_parameters(use_parent)
+        .iter()
+        .find(|p| p.name.as_str() == "P")
+        .unwrap();
+    let crate::source_state::data::TypeParameterKind::Const {
+        type_reference: p_type,
+    } = p_param.kind
+    else {
+        panic!("expected const P parameter");
+    };
+    let actual_c = typed
+        .static_record_schema(c_type, forward_child.symbol)
+        .expect("const C schema");
+    let required_p = typed
+        .static_record_schema(p_type, use_parent.symbol)
+        .expect("const P schema");
+    assert!(
+        actual_c
+            .matched_schema_scope(&typed, &required_p, false)
+            .is_some(),
+        "forwarding const C: Child<T> to const P: Parent<T> must match inherited Parent"
+    );
+}

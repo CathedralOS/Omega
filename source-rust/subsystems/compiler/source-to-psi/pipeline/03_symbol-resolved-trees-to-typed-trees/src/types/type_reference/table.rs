@@ -204,6 +204,7 @@ fn lower_operand_from_table(
                     name,
                     exposure,
                     parameter,
+                    super::OperationRecordRetention::Retain,
                 )
             }
             resolved::types::TypeReferenceNode::AliasUse {

@@ -83,10 +83,11 @@ public machine read_unsigned(bytes: @[u8], start: u64) -> |wire|::UnsignedRead {
 
 // The owner supplies traversal explicitly. This library cannot enumerate T
 // merely because T is carried through this generic entry.
-public machine encode<T, machine Visit>(
+public data EncodeVisitor<T> = machine(value: @T, context: @mutable |wire|::EncodeContext);
+
+public machine encode<T, const Visit: EncodeVisitor<T>>(
     value: @T, out: @mutable [u8], scratch: @mutable [u8], fields: @mutable [|wire|::EncodedField], remaining_steps: u64
 ) -> |wire|::EncodeResult
-requires machine Visit(value: @T, context: @mutable |wire|::EncodeContext);
 {
     let mutable context: |wire|::EncodeContext = |wire|::EncodeContext {
         storage: scratch, fields: fields, used: 0u64, count: 0u64, valid: true, remaining_steps: remaining_steps
@@ -606,8 +607,9 @@ requires count <= fields.length && remaining_steps > 0u64
 // Staged decoding exposes a descriptive document without constructing T.
 // Owners with input-borrowing values can establish them directly in their own
 // scope after validating these regions, retaining the original input loan.
-public machine read_record<machine Plan>(bytes: @[u8], slots: @mutable [|wire|::ScalarSlot], remaining_steps: u64) -> |wire|::FrameRead
-requires machine Plan(context: @mutable |wire|::ScalarPlanContext);
+public data ScalarPlanVisitor = machine(context: @mutable |wire|::ScalarPlanContext);
+
+public machine read_record<const Plan: ScalarPlanVisitor>(bytes: @[u8], slots: @mutable [|wire|::ScalarSlot], remaining_steps: u64) -> |wire|::FrameRead
 requires remaining_steps > 0u64
 {
     let mutable context: |wire|::ScalarPlanContext = |wire|::ScalarPlanContext { slots: slots, count: 0u64, valid: true };
@@ -624,7 +626,6 @@ requires remaining_steps > 0u64
 // The constructor is an explicitly supplied owner operation. Parsing produces
 // a scalar document; only that checked operation establishes the semantic T.
 // A rejected constructor leaves the caller's committed cursor unchanged.
-public data ScalarPlanVisitor = machine(context: @mutable |wire|::ScalarPlanContext);
 public data RecordConstructor<'input, T> = machine(bytes: @'input [u8], fields: @[|wire|::ScalarSlot]) -> |wire|::DecodeResult<T>;
 
 public machine decode_record<'input, T, const Plan: ScalarPlanVisitor, const Construct: RecordConstructor<'input, T>>(bytes: @'input [u8], slots: @mutable [|wire|::ScalarSlot], next: @mutable u64, remaining_steps: u64) -> |wire|::DecodeResult<T>

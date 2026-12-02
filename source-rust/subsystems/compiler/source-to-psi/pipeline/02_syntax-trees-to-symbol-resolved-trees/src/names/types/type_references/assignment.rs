@@ -193,6 +193,10 @@ pub(crate) fn assign_nominal_machine_requirement_arguments(
     for owner in program.domain_definitions.iter() {
         collect_root(program.data_type_parameters(owner.type_parameters));
     }
+    let implementations = trait_parameter_slots(program, |parameter| {
+        crate::names::scopes::BinderRole::of(&program.symbols, &parameter.kind)
+            == crate::names::scopes::BinderRole::Implementation
+    });
     let propositions = trait_parameter_slots(program, |parameter| {
         matches!(parameter.kind, TypeParameterKind::Proposition { .. })
     });
@@ -216,6 +220,7 @@ pub(crate) fn assign_nominal_machine_requirement_arguments(
             &scope.parameters,
             scope.trait_definition,
             scope.arguments,
+            &implementations,
             &propositions,
             &machines,
         );
@@ -236,6 +241,10 @@ pub(in crate::names) fn assign_type_reference_symbols(
             Some((program.machine_state(*entry).symbol, machine.symbol))
         })
         .collect::<Vec<_>>();
+    let trait_implementation_slots = trait_parameter_slots(program, |parameter| {
+        crate::names::scopes::BinderRole::of(symbols, &parameter.kind)
+            == crate::names::scopes::BinderRole::Implementation
+    });
     let trait_proposition_slots = trait_parameter_slots(program, |parameter| {
         matches!(parameter.kind, TypeParameterKind::Proposition { .. })
     });
@@ -594,6 +603,7 @@ pub(in crate::names) fn assign_type_reference_symbols(
             &local_type_parameters,
             conformance.trait_symbol,
             conformance.arguments,
+            &trait_implementation_slots,
         );
         if let Some((_, proposition_slots)) = trait_proposition_slots
             .iter()
@@ -627,16 +637,18 @@ pub(in crate::names) fn assign_type_reference_symbols(
     selected trait has supplied their categories. Type-reference parsing keeps
     `Trait::requirement` as one delimiter-safe named leaf; this pass binds that
     leaf to the exact State symbol without pretending it is a runtime type.
-    Assign the proposition and machine-identity slot symbols of one
-    conformance-bound argument list: look up the bound trait in the slot
+    Assign the implementation, proposition, and machine-identity slot symbols
+    of one conformance-bound argument list: look up the bound trait in the slot
     tables, then delegate each kind to its argument walker.
 */
+#[allow(clippy::too_many_arguments)]
 pub(in crate::names) fn assign_trait_bound_slot_argument_symbols(
     symbols: &SymbolTable,
     child_type_references: &mut crate::source_resolved::types::TypeReferenceArena,
     local_type_parameters: &[TypeParameter],
     bound_trait_symbol: SymbolHandle,
     arguments: HandleSpan<TypeReference>,
+    trait_implementation_slots: &[(SymbolHandle, Vec<bool>)],
     trait_proposition_slots: &[(SymbolHandle, Vec<bool>)],
     trait_machine_identity_slots: &[(SymbolHandle, Vec<bool>)],
 ) {
@@ -646,6 +658,7 @@ pub(in crate::names) fn assign_trait_bound_slot_argument_symbols(
         local_type_parameters,
         bound_trait_symbol,
         arguments,
+        trait_implementation_slots,
     );
     if let Some((_, proposition_slots)) = trait_proposition_slots
         .iter()
@@ -674,10 +687,11 @@ pub(in crate::names) fn assign_trait_bound_slot_argument_symbols(
 }
 
 /*
-    A trait's ordered binder children classify its written arguments. Ordinary
-    type lookup excludes code maps; only an implementation slot can select one.
-    Lexical binders shadow global declarations even when their kind is wrong,
-    so checking diagnoses the selected binder rather than admitting a fallback.
+    A trait's ordered binder slots classify its written arguments. Ordinary
+    type lookup excludes code maps; only an implementation slot (either legacy
+    `Impl satisfies Trait` or `const Impl: Trait`) can select one. Lexical
+    binders shadow global declarations even when their kind is wrong, so
+    checking diagnoses the selected binder rather than admitting a fallback.
 */
 pub(in crate::names) fn assign_trait_implementation_argument_symbols(
     symbols: &SymbolTable,
@@ -685,30 +699,23 @@ pub(in crate::names) fn assign_trait_implementation_argument_symbols(
     local_type_parameters: &[TypeParameter],
     trait_symbol: SymbolHandle,
     arguments: HandleSpan<TypeReference>,
+    trait_implementation_slots: &[(SymbolHandle, Vec<bool>)],
 ) {
     if !trait_symbol.is_valid() {
         return;
     }
-    let parameters = symbols
-        .child_handles(trait_symbol)
-        .into_iter()
-        .flatten()
-        .take_while(|parameter| {
-            matches!(
-                symbols.get(*parameter).kind,
-                SymbolKind::TypeParameter
-                    | SymbolKind::MachineParameter
-                    | SymbolKind::PropositionParameter
-                    | SymbolKind::ConformanceParameter
-            )
-        });
-    for (argument, parameter) in child_type_references
+    let Some((_, implementation_slots)) = trait_implementation_slots
+        .iter()
+        .find(|(symbol, _)| *symbol == trait_symbol)
+    else {
+        return;
+    };
+    for (argument, &is_implementation) in child_type_references
         .span_mut_or_empty(arguments)
         .iter_mut()
-        .zip(parameters)
+        .zip(implementation_slots)
     {
-        let kind = symbols.get(parameter).kind;
-        if kind != SymbolKind::ConformanceParameter && kind != SymbolKind::TypeParameter {
+        if !is_implementation {
             continue;
         }
         let (selected, name) = match argument {
@@ -718,17 +725,11 @@ pub(in crate::names) fn assign_trait_implementation_argument_symbols(
             }
             _ => continue,
         };
-        if kind == SymbolKind::TypeParameter && selected.is_valid() {
-            continue;
-        }
-        let resolved = local_type_parameters
+        *selected = local_type_parameters
             .iter()
             .find(|parameter| parameter.name.as_str() == name.as_str())
             .map(|parameter| parameter.symbol)
             .unwrap_or_else(|| top_level_symbol_for_source(symbols, SymbolKind::Conformance, name));
-        if kind == SymbolKind::ConformanceParameter || resolved.is_valid() {
-            *selected = resolved;
-        }
     }
 }
 
@@ -1195,6 +1196,10 @@ pub(crate) fn bind_service_application_arguments(
     let captured = scopes::DeclarationTypeScopes::of(program)?;
     let attached = scopes::attached_machines(program);
     let roles = scopes::BinderRoles::of(program, &program.symbols);
+    let trait_implementation_slots = trait_parameter_slots(program, |parameter| {
+        scopes::BinderRole::of(&program.symbols, &parameter.kind)
+            == scopes::BinderRole::Implementation
+    });
     for (owner, target, arguments) in applications {
         let local = runtime_callable_types::owner_parameters(
             program,
@@ -1246,6 +1251,7 @@ pub(crate) fn bind_service_application_arguments(
             &local,
             target,
             arguments,
+            &trait_implementation_slots,
         );
         super::value_expressions::assign_type_argument_value_expression_symbols(
             &program.symbols,

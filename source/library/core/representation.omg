@@ -46,7 +46,7 @@ public trait RepresentationModel<Value, Frame> {
 // These guarantees constrain the selected TryFrom implementation. A separate
 // successful echo cannot establish encoding coverage or frame validity.
 public trait RepresentationEncoding<'value, Value, Resources, Frame, Error,
-    Model satisfies RepresentationModel<Value, Frame>> =
+    const Model: RepresentationModel<Value, Frame>> =
     |conversions|::TryFrom<RepresentationRequest<@'value Value, Resources>, Frame, Error>
 {
     machine try_from
@@ -59,7 +59,7 @@ public trait RepresentationEncoding<'value, Value, Resources, Frame, Error,
 // separately. Its successful result must describe that same frame; invalid
 // frames return an error and expose no unestablished destination.
 public trait RepresentationDecoding<'frame, Value, Resources, Frame, Error,
-    Model satisfies RepresentationModel<Value, Frame>> =
+    const Model: RepresentationModel<Value, Frame>> =
     |conversions|::TryFrom<RepresentationDecodeRequest<'frame, Frame, Resources>, RepresentationRequest<Value, Resources>, Error>
 {
     machine try_from
@@ -71,7 +71,7 @@ public trait RepresentationDecoding<'frame, Value, Resources, Frame, Error,
 // Each conversion retains its effects, resource bounds and ownership obligations.
 public trait Representation<'value, 'frame, Value, EncodingResources, DecodingResources, Frame,
     EncodingError, DecodingError,
-    Model satisfies RepresentationModel<Value, Frame>,
-    Encode satisfies RepresentationEncoding<'value, Value, EncodingResources, Frame, EncodingError, Model>,
-    Decode satisfies RepresentationDecoding<'frame, Value, DecodingResources, Frame, DecodingError, Model>> {
+    const Model: RepresentationModel<Value, Frame>,
+    const Encode: RepresentationEncoding<'value, Value, EncodingResources, Frame, EncodingError, Model>,
+    const Decode: RepresentationDecoding<'frame, Value, DecodingResources, Frame, DecodingError, Model>> {
 }

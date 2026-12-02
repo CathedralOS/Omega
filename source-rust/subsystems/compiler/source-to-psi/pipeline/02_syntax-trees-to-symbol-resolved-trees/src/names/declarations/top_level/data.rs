@@ -15,8 +15,7 @@ pub(in crate::names) fn assign_data_symbols(
     program: &mut SymbolResolvedTrees,
     symbols: &SymbolTable,
 ) {
-    let (_, trait_proposition_slots, trait_machine_identity_slots) =
-        crate::names::top_level::trait_parameter_tables(program);
+    let trait_slots = crate::names::top_level::trait_parameter_tables(program, symbols);
     let type_constraints = &program.tables.types.constraints;
     let data_type_parameters = &mut program.tables.declarations.data_type_parameters;
     let data_members = &mut program.tables.declarations.data_members;
@@ -42,7 +41,7 @@ pub(in crate::names) fn assign_data_symbols(
                 };
                 type_parameter.symbol = next_child_of_kind(&mut data_children, symbols, kind);
             }
-            let local_type_parameters = data_type_parameters
+            let mut local_type_parameters = data_type_parameters
                 .span_or_empty(data_definition.type_parameters)
                 .to_vec();
 
@@ -61,48 +60,21 @@ pub(in crate::names) fn assign_data_symbols(
                 type_constraints,
                 &local_type_parameters,
                 &mut data_definition.conformance_bounds,
-                &trait_proposition_slots,
-                &trait_machine_identity_slots,
+                &trait_slots,
             );
 
-            for index in 0..data_definition.type_parameters.len() {
-                let (parameter_symbol, kind) = {
-                    let parameter =
-                        &data_type_parameters.span_or_empty(data_definition.type_parameters)[index];
-                    (parameter.symbol, parameter.kind.clone())
-                };
-                let mut tables = SignatureSymbolTables {
-                    symbols,
-                    data_type_parameters,
-                    state_parameters,
-                    child_type_references,
-                    type_constraints,
-                    trait_proposition_slots: &trait_proposition_slots,
-                    trait_machine_identity_slots: &trait_machine_identity_slots,
-                };
-                let resolved = match kind {
-                    TypeParameterKind::Proof { mut contract } => {
-                        crate::names::top_level::assign_callable_signature_symbols(
-                            &mut tables,
-                            &mut contract,
-                            parameter_symbol,
-                            &local_type_parameters,
-                        );
-                        TypeParameterKind::Proof { contract }
-                    }
-                    TypeParameterKind::Machine { mut contract } => {
-                        tables.assign_parameter_contract_symbols(
-                            &mut contract,
-                            parameter_symbol,
-                            &local_type_parameters,
-                        );
-                        TypeParameterKind::Machine { contract }
-                    }
-                    _ => continue,
-                };
-                data_type_parameters.span_mut_or_empty(data_definition.type_parameters)[index]
-                    .kind = resolved;
+            SignatureSymbolTables {
+                symbols,
+                data_type_parameters,
+                state_parameters,
+                child_type_references,
+                type_constraints,
+                trait_slots: &trait_slots,
             }
+            .resolve_type_parameter_kind_symbols(
+                data_definition.type_parameters,
+                &mut local_type_parameters,
+            );
 
             for member in data_members.span_mut_or_empty(data_definition.members) {
                 match member {

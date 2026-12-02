@@ -100,7 +100,7 @@ WriteSecond<'buffer> satisfies BufferedEncoding<'buffer, Pair, SecondFrame<'buff
 }
 
 machine encode_sufficient<'buffer, Frame, Error,
-    Selected satisfies BufferedEncoding<'buffer, Pair, Frame, Error, 3u64>>
+    const Selected: BufferedEncoding<'buffer, Pair, Frame, Error, 3u64>>
     (request: Request<'buffer, Pair>) -> |conversion|::Result<Frame, Error>
 requires request.output.length >= 3u64
 ensures result in |conversion|::Result::Ok

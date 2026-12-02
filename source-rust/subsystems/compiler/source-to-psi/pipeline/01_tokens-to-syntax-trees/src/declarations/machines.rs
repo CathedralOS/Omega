@@ -73,6 +73,7 @@ pub(crate) fn parse_machine<'tokens, 'source>(
         next,
         type_parameters,
         matches!(language, BodyLanguage::Assembly),
+        !satisfies.is_empty(),
     )?;
     validate_machine_parameter_contracts(syntax_trees, type_parameters, next)?;
     let conformance_bounds = generic_parameters.conformance_bounds;

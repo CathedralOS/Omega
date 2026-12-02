@@ -166,21 +166,45 @@ impl TypedTrees {
         }
         let constructor = self.data_definition_by_symbol(*base_symbol)?;
         let [semantic, policy] = self.data_type_parameters(constructor).as_array()?;
-        if semantic.kind != crate::source_state::data::TypeParameterKind::Type
-            || policy.kind != crate::source_state::data::TypeParameterKind::Implementation
-        {
+        if semantic.kind != crate::source_state::data::TypeParameterKind::Type {
             return None;
         }
-        let [bound] = constructor.conformance_bounds.as_slice() else {
-            return None;
+        let (contract_symbol, semantic_argument) = match policy.kind {
+            crate::source_state::data::TypeParameterKind::Implementation => {
+                let [bound] = constructor.conformance_bounds.as_slice() else {
+                    return None;
+                };
+                if bound.binder != policy.symbol
+                    || !bound.lifetime_arguments.is_empty()
+                    || bound.arguments.len() != 1
+                {
+                    return None;
+                }
+                (bound.trait_symbol, bound.arguments[0])
+            }
+            crate::source_state::data::TypeParameterKind::Const { type_reference } => {
+                let TypeReferenceNode::Generic {
+                    base_symbol,
+                    lifetime_arguments,
+                    arguments,
+                    ..
+                } = self.type_reference_table.type_reference(type_reference)
+                else {
+                    return None;
+                };
+                let [semantic_argument] =
+                    self.type_reference_table.type_reference_handles(*arguments)
+                else {
+                    return None;
+                };
+                if !lifetime_arguments.is_empty() {
+                    return None;
+                }
+                (*base_symbol, *semantic_argument)
+            }
+            _ => return None,
         };
-        if bound.binder != policy.symbol
-            || !bound.lifetime_arguments.is_empty()
-            || bound.arguments.len() != 1
-        {
-            return None;
-        }
-        let contract = self.trait_definition_by_symbol(bound.trait_symbol)?;
+        let contract = self.trait_definition_by_symbol(contract_symbol)?;
         if contract.is_boundary
             || contract.name.as_str() != "FixedLayout"
             || self.symbols.symbol_source_origin(contract.symbol)
@@ -190,7 +214,7 @@ impl TypedTrees {
                     .symbols
                     .symbol_source_span(constructor.symbol)?
                     .source_id
-            || self.type_reference_table.type_symbol(bound.arguments[0]) != semantic.symbol
+            || self.type_reference_table.type_symbol(semantic_argument) != semantic.symbol
         {
             return None;
         }
