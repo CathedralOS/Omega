@@ -46,3 +46,9 @@
   (EpsilonDeltaStoredWriteByte)
   (EpsilonDeltaStoredConsoleValue Int)
   (EpsilonDeltaStoredExit))
+
+(data EpsilonDeltaBlockCompilation
+  (EpsilonDeltaBlockCompiled Bytes Bytes)
+  (EpsilonDeltaBlockRejected EpsilonRejectReason Int)
+  (EpsilonDeltaBlockUnsupported Int)
+  (EpsilonDeltaBlockInternal Int))

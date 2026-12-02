@@ -75,20 +75,20 @@
           ((EpsilonStateBodySyntax bodyStart bodyEnd statements terminal)
             (let captures EpsilonNameList (epsilon_delta_stored_parameter_names_list machineParameters
               (epsilon_delta_stored_parameter_names_list parameters NoEpsilonNames))
-              (match (epsilon_delta_stored_blocks context captures statements terminal bodyStart)
-                ((EpsilonDeltaCompiled definitions)
+              (match (epsilon_delta_stored_chunk context captures statements terminal bodyStart
+                "ep_store" "ep_output" (epsilon_delta_stored_block_chunk_size))
+                ((EpsilonDeltaBlockCompiled inlineBody definitions)
                   (let signature Bytes (epsilon_emit_spaced
                     (epsilon_delta_receiver_text context "(ep_receiver EpsilonRuntimePlace) (ep_floor Int)" "(ep_floor Int)") (epsilon_emit_spaced
                       captureSignature (epsilon_emit_spaced (epsilon_delta_stored_signature source parameters 0)
                         "(ep_input_store EpsilonRuntimeStore) (ep_output Bytes)")))
                     (epsilon_delta_append (EpsilonDeltaCompiled (epsilon_delta_stored_function
                       (epsilon_delta_state_name source state) signature
-                      (epsilon_delta_stored_bind_parameters source parameters "ep_input_store"
-                        (epsilon_delta_stored_block_call context captures statements bodyStart "ep_store" "ep_output"))))
+                      (epsilon_delta_stored_bind_parameters source parameters "ep_input_store" inlineBody)))
                       (EpsilonDeltaCompiled definitions))))
-                ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
-                ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
-                ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))))))))
+                ((EpsilonDeltaBlockRejected reason offset) (EpsilonDeltaRejected reason offset))
+                ((EpsilonDeltaBlockUnsupported offset) (EpsilonDeltaUnsupported offset))
+                ((EpsilonDeltaBlockInternal offset) (EpsilonDeltaInternal offset))))))))))
 
 (def epsilon_delta_stored_states ((context EpsilonDeltaContext)
   (machineParameters EpsilonParameterList) (captureSignature Bytes)
@@ -107,8 +107,9 @@
       (match body
         ((EpsilonMachineBodySyntax start end statements terminal states)
           (let captures EpsilonNameList (epsilon_delta_stored_parameter_names_list parameters NoEpsilonNames)
-            (match (epsilon_delta_stored_blocks context captures statements terminal start)
-              ((EpsilonDeltaCompiled definitions)
+            (match (epsilon_delta_stored_chunk context captures statements terminal start
+              "ep_store" "ep_output" (epsilon_delta_stored_block_chunk_size))
+              ((EpsilonDeltaBlockCompiled inlineBody definitions)
                 (let signature Bytes (epsilon_emit_spaced
                   (epsilon_delta_receiver_text context "(ep_receiver EpsilonRuntimePlace)" "") (epsilon_emit_spaced
                     (epsilon_delta_stored_signature source parameters 0)
@@ -120,11 +121,11 @@
                         (epsilon_emit_spaced "(epsilon_runtime_next_identifier ep_store)"
                           (epsilon_emit_call "epsilon_compiled_finish_call"
                             (epsilon_emit_spaced "(epsilon_runtime_next_identifier ep_input_store)"
-                              (epsilon_delta_stored_block_call context captures statements start "ep_store" "ep_output"))))))))
+                              inlineBody)))))))
                     (epsilon_delta_append (EpsilonDeltaCompiled definition)
                       (epsilon_delta_append (EpsilonDeltaCompiled definitions)
                         (epsilon_delta_stored_states context parameters
                           (epsilon_delta_stored_signature source parameters 1) states))))))
-              ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
-              ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
-              ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset)))))))))
+              ((EpsilonDeltaBlockRejected reason offset) (EpsilonDeltaRejected reason offset))
+              ((EpsilonDeltaBlockUnsupported offset) (EpsilonDeltaUnsupported offset))
+              ((EpsilonDeltaBlockInternal offset) (EpsilonDeltaInternal offset)))))))))

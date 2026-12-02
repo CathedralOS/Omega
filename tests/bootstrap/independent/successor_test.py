@@ -39,6 +39,8 @@ def main():
                         help="validate Delta byte literals and the actual Epsilon source encoder")
     parser.add_argument("--compile-epsilon", action="store_true",
                         help="compile production lexical/request modules and exercise receiver storage/views")
+    parser.add_argument("--compile-omega", action="store_true",
+                        help="compile the full Omega bootstrap compiler (OCREQ V1) through Profile-2 Delta/native")
     args = parser.parse_args()
     if construction.NATIVE_TARGET is None:
         parser.error("native successors currently require Linux x86-64 or Windows x86-64")
@@ -52,7 +54,8 @@ def main():
               "omega_fixture": args.omega, "omega_utf8": args.omega_utf8,
               "omega_control": args.omega_control,
               "byte_literals": args.literals,
-              "compile_epsilon": args.compile_epsilon}
+              "compile_epsilon": args.compile_epsilon,
+              "compile_omega": args.compile_omega}
 
     def checkpoint(stage, subjects):
         result["stage"] = stage
@@ -130,6 +133,15 @@ def main():
         result["compiled_epsilon"] = compilation_controls.run(
             work, vm, NativeCompiler, construction.realize, args.seconds)
         result["passed_stages"].append("compiled_epsilon_lexical_customer")
+        checkpoint(next_stage, ())
+    if args.compile_omega:
+        omega_compiled_spec = importlib.util.spec_from_file_location(
+            "epsilon_omega_compiled", ROOT / "tests/bootstrap/independent/epsilon/omega_compiled_test.py")
+        omega_compiled = importlib.util.module_from_spec(omega_compiled_spec)
+        omega_compiled_spec.loader.exec_module(omega_compiled)
+        result["compiled_omega"] = omega_compiled.run(
+            work, vm, NativeCompiler, construction.realize, args.seconds)
+        result["passed_stages"].append("compiled_omega_ocreq_customer")
         checkpoint(next_stage, ())
     if args.omega:
         vm.omega_customer(work, args.seconds)

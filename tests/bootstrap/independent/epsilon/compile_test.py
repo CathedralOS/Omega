@@ -51,15 +51,20 @@ def identity(data):
 
 def keyword_codes(closure, compile_delta, observe):
     probe = compile_delta(closure + (FIXTURES / 'keyword_codes.delta').read_bytes(), 'keyword-codes')
-    words = (b'boundary trait data case machine transition let return '
-             b'assert true false self mutable i32 u8 never').split()
-    for code, word in enumerate(words, 10):
+    words = [
+        (10, b'boundary'), (11, b'trait'), (12, b'data'), (13, b'case'), (14, b'machine'),
+        (16, b'transition'), (17, b'let'), (18, b'return'), (19, b'assert'), (20, b'true'),
+        (21, b'false'), (22, b'self'), (23, b'mutable'), (24, b'i32'), (25, b'u8'), (26, b'never'),
+    ]
+    for code, word in words:
         # The first and last input bytes fall outside the source window. Its
         # final keyword ends at EOF even though the backing has an identifier suffix.
         identifiers = [word[:-1], word.upper(), word + b'2', word + b'_', b'X' + word]
         source = b'// skip\n' + word + b'; ' + b' '.join([*identifiers, word])
         expected = bytes([code, 36, *([1] * len(identifiers)), code, 0])
         assert observe(probe, b'X' + source + b'X') == expected, word
+    # Retired 'state' is an ordinary identifier (code 1), not keyword 15.
+    assert observe(probe, b'Xstate;X') == bytes([1, 36, 0])
     assert observe(probe, b'XX') == b'\x00'
     assert observe(probe, b'') == b'\xff'
 

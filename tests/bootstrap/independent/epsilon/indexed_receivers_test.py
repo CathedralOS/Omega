@@ -122,13 +122,13 @@ def run_suite(host_dir, work_dir):
         assert eval_out == expected, (label, 'evaluator', eval_out, expected)
         print(f'PASS {label}: {compiled_out.hex()}', flush=True)
 
-    # Negative twin 1: calling a &mut self machine on an immutable view element must reject.
+    # Negative twin 1: calling a @mutable self machine on an immutable view element must reject.
     view_receiver = console + (
         b'data Slot { value: i32; }\n'
-        b'machine Slot::bump(&mut self, delta: i32) -> i32 { self.value = self.value + delta; return self.value; }\n'
-        b'machine bad(view: &[Slot]) -> i32 { return view[0].bump(1); }\n'
+        b'machine Slot::bump(@mutable self, delta: i32) -> i32 { self.value = self.value + delta; return self.value; }\n'
+        b'machine bad(view: @[Slot]) -> i32 { return view[0].bump(1); }\n'
         b'data Main { console: Console; }\n'
-        b'machine Main::main(&mut self) { self.console.exit_process(0); }\n'
+        b'machine Main::main(@mutable self) { self.console.exit_process(0); }\n'
     )
     comp_ref = observe(epsilon_compiler, view_receiver)
     eval_rej = eval_ref(view_receiver)
@@ -137,13 +137,13 @@ def run_suite(host_dir, work_dir):
     assert eval_rej == bytes([2, int(comp_code)]) + struct.pack('<I', int(comp_off)), (comp_ref, eval_rej)
     print(f'PASS negative-view-receiver: {comp_ref.decode()}', flush=True)
 
-    # Negative twin 2: calling a &mut self machine on a non-place temporary must reject.
+    # Negative twin 2: calling a @mutable self machine on a non-place temporary must reject.
     temp_receiver = console + (
         b'data Slot { value: i32; }\n'
-        b'machine Slot::bump(&mut self, delta: i32) -> i32 { self.value = self.value + delta; return self.value; }\n'
+        b'machine Slot::bump(@mutable self, delta: i32) -> i32 { self.value = self.value + delta; return self.value; }\n'
         b'machine copy_slot(s: Slot) -> Slot { return s; }\n'
         b'data Main { console: Console; slot: Slot; }\n'
-        b'machine Main::main(&mut self) { let r: i32 = copy_slot(self.slot).bump(1); self.console.exit_process(r); }\n'
+        b'machine Main::main(@mutable self) { let r: i32 = copy_slot(self.slot).bump(1); self.console.exit_process(r); }\n'
     )
     comp_ref2 = observe(epsilon_compiler, temp_receiver)
     eval_rej2 = eval_ref(temp_receiver)

@@ -54,35 +54,58 @@
     ((EpsilonPostfixStatement start end expression) names)
     ((EpsilonAssertStatement start end expression) names)))
 
-(def epsilon_delta_stored_block_body ((context EpsilonDeltaContext)
+(def epsilon_delta_stored_block_chunk_size () Int 6)
+
+(def epsilon_delta_stored_chunk ((context EpsilonDeltaContext)
   (names EpsilonNameList) (statements EpsilonStatementList)
-  (terminal EpsilonOptionalTerminal) (terminalIdentity Int)) EpsilonDeltaCompilation
+  (terminal EpsilonOptionalTerminal) (terminalIdentity Int)
+  (store Bytes) (output Bytes) (budget Int)) EpsilonDeltaBlockCompilation
   (match statements
-    (NoEpsilonStatements (epsilon_delta_stored_terminal context terminal "ep_store" "ep_output"))
+    (NoEpsilonStatements
+      (match (epsilon_delta_stored_terminal context terminal store output)
+        ((EpsilonDeltaCompiled body) (EpsilonDeltaBlockCompiled body ""))
+        ((EpsilonDeltaRejected reason offset) (EpsilonDeltaBlockRejected reason offset))
+        ((EpsilonDeltaUnsupported offset) (EpsilonDeltaBlockUnsupported offset))
+        ((EpsilonDeltaInternal offset) (EpsilonDeltaBlockInternal offset))))
     ((MoreEpsilonStatements statement rest)
-      (let coordinate Int (epsilon_delta_stored_statement_coordinate statement)
-        (let successor Bytes (epsilon_delta_stored_block_call context
-          (epsilon_delta_stored_following_names names statement) rest terminalIdentity
-          (epsilon_emit_generated "store" coordinate) (epsilon_emit_generated "output" coordinate))
-          (epsilon_delta_stored_statement context statement successor "ep_store" "ep_output"))))))
+      (if (eq budget 0)
+        (match (epsilon_delta_stored_blocks context names statements terminal terminalIdentity)
+          ((EpsilonDeltaCompiled definitions)
+            (EpsilonDeltaBlockCompiled
+              (epsilon_delta_stored_block_call context names statements terminalIdentity store output)
+              definitions))
+          ((EpsilonDeltaRejected reason offset) (EpsilonDeltaBlockRejected reason offset))
+          ((EpsilonDeltaUnsupported offset) (EpsilonDeltaBlockUnsupported offset))
+          ((EpsilonDeltaInternal offset) (EpsilonDeltaBlockInternal offset)))
+        (let coordinate Int (epsilon_delta_stored_statement_coordinate statement)
+          (match (epsilon_delta_stored_chunk context
+            (epsilon_delta_stored_following_names names statement) rest terminal terminalIdentity
+            (epsilon_emit_generated "stmt_store" coordinate)
+            (epsilon_emit_generated "stmt_output" coordinate)
+            (- budget 1))
+            ((EpsilonDeltaBlockCompiled continuation definitions)
+              (match (epsilon_delta_stored_statement context statement continuation store output)
+                ((EpsilonDeltaCompiled body) (EpsilonDeltaBlockCompiled body definitions))
+                ((EpsilonDeltaRejected reason offset) (EpsilonDeltaBlockRejected reason offset))
+                ((EpsilonDeltaUnsupported offset) (EpsilonDeltaBlockUnsupported offset))
+                ((EpsilonDeltaInternal offset) (EpsilonDeltaBlockInternal offset))))
+            ((EpsilonDeltaBlockRejected reason offset) (EpsilonDeltaBlockRejected reason offset))
+            ((EpsilonDeltaBlockUnsupported offset) (EpsilonDeltaBlockUnsupported offset))
+            ((EpsilonDeltaBlockInternal offset) (EpsilonDeltaBlockInternal offset))))))))
 
 (def epsilon_delta_stored_blocks ((context EpsilonDeltaContext)
   (names EpsilonNameList) (statements EpsilonStatementList)
   (terminal EpsilonOptionalTerminal) (terminalIdentity Int)) EpsilonDeltaCompilation
-  (match (epsilon_delta_stored_block_body context names statements terminal terminalIdentity)
-    ((EpsilonDeltaCompiled body)
+  (match (epsilon_delta_stored_chunk context names statements terminal terminalIdentity
+    "ep_store" "ep_output" (epsilon_delta_stored_block_chunk_size))
+    ((EpsilonDeltaBlockCompiled body definitions)
       (let signature Bytes (epsilon_emit_spaced (epsilon_delta_receiver_text context "(ep_receiver EpsilonRuntimePlace) (ep_floor Int)" "(ep_floor Int)")
         (epsilon_emit_spaced
           (epsilon_delta_stored_capture_signature (epsilon_delta_context_source context) names)
           "(ep_store EpsilonRuntimeStore) (ep_output Bytes)"))
         (let definition Bytes (epsilon_delta_stored_function
           (epsilon_delta_stored_block_name statements terminalIdentity) signature body)
-          (match statements
-            (NoEpsilonStatements (EpsilonDeltaCompiled definition))
-            ((MoreEpsilonStatements statement rest)
-              (epsilon_delta_append (EpsilonDeltaCompiled definition)
-                (epsilon_delta_stored_blocks context (epsilon_delta_stored_following_names names statement)
-                  rest terminal terminalIdentity)))))))
-    ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
-    ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
-    ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))
+          (EpsilonDeltaCompiled (bytes_concat definition definitions)))))
+    ((EpsilonDeltaBlockRejected reason offset) (EpsilonDeltaRejected reason offset))
+    ((EpsilonDeltaBlockUnsupported offset) (EpsilonDeltaUnsupported offset))
+    ((EpsilonDeltaBlockInternal offset) (EpsilonDeltaInternal offset))))
