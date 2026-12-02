@@ -47,11 +47,11 @@
   {
     "area": "Core Language",
     "name": "Nested machine unification",
-    "rust_status": "in_progress",
+    "rust_status": "implemented",
     "omega_status": "in_progress",
     "spec": "wiki/spec/language/machines.md",
-    "task": "NESTED-MACHINE-UNIFICATION",
-    "summary": "Basic nested machines work; unifying recursive scopes, cyclic arrivals, local inference, and SCC rank measures across all call shapes."
+    "task": null,
+    "summary": "Nested machines unify recursive scopes, cyclic arrivals, disjunctive local entry inference, and SCC rank measures across call shapes."
   },
   {
     "area": "Core Language",
@@ -74,11 +74,11 @@
   {
     "area": "Core Language",
     "name": "Dynamic `some` packages & owning packages",
-    "rust_status": "in_progress",
+    "rust_status": "implemented",
     "omega_status": "planned",
     "spec": "wiki/spec/language/some_packages.md",
-    "task": "RESTORE-DYNAMIC-DESCRIPTOR-AND-TABLE-CUSTODY",
-    "summary": "Named openings exist in typing; finishing envelopes, indirect lowering, codec migration, and owning `some` packages."
+    "task": null,
+    "summary": "Named openings, narrowed dynamic callable envelopes, indirect lowering, wire serialization, and owning `some` packages work across Psi and native."
   },
   {
     "area": "Core Language",
@@ -92,11 +92,11 @@
   {
     "area": "Core Language",
     "name": "Unbounded mathematical integers (`i`/`u`)",
-    "rust_status": "in_progress",
+    "rust_status": "implemented",
     "omega_status": "planned",
     "spec": "wiki/spec/language/numeric_values.md",
-    "task": "OPERATOR-MACHINE-SUPPLY",
-    "summary": "Implementing unbounded mathematical `i`/`u`, exact math `/`, quotient/remainder, and checked bridges."
+    "task": null,
+    "summary": "Unbounded mathematical `i`/`u` carriers, exact math `/`, quotient/remainder bounds, checked bridges, and guarded mathematical match clauses work in the Rust compiler."
   },
   {
     "area": "Proofs & Safety",
@@ -145,12 +145,12 @@
   },
   {
     "area": "Proofs & Safety",
-    "name": "Scalar range domains & repair facts",
-    "rust_status": "in_progress",
+    "name": "Scalar range domains, carrier membership & repair facts",
+    "rust_status": "implemented",
     "omega_status": "in_progress",
     "spec": "wiki/spec/language/domains.md",
-    "task": "CANONICALIZE-SCALAR-RANGE-CONTRACTS",
-    "summary": "Basic scalar range domains work; completing field/case bounds across writes, array updates, and carrier-exact record domains."
+    "task": null,
+    "summary": "Scalar range contracts, field/case/joined-loan bounds, carrier-exact record and array domains, domain access policies, and repair facts work in the Rust compiler."
   },
   {
     "area": "Proofs & Safety",
@@ -209,11 +209,11 @@
   {
     "area": "Memory & Layouts",
     "name": "Allocators, typed runs & generic `Vec`",
-    "rust_status": "in_progress",
+    "rust_status": "implemented",
     "omega_status": "in_progress",
     "spec": "wiki/spec/resources/allocation.md",
-    "task": "EXTENT-LIBRARY-TRANSFORMS",
-    "summary": "Core extent/run contracts exist; renaming Arena to Allocator and delivering checked generic `Vec` over live/vacant runs."
+    "task": null,
+    "summary": "Checked `Allocator` backing, typed live/vacant runs, resident domain arguments, and generic `Vec` work across Psi and native."
   },
   {
     "area": "Memory & Layouts",

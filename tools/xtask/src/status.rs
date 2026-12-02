@@ -894,7 +894,13 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(snap.hosts.len(), 5);
+        assert_eq!(snap.hosts.len(), HOSTED_TARGETS.len());
+        let mac_x64 = snap
+            .hosts
+            .iter()
+            .find(|h| h.target == "macos_x86_64")
+            .unwrap();
+        assert_eq!(mac_x64.status, "not_run");
         let win = snap
             .hosts
             .iter()
