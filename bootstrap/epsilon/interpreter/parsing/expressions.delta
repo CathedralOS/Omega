@@ -130,7 +130,7 @@
                   (EpsilonTypeParsed (EpsilonNamedType start end (EpsilonNameSpan start end)))
                   (if (eq code 34)
                     (epsilon_parse_array_type source start end)
-                    (if (eq code 40)
+                    (if (eq code 62)
                       (let openStart Int (epsilon_token_start source end)
                         (if (eq (epsilon_token_code source openStart) 34)
                           (epsilon_parse_view_element source start

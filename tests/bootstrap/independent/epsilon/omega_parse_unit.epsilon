@@ -6,14 +6,14 @@ data Main {
     source: [u8; 131072];
 }
 
-machine Main::write_u32(&mut self, value: i32) {
+machine Main::write_u32(@mutable self, value: i32) {
     self.console.write_byte(value & 255);
     self.console.write_byte((value / 256) & 255);
     self.console.write_byte((value / 65536) & 255);
     self.console.write_byte((value / 16777216) & 255);
 }
 
-machine Main::main(&mut self) {
+machine Main::main(@mutable self) {
     transition true { true -> read(0) }
 
     machine read(length: i32) {

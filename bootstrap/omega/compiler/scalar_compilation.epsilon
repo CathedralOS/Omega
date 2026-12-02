@@ -359,7 +359,7 @@ data OmegaScalarCompiler {
 }
 
 machine OmegaScalarCompiler::span_equals(
-    &mut self, source: &[u8], start: i32, end: i32, expected: &[u8]
+    @mutable self, source: @[u8], start: i32, end: i32, expected: @[u8]
 ) -> i32 {
     transition end - start == expected.len {
         true -> compare(0)
@@ -384,7 +384,7 @@ machine OmegaScalarCompiler::span_equals(
 // Refusal recorders own the status and canonical outcome tuple so the check
 // states and the expression fold share one write site each.
 machine OmegaScalarCompiler::record_reject(
-    &mut self, code: i32, space: i32, coordinate: i32
+    @mutable self, code: i32, space: i32, coordinate: i32
 ) {
     self.status = OmegaScalarCompilationStatus::Reject;
     self.outcome_tag = 1;
@@ -397,7 +397,7 @@ machine OmegaScalarCompiler::record_reject(
 }
 
 machine OmegaScalarCompiler::record_incomplete(
-    &mut self, space: i32, coordinate: i32
+    @mutable self, space: i32, coordinate: i32
 ) {
     // Type inference may already have diagnosed a bad name or storage path.
     // An unknown result cannot replace that failure with a coverage refusal.
@@ -417,7 +417,7 @@ machine OmegaScalarCompiler::record_incomplete(
     }
 }
 
-machine OmegaScalarCompiler::record_internal(&mut self) {
+machine OmegaScalarCompiler::record_internal(@mutable self) {
     self.status = OmegaScalarCompilationStatus::InternalFailure;
     self.outcome_tag = 3;
     self.outcome_space = 3;
@@ -430,7 +430,7 @@ machine OmegaScalarCompiler::record_internal(&mut self) {
 
 // The anonymous folder and integer guards use the same radix and range rules
 // as typed expressions. Their result codes retain their original public shape.
-machine OmegaScalarCompiler::scan_u8(&mut self, source: &[u8], start: i32, end: i32) -> i32 {
+machine OmegaScalarCompiler::scan_u8(@mutable self, source: @[u8], start: i32, end: i32) -> i32 {
     self.scan_scalar_literal(source, start, end, 8);
     transition self.literal_status {
         1 -> return self.literal_value
@@ -444,7 +444,7 @@ machine OmegaScalarCompiler::scan_u8(&mut self, source: &[u8], start: i32, end: 
 // exact path member, or -1 when no admitted machine carries the name.
 // Machines with qualified paths own no plain name and are skipped.
 machine OmegaScalarCompiler::resolve_machine(
-    &mut self, source: &[u8], start: i32, end: i32
+    @mutable self, source: @[u8], start: i32, end: i32
 ) -> i32 {
     return self.resolve_declaration(source, start, end, OmegaDeclarationKind::Machine);
 }
@@ -452,7 +452,7 @@ machine OmegaScalarCompiler::resolve_machine(
 // Each declaration owns the direct children in its lexical scope. Skip a
 // child's subtree when comparing siblings, then continue in the parent scope.
 machine OmegaScalarCompiler::resolve_state(
-    &mut self, source: &[u8], caller: i32, start: i32, end: i32
+    @mutable self, source: @[u8], caller: i32, start: i32, end: i32
 ) -> i32 {
     transition true { true -> scan(caller, caller + 1) }
 
@@ -490,7 +490,7 @@ machine OmegaScalarCompiler::resolve_state(
 // collect followed by a reverse scan evaluates every operand before its
 // consumer without recursion.
 machine OmegaScalarCompiler::fold_expression(
-    &mut self, source: &[u8], root: i32
+    @mutable self, source: @[u8], root: i32
 ) -> i32 {
     self.eval_order[0] = root;
     self.eval_count = 1;
@@ -909,7 +909,7 @@ machine OmegaScalarCompiler::fold_expression(
 // Preserve the complete supported scalar type, including policy. Unknown
 // constraints stay unsupported; a domain is never erased to reach its carrier.
 machine OmegaScalarCompiler::primitive_type(
-    &mut self, source: &[u8], type_index: i32
+    @mutable self, source: @[u8], type_index: i32
 ) -> i32 {
     let row: OmegaTypeReferenceSyntax = self.parser.type_references[type_index];
     transition row.kind {
@@ -930,7 +930,7 @@ machine OmegaScalarCompiler::primitive_type(
     }
 }
 
-machine OmegaScalarCompiler::scalar_name(&mut self, source: &[u8], start: i32, end: i32) -> i32 {
+machine OmegaScalarCompiler::scalar_name(@mutable self, source: @[u8], start: i32, end: i32) -> i32 {
     transition self.span_equals(source, start, end, "bool") {
         1 -> return 1
         _ -> return self.integer_carrier(source, start, end)
@@ -939,7 +939,7 @@ machine OmegaScalarCompiler::scalar_name(&mut self, source: &[u8], start: i32, e
 
 // Type names and integer suffixes share these executable carrier identities.
 // A retained suffix outside this subset cannot become an anonymous integer.
-machine OmegaScalarCompiler::integer_carrier(&mut self, source: &[u8], start: i32, end: i32) -> i32 {
+machine OmegaScalarCompiler::integer_carrier(@mutable self, source: @[u8], start: i32, end: i32) -> i32 {
     transition self.span_equals(source, start, end, "u8") {
         1 -> return 8
         _ -> word()
@@ -964,7 +964,7 @@ machine OmegaScalarCompiler::integer_carrier(&mut self, source: &[u8], start: i3
     }
 }
 
-machine OmegaScalarCompiler::literal_carrier(&mut self, source: &[u8], row: OmegaExpressionSyntax) -> i32 {
+machine OmegaScalarCompiler::literal_carrier(@mutable self, source: @[u8], row: OmegaExpressionSyntax) -> i32 {
     transition row.payload2 == 0 {
         true -> return 0
         _ -> landed(self.integer_carrier(source, row.payload2, row.payload1))
@@ -976,7 +976,7 @@ machine OmegaScalarCompiler::literal_carrier(&mut self, source: &[u8], row: Omeg
 
 // The low byte is the carrier width. Only these carrier/policy pairs have
 // checking, storage and emission rules in this compiler.
-machine OmegaScalarCompiler::word_policy(&mut self, source: &[u8], start: i32, end: i32) -> i32 {
+machine OmegaScalarCompiler::word_policy(@mutable self, source: @[u8], start: i32, end: i32) -> i32 {
     transition self.span_equals(source, start, end, "Trapping") {
         1 -> return 256
         _ -> wrapping()
@@ -989,7 +989,7 @@ machine OmegaScalarCompiler::word_policy(&mut self, source: &[u8], start: i32, e
     }
 }
 
-machine OmegaScalarCompiler::policy_word(&mut self, carrier: i32, policy: i32) -> i32 {
+machine OmegaScalarCompiler::policy_word(@mutable self, carrier: i32, policy: i32) -> i32 {
     transition ((policy == 256) && ((carrier == 32) || (carrier == 64))) ||
         ((policy == 512) && (carrier == 64)) {
         true -> return policy + carrier
@@ -997,14 +997,14 @@ machine OmegaScalarCompiler::policy_word(&mut self, carrier: i32, policy: i32) -
     }
 }
 
-machine OmegaScalarCompiler::is_policy_word(&mut self, kind: i32) -> i32 {
+machine OmegaScalarCompiler::is_policy_word(@mutable self, kind: i32) -> i32 {
     transition (kind == 288) || (kind == 320) || (kind == 576) { true -> return 1 _ -> return 0 }
 }
 
 // Read every entry of the same 'as' before choosing the operand's type.
 // Trapping and Wrapping are mutually exclusive. An unrecognized domain needs
 // its own establishment rules and cannot be accounted for as either policy.
-machine OmegaScalarCompiler::read_cast_policies(&mut self, source: &[u8],
+machine OmegaScalarCompiler::read_cast_policies(@mutable self, source: @[u8],
     last: i32) -> OmegaCastPolicyStatus {
     let first: i32 = self.parser.cast_expressions[last].first_entry;
     self.cast_operand = self.parser.cast_expressions[first].value;
@@ -1063,12 +1063,12 @@ machine OmegaScalarCompiler::read_cast_policies(&mut self, source: &[u8],
     }
 }
 
-machine OmegaScalarCompiler::cast_word(&mut self, carrier: i32, policy: i32) -> i32 {
+machine OmegaScalarCompiler::cast_word(@mutable self, carrier: i32, policy: i32) -> i32 {
     transition policy == 0 { true -> return carrier _ -> return self.policy_word(carrier, policy) }
 }
 
 machine OmegaScalarCompiler::parameter_type(
-    &mut self, source: &[u8], parameter_index: i32
+    @mutable self, source: @[u8], parameter_index: i32
 ) -> i32 {
     let parameter: OmegaMachineParameterSyntax =
         self.parser.machine_parameters[self.parameter_syntax_row(parameter_index)];
@@ -1099,7 +1099,7 @@ machine OmegaScalarCompiler::parameter_type(
 
 // A suffix fixes the carrier before storage, arguments, returns and bounds.
 // Status 4 reports a different destination at the authored literal.
-machine OmegaScalarCompiler::scan_integer(&mut self, source: &[u8], row: OmegaExpressionSyntax, expected: i32) {
+machine OmegaScalarCompiler::scan_integer(@mutable self, source: @[u8], row: OmegaExpressionSyntax, expected: i32) {
     transition row.payload2 == 0 {
         true -> self.scan_scalar_literal(source, row.payload0, row.payload1, expected)
         _ -> fixed(self.integer_carrier(source, row.payload2, row.payload1))
@@ -1120,7 +1120,7 @@ machine OmegaScalarCompiler::scan_integer(&mut self, source: &[u8], row: OmegaEx
 // Accumulate four base-65536 digits. Each multiplication fits Epsilon's i32.
 // The upper pair becomes Alpha's high word only for a full u64 destination.
 machine OmegaScalarCompiler::scan_scalar_literal(
-    &mut self, source: &[u8], start: i32, end: i32, expected: i32
+    @mutable self, source: @[u8], start: i32, end: i32, expected: i32
 ) {
     self.literal_status = 0;
     self.literal_high = 0;
@@ -1208,7 +1208,7 @@ machine omega_literal_word(high: i32, low: i32) -> i32 {
 // declarations. Initializers cannot read their own not-yet-created binding;
 // nested states never capture another state's values.
 machine OmegaScalarCompiler::value_cell(
-    &mut self, source: &[u8], state_index: i32, before: i32,
+    @mutable self, source: @[u8], state_index: i32, before: i32,
     start: i32, end: i32
 ) -> i32 {
     transition true { true -> parameter(0) }
@@ -1252,7 +1252,7 @@ machine OmegaScalarCompiler::value_cell(
 }
 
 machine OmegaScalarCompiler::retain_edge(
-    &mut self, caller: i32, state_index: i32, callee: i32, coordinate: i32, acknowledgements: i32
+    @mutable self, caller: i32, state_index: i32, callee: i32, coordinate: i32, acknowledgements: i32
 ) -> i32 {
     transition self.call_edge_count < 32768 {
         true -> retain()
@@ -1272,7 +1272,7 @@ machine OmegaScalarCompiler::retain_edge(
 }
 
 machine OmegaScalarCompiler::retain_state_invocation(
-    &mut self, caller: i32, target: i32, coordinate: i32, acknowledgements: i32
+    @mutable self, caller: i32, target: i32, coordinate: i32, acknowledgements: i32
 ) -> i32 {
     transition self.state_invocation_count < 49152 {
         true -> retain(self.state_invocation_count)
@@ -1300,7 +1300,7 @@ machine OmegaScalarCompiler::retain_state_invocation(
 // Invocation operands remain tied to their checked source state. Global calls
 // cannot target private nested entries; their rows keep the absent context.
 machine OmegaScalarCompiler::retain_arrival_context(
-    &mut self, before: i32, first: i32, count: i32, guard: i32, truth: i32
+    @mutable self, before: i32, first: i32, count: i32, guard: i32, truth: i32
 ) {
     let edge: i32 = self.state_invocation_count - 1;
     self.state_invocations[edge].before = before;
@@ -1314,7 +1314,7 @@ machine OmegaScalarCompiler::retain_arrival_context(
 // It is an assumption for checking this body until every arrival discharges it.
 // Explicit contracts and externally callable entries never acquire requirements.
 machine OmegaScalarCompiler::infer_private_index(
-    &mut self, source: &[u8], state_index: i32, before: i32,
+    @mutable self, source: @[u8], state_index: i32, before: i32,
     expression: i32, extent: i32
 ) -> i32 {
     let row: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
@@ -1376,7 +1376,7 @@ machine OmegaScalarCompiler::infer_private_index(
 // Incoming-edge cycles cannot prove their own proposed entry assumptions.
 // Stop at this owner's boundary; ordinary cross-owner recursion is separately
 // refused by the existing call graph. Shared predecessors are not cycles.
-machine OmegaScalarCompiler::private_arrival_acyclic(&mut self, owner: i32, target: i32) -> i32 {
+machine OmegaScalarCompiler::private_arrival_acyclic(@mutable self, owner: i32, target: i32) -> i32 {
     transition true { true -> clear(self.parser.machine_items[owner].first_state) }
     machine clear(index: i32) {
         transition index < self.parser.machine_items[owner].first_state + self.parser.machine_items[owner].state_count {
@@ -1437,7 +1437,7 @@ machine OmegaScalarCompiler::private_arrival_acyclic(&mut self, owner: i32, targ
 // This owner is checked completely before it can emit. Revisit every ordinary
 // and terminal arrival, including earlier calls checked before the body proposed
 // its requirement. No sampled caller or inferred cycle can stand for the rest.
-machine OmegaScalarCompiler::check_private_arrivals(&mut self, source: &[u8], owner: i32) -> i32 {
+machine OmegaScalarCompiler::check_private_arrivals(@mutable self, source: @[u8], owner: i32) -> i32 {
     transition true { true -> next_state(self.parser.machine_items[owner].first_state) }
     machine next_state(index: i32) {
         transition index < self.parser.machine_items[owner].first_state + self.parser.machine_items[owner].state_count {
@@ -1484,7 +1484,7 @@ machine OmegaScalarCompiler::check_private_arrivals(&mut self, source: &[u8], ow
 // An inferred zero denotes anonymous numeric syntax, not a chosen carrier.
 // The complete destination or a typed comparison peer chooses its landing.
 machine OmegaScalarCompiler::expression_type(
-    &mut self, source: &[u8], owner: i32, state_index: i32, before: i32,
+    @mutable self, source: @[u8], owner: i32, state_index: i32, before: i32,
     expression: i32
 ) -> i32 {
     let row: OmegaExpressionSyntax = self.parser.expressions[expression];
@@ -1636,7 +1636,7 @@ machine OmegaScalarCompiler::expression_type(
 }
 
 machine OmegaScalarCompiler::check_value_arguments(
-    &mut self, source: &[u8], owner: i32, state_index: i32, before: i32,
+    @mutable self, source: @[u8], owner: i32, state_index: i32, before: i32,
     first_argument: i32, count: i32, first_parameter: i32, transfer: i32
 ) -> i32 {
     transition true { true -> next(0, self.loan_count) }
@@ -1683,7 +1683,7 @@ machine OmegaScalarCompiler::check_value_arguments(
 // Exact unsigned addition needs a bound proof; policy arithmetic retains its
 // explicit carrier and checked crash route. Comparisons produce canonical bools.
 machine OmegaScalarCompiler::check_value(
-    &mut self, source: &[u8], owner: i32, state_index: i32, before: i32,
+    @mutable self, source: @[u8], owner: i32, state_index: i32, before: i32,
     expression: i32, expected: i32
 ) -> i32 {
     self.value_states[expression] = state_index;
@@ -2662,7 +2662,7 @@ machine OmegaScalarCompiler::check_value(
 
 // Each set bit may occur in a checked unsigned value. Unknown words use all
 // bits; only immutable scalar locals retain facts about their initializers.
-machine OmegaScalarCompiler::possible_word_bits(&mut self, expression: i32) -> i32 {
+machine OmegaScalarCompiler::possible_word_bits(@mutable self, expression: i32) -> i32 {
     transition self.value_kinds[expression] {
         OmegaCheckedValueKind::Literal -> return self.value_payloads[expression]
         OmegaCheckedValueKind::ExactWordArithmetic -> return self.value_payloads[expression]
@@ -2694,7 +2694,7 @@ machine OmegaScalarCompiler::possible_word_bits(&mut self, expression: i32) -> i
 
 // A nonnegative mask contains only a contiguous run of low ones exactly
 // when shifting it right by one introduces no bit that was absent before.
-machine OmegaScalarCompiler::is_low_mask(&mut self, expression: i32) -> i32 {
+machine OmegaScalarCompiler::is_low_mask(@mutable self, expression: i32) -> i32 {
     transition self.value_kinds[expression] {
         OmegaCheckedValueKind::Literal -> bits(self.value_payloads[expression])
         _ -> return 0
@@ -2702,7 +2702,7 @@ machine OmegaScalarCompiler::is_low_mask(&mut self, expression: i32) -> i32 {
     machine bits(mask: i32) { return (mask >= 0) && ((mask | (mask >> 1)) == mask); }
 }
 
-machine OmegaScalarCompiler::low_mask(&mut self, expression: i32) -> i32 {
+machine OmegaScalarCompiler::low_mask(@mutable self, expression: i32) -> i32 {
     let row: OmegaBinaryExpressionSyntax = self.parser.binary_expressions[self.parser.expressions[expression].payload0];
     transition self.value_payloads[expression] == row.left {
         true -> return self.value_payloads[row.right]
@@ -2713,7 +2713,7 @@ machine OmegaScalarCompiler::low_mask(&mut self, expression: i32) -> i32 {
 // x & (2^n-1) is the nonnegative remainder modulo 2^n. Alpha's signed
 // remainder follows the dividend, so normalize it after the one evaluation
 // of x. All intermediates fit a signed Alpha word, including n=31.
-machine OmegaScalarCompiler::emit_low_bits(&mut self, expression: i32) -> i32 {
+machine OmegaScalarCompiler::emit_low_bits(@mutable self, expression: i32) -> i32 {
     transition self.emit_value(self.value_payloads[expression]) {
         1 -> scale(self.low_mask(expression))
         _ -> return 0
@@ -2734,7 +2734,7 @@ machine OmegaScalarCompiler::emit_low_bits(&mut self, expression: i32) -> i32 {
 // with just one possible bit is zero or a power of two; its product fits
 // only if every possible source bit survives the corresponding left shift.
 machine OmegaScalarCompiler::check_exact_word(
-    &mut self, expression: i32, row: OmegaBinaryExpressionSyntax
+    @mutable self, expression: i32, row: OmegaBinaryExpressionSyntax
 ) -> i32 {
     let left: i32 = self.possible_word_bits(row.left);
     let right: i32 = self.possible_word_bits(row.right);
@@ -2795,7 +2795,7 @@ machine OmegaScalarCompiler::check_exact_word(
 // Three-color DFS over every state-owned ordinary call. All admitted state
 // transfers remain inside that same owner machine, so they cannot evade this
 // reentrancy check. The explicit walk is bounded by the machine arena.
-machine OmegaScalarCompiler::check_call_graph(&mut self) -> i32 {
+machine OmegaScalarCompiler::check_call_graph(@mutable self) -> i32 {
     transition true { true -> root(0) }
     machine root(index: i32) {
         transition index < self.parser.machine_count {
@@ -2869,7 +2869,7 @@ machine OmegaScalarCompiler::check_call_graph(&mut self) -> i32 {
 // it can re-enter the suspended invocation and overwrite its static cells.
 // Terminal-only cycles remain admitted. Each state enters this bounded worklist
 // once per nested call; generation marks avoid clearing the arena between calls.
-machine OmegaScalarCompiler::check_nested_call_graph(&mut self) -> i32 {
+machine OmegaScalarCompiler::check_nested_call_graph(@mutable self) -> i32 {
     transition self.allow_recursion { 1 -> return 1 _ -> next(0) }
     machine next(edge: i32) {
         transition edge < self.state_invocation_count {
@@ -2926,7 +2926,7 @@ machine OmegaScalarCompiler::check_nested_call_graph(&mut self) -> i32 {
 
 // The anonymous folder has a deliberately smaller implementation range.
 // Exceeding it is coverage refusal, not a claim that Omega rejects the value.
-machine OmegaScalarCompiler::is_bounded_constant(&mut self, source: &[u8], expression: i32) -> i32 {
+machine OmegaScalarCompiler::is_bounded_constant(@mutable self, source: @[u8], expression: i32) -> i32 {
     let row: OmegaExpressionSyntax = self.parser.expressions[expression];
     transition row.kind {
         OmegaExpressionKind::Integer -> integer(row)
@@ -2952,7 +2952,7 @@ machine OmegaScalarCompiler::is_bounded_constant(&mut self, source: &[u8], expre
 
 // Constant specialization is permitted only when no runtime binding or call
 // occurs anywhere in the subject. Dynamic Boolean subjects use checked values.
-machine OmegaScalarCompiler::is_constant_expression(&mut self, expression: i32) -> i32 {
+machine OmegaScalarCompiler::is_constant_expression(@mutable self, expression: i32) -> i32 {
     let row: OmegaExpressionSyntax = self.parser.expressions[expression];
     transition row.kind {
         OmegaExpressionKind::Integer -> return row.payload2 == 0
@@ -2974,7 +2974,7 @@ machine OmegaScalarCompiler::is_constant_expression(&mut self, expression: i32) 
 // same name. A scalar cannot be called. Other indirect calls need a checked
 // callable representation before this compiler can emit them.
 machine OmegaScalarCompiler::check_helper_name(
-    &mut self, source: &[u8], state_index: i32, before: i32, name: OmegaRelativeSpan
+    @mutable self, source: @[u8], state_index: i32, before: i32, name: OmegaRelativeSpan
 ) -> i32 {
     transition self.pattern_binding(source, name) >= 0 {
         true -> unsupported()
@@ -2997,7 +2997,7 @@ machine OmegaScalarCompiler::check_helper_name(
 }
 
 machine OmegaScalarCompiler::check_transition_target(
-    &mut self, source: &[u8], owner: i32, state_index: i32, before: i32, row_index: i32
+    @mutable self, source: @[u8], owner: i32, state_index: i32, before: i32, row_index: i32
 ) -> i32 {
     let row: OmegaTransitionStatementSyntax = self.parser.transition_statements[row_index];
     self.transition_targets[row_index] = -1;
@@ -3106,7 +3106,7 @@ machine omega_storage_capacity() -> i32 { return 1073741824; }
 // Every checked binding owns a bounded private arena region. Scalar cells
 // load their word; aggregate values are represented during emission by the
 // address of established copyable backing and copied at each value boundary.
-machine OmegaScalarCompiler::emit_value_load(&mut self, cell: i32) -> i32 {
+machine OmegaScalarCompiler::emit_value_load(@mutable self, cell: i32) -> i32 {
     transition self.tape.emit_imm(0, omega_storage_base() + self.cell_offsets[cell], 0) {
         1 -> value()
         _ -> return 0
@@ -3120,22 +3120,22 @@ machine OmegaScalarCompiler::emit_value_load(&mut self, cell: i32) -> i32 {
     }
 }
 // Address capture uses one word, even when this expression's eventual value fills a record.
-machine OmegaScalarCompiler::emit_save_address(&mut self, cell: i32) -> i32 {
+machine OmegaScalarCompiler::emit_save_address(@mutable self, cell: i32) -> i32 {
     return (self.tape.emit_imm(1, omega_storage_base() + self.cell_offsets[cell], 0) == 1) &&
         (self.tape.emit_rr(11, 1, 0) == 1);
 }
-machine OmegaScalarCompiler::emit_restore_address(&mut self, cell: i32) -> i32 {
+machine OmegaScalarCompiler::emit_restore_address(@mutable self, cell: i32) -> i32 {
     return (self.tape.emit_imm(0, omega_storage_base() + self.cell_offsets[cell], 0) == 1) &&
         (self.tape.emit_rr(10, 0, 0) == 1);
 }
-machine OmegaScalarCompiler::emit_value_store(&mut self, cell: i32) -> i32 {
+machine OmegaScalarCompiler::emit_value_store(@mutable self, cell: i32) -> i32 {
     transition self.tape.emit_imm(1, omega_storage_base() + self.cell_offsets[cell], 0) {
         1 -> return self.emit_store_at(self.cell_types[cell], self.cell_sizes[cell])
         _ -> return 0
     }
 }
 // Values retain checked words, places or copy-record backing until their next boundary.
-machine OmegaScalarCompiler::emit_value(&mut self, expression: i32) -> i32 {
+machine OmegaScalarCompiler::emit_value(@mutable self, expression: i32) -> i32 {
     transition self.value_kinds[expression] {
         OmegaCheckedValueKind::Literal -> return self.tape.emit_imm(0, self.value_payloads[expression], 0)
         OmegaCheckedValueKind::WideLiteral -> return self.tape.emit_imm(0,
@@ -3237,7 +3237,7 @@ machine OmegaScalarCompiler::emit_value(&mut self, expression: i32) -> i32 {
 // Evaluation order is shared by exact arithmetic, policy arithmetic and
 // comparisons. A nested call on the right cannot overwrite the left value.
 machine OmegaScalarCompiler::emit_word_operands(
-    &mut self, expression: i32, row: OmegaBinaryExpressionSyntax
+    @mutable self, expression: i32, row: OmegaBinaryExpressionSyntax
 ) -> i32 {
     transition self.allow_recursion {
         1 -> rec_operands()
@@ -3264,7 +3264,7 @@ machine OmegaScalarCompiler::emit_word_operands(
 // at its evaluation point; a right-side call can mutate the left place or
 // reuse a callee's result backing. Never retain that address as the value.
 machine OmegaScalarCompiler::emit_nullary_sum_comparison(
-    &mut self, expression: i32, row: OmegaBinaryExpressionSyntax
+    @mutable self, expression: i32, row: OmegaBinaryExpressionSyntax
 ) -> i32 {
     transition (self.emit_value(row.left) == 1) &&
         (self.tape.emit_rr(10, 0, 0) == 1) &&
@@ -3286,7 +3286,7 @@ machine OmegaScalarCompiler::emit_nullary_sum_comparison(
 }
 
 machine OmegaScalarCompiler::emit_boolean_binary(
-    &mut self, expression: i32, row: OmegaBinaryExpressionSyntax, signed_order: i32
+    @mutable self, expression: i32, row: OmegaBinaryExpressionSyntax, signed_order: i32
 ) -> i32 {
     transition row.operator {
         OmegaBinaryOperatorKind::And -> return self.emit_short_circuit(row, 13)
@@ -3341,7 +3341,7 @@ machine OmegaScalarCompiler::emit_boolean_binary(
 // The early branch leaves the already canonical Boolean left value in r0.
 // Otherwise the right operand executes once and supplies the whole result.
 machine OmegaScalarCompiler::emit_short_circuit(
-    &mut self, row: OmegaBinaryExpressionSyntax, opcode: i32
+    @mutable self, row: OmegaBinaryExpressionSyntax, opcode: i32
 ) -> i32 {
     self.emission_resource = 14;
     let end: i32 = self.tape.new_label();
@@ -3362,7 +3362,7 @@ machine OmegaScalarCompiler::emit_short_circuit(
 }
 
 machine OmegaScalarCompiler::emit_comparison_result(
-    &mut self, opcode: i32, left: i32, right: i32, taken_value: i32
+    @mutable self, opcode: i32, left: i32, right: i32, taken_value: i32
 ) -> i32 {
     self.emission_resource = 14;
     let taken: i32 = self.tape.new_label();
@@ -3392,7 +3392,7 @@ machine OmegaScalarCompiler::emit_comparison_result(
 }
 
 machine OmegaScalarCompiler::emit_value_call(
-    &mut self, callee: i32, first_argument: i32, count: i32
+    @mutable self, callee: i32, first_argument: i32, count: i32
 ) -> i32 {
     let entry: i32 = self.parser.machine_items[callee].first_state;
     transition self.uninhabited_type(self.state_types[entry]) {
@@ -3408,7 +3408,7 @@ machine OmegaScalarCompiler::emit_value_call(
 // Stage every operand before overwriting any destination parameter. This
 // applies equally to ordinary calls, same-state loops and sibling transfers.
 machine OmegaScalarCompiler::emit_arguments(
-    &mut self, first_argument: i32, count: i32, first_parameter: i32,
+    @mutable self, first_argument: i32, count: i32, first_parameter: i32,
     label: i32, opcode: i32
 ) -> i32 {
     transition self.allow_recursion {
@@ -3444,14 +3444,14 @@ machine OmegaScalarCompiler::emit_arguments(
     }
 }
 
-machine OmegaScalarCompiler::emit_unit_return(&mut self) -> i32 {
+machine OmegaScalarCompiler::emit_unit_return(@mutable self) -> i32 {
     transition (self.tape.emit_imm(0, 0, 0) == 1) && (self.tape.emit_ret() == 1) {
         true -> return 1
         _ -> return 0
     }
 }
 
-machine OmegaScalarCompiler::emit_transition_target(&mut self, row_index: i32) -> i32 {
+machine OmegaScalarCompiler::emit_transition_target(@mutable self, row_index: i32) -> i32 {
     let row: OmegaTransitionStatementSyntax = self.parser.transition_statements[row_index];
     transition row.target_kind {
         OmegaTransitionTargetKind::Result -> result(row.result_expression)
@@ -3473,7 +3473,7 @@ machine OmegaScalarCompiler::emit_transition_target(&mut self, row_index: i32) -
 // A case arm that only binds or waives fields covers the whole selected case.
 // Payload equality tests require a conditional guard and stay unsupported.
 machine OmegaScalarCompiler::check_case_fields(
-    &mut self, source: &[u8], row: OmegaTransitionStatementSyntax, case_slot: i32
+    @mutable self, source: @[u8], row: OmegaTransitionStatementSyntax, case_slot: i32
 ) -> i32 {
     transition true { true -> field(0) }
     machine field(offset: i32) {
@@ -3536,7 +3536,7 @@ machine OmegaScalarCompiler::check_case_fields(
 // for every case, while source order determines the first selected arm. Even
 // arms following a wildcard still have their patterns and targets checked.
 machine OmegaScalarCompiler::check_case_transition(
-    &mut self, source: &[u8], owner: i32, state_index: i32,
+    @mutable self, source: @[u8], owner: i32, state_index: i32,
     first: i32, last: i32, declaration: i32
 ) -> i32 {
     let subject: i32 = self.parser.transition_statements[self.parser.statements[
@@ -3651,7 +3651,7 @@ machine OmegaScalarCompiler::check_case_transition(
 
 // A bare literal guard takes its magnitude from the same scanner and carrier
 // as an expression. Preserve the complete word for ordered comparisons.
-machine OmegaScalarCompiler::check_integer_guard(&mut self, source: &[u8], index: i32,
+machine OmegaScalarCompiler::check_integer_guard(@mutable self, source: @[u8], index: i32,
     row: OmegaTransitionStatementSyntax, kind: i32) -> i32 {
     transition kind == 1 {
         true -> rejected()
@@ -3677,7 +3677,7 @@ machine OmegaScalarCompiler::check_integer_guard(&mut self, source: &[u8], index
 
 // A literal true is an unconditional predicate with no evaluation effects.
 // Other predicates retain ordinary value checking and ordered execution.
-machine OmegaScalarCompiler::predicate_is_true(&mut self, expression: i32) -> i32 {
+machine OmegaScalarCompiler::predicate_is_true(@mutable self, expression: i32) -> i32 {
     transition self.parser.expressions[expression].kind {
         OmegaExpressionKind::Boolean -> return self.parser.expressions[expression].payload0
         _ -> return 0
@@ -3687,7 +3687,7 @@ machine OmegaScalarCompiler::predicate_is_true(&mut self, expression: i32) -> i3
 // This plan has checked coverage through a wildcard or literal true. Refuse
 // an exhausted plan rather than emit an implicit fallthrough to another state.
 machine OmegaScalarCompiler::emit_predicate_transition(
-    &mut self, state_index: i32, first: i32, last: i32
+    @mutable self, state_index: i32, first: i32, last: i32
 ) -> i32 {
     transition true { true -> arm(first) }
     machine arm(cursor: i32) {
@@ -3734,7 +3734,7 @@ machine OmegaScalarCompiler::emit_predicate_transition(
 // Evaluate a dynamic subject once. Every target terminates the current
 // activation; later guards are reached only by the preceding failed guard.
 machine OmegaScalarCompiler::emit_dynamic_transition(
-    &mut self, state_index: i32, first: i32, last: i32
+    @mutable self, state_index: i32, first: i32, last: i32
 ) -> i32 {
     let subject: i32 = self.parser.transition_statements[self.parser.statements[
         self.parser.machine_states[self.local_state_row(state_index)].first_statement + first].item_index].subject;
@@ -3826,7 +3826,7 @@ machine OmegaScalarCompiler::emit_dynamic_transition(
 
 // Complete the scalar signature census before any body resolves a call or
 // transfer. Unsupported overload families cannot silently select a row.
-machine OmegaScalarCompiler::check_signatures(&mut self, source: &[u8], owner: i32) -> i32 {
+machine OmegaScalarCompiler::check_signatures(@mutable self, source: @[u8], owner: i32) -> i32 {
     transition true { true -> next(self.parser.machine_items[owner].first_state) }
     machine next(index: i32) {
         transition index < self.parser.machine_items[owner].first_state + self.parser.machine_items[owner].state_count {
@@ -3954,7 +3954,7 @@ machine OmegaScalarCompiler::check_signatures(&mut self, source: &[u8], owner: i
     machine duplicate(coordinate: i32) { self.record_reject(10, 4, coordinate); return 0; }
 }
 
-machine OmegaScalarCompiler::compile(&mut self, source: &[u8], entry: &[u8]) {
+machine OmegaScalarCompiler::compile(@mutable self, source: @[u8], entry: @[u8]) {
     self.parser.sources.single(source.len);
     self.compile_set(source, 0, entry);
 }
@@ -3962,7 +3962,7 @@ machine OmegaScalarCompiler::compile(&mut self, source: &[u8], entry: &[u8]) {
 // The caller supplies only immutable bytes, package edges and source ranges.
 // Parsing and declaration selection remain inside the compiler. This internal
 // construction entry does not claim full OCREQ admission.
-machine OmegaScalarCompiler::compile_set(&mut self, source: &[u8], entry_unit: i32, entry: &[u8]) {
+machine OmegaScalarCompiler::compile_set(@mutable self, source: @[u8], entry_unit: i32, entry: @[u8]) {
     self.process_entry.end = 0;
     self.compile_prepared_set(source, entry_unit, entry);
 }
@@ -3970,14 +3970,14 @@ machine OmegaScalarCompiler::compile_set(&mut self, source: &[u8], entry_unit: i
 // The host has already compared the whole invocation with its own exact
 // deployment; the complete source-owned Build rejoined this root on this call.
 // A selected provider can justify lowering only inside that standalone process.
-machine OmegaScalarCompiler::compile_process_entry(&mut self, source: &[u8], entry_unit: i32) {
+machine OmegaScalarCompiler::compile_process_entry(@mutable self, source: @[u8], entry_unit: i32) {
     let entry: OmegaRelativeSpan = self.build.entry_definition;
     self.process_entry = entry;
     self.compile_prepared_set(source, entry_unit, source[entry.start..entry.end]);
     self.process_entry.end = 0;
 }
 
-machine OmegaScalarCompiler::compile_prepared_set(&mut self, source: &[u8], entry_unit: i32, entry: &[u8]) {
+machine OmegaScalarCompiler::compile_prepared_set(@mutable self, source: @[u8], entry_unit: i32, entry: @[u8]) {
     self.compile_closed_units(source, entry_unit, entry);
     transition self.status {
         OmegaScalarCompilationStatus::Complete -> return
@@ -3994,7 +3994,7 @@ machine OmegaScalarCompiler::compile_prepared_set(&mut self, source: &[u8], entr
     machine discard() { self.tape.initialize(); }
 }
 
-machine OmegaScalarCompiler::compile_closed_units(&mut self, source: &[u8], entry_unit: i32, entry: &[u8]) {
+machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], entry_unit: i32, entry: @[u8]) {
     self.exit_service = -1;
     self.exit_primitive = -1;
     self.exit_result = -1;
@@ -5883,7 +5883,7 @@ machine OmegaScalarCompiler::compile_closed_units(&mut self, source: &[u8], entr
 // cycles do not require recursive layout, but stored references remain outside
 // this first aggregate profile because their lifetime/cleanup ledger is absent.
 machine OmegaScalarCompiler::resolve_data(
-    &mut self, source: &[u8], start: i32, end: i32
+    @mutable self, source: @[u8], start: i32, end: i32
 ) -> i32 {
     return self.resolve_declaration(source, start, end, OmegaDeclarationKind::Data);
 }
@@ -5931,7 +5931,7 @@ machine omega_reference_target(kind: i32) -> i32 {
 
 // Separately authored array types agree on extent, element and outer policy.
 // Cross-file parameters carry these facts independently of the caller's syntax.
-machine OmegaScalarCompiler::matches_array_or_value(&mut self, source: &[u8], left: i32, right: i32) -> i32 {
+machine OmegaScalarCompiler::matches_array_or_value(@mutable self, source: @[u8], left: i32, right: i32) -> i32 {
     transition left == right {
         true -> return 1
         _ -> arrays(self.fixed_array_row(left), self.fixed_array_row(right))
@@ -5944,7 +5944,7 @@ machine OmegaScalarCompiler::matches_array_or_value(&mut self, source: &[u8], le
         }
     }
 }
-machine OmegaScalarCompiler::same_reference_type(&mut self, source: &[u8], left: i32, right: i32) -> i32 {
+machine OmegaScalarCompiler::same_reference_type(@mutable self, source: @[u8], left: i32, right: i32) -> i32 {
     transition left == right {
         true -> return 1
         _ -> arrays()
@@ -5958,7 +5958,7 @@ machine OmegaScalarCompiler::same_reference_type(&mut self, source: &[u8], left:
     }
 }
 
-machine OmegaScalarCompiler::fixed_array_row(&mut self, kind: i32) -> i32 {
+machine OmegaScalarCompiler::fixed_array_row(@mutable self, kind: i32) -> i32 {
     let row: i32 = kind % 100000;
     transition (kind >= 200000) && (kind < 400000) {
         true -> local_or_retained(row)
@@ -5975,14 +5975,14 @@ machine OmegaScalarCompiler::fixed_array_row(&mut self, kind: i32) -> i32 {
 
 // Rows below 16384 refer to local array syntax. A field declared in another
 // unit uses its checked metadata, with no name lookup in the caller.
-machine OmegaScalarCompiler::array_element_kind(&mut self, source: &[u8], array: i32) -> i32 {
+machine OmegaScalarCompiler::array_element_kind(@mutable self, source: @[u8], array: i32) -> i32 {
     transition array >= 16384 {
         true -> return self.construction.arrays[array - 16384].element
         _ -> return self.scalar_type(source, self.parser.type_references[array].payload0)
     }
 }
 
-machine OmegaScalarCompiler::array_count(&mut self, source: &[u8], array: i32) -> i32 {
+machine OmegaScalarCompiler::array_count(@mutable self, source: @[u8], array: i32) -> i32 {
     transition array >= 16384 {
         true -> return self.construction.arrays[array - 16384].count
         _ -> literal(self.parser.type_references[array])
@@ -5997,7 +5997,7 @@ machine OmegaScalarCompiler::array_count(&mut self, source: &[u8], array: i32) -
 }
 
 // Plain arrays index directly. A Trapping array requires explicit removal.
-machine OmegaScalarCompiler::indexable_array_row(&mut self, kind: i32, removed: i32) -> i32 {
+machine OmegaScalarCompiler::indexable_array_row(@mutable self, kind: i32, removed: i32) -> i32 {
     let row: i32 = self.fixed_array_row(kind);
     transition (row >= 0) && (kind == omega_fixed_array_type(row, removed)) {
         true -> return row
@@ -6006,7 +6006,7 @@ machine OmegaScalarCompiler::indexable_array_row(&mut self, kind: i32, removed: 
 }
 
 machine OmegaScalarCompiler::scalar_type(
-    &mut self, source: &[u8], type_index: i32
+    @mutable self, source: @[u8], type_index: i32
 ) -> i32 {
     let primitive: i32 = self.primitive_type(source, type_index);
     transition primitive > 0 {
@@ -6081,7 +6081,7 @@ machine OmegaScalarCompiler::scalar_type(
 // A scalar cell holds a word. Inside a fixed array, u8 takes one byte.
 // Round the complete array up to a word so copies and zeroing can operate
 // on whole words without crossing into the next field or cell.
-machine OmegaScalarCompiler::array_element_stride(&mut self, source: &[u8], kind: i32) -> i32 {
+machine OmegaScalarCompiler::array_element_stride(@mutable self, source: @[u8], kind: i32) -> i32 {
     transition kind {
         8 -> return 1
         _ -> return self.type_size(source, kind)
@@ -6091,7 +6091,7 @@ machine OmegaScalarCompiler::array_element_stride(&mut self, source: &[u8], kind
 // A field may contain a record declared later, including as an array's
 // element. Form that record before reading the field's size. Array headers
 // for fields retain their declaring types across source-unit changes.
-machine OmegaScalarCompiler::field_type_size(&mut self, source: &[u8], kind: i32) -> i32 {
+machine OmegaScalarCompiler::field_type_size(@mutable self, source: @[u8], kind: i32) -> i32 {
     transition true { true -> visit(kind, self.layout_depth) }
     machine visit(element: i32, depth: i32) {
         transition depth < 64 {
@@ -6128,7 +6128,7 @@ machine OmegaScalarCompiler::field_type_size(&mut self, source: &[u8], kind: i32
     }
 }
 
-machine OmegaScalarCompiler::type_size_inner(&mut self, source: &[u8], kind: i32) -> i32 {
+machine OmegaScalarCompiler::type_size_inner(@mutable self, source: @[u8], kind: i32) -> i32 {
     transition kind {
         1 -> return 8
         2 -> return 8
@@ -6195,7 +6195,7 @@ machine OmegaScalarCompiler::type_size_inner(&mut self, source: &[u8], kind: i32
 
 // Only completed layout evidence identifies an uninhabited type. The name
 // (including the spelling Never) and an unresolved or failed layout cannot.
-machine OmegaScalarCompiler::uninhabited_type(&mut self, kind: i32) -> i32 {
+machine OmegaScalarCompiler::uninhabited_type(@mutable self, kind: i32) -> i32 {
     transition (kind >= 100000) && (kind - 100000 < self.parser.data_count) {
         true -> record(kind - 100000)
         _ -> return 0
@@ -6205,7 +6205,7 @@ machine OmegaScalarCompiler::uninhabited_type(&mut self, kind: i32) -> i32 {
     }
 }
 
-machine OmegaScalarCompiler::type_copy(&mut self, source: &[u8], kind: i32) -> i32 {
+machine OmegaScalarCompiler::type_copy(@mutable self, source: @[u8], kind: i32) -> i32 {
     transition kind {
         1 -> return 1
         2 -> return 1
@@ -6234,7 +6234,7 @@ machine OmegaScalarCompiler::type_copy(&mut self, source: &[u8], kind: i32) -> i
 }
 
 machine OmegaScalarCompiler::resolve_field(
-    &mut self, source: &[u8], owner: i32, start: i32, end: i32
+    @mutable self, source: @[u8], owner: i32, start: i32, end: i32
 ) -> i32 {
     transition true { true -> next(0) }
     machine next(offset: i32) {
@@ -6255,7 +6255,7 @@ machine OmegaScalarCompiler::resolve_field(
 // Case payloads have their own parser ledger. A layout slot can be used for
 // both construction and matching, while field names remain local to their case.
 machine OmegaScalarCompiler::resolve_payload_field(
-    &mut self, source: &[u8], case_slot: i32, start: i32, end: i32
+    @mutable self, source: @[u8], case_slot: i32, start: i32, end: i32
 ) -> i32 {
     let row: OmegaDataCaseSyntax = self.parser.data_cases[case_slot];
     transition true { true -> next(row.first_payload_field, row.first_payload_field + row.payload_field_count) }
@@ -6276,7 +6276,7 @@ machine OmegaScalarCompiler::resolve_payload_field(
 // A bounded hash-chain census serves both duplicate checking and lookup.
 // Collision checks retain full spelling and declaration scope; hashes never
 // establish identity. Bucket arithmetic is at most 34014 before reduction.
-machine OmegaScalarCompiler::case_name_bucket(&mut self, source: &[u8], start: i32, end: i32) -> i32 {
+machine OmegaScalarCompiler::case_name_bucket(@mutable self, source: @[u8], start: i32, end: i32) -> i32 {
     transition true { true -> byte(start, 0) }
     machine byte(cursor: i32, hash: i32) {
         transition cursor < end {
@@ -6286,7 +6286,7 @@ machine OmegaScalarCompiler::case_name_bucket(&mut self, source: &[u8], start: i
     }
 }
 
-machine OmegaScalarCompiler::resolve_case(&mut self, source: &[u8], declaration: i32, start: i32, end: i32) -> i32 {
+machine OmegaScalarCompiler::resolve_case(@mutable self, source: @[u8], declaration: i32, start: i32, end: i32) -> i32 {
     let bucket: i32 = self.case_name_bucket(source, start, end);
     transition true { true -> link(self.case_name_heads[bucket]) }
     machine link(value: i32) {
@@ -6313,14 +6313,14 @@ machine OmegaScalarCompiler::resolve_case(&mut self, source: &[u8], declaration:
 // A case-valued path names its carrier and member. Its payload arity is
 // checked at the point of construction.
 // Expected type never supplies a missing owner or changes nominal identity.
-machine OmegaScalarCompiler::case_value_type(&mut self, source: &[u8], row: OmegaExpressionSyntax) -> i32 {
+machine OmegaScalarCompiler::case_value_type(@mutable self, source: @[u8], row: OmegaExpressionSyntax) -> i32 {
     transition (row.payload1 == 2) && (row.payload2 == 0) && (row.payload3 == 2) {
         true -> return self.qualified_case_type(source, row.payload0, row.payload1)
         _ -> return -1
     }
 }
 
-machine OmegaScalarCompiler::qualified_case_type(&mut self, source: &[u8], first: i32, count: i32) -> i32 {
+machine OmegaScalarCompiler::qualified_case_type(@mutable self, source: @[u8], first: i32, count: i32) -> i32 {
     let declaration: i32 = self.resolve_data(source, self.parser.members[first].start,
         self.parser.members[first + count - 2].end);
     transition declaration >= 0 {
@@ -6342,7 +6342,7 @@ machine OmegaScalarCompiler::qualified_case_type(&mut self, source: &[u8], first
     machine missing(coordinate: i32) { self.record_reject(-1, 4, coordinate); return -1; }
 }
 
-machine OmegaScalarCompiler::check_case_value(&mut self, source: &[u8], expression: i32, expected: i32) -> i32 {
+machine OmegaScalarCompiler::check_case_value(@mutable self, source: @[u8], expression: i32, expected: i32) -> i32 {
     let row: OmegaExpressionSyntax = self.parser.expressions[expression];
     let kind: i32 = self.case_value_type(source, row);
     transition kind > 0 {
@@ -6373,7 +6373,7 @@ machine OmegaScalarCompiler::check_case_value(&mut self, source: &[u8], expressi
 
 // Both bare cases and case literals begin with their checked ordinal. A literal
 // then establishes its active fields in authored order before returning the value.
-machine OmegaScalarCompiler::emit_case_value(&mut self, expression: i32) -> i32 {
+machine OmegaScalarCompiler::emit_case_value(@mutable self, expression: i32) -> i32 {
     let address: i32 = omega_storage_base() + self.cell_offsets[49152 + expression];
     transition (self.tape.emit_imm(0, self.value_payloads[expression], 0) == 1) &&
         (self.tape.emit_imm(1, address, 0) == 1) &&
@@ -6386,7 +6386,7 @@ machine OmegaScalarCompiler::emit_case_value(&mut self, expression: i32) -> i32 
 
 // Each case starts at byte eight, following the tag. The sum occupies the
 // maximum case extent, so independent value copies retain their active payload.
-machine OmegaScalarCompiler::layout_case_payload(&mut self, source: &[u8], case_slot: i32) -> i32 {
+machine OmegaScalarCompiler::layout_case_payload(@mutable self, source: @[u8], case_slot: i32) -> i32 {
     let row: OmegaDataCaseSyntax = self.parser.data_cases[case_slot];
     transition true { true -> field(row.first_payload_field, row.first_payload_field + row.payload_field_count, 8) }
     machine field(slot: i32, limit: i32, size: i32) {
@@ -6432,7 +6432,7 @@ machine OmegaScalarCompiler::layout_case_payload(&mut self, source: &[u8], case_
 
 // Intrinsic sum equality is a declaration-wide property, not a property of
 // the currently active case or the size of its default representation.
-machine OmegaScalarCompiler::payload_free_sum(&mut self, index: i32) -> i32 {
+machine OmegaScalarCompiler::payload_free_sum(@mutable self, index: i32) -> i32 {
     transition (index >= 0) && (index < self.parser.data_count) {
         true -> shape(self.parser.data_items[index])
         _ -> return 0
@@ -6460,7 +6460,7 @@ machine OmegaScalarCompiler::payload_free_sum(&mut self, index: i32) -> i32 {
 // A bounded layout DFS rejects by-value cycles and unsupported contained
 // authority before any storage is allocated or emitted. Each admitted default
 // predicate is also proved for zero, so zero storage establishes these values.
-machine OmegaScalarCompiler::layout_data(&mut self, source: &[u8], index: i32) -> i32 {
+machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i32) -> i32 {
     transition self.data_colors[index] {
         2 -> return 1
         1 -> unsupported()
@@ -6723,7 +6723,7 @@ machine OmegaScalarCompiler::layout_data(&mut self, source: &[u8], index: i32) -
 }
 
 machine OmegaScalarCompiler::require_cell(
-    &mut self, source: &[u8], cell: i32, kind: i32
+    @mutable self, source: @[u8], cell: i32, kind: i32
 ) -> i32 {
     transition self.cell_sizes[cell] > 0 {
         true -> return 1
@@ -6749,7 +6749,7 @@ machine OmegaScalarCompiler::require_cell(
 
 // An arm-local name selects a field of the saved subject. Waivers have an
 // empty binding span, so only Bind entries participate in name resolution.
-machine OmegaScalarCompiler::pattern_binding(&mut self, source: &[u8], name: OmegaRelativeSpan) -> i32 {
+machine OmegaScalarCompiler::pattern_binding(@mutable self, source: @[u8], name: OmegaRelativeSpan) -> i32 {
     transition self.pattern_scope > 0 {
         true -> field(self.parser.transition_statements[self.pattern_scope - 1], 0)
         _ -> return -1
@@ -6779,7 +6779,7 @@ machine OmegaScalarCompiler::pattern_binding(&mut self, source: &[u8], name: Ome
 // binding; each projection retains its declared field and offset. This never
 // manufactures an address from source integers or erases a field qualification.
 machine OmegaScalarCompiler::check_place(
-    &mut self, source: &[u8], state_index: i32, before: i32, expression: i32
+    @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32
 ) -> i32 {
     let row: OmegaExpressionSyntax = self.parser.expressions[expression];
     transition row.kind {
@@ -6958,7 +6958,7 @@ machine OmegaScalarCompiler::check_place(
 // Shared loans permit overlapping reads. An exclusive loan covers its
 // backing range while later arguments are checked, including by-value reads.
 machine OmegaScalarCompiler::place_available(
-    &mut self, source: &[u8], expression: i32, access: i32
+    @mutable self, source: @[u8], expression: i32, access: i32
 ) -> i32 {
     transition true { true -> next(0, self.place_extent[expression]) }
     machine next(index: i32, size: i32) {
@@ -6992,7 +6992,7 @@ machine OmegaScalarCompiler::place_available(
 }
 
 machine OmegaScalarCompiler::check_place_value(
-    &mut self, source: &[u8], state_index: i32, before: i32, expression: i32, expected: i32
+    @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32, expected: i32
 ) -> i32 {
     transition self.check_place(source, state_index, before, expression) {
         1 -> type()
@@ -7042,7 +7042,7 @@ machine OmegaScalarCompiler::check_place_value(
 }
 
 machine OmegaScalarCompiler::check_borrow(
-    &mut self, source: &[u8], state_index: i32, before: i32, expression: i32, expected: i32
+    @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32, expected: i32
 ) -> i32 {
     let row: OmegaExpressionSyntax = self.parser.expressions[expression];
     transition (omega_reference_target(expected) > 0) && (row.payload1 == expected / 100000 - 4) {
@@ -7098,7 +7098,7 @@ machine OmegaScalarCompiler::check_borrow(
 // of a field with an equal/stronger declared bound. No mutable flow snapshot is
 // retained across a call; all admitted writes preserve these declared facts.
 machine OmegaScalarCompiler::check_field_bound(
-    &mut self, source: &[u8], field: i32, expression: i32
+    @mutable self, source: @[u8], field: i32, expression: i32
 ) -> i32 {
     transition self.field_upper_bounds[field] < 0 {
         true -> return 1
@@ -7137,7 +7137,7 @@ machine OmegaScalarCompiler::check_field_bound(
 // An expected array supplies each element's exact type and the required count.
 // Domain qualification on the element still requires an authored cast.
 machine OmegaScalarCompiler::check_array_literal(
-    &mut self, source: &[u8], owner: i32, state_index: i32, before: i32,
+    @mutable self, source: @[u8], owner: i32, state_index: i32, before: i32,
     expression: i32, expected: i32
 ) -> i32 {
     let literal: OmegaExpressionSyntax = self.parser.expressions[expression];
@@ -7178,7 +7178,7 @@ machine OmegaScalarCompiler::check_array_literal(
     machine unsupported(at: i32) { self.record_incomplete(4, at); return 0; }
 }
 
-machine OmegaScalarCompiler::emit_array_literal(&mut self, expression: i32) -> i32 {
+machine OmegaScalarCompiler::emit_array_literal(@mutable self, expression: i32) -> i32 {
     let row: OmegaExpressionSyntax = self.parser.expressions[expression];
     let home: i32 = omega_storage_base() + self.cell_offsets[49152 + expression];
     transition true { true -> elements(row, home, self.index_plans[expression].stride, 0) }
@@ -7199,7 +7199,7 @@ machine OmegaScalarCompiler::emit_array_literal(&mut self, expression: i32) -> i
 }
 
 machine OmegaScalarCompiler::check_record_literal(
-    &mut self, source: &[u8], owner: i32, state_index: i32, before: i32,
+    @mutable self, source: @[u8], owner: i32, state_index: i32, before: i32,
     expression: i32, expected: i32
 ) -> i32 {
     let row: OmegaStructLiteralSyntax = self.parser.struct_literals[self.parser.expressions[expression].payload0];
@@ -7328,7 +7328,7 @@ machine OmegaScalarCompiler::check_record_literal(
 
 // Copy one checked value: r0 is its scalar word or aggregate source address;
 // r1 is the already captured destination. No source expression is reevaluated.
-machine OmegaScalarCompiler::emit_store_at(&mut self, kind: i32, size: i32) -> i32 {
+machine OmegaScalarCompiler::emit_store_at(@mutable self, kind: i32, size: i32) -> i32 {
     transition ((kind >= 100000) && (kind < 400000)) || (kind == omega_shared_byte_slice()) {
         true -> return self.emit_copy_words(size)
         _ -> scalar()
@@ -7341,7 +7341,7 @@ machine OmegaScalarCompiler::emit_store_at(&mut self, kind: i32, size: i32) -> i
     }
 }
 
-machine OmegaScalarCompiler::emit_copy_words(&mut self, size: i32) -> i32 {
+machine OmegaScalarCompiler::emit_copy_words(@mutable self, size: i32) -> i32 {
     self.emission_resource = 14;
     let loop: i32 = self.tape.new_label();
     transition loop >= 0 {
@@ -7367,7 +7367,7 @@ machine OmegaScalarCompiler::emit_copy_words(&mut self, size: i32) -> i32 {
     }
 }
 
-machine OmegaScalarCompiler::emit_zero_cell(&mut self, cell: i32) -> i32 {
+machine OmegaScalarCompiler::emit_zero_cell(@mutable self, cell: i32) -> i32 {
     self.emission_resource = 14;
     let loop: i32 = self.tape.new_label();
     transition loop >= 0 {
@@ -7391,7 +7391,7 @@ machine OmegaScalarCompiler::emit_zero_cell(&mut self, cell: i32) -> i32 {
     }
 }
 
-machine OmegaScalarCompiler::emit_place_address(&mut self, expression: i32) -> i32 {
+machine OmegaScalarCompiler::emit_place_address(@mutable self, expression: i32) -> i32 {
     transition self.parser.expressions[expression].kind {
         OmegaExpressionKind::Indexed -> return self.emit_index_address(expression)
         _ -> address()
@@ -7425,21 +7425,21 @@ machine OmegaScalarCompiler::emit_place_address(&mut self, expression: i32) -> i
 }
 
 // A loan covers the parent array. Reads and writes use the selected element width.
-machine OmegaScalarCompiler::place_value_size(&mut self, target: i32) -> i32 {
+machine OmegaScalarCompiler::place_value_size(@mutable self, target: i32) -> i32 {
     transition self.parser.expressions[target].kind {
         OmegaExpressionKind::Indexed -> return self.index_plans[target].stride
         _ -> return self.place_extent[target]
     }
 }
 
-machine OmegaScalarCompiler::emit_place_value(&mut self, expression: i32) -> i32 {
+machine OmegaScalarCompiler::emit_place_value(@mutable self, expression: i32) -> i32 {
     transition self.emit_place_address(expression) {
         1 -> return self.emit_address_value(self.place_types[expression], self.place_value_size(expression))
         _ -> return 0
     }
 }
 
-machine OmegaScalarCompiler::emit_address_value(&mut self, kind: i32, size: i32) -> i32 {
+machine OmegaScalarCompiler::emit_address_value(@mutable self, kind: i32, size: i32) -> i32 {
     transition (kind >= 100000) && (kind < 400000) {
         true -> return 1
         _ -> scalar()
@@ -7452,7 +7452,7 @@ machine OmegaScalarCompiler::emit_address_value(&mut self, kind: i32, size: i32)
     }
 }
 
-machine OmegaScalarCompiler::emit_record_literal(&mut self, expression: i32) -> i32 {
+machine OmegaScalarCompiler::emit_record_literal(@mutable self, expression: i32) -> i32 {
     let row: OmegaStructLiteralSyntax = self.parser.struct_literals[self.parser.expressions[expression].payload0];
     transition row.has_omission {
         1 -> zero(row)
@@ -7500,7 +7500,7 @@ machine OmegaScalarCompiler::emit_record_literal(&mut self, expression: i32) -> 
 
 // Bound the whole type/layout traversal, including nested arrays, rather than
 // bounding record depth alone while recursively unwrapping unlimited arrays.
-machine OmegaScalarCompiler::type_size(&mut self, source: &[u8], kind: i32) -> i32 {
+machine OmegaScalarCompiler::type_size(@mutable self, source: @[u8], kind: i32) -> i32 {
     transition self.layout_depth < 64 {
         true -> enter()
         _ -> return 0
@@ -7516,7 +7516,7 @@ machine OmegaScalarCompiler::type_size(&mut self, source: &[u8], kind: i32) -> i
 // Infer only element types realized by the checked fixed-array catalog.
 // This pass leaves the selector and its loan to the indexing checker.
 machine OmegaScalarCompiler::index_result_type(
-    &mut self, source: &[u8], state_index: i32, before: i32, expression: i32
+    @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32
 ) -> i32 {
     let row: OmegaIndexedExpressionSyntax = self.parser.indexed_expressions[
         self.parser.expressions[expression].payload0];
@@ -7575,7 +7575,7 @@ machine OmegaScalarCompiler::index_result_type(
 // Use the existing checked record layout and multiplicity for both read and
 // whole-element assignment. A sum, reference or other array element remains
 // outside the fixed-array index families this compiler realizes.
-machine OmegaScalarCompiler::copy_index_element(&mut self, source: &[u8], kind: i32) -> i32 {
+machine OmegaScalarCompiler::copy_index_element(@mutable self, source: @[u8], kind: i32) -> i32 {
     transition (kind > 0) && (kind < 100000) && (kind != 2) && (self.type_copy(source, kind) == 1) {
         true -> return kind
         _ -> record()
@@ -7597,7 +7597,7 @@ machine OmegaScalarCompiler::copy_index_element(&mut self, source: &[u8], kind: 
 
 // Indexing a reference parameter addresses its pointee. A bare reference in
 // an ordinary value position still uses the call's existing loan carrier.
-machine OmegaScalarCompiler::check_index_base(&mut self, source: &[u8], state_index: i32,
+machine OmegaScalarCompiler::check_index_base(@mutable self, source: @[u8], state_index: i32,
     before: i32, base: i32) -> i32 {
     let row: OmegaExpressionSyntax = self.parser.expressions[base];
     transition row.kind {
@@ -7642,7 +7642,7 @@ machine OmegaScalarCompiler::check_index_base(&mut self, source: &[u8], state_in
 }
 
 machine OmegaScalarCompiler::check_index(
-    &mut self, source: &[u8], state_index: i32, before: i32,
+    @mutable self, source: @[u8], state_index: i32, before: i32,
     expression: i32, access: i32
 ) -> i32 {
     // Every payload field is overwritten before the schema is published.
@@ -7806,7 +7806,7 @@ machine OmegaScalarCompiler::check_index(
 // A fixed index must fit on every path that evaluates it. Keep the branch
 // proof inside the selected arm and match the index by its parameter identity.
 machine OmegaScalarCompiler::check_index_bound(
-    &mut self, source: &[u8], expression: i32, selector: i32
+    @mutable self, source: @[u8], expression: i32, selector: i32
 ) -> i32 {
     transition self.value_kinds[selector] {
         OmegaCheckedValueKind::Literal -> literal(self.value_payloads[selector])
@@ -7867,7 +7867,7 @@ machine OmegaScalarCompiler::check_index_bound(
     machine rejected() { self.record_reject(-1, 4, self.diagnostic_offset); return 0; }
 }
 
-machine OmegaScalarCompiler::retain_index_loan(&mut self, expression: i32) -> i32 {
+machine OmegaScalarCompiler::retain_index_loan(@mutable self, expression: i32) -> i32 {
     transition self.loan_count < 16384 {
         true -> retain()
         _ -> unsupported()
@@ -7888,7 +7888,7 @@ machine OmegaScalarCompiler::retain_index_loan(&mut self, expression: i32) -> i3
 // The checked plan captures backing before evaluating its selector. An indexed
 // assignment saves this resulting address again before its RHS, so a later
 // selector-field mutation cannot redirect the pending store.
-machine OmegaScalarCompiler::emit_index_address(&mut self, expression: i32) -> i32 {
+machine OmegaScalarCompiler::emit_index_address(@mutable self, expression: i32) -> i32 {
     let plan: OmegaFixedIndexPlan = self.index_plans[expression];
     transition plan.bound_kind {
         OmegaIndexBoundKind::Unproved -> return self.tape.fail_internal(expression)
@@ -7924,7 +7924,7 @@ machine OmegaScalarCompiler::emit_index_address(&mut self, expression: i32) -> i
 // Nested transfers may carry only the enclosing invocation's original reference.
 // No nested reference can begin from an owned local whose static cell a later
 // transfer reuses. Kinds retain the exact referent declaration and access mode.
-machine OmegaScalarCompiler::reference_signature(&mut self, source: &[u8], owner: i32, state_index: i32, kind: i32) -> i32 {
+machine OmegaScalarCompiler::reference_signature(@mutable self, source: @[u8], owner: i32, state_index: i32, kind: i32) -> i32 {
     transition (kind < 400000) || (state_index == self.parser.machine_items[owner].first_state) {
         true -> return 1
         _ -> original(self.parser.machine_items[owner].first_state, 0)
@@ -7950,7 +7950,7 @@ machine OmegaScalarCompiler::reference_signature(&mut self, source: &[u8], owner
 // full range stays lent while later arguments evaluate, so a bare forwarding
 // spelling cannot evade ordinary argument-order alias checks.
 machine OmegaScalarCompiler::check_forward_reference(
-    &mut self, source: &[u8], state_index: i32, before: i32,
+    @mutable self, source: @[u8], state_index: i32, before: i32,
     expression: i32, expected: i32
 ) -> i32 {
     let row: OmegaExpressionSyntax = self.parser.expressions[expression];
@@ -8055,7 +8055,7 @@ machine OmegaScalarCompiler::check_forward_reference(
 // Contracts use the same parsed predicate expressions as data defaults. This
 // profile supports unsigned formal/field bounds and conjunction, not arbitrary
 // contracts. An unsupported predicate cannot disappear into an empty contract.
-machine OmegaScalarCompiler::decode_entry_bounds(&mut self, source: &[u8], state_index: i32) -> i32 {
+machine OmegaScalarCompiler::decode_entry_bounds(@mutable self, source: @[u8], state_index: i32) -> i32 {
     self.diagnostic_offset = self.parser.machine_items[self.state_owners[state_index]].start;
     self.bound_first[state_index] = self.bound_total;
     self.bound_count[state_index] = 0;
@@ -8080,7 +8080,7 @@ machine OmegaScalarCompiler::decode_entry_bounds(&mut self, source: &[u8], state
 }
 
 machine OmegaScalarCompiler::decode_entry_predicate(
-    &mut self, source: &[u8], state_index: i32, expression: i32
+    @mutable self, source: @[u8], state_index: i32, expression: i32
 ) -> i32 {
     let value: OmegaExpressionSyntax = self.parser.expressions[expression];
     transition value.kind {
@@ -8227,7 +8227,7 @@ machine OmegaScalarCompiler::decode_entry_predicate(
 }
 // WideLiteral stores its high word separately. The low word alone cannot
 // establish a constant endpoint for the i32 interval proof.
-machine OmegaScalarCompiler::interval_literal(&mut self, expression: i32) -> i32 {
+machine OmegaScalarCompiler::interval_literal(@mutable self, expression: i32) -> i32 {
     transition self.value_kinds[expression] {
         OmegaCheckedValueKind::Literal -> return self.value_payloads[expression]
         _ -> return -1
@@ -8239,7 +8239,7 @@ machine OmegaScalarCompiler::interval_literal(&mut self, expression: i32) -> i32
 // check or an inferred precondition. A copied immutable initializer keeps its
 // earlier snapshot; mutable referents use exact root/projection versions.
 machine OmegaScalarCompiler::prove_ceiling(
-    &mut self, source: &[u8], state_index: i32, before: i32, expression: i32, maximum: i32
+    @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32, maximum: i32
 ) -> i32 {
     transition maximum >= 0 {
         true -> return self.prove_bound(source, state_index, before, expression, 0, maximum, -1, 0)
@@ -8248,7 +8248,7 @@ machine OmegaScalarCompiler::prove_ceiling(
 }
 
 machine OmegaScalarCompiler::prove_bound(
-    &mut self, source: &[u8], state_index: i32, before: i32,
+    @mutable self, source: @[u8], state_index: i32, before: i32,
     expression: i32, minimum: i32, maximum: i32, guard: i32, truth: i32
 ) -> i32 {
     transition (minimum >= -1) && ((minimum >= 0) || (maximum >= 0)) &&
@@ -8324,7 +8324,7 @@ machine OmegaScalarCompiler::prove_bound(
 }
 
 machine OmegaScalarCompiler::prove_place_bound(
-    &mut self, source: &[u8], state_index: i32, before: i32,
+    @mutable self, source: @[u8], state_index: i32, before: i32,
     root: i32, offset: i32, field: i32, kind: i32,
     minimum: i32, maximum: i32, guard: i32, truth: i32
 ) -> i32 {
@@ -8399,7 +8399,7 @@ machine OmegaScalarCompiler::prove_place_bound(
 
 // Only pure expressions contribute reusable guard facts. In particular,
 // `bound && mutating_call()` cannot retain the earlier bound at the call edge.
-machine OmegaScalarCompiler::pure_value(&mut self, expression: i32) -> i32 {
+machine OmegaScalarCompiler::pure_value(@mutable self, expression: i32) -> i32 {
     transition self.parser.expressions[expression].kind {
         OmegaExpressionKind::Path -> return 1
         OmegaExpressionKind::String -> return 1
@@ -8433,14 +8433,14 @@ machine OmegaScalarCompiler::pure_value(&mut self, expression: i32) -> i32 {
 
 // Reusing the guard requires every expression evaluated in this target
 // to preserve it, including arguments evaluated before the indexed read.
-machine OmegaScalarCompiler::pure_transition_target(&mut self, row: OmegaTransitionStatementSyntax) -> i32 {
+machine OmegaScalarCompiler::pure_transition_target(@mutable self, row: OmegaTransitionStatementSyntax) -> i32 {
     transition row.target_kind {
         OmegaTransitionTargetKind::Result -> return self.pure_value(row.result_expression)
         OmegaTransitionTargetKind::Machine -> return self.pure_arguments(row.first_argument, row.argument_count)
         OmegaTransitionTargetKind::Terminal -> return 1
     }
 }
-machine OmegaScalarCompiler::pure_arguments(&mut self, first: i32, count: i32) -> i32 {
+machine OmegaScalarCompiler::pure_arguments(@mutable self, first: i32, count: i32) -> i32 {
     transition true { true -> next(0) }
     machine next(offset: i32) {
         transition offset < count {
@@ -8456,7 +8456,7 @@ machine OmegaScalarCompiler::pure_arguments(&mut self, first: i32, count: i32) -
     }
 }
 
-machine OmegaScalarCompiler::preserve_entry_place(&mut self, state_index: i32, before: i32, root: i32, offset: i32) -> i32 {
+machine OmegaScalarCompiler::preserve_entry_place(@mutable self, state_index: i32, before: i32, root: i32, offset: i32) -> i32 {
     transition self.entry_effects_preserve(state_index, before, root, offset) {
         1 -> next(0)
         _ -> return 0
@@ -8485,7 +8485,7 @@ machine OmegaScalarCompiler::preserve_entry_place(&mut self, state_index: i32, b
     }
 }
 
-machine OmegaScalarCompiler::guard_place(&mut self, expression: i32, root: i32, offset: i32) -> i32 {
+machine OmegaScalarCompiler::guard_place(@mutable self, expression: i32, root: i32, offset: i32) -> i32 {
     transition self.value_kinds[expression] {
         OmegaCheckedValueKind::RepresentationCast -> return self.guard_place(self.value_payloads[expression], root, offset)
         OmegaCheckedValueKind::Place -> place()
@@ -8500,7 +8500,7 @@ machine OmegaScalarCompiler::guard_place(&mut self, expression: i32, root: i32, 
     }
 }
 
-machine OmegaScalarCompiler::guard_bound(&mut self, root: i32, offset: i32, minimum: i32, maximum: i32, expression: i32, truth: i32) -> i32 {
+machine OmegaScalarCompiler::guard_bound(@mutable self, root: i32, offset: i32, minimum: i32, maximum: i32, expression: i32, truth: i32) -> i32 {
     transition expression >= 0 {
         true -> value()
         _ -> return 0
@@ -8569,7 +8569,7 @@ machine OmegaScalarCompiler::guard_bound(&mut self, root: i32, offset: i32, mini
     }
 }
 
-machine OmegaScalarCompiler::guard_bound_pair(&mut self, root: i32, offset: i32, minimum: i32, maximum: i32, subject: i32, other: i32, strict: i32) -> i32 {
+machine OmegaScalarCompiler::guard_bound_pair(@mutable self, root: i32, offset: i32, minimum: i32, maximum: i32, subject: i32, other: i32, strict: i32) -> i32 {
     // Normal form: subject < other (strict = 1) or subject <= other.
     transition self.guard_place(subject, root, offset) {
         1 -> ceiling()
@@ -8621,7 +8621,7 @@ machine OmegaScalarCompiler::guard_bound_pair(&mut self, root: i32, offset: i32,
 // call in the selected condition may already have run. Discard its Boolean
 // evidence; each entry-bound proof still checks the writes recorded so far.
 machine OmegaScalarCompiler::check_call_bounds(
-    &mut self, source: &[u8], state_index: i32, before: i32,
+    @mutable self, source: @[u8], state_index: i32, before: i32,
     first_argument: i32, count: i32, target: i32, guard: i32, truth: i32
 ) -> i32 {
     transition self.bound_count[target] == 0 { true -> return 1 _ -> arguments() }
@@ -8641,7 +8641,7 @@ machine OmegaScalarCompiler::check_call_bounds(
 }
 
 machine OmegaScalarCompiler::prove_call_bounds(
-    &mut self, source: &[u8], state_index: i32, before: i32,
+    @mutable self, source: @[u8], state_index: i32, before: i32,
     first_argument: i32, count: i32, target: i32, guard: i32, truth: i32
 ) -> i32 {
     transition true { true -> requirement(0) }
@@ -8757,7 +8757,7 @@ machine OmegaScalarCompiler::prove_call_bounds(
 // that event as soon as the call finishes checking, so later operands in the
 // same expression cannot reuse an earlier entry fact about that range.
 machine OmegaScalarCompiler::retain_call_effects(
-    &mut self, state_index: i32, before: i32, first_argument: i32, count: i32, first_parameter: i32
+    @mutable self, state_index: i32, before: i32, first_argument: i32, count: i32, first_parameter: i32
 ) -> i32 {
     transition true { true -> next(0) }
     machine next(index: i32) {
@@ -8798,7 +8798,7 @@ machine OmegaScalarCompiler::retain_call_effects(
 }
 
 machine OmegaScalarCompiler::entry_effects_preserve(
-    &mut self, state_index: i32, before: i32, root: i32, offset: i32
+    @mutable self, state_index: i32, before: i32, root: i32, offset: i32
 ) -> i32 {
     transition true { true -> next(0) }
     machine next(index: i32) {
@@ -8820,7 +8820,7 @@ machine OmegaScalarCompiler::entry_effects_preserve(
 
 // Inputs are a in r0 and b in r2. Zero and one always fit. Once those
 // cases are excluded, a set sign bit on either unsigned factor means overflow.
-machine OmegaScalarCompiler::emit_checked_u64_product(&mut self, trap: i32) -> i32 {
+machine OmegaScalarCompiler::emit_checked_u64_product(@mutable self, trap: i32) -> i32 {
     let multiply: i32 = self.tape.new_label();
     let compare: i32 = self.tape.new_label();
     transition (multiply >= 0) && (compare >= 0) &&
@@ -8867,7 +8867,7 @@ machine OmegaScalarCompiler::emit_checked_u64_product(&mut self, trap: i32) -> i
 // fit a full Alpha word before the explicit u32 range check. For u64, check
 // the maximum permitted factor before emitting the modular Alpha multiply.
 machine OmegaScalarCompiler::emit_trapping_arithmetic(
-    &mut self, expression: i32, row: OmegaBinaryExpressionSyntax
+    @mutable self, expression: i32, row: OmegaBinaryExpressionSyntax
 ) -> i32 {
     self.emission_resource = 14;
     let trap: i32 = self.tape.new_label();
@@ -8960,7 +8960,7 @@ machine OmegaScalarCompiler::emit_trapping_arithmetic(
 }
 
 // Alpha division by zero realizes an abnormal Trap with no normal return.
-machine OmegaScalarCompiler::emit_trap(&mut self) -> i32 {
+machine OmegaScalarCompiler::emit_trap(@mutable self) -> i32 {
     transition self.tape.emit_imm(1, 0, 0) {
         1 -> return self.tape.emit_rr(6, 0, 1)
         _ -> return 0
@@ -8971,7 +8971,7 @@ machine OmegaScalarCompiler::emit_trap(&mut self) -> i32 {
 // supply r0/r2; r3/r4/r5 are private scratch. Adding 2^63 to each word maps
 // unsigned order bijectively to Alpha's signed comparison order.
 machine OmegaScalarCompiler::emit_unsigned_less_to(
-    &mut self, left: i32, right: i32, target: i32
+    @mutable self, left: i32, right: i32, target: i32
 ) -> i32 {
     transition (self.tape.emit_imm(3, 0, -2147483648) == 1) &&
         (self.tape.emit_rr(2, 4, left) == 1) &&
@@ -8986,11 +8986,11 @@ machine OmegaScalarCompiler::emit_unsigned_less_to(
 
 // Alpha HALT ends this one simulated process with the low 32 bits of its signed
 // status. Its operand is evaluated once and has no normal successor.
-machine OmegaScalarCompiler::emit_process_terminal(&mut self, argument: i32) -> i32 {
+machine OmegaScalarCompiler::emit_process_terminal(@mutable self, argument: i32) -> i32 {
     return (self.emit_value(argument) == 1) && (self.tape.emit_r(0, 0) == 1);
 }
 
-machine OmegaScalarCompiler::io_intrinsic_id(&mut self, source: &[u8], start: i32, end: i32) -> i32 {
+machine OmegaScalarCompiler::io_intrinsic_id(@mutable self, source: @[u8], start: i32, end: i32) -> i32 {
     transition self.span_equals(source, start, end, "__io_read_in") {
         1 -> return 1
         _ -> check_write()
@@ -9021,20 +9021,20 @@ machine OmegaScalarCompiler::io_intrinsic_id(&mut self, source: &[u8], start: i3
     }
 }
 
-machine OmegaScalarCompiler::emit_fp_push(&mut self, reg: i32) -> i32 {
+machine OmegaScalarCompiler::emit_fp_push(@mutable self, reg: i32) -> i32 {
     return (self.tape.emit_rr(11, 200, reg) == 1) &&
         (self.tape.emit_imm(201, 8, 0) == 1) &&
         (self.tape.emit_rr(3, 200, 201) == 1);
 }
 
-machine OmegaScalarCompiler::emit_fp_pop(&mut self, reg: i32) -> i32 {
+machine OmegaScalarCompiler::emit_fp_pop(@mutable self, reg: i32) -> i32 {
     return (self.tape.emit_imm(201, 8, 0) == 1) &&
         (self.tape.emit_rr(4, 200, 201) == 1) &&
         (self.tape.emit_rr(10, reg, 200) == 1);
 }
 
 machine OmegaScalarCompiler::emit_arguments_recursive(
-    &mut self, first_argument: i32, count: i32, first_parameter: i32,
+    @mutable self, first_argument: i32, count: i32, first_parameter: i32,
     label: i32, opcode: i32
 ) -> i32 {
     transition count {
@@ -9182,7 +9182,7 @@ machine OmegaScalarCompiler::emit_arguments_recursive(
     }
 }
 
-machine OmegaScalarCompiler::emit_match_expr(&mut self, expression: i32) -> i32 {
+machine OmegaScalarCompiler::emit_match_expr(@mutable self, expression: i32) -> i32 {
     let row: OmegaExpressionSyntax = self.parser.expressions[expression];
     let false_label: i32 = self.tape.new_label();
     let done_label: i32 = self.tape.new_label();
@@ -9199,7 +9199,7 @@ machine OmegaScalarCompiler::emit_match_expr(&mut self, expression: i32) -> i32 
     }
 }
 
-machine OmegaScalarCompiler::emit_io_out_set(&mut self, first_arg: i32) -> i32 {
+machine OmegaScalarCompiler::emit_io_out_set(@mutable self, first_arg: i32) -> i32 {
     return (self.emit_value(self.parser.call_arguments[first_arg]) == 1) &&
         (self.emit_fp_push(0) == 1) &&
         (self.emit_value(self.parser.call_arguments[first_arg + 1]) == 1) &&
@@ -9209,7 +9209,7 @@ machine OmegaScalarCompiler::emit_io_out_set(&mut self, first_arg: i32) -> i32 {
         (self.tape.emit_rr(9, 1, 0) == 1);
 }
 
-machine OmegaScalarCompiler::emit_io_intrinsic(&mut self, packed: i32) -> i32 {
+machine OmegaScalarCompiler::emit_io_intrinsic(@mutable self, packed: i32) -> i32 {
     let kind: i32 = packed / 16384;
     let call_idx: i32 = packed % 16384;
     let call: OmegaCallExpressionSyntax = self.parser.call_expressions[call_idx];
@@ -9267,7 +9267,7 @@ machine OmegaScalarCompiler::emit_io_intrinsic(&mut self, packed: i32) -> i32 {
     }
 }
 
-machine OmegaScalarCompiler::emit_bitwise_u64(&mut self, expression: i32) -> i32 {
+machine OmegaScalarCompiler::emit_bitwise_u64(@mutable self, expression: i32) -> i32 {
     let row: OmegaBinaryExpressionSyntax = self.parser.binary_expressions[self.parser.expressions[expression].payload0];
     transition self.emit_word_operands(expression, row) {
         1 -> op(row.operator)
@@ -9282,7 +9282,7 @@ machine OmegaScalarCompiler::emit_bitwise_u64(&mut self, expression: i32) -> i32
     }
 }
 
-machine OmegaScalarCompiler::emit_shift_u64(&mut self, expression: i32) -> i32 {
+machine OmegaScalarCompiler::emit_shift_u64(@mutable self, expression: i32) -> i32 {
     let row: OmegaBinaryExpressionSyntax = self.parser.binary_expressions[self.parser.expressions[expression].payload0];
     transition self.emit_word_operands(expression, row) {
         1 -> op(row.operator)
@@ -9297,20 +9297,20 @@ machine OmegaScalarCompiler::emit_shift_u64(&mut self, expression: i32) -> i32 {
     }
 }
 
-machine OmegaScalarCompiler::emit_u64_narrow_u8(&mut self, value: i32) -> i32 {
+machine OmegaScalarCompiler::emit_u64_narrow_u8(@mutable self, value: i32) -> i32 {
     return (self.emit_value(value) == 1) &&
         (self.tape.emit_imm(2, 255, 0) == 1) &&
         (self.tape.emit_jump_label(19, self.rt_bitand_label) == 1);
 }
 
-machine OmegaScalarCompiler::emit_rt_bitwise_helpers(&mut self) -> i32 {
+machine OmegaScalarCompiler::emit_rt_bitwise_helpers(@mutable self) -> i32 {
     return (self.emit_rt_bitop(self.rt_bitand_label, 0) == 1) &&
         (self.emit_rt_bitop(self.rt_bitor_label, 1) == 1) &&
         (self.emit_rt_shl(self.rt_shl_label) == 1) &&
         (self.emit_rt_shr(self.rt_shr_label) == 1);
 }
 
-machine OmegaScalarCompiler::emit_rt_bitop(&mut self, entry: i32, is_or: i32) -> i32 {
+machine OmegaScalarCompiler::emit_rt_bitop(@mutable self, entry: i32, is_or: i32) -> i32 {
     let lp: i32 = self.tape.new_label();
     let setb: i32 = self.tape.new_label();
     let skip: i32 = self.tape.new_label();
@@ -9396,7 +9396,7 @@ machine OmegaScalarCompiler::emit_rt_bitop(&mut self, entry: i32, is_or: i32) ->
     }
 }
 
-machine OmegaScalarCompiler::emit_rt_shl(&mut self, entry: i32) -> i32 {
+machine OmegaScalarCompiler::emit_rt_shl(@mutable self, entry: i32) -> i32 {
     let lp: i32 = self.tape.new_label();
     let dn: i32 = self.tape.new_label();
     return (lp >= 0) && (dn >= 0) &&
@@ -9412,7 +9412,7 @@ machine OmegaScalarCompiler::emit_rt_shl(&mut self, entry: i32) -> i32 {
         (self.tape.emit_ret() == 1);
 }
 
-machine OmegaScalarCompiler::emit_rt_shr(&mut self, entry: i32) -> i32 {
+machine OmegaScalarCompiler::emit_rt_shr(@mutable self, entry: i32) -> i32 {
     let lp: i32 = self.tape.new_label();
     let neg: i32 = self.tape.new_label();
     let nxt: i32 = self.tape.new_label();

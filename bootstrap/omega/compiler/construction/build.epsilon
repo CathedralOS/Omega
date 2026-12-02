@@ -22,13 +22,13 @@ data ConstructionBuildResult {
     primitive_definition: OmegaRelativeSpan;
 }
 
-machine OmegaScalarCompiler::build_spelling(&mut self, source: &[u8], span: OmegaRelativeSpan, text: &[u8]) -> i32 {
+machine OmegaScalarCompiler::build_spelling(@mutable self, source: @[u8], span: OmegaRelativeSpan, text: @[u8]) -> i32 {
     return self.span_equals(source, span.start, span.end, text);
 }
 
 // Closed target prelude for this construction profile. Each target has an
 // independent selection. Only Alpha contributes the standalone process.
-machine OmegaScalarCompiler::build_target(&mut self, source: &[u8], name: OmegaRelativeSpan) -> i32 {
+machine OmegaScalarCompiler::build_target(@mutable self, source: @[u8], name: OmegaRelativeSpan) -> i32 {
     transition self.build_spelling(source, name, "alpha_bootstrap") { 1 -> return 0 _ -> windows() }
     machine windows() { transition self.build_spelling(source, name, "windows_x86_64") { 1 -> return 1 _ -> linux_x64() } }
     machine linux_x64() { transition self.build_spelling(source, name, "linux_x86_64") { 1 -> return 2 _ -> linux_arm() } }
@@ -39,7 +39,7 @@ machine OmegaScalarCompiler::build_target(&mut self, source: &[u8], name: OmegaR
 
 // The accepted activation must have the ordinary ground Build signature and
 // no additional promises or states. The parser has already checked its body.
-machine OmegaScalarCompiler::ground_builder(&mut self, source: &[u8], machine_id: i32) -> i32 {
+machine OmegaScalarCompiler::ground_builder(@mutable self, source: @[u8], machine_id: i32) -> i32 {
     let row: OmegaMachineSyntax = self.parser.machine_items[machine_id];
     transition (row.path_member_count == 1) && (row.is_bodyless == 0) && (row.has_target == 0) &&
         (row.clause_count == 0) && (row.state_count == 1) {
@@ -82,7 +82,7 @@ machine OmegaScalarCompiler::ground_builder(&mut self, source: &[u8], machine_id
 
 // Accept an exact ground path expression with the required arity. Returning
 // its first path member preserves the occurrence rather than inventing a name.
-machine OmegaScalarCompiler::build_path_argument(&mut self, index: i32, width: i32) -> i32 {
+machine OmegaScalarCompiler::build_path_argument(@mutable self, index: i32, width: i32) -> i32 {
     let row: OmegaExpressionSyntax = self.parser.expressions[self.parser.call_arguments[index]];
     transition row.kind { OmegaExpressionKind::Path -> path(row) _ -> return -1 }
     machine path(row: OmegaExpressionSyntax) {
@@ -97,7 +97,7 @@ machine OmegaScalarCompiler::build_path_argument(&mut self, index: i32, width: i
 }
 
 // The ground Build selects its product by assigning the builder's product field.
-machine OmegaScalarCompiler::assign_build_product(&mut self, source: &[u8], handle: OmegaRelativeSpan,
+machine OmegaScalarCompiler::assign_build_product(@mutable self, source: @[u8], handle: OmegaRelativeSpan,
     package: i32, assignment: OmegaAssignmentStatementSyntax, execute: i32) -> i32 {
     let target: OmegaExpressionSyntax = self.parser.expressions[assignment.target];
     transition target.kind { OmegaExpressionKind::Path -> path(target) _ -> return 0 }
@@ -148,7 +148,7 @@ machine OmegaScalarCompiler::assign_build_product(&mut self, source: &[u8], hand
     machine save_name(start: i32, end: i32) { self.build.name.start = start; self.build.name.end = end; return 1; }
 }
 
-machine OmegaScalarCompiler::run_build_operation(&mut self, source: &[u8], handle: OmegaRelativeSpan,
+machine OmegaScalarCompiler::run_build_operation(@mutable self, source: @[u8], handle: OmegaRelativeSpan,
     call: OmegaCallStatementSyntax, execute: i32) -> i32 {
     transition (call.acknowledgements == 0) && (call.name_member_count == 2) &&
         (call.receiver_member_count == 1) && (call.receiver_starts_at_self == 0) && (call.argument_count > 0) {
@@ -258,7 +258,7 @@ machine OmegaScalarCompiler::run_build_operation(&mut self, source: &[u8], handl
 
 // An empty activated Build still has to be parsed and typed. Uncalled helpers
 // and additional scope units require the more general Build evaluator.
-machine OmegaScalarCompiler::empty_build(&mut self, source: &[u8], start: i32, end: i32) -> i32 {
+machine OmegaScalarCompiler::empty_build(@mutable self, source: @[u8], start: i32, end: i32) -> i32 {
     self.parser.reset_syntax();
     self.parser.append_unit(source[0..end], start);
     transition self.parser.status {
@@ -278,7 +278,7 @@ machine OmegaScalarCompiler::empty_build(&mut self, source: &[u8], start: i32, e
 // The invocation supplies a validated temporary scope row at config. Parse
 // the Product and Build separately, then rejoin each inert occurrence using
 // the ordinary Product visibility resolver in the Build's file scope.
-machine OmegaScalarCompiler::check_ground_application(&mut self, source: &[u8], config: i32,
+machine OmegaScalarCompiler::check_ground_application(@mutable self, source: @[u8], config: i32,
     entry_unit: i32, requested: OmegaRelativeSpan, application: i32) -> i32 {
     self.construction.active = 0;
     self.build.is_application = application;
@@ -413,7 +413,7 @@ machine OmegaScalarCompiler::check_ground_application(&mut self, source: &[u8], 
 }
 
 // Search only the activated Build file. A repeated spelling is ambiguous.
-machine OmegaScalarCompiler::local_build_machine(&mut self, source: &[u8], name: OmegaRelativeSpan) -> i32 {
+machine OmegaScalarCompiler::local_build_machine(@mutable self, source: @[u8], name: OmegaRelativeSpan) -> i32 {
     transition true { true -> scan(self.build.first_machine, -1) }
     machine scan(index: i32, found: i32) {
         transition index < self.build.machine_end {
@@ -435,14 +435,14 @@ machine OmegaScalarCompiler::local_build_machine(&mut self, source: &[u8], name:
 // Check every body's calls once. Only an activated call executes a helper and
 // publishes its choices. Active calls are cleared on every return, including
 // failure, so a recursive activation cannot loop or leak a partial resolution.
-machine OmegaScalarCompiler::run_build_body(&mut self, source: &[u8], package: i32,
+machine OmegaScalarCompiler::run_build_body(@mutable self, source: @[u8], package: i32,
     machine_id: i32, execute: i32) -> i32 {
     let body: OmegaMachineStateSyntax = self.parser.machine_states[self.parser.machine_items[machine_id].first_state];
     return self.visit_build_statements(source, package, machine_id, execute, body,
         self.parser.machine_parameters[body.first_parameter].name);
 }
 
-machine OmegaScalarCompiler::visit_build_statements(&mut self, source: &[u8], package: i32,
+machine OmegaScalarCompiler::visit_build_statements(@mutable self, source: @[u8], package: i32,
     machine_id: i32, execute: i32, body: OmegaMachineStateSyntax, handle: OmegaRelativeSpan) -> i32 {
     transition (execute == 0) || (self.build.calls_active[machine_id] == 0) {
         true -> enter()

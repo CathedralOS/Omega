@@ -185,8 +185,8 @@ source inventory, then concatenates bytes without separators. It does not parse
 or lower Delta. Bootstrap callers use `OMEGA_PATH_EPSILON_EVALUATOR_SOURCES`
 from the shared role registry rather than reading the entrance as the full source.
 
-The packed evaluator is 12,100 lines / 615,624 bytes, SHA-256
-`d75451773605e992224acc0ff5c641e00b1654ee5d73d763e4898f04796c8410`.
+The packed evaluator is 12,100 lines / 615,649 bytes, SHA-256
+`9db254181ea02c7428d18dc89e6feaf4be99f2384429851ab900165abb416f86`.
 The manifest itself is 16,780 bytes, SHA-256
 `c81aa3fbd3c06311cc2aa199e16fb7b0012f7f7e4a676351d93470e14dc6f9a7`;
 `tools/bootstrap/epsilon/evaluator_env.sh` checks both identities against every

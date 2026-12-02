@@ -6,17 +6,17 @@ machine marker_score(value: Marker) -> i32 {
     transition value { Marker::Clear -> return 0 Marker::Set -> return 1 }
 }
 
-machine Counter::increment(&mut self) -> i32 {
+machine Counter::increment(@mutable self) -> i32 {
     self.left = self.left + 1;
     return self.left;
 }
-machine Counter::pair(&mut self, first: i32, second: i32) -> i32 {
+machine Counter::pair(@mutable self, first: i32, second: i32) -> i32 {
     return first * 10 + second;
 }
-machine Counter::copied_bytes(&mut self, bytes: [u8; 8]) -> [u8; 8] {
+machine Counter::copied_bytes(@mutable self, bytes: [u8; 8]) -> [u8; 8] {
     return bytes;
 }
-machine Counter::carried(&mut self, value: i32, bytes: &[u8]) -> i32 {
+machine Counter::carried(@mutable self, value: i32, bytes: @[u8]) -> i32 {
     value = value + 1;
     transition true { true -> finish(2) }
     machine finish(index: i32) { return value + bytes[index]; }
@@ -24,7 +24,7 @@ machine Counter::carried(&mut self, value: i32, bytes: &[u8]) -> i32 {
 
 // A later argument mutates the same caller record. Both the machine and its
 // next state receive value snapshots with their own writable homes.
-machine Counter::copies(&mut self, first: Counter, buffer: [u8; 8], tag: Marker, later: i32) -> i32 {
+machine Counter::copies(@mutable self, first: Counter, buffer: [u8; 8], tag: Marker, later: i32) -> i32 {
     assert marker_score(Marker::Set) == 1;
     transition true { true -> carried(first, buffer, tag) }
     machine carried(record: Counter, bytes: [u8; 8], marker: Marker) {
@@ -35,12 +35,12 @@ machine Counter::copies(&mut self, first: Counter, buffer: [u8; 8], tag: Marker,
     }
 }
 
-machine Main::checked_counter(&mut self, index: i32) -> Counter {
+machine Main::checked_counter(@mutable self, index: i32) -> Counter {
     assert self.bytes[index] == 7;
     return self.counter;
 }
 
-machine Main::main(&mut self) {
+machine Main::main(@mutable self) {
     let index: i32 = self.console.read_byte();
     let stress: i32 = self.console.read_byte();
     self.counter.left = 3;
@@ -61,7 +61,7 @@ machine Main::main(&mut self) {
     returned[2] = 10;
     assert self.bytes[2] == 7;
     let local: [u8; 8] = self.bytes;
-    let view: &[u8] = local.as_slice;
+    let view: @[u8] = local.as_slice;
     local[2] = 8;
     assert self.bytes[2] == 7;
     assert view[2] == 8;
@@ -80,13 +80,13 @@ machine Main::main(&mut self) {
     machine check_field(index: i32) {
         self.console.exit_process(self.checked_counter(index).left);
     }
-    machine retain(view: &[u8], index: i32, remaining: i32) {
+    machine retain(view: @[u8], index: i32, remaining: i32) {
         transition remaining {
             0 -> finish(view, index)
             _ -> retain(view, index, remaining - 1)
         }
     }
-    machine finish(view: &[u8], index: i32) {
+    machine finish(view: @[u8], index: i32) {
         assert view[index] == 8;
         self.console.exit_process(42);
     }

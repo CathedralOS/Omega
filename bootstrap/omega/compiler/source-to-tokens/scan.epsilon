@@ -1,5 +1,5 @@
 
-machine OmegaLexScan::reset(&mut self, cursor: i32) {
+machine OmegaLexScan::reset(@mutable self, cursor: i32) {
     self.accepted = 1;
     self.has_token = 0;
     self.internal_failure = 0;
@@ -35,14 +35,14 @@ machine OmegaLexScan::reset(&mut self, cursor: i32) {
 // judgments. View-accepting stages reject invalid cursor/extent shapes before
 // indexing; construction helpers enforce their local arithmetic invariants.
 // Calling a stage directly does not establish UTF-8 or token-boundary custody.
-machine OmegaLexScan::fail_stage(&mut self) {
+machine OmegaLexScan::fail_stage(@mutable self) {
     self.accepted = 0;
     self.has_token = 0;
     self.internal_failure = 1;
 }
 
 machine OmegaLexScan::reject(
-    &mut self,
+    @mutable self,
     code: OmegaLexDiagnosticCode,
     start: i32,
     end: i32
@@ -69,7 +69,7 @@ machine OmegaLexScan::reject(
 }
 
 machine OmegaLexScan::emit(
-    &mut self,
+    @mutable self,
     kind: OmegaTokenKind,
     end: i32
 ) {
@@ -94,11 +94,11 @@ machine OmegaLexScan::emit(
 }
 
 machine OmegaLexScan::span_equals(
-    &mut self,
-    source: &[u8],
+    @mutable self,
+    source: @[u8],
     start: i32,
     end: i32,
-    candidate: &[u8]
+    candidate: @[u8]
 ) -> i32 {
     transition (start >= 0) && (end >= start) && (end <= source.len) {
         true -> check_length()
@@ -127,14 +127,14 @@ machine OmegaLexScan::span_equals(
     }
 }
 
-machine OmegaLexScan::set_keyword(&mut self, keyword: OmegaKeywordKind) {
+machine OmegaLexScan::set_keyword(@mutable self, keyword: OmegaKeywordKind) {
     self.keyword = keyword;
     self.emit(OmegaTokenKind::Keyword, self.token_end);
 }
 
 machine OmegaLexScan::classify_keyword(
-    &mut self,
-    source: &[u8]
+    @mutable self,
+    source: @[u8]
 ) {
     transition self.token_start >= 0 {
         true -> check_order()
@@ -232,7 +232,7 @@ machine OmegaLexScan::classify_keyword(
     }
 }
 
-machine OmegaLexScan::keyword_if(&mut self, source: &[u8], spelling: &[u8], kind: OmegaKeywordKind) {
+machine OmegaLexScan::keyword_if(@mutable self, source: @[u8], spelling: @[u8], kind: OmegaKeywordKind) {
     transition self.span_equals(source, self.token_start, self.token_end, spelling) {
         1 -> self.set_keyword(kind)
         _ -> return
@@ -240,8 +240,8 @@ machine OmegaLexScan::keyword_if(&mut self, source: &[u8], spelling: &[u8], kind
 }
 
 machine OmegaLexScan::scan_whitespace(
-    &mut self,
-    source: &[u8],
+    @mutable self,
+    source: @[u8],
     cursor: i32
 ) {
     transition cursor >= 0 {
@@ -290,8 +290,8 @@ machine OmegaLexScan::scan_whitespace(
 }
 
 machine OmegaLexScan::scan_identifier(
-    &mut self,
-    source: &[u8],
+    @mutable self,
+    source: @[u8],
     cursor: i32
 ) {
     transition cursor >= 0 {
@@ -342,8 +342,8 @@ machine OmegaLexScan::scan_identifier(
 }
 
 machine OmegaLexScan::scan_line_comment(
-    &mut self,
-    source: &[u8],
+    @mutable self,
+    source: @[u8],
     cursor: i32
 ) {
     transition cursor >= 0 {
@@ -406,8 +406,8 @@ machine OmegaLexScan::scan_line_comment(
 }
 
 machine OmegaLexScan::scan_block_comment(
-    &mut self,
-    source: &[u8],
+    @mutable self,
+    source: @[u8],
     cursor: i32
 ) {
     transition cursor >= 0 {
@@ -492,8 +492,8 @@ machine OmegaLexScan::scan_block_comment(
 }
 
 machine OmegaLexScan::scan_string(
-    &mut self,
-    source: &[u8],
+    @mutable self,
+    source: @[u8],
     cursor: i32
 ) {
     transition cursor >= 0 {
@@ -675,8 +675,8 @@ machine OmegaLexScan::scan_string(
 }
 
 machine OmegaLexScan::consume_digits(
-    &mut self,
-    source: &[u8],
+    @mutable self,
+    source: @[u8],
     cursor: i32
 ) {
     self.predicate_result = 0;
@@ -726,8 +726,8 @@ machine OmegaLexScan::consume_digits(
 }
 
 machine OmegaLexScan::consume_suffix(
-    &mut self,
-    source: &[u8],
+    @mutable self,
+    source: @[u8],
     cursor: i32
 ) {
     self.numeric_has_suffix = 0;
@@ -785,8 +785,8 @@ machine OmegaLexScan::consume_suffix(
 }
 
 machine OmegaLexScan::dot_starts_float(
-    &mut self,
-    source: &[u8],
+    @mutable self,
+    source: @[u8],
     cursor: i32
 ) -> i32 {
     transition cursor >= 0 {
@@ -843,8 +843,8 @@ machine OmegaLexScan::dot_starts_float(
 }
 
 machine OmegaLexScan::scan_number(
-    &mut self,
-    source: &[u8],
+    @mutable self,
+    source: @[u8],
     cursor: i32
 ) {
     transition cursor >= 0 {
@@ -1089,7 +1089,7 @@ machine OmegaLexScan::scan_number(
 }
 
 machine OmegaLexScan::set_punctuation(
-    &mut self,
+    @mutable self,
     punctuation: OmegaPunctuationKind,
     length: i32
 ) {
@@ -1126,8 +1126,8 @@ machine OmegaLexScan::set_punctuation(
 }
 
 machine OmegaLexScan::scan_punctuation(
-    &mut self,
-    source: &[u8],
+    @mutable self,
+    source: @[u8],
     cursor: i32
 ) {
     transition cursor >= 0 {
@@ -1335,8 +1335,8 @@ machine omega_utf8_lead_width(byte: i32) -> i32 {
 }
 
 machine OmegaLexScan::raw_candidate_end(
-    &mut self,
-    source: &[u8],
+    @mutable self,
+    source: @[u8],
     cursor: i32
 ) -> i32 {
     transition cursor >= 0 {
@@ -1385,8 +1385,8 @@ machine OmegaLexScan::raw_candidate_end(
 // stage private. It is not a transferable preflight token or a standalone
 // lexical judgment; scan_at below owns that boundary.
 machine OmegaLexScan::scan_preflighted_stage(
-    &mut self,
-    source: &[u8],
+    @mutable self,
+    source: @[u8],
     cursor: i32
 ) {
     self.reset(cursor);
@@ -1536,8 +1536,8 @@ machine OmegaLexScan::scan_preflighted_stage(
 // Canonical standalone one-token query. InvalidUtf8 retains whole-view priority
 // even when malformed bytes occur after the requested token.
 machine OmegaLexScan::scan_at(
-    &mut self,
-    source: &[u8],
+    @mutable self,
+    source: @[u8],
     cursor: i32
 ) {
     self.reset(0);
@@ -1563,8 +1563,8 @@ machine OmegaLexScan::scan_at(
 // Validate the complete view before any parser can stop at an early token.
 // Success leaves accepted=1, has_token=0, and next_cursor=source.len.
 machine OmegaLexScan::validate_lexical(
-    &mut self,
-    source: &[u8]
+    @mutable self,
+    source: @[u8]
 ) {
     self.reset(0);
     self.utf8.validate(source);

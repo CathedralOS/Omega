@@ -1,7 +1,7 @@
 // A declaration reference can start with a file alias in the same grammar
 // positions that accept an ordinary path. Leave punctuation in its original
 // position when it does not form that prefix.
-machine OmegaParser::reference_token(&mut self, source: &[u8]) -> OmegaTokenKind {
+machine OmegaParser::reference_token(@mutable self, source: @[u8]) -> OmegaTokenKind {
     transition self.scan.token_kind {
         OmegaTokenKind::Punctuation -> punctuation()
         _ -> return self.scan.token_kind
@@ -28,7 +28,7 @@ machine OmegaParser::reference_token(&mut self, source: &[u8]) -> OmegaTokenKind
 // Qualifying a name identifies one declaration. Keep the whole reference in
 // the usual type or expression span so later static members still select on
 // that declaration and source diagnostics retain the authored spelling.
-machine OmegaParser::file_selected_name(&mut self, source: &[u8], start: i32) -> i32 {
+machine OmegaParser::file_selected_name(@mutable self, source: @[u8], start: i32) -> i32 {
     self.cursor = start + 1;
     transition self.scan_significant_token(source) {
         OmegaParserScanResult::Token -> alias()
@@ -92,7 +92,7 @@ machine OmegaParser::file_selected_name(&mut self, source: &[u8], start: i32) ->
 
 // A file import owns its package-relative filename. Its one name in this
 // file is the explicit alias, or the stem when the stem is a legal alias.
-machine OmegaParser::file_import(&mut self, source: &[u8]) -> i32 {
+machine OmegaParser::file_import(@mutable self, source: @[u8]) -> i32 {
     self.uses[self.use_count].file_path.start = 0;
     self.uses[self.use_count].file_path.end = 0;
     self.uses[self.use_count].package_root.start = 0;

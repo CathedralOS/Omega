@@ -2,7 +2,7 @@
 // Checking a provider's authored body neither selects it nor installs an
 // execution domain. A v1 caller can carry these sources without exit power.
 machine OmegaScalarCompiler::core_root_name(
-    &mut self, source: &[u8], name: OmegaRelativeSpan, spelling: &[u8]
+    @mutable self, source: @[u8], name: OmegaRelativeSpan, spelling: @[u8]
 ) -> i32 {
     let unit: i32 = self.parser.sources.unit_at(name.start);
     transition unit >= 0 {
@@ -18,7 +18,7 @@ machine OmegaScalarCompiler::core_root_name(
 // Supplied names share a scope with ordinary declarations. Count resolution
 // candidates across files in that module, including private declarations.
 machine OmegaScalarCompiler::supplier_name_count(
-    &mut self, source: &[u8], name: OmegaRelativeSpan, kind: OmegaDeclarationKind
+    @mutable self, source: @[u8], name: OmegaRelativeSpan, kind: OmegaDeclarationKind
 ) -> i32 {
     transition true { true -> scan(self.parser.sources.unit_at(name.start), 0, 0) }
     machine scan(unit: i32, index: i32, count: i32) {
@@ -34,7 +34,7 @@ machine OmegaScalarCompiler::supplier_name_count(
     }
 }
 
-machine OmegaScalarCompiler::unique_supplier_name(&mut self, source: &[u8], name: OmegaRelativeSpan) -> i32 {
+machine OmegaScalarCompiler::unique_supplier_name(@mutable self, source: @[u8], name: OmegaRelativeSpan) -> i32 {
     return (self.parser.reserved_namespace(source, name.start, name.end) == 0) &&
         (self.supplier_name_count(source, name, OmegaDeclarationKind::Machine) == 0) &&
         (self.supplier_name_count(source, name, OmegaDeclarationKind::Data) == 0) &&
@@ -43,7 +43,7 @@ machine OmegaScalarCompiler::unique_supplier_name(&mut self, source: &[u8], name
             self.supplier_name_count(source, name, OmegaDeclarationKind::Implementation) == 1);
 }
 
-machine OmegaScalarCompiler::check_terminal_suppliers(&mut self, source: &[u8]) -> i32 {
+machine OmegaScalarCompiler::check_terminal_suppliers(@mutable self, source: @[u8]) -> i32 {
     self.exit_service = -1;
     self.exit_result = -1;
     self.exit_primitive = -1;
@@ -147,7 +147,7 @@ machine OmegaScalarCompiler::check_terminal_suppliers(&mut self, source: &[u8]) 
 }
 
 machine OmegaScalarCompiler::exit_member_contract(
-    &mut self, source: &[u8], member: OmegaMachineSyntax, primitive: i32
+    @mutable self, source: @[u8], member: OmegaMachineSyntax, primitive: i32
 ) -> i32 {
     let entry: OmegaMachineStateSyntax = self.parser.machine_states[member.first_state];
     return (member.state_count == 1) &&
@@ -160,7 +160,7 @@ machine OmegaScalarCompiler::exit_member_contract(
 // its own parameter as the entire argument. An arbitrary expression or an
 // intervening statement needs ordinary provider-body checking.
 machine OmegaScalarCompiler::forwards_exit_status(
-    &mut self, source: &[u8], entry: OmegaMachineStateSyntax
+    @mutable self, source: @[u8], entry: OmegaMachineStateSyntax
 ) -> i32 {
     transition entry.statement_count == 1 {
         true -> statement(self.parser.statements[entry.first_statement])
@@ -202,7 +202,7 @@ machine OmegaScalarCompiler::forwards_exit_status(
 
 // A local or imported ordinary callee with the same spelling prevents
 // treating this body as a primitive call.
-machine OmegaScalarCompiler::forwarded_primitive(&mut self, source: &[u8], start: i32, end: i32) -> i32 {
+machine OmegaScalarCompiler::forwarded_primitive(@mutable self, source: @[u8], start: i32, end: i32) -> i32 {
     return (self.resolve_machine(source, start, end) == -1) &&
         (self.resolve_declaration(source, start, end, OmegaDeclarationKind::BoundaryMachine) == self.exit_primitive);
 }

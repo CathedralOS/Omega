@@ -4,14 +4,14 @@ data Main {
     scanner: OmegaLexScan;
     diagnostic: OmegaLexDiagnosticCode;
 }
-machine Main::selected_token(&mut self) -> OmegaTokenKind {
+machine Main::selected_token(@mutable self) -> OmegaTokenKind {
     self.scanner.reset(0);
     self.scanner.token_end = 4;
     self.scanner.set_keyword(OmegaKeywordKind::As);
     return self.scanner.token_kind;
 }
 
-machine Main::main(&mut self) {
+machine Main::main(@mutable self) {
     self.selected_token();
     assert self.scanner.has_token == 1;
     assert self.scanner.next_cursor == 4;
@@ -31,23 +31,23 @@ machine Main::main(&mut self) {
     self.console.exit_process(42);
 }
 
-machine Main::classified_token(&mut self, word: &[u8]) -> OmegaTokenKind {
+machine Main::classified_token(@mutable self, word: @[u8]) -> OmegaTokenKind {
     self.scanner.reset(0);
     self.scanner.token_end = word.len;
     self.scanner.classify_keyword(word);
     return self.scanner.token_kind;
 }
 
-machine Main::literal_bounds(&mut self) -> i32 {
-    let escaped: &[u8] = "\x00\t\r\n\\\"\xff";
-    let tail: &[u8] = escaped[4..];
+machine Main::literal_bounds(@mutable self) -> i32 {
+    let escaped: @[u8] = "\x00\t\r\n\\\"\xff";
+    let tail: @[u8] = escaped[4..];
     assert "".len == 0;
     assert escaped.len == 7;
     assert escaped[0] == 0;
     assert escaped[1] == 9;
     assert escaped[2] == 13;
     assert escaped[3] == 10;
-    let common: &[u8] = "\t\r\n\\\"";
+    let common: @[u8] = "\t\r\n\\\"";
     assert self.scanner.span_equals(escaped, 1, 6, common) == 1;
     assert tail.len == 3;
     assert tail[0] == 92;
@@ -60,7 +60,7 @@ machine Main::literal_bounds(&mut self) -> i32 {
     }
 }
 
-machine Main::classified_keyword(&mut self, word: &[u8]) -> OmegaKeywordKind {
+machine Main::classified_keyword(@mutable self, word: @[u8]) -> OmegaKeywordKind {
     self.classified_token(word);
     return self.scanner.keyword;
 }

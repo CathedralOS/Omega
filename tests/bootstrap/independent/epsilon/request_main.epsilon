@@ -6,14 +6,14 @@ data Main {
     utf8: OmegaUtf8Validation;
 }
 
-machine Main::word(&mut self, value: i32) {
+machine Main::word(@mutable self, value: i32) {
     self.console.write_byte(value & 255);
     self.console.write_byte((value >> 8) & 255);
     self.console.write_byte((value >> 16) & 255);
     self.console.write_byte((value >> 24) & 255);
 }
 
-machine Main::main(&mut self) {
+machine Main::main(@mutable self) {
     transition true { true -> read(0) }
     machine read(length: i32) {
         let value: i32 = self.console.read_byte();
@@ -28,7 +28,7 @@ machine Main::main(&mut self) {
         transition true { true -> read(length + 1) }
     }
     machine inspect(length: i32) {
-        let request: &[u8] = self.bytes[0..length];
+        let request: @[u8] = self.bytes[0..length];
         self.envelope.frame_ocreq(request);
         self.structure.check(request);
         self.utf8.validate(request);

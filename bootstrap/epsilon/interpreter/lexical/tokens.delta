@@ -58,7 +58,6 @@
   (if (lt sourceLength 2) NoEpsilonKeywords
     (EpsilonKeyword "u8" 25
     (EpsilonKeyword "let" 17
-    (EpsilonKeyword "mut" 23
     (EpsilonKeyword "i32" 24
     (EpsilonKeyword "data" 12
     (EpsilonKeyword "case" 13
@@ -70,6 +69,7 @@
     (EpsilonKeyword "return" 18
     (EpsilonKeyword "assert" 19
     (EpsilonKeyword "machine" 14
+    (EpsilonKeyword "mutable" 23
     (EpsilonKeyword "boundary" 10
     (EpsilonKeyword "transition" 16
       NoEpsilonKeywords))))))))))))))))))
@@ -162,7 +162,8 @@
   (if (eq c '*') 59
   (if (eq c '/') 60
   (if (eq c '%') 61
-    0))))))))))))
+  (if (eq c '@') 62
+    0)))))))))))))
 
 (def epsilon_single_symbol_code ((c Int)) Int
   (if (eq c '{') 30

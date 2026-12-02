@@ -26,7 +26,7 @@ machine omega_shared_byte_slice() -> i32 { return 404096; }
 // never contributes to the logical length. Both omitted bounds use the edges
 // of the array and an empty half-open range is a valid shared view.
 machine OmegaScalarCompiler::byte_range_bound(
-    &mut self, source: &[u8], present: i32, expression: i32, fallback: i32
+    @mutable self, source: @[u8], present: i32, expression: i32, fallback: i32
 ) -> i32 {
     transition present {
         0 -> return fallback
@@ -54,7 +54,7 @@ machine OmegaScalarCompiler::byte_range_bound(
 }
 
 machine OmegaScalarCompiler::check_byte_range(
-    &mut self, source: &[u8], state_index: i32, before: i32, expression: i32, indexed: i32
+    @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32, indexed: i32
 ) -> i32 {
     let value: OmegaExpressionSyntax = self.parser.expressions[indexed];
     transition value.kind {
@@ -156,7 +156,7 @@ machine OmegaScalarCompiler::check_byte_range(
 // A terminal transfer may narrow its incoming shared slice. It still cannot
 // borrow fresh local array backing whose cells that transfer could reuse.
 machine OmegaScalarCompiler::check_forward_byte_subrange(
-    &mut self, source: &[u8], state_index: i32, before: i32, expression: i32, indexed: i32
+    @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32, indexed: i32
 ) -> i32 {
     let row: OmegaExpressionSyntax = self.parser.expressions[indexed];
     transition row.kind {
@@ -178,7 +178,7 @@ machine OmegaScalarCompiler::check_forward_byte_subrange(
 // A relation about another slice, or an endpoint call that may change storage,
 // supplies no permission to form this view. Empty and one-past-end ranges use <=.
 machine OmegaScalarCompiler::check_byte_subrange(
-    &mut self, source: &[u8], state_index: i32, before: i32, expression: i32,
+    @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32,
     collection: i32, range: OmegaRangeExpressionSyntax
 ) -> i32 {
     let slot: i32 = self.byte_slice_parameter(source, state_index, before, collection);
@@ -284,7 +284,7 @@ machine OmegaScalarCompiler::check_byte_subrange(
 }
 
 machine OmegaScalarCompiler::byte_subrange_endpoint(
-    &mut self, source: &[u8], state_index: i32, before: i32, endpoint: i32, collection: i32, slot: i32
+    @mutable self, source: @[u8], state_index: i32, before: i32, endpoint: i32, collection: i32, slot: i32
 ) -> i32 {
     transition self.slice_length_parameter(source, state_index, before, endpoint) == slot {
         1 -> return 1
@@ -295,7 +295,7 @@ machine OmegaScalarCompiler::byte_subrange_endpoint(
 // Capture the original descriptor before evaluating the start and then the end.
 // Its own private two-word cell also holds the pending start across end emission.
 // No endpoint is evaluated twice and no call parameter is overwritten early.
-machine OmegaScalarCompiler::emit_byte_subrange(&mut self, expression: i32) -> i32 {
+machine OmegaScalarCompiler::emit_byte_subrange(@mutable self, expression: i32) -> i32 {
     let range: OmegaByteSubrange = self.byte_subranges[expression];
     let cell: i32 = omega_storage_base() + self.cell_offsets[49152 + expression];
     transition (self.emit_value_load(range.slot) == 1) &&
@@ -343,7 +343,7 @@ machine OmegaScalarCompiler::emit_byte_subrange(&mut self, expression: i32) -> i
 
 // r0 holds the checked start and is replaced by the captured pointer plus start.
 // r2 is preserved for the omitted-end case's captured length subtraction.
-machine OmegaScalarCompiler::emit_byte_subrange_pointer(&mut self, cell: i32) -> i32 {
+machine OmegaScalarCompiler::emit_byte_subrange_pointer(@mutable self, cell: i32) -> i32 {
     return (self.tape.emit_imm(1, cell, 0) == 1) && (self.tape.emit_rr(10, 1, 1) == 1) &&
         (self.tape.emit_rr(3, 0, 1) == 1) && (self.tape.emit_imm(1, cell, 0) == 1) &&
         (self.tape.emit_rr(11, 1, 0) == 1);
@@ -352,7 +352,7 @@ machine OmegaScalarCompiler::emit_byte_subrange_pointer(&mut self, cell: i32) ->
 // The two-word descriptor is staged and copied across every call like other
 // compound arguments. Its address is private to this expression. The first
 // word points into the original array and the second holds the live length.
-machine OmegaScalarCompiler::emit_byte_range(&mut self, expression: i32) -> i32 {
+machine OmegaScalarCompiler::emit_byte_range(@mutable self, expression: i32) -> i32 {
     let range: OmegaByteRange = self.byte_ranges[expression];
     let cell: i32 = omega_storage_base() + self.cell_offsets[49152 + expression];
     return (self.emit_place_address(range.collection) == 1) &&
@@ -366,7 +366,7 @@ machine OmegaScalarCompiler::emit_byte_range(&mut self, expression: i32) -> i32 
 // Only names from this invocation establish a relation. A parameter with
 // the same spelling in another machine or a pattern binding cannot supply it.
 machine OmegaScalarCompiler::slice_formal(
-    &mut self, source: &[u8], state_index: i32, before: i32, name: OmegaRelativeSpan
+    @mutable self, source: @[u8], state_index: i32, before: i32, name: OmegaRelativeSpan
 ) -> i32 {
     transition self.pattern_binding(source, name) < 0 {
         true -> cell(self.value_cell(source, state_index, before, name.start, name.end))
@@ -382,7 +382,7 @@ machine OmegaScalarCompiler::slice_formal(
 }
 
 machine OmegaScalarCompiler::shared_slice_formal(
-    &mut self, source: &[u8], state_index: i32, before: i32, name: OmegaRelativeSpan
+    @mutable self, source: @[u8], state_index: i32, before: i32, name: OmegaRelativeSpan
 ) -> i32 {
     let cell: i32 = self.slice_formal(source, state_index, before, name);
     transition (cell >= 0) && (self.parameter_types[cell] == omega_shared_byte_slice()) {
@@ -392,7 +392,7 @@ machine OmegaScalarCompiler::shared_slice_formal(
 }
 
 machine OmegaScalarCompiler::byte_slice_parameter(
-    &mut self, source: &[u8], state_index: i32, before: i32, expression: i32
+    @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32
 ) -> i32 {
     let row: OmegaExpressionSyntax = self.parser.expressions[expression];
     transition row.kind {
@@ -408,7 +408,7 @@ machine OmegaScalarCompiler::byte_slice_parameter(
 }
 
 machine OmegaScalarCompiler::slice_length_parameter(
-    &mut self, source: &[u8], state_index: i32, before: i32, expression: i32
+    @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32
 ) -> i32 {
     let row: OmegaExpressionSyntax = self.parser.expressions[expression];
     transition row.kind {
@@ -433,13 +433,13 @@ machine OmegaScalarCompiler::slice_length_parameter(
 // ordinals and u8 values. Only removing Trapping from u64 preserves the
 // identity of a cast operand in these comparisons.
 machine OmegaScalarCompiler::u64_index_parameter(
-    &mut self, source: &[u8], state_index: i32, before: i32, expression: i32
+    @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32
 ) -> i32 {
     return self.unsigned_formal(source, state_index, before, expression, 0);
 }
 
 machine OmegaScalarCompiler::unsigned_formal(
-    &mut self, source: &[u8], state_index: i32, before: i32, expression: i32, allow_narrow: i32
+    @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32, allow_narrow: i32
 ) -> i32 {
     let row: OmegaExpressionSyntax = self.parser.expressions[expression];
     transition row.kind {
@@ -487,7 +487,7 @@ machine OmegaScalarCompiler::unsigned_formal(
 // inclusive premise can establish an endpoint, but only strict ordering can
 // justify reading a byte at the index.
 machine OmegaScalarCompiler::parameter_order(
-    &mut self, source: &[u8], state_index: i32, before: i32,
+    @mutable self, source: @[u8], state_index: i32, before: i32,
     left: i32, right: i32, offset: i32, guard: i32, truth: i32, strict: i32
 ) -> i32 {
     transition (left >= 0) && (right >= 0) {
@@ -538,7 +538,7 @@ machine OmegaScalarCompiler::parameter_order(
 // Normalize the selected truth of each comparison before matching places. A
 // true conjunction supplies either conjunct; a true disjunction supplies neither.
 machine OmegaScalarCompiler::guard_parameter_order(
-    &mut self, source: &[u8], state_index: i32, before: i32,
+    @mutable self, source: @[u8], state_index: i32, before: i32,
     left: i32, right: i32, offset: i32, guard: i32, truth: i32, strict: i32
 ) -> i32 {
     let row: OmegaExpressionSyntax = self.parser.expressions[guard];
@@ -587,7 +587,7 @@ machine OmegaScalarCompiler::guard_parameter_order(
 // the u64 length of a slice, can increase by one without exceeding that type.
 // The entry promise survives only while both places retain their values.
 machine OmegaScalarCompiler::formal_successor_bound(
-    &mut self, source: &[u8], state_index: i32, before: i32, expression: i32
+    @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32
 ) -> i32 {
     let index: i32 = self.unsigned_formal(source, state_index, before, expression, 1);
     transition (index >= 0) && (self.preserve_entry_place(state_index, before, index, 0) == 1) {
@@ -617,7 +617,7 @@ machine OmegaScalarCompiler::formal_successor_bound(
 
 // Only a checked, non-overflowing addition of one preserves this relationship.
 // All other expressions must prove their own bounds through the usual paths.
-machine OmegaScalarCompiler::order_base(&mut self, expression: i32) -> i32 {
+machine OmegaScalarCompiler::order_base(@mutable self, expression: i32) -> i32 {
     transition self.value_kinds[expression] {
         OmegaCheckedValueKind::ExactAddition -> addition(self.parser.binary_expressions[self.value_payloads[expression]])
         _ -> return expression
@@ -628,7 +628,7 @@ machine OmegaScalarCompiler::order_base(&mut self, expression: i32) -> i32 {
 }
 
 machine OmegaScalarCompiler::prove_actual_scalar_order(
-    &mut self, source: &[u8], state_index: i32, before: i32,
+    @mutable self, source: @[u8], state_index: i32, before: i32,
     left: i32, right: i32, guard: i32, truth: i32, strict: i32
 ) -> i32 {
     let minimum: i32 = self.interval_literal(left);
@@ -657,7 +657,7 @@ machine OmegaScalarCompiler::prove_actual_scalar_order(
 }
 
 machine OmegaScalarCompiler::prove_actual_slice_index(
-    &mut self, source: &[u8], state_index: i32, before: i32,
+    @mutable self, source: @[u8], state_index: i32, before: i32,
     index: i32, slice: i32, guard: i32, truth: i32, strict: i32
 ) -> i32 {
     transition self.value_kinds[slice] {
@@ -694,7 +694,7 @@ machine OmegaScalarCompiler::prove_actual_slice_index(
 // relation between these exact index and slice parameters. Each caller checks
 // the corresponding arguments before the body can use the proof.
 machine OmegaScalarCompiler::check_shared_byte_read(
-    &mut self, source: &[u8], state_index: i32, before: i32, expression: i32,
+    @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32,
     row: OmegaIndexedExpressionSyntax, slot: i32
 ) -> i32 {
     transition self.check_value(source, self.state_owners[state_index], state_index, before, row.index, 64) {
@@ -719,7 +719,7 @@ machine OmegaScalarCompiler::check_shared_byte_read(
     machine unsupported() { self.record_incomplete(4, row.start); return 0; }
 }
 
-machine OmegaScalarCompiler::emit_shared_byte_read(&mut self, expression: i32) -> i32 {
+machine OmegaScalarCompiler::emit_shared_byte_read(@mutable self, expression: i32) -> i32 {
     let slot: i32 = self.value_payloads[expression];
     let row: OmegaIndexedExpressionSyntax = self.parser.indexed_expressions[self.parser.expressions[expression].payload0];
     return (self.emit_value(row.index) == 1) && (self.tape.emit_rr(2, 2, 0) == 1) &&
@@ -729,7 +729,7 @@ machine OmegaScalarCompiler::emit_shared_byte_read(&mut self, expression: i32) -
 
 // A quoted value is a shared view of bytes owned by the executable image.
 // A caller can copy the descriptor; no invocation owns or initializes the bytes.
-machine OmegaScalarCompiler::check_quoted_bytes(&mut self, expression: i32, expected: i32) -> i32 {
+machine OmegaScalarCompiler::check_quoted_bytes(@mutable self, expression: i32, expected: i32) -> i32 {
     transition expected == omega_shared_byte_slice() {
         true -> admitted()
         _ -> unsupported()
@@ -743,7 +743,7 @@ machine OmegaScalarCompiler::check_quoted_bytes(&mut self, expression: i32, expe
 
 // Write one jumped-over literal span before this unit's machine bodies. Pointer
 // and length are eight-byte Alpha words inside the immutable image itself.
-machine OmegaScalarCompiler::emit_quoted_image(&mut self, source: &[u8]) -> i32 {
+machine OmegaScalarCompiler::emit_quoted_image(@mutable self, source: @[u8]) -> i32 {
     transition true { true -> measure(0, 0) }
     machine measure(index: i32, size: i32) {
         transition index < self.parser.expression_count {

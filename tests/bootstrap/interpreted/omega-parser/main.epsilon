@@ -2,7 +2,7 @@ boundary trait Console {
     machine exit_process(return_code: i32) -> never;
     machine write_byte(value: i32);
     machine read_byte() -> i32;
-    machine write_line(text: &[u8]);
+    machine write_line(text: @[u8]);
 }
 
 data Main {
@@ -10,7 +10,7 @@ data Main {
     parser: OmegaParser;
 }
 
-machine Main::main(&mut self) {
+machine Main::main(@mutable self) {
     self.check_arm_condition("machine p(x:R) { transition { x.kind == 0 || x.ready -> pass(), _ -> fail() } }");
     self.check_invokes_rows("boundary trait Clock { machine sleep(ms:u32) reaches Clock invokes Raw invokes Other blocks crashes none; machine idle(); } trait Reader { machine run() invokes First; } machine f(x:u8)->u8 requires x>0 invokes Last { 42 }");
     self.check_declared_domains("domain u8::Raw; public domain [u8]::Utf8 requires |byte_observation|::valid_utf8(@self[..]); domain u8::Checked requires true,;");
@@ -371,7 +371,7 @@ machine Main::main(&mut self) {
     self.check_refused();
     self.parser.parse_view("machine p() { take(&write value); }");
     self.check_refused();
-    self.parser.parse_view("machine p(&mut self) {}");
+    self.parser.parse_view("machine p(@mutable self) {}");
     self.check_refused();
 
     self.parser.parse_view("machine p() { take(@value, @mutable value, @write value); }");
@@ -631,14 +631,14 @@ machine Main::main(&mut self) {
     self.console.write_byte(65);
 }
 
-machine Main::check_complete(&mut self) {
+machine Main::check_complete(@mutable self) {
     transition self.parser.status {
         OmegaParserStatus::Complete -> return
         _ -> self.console.exit_process(1)
     }
 }
 
-machine Main::check_incomplete(&mut self, start: i32, end: i32) {
+machine Main::check_incomplete(@mutable self, start: i32, end: i32) {
     transition self.parser.status {
         OmegaParserStatus::Incomplete -> coordinates()
         _ -> self.console.exit_process(1)
@@ -650,7 +650,7 @@ machine Main::check_incomplete(&mut self, start: i32, end: i32) {
     }
 }
 
-machine Main::check_array_type(&mut self, node: i32, element: i32) {
+machine Main::check_array_type(@mutable self, node: i32, element: i32) {
     transition self.parser.type_references[node].kind {
         OmegaTypeReferenceKind::FixedArray -> child()
         _ -> self.console.exit_process(91)
@@ -658,7 +658,7 @@ machine Main::check_array_type(&mut self, node: i32, element: i32) {
     machine child() { assert self.parser.type_references[node].payload0 == element; }
 }
 
-machine Main::check_full_path_arena(&mut self, start: i32, end: i32) {
+machine Main::check_full_path_arena(@mutable self, start: i32, end: i32) {
     transition self.parser.status {
         OmegaParserStatus::ResourceFailure -> resource()
         _ -> self.console.exit_process(92)
@@ -677,7 +677,7 @@ machine Main::check_full_path_arena(&mut self, start: i32, end: i32) {
     }
 }
 
-machine Main::check_domain_type(&mut self, node: i32, carrier: i32, start: i32, end: i32) {
+machine Main::check_domain_type(@mutable self, node: i32, carrier: i32, start: i32, end: i32) {
     transition self.parser.type_references[node].kind {
         OmegaTypeReferenceKind::Constrained -> child()
         _ -> self.console.exit_process(92)
@@ -689,7 +689,7 @@ machine Main::check_domain_type(&mut self, node: i32, carrier: i32, start: i32, 
     }
 }
 
-machine Main::check_data_rows(&mut self) {
+machine Main::check_data_rows(@mutable self) {
     self.check_complete();
     assert self.parser.root_count == 1;
     assert self.parser.data_count == 1;
@@ -730,7 +730,7 @@ machine Main::check_data_rows(&mut self) {
     }
 }
 
-machine Main::check_requirement_owners(&mut self) {
+machine Main::check_requirement_owners(@mutable self) {
     self.check_complete();
     assert self.parser.root_count == 3;
     assert self.parser.data_count == 3;
@@ -794,7 +794,7 @@ machine Main::check_requirement_owners(&mut self) {
     }
 }
 
-machine Main::check_suffix_refused(&mut self, start: i32, end: i32) {
+machine Main::check_suffix_refused(@mutable self, start: i32, end: i32) {
     transition self.parser.diagnostic_code {
         OmegaParseDiagnosticCode::UnexpectedTypeSuffix -> coordinates()
         _ -> self.console.exit_process(1)
@@ -804,7 +804,7 @@ machine Main::check_suffix_refused(&mut self, start: i32, end: i32) {
     }
 }
 
-machine Main::check_requirement_refused(&mut self, start: i32, end: i32) {
+machine Main::check_requirement_refused(@mutable self, start: i32, end: i32) {
     transition self.parser.diagnostic_code {
         OmegaParseDiagnosticCode::ExpectedDataRequirement -> coordinates()
         _ -> self.console.exit_process(1)
@@ -814,7 +814,7 @@ machine Main::check_requirement_refused(&mut self, start: i32, end: i32) {
     }
 }
 
-machine Main::check_syntax_refused(&mut self, start: i32, end: i32) {
+machine Main::check_syntax_refused(@mutable self, start: i32, end: i32) {
     transition self.parser.status {
         OmegaParserStatus::SyntaxFailure -> coordinates()
         _ -> self.console.exit_process(1)
@@ -825,7 +825,7 @@ machine Main::check_syntax_refused(&mut self, start: i32, end: i32) {
     }
 }
 
-machine Main::check_machine_rows(&mut self) {
+machine Main::check_machine_rows(@mutable self) {
     self.check_complete();
     assert self.parser.root_count == 1;
     assert self.parser.data_count == 0;
@@ -842,7 +842,7 @@ machine Main::check_machine_rows(&mut self) {
     self.check_cast_kind(0, 1);
 }
 
-machine Main::check_transition_results(&mut self) {
+machine Main::check_transition_results(@mutable self) {
     self.check_complete();
     assert self.parser.machine_state_count == 2;
     assert self.parser.machine_parameter_count == 2;
@@ -855,7 +855,7 @@ machine Main::check_transition_results(&mut self) {
     self.check_result_target(3, 1);
 }
 
-machine Main::check_result_target(&mut self, index: i32, value: i32) {
+machine Main::check_result_target(@mutable self, index: i32, value: i32) {
     transition self.parser.transition_statements[index].target_kind {
         OmegaTransitionTargetKind::Result -> result()
         _ -> self.console.exit_process(1)
@@ -873,7 +873,7 @@ machine Main::check_result_target(&mut self, index: i32, value: i32) {
     }
 }
 
-machine Main::check_machine_target(&mut self, index: i32, arguments: i32) {
+machine Main::check_machine_target(@mutable self, index: i32, arguments: i32) {
     transition self.parser.transition_statements[index].target_kind {
         OmegaTransitionTargetKind::Machine -> machine_target()
         _ -> self.console.exit_process(1)
@@ -886,7 +886,7 @@ machine Main::check_machine_target(&mut self, index: i32, arguments: i32) {
     }
 }
 
-machine Main::check_refused(&mut self) {
+machine Main::check_refused(@mutable self) {
     transition self.parser.status {
         OmegaParserStatus::Incomplete -> return
         OmegaParserStatus::SyntaxFailure -> return
@@ -894,7 +894,7 @@ machine Main::check_refused(&mut self) {
     }
 }
 
-machine Main::check_external_rows(&mut self) {
+machine Main::check_external_rows(@mutable self) {
     self.check_complete();
     assert self.parser.root_count == 1;
     assert self.parser.data_count == 0;
@@ -919,7 +919,7 @@ machine Main::check_external_rows(&mut self) {
 // Supported callable clauses retain their exact subject/view and service
 // ranges while the declaration owns the body boundary. Reverse ordering
 // exercises both continuations through the shared header owner.
-machine Main::check_header_rows(&mut self, termination: i32, reached: i32, termination_end: i32, reaches_end: i32) {
+machine Main::check_header_rows(@mutable self, termination: i32, reached: i32, termination_end: i32, reaches_end: i32) {
     self.check_complete();
     assert self.parser.root_count == 1;
     assert self.parser.machine_count == 1;
@@ -944,7 +944,7 @@ machine Main::check_header_rows(&mut self, termination: i32, reached: i32, termi
     }
 }
 
-machine Main::check_call_stacks_empty(&mut self) {
+machine Main::check_call_stacks_empty(@mutable self) {
     assert self.parser.indexed_expression_frame_count == 0;
     assert self.parser.struct_literal_frame_count == 0;
     assert self.parser.call_parse_frame_count == 0;
@@ -952,7 +952,7 @@ machine Main::check_call_stacks_empty(&mut self) {
     assert self.parser.suspended_expression_slot_count == 0;
 }
 
-machine Main::check_nested_call_rows(&mut self) {
+machine Main::check_nested_call_rows(@mutable self) {
     self.check_complete();
     self.check_call_stacks_empty();
     assert self.parser.call_expression_count == 4;
@@ -973,7 +973,7 @@ machine Main::check_nested_call_rows(&mut self) {
     }
 }
 
-machine Main::check_carrier_and_domain(&mut self) {
+machine Main::check_carrier_and_domain(@mutable self) {
     self.check_complete();
     assert self.parser.cast_expression_count == 2;
     assert self.parser.binary_expression_count == 0;
@@ -994,7 +994,7 @@ machine Main::check_carrier_and_domain(&mut self) {
     }
 }
 
-machine Main::check_cast_kind(&mut self, index: i32, expected: i32) {
+machine Main::check_cast_kind(@mutable self, index: i32, expected: i32) {
     transition self.parser.cast_expressions[index].kind {
         OmegaCastKind::Carrier -> carrier()
         OmegaCastKind::AddDomain -> add()
@@ -1017,14 +1017,14 @@ machine Main::check_cast_kind(&mut self, index: i32, expected: i32) {
     }
 }
 
-machine Main::check_lexical_failure(&mut self) {
+machine Main::check_lexical_failure(@mutable self) {
     transition self.parser.status {
         OmegaParserStatus::LexicalFailure -> return
         _ -> self.console.exit_process(1)
     }
 }
 
-machine Main::check_subject_call_rows(&mut self) {
+machine Main::check_subject_call_rows(@mutable self) {
     self.check_complete();
     self.check_call_stacks_empty();
     assert self.parser.call_expression_count == 4;
@@ -1045,7 +1045,7 @@ machine Main::check_subject_call_rows(&mut self) {
     }
 }
 
-machine Main::check_borrow_node(&mut self, expression: i32, access: i32) {
+machine Main::check_borrow_node(@mutable self, expression: i32, access: i32) {
     transition self.parser.expressions[expression].kind {
         OmegaExpressionKind::Borrow -> row()
         _ -> self.console.exit_process(1)
@@ -1058,11 +1058,11 @@ machine Main::check_borrow_node(&mut self, expression: i32, access: i32) {
         assert self.parser.expressions[expression].payload5 == 0;
     }
 }
-machine Main::check_borrow_argument(&mut self, offset: i32, access: i32) {
+machine Main::check_borrow_argument(@mutable self, offset: i32, access: i32) {
     let first: i32 = self.parser.call_statements[0].first_argument;
     self.check_borrow_node(self.parser.call_arguments[first + offset], access);
 }
-machine Main::check_borrow_cast(&mut self, indexed: i32) {
+machine Main::check_borrow_cast(@mutable self, indexed: i32) {
     self.check_complete();
     self.check_call_stacks_empty();
     assert self.parser.cast_expression_count == 1;
@@ -1076,7 +1076,7 @@ machine Main::check_borrow_cast(&mut self, indexed: i32) {
         _ -> self.console.exit_process(1)
     }
 }
-machine Main::check_cast_inside_borrow(&mut self) {
+machine Main::check_cast_inside_borrow(@mutable self) {
     self.check_complete();
     self.check_call_stacks_empty();
     let argument: i32 = self.parser.call_arguments[self.parser.call_statements[0].first_argument];
@@ -1087,7 +1087,7 @@ machine Main::check_cast_inside_borrow(&mut self) {
         _ -> self.console.exit_process(1)
     }
 }
-machine Main::check_outer_unary_borrow_cast(&mut self) {
+machine Main::check_outer_unary_borrow_cast(@mutable self) {
     self.check_complete();
     self.check_call_stacks_empty();
     assert self.parser.unary_expression_count == 1;
@@ -1104,14 +1104,14 @@ machine Main::check_outer_unary_borrow_cast(&mut self) {
         }
     }
 }
-machine Main::check_plain_call_argument(&mut self) {
+machine Main::check_plain_call_argument(@mutable self) {
     let argument: i32 = self.parser.call_arguments[self.parser.call_statements[0].first_argument];
     transition self.parser.expressions[argument].kind {
         OmegaExpressionKind::Path -> return
         _ -> self.console.exit_process(1)
     }
 }
-machine Main::check_source_unit_clear_rows(&mut self) {
+machine Main::check_source_unit_clear_rows(@mutable self) {
     self.check_complete();
     self.check_call_stacks_empty();
     assert self.parser.root_count == 4;
@@ -1148,7 +1148,7 @@ machine Main::check_source_unit_clear_rows(&mut self) {
     }
 }
 
-machine Main::check_empty_unit_entry(&mut self) {
+machine Main::check_empty_unit_entry(@mutable self) {
     self.check_complete();
     assert self.parser.machine_count == 1;
     assert self.parser.machine_state_count == 2;
@@ -1170,14 +1170,14 @@ machine Main::check_empty_unit_entry(&mut self) {
     }
 }
 
-machine Main::check_record_expression(&mut self, expression: i32, row: i32) {
+machine Main::check_record_expression(@mutable self, expression: i32, row: i32) {
     assert self.parser.expressions[expression].payload0 == row;
     transition self.parser.expressions[expression].kind {
         OmegaExpressionKind::StructLiteral -> return
         _ -> self.console.exit_process(1)
     }
 }
-machine Main::check_nested_record_literals(&mut self) {
+machine Main::check_nested_record_literals(@mutable self) {
     self.check_complete();
     self.check_call_stacks_empty();
     assert self.parser.struct_literal_count == 3;
@@ -1199,7 +1199,7 @@ machine Main::check_nested_record_literals(&mut self) {
     self.check_cast_kind(0, 1);
     self.check_cast_kind(1, 1);
 }
-machine Main::check_record_field_calls(&mut self) {
+machine Main::check_record_field_calls(@mutable self) {
     self.check_complete();
     self.check_call_stacks_empty();
     assert self.parser.call_statement_count == 1;
@@ -1214,7 +1214,7 @@ machine Main::check_record_field_calls(&mut self) {
     self.check_field_call(0, 0);
     self.check_field_call(1, 1);
 }
-machine Main::check_field_call(&mut self, field: i32, row: i32) {
+machine Main::check_field_call(@mutable self, field: i32, row: i32) {
     let expression: i32 = self.parser.struct_literal_fields[field].value;
     assert self.parser.expressions[expression].payload0 == row;
     transition self.parser.expressions[expression].kind {
@@ -1222,7 +1222,7 @@ machine Main::check_field_call(&mut self, field: i32, row: i32) {
         _ -> self.console.exit_process(1)
     }
 }
-machine Main::check_record_field_frames(&mut self) {
+machine Main::check_record_field_frames(@mutable self) {
     self.check_complete();
     self.check_call_stacks_empty();
     assert self.parser.call_statement_count == 1;
@@ -1245,7 +1245,7 @@ machine Main::check_record_field_frames(&mut self) {
         }
     }
 }
-machine Main::check_expression_depth_refused(&mut self) {
+machine Main::check_expression_depth_refused(@mutable self) {
     transition self.parser.status {
         OmegaParserStatus::ResourceFailure -> bound()
         _ -> self.console.exit_process(1)
@@ -1260,7 +1260,7 @@ machine Main::check_expression_depth_refused(&mut self) {
     }
 }
 
-machine Main::check_index_expression(&mut self, expression:i32, row:i32) {
+machine Main::check_index_expression(@mutable self, expression:i32, row:i32) {
     assert self.parser.expressions[expression].payload0 == row;
     assert self.parser.indexed_expressions[row].base < expression;
     assert self.parser.indexed_expressions[row].index < expression;
@@ -1269,14 +1269,14 @@ machine Main::check_index_expression(&mut self, expression:i32, row:i32) {
         _ -> self.console.exit_process(1)
     }
 }
-machine Main::check_call_expression(&mut self, expression:i32, row:i32) {
+machine Main::check_call_expression(@mutable self, expression:i32, row:i32) {
     assert self.parser.expressions[expression].payload0 == row;
     transition self.parser.expressions[expression].kind {
         OmegaExpressionKind::Call -> return
         _ -> self.console.exit_process(1)
     }
 }
-machine Main::check_view_index_base(&mut self, row:i32, cast:i32, access:i32) {
+machine Main::check_view_index_base(@mutable self, row:i32, cast:i32, access:i32) {
     let base:i32 = self.parser.indexed_expressions[row].base;
     assert self.parser.expressions[base].payload0 == cast;
     self.check_cast_kind(cast, 2);
@@ -1286,7 +1286,7 @@ machine Main::check_view_index_base(&mut self, row:i32, cast:i32, access:i32) {
         _ -> self.console.exit_process(1)
     }
 }
-machine Main::check_domain_view_indices(&mut self) {
+machine Main::check_domain_view_indices(@mutable self) {
     self.check_complete(); self.check_call_stacks_empty();
     assert self.parser.assignment_statement_count == 1;
     assert self.parser.indexed_expression_count == 2;
@@ -1308,7 +1308,7 @@ machine Main::check_domain_view_indices(&mut self) {
         _ -> self.console.exit_process(1)
     }
 }
-machine Main::check_nested_index_custody(&mut self) {
+machine Main::check_nested_index_custody(@mutable self) {
     self.check_complete(); self.check_call_stacks_empty();
     assert self.parser.call_statement_count == 1;
     assert self.parser.call_statements[0].argument_count == 0;
@@ -1334,7 +1334,7 @@ machine Main::check_nested_index_custody(&mut self) {
         _ -> self.console.exit_process(1)
     }
 }
-machine Main::check_record_index_context(&mut self) {
+machine Main::check_record_index_context(@mutable self) {
     self.check_complete(); self.check_call_stacks_empty();
     assert self.parser.call_statement_count == 1;
     assert self.parser.call_statements[0].argument_count == 3;
@@ -1348,7 +1348,7 @@ machine Main::check_record_index_context(&mut self) {
     self.check_call_expression(self.parser.cast_expressions[1].value, 0);
     self.check_cast_kind(1, 2);
 }
-machine Main::check_factory_indices(&mut self) {
+machine Main::check_factory_indices(@mutable self) {
     self.check_complete(); self.check_call_stacks_empty();
     assert self.parser.assignment_statement_count == 1;
     assert self.parser.indexed_expression_count == 2;
@@ -1362,7 +1362,7 @@ machine Main::check_factory_indices(&mut self) {
     self.check_call_expression(self.parser.indexed_expressions[1].base, 3);
     self.check_call_expression(self.parser.indexed_expressions[1].index, 4);
 }
-machine Main::check_index_operators(&mut self) {
+machine Main::check_index_operators(@mutable self) {
     self.check_complete(); self.check_call_stacks_empty();
     assert self.parser.assignment_statement_count == 1;
     assert self.parser.indexed_expression_count == 2;
@@ -1386,7 +1386,7 @@ machine Main::check_index_operators(&mut self) {
         }
     }
 }
-machine Main::check_index_ranges(&mut self) {
+machine Main::check_index_ranges(@mutable self) {
     self.check_complete(); self.check_call_stacks_empty();
     assert self.parser.indexed_expression_count == 6;
     assert self.parser.range_expression_count == 6;
@@ -1401,7 +1401,7 @@ machine Main::check_index_ranges(&mut self) {
     self.check_call_expression(self.parser.range_expressions[5].start, 0);
     self.check_call_expression(self.parser.binary_expressions[0].left, 1);
 }
-machine Main::check_range_flags(&mut self, row:i32, start:i32, end:i32, inclusive:i32) {
+machine Main::check_range_flags(@mutable self, row:i32, start:i32, end:i32, inclusive:i32) {
     assert self.parser.range_expressions[row].has_start == start;
     assert self.parser.range_expressions[row].has_end == end;
     assert self.parser.range_expressions[row].end_inclusive == inclusive;
@@ -1412,7 +1412,7 @@ machine Main::check_range_flags(&mut self, row:i32, start:i32, end:i32, inclusiv
         _ -> self.console.exit_process(1)
     }
 }
-machine Main::check_index_prefix_context(&mut self) {
+machine Main::check_index_prefix_context(@mutable self) {
     self.check_complete(); self.check_call_stacks_empty();
     assert self.parser.indexed_expression_count == 2;
     assert self.parser.call_expression_count == 3;
@@ -1430,7 +1430,7 @@ machine Main::check_index_prefix_context(&mut self) {
         _ -> self.console.exit_process(1)
     }
 }
-machine Main::check_grouped_assignment(&mut self) {
+machine Main::check_grouped_assignment(@mutable self) {
     self.check_complete(); self.check_call_stacks_empty();
     assert self.parser.call_statement_count == 1;
     assert self.parser.call_expression_count == 1;
@@ -1442,7 +1442,7 @@ machine Main::check_grouped_assignment(&mut self) {
         _ -> self.console.exit_process(1)
     }
 }
-machine Main::check_missing_index_range_end(&mut self) {
+machine Main::check_missing_index_range_end(@mutable self) {
     transition self.parser.status {
         OmegaParserStatus::SyntaxFailure -> diagnostic()
         _ -> self.console.exit_process(1)
@@ -1456,7 +1456,7 @@ machine Main::check_missing_index_range_end(&mut self) {
         }
     }
 }
-machine Main::check_lexical_index_failure(&mut self) {
+machine Main::check_lexical_index_failure(@mutable self) {
     assert self.parser.diagnostic_start == 25;
     assert self.parser.diagnostic_end == 26;
     transition self.parser.status {
@@ -1464,7 +1464,7 @@ machine Main::check_lexical_index_failure(&mut self) {
         _ -> self.console.exit_process(1)
     }
 }
-machine Main::check_index_reset(&mut self) {
+machine Main::check_index_reset(@mutable self) {
     self.check_complete(); self.check_call_stacks_empty();
     assert self.parser.assignment_statement_count == 1;
     assert self.parser.indexed_expression_count == 1;
@@ -1475,12 +1475,12 @@ machine Main::check_index_reset(&mut self) {
     self.check_index_expression(self.parser.assignment_statements[0].target, 0);
 }
 
-machine Main::check_state_requirement_range(&mut self, state_index:i32, first:i32, count:i32) {
+machine Main::check_state_requirement_range(@mutable self, state_index:i32, first:i32, count:i32) {
     assert self.parser.machine_states[state_index].first_requirement == first;
     assert self.parser.machine_states[state_index].requirement_count == count;
 }
 
-machine Main::check_machine_requirement_owners(&mut self) {
+machine Main::check_machine_requirement_owners(@mutable self) {
     self.check_complete();
     self.check_call_stacks_empty();
     assert self.parser.root_count == 4;
@@ -1519,7 +1519,7 @@ machine Main::check_machine_requirement_owners(&mut self) {
     }
 }
 
-machine Main::check_machine_requirement_refused(&mut self, start:i32, end:i32) {
+machine Main::check_machine_requirement_refused(@mutable self, start:i32, end:i32) {
     transition self.parser.diagnostic_code {
         OmegaParseDiagnosticCode::ExpectedMachineRequirement -> coordinates()
         _ -> self.console.exit_process(1)
@@ -1529,7 +1529,7 @@ machine Main::check_machine_requirement_refused(&mut self, start:i32, end:i32) {
     }
 }
 
-machine Main::check_subject_string(&mut self, expression: i32, start: i32, end: i32, length: i32) {
+machine Main::check_subject_string(@mutable self, expression: i32, start: i32, end: i32, length: i32) {
     let literal: OmegaExpressionSyntax = self.parser.expressions[expression];
     assert literal.payload0 == start;
     assert literal.payload1 == end;
@@ -1542,7 +1542,7 @@ machine Main::check_subject_string(&mut self, expression: i32, start: i32, end: 
 
 // The same spelling can occur in more than one overload. Keep both signatures
 // under their declaring trait and keep free machines in their own table.
-machine Main::check_declared_domains(&mut self, source: &[u8]) {
+machine Main::check_declared_domains(@mutable self, source: @[u8]) {
     self.parser.parse_view(source);
     self.check_complete();
     assert self.parser.root_count == 3;
@@ -1581,7 +1581,7 @@ machine Main::check_declared_domains(&mut self, source: &[u8]) {
     }
 }
 
-machine Main::check_boundary_traits(&mut self, source: &[u8]) {
+machine Main::check_boundary_traits(@mutable self, source: @[u8]) {
     self.parser.parse_view(source);
     self.check_complete();
     assert self.parser.root_count == 3;
@@ -1640,11 +1640,11 @@ machine Main::check_boundary_traits(&mut self, source: &[u8]) {
     }
 }
 
-machine Main::check_span(&mut self, source: &[u8], span: OmegaRelativeSpan, expected: &[u8]) {
+machine Main::check_span(@mutable self, source: @[u8], span: OmegaRelativeSpan, expected: @[u8]) {
     assert self.parser.scan.span_equals(source, span.start, span.end, expected) == 1;
 }
 
-machine Main::check_type_name(&mut self, source: &[u8], node: i32, expected: &[u8]) {
+machine Main::check_type_name(@mutable self, source: @[u8], node: i32, expected: @[u8]) {
     let row: OmegaTypeReferenceSyntax = self.parser.type_references[node];
     transition row.kind {
         OmegaTypeReferenceKind::Named -> check_name(row)
@@ -1657,7 +1657,7 @@ machine Main::check_type_name(&mut self, source: &[u8], node: i32, expected: &[u
 
 // Ordinary requirements and boundary requirements share signature storage.
 // Each body owns a disjoint range; only the boundary enters service lookup.
-machine Main::check_trait_owners(&mut self, source: &[u8]) {
+machine Main::check_trait_owners(@mutable self, source: @[u8]) {
     self.parser.parse_view(source);
     self.check_complete();
     assert self.parser.ordinary_trait_count == 2;
@@ -1686,7 +1686,7 @@ machine Main::check_trait_owners(&mut self, source: &[u8]) {
     }
 }
 
-machine Main::check_arm_condition(&mut self, source: &[u8]) {
+machine Main::check_arm_condition(@mutable self, source: @[u8]) {
     self.parser.parse_view(source);
     self.check_complete();
     assert self.parser.transition_statement_count == 2;
@@ -1717,7 +1717,7 @@ machine Main::check_arm_condition(&mut self, source: &[u8]) {
     }
 }
 
-machine Main::check_data_lifetime_names(&mut self, source: &[u8]) {
+machine Main::check_data_lifetime_names(@mutable self, source: @[u8]) {
     self.parser.parse_view(source);
     self.check_complete();
     assert self.parser.data_count == 3;
@@ -1741,7 +1741,7 @@ machine Main::check_data_lifetime_names(&mut self, source: &[u8]) {
         assert self.parser.scan.span_equals(source, row.payload3, row.payload4, "reason") == 1;
     }
 }
-machine Main::check_lifetime_payload(&mut self, source: &[u8], type_reference: i32, expected: &[u8]) {
+machine Main::check_lifetime_payload(@mutable self, source: @[u8], type_reference: i32, expected: @[u8]) {
     let row: OmegaTypeReferenceSyntax = self.parser.type_references[type_reference];
     transition row.kind {
         OmegaTypeReferenceKind::NamedWithLifetimes -> check(row)
@@ -1754,7 +1754,7 @@ machine Main::check_lifetime_payload(&mut self, source: &[u8], type_reference: i
     }
 }
 
-machine Main::check_field_lifetime_order(&mut self, source: &[u8]) {
+machine Main::check_field_lifetime_order(@mutable self, source: @[u8]) {
     self.parser.parse_view(source);
     self.check_complete();
     let array: OmegaTypeReferenceSyntax = self.parser.type_references[self.parser.data_fields[0].type_reference];
@@ -1775,7 +1775,7 @@ machine Main::check_field_lifetime_order(&mut self, source: &[u8]) {
     }
 }
 
-machine Main::check_trait_static_parameters(&mut self, source: &[u8]) {
+machine Main::check_trait_static_parameters(@mutable self, source: @[u8]) {
     self.parser.parse_view(source);
     self.check_complete();
     assert self.parser.ordinary_trait_count == 3;
@@ -1795,13 +1795,13 @@ machine Main::check_trait_static_parameters(&mut self, source: &[u8]) {
     self.check_trait_static_parameter(source, 2, "Policy", "Other");
 }
 
-machine Main::check_trait_static_parameter(&mut self, source: &[u8], slot: i32, name: &[u8], declared_type: &[u8]) {
+machine Main::check_trait_static_parameter(@mutable self, source: @[u8], slot: i32, name: @[u8], declared_type: @[u8]) {
     let parameter: OmegaTraitStaticParameterSyntax = self.parser.trait_static_parameters[slot];
     self.check_span(source, parameter.name, name);
     self.check_type_name(source, parameter.type_reference, declared_type);
 }
 
-machine Main::check_retired_trait_binder(&mut self) {
+machine Main::check_retired_trait_binder(@mutable self) {
     transition self.parser.diagnostic_code {
         OmegaParseDiagnosticCode::RetiredTraitEvidenceBinder -> return
         _ -> self.console.exit_process(1)
@@ -1810,7 +1810,7 @@ machine Main::check_retired_trait_binder(&mut self) {
 
 // A boundary requirement, an ordinary trait member and a free machine each
 // own their authored entry names. Repeated rows preserve distinct identities.
-machine Main::check_invokes_rows(&mut self, source: &[u8]) {
+machine Main::check_invokes_rows(@mutable self, source: @[u8]) {
     self.parser.parse_view(source);
     self.check_complete();
     let sleep: OmegaBoundaryRequirementSyntax = self.parser.boundary_requirements[0];
@@ -1837,7 +1837,7 @@ machine Main::check_invokes_rows(&mut self, source: &[u8]) {
     self.check_full_path_arena(20, 25);
 }
 
-machine Main::check_invokes_row(&mut self, source: &[u8], index: i32, expected: &[u8]) {
+machine Main::check_invokes_row(@mutable self, source: @[u8], index: i32, expected: @[u8]) {
     let row: OmegaMachineClauseSyntax = self.parser.machine_clauses[index];
     transition row.kind {
         OmegaMachineClauseKind::Invokes -> entry(row)

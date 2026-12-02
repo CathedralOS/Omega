@@ -4,10 +4,10 @@ boundary trait Console {
     machine exit_process(return_code: i32) -> never;
     machine write_byte(value: i32);
     machine read_byte() -> i32;
-    machine write_line(text: &[u8]);
+    machine write_line(text: @[u8]);
 }
 data Main { console: Console; compiler: OmegaScalarCompiler; source: [u8; 65536]; length: i32; }
-machine Main::main(&mut self) {
+machine Main::main(@mutable self) {
     // Identity boundaries alone. Decoding reads the live count, never a table row.
     self.compiler.parser.type_reference_count = 44059;
     assert self.compiler.indexable_array_row(244058, 0) == 44058;
@@ -205,7 +205,7 @@ machine Main::main(&mut self) {
     }
 }
 
-machine Main::positive(&mut self, source: &[u8], expected: i32, failure: i32) {
+machine Main::positive(@mutable self, source: @[u8], expected: i32, failure: i32) {
     self.compiler.compile(source, "main");
     transition self.compiler.status {
         OmegaScalarCompilationStatus::Complete -> publish()
@@ -232,7 +232,7 @@ machine Main::positive(&mut self, source: &[u8], expected: i32, failure: i32) {
         transition true { true -> byte(index + 1) }
     }
 }
-machine Main::refusal(&mut self, source: &[u8], expected: i32, failure: i32) {
+machine Main::refusal(@mutable self, source: @[u8], expected: i32, failure: i32) {
     self.compiler.compile(source, "main");
     transition self.compiler.status {
         OmegaScalarCompilationStatus::Reject -> check(1)

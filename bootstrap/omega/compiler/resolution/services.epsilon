@@ -1,6 +1,6 @@
 // A memberless boundary is a service identity. The source unit and declaration,
 // including its package, determine that identity. No provider is needed to name it.
-machine OmegaScalarCompiler::check_service_declarations(&mut self, source: &[u8]) -> i32 {
+machine OmegaScalarCompiler::check_service_declarations(@mutable self, source: @[u8]) -> i32 {
     transition true { true -> item(0) }
     machine item(index: i32) {
         transition index < self.parser.boundary_trait_count {
@@ -53,7 +53,7 @@ machine OmegaScalarCompiler::check_service_declarations(&mut self, source: &[u8]
 // Retain the selected trait for each occurrence. Repeated occurrences have
 // the same identity; an explicit empty row has the sole member handle -1.
 machine OmegaScalarCompiler::check_reach_clause(
-    &mut self, source: &[u8], owner: i32, clause: i32
+    @mutable self, source: @[u8], owner: i32, clause: i32
 ) -> i32 {
     let row: OmegaMachineClauseSyntax = self.parser.machine_clauses[clause];
     self.reach_clauses[owner] = clause;
@@ -110,7 +110,7 @@ machine OmegaScalarCompiler::check_reach_clause(
 
 // -1 means infer from calls. An authored clause publishes its upper bound
 // even when this implementation uses fewer services.
-machine OmegaScalarCompiler::authored_reach(&mut self, owner: i32, service: i32) -> i32 {
+machine OmegaScalarCompiler::authored_reach(@mutable self, owner: i32, service: i32) -> i32 {
     let last: i32 = self.reach_clauses[owner];
     transition last >= 0 {
         true -> clause(self.parser.machine_items[owner].first_clause, last)
@@ -145,7 +145,7 @@ machine OmegaScalarCompiler::authored_reach(&mut self, owner: i32, service: i32)
 // The admitted ordinary-call graph is acyclic. Compute one membership bit
 // per machine, visiting callees before callers. Keeping just the current
 // service uses linear storage regardless of the number of service identities.
-machine OmegaScalarCompiler::check_service_calls(&mut self) -> i32 {
+machine OmegaScalarCompiler::check_service_calls(@mutable self) -> i32 {
     transition true { true -> service(0) }
     machine service(index: i32) {
         transition index < self.parser.boundary_trait_count {
@@ -205,7 +205,7 @@ machine OmegaScalarCompiler::check_service_calls(&mut self) -> i32 {
 
 // Default-domain evidence belongs to the selected data declaration. Only a
 // fieldless record with the single literal predicate false is covered here.
-machine OmegaScalarCompiler::empty_record(&mut self, row: OmegaDataSyntax) -> i32 {
+machine OmegaScalarCompiler::empty_record(@mutable self, row: OmegaDataSyntax) -> i32 {
     transition (row.case_count == 0) && (row.field_count == 0) && (row.requirement_count == 1) {
         true -> literal(self.parser.expressions[self.parser.requirements[row.first_requirement].expression])
         _ -> return 0
@@ -221,7 +221,7 @@ machine OmegaScalarCompiler::empty_record(&mut self, row: OmegaDataSyntax) -> i3
 // Terminal contracts share one i32 parameter and an uninhabited result.
 // Return the resolved data declaration. A negative result is outside the profile.
 machine OmegaScalarCompiler::terminal_signature(
-    &mut self, source: &[u8], first_parameter: i32, parameter_count: i32,
+    @mutable self, source: @[u8], first_parameter: i32, parameter_count: i32,
     has_result: i32, return_type: i32, predicate_count: i32, is_public: i32
 ) -> i32 {
     transition (parameter_count == 1) && (has_result == 1) && (predicate_count == 0) {
@@ -264,7 +264,7 @@ machine OmegaScalarCompiler::terminal_signature(
 // A terminal declaration promises its own reach, no crash and eventual
 // termination. A primitive additionally supplies the exact qualified requirement.
 machine OmegaScalarCompiler::terminal_promises(
-    &mut self, source: &[u8], service: i32, first: i32, count: i32, supplies: i32
+    @mutable self, source: @[u8], service: i32, first: i32, count: i32, supplies: i32
 ) -> i32 {
     transition count == 3 + supplies {
         true -> clause(0, 0)
@@ -316,7 +316,7 @@ machine OmegaScalarCompiler::terminal_promises(
 }
 
 machine OmegaScalarCompiler::declares_terminal_requirement(
-    &mut self, source: &[u8], service: i32
+    @mutable self, source: @[u8], service: i32
 ) -> i32 {
     let row: OmegaBoundaryTraitSyntax = self.parser.boundary_traits[service];
     transition row.requirement_count == 1 {
@@ -336,7 +336,7 @@ machine OmegaScalarCompiler::declares_terminal_requirement(
 // A bare or qualified primitive and a static provider member have distinct
 // declaration identities. The final name must belong to the resolved owner.
 machine OmegaScalarCompiler::terminal_declaration_coordinate(
-    &mut self, source: &[u8], first: i32, count: i32, name: OmegaRelativeSpan
+    @mutable self, source: @[u8], first: i32, count: i32, name: OmegaRelativeSpan
 ) -> i32 {
     transition count > 0 {
         true -> path(self.parser.members[first].start, self.parser.members[first + count - 1].end)
@@ -389,7 +389,7 @@ machine OmegaScalarCompiler::terminal_declaration_coordinate(
 // uninstalled v1 target cannot turn another type into a signed exit status.
 // All supported terminal declarations share one i32 input and no predicates.
 machine OmegaScalarCompiler::check_terminal_invocation(
-    &mut self, source: &[u8], owner: i32, state_index: i32, before: i32, first: i32,
+    @mutable self, source: @[u8], owner: i32, state_index: i32, before: i32, first: i32,
     count: i32, coordinate: i32, call_start: i32, name: OmegaRelativeSpan
 ) -> i32 {
     transition coordinate >= 0 {

@@ -14,12 +14,12 @@ data Main {
     entries: [Entry; 2];
 }
 
-machine Counter::bump(&mut self) -> i32 {
+machine Counter::bump(@mutable self) -> i32 {
     self.n = self.n + 1;
     return self.n;
 }
 
-machine Main::emit_and_return(&mut self, byte: i32, value: i32) -> i32 {
+machine Main::emit_and_return(@mutable self, byte: i32, value: i32) -> i32 {
     self.console.write_byte(byte);
     return value;
 }
@@ -52,7 +52,7 @@ machine inspect_outer(outer: Outer) -> i32 {
         Outer::None -> return -5
         Outer::Wrap{inner, buf} -> check_slice(unwrap_inner(inner), buf.as_slice)
     }
-    machine check_slice(head: i32, view: &[u8]) {
+    machine check_slice(head: i32, view: @[u8]) {
         return head * 100 + view[0] * 10 + view[1];
     }
 }
@@ -64,7 +64,7 @@ machine bump_boxed(boxed: Boxed) -> i32 {
     }
 }
 
-machine Main::main(&mut self) {
+machine Main::main(@mutable self) {
     let mode: i32 = self.console.read_byte();
     transition mode {
         0 -> check_all()

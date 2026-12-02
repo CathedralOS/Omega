@@ -5,10 +5,10 @@ boundary trait Console {
     machine exit_process(return_code: i32) -> never;
     machine write_byte(value: i32);
     machine read_byte() -> i32;
-    machine write_line(text: &[u8]);
+    machine write_line(text: @[u8]);
 }
 data Main { console: Console; compiler: OmegaScalarCompiler; }
-machine Main::main(&mut self) {
+machine Main::main(@mutable self) {
     self.positive("machine identity(value: u8) -> u8 { value } machine main() -> u8 { (identity(42)) }", 42, 10);
     self.positive("machine first(a: u8, b: u8) -> u8 { a } machine main() -> u8 { let saved: u8 = first(42, first(3, 4)); first(7, 8); saved }", 42, 11);
     self.positive("machine second(a: u8, b: u8) -> u8 { b } machine main() -> u8 { (second(second(1, 2), second(3, second(4, 53)))) }", 53, 12);
@@ -61,7 +61,7 @@ machine Main::main(&mut self) {
     self.positive("machine main() -> u8 { 43 }", 43, 90);
 }
 
-machine Main::positive(&mut self, source: &[u8], expected: i32, failure: i32) {
+machine Main::positive(@mutable self, source: @[u8], expected: i32, failure: i32) {
     self.compiler.compile(source, "main");
     transition self.compiler.status {
         OmegaScalarCompilationStatus::Complete -> publish()
@@ -88,7 +88,7 @@ machine Main::positive(&mut self, source: &[u8], expected: i32, failure: i32) {
         transition true { true -> byte(index + 1) }
     }
 }
-machine Main::refusal(&mut self, source: &[u8], expected: i32, failure: i32) {
+machine Main::refusal(@mutable self, source: @[u8], expected: i32, failure: i32) {
     self.compiler.compile(source, "main");
     transition self.compiler.status {
         OmegaScalarCompilationStatus::Reject -> check(1)
