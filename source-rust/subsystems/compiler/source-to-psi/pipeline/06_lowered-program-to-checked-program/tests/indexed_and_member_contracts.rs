@@ -132,6 +132,39 @@ fn a_ranked_prefix_bounds_a_variable_cell_of_a_fixed_array() {
     );
 }
 
+/// Recursive descent retains a variable selector into the shared slice.
+#[test]
+fn a_ranked_slice_call_retains_the_selected_cells_bound() {
+    let program = |upper: &str| {
+        format!(
+            "machine selected_bit(cells: @[i32], remaining: u64, index: u64) -> bool
+             requires index < remaining && remaining <= cells.length
+             ensures result == false || (cells[index] >= 0 && cells[index] {upper} 1)
+             terminates by remaining in 0..=cells.length
+             {{
+                 let last: u64 = remaining - 1;
+                 transition index == last {{
+                     true -> inspect(cells, index), false -> selected_bit(cells, last, index)
+                 }}
+             }}
+             machine inspect(cells: @[i32], index: u64) -> bool
+             requires index < cells.length
+             ensures result == false || (cells[index] >= 0 && cells[index] {upper} 1)
+             {{
+                 transition cells[index] >= 0 && cells[index] <= 1 {{
+                     true -> (true), false -> (false)
+                 }}
+             }}"
+        )
+    };
+    accepted(&program("<="));
+    let wrong_bound = rejected(&program("<"));
+    assert!(
+        unproved(&wrong_bound) && wrong_bound.contains("NormalGuarantee"),
+        "{wrong_bound}"
+    );
+}
+
 /// `requires a[i] < 5` reads the element the caller's `i` selects: index 0
 /// of `[1, 9, 1, 1]` meets it and index 1 does not. An index past a fixed
 /// extent is refused at the index.
