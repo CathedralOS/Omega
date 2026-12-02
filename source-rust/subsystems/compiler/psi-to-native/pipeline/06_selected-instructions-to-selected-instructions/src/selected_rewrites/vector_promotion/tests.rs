@@ -4470,3 +4470,188 @@ fn repeated_address_join_forwards_only_an_unchanged_pointer() {
         }
     }
 }
+
+#[test]
+fn hoists_only_in_bounds_packed_reads_of_shared_numeric_arrays() {
+    use calling_conventions::{CallSignature, CallingPolicy, ValueShape, evaluate_call_plan};
+    use selected_instruction_analyses::rewriting::instruction;
+    use selected_instructions::{
+        SelectedMemoryAccess, SelectedMemoryAccessOrigin, SelectedMemoryAccessRole,
+        SelectedSuccessor, SelectedSuccessorRole,
+    };
+    use semantic_vocabulary::{PlaceId, StructuralTypeId};
+    use terminal_psi::{
+        ArrayExtent, StructuralAccess, StructuralMultiplicity, StructuralParameterDeclaration,
+        StructuralTypeDeclaration, StructuralTypeShape,
+    };
+
+    for target in [NativeTarget::linux_arm64(), NativeTarget::linux_x64()] {
+        let env = register_environment::baseline_target_register_environment(target).unwrap();
+        let keys = env.selected_keys();
+        let shape = ValueShape::borrowed_reference(16, 8);
+        let plan = evaluate_call_plan(
+            CallingPolicy::native_for_target(target),
+            &CallSignature {
+                parameters: vec![shape],
+                result: None,
+            },
+        )
+        .unwrap();
+        let place = PlaceId::new(1).unwrap();
+        let element = StructuralTypeId::new(1).unwrap();
+        let array = StructuralTypeId::new(2).unwrap();
+        let multiplicity = StructuralMultiplicity::Unrestricted;
+        let ty = |id, shape| StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            quotient_carrier: None,
+            id,
+            identity: Default::default(),
+            owns_linear_claim: false,
+            multiplicity,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape,
+            scalar_restriction: None,
+            requires: vec![],
+        };
+        let row = |key| env.constraint(key).unwrap();
+        for access in [
+            StructuralAccess::SharedBorrow,
+            StructuralAccess::MutableBorrow,
+        ] {
+            let loads: Vec<_> = [0, 0, 1]
+                .into_iter()
+                .enumerate()
+                .map(|(i, byte_offset)| {
+                    instruction(
+                        SelectedInstructionId(i as u32),
+                        SelectedInstructionKind::PackedLoad128 { byte_offset },
+                        row(keys.packed_load_128.unwrap()),
+                        &[VirtualRegisterId(0), VirtualRegisterId(i as u32 + 1)],
+                    )
+                })
+                .collect();
+            let base = VirtualRegister {
+                id: VirtualRegisterId(0),
+                class: loads[0].operands[0].class,
+                scalar_type: i64_ty(),
+                origin: VirtualRegisterOrigin::StructuralParameter {
+                    place,
+                    parameter_index: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            };
+            let mut regs = vec![base];
+            regs.extend(loads.iter().map(|inst| VirtualRegister {
+                id: inst.operands[1].virtual_register,
+                class: inst.operands[1].class,
+                scalar_type: super::packed_vector_scalar_type(),
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: inst.id,
+                    operand: 1,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            }));
+            let mut f = base_function(
+                vec![],
+                regs,
+                vec![],
+                SelectedInstructionId(3),
+                keys.return_unit,
+            );
+            f.structural = Some(target_vocabulary::LegalizedStructuralContract {
+                result: None,
+                structural_types: vec![
+                    ty(element, StructuralTypeShape::PrimitiveScalar(i64_ty())),
+                    ty(
+                        array,
+                        StructuralTypeShape::FixedArray {
+                            element,
+                            length: ArrayExtent::Literal(2),
+                        },
+                    ),
+                ]
+                .into(),
+                parameters: vec![target_vocabulary::LegalizedCallUnitParameter {
+                    semantic: StructuralParameterDeclaration {
+                        place,
+                        position: 0,
+                        structural_type: array,
+                        multiplicity,
+                        access,
+                        qualifications: vec![],
+                        projected_qualifications: vec![],
+                        additional_input_qualifications: vec![],
+                    },
+                    target: target_vocabulary::TargetStructuralParameter {
+                        place,
+                        structural_type: array,
+                        multiplicity,
+                        access,
+                        projected_qualifications: vec![],
+                        shape,
+                        placement: plan.parameters[0].clone(),
+                    },
+                }],
+                structural_places: vec![],
+                entry_claims: vec![],
+                published_service_ceiling: vec![],
+            });
+            let jump = |id| SelectedTerminator::Jump {
+                instruction: instruction(
+                    SelectedInstructionId(id),
+                    SelectedInstructionKind::Jump,
+                    row(keys.jump),
+                    &[],
+                ),
+                successor: SelectedSuccessor {
+                    role: SelectedSuccessorRole::Semantic,
+                    psi_edge: Some(EdgeId::new(u64::from(id)).unwrap()),
+                    block: SelectedBlockId(1),
+                    source_target: BlockId::new(2).unwrap(),
+                    bindings: vec![],
+                    structural_bindings: vec![],
+                    structural_case: None,
+                    work: vec![],
+                },
+            };
+            f.blocks[0].terminator = jump(3);
+            f.blocks.extend([SelectedBlock {
+                id: SelectedBlockId(1),
+                origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                instructions: loads.clone(),
+                terminator: jump(4),
+            }]);
+            f.memory_accesses.push(SelectedMemoryAccess {
+                instruction: loads[1].id,
+                origin: SelectedMemoryAccessOrigin::Block(BlockId::new(2).unwrap()),
+                place,
+                byte_offset: 0,
+                byte_count: 16,
+                role: SelectedMemoryAccessRole::ReadPlace,
+            });
+            let cfg = super::analyze_cfg(&f);
+            super::invariant_materializations::hoist(
+                &mut f,
+                &cfg,
+                keys.packed_copy_128_reg.and_then(|k| env.constraint(k)),
+            );
+            if access == StructuralAccess::SharedBorrow {
+                assert_eq!(f.blocks[0].instructions, loads[..1]);
+                assert_eq!(
+                    f.blocks[1].instructions[0].kind,
+                    SelectedInstructionKind::PackedCopy128Reg
+                );
+                assert_eq!(f.blocks[1].instructions[1], loads[2]);
+                assert_eq!(f.memory_accesses[0].instruction, loads[0].id);
+            } else {
+                assert!(f.blocks[0].instructions.is_empty());
+                assert_eq!(f.blocks[1].instructions, loads);
+            }
+        }
+    }
+}

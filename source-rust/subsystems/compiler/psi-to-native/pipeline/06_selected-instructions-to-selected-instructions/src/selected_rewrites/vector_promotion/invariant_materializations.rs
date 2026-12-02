@@ -26,7 +26,6 @@ pub(super) fn hoist(
         .filter(|row| row.role != SelectedMemoryAccessRole::ReadPlace)
         .map(|row| row.instruction)
         .collect();
-    let mut shared_reads = HashMap::new();
     let register_count = function
         .virtual_registers
         .iter()
@@ -86,6 +85,7 @@ pub(super) fn hoist(
                 }
             }
         }
+        let mut shared_reads = HashMap::new();
         let mut loaded = HashMap::new();
         let mut available = vec![false; register_count];
         let mut moved = Vec::new();
@@ -168,11 +168,11 @@ pub(super) fn hoist(
             });
         }
         function.blocks[preheader].instructions.extend(moved);
-    }
-    if !shared_reads.is_empty() {
-        for row in &mut function.memory_accesses {
-            if let Some(&read) = shared_reads.get(&row.instruction) {
-                row.instruction = read;
+        if !shared_reads.is_empty() {
+            for row in &mut function.memory_accesses {
+                if let Some(&read) = shared_reads.get(&row.instruction) {
+                    row.instruction = read;
+                }
             }
         }
     }
