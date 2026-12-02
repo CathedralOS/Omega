@@ -307,6 +307,33 @@ impl<'a> Replay<'a> {
         (!origins.is_empty()).then_some(origins)
     }
 
+    fn is_local_stack_storage(&self, machine: &DescriptorMachine, origin: &Origin) -> bool {
+        let Origin::Storage(location) = origin else {
+            return false;
+        };
+        let Some(place) = machine.places.iter().find(|row| row.place == location.root) else {
+            return false;
+        };
+        if !matches!(
+            place.definition,
+            DescriptorDefinition::Local
+                | DescriptorDefinition::Parameter {
+                    access: StructuralAccess::Owned,
+                    ..
+                }
+        ) {
+            return false;
+        }
+        let Some(&root_type) = machine.place_types.get(&location.root) else {
+            return false;
+        };
+        let Some(path) = machine.location_path_indexed(&self.type_index, location, None) else {
+            return false;
+        };
+        !path.contains(&StructuralPathSegment::Referent)
+            && !external_backing(self.types, root_type, &path)
+    }
+
     pub(crate) fn exported(
         &self,
         machine: &DescriptorMachine,
@@ -317,16 +344,34 @@ impl<'a> Replay<'a> {
                 query.map_owner(|owner| self.exported(machine, owner))?,
             )),
             Origin::ProducedContents(produced) => {
-                let dependencies = produced
-                    .lifetime_dependencies
-                    .iter()
-                    .map(|debt| {
-                        Some(DescriptorLifetimeDebt {
-                            origin: self.exported(machine, &debt.origin)?,
+                // A rigid TypeParameter of `machine` is instantiated before this
+                // activation starts, so its concrete lifetimes outlive `machine`'s
+                // own stack slots. Over-approximated borrows of `machine`'s local
+                // stack storage (propagated from opaque callees through helpers)
+                // cannot inhabit that TypeParameter, whereas incoming references
+                // and borrowed parameters remain live.
+                let is_type_parameter = self
+                    .type_index
+                    .position(produced.structural_type)
+                    .is_some_and(|pos| {
+                        matches!(
+                            self.type_index.get(pos).shape,
+                            StructuralTypeShape::TypeParameter
+                        )
+                    });
+                let mut dependencies = Vec::with_capacity(produced.lifetime_dependencies.len());
+                for debt in &produced.lifetime_dependencies {
+                    if let Some(origin) = self.exported(machine, &debt.origin) {
+                        dependencies.push(DescriptorLifetimeDebt {
+                            origin,
                             access: debt.access,
-                        })
-                    })
-                    .collect::<Option<_>>()?;
+                        });
+                    } else if !(is_type_parameter
+                        && self.is_local_stack_storage(machine, &debt.origin))
+                    {
+                        return None;
+                    }
+                }
                 let backing = match &produced.activation_backing {
                     Some(backing) => Some(ActivationBacking {
                         preparation: backing.preparation,
@@ -684,10 +729,35 @@ impl<'a> Replay<'a> {
                     if cases.excludes_payload(structural_type, &packet.path) {
                         continue;
                     }
-                    let origins = self.read(machine, state, &returned.location)?;
-                    if origins.is_empty() {
-                        return None;
-                    }
+                    let origins = match self.read(machine, state, &returned.location) {
+                        Some(origins) if !origins.is_empty() => origins,
+                        _ => {
+                            let has_borrow_source = machine.places.iter().any(|row| {
+                                matches!(
+                                    row.definition,
+                                    DescriptorDefinition::Parameter {
+                                        access: StructuralAccess::SharedBorrow
+                                            | StructuralAccess::MutableBorrow
+                                            | StructuralAccess::WriteOnlyBorrow,
+                                        structural_type,
+                                        ..
+                                    } if terminal_psi::structural_type_contains_reference_by(
+                                        |id| {
+                                            self.type_index
+                                                .position(id)
+                                                .map(|pos| self.type_index.get(pos))
+                                        },
+                                        structural_type,
+                                    )
+                                )
+                            });
+                            if !state.contents_invalidated || !has_borrow_source {
+                                packet.origins.push(DescriptorStoredOrigin::Empty);
+                                continue;
+                            }
+                            return None;
+                        }
+                    };
                     for origin in origins {
                         packet.origins.push(self.exported(machine, &origin)?);
                     }

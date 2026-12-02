@@ -540,6 +540,7 @@ mod tests {
             descriptor_cleanup: false,
             nominal_cleanup: None,
             shape,
+            has_erased_lifetimes: false,
             scalar_restriction: None,
             requires,
         }

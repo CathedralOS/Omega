@@ -26,28 +26,17 @@ impl<'t> Program<'t> {
         // An erased package can retain Resident<P, S> on its stored carrier.
         // Only hidden types bound in this exact declaration or opening can
         // justify a symbolic application when reading an ordinary machine.
-        let scoped_package = self
+        let scoped_rigid = self
             .typed
             .domain_application(domain.declaration, domain.identity)
             .filter(|application| !application.is_closed)
             .is_some_and(|application| {
-                let mut hidden = crate::source_state::SourceTypeScope::default();
-                for frame in std::iter::successors(Some(scope), |frame| frame.parent.as_deref()) {
-                    hidden.rigid_parameters.extend(
-                        frame
-                            .rigid_parameters
-                            .iter()
-                            .copied()
-                            .filter(|parameter| self.is_package_witness_symbol(*parameter)),
-                    );
-                }
-                !hidden.rigid_parameters.is_empty()
-                    && application
-                        .arguments
-                        .iter()
-                        .all(|argument| hidden.admits_argument(self.typed, *argument))
+                application
+                    .arguments
+                    .iter()
+                    .all(|argument| scope.admits_argument(self.typed, *argument))
             });
-        self.domain_theory_in_scope(id, domain, scoped_package.then_some(scope))
+        self.domain_theory_in_scope(id, domain, scoped_rigid.then_some(scope))
     }
 
     /// A generic schema quantifies its own indices. Their prepared application
@@ -85,8 +74,17 @@ impl<'t> Program<'t> {
                     });
                 application.arguments.iter().all(|argument| {
                     let retained = self.typed.normalized_type_identity(*argument);
+                    let rigid_in_scope = invariant_theory
+                        && (self.is_generic_check_form() || self.reading_schema)
+                        && matches!(
+                            self.typed.type_reference_table.type_reference(*argument),
+                            TypeReferenceNode::Named { symbol, .. }
+                                if self.typed.symbols.symbols().nodes().is_valid(*symbol)
+                                    && self.typed.symbols.get(*symbol).kind
+                                        == symbols::SymbolKind::TypeParameter
+                        );
                     retained.is_valid()
-                        && scope.admits_argument(self.typed, *argument)
+                        && (scope.admits_argument(self.typed, *argument) || rigid_in_scope)
                         && (invariant_theory
                             || scope.type_identity(self.typed, *argument) == retained)
                 })

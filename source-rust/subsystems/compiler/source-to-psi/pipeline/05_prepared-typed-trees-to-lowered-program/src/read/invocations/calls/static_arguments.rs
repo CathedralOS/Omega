@@ -496,10 +496,19 @@ impl<'t> Program<'t> {
             }
             self.packed_integer_requirement(id, target)?
         } else {
+            let mut sources = arguments.type_sources;
+            sources.extend(arguments.const_sources.iter().copied());
+            sources.extend(
+                arguments
+                    .callables
+                    .iter()
+                    .filter(|(_, argument)| argument.type_reference.is_valid())
+                    .map(|(binder, argument)| (*binder, argument.type_reference)),
+            );
             self.application(
                 id,
                 target,
-                ApplicationTypes::Machine(arguments.types, arguments.type_sources),
+                ApplicationTypes::Machine(arguments.types, sources),
             )?
         };
         let callbacks = self.callable_application_arguments(
@@ -562,6 +571,19 @@ impl<'t> Program<'t> {
                     operands.push(Expression {
                         call_context: None,
                         kind: ExpressionKind::Slot(index),
+                        result: Some(*carrier),
+                        source,
+                    });
+                    continue;
+                }
+                crate::read::applications::ValueArgument::StructuralCase { case, carrier } => {
+                    operands.push(Expression {
+                        call_context: None,
+                        kind: ExpressionKind::Case {
+                            case: *case,
+                            fields: Vec::new(),
+                            erased: Vec::new(),
+                        },
                         result: Some(*carrier),
                         source,
                     });
@@ -738,7 +760,8 @@ impl<'t> Program<'t> {
                     .into_iter()
                     .map(|argument| match argument {
                         crate::read::applications::ValueArgument::Scalar(term) => Ok(term),
-                        crate::read::applications::ValueArgument::Structural { .. } => {
+                        crate::read::applications::ValueArgument::Structural { .. }
+                        | crate::read::applications::ValueArgument::StructuralCase { .. } => {
                             Err(refuse_at(
                                 id,
                                 Unserved::Call("packed operation immediate must be a scalar"),

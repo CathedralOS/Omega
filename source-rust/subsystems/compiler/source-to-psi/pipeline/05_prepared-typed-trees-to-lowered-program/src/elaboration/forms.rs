@@ -653,8 +653,23 @@ fn prepare_form<'source>(
 ) -> Checked<PreparedProgram<'source>> {
     let mut program = read::Program::with_captures(typed, rigid, purpose, captures);
     program.publication = publication;
-    let entry = program.machine(entry)?;
-    finish_reading(
+    let entry_symbol = entry;
+    let entry = program.machine(entry_symbol)?;
+    let boundary_requirement_callable = typed
+        .owned_conformance_realization(typed.lifetime_declaration_owner(entry_symbol))
+        .and_then(|(_, row)| {
+            let req_template = typed
+                .closed_requirement_application(row.requirement)
+                .map_or(row.requirement, |closed| closed.template);
+            typed
+                .trait_machine_signature(req_template)
+                .filter(|(owner, _)| owner.is_boundary)
+                .map(|(owner, declared)| {
+                    program.witness_boundary_requirement = Some((entry, req_template));
+                    typed.trait_requirement_callable_identity_text(owner, declared)
+                })
+        });
+    let mut prepared = finish_reading(
         program,
         Some(entry),
         IdTable::default(),
@@ -662,5 +677,35 @@ fn prepare_form<'source>(
         None,
         None,
         parallel_machines,
-    )
+    )?;
+    if let Some(callable_text) = boundary_requirement_callable.filter(|text| !text.is_empty()) {
+        let mut identities = std::mem::take(&mut prepared.program.module.identities).into_builder();
+        let req_id = identities.intern(&callable_text);
+        prepared.program.module.identities = identities.build();
+        let machine_callable = prepared
+            .program
+            .module
+            .machine(entry)
+            .and_then(|m| m.declaration.as_ref())
+            .map_or(terminal_psi::TerminalIdentityIndex::ABSENT, |d| d.callable);
+        prepared.program.witness_boundary_candidates.push(
+            terminal_psi::ProviderCandidateConformance {
+                boundary: semantic_vocabulary::BoundaryMachineId::new(1).expect("nonzero"),
+                requirement_identity: req_id,
+                source_requirement_identity: req_id,
+                declaration_application: terminal_psi::TerminalIdentityIndex::ABSENT,
+                receiving_application: terminal_psi::TerminalIdentityIndex::ABSENT,
+                receiving_region_arguments: Vec::new(),
+                provider_identity: req_id,
+                provider_declaration: terminal_psi::NominalDeclarationIdentity::new(req_id),
+                candidate_identity: machine_callable,
+                source_candidate_identity: machine_callable,
+                source_candidate_package_identity: None,
+                candidate: entry,
+                signature: terminal_psi::ProviderSignature::empty(),
+                refinement: terminal_psi::ProviderRefinement::empty(),
+            },
+        );
+    }
+    Ok(prepared)
 }

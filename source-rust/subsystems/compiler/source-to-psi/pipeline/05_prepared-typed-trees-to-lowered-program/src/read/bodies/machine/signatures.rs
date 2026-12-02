@@ -90,24 +90,37 @@ impl<'t> Program<'t> {
             ));
         }
         self.read_theorem_parameters(id, machine)?;
-        if matches!(reading, Reading::GenericEntry | Reading::Alternative(_))
-            || (self.rigid && matches!(reading, Reading::Implementation))
+        if matches!(
+            reading,
+            Reading::GenericEntry | Reading::Provider | Reading::Alternative(_)
+        ) || (self.rigid && matches!(reading, Reading::Implementation))
         {
             // Definition arguments belong to this preceding scope. Keep their
             // const binders and carrier-family type binders here before adding
             // any definition frame; actual scalar input identities are still
             // allocated by const_inputs.
             let mut source = (*self.source_scope).clone();
+            source
+                .rigid_parameters
+                .extend(self.scope.iter().filter_map(|(symbol, value)| {
+                    matches!(value, ValueType::Rigid(_)).then_some(*symbol)
+                }));
             source.rigid_parameters.extend(
                 self.typed
                     .machine_type_parameters(machine)
                     .iter()
                     .filter_map(|parameter| {
-                        matches!(
+                        (matches!(
                             parameter.kind,
                             crate::source_state::data::TypeParameterKind::Const { .. }
                                 | crate::source_state::data::TypeParameterKind::Value { .. }
-                        )
+                        ) || ((matches!(reading, Reading::GenericEntry | Reading::Provider)
+                            || (self.rigid && matches!(reading, Reading::Implementation)))
+                            && matches!(
+                                parameter.kind,
+                                crate::source_state::data::TypeParameterKind::Type
+                                    | crate::source_state::data::TypeParameterKind::Machine { .. }
+                            )))
                         .then_some(parameter.symbol)
                     }),
             );

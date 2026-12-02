@@ -16,6 +16,10 @@ pub(in crate::read) enum ValueArgument {
         formal: SymbolHandle,
         carrier: ValueType,
     },
+    StructuralCase {
+        case: usize,
+        carrier: ValueType,
+    },
 }
 
 #[derive(Debug)]
@@ -231,6 +235,27 @@ impl<'source> Program<'source> {
         let unavailable = |reason| crate::read::unavailable(id, reason);
         let carrier = self.value_type(id, type_reference)?;
         let Some(scalar_type) = carrier.scalar() else {
+            if let Some(reference) = reference
+                && crate::source_state::canonical_const_carrier_is_supported(typed, type_reference)
+                && let Some(canonical) =
+                    crate::source_state::canonical_const_argument_value(typed, reference)
+                && let Some(
+                    application_identity::const_value::DecodedCanonicalConstValue::Variant {
+                        case_name,
+                        fields,
+                        ..
+                    },
+                ) = canonical.decode_encoding()
+                && fields.is_empty()
+                && let ValueType::Record(record, _, _) = carrier
+                && let Some(row) = self.records.get(record)
+                && let crate::StorageShape::Sum(cases) = &row.shape
+                && let Some(case) = cases.iter().position(|declared| {
+                    declared.identity == case_name && declared.fields.is_empty()
+                })
+            {
+                return Ok(ValueArgument::StructuralCase { case, carrier });
+            }
             let formal = match reference {
                 None => parameter,
                 Some(reference) => typed

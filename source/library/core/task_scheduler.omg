@@ -1,4 +1,6 @@
 use activation.omg;
+use never.omg;
+use option.omg;
 use reply.omg;
 use task.omg;
 
@@ -90,4 +92,174 @@ public data TaskStart<'storage, Arguments, ReadyOwner> {
         retained: @'storage mutable [u8],
         reason: |task|::StartRejection
     );
+}
+
+machine trap_task_runtime() -> |never|::Never reaches none crashes? Trap {
+    crash Trap;
+}
+
+data FixedRunAttempt<T, Arguments> {
+    case Completed(value: T);
+    case Rejected(unconsumed: Arguments);
+}
+
+machine run_fixed_worker<'back, T, Arguments, const Target: |task|::TaskWorker<Arguments, T>>(
+    job: Arguments,
+    stack: @'back mutable [u8]
+) -> T
+blocks? crashes? Trap crashes? Abort {
+    let ready: |activation|::ReadyActivation<'back, Arguments, T, Target, |task|::ActivationStorage::Fixed> =
+        match |activation|::prepare::<Arguments, T, Target, |task|::ActivationStorage::Fixed>(
+            move job,
+            stack
+        ) {
+            |activation|::ActivationPreparation::Ready { owner } -> move owner,
+            |activation|::ActivationPreparation::Rejected { arguments, retained } -> trap_task_runtime()
+        };
+    match blocks? |activation|::step_fixed_progress::<Arguments, T, Target>(move ready) {
+        |activation|::ActivationStep::Returned { value, retained } -> move value,
+        |activation|::ActivationStep::Parked { owner } -> trap_task_runtime()
+    }
+}
+
+machine try_run_fixed_worker<'back, T, Arguments, const Target: |task|::TaskWorker<Arguments, T>>(
+    job: Arguments,
+    stack: @'back mutable [u8]
+) -> FixedRunAttempt<T, Arguments>
+blocks? crashes? Trap crashes? Abort {
+    match |activation|::prepare::<Arguments, T, Target, |task|::ActivationStorage::Fixed>(
+        move job,
+        stack
+    ) {
+        |activation|::ActivationPreparation::Ready { owner } -> {
+            match blocks? |activation|::step_fixed_progress::<Arguments, T, Target>(move owner) {
+                |activation|::ActivationStep::Returned { value, retained } ->
+                    FixedRunAttempt::<T, Arguments>::Completed { value: move value },
+                |activation|::ActivationStep::Parked { .. } -> trap_task_runtime()
+            }
+        },
+        |activation|::ActivationPreparation::Rejected { arguments, retained } ->
+            FixedRunAttempt::<T, Arguments>::Rejected { unconsumed: move arguments }
+    }
+}
+
+// Selected authority issuer for `TaskRuntime`. Requires non-zero runtime and
+// context identities before qualifying a `TaskRuntimeAuthority` as `Authorized`.
+public CheckedTaskRuntimeAuthorityIssuer satisfies |task|::TaskRuntimeAuthorityIssuer {
+    machine authorize(
+        runtime: u64,
+        context: u64
+    ) -> |task|::TaskRuntimeAuthority in |task|::TaskRuntimeAuthority::Authorized
+    reaches none crashes? Trap crashes? Abort {
+        let authority: |task|::TaskRuntimeAuthority = match runtime != 0u64 && context != 0u64 {
+            true -> |task|::TaskRuntimeAuthority {
+                runtime: runtime,
+                context: context
+            },
+            false -> trap_task_runtime()
+        };
+        authority as +Authorized
+    }
+}
+
+// Selected `TaskRuntime` provider backed by fixed-stack owned activations.
+// Requires an explicit `TaskRuntimeAuthority in Authorized` on every launch and
+// rejects `ActivationStorage::Split` rather than silently substituting `Fixed`.
+public FixedTaskRuntime satisfies |task|::TaskRuntime {
+    machine start<
+        T,
+        Arguments,
+        const Target: |task|::TaskWorker<Arguments, T>,
+        const Plan: |task|::ActivationStorage
+    >(
+        authority: |task|::TaskRuntimeAuthority in |task|::TaskRuntimeAuthority::Authorized,
+        job: Arguments
+    ) -> |task|::Task<T> in |task|::Task::Live<T>
+    ensures true reaches none
+    blocks? crashes? Trap crashes? Abort {
+        let provider: u64 = authority.runtime;
+        let activation_id: u64 = authority.context;
+        let task: |task|::Task<T> = match Plan {
+            |task|::ActivationStorage::Fixed -> {
+                let mutable stack: [u8; 65536];
+                let result: T = blocks? run_fixed_worker::<T, Arguments, Target>(
+                    move job,
+                    @mutable stack[..]
+                );
+                |task|::Task::<T> {
+                    provider: provider,
+                    activation: activation_id,
+                    outcome: |option|::Optional::<|task|::TaskOutcome<T>>::Some {
+                        value: |task|::TaskOutcome::<T>::Returned { value: move result }
+                    }
+                }
+            },
+            |task|::ActivationStorage::Split -> trap_task_runtime()
+        };
+        task as +Live<T>
+    }
+
+    machine try_start<
+        T,
+        Arguments,
+        const Target: |task|::TaskWorker<Arguments, T>,
+        const Plan: |task|::ActivationStorage
+    >(
+        authority: |task|::TaskRuntimeAuthority in |task|::TaskRuntimeAuthority::Authorized,
+        job: Arguments
+    ) -> |task|::StartOutcome<T, Arguments>
+    ensures true reaches none
+    blocks? crashes? Trap crashes? Abort {
+        let provider: u64 = authority.runtime;
+        let activation_id: u64 = authority.context;
+        match Plan {
+            |task|::ActivationStorage::Fixed -> {
+                let mutable stack: [u8; 65536];
+                let attempt: FixedRunAttempt<T, Arguments> =
+                    blocks? try_run_fixed_worker::<T, Arguments, Target>(
+                        move job,
+                        @mutable stack[..]
+                    );
+                match move attempt {
+                    FixedRunAttempt::Completed { value } -> |task|::StartOutcome::<T, Arguments>::Started {
+                        task: (|task|::Task::<T> {
+                            provider: provider,
+                            activation: activation_id,
+                            outcome: |option|::Optional::<|task|::TaskOutcome<T>>::Some {
+                                value: |task|::TaskOutcome::<T>::Returned { value: move value }
+                            }
+                        }) as +Live<T>
+                    },
+                    FixedRunAttempt::Rejected { unconsumed } -> |task|::StartOutcome::<T, Arguments>::Rejected {
+                        arguments: move unconsumed,
+                        reason: |task|::StartRejection { code: -3i32 }
+                    }
+                }
+            },
+            |task|::ActivationStorage::Split -> |task|::StartOutcome::<T, Arguments>::Rejected {
+                arguments: move job,
+                reason: |task|::StartRejection { code: -2i32 }
+            }
+        }
+    }
+}
+
+// Selected `TaskLifecycle` provider matching `FixedTaskRuntime`.
+public FixedTaskLifecycle satisfies |task|::TaskLifecycle {
+    machine request_cancel<T>(task: @|task|::Task<T> in |task|::Task::Live<T>)
+    reaches none crashes? Trap crashes? Abort {
+        let _activation: u64 = task.activation;
+    }
+
+    machine finish<T>(task: |task|::Task<T> in |task|::Task::Live<T>) -> |task|::TaskOutcome<T>
+    reaches none suspends? blocks? crashes? Trap crashes? Abort {
+        let raw: |task|::Task<T> = move task as -Live<T>;
+        let |task|::Task { provider, activation, outcome } = move raw;
+        match move outcome {
+            |option|::Optional::Some { value } -> move value,
+            |option|::Optional::None -> |task|::TaskOutcome::Failed {
+                receipt: |task|::TaskFailureReceipt { provider: provider, code: -1i32 }
+            }
+        }
+    }
 }

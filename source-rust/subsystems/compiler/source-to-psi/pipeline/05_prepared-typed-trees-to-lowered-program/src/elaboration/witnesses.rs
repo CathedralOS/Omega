@@ -137,6 +137,16 @@ pub(crate) fn prepare_witness<'source>(
         expected,
     )?;
     let callee = program.implementation(implementation, declaring_trait, requirement)?;
+    let req_template = typed
+        .closed_requirement_application(requirement)
+        .map_or(requirement, |closed| closed.template);
+    let boundary_requirement_callable = typed
+        .trait_machine_signature(req_template)
+        .filter(|(owner, _)| owner.is_boundary)
+        .map(|(owner, declared)| {
+            program.witness_boundary_requirement = Some((callee, req_template));
+            typed.trait_requirement_callable_identity_text(owner, declared)
+        });
     let bodies = witness_call(&mut program, entry, callee)?;
     let scope = match summaries {
         Some(summaries) => BodyScope::UpTo {
@@ -156,6 +166,35 @@ pub(crate) fn prepare_witness<'source>(
         parallel_machines,
         scope,
     )?;
+    if let Some(callable_text) = boundary_requirement_callable.filter(|text| !text.is_empty()) {
+        let mut identities = std::mem::take(&mut prepared.program.module.identities).into_builder();
+        let req_id = identities.intern(&callable_text);
+        prepared.program.module.identities = identities.build();
+        let machine_callable = prepared
+            .program
+            .module
+            .machine(callee)
+            .and_then(|m| m.declaration.as_ref())
+            .map_or(terminal_psi::TerminalIdentityIndex::ABSENT, |d| d.callable);
+        prepared.program.witness_boundary_candidates.push(
+            terminal_psi::ProviderCandidateConformance {
+                boundary: semantic_vocabulary::BoundaryMachineId::new(1).expect("nonzero"),
+                requirement_identity: req_id,
+                source_requirement_identity: req_id,
+                declaration_application: terminal_psi::TerminalIdentityIndex::ABSENT,
+                receiving_application: terminal_psi::TerminalIdentityIndex::ABSENT,
+                receiving_region_arguments: Vec::new(),
+                provider_identity: req_id,
+                provider_declaration: terminal_psi::NominalDeclarationIdentity::new(req_id),
+                candidate_identity: machine_callable,
+                source_candidate_identity: machine_callable,
+                source_candidate_package_identity: None,
+                candidate: callee,
+                signature: terminal_psi::ProviderSignature::empty(),
+                refinement: terminal_psi::ProviderRefinement::empty(),
+            },
+        );
+    }
     if typed
         .trait_machine_signature(requirement)
         .is_some_and(|(owner, signature)| {

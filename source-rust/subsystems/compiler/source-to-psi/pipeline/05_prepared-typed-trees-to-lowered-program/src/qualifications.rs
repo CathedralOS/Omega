@@ -157,7 +157,8 @@ pub(crate) fn publish_access_plans(
                 ));
             }
             let subject = typed
-                .closed_data_definition(definition.target_type)
+                .data_application_definition(definition.target_type)
+                .or_else(|| typed.closed_data_definition(definition.target_type))
                 .ok_or_else(|| unavailable("access rules have no exact subject declaration"))?;
             let authority = crate::source_state::reflection::construction::schema_query_authority(
                 typed,
@@ -347,13 +348,57 @@ fn establishment_routes(
                 );
                 let requirement_identity = builder.intern(&callable);
                 if boundary {
+                    for row in &source.supplied {
+                        let req_template = typed
+                            .closed_requirement_application(row.requirement)
+                            .map_or(row.requirement, |closed| closed.template);
+                        if req_template == *requirement {
+                            issuers.push((row.machine, ordinal));
+                        }
+                    }
+                    if let Some((witness_machine, witness_req)) =
+                        source.witness_boundary_requirement
+                    {
+                        let req_template = typed
+                            .closed_requirement_application(witness_req)
+                            .map_or(witness_req, |closed| closed.template);
+                        if req_template == *requirement
+                            && !issuers
+                                .iter()
+                                .any(|(existing, _)| *existing == witness_machine)
+                        {
+                            issuers.push((witness_machine, ordinal));
+                        }
+                    }
+                    for (body, symbol) in source.symbols.iter() {
+                        let template = typed
+                            .executable_application_template(*symbol)
+                            .map_err(unavailable)?
+                            .unwrap_or(*symbol);
+                        if typed.machine_by_symbol(template).is_some_and(|machine| {
+                            typed
+                                .machine_trait_conformances(machine)
+                                .iter()
+                                .any(|edge| {
+                                    edge.symbol == *trait_definition
+                                        && edge.requirement_symbol == *requirement
+                                })
+                        }) && !issuers.iter().any(|(existing, _)| *existing == body)
+                        {
+                            issuers.push((body, ordinal));
+                        }
+                    }
                     retained.push(StructuralEstablishmentRoute::BoundaryRequirement {
                         declaration,
                         requirement_identity,
                     });
                 } else {
                     for (body, symbol) in source.symbols.iter() {
-                        if typed.machine_by_symbol(*symbol).is_some_and(|machine| {
+                        let template = typed
+                            .executable_application_template(*symbol)
+                            .map_err(unavailable)?
+                            .unwrap_or(*symbol);
+                        if typed.machine_by_symbol(template).is_some_and(|machine| {
                             typed
                                 .machine_trait_conformances(machine)
                                 .iter()

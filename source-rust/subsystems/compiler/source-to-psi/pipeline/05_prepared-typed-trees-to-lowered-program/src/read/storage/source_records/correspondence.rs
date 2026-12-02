@@ -249,7 +249,18 @@ impl Program<'_> {
         let source =
             terminal_check_tables::row(&self.record_sources, record, machine, Construct::Machine)?;
         let declared = self.data_type(machine, record)?;
-        let semantic = self.semantic_reference(subject, machine)?;
+        let generic_template_subject =
+            !schema.declaration().parameter_references.is_empty() && source.application.is_some();
+        let effective_subject = if generic_template_subject {
+            source
+                .application
+                .as_ref()
+                .expect("checked above")
+                .reference
+        } else {
+            subject
+        };
+        let semantic = self.semantic_reference(effective_subject, machine)?;
         let data = self
             .typed
             .data_application_definition(semantic)
@@ -260,13 +271,44 @@ impl Program<'_> {
                     "access plan subject has no retained data declaration",
                 )
             })?;
+        let template_symbol = |def: &DataDefinition| match def.generic_instance {
+            Some(origin) => match self.typed.type_reference_table.type_reference(origin) {
+                TypeReferenceNode::Generic { base_symbol, .. } => *base_symbol,
+                _ => def.symbol,
+            },
+            None => def.symbol,
+        };
+        if generic_template_subject {
+            let subject_semantic = self.semantic_reference(subject, machine)?;
+            let subject_data = self
+                .typed
+                .data_application_definition(subject_semantic)
+                .or_else(|| self.typed.closed_data_definition(subject_semantic))
+                .ok_or_else(|| {
+                    malformed(
+                        machine,
+                        "access plan subject has no retained data declaration",
+                    )
+                })?;
+            if template_symbol(subject_data) != template_symbol(data) {
+                return Err(malformed(
+                    machine,
+                    "access plan subject differs from its record application",
+                ));
+            }
+        }
+        let scope = source
+            .application
+            .as_ref()
+            .map(|application| application.scope.clone())
+            .unwrap_or_else(|| self.source_scope.clone());
         let actual = checked_source_application(
             self.typed,
             data,
-            subject,
+            effective_subject,
             semantic,
             machine,
-            self.source_scope.clone(),
+            scope,
             false,
             !self.mathematical,
         )?;
@@ -275,7 +317,7 @@ impl Program<'_> {
                 // A policy on T describes T's fields in any representation.
                 // A policy on a specific storage application still names it
                 // exactly. Paths below always use this actual record's field IDs.
-                let reference = if semantic == subject {
+                let reference = if semantic == effective_subject {
                     self.semantic_reference(retained.reference, machine)?
                 } else {
                     retained.reference
@@ -299,19 +341,26 @@ impl Program<'_> {
                 "access plan subject differs from its record application",
             ));
         }
+        let owner_symbol = if generic_template_subject {
+            template_symbol(data)
+        } else {
+            data.symbol
+        };
         let (owner, _) = crate::source_state::reflection::construction::exact_symbol_identity(
             self.typed,
-            data.symbol,
+            owner_symbol,
         )
         .map_err(|_| malformed(machine, "access schema lost its subject identity"))?;
         let application = crate::source_state::reflection::construction::schema_type_identity(
             self.typed,
-            subject,
+            effective_subject,
             data.symbol,
         )
         .map_err(|_| malformed(machine, "access schema lost its complete type application"))?;
         if schema.declaration().owner_identity != owner
-            || schema.declaration().application_identity.as_deref() != Some(application.as_str())
+            || (schema.declaration().parameter_references.is_empty()
+                && schema.declaration().application_identity.as_deref()
+                    != Some(application.as_str()))
         {
             return Err(malformed(
                 machine,

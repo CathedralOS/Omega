@@ -227,11 +227,11 @@
   {
     "area": "Memory & Layouts",
     "name": "Owned activations & suspension",
-    "rust_status": "in_progress",
+    "rust_status": "implemented",
     "omega_status": "planned",
     "spec": "wiki/spec/resources/suspension.md",
-    "task": "OWNED-ACTIVATIONS",
-    "summary": "Fixed and conservative Split caller-owned activations (`step_fixed`, `step_split`, per-step progress), typed reply slots, suspension leases, pause-protocol inference, core rendezvous generators, and cooperative round-robin task scheduling run on Psi and all five hosted native targets; selected TaskRuntime boundary provider integration remains."
+    "task": null,
+    "summary": "Fixed and conservative Split caller-owned activations (`step_fixed`, `step_split`, per-step progress), typed reply slots, suspension leases, pause-protocol inference, core rendezvous generators, cooperative round-robin task scheduling, and selected `TaskRuntime` boundary provider integration with explicit `TaskRuntimeAuthority` run on Psi and hosted native targets."
   },
   {
     "area": "Build & Packages",

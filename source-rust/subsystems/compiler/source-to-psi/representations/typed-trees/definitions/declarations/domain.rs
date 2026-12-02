@@ -1426,7 +1426,10 @@ impl Extend<symbols::SymbolHandle> for StaticArgumentClosure<'_> {
                     | symbols::SymbolKind::Local
             ) {
                 self.open |= !self.rigid_parameters.contains(&symbol)
-                    || self.program.symbols.get(symbol).kind != symbols::SymbolKind::TypeParameter;
+                    || !matches!(
+                        self.program.symbols.get(symbol).kind,
+                        symbols::SymbolKind::TypeParameter | symbols::SymbolKind::MachineParameter
+                    );
             }
         }
     }

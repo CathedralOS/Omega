@@ -168,7 +168,15 @@ fn checked_plan(
     let mut rows = Vec::with_capacity(logical.rows.len());
     let mut row_realizations = Vec::with_capacity(logical.rows.len());
     let mut row_executions = Vec::with_capacity(logical.rows.len());
-    for (method, row) in schema.surface.methods.iter().zip(&logical.rows) {
+    for row in &logical.rows {
+        let method = schema
+            .surface
+            .methods
+            .iter()
+            .find(|method| {
+                schema.surface.identity_text(method.requirement_identity) == row.requirement
+            })
+            .ok_or("logical provider row lost its declared service method")?;
         let (binding, declaration, execution) = match &row.realization {
             terminal_semantics::logical_providers::LogicalRealization::Checked(_) => (
                 ProviderBinding::CheckedAdapter {
