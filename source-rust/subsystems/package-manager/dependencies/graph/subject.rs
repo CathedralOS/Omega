@@ -63,7 +63,11 @@ impl CanonicalSourceClosureSubject {
             && self.package_navigations == other.package_navigations
             && self.package_dependency_projections == other.package_dependency_projections
             && self.dependency_requests == other.dependency_requests
-            && self.catalog_dependencies.len() == other.catalog_dependencies.len()
+            && self.same_catalog_dependencies(other)
+    }
+
+    pub(crate) fn same_catalog_dependencies(&self, other: &Self) -> bool {
+        self.catalog_dependencies.len() == other.catalog_dependencies.len()
             && self
                 .catalog_dependencies
                 .iter()

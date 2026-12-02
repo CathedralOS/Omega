@@ -10,4 +10,5 @@ mod package_domain_issuance;
 mod package_native_bindings;
 mod package_opaque_review;
 mod package_provider_review;
+mod package_root_isolation;
 mod package_service_audits;

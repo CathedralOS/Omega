@@ -177,10 +177,22 @@ impl PreparedPackageInspection<'_> {
             .map(PackageLockTarget::source);
         let context = ExternalSourceContext::derive(LOCAL_PROJECT_CONTEXT);
         if let Some(source) = source
-            && !matches!(source.root().request(), CanonicalRootSourceRequest::ExternalLocal { source_context, .. } if source_context == &context)
+            && !matches!(
+                source.root().request(),
+                CanonicalRootSourceRequest::ExternalLocal {
+                    requested_root,
+                    source_context,
+                } if requested_root
+                    == self
+                        .transaction
+                        .project_root()
+                        .as_os_str()
+                        .as_encoded_bytes()
+                    && source_context == &context
+            )
         {
             return Err(failure(
-                "accepted inspection pins belong to another source context",
+                "accepted inspection pins belong to another root request",
             ));
         }
         let acquisition = if self.transaction.options.offline {
