@@ -91,10 +91,10 @@ machine build(build: @mutable BuildPlan) {{
             (
                 "main.omg",
                 r#"use {pinned_answers}/answer.omg as answer;
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition |answer|::value() { 37u64 -> passed(), _ -> failed() }
     machine passed() {}
-    machine failed() { crash Trap; }
+    machine failed() crashes? Trap { crash Trap; }
 }"#,
             ),
         ],

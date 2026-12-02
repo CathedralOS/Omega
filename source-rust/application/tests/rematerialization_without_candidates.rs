@@ -13,17 +13,17 @@ mod project;
 
 /// A call keeps a value in a fixed view, outside the rule's victim choice.
 const CALL: &str = "machine add(a: u64, b: u64) -> u64 { a +% b }
-public machine main() crashes Trap {
+public machine main() crashes? Trap {
     let x: u64 = add(3u64, 4u64);
     transition x == 7u64 { true -> done(), false -> failed() }
     machine done() {}
-    machine failed() { crash Trap; }
+    machine failed() crashes? Trap { crash Trap; }
 }
 ";
 
 /// The immediate under pressure has one future use, not the several the rule
 /// rewrites.
-const ONE_FUTURE_USE: &str = "public machine main() crashes Trap {
+const ONE_FUTURE_USE: &str = "public machine main() crashes? Trap {
     let k: u64 = 81985529216486895u64;
     let a: u64 = k +% 3u64;
     let b: u64 = a *% k;
@@ -31,7 +31,7 @@ const ONE_FUTURE_USE: &str = "public machine main() crashes Trap {
     let d: u64 = c ^ k;
     transition d == (((81985529216486895u64 +% 3u64) *% 81985529216486895u64) +% (81985529216486895u64 +% 3u64)) ^ 81985529216486895u64 { true -> done(), false -> failed() }
     machine done() {}
-    machine failed() { crash Trap; }
+    machine failed() crashes? Trap { crash Trap; }
 }
 ";
 

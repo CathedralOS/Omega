@@ -410,13 +410,13 @@ fn zeroed_source_selects_a_path_with_an_empty_location() {
     let project = TemporaryDirectory::create("zeroed-source-path", false).unwrap();
     fs::write(
         project.path().join("build.omg"),
-        r#"machine build(plan: @mutable BuildPlan) crashes Trap {
+        r#"machine build(plan: @mutable BuildPlan) crashes? Trap {
     let mutable selection: Source;
     transition selection {
         Source::Path { location } -> chosen(plan, location),
         _ -> unexpected()
     }
-    machine chosen(plan: @mutable BuildPlan, location: @[u8]) {
+    machine chosen(plan: @mutable BuildPlan, location: @[u8]) crashes? Trap {
         transition location.length == 0 {
             true -> declare(plan),
             false -> unexpected()
@@ -425,7 +425,7 @@ fn zeroed_source_selects_a_path_with_an_empty_location() {
     machine declare(plan: @mutable BuildPlan) {
         plan.product = BuildProduct::Package { name: "zero_path" };
     }
-    machine unexpected() { crash Trap; }
+    machine unexpected() crashes? Trap { crash Trap; }
 }"#,
     )
     .unwrap();
