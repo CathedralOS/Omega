@@ -184,6 +184,7 @@ machine build(plan: @mutable BuildPlan) {{
     Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind(plan, linux_arm64::ProgramEntry, |app|::main);
     Build::bind(plan, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(plan, macos_x86_64::ProgramEntry, |app|::main);
     Build::bind(plan, windows_x86_64::ProgramEntry, |app|::main);
     Build::bind(plan, windows_arm64::ProgramEntry, |app|::main);
 }}
@@ -572,6 +573,7 @@ machine build(plan: @mutable BuildPlan) {{
     Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind(plan, linux_arm64::ProgramEntry, |app|::main);
     Build::bind(plan, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(plan, macos_x86_64::ProgramEntry, |app|::main);
     Build::bind(plan, windows_x86_64::ProgramEntry, |app|::main);
     Build::bind(plan, windows_arm64::ProgramEntry, |app|::main);
 }}
@@ -950,6 +952,7 @@ machine build(plan: @mutable BuildPlan) {{
     Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind(plan, linux_arm64::ProgramEntry, |app|::main);
     Build::bind(plan, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(plan, macos_x86_64::ProgramEntry, |app|::main);
     Build::bind(plan, windows_x86_64::ProgramEntry, |app|::main);
     Build::bind(plan, windows_arm64::ProgramEntry, |app|::main);
 }}
@@ -1336,6 +1339,7 @@ machine build(plan: @mutable BuildPlan) {{
     Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind(plan, linux_arm64::ProgramEntry, |app|::main);
     Build::bind(plan, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(plan, macos_x86_64::ProgramEntry, |app|::main);
     Build::bind(plan, windows_x86_64::ProgramEntry, |app|::main);
     Build::bind(plan, windows_arm64::ProgramEntry, |app|::main);
 }}

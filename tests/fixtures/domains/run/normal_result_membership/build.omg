@@ -12,8 +12,10 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind_native::<|app|::NativeAllocation::allocate>(builder, linux_x86_64, |binding|::ForeignBinding::DllImport { import: |binding|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "calloc", version: "GLIBC_2.2.5" } });
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
     Build::select_provider::<|app|::Service, |app|::Selected>(builder, macos_arm64);
+    Build::select_provider::<|app|::Service, |app|::Selected>(builder, macos_x86_64);
     Build::bind_native::<|app|::NativeAllocation::allocate>(builder, macos_arm64, |binding|::ForeignBinding::DllImport { import: |binding|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_calloc" } });
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
     Build::select_provider::<|app|::Service, |app|::Selected>(builder, linux_arm64);
     Build::bind_native::<|app|::NativeAllocation::allocate>(builder, linux_arm64, |binding|::ForeignBinding::DllImport { import: |binding|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "calloc", version: "GLIBC_2.17" } });
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);

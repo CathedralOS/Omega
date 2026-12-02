@@ -41,10 +41,12 @@ machine build(builder: @mutable BuildPlan) {
     Build::select_provider::<|app|::Service, |app|::Native>(builder, linux_x86_64);
     Build::select_provider::<|app|::Service, |app|::Native>(builder, linux_arm64);
     Build::select_provider::<|app|::Service, |app|::Native>(builder, macos_arm64);
+    Build::select_provider::<|app|::Service, |app|::Native>(builder, macos_x86_64);
     Build::select_provider::<|app|::Service, |app|::Native>(builder, windows_x86_64);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::entry);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::entry);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::entry);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::entry);
 }
 ";

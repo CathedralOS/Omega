@@ -156,6 +156,7 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
 }
 "#;
@@ -596,10 +597,12 @@ machine build(builder: @mutable BuildPlan) {
     Build::select_provider::<|app|::EntryClock, |app|::LocalClock>(builder, linux_x86_64);
     Build::select_provider::<|app|::EntryClock, |app|::LocalClock>(builder, linux_arm64);
     Build::select_provider::<|app|::EntryClock, |app|::LocalClock>(builder, macos_arm64);
+    Build::select_provider::<|app|::EntryClock, |app|::LocalClock>(builder, macos_x86_64);
     Build::select_provider::<|app|::EntryClock, |app|::LocalClock>(builder, windows_x86_64);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
 }
 "#;
