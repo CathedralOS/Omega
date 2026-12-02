@@ -7,9 +7,7 @@ use crate::descriptors::descriptor_results::{
 };
 use semantic_vocabulary::{BoundaryMachineId, MachineId, OperationId, PlaceId, StructuralTypeId};
 use std::collections::BTreeSet;
-use terminal_psi::{
-    OperationKind, StructuralArgument, StructuralTypeShape, TerminalAccessorKind, TerminalModule,
-};
+use terminal_psi::{OperationKind, StructuralArgument, StructuralTypeShape, TerminalModule};
 
 type OriginQuery = (
     MachineId,
@@ -86,9 +84,13 @@ impl<'a> AccessRamOriginAnalysis<'a> {
         boundary: BoundaryMachineId,
         arguments: &[StructuralArgument],
     ) -> Option<BTreeSet<AccessRamOrigin>> {
-        let [argument] = arguments else {
+        // The receiver establishes the location. An owned replacement value, when
+        // present, is a distinct argument and supplies no authority for that location.
+        let declaration = self.module.boundary_machine(boundary)?;
+        if arguments.len() != declaration.structural_parameters.len() {
             return None;
-        };
+        }
+        let argument = arguments.first()?;
         let mut accesses = self
             .module
             .access
@@ -100,18 +102,12 @@ impl<'a> AccessRamOriginAnalysis<'a> {
                         .operations
                         .iter()
                         .filter(move |operation| operation.boundary == boundary)
-                        .map(move |operation| (plan, field, operation.kind))
+                        .map(move |_| (plan, field))
                 })
             });
-        let (Some((plan, field, kind)), None) = (accesses.next(), accesses.next()) else {
+        let (Some((plan, field)), None) = (accesses.next(), accesses.next()) else {
             return None;
         };
-        if !matches!(
-            kind,
-            TerminalAccessorKind::Read | TerminalAccessorKind::Write
-        ) {
-            return None;
-        }
         let current = self.module.machine(machine)?;
         let root = current
             .structural_places
@@ -158,7 +154,6 @@ impl<'a> AccessRamOriginAnalysis<'a> {
                     &argument.path[prefix_length..],
                     None,
                 )?;
-                let declaration = self.module.boundary_machine(boundary)?;
                 if declaration.structural_parameters.first()?.structural_type
                     != leaf.structural_type
                 {

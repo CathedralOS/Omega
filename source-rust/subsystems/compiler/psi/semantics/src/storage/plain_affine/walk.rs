@@ -273,12 +273,18 @@ pub(super) fn walk(
     // An empty-domain observation needs an actual initialized value even
     // when it has no scalar leaves. Follow its producers and copies through
     // the same region transfer, without converting copies into affine moves.
-    let observe_copyable = machine.blocks.iter().any(|block| {
-        matches!(
-            block.terminator,
-            terminal_psi::Terminator::EliminateEmpty { .. }
-        )
+    let placed_transfers = module.is_some_and(|module| {
+        machine
+            .operations()
+            .any(|operation| placed::needs_custody(module, operation))
     });
+    let observe_copyable = placed_transfers
+        || machine.blocks.iter().any(|block| {
+            matches!(
+                block.terminator,
+                terminal_psi::Terminator::EliminateEmpty { .. }
+            )
+        });
     let mut roots = Vec::with_capacity(machine.structural_places.len());
     let mut copyable_owned_roots = IdSet::new();
     for place in &machine.structural_places {
@@ -517,18 +523,20 @@ pub(super) fn walk(
     if first >= machine.blocks.len() {
         return Err(Error::malformed("entry block is outside the machine"));
     }
-    let needs_backing = roots.iter().flatten().any(|root| {
-        terminal_psi::structural_type_contains_reference_by(
-            |id| types.iter().find(|declaration| declaration.id == id),
-            root.structural_type,
-        )
-    }) || machine.operations().any(|operation| {
-        matches!(
-            &operation.kind,
-            terminal_psi::OperationKind::MoveStructuralField { path, .. }
-                if path.contains(&StructuralPathSegment::Referent)
-        )
-    });
+    let needs_backing = placed_transfers
+        || roots.iter().flatten().any(|root| {
+            terminal_psi::structural_type_contains_reference_by(
+                |id| types.iter().find(|declaration| declaration.id == id),
+                root.structural_type,
+            )
+        })
+        || machine.operations().any(|operation| {
+            matches!(
+                &operation.kind,
+                terminal_psi::OperationKind::MoveStructuralField { path, .. }
+                    if path.contains(&StructuralPathSegment::Referent)
+            )
+        });
     // The active case determines which payload needs cleanup, even when
     // the type contains no references. Ordinary type-wide cleanup needs no
     // additional flow. Captured homes and reference backing remain separate.
@@ -609,7 +617,7 @@ pub(super) fn walk(
         let graph = reference_graph
             .find(machine.id)
             .ok_or(Error::malformed("reference storage lost its machine graph"))?;
-        reference_backing_uses(types, graph, references, reference_candidates)?
+        reference_backing_uses(machine, types, graph, references, reference_candidates)?
     } else {
         Default::default()
     };
@@ -663,6 +671,8 @@ pub(super) fn walk(
         compute_must_execute_completion_effect(machine, first)?
     };
     let mut analysis = Analysis {
+        placed_transfers,
+        resolving_formations: Vec::new(),
         module,
         fences: walks.map(MachineAffine::fences),
         types,

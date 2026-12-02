@@ -341,8 +341,16 @@ field!(
                 bytes.id(field.source_field);
                 bytes.u64(field.byte_offset);
                 bytes.u16(field.transfer_width_bits);
-                encode_scalar_type(bytes, field.logical_scalar);
-                encode_scalar_type(bytes, field.stored_scalar);
+                match field.codec {
+                    terminal_psi::AccessRamFieldCodec::Scalar { logical, stored } => {
+                        encode_scalar_type(bytes, logical);
+                        encode_scalar_type(bytes, stored);
+                    }
+                    terminal_psi::AccessRamFieldCodec::Structural(structural_type) => {
+                        bytes.u8(0xff);
+                        bytes.id(structural_type);
+                    }
+                }
             });
         }
         abstract_operations::AccessReferenceBacking::Resident(resident) => {

@@ -76,7 +76,7 @@ pub(crate) use lifecycles::{
     subtree_leaves, window_descriptors, window_storage,
 };
 pub(crate) use projection::{
-    access_source, contains_reference, leaf_paths, leaf_referent, leaf_type,
+    access_source, contains_reference, direct_storage_type, leaf_paths, leaf_referent, leaf_type,
     reference_call_argument, reference_source_type, referent, referent_projection,
     window_projection,
 };

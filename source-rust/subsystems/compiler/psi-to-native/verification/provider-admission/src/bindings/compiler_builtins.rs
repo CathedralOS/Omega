@@ -337,7 +337,10 @@ pub(crate) fn settle_compiler_builtins<'request>(
                 if demand.placement_commitment != placement_commitment
                     || demand.access_slot != access_slot
                     || demand.operation != operation
-                    || operation == TerminalAccessorKind::Take
+                    || (matches!(
+                        operation,
+                        TerminalAccessorKind::Take | TerminalAccessorKind::Swap
+                    ) && !demand.uses_stable_observation())
                     || native_intrinsics::compiler_accessor_scalar_contract_identity(
                         provider.semantic_schema().identity_digest(),
                         placement_commitment,
@@ -346,7 +349,7 @@ pub(crate) fn settle_compiler_builtins<'request>(
                     ) != contract
                 {
                     return Err(vec![Diagnostic::error(
-                        "placed scalar execution substituted its sealed operation or requested unsupported destructive take",
+                        "placed access substituted its sealed operation or requested a custody transfer on non-stable storage",
                     ).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)]);
                 }
                 target_vocabulary::AccessorScalarAccessRealization { contract, demand }.into()
@@ -543,6 +546,7 @@ pub(crate) fn access_operation(operation: TerminalAccessorKind) -> CompilerAcces
         TerminalAccessorKind::Read => CompilerAccessorScalarOperation::Read,
         TerminalAccessorKind::Take => CompilerAccessorScalarOperation::Take,
         TerminalAccessorKind::Write => CompilerAccessorScalarOperation::Write,
+        TerminalAccessorKind::Swap => CompilerAccessorScalarOperation::Swap,
     }
 }
 
@@ -551,11 +555,6 @@ pub(crate) fn validate_accessor_container_completeness(
     demand: &AccessorScalarBoundaryDemand,
 ) -> Result<(), String> {
     let module = closed.module();
-    let closed_scalar = closed
-        .closed_types()
-        .scalar(demand.scalar)
-        .map_err(|cause| format!("placed scalar descriptor is not retained: {cause}"))?;
-    let (_, logical_bits) = primitive_access_carrier(closed_scalar)?;
     let placement = module
         .access
         .access_view_plans
@@ -569,6 +568,28 @@ pub(crate) fn validate_accessor_container_completeness(
         .entries()
         .get(demand.access_slot as usize)
         .ok_or_else(|| "placed scalar access slot is absent from its access plan".to_owned())?;
+    if let terminal_psi::AccessorValue::Structural(ty) = demand.value {
+        let extent =
+            terminal_semantics::reference_storage_layout(module.types.structural_types.iter(), ty);
+        let region = placement.placement.access().field_region(entry.key());
+        if demand.uses_stable_observation()
+            && let (Some((bytes, alignment)), Some(region)) = (extent, region)
+            && bytes == region.byte_length()
+            && region.byte_alignment() >= alignment
+            && region.transfer_width_bits() == demand.transfer_width_bits
+        {
+            return Ok(());
+        }
+        return Err("placed aggregate access requires a complete stable field region with the value's storage extent and alignment".to_owned());
+    }
+    let terminal_psi::AccessorValue::Scalar(scalar) = demand.value else {
+        return Err("placed scalar access requires a scalar field".to_owned());
+    };
+    let closed_scalar = closed
+        .closed_types()
+        .scalar(scalar)
+        .map_err(|cause| format!("placed scalar descriptor is not retained: {cause}"))?;
+    let (_, logical_bits) = primitive_access_carrier(closed_scalar)?;
     let descriptor = placement.placement.access().field_descriptor(entry.key());
     let complete = if let Some(descriptor) = descriptor {
         matches!(descriptor.logical_extent().fragments(), [fragment]
@@ -601,10 +622,6 @@ fn validate_access_schema(
         "placed scalar selected schema does not match its Terminal signature and effects".to_owned()
     };
     let module = closed.module();
-    let closed_scalar = closed
-        .closed_types()
-        .scalar(demand.scalar)
-        .map_err(|cause| format!("placed scalar descriptor is not retained: {cause}"))?;
     let [method] = schema.declaration.methods.as_slice() else {
         return Err(invalid());
     };
@@ -622,14 +639,32 @@ fn validate_access_schema(
         StructuralAccess::MutableBorrow => "ref-mut",
         _ => return Err(invalid()),
     };
-    let (scalar, _) = primitive_access_carrier(closed_scalar)?;
+    let value = match demand.value {
+        terminal_psi::AccessorValue::Structural(ty) => module
+            .structural_type(ty)
+            .and_then(|declaration| module.identities.text(declaration.identity))
+            .filter(|identity| !identity.is_empty())
+            .ok_or_else(invalid)?
+            .to_owned(),
+        terminal_psi::AccessorValue::Scalar(ty) => {
+            let scalar = closed
+                .closed_types()
+                .scalar(ty)
+                .map_err(|cause| format!("placed scalar descriptor is not retained: {cause}"))?;
+            primitive_access_carrier(scalar)?.0
+        }
+    };
     let mut parameters = vec![format!("{borrow}({accessor})")];
     let name = match demand.operation {
         TerminalAccessorKind::Read => "read",
         TerminalAccessorKind::Take => "take",
         TerminalAccessorKind::Write => {
-            parameters.push(scalar.clone());
+            parameters.push(value.clone());
             "write"
+        }
+        TerminalAccessorKind::Swap => {
+            parameters.push(value.clone());
+            "swap"
         }
     };
     let has_result = demand.operation != TerminalAccessorKind::Write;
@@ -660,7 +695,7 @@ fn validate_access_schema(
                 .declaration
                 .identities
                 .text(method.result_type_identity)
-                != scalar
+                != value
         } else {
             method.result_type_identity != Default::default()
         }

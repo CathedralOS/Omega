@@ -824,11 +824,74 @@ impl<'t> Program<'t> {
                 invocation.selection,
                 invocation.binding,
             )?;
+            self.visible_to(id, packed_target)?;
+            // Authenticate the two declared type arguments before the issued
+            // receiver supplies the concrete accessor identity for this field.
+            let bindings = self.application_bindings(
+                id,
+                self.machine_symbol(id)?,
+                packed_target,
+                invocation.application,
+                invocation.authored_arguments,
+            )?;
+            let invalid = || {
+                crate::reject(
+                    id,
+                    source,
+                    "placed accessor requires Accessor<Value> and its exact value type",
+                )
+            };
+            let [receiver, value] = bindings.parameters.as_array().ok_or_else(invalid)?;
+            let bound_type = |symbol| match bindings.bindings.get(&symbol)?.value {
+                crate::source_state::static_applications::StaticMachineBindingValue::Type(
+                    reference,
+                ) => Some(reference),
+                _ => None,
+            };
+            let mut receiver_type = bound_type(receiver.symbol).ok_or_else(invalid)?;
+            if let crate::source_state::types::TypeReferenceNode::Named { symbol, .. } = self
+                .typed
+                .type_reference_table
+                .type_reference(receiver_type)
+            {
+                receiver_type = self
+                    .typed
+                    .unique_data_definition_by_symbol(*symbol)
+                    .and_then(|row| row.generic_instance)
+                    .ok_or_else(invalid)?;
+            }
+            let value_type = bound_type(value.symbol).ok_or_else(invalid)?;
+            let crate::source_state::types::TypeReferenceNode::Generic {
+                base_symbol,
+                arguments,
+                ..
+            } = self
+                .typed
+                .type_reference_table
+                .type_reference(receiver_type)
+            else {
+                return Err(invalid());
+            };
+            let [element] = self
+                .typed
+                .type_reference_table
+                .type_reference_handles(*arguments)
+            else {
+                return Err(invalid());
+            };
+            if self.typed.symbols.sealed_intrinsic(*base_symbol)
+                != Some(language_core::sealed_intrinsics::SealedIntrinsic::PlacedAccessorTemplate)
+                || self.typed.normalized_type_identity(*element)
+                    != self.typed.normalized_type_identity(value_type)
+            {
+                return Err(invalid());
+            }
+            let declared_value = self.value_type(id, value_type)?;
             let expr = self.accessor_primitive_call(
                 id,
                 slots,
                 primitive,
-                packed_target,
+                declared_value,
                 invocation.arguments,
                 source,
             )?;

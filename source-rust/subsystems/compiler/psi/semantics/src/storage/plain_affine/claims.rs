@@ -886,6 +886,89 @@ impl<'types> Flow<'types> {
                 .insert(site, state.live().cloned().collect::<Vec<_>>());
         }
     }
+    /// A sealed stable accessor only transports existing local custody. A
+    /// borrowed input introduces its resident claims into this activation
+    /// using the same names as an ordinary move out of an exclusive input.
+    pub(super) fn placed(
+        &mut self,
+        state: &mut ClaimsState,
+        operation: &Operation,
+        kind: terminal_psi::TerminalAccessorKind,
+        resident: &StructuralArgument,
+        incoming: bool,
+        settled: bool,
+    ) -> Result<(), Error> {
+        use terminal_psi::TerminalAccessorKind as Kind;
+        let site = InvocationSite::Operation(operation.id);
+        self.snapshot(site, state, settled);
+        let place = resident.place;
+        let path = &resident.path;
+        if matches!(kind, Kind::Take | Kind::Swap)
+            && let Some(result) = operation.result.as_structural()
+        {
+            if incoming {
+                for binding in self.fresh_result(operation.id).unwrap_or_default() {
+                    state.put(ClaimLocation {
+                        identity: binding.claim,
+                        place: result.place,
+                        path: binding.path.clone(),
+                    })?;
+                }
+            } else if state.at(place).next().is_some() {
+                Self::relocate(state, resident, result.place, &[])?;
+            }
+        } else if state.at(place).any(|claim| claim.path.starts_with(path)) {
+            return Err(Error::unsupported(
+                "stable access would copy or discard a resident logical claim",
+            ));
+        }
+        let mut receipts = Vec::new();
+        for (ordinal, replacement) in terminal_psi::call_structural_arguments(&operation.kind)
+            .iter()
+            .enumerate()
+            .skip(1)
+        {
+            for mut claim in state.take(replacement)? {
+                receipts.push(CompletionReceipt {
+                    claim: claim.identity,
+                    argument_index: u32::try_from(ordinal)
+                        .map_err(|_| Error::malformed("stable operand ordinal overflows"))?,
+                    path: claim.path.clone(),
+                });
+                if !incoming {
+                    if path.iter().any(|part| {
+                        !matches!(part, Path::Field(_) | Path::Case(_) | Path::FixedIndex(_))
+                    }) {
+                        return Err(Error::unsupported(
+                            "stable claim transport requires an exact inline path",
+                        ));
+                    }
+                    let mut receiving = path.to_vec();
+                    receiving.extend(claim.path);
+                    claim.path = receiving;
+                    claim.place = place;
+                    state.put(claim)?;
+                }
+            }
+        }
+        receipts.sort_by_key(|row| row.claim);
+        let Op::BoundaryCall {
+            completion_receipts,
+            ..
+        } = &operation.kind
+        else {
+            return Err(Error::malformed("stable accessor requires a boundary call"));
+        };
+        if self.mode == Mode::Verify && completion_receipts != &receipts {
+            return Err(Error::malformed(
+                "stable completion receipts differ from exact replacement custody",
+            ));
+        }
+        if settled {
+            self.plan.completion_receipts.insert(site, receipts);
+        }
+        self.record_result(operation, state)
+    }
     pub fn operation(
         &mut self,
         state: &mut ClaimsState,

@@ -62,11 +62,11 @@ pub(crate) mod access_fields_validation {
                 if !permissions.any()
                     || permissions.atomic.any()
                     || observation == ObservationModel::Atomic
-                    || (observation == ObservationModel::Stable && permissions.take)
-                    || (permissions.read && permissions.take)
+                    || (observation == ObservationModel::External
+                        && (permissions.swap || (permissions.read && permissions.take)))
                 {
                     return Err(AccessPlanDiagnostic(format!(
-                        "structural field `{}` requires nonempty Stable read/write or External read/take/write permissions, with at most one read behavior",
+                        "structural field `{}` requires nonempty Stable operations or External read/take/write permissions with at most one read behavior",
                         entry.field
                     )));
                 }
@@ -338,11 +338,11 @@ pub(crate) mod access_fields_validation {
             }
             FieldAccess::Stable {
                 transfer_width_bits,
-                read,
-                write,
+                operations,
                 exposure,
             } => {
-                if !read && !write {
+                let permissions = AccessPermissions::from(operations);
+                if !permissions.any() {
                     return Err(AccessPlanDiagnostic(format!(
                         "stable field `{}` exposes no operation; use Inaccessible",
                         entry.field
@@ -351,11 +351,7 @@ pub(crate) mod access_fields_validation {
                 ValidatedEntryPolicy {
                     transfer_width_bits,
                     observation: ObservationModel::Stable,
-                    permissions: AccessPermissions {
-                        read,
-                        write,
-                        ..AccessPermissions::default()
-                    },
+                    permissions,
                     exposure,
                 }
             }
@@ -620,19 +616,19 @@ pub(crate) mod normalized_identities {
                 encoder.byte(*observation as u8);
                 encoder.byte(u8::from(permissions.read));
                 encoder.byte(u8::from(permissions.take));
-                encoder.byte(u8::from(permissions.write));
+                encoder.byte(permissions.ordinary().stored_flags()[1]);
                 encoder.exposure(*exposure);
             }
             FieldAccess::Stable {
                 transfer_width_bits,
-                read,
-                write,
+                operations,
                 exposure,
             } => {
                 encoder.byte(1);
                 encoder.u64(u64::from(*transfer_width_bits));
-                encoder.byte(u8::from(*read));
-                encoder.byte(u8::from(*write));
+                let [reads, writes] = operations.stored_flags();
+                encoder.byte(reads);
+                encoder.byte(writes);
                 encoder.exposure(*exposure);
             }
             FieldAccess::External {

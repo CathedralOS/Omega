@@ -20,7 +20,7 @@ use semantic_vocabulary::MachineId;
 use terminal_check_tables::{Checked, Construct};
 use terminal_psi::StructuralAccess;
 
-use crate::body::{ExpressionKind, Qualification, Statement, ValueType};
+use crate::body::{ExpressionKind, Statement, ValueType};
 use crate::read::authority::Access;
 use crate::read::references::reference_access_violation;
 use crate::read::{Program, Slot};
@@ -331,8 +331,7 @@ impl Program<'_> {
                         language_core::ReferenceAccess::WriteOnly,
                         source,
                     )?;
-                    let value_expected =
-                        ValueType::Scalar(accessor.leaf_scalar, Qualification::NONE);
+                    let value_expected = accessor.value;
                     let value =
                         self.expression(id, slots, assignment.value, Some(value_expected))?;
                     if !value.diverges() && !self.agrees(value.result, Some(value_expected)) {

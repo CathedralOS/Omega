@@ -98,6 +98,79 @@ impl<'a> Analysis<'a> {
                     return Ok(WindowBacking::Alternatives(homes));
                 }
             };
+        if self.placed_transfers
+            && family.iter().any(|origin| {
+                matches!(
+                    origin,
+                    crate::descriptor_results::DescriptorCallOrigin::AccessFormation { .. }
+                )
+            })
+        {
+            if family.iter().all(|origin| matches!(origin,
+                crate::descriptor_results::DescriptorCallOrigin::AccessFormation { projection, .. }
+                    if projection.is_resident_extent_view()
+            )) {
+                return Ok(WindowBacking::Resident);
+            }
+            let mut targets = Vec::new();
+            let unique = family.len() == 1;
+            for origin in family {
+                let crate::descriptor_results::DescriptorCallOrigin::AccessFormation {
+                    machine: origin_machine,
+                    operation,
+                    projection,
+                    ..
+                } = origin
+                else {
+                    return Err(unresolved());
+                };
+                let Some((block, at, source)) = body.blocks.iter().find_map(|block| {
+                    block
+                        .operations
+                        .iter()
+                        .enumerate()
+                        .find_map(|(at, op)| match &op.kind {
+                            terminal_psi::OperationKind::EstablishAccessReference {
+                                source,
+                                resident: None,
+                            } if origin_machine == machine && op.id == operation => {
+                                Some((block.id, at, source))
+                            }
+                            _ => None,
+                        })
+                }) else {
+                    // A resident extent names remote storage, never the fields of
+                    // the extent descriptor. It cannot supply a local vacancy.
+                    if restoring_reference.is_some() {
+                        continue;
+                    }
+                    return Err(unresolved());
+                };
+                if self.resolving_formations.contains(&operation) {
+                    return Err(unresolved());
+                }
+                let mut suffix = projection.captured_storage_path().ok_or_else(unresolved)?;
+                suffix.extend_from_slice(trailing_path);
+                let at = u32::try_from(at)
+                    .map_err(|_| Error::malformed("access formation position overflows"))?;
+                let used_at = self.position.replace((block, at));
+                self.resolving_formations.push(operation);
+                let backing = self.backings(state, source.place, &source.path, site, None);
+                self.resolving_formations.pop();
+                self.position = used_at;
+                let backing = backing?;
+                let exact = matches!(backing, WindowBacking::Exact(_));
+                for (owner, path) in backing.targets() {
+                    let mut path = path.clone();
+                    path.extend_from_slice(&suffix);
+                    targets.push((*owner, path));
+                }
+                if unique && exact {
+                    return Ok(WindowBacking::Exact(targets.pop().ok_or_else(unresolved)?));
+                }
+            }
+            return Ok(WindowBacking::Alternatives(targets));
+        }
         family
             .into_iter()
             .filter_map(|origin| {
@@ -152,7 +225,7 @@ impl<'a> Analysis<'a> {
     ) -> Result<(PlaceId, Vec<StructuralPathSegment>), Error> {
         match self.backings(state, root, path, site, None)? {
             WindowBacking::Exact(target) => Ok(target),
-            WindowBacking::Alternatives(_) => Err(Error::unsupported(
+            WindowBacking::Resident | WindowBacking::Alternatives(_) => Err(Error::unsupported(
                 "a borrowed window has no exact live backing correspondence",
             )),
         }
@@ -357,6 +430,24 @@ impl<'a> Analysis<'a> {
         Ok((static_path(&array), false))
     }
 
+    pub(super) fn path_available(
+        &mut self,
+        state: &State,
+        place: PlaceId,
+        path: &[AffineSegment],
+    ) -> Result<bool, Error> {
+        if self.root(place)?.is_none() {
+            return Ok(true);
+        }
+        let block = self.position.map(|(block, _)| block);
+        let mut rel = Self::relation_fn(&mut self.index_relations, self.body, block);
+        Ok(state
+            .regions
+            .get(index(place.get())?)
+            .and_then(Option::as_ref)
+            .is_some_and(|region| region.available_with(path, &mut rel)))
+    }
+
     pub(super) fn read(
         &mut self,
         state: &State,
@@ -364,19 +455,8 @@ impl<'a> Analysis<'a> {
         path: &[AffineSegment],
         site: Site,
     ) -> Result<(), Error> {
-        if self.root(place)?.is_none() {
-            return Ok(());
-        }
-        let block = self.position.map(|(block, _)| block);
-        let ok = {
-            let mut rel = Self::relation_fn(&mut self.index_relations, self.body, block);
-            state
-                .regions
-                .get(index(place.get())?)
-                .and_then(Option::as_ref)
-                .is_some_and(|region| region.available_with(path, &mut rel))
-        };
-        self.record_read_result(place, site, ok)
+        let available = self.path_available(state, place, path)?;
+        self.record_read_result(place, site, available)
     }
 
     pub(super) fn read_available(

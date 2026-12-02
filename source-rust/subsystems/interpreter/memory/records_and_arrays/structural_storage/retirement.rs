@@ -265,20 +265,22 @@ impl TerminalExecution<'_> {
             || super::cells(&self.structural_element_view_fields, root)
                 .next()
                 .is_some()
-            || super::cells(&self.structural_primitive_storage, root).any(|(_, cell)| {
-                matches!(
-                    cell,
-                    crate::storage::scalar_storage::ScalarCell::Resident { .. }
-                )
-            })
-            || super::cells(&self.structural_scalar_fields, root).any(|(_, cell)| {
-                matches!(
-                    cell,
-                    crate::storage::scalar_storage::ScalarCell::Resident { .. }
-                )
-            })
-            || super::cells(&self.structural_byte_storage, root)
-                .any(|(_, array)| array.has_residents())
+            || self.contains_resident_cells(root)
+    }
+
+    pub(crate) fn contains_resident_cells(&self, root: &StructuralRuntimePlace) -> bool {
+        super::cells(&self.structural_primitive_storage, root).any(|(_, cell)| {
+            matches!(
+                cell,
+                crate::storage::scalar_storage::ScalarCell::Resident { .. }
+            )
+        }) || super::cells(&self.structural_scalar_fields, root).any(|(_, cell)| {
+            matches!(
+                cell,
+                crate::storage::scalar_storage::ScalarCell::Resident { .. }
+            )
+        }) || super::cells(&self.structural_byte_storage, root)
+            .any(|(_, array)| array.has_residents())
     }
 
     pub(crate) fn queue_retired_descriptor_home(&mut self, root: StructuralRuntimePlace) {
