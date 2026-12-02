@@ -626,8 +626,8 @@ impl<'t> Program<'t> {
 
 /// Arguments run left to right, but this lowering forms loans together at
 /// the call. An argument read or newly evaluated selector that touches
-/// storage this call lends is refused, including reads before the loan,
-/// until loan timing is represented.
+/// storage this call lends is refused unless an owned copy finishes before
+/// the overlapping loan forms. Its independent home fixes the evaluation order.
 ///
 /// Storage is judged by field path, not by root (AGENTS.md rule 3), with
 /// the checker's own relation (`place_paths::may_overlap`, which
