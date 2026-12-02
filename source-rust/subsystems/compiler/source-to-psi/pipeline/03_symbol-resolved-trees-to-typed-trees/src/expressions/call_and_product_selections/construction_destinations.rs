@@ -825,6 +825,21 @@ impl<'a> DestinationPreparation<'a> {
                 Some(destination),
                 &mut self.mutated_expressions,
             )?;
+            let operand_destinations =
+                self.calls
+                    .operand_destinations(program, value, Some(destination))?;
+            let mut landed_operand = false;
+            for (argument, expected, owner) in operand_destinations {
+                landed_operand |= self.land_one(program, argument, expected, owner)?;
+            }
+            if landed_operand {
+                self.calls.select(
+                    program,
+                    value,
+                    Some(destination),
+                    &mut self.mutated_expressions,
+                )?;
+            }
             return Ok(true);
         }
         if let Some(dispatch) = program.expression_table.match_node(value) {

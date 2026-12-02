@@ -4,7 +4,9 @@ use super::{
     Diagnostic, FixedArrayLength, SymbolHandle, TypeReferenceHandle, TypeReferenceNode, TypedTrees,
     integer_argument,
 };
+use crate::source_state::expression::ExpressionNode;
 use crate::source_state::signature::{StateParameter, StateSignature};
+use crate::source_state::types::TypeConstraintNode;
 
 /// The same input and result positions determine type arguments whether the
 /// operand is a machine declaration or an already-typed callable value.
@@ -43,6 +45,73 @@ pub(super) fn unify(
         match (types.type_reference(formal), types.type_reference(actual)) {
             (TypeReferenceNode::Named { symbol, .. }, _) => {
                 bind(program, *symbol, actual, parameters, inferred)?;
+            }
+            (TypeReferenceNode::ConstExpression(expression), _) => {
+                if let ExpressionNode::Name(path) = program.expression_table.expression(*expression)
+                    && let Some(symbol) = path.resolved_symbol()
+                {
+                    bind(program, symbol, actual, parameters, inferred)?;
+                }
+            }
+            (
+                TypeReferenceNode::Constrained {
+                    base_type: formal_base,
+                    constraints: formal_constraints,
+                },
+                TypeReferenceNode::Constrained {
+                    base_type: actual_base,
+                    constraints: actual_constraints,
+                },
+            ) => {
+                pending.push((*formal_base, *actual_base));
+                let formal_domains: Vec<(SymbolHandle, Vec<TypeReferenceHandle>)> = types
+                    .constraints(*formal_constraints)
+                    .iter()
+                    .filter_map(|constraint| match constraint {
+                        TypeConstraintNode::Domain(domain) if domain.symbol.is_valid() => {
+                            Some((domain.symbol, domain.arguments.clone()))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                let actual_domains: Vec<(SymbolHandle, Vec<TypeReferenceHandle>)> = types
+                    .constraints(*actual_constraints)
+                    .iter()
+                    .filter_map(|constraint| match constraint {
+                        TypeConstraintNode::Domain(domain) if domain.symbol.is_valid() => {
+                            Some((domain.symbol, domain.arguments.clone()))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                // Two applications of the same domain form an unordered set;
+                // match domain indices only when both sides carry a unique
+                // application of that domain family.
+                for (formal_symbol, formal_args) in &formal_domains {
+                    if formal_domains
+                        .iter()
+                        .filter(|(symbol, _)| symbol == formal_symbol)
+                        .count()
+                        != 1
+                    {
+                        continue;
+                    }
+                    let mut matching = actual_domains
+                        .iter()
+                        .filter(|(symbol, _)| symbol == formal_symbol);
+                    let (Some((_, actual_args)), None) = (matching.next(), matching.next()) else {
+                        continue;
+                    };
+                    if formal_args.len() == actual_args.len() {
+                        pending.extend(
+                            formal_args
+                                .iter()
+                                .copied()
+                                .zip(actual_args.iter().copied())
+                                .rev(),
+                        );
+                    }
+                }
             }
             (
                 TypeReferenceNode::Generic {

@@ -374,7 +374,11 @@ fn desugar_generic_data_instances_in(
         }
     }
 
-    let declarations = work.declarations(syntax);
+    let declarations = if domain.declarations.is_empty() && !synthesized.is_empty() {
+        syntax.root_item_handles().to_vec()
+    } else {
+        work.declarations(syntax)
+    };
     relabel_closed_data_uses_in_constants(syntax, &synthesized, selection, &declarations);
     relabel_closed_data_uses_in_exact_assignments(syntax, &synthesized, selection, &declarations);
     relabel_closed_data_uses_in_exact_calls_and_returns(

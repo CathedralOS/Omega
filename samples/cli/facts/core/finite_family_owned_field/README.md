@@ -1,6 +1,6 @@
 # Read a field owned by a selected method's input
 
-Owning task: **FINITE-GENERIC-DISPATCH** in [TASKS.md](../../../../../TASKS.md), specifically structural field reads rooted in entry content claims.
+Governing spec: [generics](../../../../../wiki/spec/language/generics.md#finite-specialization-boundary), specifically structural field reads rooted in entry content claims.
 
 Fact: A finite-family call reads the original nested scalar beneath its owned input's content claim.
 

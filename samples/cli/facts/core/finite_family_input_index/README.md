@@ -4,7 +4,7 @@ These programs select a function at runtime, then pass its result through calls,
 storage and state transitions. The result must retain the captured value of the
 ordinary `limit` argument. Its payload remains 7.
 
-Owning tasks: Build-owned target selection and **FINITE-GENERIC-DISPATCH**
+Owning tasks: Build-owned target selection and finite generic dispatch
 in [TASKS.md](../../../../../TASKS.md).
 
 A finite-family result retains the captured ordinary input index through selection, forwarding and storage, and its payload remains 7.

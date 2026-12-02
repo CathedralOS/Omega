@@ -8,7 +8,7 @@ The explicit count stays fixed during inference. Passing the same three
 elements to `Bytes::last::<4u64>` must fail at the argument.
 
 This example exercises generic argument inference and Build's selection of a
-named implementation under **MODULE-NAMESPACE-RESOLUTION**.
+named implementation under generics.
 [Task](../../../../../TASKS.md) · [Generic arguments](../../../../../wiki/spec/language/generics.md) · [Provider selection](../../../../../wiki/spec/build/provider_selection.md)
 
 ## Programs

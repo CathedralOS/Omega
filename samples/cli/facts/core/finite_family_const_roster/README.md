@@ -1,6 +1,6 @@
 # Runtime selection before a const-only method
 
-Owning task: **FINITE-GENERIC-DISPATCH** in [TASKS.md](../../../../../TASKS.md).
+Governing spec: [generics](../../../../../wiki/spec/language/generics.md#finite-specialization-boundary).
 
 Fact: A runtime-selected family calls its const-only method through the declared width list, retains its required target call, and returns the selected row's value.
 

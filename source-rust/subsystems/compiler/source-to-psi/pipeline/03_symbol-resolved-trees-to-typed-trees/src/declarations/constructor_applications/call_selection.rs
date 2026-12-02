@@ -100,6 +100,131 @@ impl<'a> CallResultSelections<'a> {
         }
         Ok(())
     }
+
+    /// Expected operand types determined by explicit arguments and/or matching
+    /// a generic call's declared result against `expected` (including domains).
+    /// Parameters whose types still depend on an undetermined binder are omitted.
+    pub(crate) fn operand_destinations(
+        &self,
+        program: &mut TypedTrees,
+        expression: ExpressionHandle,
+        expected: Option<TypeReferenceHandle>,
+    ) -> Result<Vec<(ExpressionHandle, TypeReferenceHandle, SymbolHandle)>, Diagnostic> {
+        let Some(call) = CallInput::expression(program, expression, expected) else {
+            return Ok(Vec::new());
+        };
+        let supplied = if call.application.is_valid() {
+            program
+                .expression_table
+                .static_machine_application_arguments(call.application)
+                .to_vec()
+        } else {
+            Vec::new()
+        };
+        let (owner, parameters, formals, result) =
+            if let Some((owner, signature)) = program.trait_machine_signature(call.target) {
+                if !owner.type_parameters.is_empty()
+                    || !owner.lifetime_parameters.is_empty()
+                    || !signature.lifetime_parameters.is_empty()
+                {
+                    return Ok(Vec::new());
+                }
+                (
+                    signature.symbol,
+                    program.state_signature_type_parameters(signature).to_vec(),
+                    program.state_signature_parameters(signature).to_vec(),
+                    signature.return_type,
+                )
+            } else {
+                let target = if call.application.is_valid() {
+                    program
+                        .expression_table
+                        .static_machine_application(call.application)
+                        .binding_declaration
+                } else {
+                    call.target
+                };
+                let Some(machine) = program.machine_by_own_or_state_symbol(target) else {
+                    return Ok(Vec::new());
+                };
+                let state = if call.target == machine.symbol {
+                    program.machine_states(machine).first()
+                } else {
+                    program
+                        .state_by_symbol(call.target)
+                        .filter(|state| program.symbols.get(state.symbol).parent == machine.symbol)
+                        .or_else(|| program.machine_states(machine).first())
+                };
+                let Some(state) = state else {
+                    return Ok(Vec::new());
+                };
+                (
+                    machine.symbol,
+                    program.machine_callable_parameters(machine),
+                    program.state_parameters(state).to_vec(),
+                    state.return_type,
+                )
+            };
+        if parameters.is_empty() || formals.len() != call.arguments.len() {
+            return Ok(Vec::new());
+        }
+        let mut substitutions = Vec::with_capacity(parameters.len());
+        for (parameter, argument) in parameters.iter().zip(&supplied) {
+            if let Ok(reference) = program.static_operand_type_reference(argument) {
+                substitutions.push((parameter.symbol, reference));
+            }
+        }
+        if let Some(omitted) = parameters.get(supplied.len()..)
+            && !omitted.is_empty()
+            && let Some(expected) = call.expected_result
+            && program.type_reference_table.contains_type_reference(result)
+            && program
+                .type_reference_table
+                .contains_type_reference(expected)
+        {
+            let mut inferred = vec![None; omitted.len()];
+            unify(program, result, expected, omitted, &mut inferred)
+                .map_err(|error| error.with_source_span(call.source_span))?;
+            for (parameter, binding) in omitted.iter().zip(inferred) {
+                if let Some(reference) = binding {
+                    substitutions.push((parameter.symbol, reference));
+                }
+            }
+        }
+        if substitutions.is_empty() {
+            return Ok(Vec::new());
+        }
+        let unbound: Vec<_> = parameters
+            .iter()
+            .map(|parameter| parameter.symbol)
+            .filter(|symbol| !substitutions.iter().any(|(bound, _)| bound == symbol))
+            .collect();
+        let mut results = Vec::new();
+        for (argument, formal) in call.arguments.into_iter().zip(formals) {
+            if !program
+                .type_reference_table
+                .contains_type_reference(formal.type_reference)
+            {
+                continue;
+            }
+            let dependencies = crate::source_state::references::collect_type_symbol_dependencies(
+                program,
+                formal.type_reference,
+            );
+            if dependencies.iter().any(|symbol| unbound.contains(symbol)) {
+                continue;
+            }
+            let substituted = program
+                .apply_callable_type(formal.type_reference, &substitutions, &[], owner)
+                .map_err(|reason| {
+                    Diagnostic::error(reason)
+                        .with_source_span(call.source_span)
+                        .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect)
+                })?;
+            results.push((argument, substituted, owner));
+        }
+        Ok(results)
+    }
 }
 
 pub(super) fn select_call(

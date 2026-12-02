@@ -76,7 +76,7 @@ on the same instance; no twin is rejected for an unrelated reason.
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `STRUCTURAL-GENERIC-MATCHING` ([`TASKS.md`](../../../../../TASKS.md)).
+- **Governing spec:** [generics](../../../../../wiki/spec/language/generics.md#structural-type-equations-and-inference).
 - **Requirement established:** End-to-end nine-place const-generic scoped domain family qualification for scalar initializers, closed index roster preservation, literal membership proof, and native execution agreement.
 
 Full 8-layer specification and lowering evidence:

@@ -440,7 +440,7 @@ Other-host execution remains unverified.
 
 The parent remains open. The post-write productions below establish earlier-operand
 descriptor observations. General opaque-provider and cyclic result composition
-remain required; this does not establish full RUNTIME-VALUE-GENERICS acceptance.
+remain required; this does not establish full runtime value generics acceptance.
 
 ## Requirements and evidence
 

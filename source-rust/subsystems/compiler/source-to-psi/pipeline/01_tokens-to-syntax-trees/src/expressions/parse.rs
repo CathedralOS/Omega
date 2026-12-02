@@ -1311,7 +1311,7 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
             })?;
 
             if context.allows_type_expression()
-                && input.at_punctuation(PunctuationKind::Less)
+                && (input.at_punctuation(PunctuationKind::Less) || input.at_contextual("in"))
                 && let Some((type_reference, rest)) = try_generic_type_operand(
                     syntax_trees,
                     start,
