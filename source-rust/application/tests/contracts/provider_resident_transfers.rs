@@ -118,12 +118,13 @@ fn saved_provider_resident_returns_the_claim_written_before_reborrowing() {
         ])
         .output()
         .unwrap();
-    assert!(replay.status.success(), "{replay:?}");
     let observed = consumer.path().join("observed");
-    assert_eq!(
-        std::fs::read(observed.join("termination.tsv")).unwrap(),
-        b"psi\texit\t0\n"
+    let termination = std::fs::read_to_string(observed.join("termination.tsv"));
+    assert!(
+        replay.status.success(),
+        "{replay:?}, termination {termination:?}"
     );
+    assert_eq!(termination.unwrap(), "psi\texit\t0\n");
     for stream in ["stdout", "stderr"] {
         assert!(std::fs::read(observed.join(stream)).unwrap().is_empty());
     }

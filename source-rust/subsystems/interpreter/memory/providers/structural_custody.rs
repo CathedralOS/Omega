@@ -181,6 +181,7 @@ impl TerminalExecution<'_> {
             .map(|argument| {
                 let staged =
                     self.stage_owned_value(argument, value_type, multiplicity, &mut cursor)?;
+                // The initialized window keeps the same membership contract across stores.
                 let (required, projected) = StructuralPathQualification::select_restorable(
                     &custody.value.qualifications,
                     &custody.value.projected_qualifications,
@@ -230,16 +231,6 @@ impl TerminalExecution<'_> {
             custody
                 .storage
                 .replace_resident_part(&hole, update.storage)?;
-            if let Some(incoming) = replacement {
-                StructuralPathQualification::append_under(
-                    &incoming.value.qualifications,
-                    &incoming.value.projected_qualifications,
-                    field_path,
-                    &mut custody.value.projected_qualifications,
-                );
-                custody.value.projected_qualifications.sort();
-                custody.value.projected_qualifications.dedup();
-            }
             custody.claim_paths = update.claim_paths;
             custody.affine_regions = update.affine_regions;
         }
