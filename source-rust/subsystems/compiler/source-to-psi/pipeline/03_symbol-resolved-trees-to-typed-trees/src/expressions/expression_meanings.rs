@@ -189,6 +189,7 @@ pub(crate) fn prepare_in_cohort(
         )?;
     }
     let mut types = crate::types::typing_queries::DeclaredExpressionTypes::default();
+    let mut visible_operators = crate::source_state::operator::VisibleOperatorIndex::default();
     let mut range_mutated = Vec::new();
     for (handle, meaning) in sites {
         match meaning {
@@ -204,7 +205,11 @@ pub(crate) fn prepare_in_cohort(
             }
             Meaning::Operator => {
                 crate::expressions::operator_calls::prepare_site(
-                    program, owners, &mut types, handle,
+                    program,
+                    owners,
+                    &mut types,
+                    &mut visible_operators,
+                    handle,
                 )?;
                 if matches!(
                     program.expression_table.expression(handle),

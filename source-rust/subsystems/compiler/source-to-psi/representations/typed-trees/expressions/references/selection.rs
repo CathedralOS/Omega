@@ -177,32 +177,35 @@ pub(super) struct ComputationDependencies {
     owner: SymbolHandle,
     pub(super) current: ReferenceCollector,
     described_types: Vec<TypeReferenceHandle>,
+    unit_range: Option<std::ops::Range<usize>>,
+    next_unit: usize,
 }
 
 impl ComputationDependencies {
     pub(super) fn finish(&mut self) {
-        let references = std::mem::take(&mut self.current);
         if !self.owner.is_valid() {
+            self.current.clear_reuse();
             return;
         }
         self.described_types.clear();
-        let mut described: Vec<_> = references
+        let mut described: Vec<_> = self
+            .current
             .descriptor_symbols
-            .difference(&references.symbols)
+            .difference(&self.current.symbols)
             .copied()
             .collect();
         if !described.is_empty() {
             described.sort_unstable_by_key(|symbol| (symbol.arena_index(), symbol.generation()));
             self.descriptions_only.push((self.owner, described));
         }
-        let mut dependencies: Vec<_> = references
-            .symbols
-            .into_iter()
-            .chain(references.descriptor_symbols)
-            .collect();
+        let mut dependencies =
+            Vec::with_capacity(self.current.symbols.len() + self.current.descriptor_symbols.len());
+        dependencies.extend(self.current.symbols.iter().copied());
+        dependencies.extend(self.current.descriptor_symbols.iter().copied());
         dependencies.sort_unstable_by_key(|symbol| (symbol.arena_index(), symbol.generation()));
         dependencies.dedup();
         self.rows.push((self.owner, dependencies));
+        self.current.clear_reuse();
     }
 }
 
@@ -276,6 +279,14 @@ impl TypedReferences for ComputationDependencies {
     }
     fn declaration(&mut self, symbol: SymbolHandle) -> bool {
         self.finish();
+        let unit = self.next_unit;
+        self.next_unit += 1;
+        if let Some(range) = &self.unit_range
+            && !range.contains(&unit)
+        {
+            self.owner = SymbolHandle::invalid();
+            return false;
+        }
         self.owner = symbol;
         true
     }
@@ -316,12 +327,48 @@ pub struct ComputationDependencyRows {
 
 impl ComputationDependencyRows {
     pub fn of(program: &TypedTrees) -> Self {
-        let mut declarations = ComputationDependencies::default();
-        visit_program(program, &mut declarations);
-        declarations.finish();
-        let mut rows = declarations.rows;
+        let workers = worker_budget::current_workers();
+        let (mut rows, mut descriptions_only) = if workers > 1 {
+            use rayon::prelude::*;
+            let sidecars = MachineSidecarIndex::default();
+            let mut counter = ComputationDependencies {
+                unit_range: Some(0..0),
+                ..Default::default()
+            };
+            visit_program_with_sidecars(program, &mut counter, &sidecars);
+            let units = counter.next_unit;
+            let runs = (workers * 2).min(32).min(units).max(1);
+            let walked: Vec<_> = (0..runs)
+                .into_par_iter()
+                .with_max_len(1)
+                .map(|run| {
+                    let start = units * run / runs;
+                    let end = units * (run + 1) / runs;
+                    let mut declarations = ComputationDependencies {
+                        unit_range: Some(start..end),
+                        ..Default::default()
+                    };
+                    visit_program_with_sidecars(program, &mut declarations, &sidecars);
+                    declarations.finish();
+                    (declarations.rows, declarations.descriptions_only)
+                })
+                .collect();
+            let total_rows: usize = walked.iter().map(|(r, _)| r.len()).sum();
+            let total_desc: usize = walked.iter().map(|(_, d)| d.len()).sum();
+            let mut rows = Vec::with_capacity(total_rows);
+            let mut descriptions_only = Vec::with_capacity(total_desc);
+            for (r, d) in walked {
+                rows.extend(r);
+                descriptions_only.extend(d);
+            }
+            (rows, descriptions_only)
+        } else {
+            let mut declarations = ComputationDependencies::default();
+            visit_program(program, &mut declarations);
+            declarations.finish();
+            (declarations.rows, declarations.descriptions_only)
+        };
         rows.sort_unstable_by_key(|(symbol, _)| (symbol.arena_index(), symbol.generation()));
-        let mut descriptions_only = declarations.descriptions_only;
         descriptions_only
             .sort_unstable_by_key(|(symbol, _)| (symbol.arena_index(), symbol.generation()));
         Self {

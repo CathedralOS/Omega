@@ -223,28 +223,70 @@ pub(crate) fn prepare_in_cohort(
         return Ok(());
     }
     owners.ensure(preparation.program, cohort);
+    let mut identities_by_slot: Vec<Option<NormalizedTypeIdentity>> = Vec::new();
+    let is_plain_builtin_primitive = |program: &TypedTrees, reference: TypeReferenceHandle| {
+        matches!(
+            program.type_reference_table.type_reference(reference),
+            TypeReferenceNode::Named { symbol, .. }
+                if program.symbols.builtin_type_atom(*symbol).is_some()
+        )
+    };
     for (handle, binary) in sites {
         let mut site = preparation.program.expression_table.source_span(handle);
+        let mut owner_iter = owners.expression_owners(handle);
+        let Some(first_owner) = owner_iter.next() else {
+            continue;
+        };
+        let second_owner = owner_iter.next();
+        let own_for = |owner: SymbolHandle| {
+            let key = (owner.arena_index(), owner.generation());
+            let position = realizations
+                .partition_point(|(symbol, _)| (symbol.arena_index(), symbol.generation()) < key);
+            realizations
+                .get(position)
+                .filter(|(symbol, _)| *symbol == owner)
+                .map(|(_, identity)| *identity)
+        };
+        if second_owner.is_none() {
+            let own = own_for(first_owner);
+            let pair = (
+                types.get(preparation.program, first_owner, binary.left),
+                types.get(preparation.program, first_owner, binary.right),
+            );
+            if own.is_none()
+                && pair
+                    .0
+                    .is_none_or(|r| is_plain_builtin_primitive(preparation.program, r))
+                && pair
+                    .1
+                    .is_none_or(|r| is_plain_builtin_primitive(preparation.program, r))
+            {
+                continue;
+            }
+        }
         let mut operands = None;
         let mut operand_identities = None;
         let mut own_synthesis = None;
-        for owner in owners.expression_owners(handle) {
+        for owner in std::iter::once(first_owner)
+            .chain(second_owner)
+            .chain(owner_iter)
+        {
             let pair = (
                 types.get(preparation.program, owner, binary.left),
                 types.get(preparation.program, owner, binary.right),
             );
-            let identities = (
-                pair.0.map(|reference| {
+            let mut identity_of = |reference: TypeReferenceHandle| {
+                let slot = reference.arena_index() as usize;
+                if identities_by_slot.len() <= slot {
+                    identities_by_slot.resize(slot + 1, None);
+                }
+                *identities_by_slot[slot].get_or_insert_with(|| {
                     preparation
                         .program
                         .package_qualified_type_identity(reference)
-                }),
-                pair.1.map(|reference| {
-                    preparation
-                        .program
-                        .package_qualified_type_identity(reference)
-                }),
-            );
+                })
+            };
+            let identities = (pair.0.map(&mut identity_of), pair.1.map(&mut identity_of));
             if [identities.0, identities.1]
                 .into_iter()
                 .flatten()
@@ -266,13 +308,7 @@ pub(crate) fn prepare_in_cohort(
             }
             operands = Some(pair);
             operand_identities = Some(identities);
-            let key = (owner.arena_index(), owner.generation());
-            let position = realizations
-                .partition_point(|(symbol, _)| (symbol.arena_index(), symbol.generation()) < key);
-            let own = realizations
-                .get(position)
-                .filter(|(symbol, _)| *symbol == owner)
-                .map(|(_, identity)| *identity);
+            let own = own_for(owner);
             if own_synthesis.is_some_and(|previous| previous != own) {
                 return Err(Diagnostic::error(
                     "equality occurrence has conflicting synthesis owners",

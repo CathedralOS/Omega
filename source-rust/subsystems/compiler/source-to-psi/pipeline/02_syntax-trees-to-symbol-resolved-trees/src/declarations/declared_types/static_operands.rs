@@ -86,6 +86,7 @@ impl Expansion<'_, '_> {
         let mut expressions = expressions.into_iter().collect::<Vec<_>>();
         expressions
             .sort_unstable_by_key(|expression| (expression.arena_index(), expression.generation()));
+        let mut references = Vec::new();
         for expression in expressions {
             let scoped_bound = proof_scopes.get(&expression).map(|proofs| {
                 let mut scoped = bound.to_vec();
@@ -94,29 +95,35 @@ impl Expansion<'_, '_> {
             });
             let bound = scoped_bound.as_deref().unwrap_or(bound);
             self.applied_case_value(syntax, expression, bound)?;
-            if let ExpressionNode::Binary(binary) =
-                syntax.expressions.expression(expression).clone()
-                && matches!(
-                    binary.operator,
-                    BinaryOperator::Equal | BinaryOperator::NotEqual
-                )
-            {
-                self.predicate_type_operand(syntax, binary.left, bound)?;
-                self.predicate_type_operand(syntax, binary.right, bound)?;
+            let equal_operands = match syntax.expressions.expression(expression) {
+                ExpressionNode::Binary(binary)
+                    if matches!(
+                        binary.operator,
+                        BinaryOperator::Equal | BinaryOperator::NotEqual
+                    ) =>
+                {
+                    Some((binary.left, binary.right))
+                }
+                _ => None,
+            };
+            if let Some((left, right)) = equal_operands {
+                self.predicate_type_operand(syntax, left, bound)?;
+                self.predicate_type_operand(syntax, right, bound)?;
             }
-            if let ExpressionNode::Call(mut call) =
-                syntax.expressions.expression(expression).clone()
+            if let ExpressionNode::Call(call) = syntax.expressions.expression(expression)
+                && !call.machine_arguments.is_empty()
             {
+                let mut call = call.clone();
                 self.static_arguments(syntax, &mut call.machine_arguments, bound)?;
                 syntax
                     .expressions
                     .replace_expression(expression, ExpressionNode::Call(call));
             }
-            let mut references = Vec::new();
+            references.clear();
             visit_expression_type_inputs(syntax, expression, &mut |reference| {
                 references.push(reference)
             });
-            for reference in references {
+            for &reference in &references {
                 self.reference(syntax, reference, bound)?;
             }
             if let ExpressionNode::Match(dispatch) = syntax.expressions.expression(expression) {
@@ -254,22 +261,61 @@ impl Expansion<'_, '_> {
         expression: ExpressionHandle,
         bound: &[String],
     ) -> Result<(), Diagnostic> {
-        match syntax.expressions.expression(expression).clone() {
+        if !self.selection.has_aliases() {
+            return Ok(());
+        }
+        enum Action {
+            Name(
+                arena::HandleSpan<Identifier>,
+                Option<Box<syntax_trees::expression::StaticSymbolApplication>>,
+            ),
+            Recurse(ExpressionHandle),
+            None,
+        }
+        let action = match syntax.expressions.expression(expression) {
             ExpressionNode::Name {
-                members: path,
-                application: path_application,
+                members,
+                application,
             } => {
-                let application = path_application;
-                let path = syntax
-                    .expressions
-                    .identifier_path_members(path.to_owned())
-                    .to_vec();
+                let members_slice = syntax.expressions.identifier_path_members(*members);
+                if members_slice.len() == 1 && application.is_none() {
+                    let first = &members_slice[0];
+                    let text = first.as_str(syntax);
+                    if bound.iter().any(|parameter| parameter == text)
+                        || self.selection.type_alias_source(syntax, first).is_none()
+                    {
+                        return Ok(());
+                    }
+                }
+                Action::Name(*members, application.clone())
+            }
+            ExpressionNode::Borrow(borrow) => Action::Recurse(borrow.target),
+            ExpressionNode::ArrayLiteral(elements) => {
+                if let [element] = syntax.expressions.expression_handles(*elements) {
+                    Action::Recurse(*element)
+                } else {
+                    Action::None
+                }
+            }
+            ExpressionNode::Indexed(indexed)
+                if matches!(
+                    syntax.expressions.expression(indexed.index),
+                    ExpressionNode::Range(_)
+                ) =>
+            {
+                Action::Recurse(indexed.collection)
+            }
+            _ => Action::None,
+        };
+        match action {
+            Action::Name(members, path_application) => {
+                let path = syntax.expressions.identifier_path_members(members).to_vec();
                 let Some(first) = path.first() else {
                     return Ok(());
                 };
                 let argument = StaticMachineArgument {
                     path: path.clone().into_boxed_slice(),
-                    application,
+                    application: path_application,
                     ..Default::default()
                 };
                 let name = argument_name(syntax, &argument, first)?;
@@ -286,24 +332,10 @@ impl Expansion<'_, '_> {
                     .expressions
                     .replace_expression(expression, ExpressionNode::TypeExpression(reference));
             }
-            ExpressionNode::Borrow(borrow) => {
-                self.predicate_type_operand(syntax, borrow.target, bound)?
+            Action::Recurse(target) => {
+                self.predicate_type_operand(syntax, target, bound)?;
             }
-            ExpressionNode::ArrayLiteral(elements) => {
-                if let [element] = syntax.expressions.expression_handles(elements) {
-                    let element = *element;
-                    self.predicate_type_operand(syntax, element, bound)?;
-                }
-            }
-            ExpressionNode::Indexed(indexed)
-                if matches!(
-                    syntax.expressions.expression(indexed.index),
-                    ExpressionNode::Range(_)
-                ) =>
-            {
-                self.predicate_type_operand(syntax, indexed.collection, bound)?
-            }
-            _ => {}
+            Action::None => {}
         }
         Ok(())
     }

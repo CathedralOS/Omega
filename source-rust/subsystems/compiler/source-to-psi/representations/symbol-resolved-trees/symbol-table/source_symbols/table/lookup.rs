@@ -302,13 +302,26 @@ impl SymbolTable {
         include_leaf: bool,
     ) -> Vec<SymbolHandle> {
         let index = self.root_name_rows();
-        let mut merged = index.by_name.get(name).cloned().unwrap_or_default();
-        if include_leaf && let Some(leaves) = index.by_leaf.get(name) {
-            merged.extend_from_slice(leaves);
+        let exact = index.by_name.get(name).map(Vec::as_slice);
+        let leaves = if include_leaf {
+            index.by_leaf.get(name).map(Vec::as_slice)
+        } else {
+            None
+        };
+        match (exact, leaves) {
+            (None, None) => Vec::new(),
+            (Some(rows), None) | (None, Some(rows)) => {
+                rows.iter().map(|&(_, symbol)| symbol).collect()
+            }
+            (Some(exact), Some(leaves)) => {
+                let mut merged = Vec::with_capacity(exact.len() + leaves.len());
+                merged.extend_from_slice(exact);
+                merged.extend_from_slice(leaves);
+                merged.sort_unstable_by_key(|(position, _)| *position);
+                merged.dedup_by_key(|(_, symbol)| *symbol);
+                merged.into_iter().map(|(_, symbol)| symbol).collect()
+            }
         }
-        merged.sort_unstable_by_key(|(position, _)| *position);
-        merged.dedup_by_key(|(_, symbol)| *symbol);
-        merged.into_iter().map(|(_, symbol)| symbol).collect()
     }
 
     /*
