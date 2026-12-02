@@ -1,5 +1,7 @@
 use super::program;
 
+const PLACED_STABLE_ARRAY_TRANSFER: &str =
+    include_str!("../fixtures/layout/run/placed_stable_array_transfer/main.omg");
 const PLACED_STABLE_TRANSFER: &str =
     include_str!("../fixtures/layout/run/placed_stable_transfer/main.omg");
 
@@ -10,9 +12,24 @@ fn placed_stable_take_refill_and_swap_transfer_the_complete_resource() {
 
 #[test]
 fn placed_stable_array_elements_keep_their_own_occupancy() {
-    program::assert_silent_return(include_str!(
-        "../fixtures/layout/run/placed_stable_array_transfer/main.omg"
-    ));
+    program::assert_silent_return(PLACED_STABLE_ARRAY_TRANSFER);
+}
+
+#[test]
+fn a_final_swap_keeps_its_lender_live_through_the_access() {
+    let (declarations, _) = PLACED_STABLE_ARRAY_TRANSFER
+        .split_once("machine main()")
+        .unwrap();
+    let source = declarations.to_owned()
+        + r#"machine main() crashes? Trap {
+    let mutable value: Value = Value { numbers: [17, 31] };
+    let view: @mutable ValueStorage in Value::Placed = |access|::view_mut::<Value, ValueStorage in Value::Placed>(@mutable value);
+    let displaced: u64 = |layout|::swap::<|layout|::Accessor<u64>, u64>(@mutable view.numbers[1], 47u64);
+    transition displaced == 31 { true -> done(), false -> wrong() }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}"#;
+    program::assert_silent_return(&source);
 }
 
 #[test]

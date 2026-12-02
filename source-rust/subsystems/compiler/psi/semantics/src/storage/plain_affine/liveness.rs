@@ -34,6 +34,7 @@ pub(super) fn index(raw: u64) -> Result<usize, Error> {
 /// and their backing are different owners: disposing the latter just because
 /// its authored name is dead invalidates a still-live reference.
 pub(super) fn reference_backing_uses(
+    machine: &TerminalMachine,
     types: &[StructuralTypeDeclaration],
     graph: &crate::descriptor_results::DescriptorMachine,
     references: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
@@ -46,6 +47,39 @@ pub(super) fn reference_backing_uses(
     use crate::descriptor_results::{
         DescriptorCallOrigin, DescriptorSlotKind, DescriptorSourceOrigin, FlowFeasibility,
     };
+    // A placed view has a distinct access origin even when interpreting local
+    // RAM. A use of that descriptor also observes its original lender.
+    let mut local_formations = std::collections::BTreeMap::new();
+    for block in &machine.blocks {
+        for (ordinal, operation) in block.operations.iter().enumerate() {
+            if let terminal_psi::OperationKind::EstablishAccessReference {
+                source,
+                resident: None,
+            } = &operation.kind
+            {
+                let position = (
+                    block.id,
+                    u32::try_from(ordinal)
+                        .map_err(|_| Error::malformed("access formation position overflows"))?,
+                );
+                let source_type = machine
+                    .structural_place_type(source.place)
+                    .ok_or(Error::malformed("access formation has no lender type"))?;
+                let location = crate::descriptor_lifetimes::descriptor_location(
+                    types,
+                    source.place,
+                    source_type,
+                    &source.path,
+                    None,
+                )
+                .ok_or(Error::unsupported("access formation has no lender path"))?;
+                let lender = references
+                    .location(machine.id, position, &location)
+                    .map_or(source.place, |resolved| resolved.root);
+                local_formations.insert(operation.id, lender);
+            }
+        }
+    }
     let mut uses = std::collections::BTreeMap::new();
     for (at, step) in &graph.flow {
         let mut inputs: Vec<_> = step.observed_inputs().cloned().collect();
@@ -139,8 +173,18 @@ pub(super) fn reference_backing_uses(
                                 roots.push(query.root)
                             }
                             DescriptorSourceOrigin::Backing(
-                                DescriptorCallOrigin::AccessFormation { machine, place, .. },
-                            ) if machine == graph.id => roots.push(place),
+                                DescriptorCallOrigin::AccessFormation {
+                                    machine,
+                                    operation,
+                                    place,
+                                    ..
+                                },
+                            ) if machine == graph.id => {
+                                roots.push(place);
+                                if let Some(lender) = local_formations.get(&operation) {
+                                    roots.push(*lender);
+                                }
+                            }
                             DescriptorSourceOrigin::Backing(_) => {}
                         }
                     }
