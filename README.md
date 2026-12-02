@@ -1,5 +1,5 @@
 <p align="center">
-  <img alt="Omega — Proof-Checked · Systems Language · High Performance" src="wiki/assets/readme/hero-dark.svg#gh-dark-mode-only" width="900"><img alt="Omega — Proof-Checked · Systems Language · High Performance" src="wiki/assets/readme/hero-light.svg#gh-light-mode-only" width="900">
+  <img alt="Omega — High Performance · Proof-Checked · Systems Language" src="wiki/assets/readme/hero-dark.svg#gh-dark-mode-only" width="900"><img alt="Omega — High Performance · Proof-Checked · Systems Language" src="wiki/assets/readme/hero-light.svg#gh-light-mode-only" width="900">
 </p>
 
 <p align="center">

@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="900" height="424" viewBox="0 0 900 424" role="img" aria-label="Omega — Proof-Checked · Systems Language · High Performance">
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="424" viewBox="0 0 900 424" role="img" aria-label="Omega — High Performance · Proof-Checked · Systems Language">
   <defs>
     <filter id="omega-hero-light-glow-amber" x="-45%" y="-45%" width="190%" height="190%">
       <feGaussianBlur stdDeviation="3.8" result="b1"/>
@@ -853,7 +853,7 @@
 <line x1="82" y1="320" x2="818" y2="320" stroke="url(#omega-hero-light-gold-h)" stroke-width="0.9"/>
 <line x1="82" y1="392" x2="818" y2="392" stroke="url(#omega-hero-light-gold-h)" stroke-width="0.9"/>
 <text x="450.0" y="360" text-anchor="middle" class="title" font-size="35" letter-spacing="16" fill="#1f1912">OMEGA</text>
-<text x="450.0" y="382" text-anchor="middle" class="sub" font-size="10.4" letter-spacing="2.8" fill="#6e3e05">PROOF-CHECKED  ·  SYSTEMS LANGUAGE  ·  HIGH PERFORMANCE</text>
+<text x="450.0" y="382" text-anchor="middle" class="sub" font-size="10.4" letter-spacing="2.8" fill="#6e3e05">HIGH PERFORMANCE  ·  PROOF-CHECKED  ·  SYSTEMS LANGUAGE</text>
 <g>
 <rect x="18.0" y="17.0" width="48.0" height="415.0" fill="url(#omega-hero-light-column)" stroke="#85745e" stroke-width="0.9"/>
 <rect x="25.8" y="21.0" width="5.7" height="412.0" rx="2.5" fill="#96856e" opacity="0.44"/>
