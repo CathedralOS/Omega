@@ -27,16 +27,19 @@ data Cell {
     case Water;
 }
 
-data Main {
+data Main
+requires self.r <= 4,
+    self.c <= 6
+{
     grid: [Cell; 24];
     line: [u8; 6];
-    r: u32 in |numeric_policy|::Wrapping;   // current row
-    c: u32 in |numeric_policy|::Wrapping;   // current column (write index into the line buffer)
+    r: u32;   // current row
+    c: u32;   // current column (write index into the line buffer)
     lab: u8;              // glyph for the current cell
     pause: [u8; 256];
 }
 
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("dungeon_render: a 6x4 tile map of enum cells rendered as # . + ~ glyphs");
     main.grid = [
         Cell::Wall,  Cell::Wall,  Cell::Wall,  Cell::Wall,  Cell::Wall,  Cell::Wall,
@@ -44,28 +47,28 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         Cell::Wall,  Cell::Floor, Cell::Water, Cell::Floor, Cell::Floor, Cell::Wall,
         Cell::Wall,  Cell::Wall,  Cell::Wall,  Cell::Wall,  Cell::Wall,  Cell::Wall
     ];
-    main.r = 0u32 as + |numeric_policy|::Wrapping;
+    main.r = 0u32;
     transition { _ -> blocks? row_loop(main) }
 
-    machine row_loop(main: @mutable Main) blocks? {
+    machine row_loop(main: @mutable Main) terminates? blocks? {
         transition main.r < 4 { true -> blocks? col_start(main), _ -> blocks? done(main) }
     }
-    machine col_start(main: @mutable Main) blocks? {
-        main.c = 0u32 as + |numeric_policy|::Wrapping;
+    machine col_start(main: @mutable Main) terminates? blocks? {
+        main.c = 0u32;
         main.line = "      ";
         transition { _ -> blocks? col_loop(main) }
     }
-    machine col_loop(main: @mutable Main) blocks? {
+    machine col_loop(main: @mutable Main) terminates? blocks? {
         transition main.c < 6 { true -> blocks? cell(main), _ -> blocks? emit_row(main) }
     }
-    machine cell(main: @mutable Main) blocks? {
+    machine cell(main: @mutable Main) terminates? blocks? {
         // The DIRECT row-major index (R0 sweep 2026-07-11): one dominating guard on the
         // compound bound, then `grid[r * 6 + c]` as the MATCH SUBJECT -- the free-running
         // `k` counter and its re-guard state are gone (the match-subject position now
         // hoists computed indexes like every other position).
         transition main.r * 6 + main.c < 24 { true -> blocks? match_cell(main), _ -> blocks? emit_row(main) }
     }
-    machine match_cell(main: @mutable Main) blocks? {
+    machine match_cell(main: @mutable Main) terminates? blocks? {
         // Direct runtime-indexed enum-match subject -- the tilemap classification.
         transition main.grid[main.r * 6 + main.c] {
             Cell::Wall  -> blocks? put(main, 35),   // '#'
@@ -74,21 +77,24 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             Cell::Water -> blocks? put(main, 126)  // '~'
         }
     }
-    machine put(main: @mutable Main, ch: u8) blocks? {
+    machine put(main: @mutable Main, ch: u8) terminates? blocks? {
         main.lab = ch;
         transition { _ -> blocks? write_cell(main) }
     }
-    machine write_cell(main: @mutable Main) blocks? {
+    machine write_cell(main: @mutable Main) terminates? blocks? {
         main.line[main.c] = main.lab;
         main.c = main.c + 1;
         transition { _ -> blocks? col_loop(main) }
     }
-    machine emit_row(main: @mutable Main) blocks? {
+    machine emit_row(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line(@main.line[..]);
+        transition main.r < 4 { true -> blocks? row_advance(main), _ -> blocks? done(main) }
+    }
+    machine row_advance(main: @mutable Main) terminates? blocks? {
         main.r = main.r + 1;
         transition { _ -> blocks? row_loop(main) }
     }
-    machine done(main: @mutable Main) blocks? {
+    machine done(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("done: 4 rows rendered -- walls, floor, door and water all classified (exit 0)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -97,7 +103,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

@@ -27,17 +27,23 @@ data Particle {
     vy: i32 in |numeric_policy|::Wrapping;
 }
 
-data Main {
+data Main
+requires self.gen >= 0 && self.gen <= 60,
+    self.pi >= 0 && self.pi <= 4,
+    self.k >= 0 && self.k <= 200,
+    self.ry >= 0 && self.ry <= 10,
+    self.cx >= 0 && self.cx <= 20
+{
     ps: [Particle; 4];
     grid: [i32 in |numeric_policy|::Wrapping; 200]; // 20 x 10
     line: [u8; 20];
     chars: [u8; 2];       // " *"  empty / particle
     home: [u8; 3];
-    gen: i32 in |numeric_policy|::Wrapping;
-    pi: i32 in |numeric_policy|::Wrapping;   // particle index
-    k: i32 in |numeric_policy|::Wrapping;    // grid clear index
-    ry: i32 in |numeric_policy|::Wrapping;   // render row
-    cx: i32 in |numeric_policy|::Wrapping;   // render col
+    gen: i32;
+    pi: i32;   // particle index
+    k: i32;    // grid clear index
+    ry: i32;   // render row
+    cx: i32;   // render col
     a: i32 in |numeric_policy|::Wrapping;    // scratch: a component
     b: i32 in |numeric_policy|::Wrapping;    // scratch: its velocity
     n: i32 in |numeric_policy|::Wrapping;    // scratch: integrated component
@@ -45,7 +51,7 @@ data Main {
     pause: [u8; 256];
 }
 
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |clock|::Clock + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |clock|::Clock + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("bouncing_particles: 4 particles (array-of-structs) bouncing in a 20x10 box for 60 frames");
     main.ps[0].x = 2 as + |numeric_policy|::Wrapping;  main.ps[0].y = 2 as + |numeric_policy|::Wrapping;  main.ps[0].vx = 1 as + |numeric_policy|::Wrapping;  main.ps[0].vy = 1 as + |numeric_policy|::Wrapping;
     main.ps[1].x = 17 as + |numeric_policy|::Wrapping; main.ps[1].y = 3 as + |numeric_policy|::Wrapping;  main.ps[1].vx = (0i32 - 1) as + |numeric_policy|::Wrapping; main.ps[1].vy = 1 as + |numeric_policy|::Wrapping;
@@ -57,160 +63,174 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |clock|:
     main.home[1] = 91;
     main.home[2] = 72;
     main.line = "                    ";
-    main.gen = 0 as + |numeric_policy|::Wrapping;
+    main.gen = 0;
     transition { _ -> blocks? frame_loop(main) }
 
-    machine frame_loop(main: @mutable Main) blocks? {
+    machine frame_loop(main: @mutable Main) terminates? blocks? {
         transition main.gen < 60 { true -> blocks? clear_init(main), _ -> blocks? finish(main) }
     }
 
     // --- clear the grid ---
-    machine clear_init(main: @mutable Main) blocks? {
-        main.k = 0 as + |numeric_policy|::Wrapping;
+    machine clear_init(main: @mutable Main) terminates? blocks? {
+        main.k = 0;
         transition { _ -> blocks? clear_loop(main) }
     }
-    machine clear_loop(main: @mutable Main) blocks? {
+    machine clear_loop(main: @mutable Main) terminates? blocks? {
         transition main.k >= 0 && main.k < 200 { true -> blocks? clear_cell(main), _ -> blocks? plot_init(main) }
     }
-    machine clear_cell(main: @mutable Main) blocks? {
+    machine clear_cell(main: @mutable Main) terminates? blocks? {
         main.grid[main.k] = 0 as + |numeric_policy|::Wrapping;
         main.k = main.k + 1;
         transition { _ -> blocks? clear_loop(main) }
     }
 
     // --- plot every particle ---
-    machine plot_init(main: @mutable Main) blocks? {
-        main.pi = 0 as + |numeric_policy|::Wrapping;
+    machine plot_init(main: @mutable Main) terminates? blocks? {
+        main.pi = 0;
         transition { _ -> blocks? plot_loop(main) }
     }
-    machine plot_loop(main: @mutable Main) blocks? {
+    machine plot_loop(main: @mutable Main) terminates? blocks? {
         transition main.pi >= 0 && main.pi < 4 { true -> blocks? plot_cell(main), _ -> blocks? render_init(main) }
     }
-    machine plot_cell(main: @mutable Main) blocks? {
+    machine plot_cell(main: @mutable Main) terminates? blocks? {
         main.a = main.ps[main.pi].x;
         main.b = main.ps[main.pi].y;
-        transition main.b * 20 + main.a >= 0 && main.b * 20 + main.a < 200 { true -> blocks? plot_set(main), _ -> blocks? bad(main) }
+        let idx: i32 = (main.b * 20 + main.a) as - |numeric_policy|::Wrapping;
+        transition main.pi >= 0 && main.pi < 4 && idx >= 0 && idx < 200 { true -> blocks? plot_set(main, idx), _ -> blocks? bad(main) }
     }
-    machine plot_set(main: @mutable Main) blocks? {
-        main.grid[main.b * 20 + main.a] = 1 as + |numeric_policy|::Wrapping;
+    machine plot_set(main: @mutable Main, idx: i32) terminates? blocks?
+    requires main.pi >= 0 && main.pi < 4 && idx >= 0 && idx < 200
+    {
+        main.grid[idx] = 1 as + |numeric_policy|::Wrapping;
         main.pi = main.pi + 1;
         transition { _ -> blocks? plot_loop(main) }
     }
 
     // --- render the grid in place ---
-    machine render_init(main: @mutable Main) blocks? {
+    machine render_init(main: @mutable Main) terminates? blocks? {
         |console|::Console::write(@main.home[..]);
-        main.ry = 0 as + |numeric_policy|::Wrapping;
+        main.ry = 0;
         transition { _ -> blocks? render_row(main) }
     }
-    machine render_row(main: @mutable Main) blocks? {
+    machine render_row(main: @mutable Main) terminates? blocks? {
         transition main.ry >= 0 && main.ry < 10 { true -> blocks? render_col_init(main), _ -> blocks? after_render(main) }
     }
-    machine render_col_init(main: @mutable Main) blocks? {
-        main.cx = 0 as + |numeric_policy|::Wrapping;
+    machine render_col_init(main: @mutable Main) terminates? blocks? {
+        main.cx = 0;
         transition { _ -> blocks? render_col(main) }
     }
-    machine render_col(main: @mutable Main) blocks? {
+    machine render_col(main: @mutable Main) terminates? blocks? {
         transition main.cx >= 0 && main.cx < 20 { true -> blocks? render_cell(main), _ -> blocks? emit_row(main) }
     }
-    machine render_cell(main: @mutable Main) blocks? {
-        transition main.ry * 20 + main.cx >= 0 && main.ry * 20 + main.cx < 200 { true -> blocks? render_read(main), _ -> blocks? bad(main) }
+    machine render_cell(main: @mutable Main) terminates? blocks? {
+        let idx: i32 = main.ry * 20 + main.cx;
+        transition main.cx >= 0 && main.cx < 20 && idx >= 0 && idx < 200 { true -> blocks? render_read(main, idx), _ -> blocks? bad(main) }
     }
-    machine render_read(main: @mutable Main) blocks? {
-        main.a = main.grid[main.ry * 20 + main.cx];
-        transition main.a >= 0 && main.a < 2 { true -> blocks? render_put(main), _ -> blocks? bad(main) }
+    machine render_read(main: @mutable Main, idx: i32) terminates? blocks?
+    requires main.cx >= 0 && main.cx < 20 && idx >= 0 && idx < 200
+    {
+        let ch_idx: i32 = main.grid[idx] as - |numeric_policy|::Wrapping;
+        transition ch_idx >= 0 && ch_idx < 2 && main.cx >= 0 && main.cx < 20 { true -> blocks? render_put(main, ch_idx), _ -> blocks? bad(main) }
     }
-    machine render_put(main: @mutable Main) blocks? {
-        main.glyph = main.chars[main.a];
+    machine render_put(main: @mutable Main, ch_idx: i32) terminates? blocks?
+    requires main.cx >= 0 && main.cx < 20 && ch_idx >= 0 && ch_idx < 2
+    {
+        main.glyph = main.chars[ch_idx];
         main.line[main.cx] = main.glyph;
         main.cx = main.cx + 1;
         transition { _ -> blocks? render_col(main) }
     }
-    machine emit_row(main: @mutable Main) blocks? {
+    machine emit_row(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line(@main.line[..]);
+        transition main.ry >= 0 && main.ry < 10 { true -> blocks? row_advance(main), _ -> blocks? after_render(main) }
+    }
+    machine row_advance(main: @mutable Main) terminates? blocks? {
         main.ry = main.ry + 1;
         transition { _ -> blocks? render_row(main) }
     }
-    machine after_render(main: @mutable Main) blocks? {
+    machine after_render(main: @mutable Main) terminates? blocks? {
         blocks? |clock|::Clock::sleep(70);
         transition { _ -> blocks? update_init(main) }
     }
 
     // --- integrate pos += vel for every particle, bouncing off the walls ---
-    machine update_init(main: @mutable Main) blocks? {
-        main.pi = 0 as + |numeric_policy|::Wrapping;
+    machine update_init(main: @mutable Main) terminates? blocks? {
+        main.pi = 0;
         transition { _ -> blocks? update_loop(main) }
     }
-    machine update_loop(main: @mutable Main) blocks? {
+    machine update_loop(main: @mutable Main) terminates? blocks? {
         transition main.pi >= 0 && main.pi < 4 { true -> blocks? integ_x(main), _ -> blocks? frame_next(main) }
     }
-    machine integ_x(main: @mutable Main) blocks? {
+    machine integ_x(main: @mutable Main) terminates? blocks? {
         main.a = main.ps[main.pi].x;
         main.b = main.ps[main.pi].vx;
         main.n = main.a + main.b;
         transition main.n < 0 { true -> blocks? x_lo(main), _ -> blocks? x_hi_check(main) }
     }
-    machine x_lo(main: @mutable Main) blocks? {
+    machine x_lo(main: @mutable Main) terminates? blocks? {
         main.n = 0 as + |numeric_policy|::Wrapping;
         main.b = 0 - main.b;
         transition { _ -> blocks? store_x(main) }
     }
-    machine x_hi_check(main: @mutable Main) blocks? {
+    machine x_hi_check(main: @mutable Main) terminates? blocks? {
         transition main.n > 19 { true -> blocks? x_hi(main), _ -> blocks? store_x(main) }
     }
-    machine x_hi(main: @mutable Main) blocks? {
+    machine x_hi(main: @mutable Main) terminates? blocks? {
         main.n = 19 as + |numeric_policy|::Wrapping;
         main.b = 0 - main.b;
         transition { _ -> blocks? store_x(main) }
     }
-    machine store_x(main: @mutable Main) blocks? {
+    machine store_x(main: @mutable Main) terminates? blocks? {
         transition main.pi >= 0 && main.pi < 4 { true -> blocks? do_store_x(main), _ -> blocks? bad(main) }
     }
-    machine do_store_x(main: @mutable Main) blocks? {
+    machine do_store_x(main: @mutable Main) terminates? blocks? {
         main.ps[main.pi].x = main.n;
         main.ps[main.pi].vx = main.b;
         transition { _ -> blocks? integ_y(main) }
     }
-    machine integ_y(main: @mutable Main) blocks? {
+    machine integ_y(main: @mutable Main) terminates? blocks? {
         main.a = main.ps[main.pi].y;
         main.b = main.ps[main.pi].vy;
         main.n = main.a + main.b;
         transition main.n < 0 { true -> blocks? y_lo(main), _ -> blocks? y_hi_check(main) }
     }
-    machine y_lo(main: @mutable Main) blocks? {
+    machine y_lo(main: @mutable Main) terminates? blocks? {
         main.n = 0 as + |numeric_policy|::Wrapping;
         main.b = 0 - main.b;
         transition { _ -> blocks? store_y(main) }
     }
-    machine y_hi_check(main: @mutable Main) blocks? {
+    machine y_hi_check(main: @mutable Main) terminates? blocks? {
         transition main.n > 9 { true -> blocks? y_hi(main), _ -> blocks? store_y(main) }
     }
-    machine y_hi(main: @mutable Main) blocks? {
+    machine y_hi(main: @mutable Main) terminates? blocks? {
         main.n = 9 as + |numeric_policy|::Wrapping;
         main.b = 0 - main.b;
         transition { _ -> blocks? store_y(main) }
     }
-    machine store_y(main: @mutable Main) blocks? {
+    machine store_y(main: @mutable Main) terminates? blocks? {
         transition main.pi >= 0 && main.pi < 4 { true -> blocks? do_store_y(main), _ -> blocks? bad(main) }
     }
-    machine do_store_y(main: @mutable Main) blocks? {
+    machine do_store_y(main: @mutable Main) terminates? blocks? {
         main.ps[main.pi].y = main.n;
         main.ps[main.pi].vy = main.b;
         main.pi = main.pi + 1;
         transition { _ -> blocks? update_loop(main) }
     }
-    machine frame_next(main: @mutable Main) blocks? {
+    machine frame_next(main: @mutable Main) terminates? blocks? {
+        transition main.gen >= 0 && main.gen < 60 { true -> blocks? frame_advance(main), _ -> blocks? finish(main) }
+    }
+    machine frame_advance(main: @mutable Main) terminates? blocks? {
         main.gen = main.gen + 1;
         transition { _ -> blocks? frame_loop(main) }
     }
 
-    machine finish(main: @mutable Main) blocks? {
+    machine finish(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("done: 60 frames of the 4-particle entity system animated (exit 0)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(0);
     }
-    machine bad(main: @mutable Main) blocks? {
+    machine bad(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("FAIL: a grid index or particle index left its guarded range (exit 1)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -219,7 +239,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |clock|:
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |clock|::Clock + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |clock|::Clock + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }
