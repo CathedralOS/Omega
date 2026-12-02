@@ -329,7 +329,9 @@ pub(crate) fn direct_storage_type(
             let result = live.view_result(function, source.place)?;
             (result.structural_type, StructuralAccess::Owned)
         };
-    if !source.access.admits(access) {
+    // A direct value can be transferred from an owned home or borrowed
+    // with the access its home grants. This query also serves owned operands.
+    if !terminal_psi::structural_access_covers(access, source.access) {
         return None;
     }
     if source.access == StructuralAccess::SharedBorrow

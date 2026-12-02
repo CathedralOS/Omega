@@ -563,9 +563,13 @@ fn placed_stable_transfers_preserve_independent_resident_scalar_access() {
         let local: @mutable WordStorage in Word::Placed = |access|::view_mut::<Word, WordStorage in Word::Placed>(@mutable local_word);
         let displaced: u64 = |layout|::swap::<|layout|::Accessor<u64>, u64>(@mutable local.prefix, 19u64);
         let before: u64 = view.value;
-        view.value = displaced * 100u64 + local_word.prefix;"#,
+        view.value = local_word.prefix;
+        view.prefix = displaced;"#,
         )
-        .replace("value.value == 29", "value.value == 719");
+        .replace(
+            "value.value == 29 && value.prefix == 101",
+            "value.value == 19 && value.prefix == 7",
+        );
     assert_resident_lifecycle(&source);
 }
 
