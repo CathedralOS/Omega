@@ -2527,18 +2527,106 @@ impl Program<'_> {
         let ExpressionNode::Call(call) = table.expression(expression) else {
             return Err(unavailable("clause application lost its selected call"));
         };
-        let unfolded = self.unfold(id, scope, expression, call)?;
-        let actual_places = unfolded.actual_places;
-        let remap_prop = |proposition: Proposition| -> Checked<Proposition> {
-            if actual_places.is_empty() {
-                return Ok(proposition);
+        let source = table.source_span(expression);
+        let unfolded = self.unfold(
+            id,
+            scope,
+            source,
+            table.expression_handles(call.arguments),
+            call,
+        )?;
+        let retain_inputs = matches!(usage, ClauseUse::Proposition);
+        self.within_clause_call(id, source, unfolded, retain_inputs, |program, callee, body, expected, actual_places| {
+            let value = match usage {
+                ClauseUse::Proposition => ClauseTerm::Proposition(program.predicate_body(id,callee,body,expected)?),
+                ClauseUse::Value(_) => {
+                    let value = program.clause_term(id, callee, body.ok_or_else(|| unavailable("called value machine in a clause is not one expression"))?,
+                        ClauseUse::Value(Some(expected)))?;
+                    if matches!(value, ClauseTerm::Constructed(..)) || expected.qualification() != Qualification::NONE {
+                        program.machine(callee.owner)?;
+                    }
+                    value
+                }
+                _ => unreachable!("every other use was read above"),
+            };
+            let mut value = value;
+            let mut stack = vec![&mut value];
+            while let Some(current) = stack.pop() {
+                match current {
+                    ClauseTerm::Proposition(prop) => {
+                        *prop=Self::rebind_clause_proposition(id,prop,actual_places)?;
+                    }
+                    ClauseTerm::Scalar(term,_) if !actual_places.is_empty() => {
+                        *term=terminal_semantics::substitution::substitute_scalar_term_structural_places_with(term,
+                            &|place| actual_places.get(place.get() as usize-1));
+                    }
+                    ClauseTerm::Constructed(_,fields) => stack.extend(fields.iter_mut()),
+                    _ => {}
+                }
             }
-            terminal_semantics::substitution::substitute_proposition_structural_places_with(
-                &proposition,
-                &|place| actual_places.get(place.get() as usize - 1),
-            )
-            .map_err(unavailable)
-        };
+            Ok(value)
+        })
+    }
+
+    pub(in crate::read) fn rebind_clause_proposition(
+        id: MachineId,
+        proposition: &Proposition,
+        places: &[(
+            semantic_vocabulary::PlaceId,
+            Vec<CanonicalStructuralPathSegment>,
+        )],
+    ) -> Checked<Proposition> {
+        if places.is_empty() {
+            return Ok(proposition.clone());
+        }
+        terminal_semantics::substitution::substitute_proposition_structural_places_with(
+            proposition,
+            &|place| places.get(place.get() as usize - 1),
+        )
+        .map_err(|what| refuse_at(id, Unserved::Contract(what)))
+    }
+
+    pub(in crate::read) fn predicate_body(
+        &mut self,
+        id: MachineId,
+        callee: &ClauseScope<'_>,
+        body: Option<ExpressionHandle>,
+        result: ValueType,
+    ) -> Checked<Proposition> {
+        if result.scalar() != Some(ScalarType::Boolean) {
+            return Err(refuse_at(
+                id,
+                Unserved::Contract("called predicate whose result is not Boolean"),
+            ));
+        }
+        match body {
+            Some(body) => self.clause(id, callee, body),
+            None => self.dispatch_proposition(id, callee, callee.owner),
+        }
+    }
+
+    /// Check the callee's premises and read a result in its formal scope.
+    /// Both argument formation and borrowed observations belong to the caller.
+    pub(in crate::read) fn within_clause_call<R>(
+        &mut self,
+        id: MachineId,
+        source: source_text::SourceSpan,
+        unfolded: crate::read::clause_calls::UnfoldedCall,
+        retain_inputs: bool,
+        read_result: impl FnOnce(
+            &mut Self,
+            &ClauseScope<'_>,
+            Option<ExpressionHandle>,
+            ValueType,
+            &[(
+                semantic_vocabulary::PlaceId,
+                Vec<CanonicalStructuralPathSegment>,
+            )],
+        ) -> Checked<R>,
+    ) -> Checked<R> {
+        let actual_places = unfolded.actual_places;
+        let remap_prop =
+            |prop: Proposition| Self::rebind_clause_proposition(id, &prop, &actual_places);
         let remap_term = |term: &ScalarTerm| -> ScalarTerm {
             if actual_places.is_empty() {
                 return term.clone();
@@ -2547,34 +2635,6 @@ impl Program<'_> {
                 term,
                 &|place| actual_places.get(place.get() as usize - 1),
             )
-        };
-        let remap_clause_term = |mut term: ClauseTerm| -> Checked<ClauseTerm> {
-            if actual_places.is_empty() {
-                return Ok(term);
-            }
-            let mut stack = vec![&mut term];
-            while let Some(current) = stack.pop() {
-                match current {
-                    ClauseTerm::Proposition(proposition) => {
-                        *proposition = terminal_semantics::substitution::substitute_proposition_structural_places_with(
-                            proposition,
-                            &|place| actual_places.get(place.get() as usize - 1),
-                        )
-                        .map_err(unavailable)?;
-                    }
-                    ClauseTerm::Scalar(scalar, _) => {
-                        *scalar = terminal_semantics::substitution::substitute_scalar_term_structural_places_with(
-                            scalar,
-                            &|place| actual_places.get(place.get() as usize - 1),
-                        );
-                    }
-                    ClauseTerm::Constructed(_, fields) => {
-                        stack.extend(fields.iter_mut());
-                    }
-                    _ => {}
-                }
-            }
-            Ok(term)
         };
         let remap_calls = |calls: &mut Option<Vec<terminal_check_tables::program::ClauseCall>>,
                            calls_before: usize,
@@ -2610,6 +2670,13 @@ impl Program<'_> {
                 unfolded.qualifications,
             ),
             |program| {
+                if unfolded.body.is_none() {
+                    program
+                        .unfolding_calls
+                        .last_mut()
+                        .expect("active unfolding")
+                        .closed_arguments = Self::closed_unfolding_arguments(&unfolded.bound);
+                }
                 let callee = ClauseScope {
                     slots: &unfolded.callee_slots,
                     values: &[],
@@ -2635,7 +2702,7 @@ impl Program<'_> {
                             premises: program.enclosing_requires.clone(),
                             requirement: req_prop.clone(),
                             at_completion: program.clause_at_completion,
-                            source: table.try_source_span(expression),
+                            source: Some(source),
                         });
                     } else if !program.enclosing_requires.contains(&req_prop) {
                         return Err(refuse_at(
@@ -2651,42 +2718,13 @@ impl Program<'_> {
                 }
                 let body_calls_before = program.reading_clause_calls.as_ref().map_or(0, Vec::len);
                 let body_premises_before = program.enclosing_requires.len();
-                let result = match usage {
-                    ClauseUse::Operand(..)
-                    | ClauseUse::ProofRelevantType
-                    | ClauseUse::Scalar(_)
-                    | ClauseUse::Integer => {
-                        unreachable!("every use but a proposition and a call value is read above")
-                    }
-                    ClauseUse::Proposition
-                        if unfolded.result.scalar() == Some(ScalarType::Boolean) =>
-                    {
-                        program
-                            .clause(id, &callee, unfolded.body)
-                            .map(ClauseTerm::Proposition)
-                    }
-                    ClauseUse::Proposition => {
-                        Err(unavailable("called predicate whose result is not Boolean"))
-                    }
-                    ClauseUse::Value(_) => {
-                        let value = program.clause_term(
-                            id,
-                            &callee,
-                            unfolded.body,
-                            ClauseUse::Value(Some(unfolded.result)),
-                        )?;
-                        // The fields or scalar expression describe the value.
-                        // The ordinary checked body proves any record invariant
-                        // or result qualification at its return, including when
-                        // this private helper is called only from a predicate.
-                        if matches!(value, ClauseTerm::Constructed(..))
-                            || unfolded.result.qualification() != Qualification::NONE
-                        {
-                            program.machine(unfolded.machine)?;
-                        }
-                        Ok(value)
-                    }
-                }?;
+                let result = read_result(
+                    program,
+                    &callee,
+                    unfolded.body,
+                    unfolded.result,
+                    &actual_places,
+                )?;
                 if !admit_closed_callee_for_ensures && !unfolded.ensures.is_empty() {
                     program.read_unfolded_ensures(
                         id,
@@ -2701,13 +2739,13 @@ impl Program<'_> {
                     body_calls_before,
                     body_premises_before,
                 )?;
-                remap_clause_term(result)
+                Ok(result)
             },
         );
         self.source_scope = saved_source_scope;
         self.scope = saved_scope;
         let (term, used) = unfolded_read?;
-        if admit_closed_callee_for_ensures {
+        if admit_closed_callee_for_ensures || unfolded.body.is_none() {
             self.machine(unfolded_machine)?;
         }
         // A scalar term still contains each used argument. Reading a
@@ -2718,9 +2756,7 @@ impl Program<'_> {
                 .bound
                 .into_iter()
                 .zip(used)
-                .filter_map(|(bound, used)| {
-                    (matches!(usage, ClauseUse::Proposition) || !used).then(|| remap_term(&bound.1))
-                }),
+                .filter_map(|(bound, used)| (retain_inputs || !used).then(|| remap_term(&bound.1))),
         )?;
         Ok(term)
     }

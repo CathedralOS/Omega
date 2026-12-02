@@ -1650,6 +1650,111 @@ impl<'a> Lowering<'a> {
         Ok(())
     }
 
+    /// A loop head can still observe a machine input when every transfer
+    /// forwards that exact scalar. State the equality at the head so that
+    /// ordinary arrival checking must prove it, including on every backedge.
+    fn forwarded_result_inputs(&mut self) -> Checked<()> {
+        use semantic_vocabulary::ScalarTerm;
+        use std::collections::{BTreeMap, BTreeSet};
+        if self.heads.is_empty() || self.signature.ensures.is_empty() {
+            return Ok(());
+        }
+        let mut inputs = BTreeSet::new();
+        for clause in &self.signature.ensures {
+            clause.visit_value_ids(|value| {
+                inputs.insert(value);
+            });
+        }
+        let heads: BTreeMap<_, _> = self
+            .heads
+            .iter()
+            .map(|head| (head.block, &head.parameters))
+            .collect();
+        let mut incoming = BTreeMap::<ValueId, Vec<ValueId>>::new();
+        let mut record = |block, arguments: &[ValueId]| {
+            if let Some(parameters) = heads.get(&block) {
+                for (&parameter, &source) in parameters.iter().zip(arguments) {
+                    incoming.entry(parameter).or_default().push(source);
+                }
+            }
+        };
+        for (_, block) in self.blocks.iter() {
+            match &block.terminator {
+                Some(Terminator::Jump {
+                    target, arguments, ..
+                }) => record(*target, arguments),
+                Some(Terminator::Conditional {
+                    when_true,
+                    when_false,
+                    ..
+                }) => {
+                    record(when_true.target, &when_true.arguments);
+                    record(when_false.target, &when_false.arguments);
+                }
+                _ => {}
+            }
+        }
+        for head in &self.heads {
+            let mut equalities = Vec::new();
+            for &parameter in &head.parameters {
+                let mut pending = vec![parameter];
+                let mut seen = BTreeSet::new();
+                let mut origin = None;
+                while let Some(value) = pending.pop() {
+                    if !seen.insert(value) {
+                        continue;
+                    }
+                    if let Some(arguments) = incoming.get(&value) {
+                        pending.extend(arguments.iter().copied());
+                    } else if inputs.contains(&value)
+                        && self.tables.values.get(value).is_some_and(|row| {
+                            row.rigid.is_none()
+                                && matches!(row.origin, ValueOrigin::MachineParameter { .. })
+                                && matches!(row.scalar_type, ScalarType::Integer(_))
+                        })
+                        && origin.is_none_or(|prev| prev == value)
+                    {
+                        origin = Some(value);
+                    } else {
+                        origin = None;
+                        break;
+                    }
+                }
+                if let Some(input) = origin {
+                    let ty = self
+                        .tables
+                        .values
+                        .get(input)
+                        .expect("known machine input")
+                        .scalar_type;
+                    equalities.push(canonical::equal(
+                        ScalarTerm::value(parameter, ty),
+                        ScalarTerm::value(input, ty),
+                        self.id,
+                    )?);
+                }
+            }
+            if !equalities.is_empty() {
+                if let Some(row) = self
+                    .invariants
+                    .iter_mut()
+                    .find(|row| row.header == head.block)
+                {
+                    equalities.push(std::mem::replace(&mut row.predicate, Proposition::Truth));
+                    row.predicate = canonical::conjunction(equalities, self.id)?;
+                } else {
+                    self.invariants.push(ScalarBlockInvariant {
+                        machine: self.id,
+                        header: head.block,
+                        predicate: canonical::conjunction(equalities, self.id)?,
+                        arrivals: Vec::new(),
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// A scalar or structural argument-passing edge owes `ArrivalInvariant`
     /// at that edge. control_flow.md requires "one obligation for every
     /// actual incoming edge", and fact_validity.md requires:
@@ -1754,6 +1859,7 @@ impl<'a> Lowering<'a> {
         contract_id: ContractId,
         structural_types: &[terminal_psi::StructuralTypeDeclaration],
     ) -> Checked<Lowered> {
+        self.forwarded_result_inputs()?;
         self.arrivals()?;
         let mut drafts = std::mem::take(&mut self.blocks);
         let mut blocks = Vec::with_capacity(drafts.len());
