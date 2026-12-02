@@ -629,7 +629,7 @@ machine test_pe64_scaled_arena_and_fnv1a_lookup(
     ok_p && ok_d && ok_u
 }
 
-public machine run_all(
+public machine run_shard_0(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
     mono: @mutable |mono|::MonoTable,
@@ -647,7 +647,18 @@ public machine run_all(
         && test_elf64_same_output_buffer(ts, prog, mono, ir, cs, out, img)
         && test_pe64_mutable_borrow_param(ts, prog, mono, ir, cs, out, img)
         && test_pe64_strings_and_wrapping(ts, prog, mono, ir, cs, out, img)
-        && test_pe64_multi_arm_transition(ts, prog, mono, ir, cs, out, img)
+}
+
+public machine run_shard_1(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+) -> bool terminates? {
+    test_pe64_multi_arm_transition(ts, prog, mono, ir, cs, out, img)
         && test_pe64_win32_io_intrinsics(ts, prog, mono, ir, cs, out, img)
         && test_pe64_slices_and_relational_bounds(ts, prog, mono, ir, cs, out, img)
         && test_pe64_radix_escapes_and_slice_lit(ts, prog, mono, ir, cs, out, img)
@@ -658,14 +669,36 @@ public machine run_all(
         && test_pe64_bitwise_layout_and_nested_data(ts, prog, mono, ir, cs, out, img)
         && test_pe64_mut_slices_and_subslices(ts, prog, mono, ir, cs, out, img)
         && test_pe64_sums_and_exhaustiveness(ts, prog, mono, ir, cs, out, img)
-        && test_pe64_range_and_record_patterns(ts, prog, mono, ir, cs, out, img)
+}
+
+public machine run_shard_2(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+) -> bool terminates? {
+    test_pe64_range_and_record_patterns(ts, prog, mono, ir, cs, out, img)
         && test_pe64_never_type(ts, prog, mono, ir, cs, out, img)
         && test_pe64_general_contracts(ts, prog, mono, ir, cs, out, img)
         && test_pe64_loop_invariants(ts, prog, mono, ir, cs, out, img)
         && run_m4_abi_and_scaling(ts, prog, mono, ir, cs, out, img)
         && run_m5_ownership_and_lifetimes(ts, prog, mono, ir, cs, out, img)
         && run_m6_generics_and_mono(ts, prog, mono, ir, cs, out, img)
-        && run_m7_traits_and_boundaries(ts, prog, mono, ir, cs, out, img)
+}
+
+public machine run_shard_3(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+) -> bool terminates? {
+    run_m7_traits_and_boundaries(ts, prog, mono, ir, cs, out, img)
         && run_m8_effects_and_process_exit(ts, prog, mono, ir, cs, out, img)
         && run_m9_domains_and_cleanup(ts, prog, mono, ir, cs, out, img)
         && run_m10_termination(ts, prog, mono, ir, cs, out, img)
@@ -673,6 +706,21 @@ public machine run_all(
         && run_m12_resources_and_authority(ts, prog, mono, ir, cs, out, img)
         && run_m13_layouts_codecs_recasts(ts, prog, mono, ir, cs, out, img)
         && run_multi_target_repeat_determinism(ts, prog, mono, ir, cs, out)
+}
+
+public machine run_all(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+) -> bool terminates? {
+    run_shard_0(ts, prog, mono, ir, cs, out, img)
+        && run_shard_1(ts, prog, mono, ir, cs, out, img)
+        && run_shard_2(ts, prog, mono, ir, cs, out, img)
+        && run_shard_3(ts, prog, mono, ir, cs, out, img)
 }
 
 machine test_pe64_m5_affine_copy_linear(
