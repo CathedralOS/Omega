@@ -1,5 +1,19 @@
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Streaming FIPS 180-4 SHA-256 over arbitrary request byte spans (up to 65,536 bytes).
+//
+// Scalar compression uses:
+// - Direct 64-byte slice ingestion in `sha256_update_span` (bypassing per-byte
+//   `ctx.buf` staging for aligned full blocks)
+// - Hoisted `[u32; 64]` round-constant table (initialized once per span)
+// - Nested self-transitioning state machines (compiled as intra-function loops
+//   with SSA-carried working state `a..hh` and zero call overhead)
+// - Inlined constant-shift rotations (eliminating all 576 `rotr32` calls/block)
+// - Optimized `Ch` (`g ^ (e & (f ^ g))`) and `Maj` (`(a & b) | (c & (a | b))`)
+//
+// Note on 4-way u32x4 SIMD: `source/library/core/assembly_packed_integer.omg`
+// currently exposes only `vpaddd` on `[u32; 4]` and lacks `vpslld`, `vpsrld`,
+// `vpand_u32x4`, `vpandn_u32x4`, `vpxor_u32x4`, and `vpor_u32x4`, so a 4-way
+// SIMD kernel would spill rotations and bitwise ops to scalar lanes.
 
 public data Digest32 [copy] {
     bytes: [u8; 32];
@@ -13,96 +27,107 @@ public data Sha256Ctx {
     total_bytes: u64;
 }
 
-machine rotr32(x: u32, n: u8) -> u32
-requires n >= 1, n < 32 {
-    let r: u32 = x >> n;
-    let xw: u32 in |numeric_policy|::Wrapping = x as + |numeric_policy|::Wrapping;
-    let lw: u32 in |numeric_policy|::Wrapping = xw << (32 - n);
-    r | (lw as - |numeric_policy|::Wrapping)
+machine sha256_k_table() -> [u32; 64] {
+    [
+        1116352408, 1899447441, 3049323471, 3921009573,
+        961987163,  1508970993, 2453635748, 2870763221,
+        3624381080, 310598401,  607225278,  1426881987,
+        1925078388, 2162078206, 2614888103, 3248222580,
+        3835390401, 4022224774, 264347078,  604807628,
+        770255983,  1249150122, 1555081692, 1996064986,
+        2554220882, 2821834349, 2952996808, 3210313671,
+        3336571891, 3584528711, 113926993,  338241895,
+        666307205,  773529912,  1294757372, 1396182291,
+        1695183700, 1986661051, 2177026350, 2456956037,
+        2730485921, 2820302411, 3259730800, 3345764771,
+        3516065817, 3600352804, 4094571909, 275423344,
+        430227734,  506948616,  659060556,  883997877,
+        958139571,  1322822218, 1537002063, 1747873779,
+        1955562222, 2024104815, 2227730452, 2361852424,
+        2428436474, 2756734187, 3204031479, 3329325298
+    ]
 }
 
-machine sha256_k(i: u64) -> u32 {
-    transition i {
-        0 -> 1116352408,  1 -> 1899447441,  2 -> 3049323471,  3 -> 3921009573,
-        4 -> 961987163,   5 -> 1508970993,  6 -> 2453635748,  7 -> 2870763221,
-        8 -> 3624381080,  9 -> 310598401,  10 -> 607225278,  11 -> 1426881987,
-       12 -> 1925078388, 13 -> 2162078206, 14 -> 2614888103, 15 -> 3248222580,
-       16 -> 3835390401, 17 -> 4022224774, 18 -> 264347078,  19 -> 604807628,
-       20 -> 770255983,  21 -> 1249150122, 22 -> 1555081692, 23 -> 1996064986,
-       24 -> 2554220882, 25 -> 2821834349, 26 -> 2952996808, 27 -> 3210313671,
-       28 -> 3336571891, 29 -> 3584528711, 30 -> 113926993,  31 -> 338241895,
-       32 -> 666307205,  33 -> 773529912,  34 -> 1294757372, 35 -> 1396182291,
-       36 -> 1695183700, 37 -> 1986661051, 38 -> 2177026350, 39 -> 2456956037,
-       40 -> 2730485921, 41 -> 2820302411, 42 -> 3259730800, 43 -> 3345764771,
-       44 -> 3516065817, 45 -> 3600352804, 46 -> 4094571909, 47 -> 275423344,
-       48 -> 430227734,  49 -> 506948616,  50 -> 659060556,  51 -> 883997877,
-       52 -> 958139571,  53 -> 1322822218, 54 -> 1537002063, 55 -> 1747873779,
-       56 -> 1955562222, 57 -> 2024104815, 58 -> 2227730452, 59 -> 2361852424,
-       60 -> 2428436474, 61 -> 2756734187, 62 -> 3204031479, _ -> 3329325298
-    }
-}
-
-machine sha256_compress_block(ctx: @mutable Sha256Ctx)
+machine sha256_compress_slice(ctx: @mutable Sha256Ctx, block: @[u8], k: @[u32; 64])
+requires block.length == 64
 terminates?
 {
-    load_w(ctx, 0);
+    load_w(ctx, block, 0);
     expand_w(ctx, 16);
     let a0: u32 = ctx.h[0]; let b0: u32 = ctx.h[1]; let c0: u32 = ctx.h[2]; let d0: u32 = ctx.h[3];
     let e0: u32 = ctx.h[4]; let f0: u32 = ctx.h[5]; let g0: u32 = ctx.h[6]; let h0: u32 = ctx.h[7];
-    rounds(ctx, 0, a0, b0, c0, d0, e0, f0, g0, h0);
+    rounds(ctx, k, 0, a0, b0, c0, d0, e0, f0, g0, h0);
 
-    machine load_w(ctx: @mutable Sha256Ctx, j: u64) terminates? {
-        transition j < 16 {
-            true -> step_l(ctx, j),
+    machine load_w(ctx: @mutable Sha256Ctx, block: @[u8], j: u64)
+    requires block.length == 64, j <= 12
+    terminates? {
+        let p0: u64 = j * 4;
+        ctx.w[j]     = ((block[p0]      as u32) << 24) | ((block[p0 + 1]  as u32) << 16) | ((block[p0 + 2]  as u32) << 8) | (block[p0 + 3]  as u32);
+        ctx.w[j + 1] = ((block[p0 + 4]  as u32) << 24) | ((block[p0 + 5]  as u32) << 16) | ((block[p0 + 6]  as u32) << 8) | (block[p0 + 7]  as u32);
+        ctx.w[j + 2] = ((block[p0 + 8]  as u32) << 24) | ((block[p0 + 9]  as u32) << 16) | ((block[p0 + 10] as u32) << 8) | (block[p0 + 11] as u32);
+        ctx.w[j + 3] = ((block[p0 + 12] as u32) << 24) | ((block[p0 + 13] as u32) << 16) | ((block[p0 + 14] as u32) << 8) | (block[p0 + 15] as u32);
+        transition j <= 8 {
+            true -> load_w(ctx, block, j + 4),
             _ -> {}
         }
     }
-    machine step_l(ctx: @mutable Sha256Ctx, j: u64)
-    requires j < 16
+    machine expand_w(ctx: @mutable Sha256Ctx, i: u64)
+    requires i >= 16, i <= 62
     terminates? {
-        let p: u64 = j * 4;
-        let b0: u32 = (ctx.buf[p] as u32) << 24;
-        let b1: u32 = (ctx.buf[p + 1] as u32) << 16;
-        let b2: u32 = (ctx.buf[p + 2] as u32) << 8;
-        let b3: u32 = ctx.buf[p + 3] as u32;
-        ctx.w[j] = b0 | b1 | b2 | b3;
-        transition { _ -> load_w(ctx, j + 1) }
-    }
-    machine expand_w(ctx: @mutable Sha256Ctx, i: u64) terminates? {
-        transition i >= 16 && i < 64 {
-            true -> step_w(ctx, i),
+        let wm15_0: u32 = ctx.w[i - 15];
+        let wm2_0: u32  = ctx.w[i - 2];
+        let p15_0: u32 in |numeric_policy|::Wrapping = wm15_0 as + |numeric_policy|::Wrapping;
+        let p2_0: u32 in |numeric_policy|::Wrapping  = wm2_0 as + |numeric_policy|::Wrapping;
+        let s0_0: u32 = ((wm15_0 >> 7) | ((p15_0 << 25) as - |numeric_policy|::Wrapping))
+                      ^ ((wm15_0 >> 18) | ((p15_0 << 14) as - |numeric_policy|::Wrapping))
+                      ^ (wm15_0 >> 3);
+        let s1_0: u32 = ((wm2_0 >> 17) | ((p2_0 << 15) as - |numeric_policy|::Wrapping))
+                      ^ ((wm2_0 >> 19) | ((p2_0 << 13) as - |numeric_policy|::Wrapping))
+                      ^ (wm2_0 >> 10);
+        ctx.w[i] = ((ctx.w[i - 16] as + |numeric_policy|::Wrapping) + (s0_0 as + |numeric_policy|::Wrapping) + (ctx.w[i - 7] as + |numeric_policy|::Wrapping) + (s1_0 as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
+
+        let wm15_1: u32 = ctx.w[i - 14];
+        let wm2_1: u32  = ctx.w[i - 1];
+        let p15_1: u32 in |numeric_policy|::Wrapping = wm15_1 as + |numeric_policy|::Wrapping;
+        let p2_1: u32 in |numeric_policy|::Wrapping  = wm2_1 as + |numeric_policy|::Wrapping;
+        let s0_1: u32 = ((wm15_1 >> 7) | ((p15_1 << 25) as - |numeric_policy|::Wrapping))
+                      ^ ((wm15_1 >> 18) | ((p15_1 << 14) as - |numeric_policy|::Wrapping))
+                      ^ (wm15_1 >> 3);
+        let s1_1: u32 = ((wm2_1 >> 17) | ((p2_1 << 15) as - |numeric_policy|::Wrapping))
+                      ^ ((wm2_1 >> 19) | ((p2_1 << 13) as - |numeric_policy|::Wrapping))
+                      ^ (wm2_1 >> 10);
+        ctx.w[i + 1] = ((ctx.w[i - 15] as + |numeric_policy|::Wrapping) + (s0_1 as + |numeric_policy|::Wrapping) + (ctx.w[i - 6] as + |numeric_policy|::Wrapping) + (s1_1 as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
+
+        transition i <= 60 {
+            true -> expand_w(ctx, i + 2),
             _ -> {}
         }
     }
-    machine step_w(ctx: @mutable Sha256Ctx, i: u64)
-    requires i >= 16, i < 64
-    terminates? {
-        let wm15: u32 = ctx.w[i - 15];
-        let wm2: u32  = ctx.w[i - 2];
-        let s0: u32 = rotr32(wm15, 7) ^ rotr32(wm15, 18) ^ (wm15 >> 3);
-        let s1: u32 = rotr32(wm2, 17) ^ rotr32(wm2, 19) ^ (wm2 >> 10);
-        let sum: u32 in |numeric_policy|::Wrapping = (ctx.w[i - 16] as + |numeric_policy|::Wrapping) + (s0 as + |numeric_policy|::Wrapping) + (ctx.w[i - 7] as + |numeric_policy|::Wrapping) + (s1 as + |numeric_policy|::Wrapping);
-        ctx.w[i] = sum as - |numeric_policy|::Wrapping;
-        transition { _ -> expand_w(ctx, i + 1) }
-    }
-    machine rounds(ctx: @mutable Sha256Ctx, i: u64, a: u32, b: u32, c: u32, d: u32, e: u32, f: u32, g: u32, hh: u32) terminates? {
-        transition i < 64 {
-            true -> step_r(ctx, i, a, b, c, d, e, f, g, hh),
-            _ -> finish(ctx, a, b, c, d, e, f, g, hh)
-        }
-    }
-    machine step_r(ctx: @mutable Sha256Ctx, i: u64, a: u32, b: u32, c: u32, d: u32, e: u32, f: u32, g: u32, hh: u32)
+    machine rounds(ctx: @mutable Sha256Ctx, k: @[u32; 64], i: u64, a: u32, b: u32, c: u32, d: u32, e: u32, f: u32, g: u32, hh: u32)
     requires i < 64
     terminates? {
-        let s1: u32 = rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25);
-        let ch: u32 = (e & f) ^ ((~e) & g);
-        let t1: u32 in |numeric_policy|::Wrapping = (hh as + |numeric_policy|::Wrapping) + (s1 as + |numeric_policy|::Wrapping) + (ch as + |numeric_policy|::Wrapping) + (sha256_k(i) as + |numeric_policy|::Wrapping) + (ctx.w[i] as + |numeric_policy|::Wrapping);
-        let s0: u32 = rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22);
-        let maj: u32 = (a & b) ^ (a & c) ^ (b & c);
+        let ew: u32 in |numeric_policy|::Wrapping = e as + |numeric_policy|::Wrapping;
+        let s1: u32 = ((e >> 6) | ((ew << 26) as - |numeric_policy|::Wrapping))
+                    ^ ((e >> 11) | ((ew << 21) as - |numeric_policy|::Wrapping))
+                    ^ ((e >> 25) | ((ew << 7) as - |numeric_policy|::Wrapping));
+        let ch: u32 = g ^ (e & (f ^ g));
+        let t1: u32 in |numeric_policy|::Wrapping = (hh as + |numeric_policy|::Wrapping)
+            + (s1 as + |numeric_policy|::Wrapping)
+            + (ch as + |numeric_policy|::Wrapping)
+            + (k[i] as + |numeric_policy|::Wrapping)
+            + (ctx.w[i] as + |numeric_policy|::Wrapping);
+        let aw: u32 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
+        let s0: u32 = ((a >> 2) | ((aw << 30) as - |numeric_policy|::Wrapping))
+                    ^ ((a >> 13) | ((aw << 19) as - |numeric_policy|::Wrapping))
+                    ^ ((a >> 22) | ((aw << 10) as - |numeric_policy|::Wrapping));
+        let maj: u32 = (a & b) | (c & (a | b));
         let t2: u32 in |numeric_policy|::Wrapping = (s0 as + |numeric_policy|::Wrapping) + (maj as + |numeric_policy|::Wrapping);
-        let nd: u32 in |numeric_policy|::Wrapping = (d as + |numeric_policy|::Wrapping) + t1;
-        let na: u32 in |numeric_policy|::Wrapping = t1 + t2;
-        transition { _ -> rounds(ctx, i + 1, na as - |numeric_policy|::Wrapping, a, b, c, nd as - |numeric_policy|::Wrapping, e, f, g) }
+        let nd: u32 = ((d as + |numeric_policy|::Wrapping) + t1) as - |numeric_policy|::Wrapping;
+        let na: u32 = (t1 + t2) as - |numeric_policy|::Wrapping;
+        transition i < 63 {
+            true -> rounds(ctx, k, i + 1, na, a, b, c, nd, e, f, g),
+            _ -> finish(ctx, na, a, b, c, nd, e, f, g)
+        }
     }
     machine finish(ctx: @mutable Sha256Ctx, a: u32, b: u32, c: u32, d: u32, e: u32, f: u32, g: u32, hh: u32) {
         ctx.h[0] = ((ctx.h[0] as + |numeric_policy|::Wrapping) + (a as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
@@ -114,6 +139,14 @@ terminates?
         ctx.h[6] = ((ctx.h[6] as + |numeric_policy|::Wrapping) + (g as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
         ctx.h[7] = ((ctx.h[7] as + |numeric_policy|::Wrapping) + (hh as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
     }
+}
+
+machine sha256_compress_buf(ctx: @mutable Sha256Ctx)
+terminates?
+{
+    let k: [u32; 64] = sha256_k_table();
+    let block: [u8; 64] = ctx.buf;
+    sha256_compress_slice(ctx, @block[..], @k);
 }
 
 public machine sha256_init(ctx: @mutable Sha256Ctx) {
@@ -145,7 +178,7 @@ terminates?
         let nlen: u64 = pos + 1;
         match nlen == 64 {
             true -> {
-                sha256_compress_block(ctx);
+                sha256_compress_buf(ctx);
                 ctx.buf_len = 0;
             },
             _ -> {
@@ -158,41 +191,50 @@ terminates?
 public machine sha256_update_bytes(ctx: @mutable Sha256Ctx, data: @[u8])
 terminates?
 {
-    walk(ctx, data, 0);
-    machine walk(ctx: @mutable Sha256Ctx, data: @[u8], i: u64) terminates? {
-        transition i < data.length {
-            true -> step(ctx, data, i),
-            _ -> {}
-        }
-    }
-    machine step(ctx: @mutable Sha256Ctx, data: @[u8], i: u64)
-    requires i < data.length
-    terminates? {
-        sha256_update_byte(ctx, data[i]);
-        transition { _ -> walk(ctx, data, i + 1) }
-    }
+    sha256_update_span(ctx, data, 0, data.length);
 }
 
 public machine sha256_update_span(ctx: @mutable Sha256Ctx, data: @[u8], start: u64, len: u64)
 terminates?
 {
     transition start <= data.length && len <= data.length - start {
-        true -> walk(ctx, data, start, len, 0),
+        true -> run(ctx, data, start, start + len),
         _ -> {}
     }
-    machine walk(ctx: @mutable Sha256Ctx, data: @[u8], start: u64, len: u64, i: u64)
-    requires start <= data.length, len <= data.length - start
+    machine run(ctx: @mutable Sha256Ctx, data: @[u8], pos: u64, end: u64)
+    requires pos <= end, end <= data.length
     terminates? {
-        transition i < len {
-            true -> step(ctx, data, start, len, i),
+        let k: [u32; 64] = sha256_k_table();
+        feed(ctx, data, @k, pos, end);
+    }
+    machine feed(ctx: @mutable Sha256Ctx, data: @[u8], k: @[u32; 64], pos: u64, end: u64)
+    requires pos <= end, end <= data.length
+    terminates? {
+        transition ctx.buf_len == 0 && (end - pos) >= 64 && ctx.total_bytes <= 999999936 {
+            true -> fast_block(ctx, data, k, pos, end),
+            _ -> slow_check(ctx, data, k, pos, end)
+        }
+    }
+    machine fast_block(ctx: @mutable Sha256Ctx, data: @[u8], k: @[u32; 64], pos: u64, end: u64)
+    requires pos <= end, end <= data.length, end - pos >= 64, ctx.total_bytes <= 999999936
+    terminates? {
+        sha256_compress_slice(ctx, @data[pos..pos + 64], k);
+        ctx.total_bytes = ctx.total_bytes + 64;
+        transition { _ -> feed(ctx, data, k, pos + 64, end) }
+    }
+    machine slow_check(ctx: @mutable Sha256Ctx, data: @[u8], k: @[u32; 64], pos: u64, end: u64)
+    requires pos <= end, end <= data.length
+    terminates? {
+        transition pos < end {
+            true -> slow_byte(ctx, data, k, pos, end),
             _ -> {}
         }
     }
-    machine step(ctx: @mutable Sha256Ctx, data: @[u8], start: u64, len: u64, i: u64)
-    requires start <= data.length, len <= data.length - start, i < len
+    machine slow_byte(ctx: @mutable Sha256Ctx, data: @[u8], k: @[u32; 64], pos: u64, end: u64)
+    requires pos < end, end <= data.length
     terminates? {
-        sha256_update_byte(ctx, data[start + i]);
-        transition { _ -> walk(ctx, data, start, len, i + 1) }
+        sha256_update_byte(ctx, data[pos]);
+        transition { _ -> feed(ctx, data, k, pos + 1, end) }
     }
 }
 
