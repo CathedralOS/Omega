@@ -5,10 +5,10 @@ use terminal_psi::{OperationKind, TerminalAccessorKind as Kind};
 
 #[derive(Clone, Copy)]
 pub(super) struct StableAccessor {
-    kind: Kind,
-    carrier: StructuralTypeId,
-    schema: StructuralTypeId,
-    field: terminal_psi::TerminalIdentityIndex,
+    pub(super) kind: Kind,
+    pub(super) carrier: StructuralTypeId,
+    pub(super) schema: StructuralTypeId,
+    pub(super) field: terminal_psi::TerminalIdentityIndex,
 }
 
 pub(super) fn stable_accessor(
@@ -112,8 +112,20 @@ impl Analysis<'_> {
         let (place, path) =
             match self.backings(state, receiver.place, &receiver.path, site, None)? {
                 WindowBacking::Exact(target) => target,
-                WindowBacking::Resident
-                    if matches!(accessor.kind, Kind::Read | Kind::Write)
+                WindowBacking::Resident(Some(target)) => {
+                    self.resident_operation(
+                        state,
+                        operation,
+                        accessor,
+                        replacements,
+                        target,
+                        settled,
+                    )?;
+                    return Ok(true);
+                }
+                WindowBacking::Resident(None)
+                    if state.residents.is_empty()
+                        && matches!(accessor.kind, Kind::Read | Kind::Write)
                         && replacements.is_empty()
                         && operation.result.as_structural().is_none() =>
                 {
@@ -123,7 +135,7 @@ impl Analysis<'_> {
                     self.unavailable.extend(fenced);
                     return Ok(false);
                 }
-                WindowBacking::Resident | WindowBacking::Alternatives(_) => {
+                WindowBacking::Resident(None) | WindowBacking::Alternatives(_) => {
                     return Err(Error::unsupported(
                         "a stable field transfer has no exact live backing correspondence",
                     ));
@@ -258,12 +270,14 @@ impl Analysis<'_> {
                 &mut state.claims,
                 operation,
                 accessor.kind,
-                &StructuralArgument {
-                    place,
-                    path,
-                    access: StructuralAccess::Owned,
+                claims::FieldCustody::Local {
+                    resident: &StructuralArgument {
+                        place,
+                        path,
+                        access: StructuralAccess::Owned,
+                    },
+                    incoming,
                 },
-                incoming,
                 settled,
             )?;
         }
@@ -291,6 +305,7 @@ mod tests {
             regions: vec![Some(Region::new(true))],
             active: vec![place],
             claims: Default::default(),
+            residents: Default::default(),
         };
         let mut check = super::super::tests::owned_analysis(&types);
         let mut apply = |state: &mut State, kind, field, address| {

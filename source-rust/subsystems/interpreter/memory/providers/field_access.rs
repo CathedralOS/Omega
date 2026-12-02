@@ -105,6 +105,17 @@ impl TerminalExecution<'_> {
                 "resident and ownership-transferring scalar events require Stable observation",
             ));
         }
+        if matches!(content, ProviderFieldContent::Borrowed(_))
+            && descriptor.observation() == ObservationModel::Stable
+            && matches!(
+                kind,
+                TerminalAccessorKind::Take | TerminalAccessorKind::Swap
+            )
+        {
+            return Err(TerminalInterpretError::ContentTransformationMismatch(
+                "provider ownership transfer requires a live resident",
+            ));
+        }
         let (compatibility, initialized, custody, content_bytes) = match content {
             ProviderFieldContent::Borrowed(compatibility) => {
                 (compatibility, None, None, binding.length)
@@ -162,6 +173,17 @@ impl TerminalExecution<'_> {
         }) {
             return Err(malformed());
         }
+        let mut field_path = vec![StructuralPathSegment::Field(source_field.identity)];
+        field_path.extend_from_slice(projection);
+        let change = custody
+            .map(|cell| {
+                super::resident_fields::OccupancyChange::prepare(
+                    &cell.vacant_fields,
+                    &field_path,
+                    kind,
+                )
+            })
+            .transpose()?;
         let value_type = projected.map_or_else(
             || source_field.field_type.clone(),
             |projection| terminal_psi::StructuralFieldType::Scalar(projection.logical_scalar),
@@ -182,26 +204,20 @@ impl TerminalExecution<'_> {
             }
             _ => return Err(malformed()),
         };
-        if write.is_some()
+        if kind != TerminalAccessorKind::Read
             && let Some(custody) = custody
-        {
-            let mut path = vec![StructuralPathSegment::Field(source_field.identity)];
-            path.extend_from_slice(projection);
-            if !custody.value.qualifications.is_empty()
-                || custody
-                    .value
-                    .projected_qualifications
-                    .iter()
-                    .any(|row| terminal_semantics::structural_paths_may_overlap(&row.path, &path))
+            && (!custody.value.qualifications.is_empty()
+                || custody.value.projected_qualifications.iter().any(|row| {
+                    terminal_semantics::structural_paths_may_overlap(&row.path, &field_path)
+                })
                 || custody.storage.resident_field_has_bindings(
                     &StructuralRuntimePlace::from(&custody.value),
-                    source_field.identity,
-                )
-            {
-                return Err(TerminalInterpretError::UnsupportedSemanticVariant(
-                    "resident field write requires preservation of retained qualifications and bindings",
-                ));
-            }
+                    &field_path,
+                ))
+        {
+            return Err(TerminalInterpretError::UnsupportedSemanticVariant(
+                "resident scalar mutation overlaps a retained qualification or binding",
+            ));
         }
         let represented_bits = descriptor
             .logical_extent()
@@ -238,11 +254,19 @@ impl TerminalExecution<'_> {
             .ok_or(malformed())?;
         let length = usize::try_from(footprint.length_bytes()).map_err(|_| malformed())?;
         let end = start.checked_add(length).ok_or(malformed())?;
-        let backing = allocation
+        let ProviderStorageSlot::Live { allocation, .. } = self
+            .provider_storage
+            .allocations
+            .get_mut(binding.allocation)
+        else {
+            return Err(malformed());
+        };
+        // Keep a host-backed swap or packed-field patch within one observation.
+        let mut backing = allocation
             .bytes
-            .read()
+            .write()
             .map_err(TerminalInterpretError::ResidentStorage)?;
-        let bytes = backing.get(start..end).ok_or(malformed())?;
+        let bytes = backing.get_mut(start..end).ok_or(malformed())?;
         let mut transfer = if needs_read {
             ByteSequenceStorage::copy(bytes, self.account.as_ref())?
         } else {
@@ -323,22 +347,12 @@ impl TerminalExecution<'_> {
             )
             .map_err(TerminalInterpretError::ValueImage)?;
         }
-        drop(backing);
         if write.is_some() {
-            let ProviderStorageSlot::Live { allocation, .. } = self
-                .provider_storage
-                .allocations
-                .get_mut(binding.allocation)
-            else {
-                return Err(malformed());
-            };
-            allocation
-                .bytes
-                .write()
-                .map_err(TerminalInterpretError::ResidentStorage)?
-                .get_mut(start..end)
-                .ok_or(malformed())?
-                .copy_from_slice(transfer.bytes());
+            bytes.copy_from_slice(transfer.bytes());
+        }
+        drop(backing);
+        if let Some(change) = change {
+            change.commit(&mut self.provider_storage, binding, field_path)?;
         }
         Ok(result)
     }

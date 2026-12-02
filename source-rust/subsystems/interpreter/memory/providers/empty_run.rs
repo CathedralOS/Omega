@@ -362,6 +362,7 @@ impl TerminalExecution<'_> {
                         "run split lost its live backing descriptor",
                     ));
                 }
+                self.provider_storage.require_complete_resident(binding)?;
                 if count.1 == 0 {
                     let empty = super::ProviderStorageBinding {
                         length: 0,
@@ -610,6 +611,8 @@ impl TerminalExecution<'_> {
                         "run merge lost live backing descriptors",
                     ));
                 }
+                self.provider_storage.require_complete_resident(lb)?;
+                self.provider_storage.require_complete_resident(rb)?;
                 if left_count.1 == 0 && right_count.1 == 0 {
                     Some(if left_len.1 == 0 { rb } else { lb })
                 } else if left_count.1 == 0 {

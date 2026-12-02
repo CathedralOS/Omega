@@ -73,9 +73,12 @@ impl<'a> Analysis<'a> {
             && self.placed_operation(state, operation, accessor, settled)?
         {
             if let Some(result) = operation.result.as_structural() {
-                self.establish(state, result.place, true)?;
+                self.establish(state, result.place, true, site)?;
             }
             return Ok(());
+        }
+        for argument in terminal_psi::call_structural_arguments(&operation.kind) {
+            self.resident_call_argument(state, argument, site)?;
         }
         if let Some(flow) = &mut self.claim_flow {
             flow.operation(
@@ -298,7 +301,7 @@ impl<'a> Analysis<'a> {
         }
         match &operation.kind {
             Op::EstablishByteSequenceLiteral { destination, .. } => {
-                self.establish(state, *destination, true)?;
+                self.establish(state, *destination, true, site)?;
             }
             Op::MoveStructuralValue { source } => {
                 if self.root(source.place)?.is_some_and(|root| !root.owned) {
@@ -420,7 +423,7 @@ impl<'a> Analysis<'a> {
                         && root.owned
                         && state.regions[index(destination.get())?].is_none()
                     {
-                        self.establish(state, *destination, false)?;
+                        self.establish(state, *destination, false, site)?;
                     }
                     if state.regions[index(destination.get())?].is_none() {
                         self.read(state, *destination, path, site)?;
@@ -517,6 +520,7 @@ impl<'a> Analysis<'a> {
                 state,
                 result.place,
                 !matches!(operation.kind, Op::EstablishStructuralLocal {}),
+                site,
             )?;
         }
         Ok(())

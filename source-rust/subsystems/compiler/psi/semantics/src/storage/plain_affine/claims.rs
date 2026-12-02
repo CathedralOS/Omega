@@ -391,6 +391,16 @@ fn fresh(next: &mut u64) -> Result<ClaimId, Error> {
     Ok(id)
 }
 fn validate_bindings(expected: &[Vec<Path>], supplied: &[Binding]) -> Result<(), Error> {
+    validate_binding_paths(expected, supplied, true)
+}
+
+/// A known value carries its active case's paths. An incoming unknown value
+/// needs a guarded binding for every potentially active claim in its type.
+fn validate_binding_paths(
+    expected: &[Vec<Path>],
+    supplied: &[Binding],
+    complete: bool,
+) -> Result<(), Error> {
     let paths = supplied
         .iter()
         .map(|row| row.path.clone())
@@ -399,8 +409,8 @@ fn validate_bindings(expected: &[Vec<Path>], supplied: &[Binding]) -> Result<(),
         .windows(2)
         .any(|rows| rows[0].claim >= rows[1].claim)
         || paths.len() != supplied.len()
-        || paths.len() != expected.len()
-        || expected.iter().any(|path| !paths.contains(path))
+        || (complete && paths.len() != expected.len())
+        || expected.iter().filter(|path| paths.contains(*path)).count() != paths.len()
     {
         return Err(Error::malformed(
             "claim bindings do not cover the exact guarded type catalogue",
@@ -570,6 +580,19 @@ fn prepare_loan_completions(
     Ok(completions)
 }
 
+pub(super) enum FieldCustody<'a> {
+    Local {
+        resident: &'a StructuralArgument,
+        incoming: bool,
+    },
+    /// None means the incoming resident supplied the value to this activation.
+    /// Some carries the exact local claims previously installed in this slot.
+    Resident {
+        installed: &'a mut Option<Vec<Binding>>,
+        value_type: Option<StructuralTypeId>,
+    },
+}
+
 pub(super) struct Flow<'types> {
     mode: Mode,
     catalogues: Catalogues<'types>,
@@ -581,6 +604,7 @@ impl<'types> Flow<'types> {
         machine: &TerminalMachine,
         types: &'types [StructuralTypeDeclaration],
         mode: Mode,
+        transports_result: impl Fn(&Op) -> bool,
     ) -> Result<(Self, ClaimsState), Error> {
         let mut contract = machine.contract.clone();
         let mut cache = Catalogues::new(types)?;
@@ -700,7 +724,7 @@ impl<'types> Flow<'types> {
                     | Op::CallMachine { .. }
                     | Op::BoundaryCall { .. }
             ) {
-                validate_bindings(expected, &rows)?;
+                validate_binding_paths(expected, &rows, !transports_result(&operation.kind))?;
             }
             fresh_results.push(OperationClaims {
                 operation: operation.id,
@@ -894,33 +918,65 @@ impl<'types> Flow<'types> {
         state: &mut ClaimsState,
         operation: &Operation,
         kind: terminal_psi::TerminalAccessorKind,
-        resident: &StructuralArgument,
-        incoming: bool,
+        mut backing: FieldCustody<'_>,
         settled: bool,
     ) -> Result<(), Error> {
         use terminal_psi::TerminalAccessorKind as Kind;
         let site = InvocationSite::Operation(operation.id);
         self.snapshot(site, state, settled);
-        let place = resident.place;
-        let path = &resident.path;
         if matches!(kind, Kind::Take | Kind::Swap)
             && let Some(result) = operation.result.as_structural()
         {
-            if incoming {
-                for binding in self.fresh_result(operation.id).unwrap_or_default() {
-                    state.put(ClaimLocation {
-                        identity: binding.claim,
-                        place: result.place,
-                        path: binding.path.clone(),
-                    })?;
+            match &mut backing {
+                FieldCustody::Local {
+                    resident,
+                    incoming: false,
+                } => {
+                    if state.at(resident.place).next().is_some() {
+                        Self::relocate(state, resident, result.place, &[])?;
+                    }
                 }
-            } else if state.at(place).next().is_some() {
-                Self::relocate(state, resident, result.place, &[])?;
+                _ => {
+                    let installed = match &mut backing {
+                        FieldCustody::Resident { installed, .. } => installed.take(),
+                        _ => None,
+                    };
+                    let bindings = if let Some(bindings) = installed {
+                        bindings
+                    } else {
+                        let bindings = self.fresh_result(operation.id).unwrap_or_default().to_vec();
+                        validate_bindings(
+                            self.catalogues.paths(result.structural_type)?,
+                            &bindings,
+                        )?;
+                        bindings
+                    };
+                    for binding in bindings {
+                        state.put(ClaimLocation {
+                            identity: binding.claim,
+                            place: result.place,
+                            path: binding.path,
+                        })?;
+                    }
+                }
             }
-        } else if state.at(place).any(|claim| claim.path.starts_with(path)) {
+        } else if matches!(&backing, FieldCustody::Local { resident, .. } if state.at(resident.place).any(|claim| claim.path.starts_with(&resident.path)))
+            || matches!(&backing, FieldCustody::Resident {installed, ..} if installed.as_ref().is_some_and(|bindings| !bindings.is_empty()))
+        {
             return Err(Error::unsupported(
                 "stable access would copy or discard a resident logical claim",
             ));
+        }
+        if let FieldCustody::Resident {
+            installed,
+            value_type: Some(ty),
+        } = &mut backing
+            && matches!(kind, Kind::Write | Kind::Swap)
+            && !self.catalogues.paths(*ty)?.is_empty()
+        {
+            // A known replacement may inhabit a case with no live claim
+            // even though another case of its type carries a guarded claim.
+            **installed = Some(Vec::new());
         }
         let mut receipts = Vec::new();
         for (ordinal, replacement) in terminal_psi::call_structural_arguments(&operation.kind)
@@ -935,7 +991,18 @@ impl<'types> Flow<'types> {
                         .map_err(|_| Error::malformed("stable operand ordinal overflows"))?,
                     path: claim.path.clone(),
                 });
-                if !incoming {
+                if let FieldCustody::Resident { installed, .. } = &mut backing {
+                    installed.get_or_insert_with(Vec::new).push(Binding {
+                        claim: claim.identity,
+                        path: claim.path,
+                    });
+                } else if let FieldCustody::Local {
+                    resident,
+                    incoming: false,
+                } = &backing
+                {
+                    let place = resident.place;
+                    let path = &resident.path;
                     if path.iter().any(|part| {
                         !matches!(part, Path::Field(_) | Path::Case(_) | Path::FixedIndex(_))
                     }) {

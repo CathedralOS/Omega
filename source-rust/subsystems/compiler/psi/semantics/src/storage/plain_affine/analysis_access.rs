@@ -118,7 +118,17 @@ impl<'a> Analysis<'a> {
                 crate::descriptor_results::DescriptorCallOrigin::AccessFormation { projection, .. }
                     if projection.is_resident_extent_view()
             )) {
-                return Ok(WindowBacking::Resident);
+                let mut common: Option<resident::Location> = None;
+                for origin in family {
+                    let Some(target) = self.resident_location(origin, trailing_path)? else {
+                        return Ok(WindowBacking::Resident(None));
+                    };
+                    if common.as_ref().is_some_and(|other| !other.agrees(&target)) {
+                        return Ok(WindowBacking::Resident(None));
+                    }
+                    common = Some(target);
+                }
+                return Ok(WindowBacking::Resident(common));
             }
             let mut targets = Vec::new();
             let unique = family.len() == 1;
@@ -233,7 +243,7 @@ impl<'a> Analysis<'a> {
     ) -> Result<(PlaceId, Vec<StructuralPathSegment>), Error> {
         match self.backings(state, root, path, site, None)? {
             WindowBacking::Exact(target) => Ok(target),
-            WindowBacking::Resident | WindowBacking::Alternatives(_) => Err(Error::unsupported(
+            WindowBacking::Resident(_) | WindowBacking::Alternatives(_) => Err(Error::unsupported(
                 "a borrowed window has no exact live backing correspondence",
             )),
         }
@@ -296,18 +306,27 @@ impl<'a> Analysis<'a> {
         &mut self,
         state: &State,
         place: PlaceId,
-        mut path: &[AffineSegment],
+        path: &[AffineSegment],
     ) -> Result<bool, Error> {
         let root = self
             .root(place)?
             .ok_or(Error::malformed("nominal projection has no affine root"))?;
-        let mut declaration = lookup_structural_type(self.types, root.structural_type)
-            .ok_or(Error::malformed("nominal projection has no root type"))?;
-        let mut region = state
+        let region = state
             .regions
             .get(index(place.get())?)
             .ok_or(Error::malformed("nominal projection has no storage row"))?
             .as_ref();
+        self.check_nominal_ancestors(root.structural_type, region, path)
+    }
+
+    pub(super) fn check_nominal_ancestors(
+        &mut self,
+        root_type: StructuralTypeId,
+        mut region: Option<&Region>,
+        mut path: &[AffineSegment],
+    ) -> Result<bool, Error> {
+        let mut declaration = lookup_structural_type(self.types, root_type)
+            .ok_or(Error::malformed("nominal projection has no root type"))?;
         let block = self.position.map(|(block, _)| block);
         let mut rel = Self::relation_fn(&mut self.index_relations, self.body, block);
         while !path.is_empty() {
@@ -550,6 +569,9 @@ impl<'a> Analysis<'a> {
         .map_err(|error| error.at(site))?;
         self.read(state, argument.place, &path, site)?;
         if consume && affine && argument.access == StructuralAccess::Owned {
+            state
+                .residents
+                .handoff(argument.place, &argument.path, site)?;
             let block = self.position.map(|(block, _)| block);
             let partitioned = {
                 let mut rel = Self::relation_fn(&mut self.index_relations, self.body, block);

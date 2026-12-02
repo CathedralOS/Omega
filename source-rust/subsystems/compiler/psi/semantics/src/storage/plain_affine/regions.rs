@@ -545,6 +545,7 @@ impl State {
             regions,
             active,
             claims: self.claims.meet(&other.claims)?,
+            residents: self.residents.meet(&other.residents)?,
         })
     }
 }
@@ -576,7 +577,7 @@ impl WindowBacking {
     pub(super) fn targets(&self) -> &[BackingPath] {
         match self {
             Self::Exact(target) => std::slice::from_ref(target),
-            Self::Resident => &[],
+            Self::Resident(_) => &[],
             Self::Alternatives(targets) => targets,
         }
     }

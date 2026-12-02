@@ -128,6 +128,9 @@ impl<'a> Analysis<'a> {
     /// region is not available, or a lent affine parameter that is not whole.
     /// Every fence on an open window asks this one question.
     pub(super) fn open_window(&self, state: &State) -> Result<Option<PlaceId>, Error> {
+        if let Some(place) = state.residents.vacant_owner() {
+            return Ok(Some(place));
+        }
         let raw = self
             .residences
             .iter()
@@ -428,6 +431,7 @@ impl<'a> Analysis<'a> {
             let fenced = self.fenced(&state, fence, site)?;
             self.operation(&mut state, operation, pass.settled())
                 .map_err(|error| error.at(site))?;
+            state.residents.check_claims(&state.claims)?;
             self.unavailable.extend(fenced);
         }
         let at = (
@@ -445,6 +449,19 @@ impl<'a> Analysis<'a> {
         );
         let fenced = self.fenced(&state, fences::terminator(&block.terminator), site)?;
         self.unavailable.extend(fenced);
+        if matches!(
+            block.terminator,
+            Terminator::Return { .. }
+                | Terminator::ReturnUnit { .. }
+                | Terminator::ReturnStructural { .. }
+        ) && let Some(place) = state.residents.vacant_owner()
+        {
+            return Err(Error::Unavailable(Unavailable {
+                place,
+                site,
+                reason: UnavailableReason::Unrestored,
+            }));
+        }
         if let Some(flow) = &mut self.claim_flow {
             flow.terminal(&mut state.claims, &block.terminator, pass.settled())
                 .map_err(|error| error.at(site))?;
@@ -536,6 +553,7 @@ impl<'a> Analysis<'a> {
                 ..
             } => {
                 for argument in structural_arguments {
+                    self.resident_call_argument(&mut state, argument, site)?;
                     self.restore_reference_leaves(&state, argument.place, &argument.path, site)?;
                     self.argument(&mut state, argument, site, true)?;
                 }
@@ -675,6 +693,7 @@ impl<'a> Analysis<'a> {
             }
             if let Some(target) = target {
                 let mut selectors = Vec::new();
+                outgoing.residents.collect_runtime_selectors(&mut selectors);
                 for region in outgoing.regions.iter().flatten() {
                     region.collect_runtime_selectors(&mut selectors);
                 }
@@ -885,7 +904,7 @@ impl<'a> Analysis<'a> {
                 }
             }
             if let Some(target) = target {
-                self.establish_successor(machine, &mut outgoing, target)
+                self.establish_successor(machine, &mut outgoing, target, Site::Edge(edge))
                     .map_err(|error| error.at(Site::Edge(edge)))?;
             }
             arrivals.push(Arrival {
@@ -934,6 +953,7 @@ impl<'a> Analysis<'a> {
         machine: &TerminalMachine,
         state: &mut State,
         target: semantic_vocabulary::BlockId,
+        site: Site,
     ) -> Result<(), Error> {
         let target = machine
             .blocks
@@ -954,7 +974,7 @@ impl<'a> Analysis<'a> {
             }
         }
         for parameter in &target.structural_parameters {
-            self.establish(state, parameter.place, true)?;
+            self.establish(state, parameter.place, true, site)?;
         }
         Ok(())
     }
@@ -964,10 +984,12 @@ impl<'a> Analysis<'a> {
         state: &mut State,
         place: PlaceId,
         initialized: bool,
+        site: Site,
     ) -> Result<(), Error> {
         let Some(root) = self.root(place)? else {
             return Ok(());
         };
+        state.residents.handoff(place, &[], site)?;
         let region = &mut state.regions[index(place.get())?];
         if root.owned && region.is_none() {
             state.active.push(place);

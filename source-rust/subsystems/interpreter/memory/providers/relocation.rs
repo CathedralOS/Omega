@@ -93,6 +93,8 @@ impl TerminalExecution<'_> {
             ));
         }
         if count != 0 {
+            self.provider_storage
+                .require_complete_resident(source_binding)?;
             let (initialized, cells, _) = self.live_run_custody(source_binding.resident)?;
             if cells.len() != usize::try_from(count).map_err(|_| malformed())? {
                 return Err(TerminalInterpretError::ContentTransformationMismatch(

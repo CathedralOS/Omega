@@ -27,6 +27,8 @@ pub(crate) mod lifecycle;
 pub(crate) mod profile_values;
 pub(crate) mod profiles;
 pub(crate) mod relocation;
+pub(crate) mod resident_fields;
+pub(crate) mod structural_custody;
 pub(crate) mod supply;
 pub(crate) mod value_image;
 pub(crate) mod view;

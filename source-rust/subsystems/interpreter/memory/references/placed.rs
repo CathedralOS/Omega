@@ -723,7 +723,7 @@ impl TerminalExecution<'_> {
         if structural_transfer
             && !matches!(
                 captured.as_ref().map(|view| &view.storage),
-                Some(AccessStorage::Ram { .. })
+                Some(AccessStorage::Ram { .. } | AccessStorage::Resident { .. })
             )
         {
             return Err(TerminalInterpretError::UnsupportedSemanticVariant(
@@ -781,7 +781,20 @@ impl TerminalExecution<'_> {
                 }),
             _ => None,
         };
-        if let Some((source, value)) = structural_ram {
+        if structural_transfer && let AccessStorage::Resident { binding, .. } = &ram.storage {
+            if !arguments.is_empty() {
+                return Err(malformed());
+            }
+            self.execute_resident_structure(
+                operation,
+                *binding,
+                plan,
+                field,
+                &ram.projection,
+                kind,
+                ram.access,
+            )?;
+        } else if let Some((source, value)) = structural_ram {
             if !arguments.is_empty() {
                 return Err(malformed());
             }
