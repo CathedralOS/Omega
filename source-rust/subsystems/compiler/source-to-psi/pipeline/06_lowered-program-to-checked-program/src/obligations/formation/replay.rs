@@ -76,17 +76,22 @@ pub fn prepare_replay<'source>(
     // before static_contracts::publish finalizes the canonical candidate table.
     let saved_provider_candidates =
         std::mem::take(&mut elaboration.module.interfaces.provider_candidates);
+    let saved_closed_conformances = elaboration
+        .module
+        .proofs
+        .closed_conformance_applications
+        .len();
+    elaboration
+        .module
+        .proofs
+        .closed_conformance_applications
+        .extend(elaboration.witness_boundary_conformances.iter().cloned());
     if saved_provider_candidates.is_empty() {
         elaboration
             .module
             .interfaces
             .provider_candidates
             .extend(elaboration.provider_candidate_intents.iter().cloned());
-        elaboration
-            .module
-            .interfaces
-            .provider_candidates
-            .extend(elaboration.witness_boundary_candidates.iter().cloned());
         for question in &elaboration.static_conformances {
             let Some(source) = &question.provider else {
                 continue;
@@ -146,6 +151,11 @@ pub fn prepare_replay<'source>(
         Ok((memberships, intrinsic_roots)) => {
             if let Err(detail) = intrinsic_roots {
                 elaboration.module.interfaces.provider_candidates = saved_provider_candidates;
+                elaboration
+                    .module
+                    .proofs
+                    .closed_conformance_applications
+                    .truncate(saved_closed_conformances);
                 return Err(crate::refusal(
                     RefusalReason::ForeignIdentity,
                     elaboration
@@ -162,6 +172,11 @@ pub fn prepare_replay<'source>(
         }
         Err(error) => {
             elaboration.module.interfaces.provider_candidates = saved_provider_candidates;
+            elaboration
+                .module
+                .proofs
+                .closed_conformance_applications
+                .truncate(saved_closed_conformances);
             let fallback = || {
                 elaboration
                     .module
@@ -221,6 +236,11 @@ pub fn prepare_replay<'source>(
         validate_generic_shape_with_memberships(&memberships, &elaboration.static_reach_parameters);
     drop(memberships);
     elaboration.module.interfaces.provider_candidates = saved_provider_candidates;
+    elaboration
+        .module
+        .proofs
+        .closed_conformance_applications
+        .truncate(saved_closed_conformances);
     generic_shape_result.map_err(|error| {
         use terminal_semantics::structural_qualifications::QualificationViolation;
         if let Some(violation) = error.violation {

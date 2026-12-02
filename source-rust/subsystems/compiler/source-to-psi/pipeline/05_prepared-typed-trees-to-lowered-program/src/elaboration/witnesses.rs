@@ -145,7 +145,10 @@ pub(crate) fn prepare_witness<'source>(
         .filter(|(owner, _)| owner.is_boundary)
         .map(|(owner, declared)| {
             program.witness_boundary_requirement = Some((callee, req_template));
-            typed.trait_requirement_callable_identity_text(owner, declared)
+            (
+                req_template,
+                typed.trait_requirement_callable_identity_text(owner, declared),
+            )
         });
     let bodies = witness_call(&mut program, entry, callee)?;
     let scope = match summaries {
@@ -166,33 +169,15 @@ pub(crate) fn prepare_witness<'source>(
         parallel_machines,
         scope,
     )?;
-    if let Some(callable_text) = boundary_requirement_callable.filter(|text| !text.is_empty()) {
-        let mut identities = std::mem::take(&mut prepared.program.module.identities).into_builder();
-        let req_id = identities.intern(&callable_text);
-        prepared.program.module.identities = identities.build();
-        let machine_callable = prepared
-            .program
-            .module
-            .machine(callee)
-            .and_then(|m| m.declaration.as_ref())
-            .map_or(terminal_psi::TerminalIdentityIndex::ABSENT, |d| d.callable);
-        prepared.program.witness_boundary_candidates.push(
-            terminal_psi::ProviderCandidateConformance {
-                boundary: semantic_vocabulary::BoundaryMachineId::new(1).expect("nonzero"),
-                requirement_identity: req_id,
-                source_requirement_identity: req_id,
-                declaration_application: terminal_psi::TerminalIdentityIndex::ABSENT,
-                receiving_application: terminal_psi::TerminalIdentityIndex::ABSENT,
-                receiving_region_arguments: Vec::new(),
-                provider_identity: req_id,
-                provider_declaration: terminal_psi::NominalDeclarationIdentity::new(req_id),
-                candidate_identity: machine_callable,
-                source_candidate_identity: machine_callable,
-                source_candidate_package_identity: None,
-                candidate: callee,
-                signature: terminal_psi::ProviderSignature::empty(),
-                refinement: terminal_psi::ProviderRefinement::empty(),
-            },
+    if let Some((req_template, callable_text)) =
+        boundary_requirement_callable.filter(|(_, text)| !text.is_empty())
+    {
+        record_witness_boundary_conformance(
+            typed,
+            &mut prepared.program,
+            callee,
+            req_template,
+            &callable_text,
         );
     }
     if typed
@@ -436,4 +421,68 @@ fn finish_logical_witness<'source>(
         .map_err(|reason| refuse(entry, Construct::Machine, Unserved::Declaration(reason)))?,
     );
     Ok(witness)
+}
+
+/// Record a closed-conformance witness for an isolated boundary-requirement
+/// witness or generic check-form machine so domain-issuance checks recognize
+/// `BoundaryRequirement` routes without synthesizing nonexistent boundary rows
+/// in `module.interfaces.provider_candidates`.
+pub(super) fn record_witness_boundary_conformance(
+    typed: &TypedTrees,
+    program: &mut crate::Elaboration,
+    machine_id: MachineId,
+    requirement: SymbolHandle,
+    callable_text: &str,
+) {
+    let Some(machine_callable) = program
+        .module
+        .machine(machine_id)
+        .and_then(|m| m.declaration.as_ref())
+        .map(|d| d.callable)
+    else {
+        return;
+    };
+    let Ok(sources) = source_admission::source_identity::toolchain_source_identities(
+        typed.symbols.source_files(),
+    ) else {
+        return;
+    };
+    let mut identities = std::mem::take(&mut program.module.identities).into_builder();
+    let req_id = identities.intern(callable_text);
+    let requirement_declaration =
+        crate::declare::nominal(typed, &sources, requirement, &mut identities);
+    program.module.identities = identities.build();
+    let Ok(requirement_declaration) = requirement_declaration else {
+        return;
+    };
+    program
+        .witness_boundary_conformances
+        .push(terminal_psi::ClosedConformanceApplication {
+            owner: machine_id,
+            declaration_identity: req_id,
+            telescope: Vec::new(),
+            trait_identity: req_id,
+            trait_lifetime_arguments: Vec::new(),
+            trait_arguments: Vec::new(),
+            realization_callables: vec![terminal_psi::ClosedConformanceRealizationCallable {
+                source_callable_identity: machine_callable,
+                callable: terminal_psi::TargetMachineCallable::Machine(machine_id),
+                result: terminal_psi::ClosedConformanceCallableResult::Unit,
+            }],
+            schemas: Vec::new(),
+            static_applications: Vec::new(),
+            rows: vec![terminal_psi::ClosedConformanceRow {
+                requirement_declaration: terminal_psi::NominalDeclarationIdentity::new(
+                    requirement_declaration,
+                ),
+                declaring_trait_identity: req_id,
+                public_requirement_identity: req_id,
+                family_tuple: Vec::new(),
+                requirement_identity: req_id,
+                realization_identity: machine_callable,
+                realization_callable_identity: Some(machine_callable),
+            }],
+            report_fingerprint: 0,
+            commitment: terminal_psi::ClosedConformanceApplicationCommitment::default(),
+        });
 }
