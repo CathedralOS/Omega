@@ -25,8 +25,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 - **FIXED-LAYOUT-PLACEMENT.** Implement [tagged and untagged placements](wiki/spec/layouts/plans.md#tagged-and-untagged-overlays) and the [named case and payload selectors](wiki/spec/language/reflection.md#typed-declaration-selectors). Carry the selected tag and actual overlapping regions through reads, writes and loans. Exercise unknown tags, inactive payloads, aliasing writes and conflicting exclusive borrows.
 - **INTEGERAT-MIGRATION.** Migrate narrowed fixed-layout fields to explicit storage types and checked conversions under the [placement rules](wiki/spec/layouts/plans.md#placement-vocabulary). Preserve fit failures, signed readback, adjacent bytes and applicable ABI/materialization checks. Retire `FieldPlan::IntegerAt` and its compiler paths after migrating consumers and regression coverage.
 
-- **MATRIX-LAYOUT-SAMPLE.** Move the rank-two strided matrix helpers from [core](source/library/core/matrix_layout.omg) into the [NF01 scientific sample](samples/cli/scientific/w100/nf01_shape_layout_contract/). Update its read-only, mutable, and invalid-control consumers, preserve their expected results and bounds diagnostic, and remove the core module.
-
 - **SAMPLE-CORPUS.** (covers **CANARY-CORPUS**, **SQUALR-HEADLESS**, **MACOS-APPLICATION-PUBLICATION**) Run the release programs, [Squalr](samples/apps/README.md) and [macOS application bundles](wiki/spec/build/macos_application.md) under the [release matrix](wiki/drafts/reference/rust_compiler_completion.md#release-matrix).
 
 ## Rust compiler release closure
