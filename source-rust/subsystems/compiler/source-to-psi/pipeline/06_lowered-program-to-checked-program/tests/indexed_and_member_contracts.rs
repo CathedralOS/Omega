@@ -92,7 +92,10 @@ ensures cells[{selected}] >= 0 && cells[{selected}] <= 1
     };
     accepted(&program(2));
     let wrong_cell = rejected(&program(3));
-    assert!(unproved(&wrong_cell), "{wrong_cell}");
+    assert!(
+        unproved(&wrong_cell) && wrong_cell.contains("NormalGuarantee"),
+        "{wrong_cell}"
+    );
 }
 
 /// `requires a[i] < 5` reads the element the caller's `i` selects: index 0
