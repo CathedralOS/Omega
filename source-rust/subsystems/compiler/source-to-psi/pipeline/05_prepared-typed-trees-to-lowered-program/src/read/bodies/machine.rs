@@ -221,9 +221,6 @@ enum Reading {
     Alternative(Vec<AlternativeValue>),
 }
 
-/// Build the opaque per-invocation callback result-relation statement
-/// `F::ensures(a_0, ..., a_{n-1}, result) == true` over an abstract callback
-/// requirement's formals and result (immutable arguments first scope).
 impl Program<'_> {
     /// The opaque relation names the borrowed place, even when its contents are scalar.
     pub(in crate::read) fn callback_subject_type(
@@ -247,6 +244,9 @@ impl Program<'_> {
     }
 }
 
+/// Build the opaque per-invocation callback result-relation statement
+/// `F::ensures(a_0, ..., a_{n-1}, result) == true` over an abstract callback
+/// requirement's formals and result (immutable arguments first scope).
 fn callback_result_relation_statement(
     program: &mut Program<'_>,
     id: MachineId,

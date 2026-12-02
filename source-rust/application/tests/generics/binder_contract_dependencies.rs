@@ -1462,5 +1462,10 @@ machine main() reaches none {
         forward.contract.ensures[0].proposition,
         read.contract.ensures[0].proposition
     );
+    let (output, report) = program::observations::run(&directory, &["run"], &["forward.psi"]);
+    assert!(
+        output.status.success() && report.contains("Psi exit 0"),
+        "{report}"
+    );
     program::assert_silent_return(source);
 }
