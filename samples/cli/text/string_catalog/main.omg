@@ -42,6 +42,13 @@ machine live(buffer: @TextBuffer) -> @[u8] in Ascii
     let prefix: @[u8] = @(@buffer.storage as -Ascii)[..buffer.used];
     prefix as +Ascii
 }
+machine write_ascii(buffer: @mutable [u8; 32] in Ascii, at: u64, byte: u8)
+requires at < 32, byte <= 127
+ensures buffer in Ascii
+{
+    (buffer as -Ascii)[at] = byte;
+}
+
 machine copy(buffer: @mutable [u8; 32] in Ascii, bytes: @[u8] in Ascii, start: u64)
 requires start <= 32, bytes.length <= 32 - start
 ensures buffer in Ascii
@@ -62,7 +69,7 @@ ensures buffer in Ascii
     ensures buffer in Ascii
     terminates by index -> |nat|::Nat::IncreasingTo(32)
     {
-        (buffer as -Ascii)[start + index] = (bytes as -Ascii)[index];
+        write_ascii(buffer, start + index, (bytes as -Ascii)[index]);
         transition { _ -> copying(buffer, bytes, start, index + 1) }
     }
     machine done() {}
