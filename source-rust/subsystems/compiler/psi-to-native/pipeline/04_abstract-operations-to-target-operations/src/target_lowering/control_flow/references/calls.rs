@@ -398,7 +398,9 @@ pub(crate) fn call_results(
                     reason: "returned reference origin does not resolve to its declared referent storage type",
                 });
             };
-            let mut leaf = if transfers_existing {
+            let mut leaf = if transfers_existing
+                && matches!(source.path.last(), Some(StructuralPathSegment::Referent))
+            {
                 let Some((StructuralPathSegment::Referent, carrier_path)) =
                     source.path.split_last()
                 else {

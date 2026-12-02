@@ -111,22 +111,18 @@ pub(super) fn specialize_machine_value(
                 || unserved("finite-family machine value lost its target declaration"),
             )?)
             .to_vec();
-    let (outer_args, outer_lifetimes, lexical_owner) = if value.application.is_valid() {
+    let (outer_args, lexical_owner) = if value.application.is_valid() {
         let app = program
             .expression_table
             .static_machine_application(value.application);
         let owner = app.lexical_owner;
-        let lifetimes = program
-            .expression_table
-            .static_machine_application_lifetimes(value.application)
-            .to_vec();
         let args = program
             .expression_table
             .static_machine_application_arguments(value.application)
             .to_vec();
-        (args, lifetimes, owner)
+        (args, owner)
     } else {
-        (Vec::new(), Vec::new(), declaration)
+        (Vec::new(), declaration)
     };
     let target_name = program.symbols.name(declaration).to_owned();
     let mut specialized_rows = Vec::with_capacity(family.rows.len());
@@ -140,11 +136,6 @@ pub(super) fn specialize_machine_value(
             Identifier::from(target_name.as_str()),
             &row_args,
         );
-        if !outer_lifetimes.is_empty() {
-            program
-                .expression_table
-                .set_static_machine_application_lifetimes(row_app, declaration, &outer_lifetimes);
-        }
         let app_row = program
             .expression_table
             .static_machine_application_mut(row_app);
@@ -182,6 +173,10 @@ struct LoweredFamily {
     field_symbols: Vec<SymbolHandle>,
     field_names: Vec<Identifier>,
     row_contracts: Vec<RuntimeCallableContractHandle>,
+    free_lifetimes: Vec<(
+        Identifier,
+        Option<typed_trees::source_state::type_identity::LifetimeParameterIdentity>,
+    )>,
     family: FiniteCallableFamily,
 }
 
@@ -269,16 +264,80 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
             let Ok(Some(family)) = program.finite_callable_family(contract) else {
                 continue;
             };
-            let identity_key = program
-                .runtime_callable_contract_identity(contract, &[])
-                .ok();
+            let free_lifetimes = program.collect_finite_family_free_lifetimes(contract);
+            let lexical_owner = program
+                .runtime_callable_contracts
+                .get(contract)
+                .lexical_owner;
+            let lifetime_binders: Vec<(
+                typed_trees::source_state::type_identity::LifetimeParameterIdentity,
+                usize,
+            )> = free_lifetimes
+                .iter()
+                .enumerate()
+                .filter_map(|(ordinal, (lt, retained_region))| {
+                    retained_region
+                        .or_else(|| {
+                            typed_trees::source_state::type_identity::lifetime_parameter_identity(
+                                program,
+                                lexical_owner,
+                                lt.as_str(),
+                            )
+                        })
+                        .map(|region| (region, ordinal))
+                })
+                .collect();
+            let identity_key = if lifetime_binders.len() == free_lifetimes.len() {
+                program
+                    .runtime_callable_contract_identity_with_lifetimes(
+                        contract,
+                        &[],
+                        &lifetime_binders,
+                    )
+                    .ok()
+            } else {
+                program
+                    .runtime_callable_contract_identity(contract, &[])
+                    .ok()
+            };
             let (record_symbol, record_name, field_symbols, field_names, row_contracts) =
                 if let Some(key) = &identity_key
                     && let Some(existing) = by_identity.get(key)
                 {
                     existing.clone()
                 } else {
-                    let row_contracts = ensure_contract_rows(program, contract, &family)?;
+                    let row_contracts =
+                        if free_lifetimes.is_empty() {
+                            ensure_contract_rows(program, contract, &family)?
+                        } else {
+                            let lifetime_remapping: Vec<(
+                            Identifier,
+                            Option<
+                                typed_trees::source_state::type_identity::LifetimeParameterIdentity,
+                            >,
+                            Identifier,
+                        )> = free_lifetimes
+                            .iter()
+                            .enumerate()
+                            .map(|(idx, (lt, src))| {
+                                (lt.clone(), *src, Identifier::generated(format!("'$lt{idx}")))
+                            })
+                            .collect();
+                            let mut rows = Vec::with_capacity(family.rows.len());
+                            for row in &family.rows {
+                                rows.push(
+                                    program
+                                        .instantiate_finite_family_row_contract_with_lifetimes(
+                                            contract,
+                                            &family,
+                                            row,
+                                            &lifetime_remapping,
+                                        )
+                                        .map_err(unserved)?,
+                                );
+                            }
+                            rows
+                        };
                     let declared_symbol = program
                         .runtime_callable_contracts
                         .get(contract)
@@ -353,6 +412,7 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
                     field_symbols,
                     field_names,
                     row_contracts,
+                    free_lifetimes,
                     family,
                 },
             );
@@ -382,16 +442,17 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
             continue;
         };
         let mut fields = Vec::with_capacity(entry.rows.len());
-        for ((row, &field_symbol), field_name) in entry
+        for (((row, &row_contract), &field_symbol), field_name) in entry
             .rows
             .iter()
+            .zip(&info.row_contracts)
             .zip(&info.field_symbols)
             .zip(&info.field_names)
         {
             let row_type = program
                 .type_reference_table
                 .insert(TypeReferenceNode::Callable {
-                    contract: row.contract,
+                    contract: row_contract,
                 });
             let row_target_name = Identifier::generated(program.symbols.name(row.machine));
             let row_selected = StaticMachineArgument {
@@ -428,8 +489,8 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
     }
 
     // Phase 3: replace every `TypeReferenceNode::Callable { contract }` for a
-    // lowered finite family with `TypeReferenceNode::Named { symbol, name }`
-    // pointing to its synthetic `[copy]` descriptor record. Run before
+    // lowered finite family with a reference pointing to its synthetic `[copy]`
+    // descriptor record (applying any free outer lifetime arguments). Run before
     // synthesizing dispatch machines so remapping a dispatch signature sees
     // the lowered descriptor record rather than cloning an open family contract.
     let replacements: Vec<(TypeReferenceHandle, TypeReferenceNode)> = program
@@ -811,23 +872,23 @@ fn ensure_dispatch_machine(
             name: info.record_name.clone(),
         });
 
-    let mut param_specs: Vec<(String, TypeReferenceHandle)> =
+    let mut param_names: Vec<String> =
         Vec::with_capacity(1 + info.family.parameters.len() + orig_params.len());
-    param_specs.push(("$callee".to_owned(), callee_type));
-    for (idx, fparam) in info.family.parameters.iter().enumerate() {
-        param_specs.push((format!("$idx_{idx}"), fparam.type_reference));
+    param_names.push("$callee".to_owned());
+    for idx in 0..info.family.parameters.len() {
+        param_names.push(format!("$idx_{idx}"));
     }
     for param in &orig_params {
-        param_specs.push((param.name.as_str().to_owned(), param.type_reference));
+        param_names.push(param.name.as_str().to_owned());
     }
 
     let param_symbols: Vec<SymbolHandle> = program
         .symbols
         .insert_generated_children_from(
             entry_symbol,
-            param_specs
+            param_names
                 .iter()
-                .map(|(name, _)| (origin, SymbolKind::Parameter, name.as_str())),
+                .map(|name| (origin, SymbolKind::Parameter, name.as_str())),
         )
         .handles()
         .collect();
@@ -849,8 +910,26 @@ fn ensure_dispatch_machine(
     }
 
     let substituted = program
-        .remap_finite_family_dispatch_signature(contract, entry_symbol, symbol_pairs)
+        .remap_finite_family_dispatch_signature(
+            contract,
+            machine_symbol,
+            symbol_pairs,
+            &info.free_lifetimes,
+        )
         .map_err(unserved)?;
+
+    let substituted_orig_params = program.state_signature_parameters(&substituted).to_vec();
+    let mut param_specs: Vec<(String, TypeReferenceHandle)> = Vec::with_capacity(param_names.len());
+    param_specs.push(("$callee".to_owned(), callee_type));
+    for (idx, fparam) in info.family.parameters.iter().enumerate() {
+        param_specs.push((format!("$idx_{idx}"), fparam.type_reference));
+    }
+    for (orig_param, sub_param) in orig_params.iter().zip(&substituted_orig_params) {
+        param_specs.push((
+            orig_param.name.as_str().to_owned(),
+            sub_param.type_reference,
+        ));
+    }
 
     // Build the body expression: match over `($idx_0, ...)` dispatching to
     // `($callee.row_i)(p_0, ...)`.
@@ -982,11 +1061,21 @@ fn ensure_dispatch_machine(
         );
     }
     let states = program.machine_states.insert_many([entry]);
+    let mut machine_lifetime_parameters: Vec<Identifier> = info
+        .free_lifetimes
+        .iter()
+        .map(|(lt, _)| lt.clone())
+        .collect();
+    for lt in &declared.signature.lifetime_parameters {
+        if !machine_lifetime_parameters.contains(lt) {
+            machine_lifetime_parameters.push(lt.clone());
+        }
+    }
     program.push_machine(Machine {
         symbol: machine_symbol,
         name: machine_name.clone(),
         body_is_present: true,
-        lifetime_parameters: declared.signature.lifetime_parameters.clone(),
+        lifetime_parameters: machine_lifetime_parameters,
         contracts: substituted.contracts,
         service_reach_row: substituted.service_reach_row,
         // Omit `invokes` so the lowered-form checker infers the exact union

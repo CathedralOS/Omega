@@ -547,7 +547,17 @@ impl Program<'_> {
                 matches!(
                     (self.resolved(*declared), self.named_ceiling(*supplied)),
                     (Region::Parameter(parameter), Region::Storage { machine, .. })
-                        if machine == id && self.machine_lifetimes(*symbol).contains(&parameter)
+                        if machine == id
+                            && (self.machine_lifetimes(*symbol).contains(&parameter)
+                                || self
+                                    .typed
+                                    .enclosing_source_conformance(
+                                        self.typed.lifetime_declaration_owner(*symbol),
+                                    )
+                                    .is_some_and(|conformance| {
+                                        self.machine_lifetimes(conformance.symbol)
+                                            .contains(&parameter)
+                                    }))
                 )
             })
     }

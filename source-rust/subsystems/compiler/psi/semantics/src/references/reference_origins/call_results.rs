@@ -251,12 +251,13 @@ pub(crate) fn bind_public_reference_call_results<'types>(
                 .get(argument_index)
                 .ok_or("dynamic returned region has no actual structural argument")?
                 .clone();
+            let transfers_existing = source.access == terminal_psi::StructuralAccess::Owned;
             source.path.extend_from_slice(source_path);
             source.access = region.access;
             let candidate = ReferenceCallSource {
                 origin: ReferenceCallOrigin::Parameter {
                     source,
-                    transfers_existing: false,
+                    transfers_existing,
                     upgraded_mutability: false,
                 },
                 suffix: Vec::new(),

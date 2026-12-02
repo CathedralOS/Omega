@@ -43,6 +43,39 @@ impl CallableApplication {
         self.types.extend(pairs);
     }
 
+    pub(crate) fn extend_rigid_lifetime_remapping(
+        &mut self,
+        source_scope: SymbolHandle,
+        target_declaration: SymbolHandle,
+        pairs: impl IntoIterator<
+            Item = (
+                crate::source_state::name::Identifier,
+                Option<crate::source_state::type_identity::LifetimeParameterIdentity>,
+                crate::source_state::name::Identifier,
+            ),
+        >,
+    ) {
+        if source_scope.is_valid() {
+            self.region_scope = source_scope;
+        }
+        for (ordinal, (parameter, source_region, argument)) in pairs.into_iter().enumerate() {
+            let target_region = crate::source_state::type_identity::LifetimeParameterIdentity {
+                declaration: target_declaration,
+                ordinal,
+            };
+            if let Some(src) = source_region {
+                self.region_remappings
+                    .push((src, argument.clone(), target_region));
+            }
+            self.lifetimes.push(super::super::CallableLifetimeBinding {
+                parameter,
+                argument,
+                region: target_region,
+                origin: super::super::CallableLifetimeOrigin::Rigid,
+            });
+        }
+    }
+
     pub(in crate::callables::callable_applications) fn runtime_contract(
         &mut self,
         program: &mut TypedTrees,
@@ -219,6 +252,18 @@ impl CallableApplication {
             .copied()
             .filter(|region| region.declaration.is_valid())
         {
+            if let Some((_, argument, target_region)) = self
+                .region_remappings
+                .iter()
+                .rev()
+                .find(|(src, _, _)| *src == region)
+            {
+                return Ok(ScopedCallableLifetime {
+                    name: argument.clone(),
+                    region: *target_region,
+                    origin: CallableLifetimeOrigin::Rigid,
+                });
+            }
             if let Some(binding) = self.lifetimes.iter().rev().find(|binding| {
                 lifetime_parameter_identity(program, self.region_scope, binding.parameter.as_str())
                     == Some(region)
@@ -264,6 +309,23 @@ impl CallableApplication {
                 });
             }
             return Err("resolved callable region lost its declaration ordinal");
+        }
+        let owner = program
+            .type_reference_table
+            .operand_lifetime_owner(reference);
+        if owner.is_valid()
+            && let Some(region) = lifetime_parameter_identity(program, owner, original.as_str())
+            && let Some((_, argument, target_region)) = self
+                .region_remappings
+                .iter()
+                .rev()
+                .find(|(src, _, _)| *src == region)
+        {
+            return Ok(ScopedCallableLifetime {
+                name: argument.clone(),
+                region: *target_region,
+                origin: CallableLifetimeOrigin::Rigid,
+            });
         }
         if let Some(binding) = self
             .lifetimes

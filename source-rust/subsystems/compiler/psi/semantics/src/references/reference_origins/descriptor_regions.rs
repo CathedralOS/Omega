@@ -495,7 +495,8 @@ fn reference_sources_for_leaves(
             } else if !input_access.admits(parameter.access) {
                 return Err("reference result exceeds its input storage access");
             }
-            if parameter.access == StructuralAccess::Owned
+            if extent != ReferenceOriginExtent::WithinRegion
+                && parameter.access == StructuralAccess::Owned
                 && !path.iter().any(|step| {
                     matches!(
                         step,

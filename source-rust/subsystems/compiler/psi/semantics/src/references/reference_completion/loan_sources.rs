@@ -807,7 +807,12 @@ pub fn borrowed_loan_sources<'a>(
             query,
             projection,
         } = origin
-            && *projection == crate::borrowed_storage::Projection::new(&[])
+            && (*projection == crate::borrowed_storage::Projection::new(&[])
+                || (projection.is_within_region_enclosing_storage()
+                    && !projection.upgraded_mutability
+                    && !projection.is_native_enclosing_storage()
+                    && !projection.indirect
+                    && projection.path.is_empty()))
         {
             let parameter = machine
                 .structural_parameters

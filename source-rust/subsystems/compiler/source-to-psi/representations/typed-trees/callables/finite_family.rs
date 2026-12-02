@@ -248,10 +248,151 @@ impl TypedTrees {
                     })?;
                     ty = alias.expansion;
                 }
+                TypeReferenceNode::Generic { base_symbol, .. } => {
+                    if let Some(fields) = self.finite_family_tables.record_fields(*base_symbol) {
+                        return Some(fields);
+                    }
+                    return None;
+                }
                 _ => return None,
             }
         }
         None
+    }
+
+    /// Collect free outer lifetime parameter names (and their exact retained
+    /// `LifetimeParameterIdentity` when present on operand types) referenced in
+    /// a runtime callable contract's signature, in deterministic first-appearance
+    /// order, excluding lifetimes bound by the contract itself and `'static`.
+    pub fn collect_finite_family_free_lifetimes(
+        &self,
+        contract: RuntimeCallableContractHandle,
+    ) -> Vec<(
+        Identifier,
+        Option<crate::source_state::type_identity::LifetimeParameterIdentity>,
+    )> {
+        let mut free = Vec::new();
+        let mut visited_contracts = Vec::new();
+        self.collect_contract_free_lifetimes(contract, &[], &mut visited_contracts, &mut free);
+        free
+    }
+
+    fn collect_contract_free_lifetimes(
+        &self,
+        contract: RuntimeCallableContractHandle,
+        outer_bound: &[Identifier],
+        visited_contracts: &mut Vec<RuntimeCallableContractHandle>,
+        free: &mut Vec<(
+            Identifier,
+            Option<crate::source_state::type_identity::LifetimeParameterIdentity>,
+        )>,
+    ) {
+        if !self.runtime_callable_contracts.is_valid(contract)
+            || visited_contracts.contains(&contract)
+        {
+            return;
+        }
+        visited_contracts.push(contract);
+        let signature = &self.runtime_callable_contracts.get(contract).signature;
+        let mut bound = outer_bound.to_vec();
+        bound.extend(signature.lifetime_parameters.iter().cloned());
+        for param in self.state_signature_parameters(signature) {
+            self.collect_type_free_lifetimes(param.type_reference, &bound, visited_contracts, free);
+        }
+        self.collect_type_free_lifetimes(signature.return_type, &bound, visited_contracts, free);
+    }
+
+    fn record_free_lifetime(
+        free: &mut Vec<(
+            Identifier,
+            Option<crate::source_state::type_identity::LifetimeParameterIdentity>,
+        )>,
+        name: &Identifier,
+        region: Option<crate::source_state::type_identity::LifetimeParameterIdentity>,
+    ) {
+        let valid_region = region.filter(|r| r.declaration.is_valid());
+        if let Some(existing) = free
+            .iter_mut()
+            .find(|(existing_name, _)| existing_name == name)
+        {
+            if existing.1.is_none() && valid_region.is_some() {
+                existing.1 = valid_region;
+            }
+        } else {
+            free.push((name.clone(), valid_region));
+        }
+    }
+
+    fn collect_type_free_lifetimes(
+        &self,
+        ty: TypeReferenceHandle,
+        bound: &[Identifier],
+        visited_contracts: &mut Vec<RuntimeCallableContractHandle>,
+        free: &mut Vec<(
+            Identifier,
+            Option<crate::source_state::type_identity::LifetimeParameterIdentity>,
+        )>,
+    ) {
+        if !ty.is_valid() || !self.type_reference_table.contains_type_reference(ty) {
+            return;
+        }
+        let retained = self.type_reference_table.operand_lifetimes(ty);
+        let owner = self.type_reference_table.operand_lifetime_owner(ty);
+        let resolve_region = |slot: usize, lt: &Identifier| {
+            retained
+                .get(slot)
+                .copied()
+                .filter(|r| r.declaration.is_valid())
+                .or_else(|| {
+                    owner.is_valid().then(|| {
+                        crate::source_state::type_identity::lifetime_parameter_identity(
+                            self,
+                            owner,
+                            lt.as_str(),
+                        )
+                    })?
+                })
+        };
+        match self.type_reference_table.type_reference(ty) {
+            TypeReferenceNode::Reference {
+                referee, lifetime, ..
+            } => {
+                if let Some(lt) = lifetime
+                    && lt.as_str() != "'static"
+                    && !bound.contains(lt)
+                {
+                    Self::record_free_lifetime(free, lt, resolve_region(0, lt));
+                }
+                self.collect_type_free_lifetimes(*referee, bound, visited_contracts, free);
+            }
+            TypeReferenceNode::Generic {
+                lifetime_arguments,
+                arguments,
+                ..
+            } => {
+                for (slot, lt) in lifetime_arguments.iter().enumerate() {
+                    if lt.as_str() != "'static" && !bound.contains(lt) {
+                        Self::record_free_lifetime(free, lt, resolve_region(slot, lt));
+                    }
+                }
+                for &arg in self.type_reference_table.type_reference_handles(*arguments) {
+                    self.collect_type_free_lifetimes(arg, bound, visited_contracts, free);
+                }
+            }
+            TypeReferenceNode::Constrained { base_type, .. } => {
+                self.collect_type_free_lifetimes(*base_type, bound, visited_contracts, free);
+            }
+            TypeReferenceNode::FixedArray { element_type, .. }
+            | TypeReferenceNode::Slice { element_type } => {
+                self.collect_type_free_lifetimes(*element_type, bound, visited_contracts, free);
+            }
+            TypeReferenceNode::Callable { contract } => {
+                self.collect_contract_free_lifetimes(*contract, bound, visited_contracts, free);
+            }
+            TypeReferenceNode::ConstExpression(_)
+            | TypeReferenceNode::Named { .. }
+            | TypeReferenceNode::Unit => {}
+        }
     }
 
     /// Instantiate one closed row contract for a finite generic value family
@@ -262,6 +403,23 @@ impl TypedTrees {
         contract: RuntimeCallableContractHandle,
         family: &FiniteCallableFamily,
         row: &FiniteFamilyRow,
+    ) -> Result<RuntimeCallableContractHandle, &'static str> {
+        self.instantiate_finite_family_row_contract_with_lifetimes(contract, family, row, &[])
+    }
+
+    /// Instantiate one closed row contract for a finite generic value family,
+    /// optionally promoting free outer lifetimes into higher-ranked lifetime
+    /// parameters owned by the row contract's own signature.
+    pub fn instantiate_finite_family_row_contract_with_lifetimes(
+        &mut self,
+        contract: RuntimeCallableContractHandle,
+        family: &FiniteCallableFamily,
+        row: &FiniteFamilyRow,
+        lifetime_remapping: &[(
+            Identifier,
+            Option<crate::source_state::type_identity::LifetimeParameterIdentity>,
+            Identifier,
+        )],
     ) -> Result<RuntimeCallableContractHandle, &'static str> {
         let declared = self.runtime_callable_contracts.get(contract).clone();
         let declared_params = self
@@ -287,19 +445,40 @@ impl TypedTrees {
                 Some((declared.signature.symbol, owner)),
             );
         application.owned_signature = owner;
+        let mut row_lifetime_params: Vec<Identifier> = lifetime_remapping
+            .iter()
+            .map(|(_, _, to)| to.clone())
+            .collect();
+        for lt in &declared.signature.lifetime_parameters {
+            if !row_lifetime_params.contains(lt) {
+                row_lifetime_params.push(lt.clone());
+            }
+        }
+        if !lifetime_remapping.is_empty() {
+            application.extend_rigid_lifetime_remapping(
+                declared.lexical_owner,
+                owner,
+                lifetime_remapping.iter().cloned(),
+            );
+        }
         let destination = self.runtime_callable_contracts.insert(
             crate::source_state::callable_values::RuntimeCallableContract {
                 signature: crate::source_state::signature::StateSignature {
                     symbol: owner,
-                    lifetime_parameters: declared.signature.lifetime_parameters.clone(),
+                    lifetime_parameters: row_lifetime_params.clone(),
                     ..Default::default()
                 },
-                lexical_owner: declared.lexical_owner,
+                lexical_owner: if lifetime_remapping.is_empty() {
+                    declared.lexical_owner
+                } else {
+                    owner
+                },
                 resolved_source: None,
             },
         );
         let mut applied = application.signature(self, &declared.signature)?;
         applied.type_parameters = arena::HandleSpan::empty();
+        applied.lifetime_parameters = row_lifetime_params;
         self.runtime_callable_contracts
             .get_mut(destination)
             .signature = applied;
@@ -312,8 +491,12 @@ impl TypedTrees {
     pub fn remap_finite_family_dispatch_signature(
         &mut self,
         contract: RuntimeCallableContractHandle,
-        _entry_symbol: SymbolHandle,
+        dispatch_machine_symbol: SymbolHandle,
         symbol_pairs: Vec<(SymbolHandle, SymbolHandle)>,
+        free_lifetimes: &[(
+            Identifier,
+            Option<crate::source_state::type_identity::LifetimeParameterIdentity>,
+        )],
     ) -> Result<crate::source_state::signature::StateSignature, &'static str> {
         let declared = self.runtime_callable_contracts.get(contract).clone();
         let type_pairs: Vec<(SymbolHandle, TypeReferenceHandle)> = symbol_pairs
@@ -335,6 +518,15 @@ impl TypedTrees {
             );
         application.extend_symbol_remapping(symbol_pairs);
         application.extend_type_remapping(type_pairs);
+        if !free_lifetimes.is_empty() {
+            application.extend_rigid_lifetime_remapping(
+                declared.lexical_owner,
+                dispatch_machine_symbol,
+                free_lifetimes
+                    .iter()
+                    .map(|(lt, src)| (lt.clone(), *src, lt.clone())),
+            );
+        }
         let mut applied = application.signature(self, &declared.signature)?;
         applied.type_parameters = arena::HandleSpan::empty();
         Ok(applied)

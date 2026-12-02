@@ -760,9 +760,7 @@ impl<'program> Program<'program> {
         let typed = self.typed;
         let unserved = |what| crate::read::unavailable(context, what);
         let parameters = typed.conformance_type_parameters(declaration);
-        let plain = declaration.lifetime_parameters.is_empty()
-            && declaration.trait_lifetime_arguments.is_empty()
-            && parameters.len() == declaration.type_parameters.len()
+        let plain = parameters.len() == declaration.type_parameters.len()
             && parameters.iter().all(|parameter| {
                 crate::read::type_parameters::can_check_implementation_parameter(typed, parameter)
             });

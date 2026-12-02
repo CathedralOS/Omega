@@ -361,9 +361,13 @@ impl<'a> DescriptorAnalysis<'a> {
                             .ok_or_else(incomplete_step)?
                             .clone();
                         query.steps.extend_from_slice(steps);
-                        step.inputs.push((Some(query.observation()), None));
-                        step.may_escape = true;
-                        continue;
+                        if let Some(exact) = query.exact_location() {
+                            exact
+                        } else {
+                            step.inputs.push((Some(query.observation()), None));
+                            step.may_escape = true;
+                            continue;
+                        }
                     }
                     DescriptorStoredOrigin::Parameter {
                         position,
@@ -508,6 +512,14 @@ impl<'a> DescriptorAnalysis<'a> {
                                 && projection.captured_at.is_none()
                         }
                         DescriptorStoredOrigin::IncomingSlot { .. } => true,
+                        DescriptorStoredOrigin::IncomingContents { projection, .. } => {
+                            *projection == crate::borrowed_storage::Projection::new(&[])
+                                || (projection.is_within_region_enclosing_storage()
+                                    && !projection.upgraded_mutability
+                                    && !projection.is_native_enclosing_storage()
+                                    && !projection.indirect
+                                    && projection.path.is_empty())
+                        }
                         _ => false,
                     }
                 {
