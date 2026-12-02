@@ -1,3 +1,5 @@
+![Omega — Proof-checked systems language: explicit state machines, mathematical proofs, and C-level performance. Seraphine having tea on a sunlit half-built Cathedral bell-tower parapet overlooking the valley beside a smiling Om bot holding a blueprint scroll](wiki/assets/readme/hero-omega.jpg)
+
 # Omega
 
 Omega is a systems language built around explicit state machines, mathematical proofs, and ownership of memory and resources. Its design aims to rule out classes of bugs while delivering C-level performance.
@@ -36,10 +38,10 @@ These are design guarantees, within the stated trust boundaries:
 
 | Failure | Guarantee | Mechanism |
 | --- | --- | --- |
-| Use-after-free / double-free / dangling references | ✅ Prevented | Ownership, lifetimes, borrow-checking |
-| Out-of-bounds reads and writes | ✅ Prevented | Access validity proofs |
-| Stack overflow | ✅ Prevented | Worst case stack calculations and tail-recursion only |
-| Data races | ✅ Prevented| Borrow-checking and synchronization. |
+| Use-after-free / double-free / dangling references | ✅ Prevented | Ownership, lifetimes, borrow-checking. |
+| Out-of-bounds reads and writes | ✅ Prevented | Access validity proofs. |
+| Stack overflow | ✅ Prevented | Worst-case stack calculations and tail-recursion only. |
+| Data races | ✅ Prevented | Borrow-checking and synchronization. |
 | Hidden or unexpected service reach | ✅ Prevented | Queryable call reachability graphs with no circumvention. |
 | Deadlocks / indefinite waits | ✅ Prevented | Protocol proofs for accounted participants and waits ([concurrency specification](wiki/spec/language/concurrency.md#default-admission-obligation)). |
 | Integer overflow / division by zero | 🌟 Prevented by default | Compile-time checked by default. |
@@ -52,6 +54,8 @@ from Omega does not make safe a foreign function that lies about its memory
 access, or an OS that breaks its contract.
 
 ## Machines
+
+![Seraphine turning a brass junction dial on a sunlit circular state-graph table as luminous golden spheres glide through arched gates alongside two Om bots](wiki/assets/readme/machines-state-graph.jpg)
 
 A machine defines behavior, its inputs, and its contract. It can look like an
 ordinary function, but its contract is checked across calls. Here division may
@@ -66,7 +70,7 @@ machine divide(
 crashes? Trap denominator == 0
 {
     transition denominator == 0 {
-        true -> zero_divisor()
+        true -> zero_divisor(),
         false -> (numerator / denominator)
     }
 
@@ -84,7 +88,7 @@ machine distribute_damage_to_enemies(
 ) -> u32
 {
     transition enemy_count == 0 {
-        true -> 0
+        true -> 0,
         false -> divide(total_damage, enemy_count)
     }
 }
@@ -107,6 +111,9 @@ tail loops carry values and ownership without growing the call stack.
 [Nested machines and transitions](wiki/language_guide/chapter_4_nested_machines_transitions.md)
 
 ## Data
+
+![Seraphine holding up a glowing golden crystal prism beside a sunlit glass-and-oak specimen cabinet while two Om bots measure slots with brass calipers and align ceramic tiles](wiki/assets/readme/data-layouts.jpg)
+
 The `data` keyword is the only way to describe data in Omega. A declaration
 holds fields or cases, never both. Common fields belong in a record holding
 a sum:
@@ -132,8 +139,8 @@ machine targets_one_user(command: @Command) -> bool {
     let Command { command_id as _, op as operation } = command;
 
     match operation {
-        Command::Operation::GetUser { user_id as _ } -> true
-        Command::Operation::CountUsers -> false
+        Command::Operation::GetUser { user_id as _ } -> true,
+        Command::Operation::CountUsers -> false,
         Command::Operation::DeleteUser { user_id as _ } -> true
     }
 }
@@ -151,6 +158,8 @@ Nesting `Operation` scopes its name; the `op` field stores its value. See
 and [irrefutable bindings](wiki/spec/language/patterns.md#irrefutable-data-bindings).
 
 ## Domains and invariants
+
+![Seraphine gently pausing a sheepish Om bot holding a crooked stone block while two other Om bots align blocks cleanly along a glowing golden state-machine ring](wiki/assets/readme/domains-prover-inspection.jpg)
 
 The data declaration's `requires` keeps every valid player's health
 between 0 and 100. Named domains describe further facts: a player may respawn only
@@ -183,7 +192,7 @@ ensures
 
 machine update(player: @mutable Player) {
     transition player in Player::Respawnable {
-        true -> respawn(player)
+        true -> respawn(player),
         false -> {}
     }
 }
@@ -245,8 +254,8 @@ machine execute<T>(
     let (_, _, _, operation) = command;
 
     transition operation {
-        Command<T>::Operation::GetUser { user_id } -> database::get_user(connection, user_id)
-        Command<T>::Operation::CountUsers -> database::count_users(connection)
+        Command<T>::Operation::GetUser { user_id } -> database::get_user(connection, user_id),
+        Command<T>::Operation::CountUsers -> database::count_users(connection),
         Command<T>::Operation::DeleteUser { user_id } -> database::delete_user(connection, user_id)
     }
 }
@@ -275,6 +284,8 @@ The numbered Command schema with its nested sum is not automatically eligible fo
 
 ## Reach Reporting
 
+![Three arched Cathedral portals where a single glowing golden reach path opens only the permitted center portal while the other two stay sealed behind frosted glass](wiki/assets/readme/reach-reporting.jpg)
+
 A save-game operation needs to write its supplied file. It does not need to
 upload the save or launch another process:
 
@@ -301,6 +312,8 @@ operation always blocks or suspends on every normal path, while omitting them
 promises neither happens. Neither grants extra service access.
 
 ## Trust Boundaries
+
+![The Open-Case Kernel Module behind a clear optical glass partition with a keyed brass aperture on a sunlit Cathedral workbench, with a curious Om bot peeking over the untrusted side](wiki/assets/readme/trust-boundaries.jpg)
 
 Omega can check calls into a foreign library, but it cannot prove that the
 library obeys its declared contract.
@@ -351,6 +364,8 @@ See [foreign bindings](wiki/spec/build/foreign_bindings.md#build-owned-native-bi
 and [reach contracts](wiki/spec/language/effects.md).
 
 ## Checked Inline Assembly
+
+![Seraphine seated at a sunlit Cathedral workbench using brass tweezers beneath a magnifying lens to place a golden pin into an open-case ceramic register module while an Om bot holds a tray of spare pins](wiki/assets/readme/checked-inline-assembly.jpg)
 
 Omega supports checkable inline assembly. You may only write assembly that the
 compiler can prove is safe.
@@ -403,6 +418,8 @@ clobbers are inferred.
 
 ## Hardware access
 
+![Hands resting beside an open-case titanium-and-ceramic hardware module with keyed gold edge connectors, a sapphire isolator, a tiled memory grid, and seated brass interlocks](wiki/assets/readme/hardware-module.jpg)
+
 Memory of the same size does not always allow the same operations.
 Assume the platform's `DeviceRegisters` domain selects a policy for a
 write-only transmit register:
@@ -449,6 +466,8 @@ and [provider selection under build policy](wiki/language_guide/chapter_19_capab
 
 ## Fleet orchestration
 
+![Seraphine and small Om builder bots orchestrating a miniature glowing Cathedral and city bridge model inside a sunlit Cathedral atelier](wiki/assets/readme/fleet-orchestration.jpg)
+
 Since an Omega Application can use the compiler as a library, a normal Omega app can orchestrate complex multi-binary build flows.
 
 For instance, an orchestrator can build a fleet of services while checking how they fit together. Each service owns its build. The release application owns the connections between services and the rules those connections must satisfy.
@@ -470,15 +489,15 @@ Of course, the guarantee depends on what each service can actually reach. If the
 
 ## Omega's big bets
 
-| The bet | How Omega helps |
-| --- | --- |
-| High assurance and high performance become the baseline. | Correctness without sacrificing speed. |
-| Malicious and buggy code proliferate. | Verify claims about capabilities, performance, and stability instead of trusting assertions. |
-| Software permeates areas where failure is intolerable. | Guarantees strong enough for transportation, medicine, and operating systems. |
-| Systems become increasingly distributed. | Checkable contracts across services and binaries, not just within one program. |
-| Teams Become Smaller | Guarantees that nothing is broken. Better to know up front than find out in production. |
-| Coding intelligence becomes powerful and cheap. | Design around checking abundant generated code, not merely making it easier to write. |
-| Waste becomes unacceptable. | Stop treating garbage collection, emulation, and layers of bloat as unavoidable costs. |
+| | The bet | How Omega helps |
+| :---: | --- | --- |
+| <img src="wiki/assets/readme/icons/bet-assurance-speed.svg" width="24" height="24" alt=""> | High assurance and high performance become the baseline. | Correctness without sacrificing speed. |
+| <img src="wiki/assets/readme/icons/bet-verify-code.svg" width="24" height="24" alt=""> | Malicious and buggy code proliferate. | Verify claims about capabilities, performance, and stability instead of trusting assertions. |
+| <img src="wiki/assets/readme/icons/bet-critical-systems.svg" width="24" height="24" alt=""> | Software permeates areas where failure is intolerable. | Guarantees strong enough for transportation, medicine, and operating systems. |
+| <img src="wiki/assets/readme/icons/bet-distributed.svg" width="24" height="24" alt=""> | Systems become increasingly distributed. | Checkable contracts across services and binaries, not just within one program. |
+| <img src="wiki/assets/readme/icons/bet-small-teams.svg" width="24" height="24" alt=""> | Teams become smaller. | Guarantees that nothing is broken. Better to know up front than find out in production. |
+| <img src="wiki/assets/readme/icons/bet-coding-intelligence.svg" width="24" height="24" alt=""> | Coding intelligence becomes powerful and cheap. | Design around checking abundant generated code, not merely making it easier to write. |
+| <img src="wiki/assets/readme/icons/bet-zero-waste.svg" width="24" height="24" alt=""> | Waste becomes unacceptable. | Stop treating garbage collection, emulation, and layers of bloat as unavoidable costs. |
 
 ## Installation
 
@@ -536,6 +555,8 @@ limitations. The [command-line contract](wiki/spec/build/command_line.md) define
 subsystem routing, optional source rewriting and independent validator selection.
 
 ## Compiler Pipeline
+
+![Sunlit Cathedral workbench showing the Omega compiler pipeline: an open state-machine manuscript refracting through a hovering golden Psi crystal into a forged native machine core and an Om bot running the interpreter](wiki/assets/readme/compiler-pipeline.jpg)
 
 Omega checks source and publishes **Psi** in memory. The same compilation can
 pass that program directly to the native compiler or prepare it for the Psi
