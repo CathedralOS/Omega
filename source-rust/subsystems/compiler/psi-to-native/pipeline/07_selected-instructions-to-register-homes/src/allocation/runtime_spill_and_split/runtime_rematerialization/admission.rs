@@ -5,10 +5,11 @@ use register_model::{RegisterInstructionConstraint, RegisterOperandAccess};
 use selected_instructions::{
     FrameStorageSlotId, LocalStorageSlotId, SelectedCasePayloadTransport, SelectedFunction,
     SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
-    SelectedInstructionProvenance, SelectedStructuralTransport, SelectedValueTransport,
-    VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
+    SelectedInstructionProvenance, SelectedMemoryAccessOrigin, SelectedMemoryAccessRole,
+    SelectedStructuralTransport, SelectedValueTransport, VirtualRegister, VirtualRegisterId,
+    VirtualRegisterOrigin,
 };
-use semantic_vocabulary::{ScalarType, ValueId};
+use semantic_vocabulary::{PlaceId, ScalarType, ValueId};
 
 use super::RuntimeRematerializationError;
 use crate::allocation::ValidatedSelectedAnalysis;
@@ -25,6 +26,7 @@ use crate::allocation::rewrites::selected_operands::selected_operand;
 pub(crate) enum Lineage {
     Value(ValueId),
     Scratch,
+    AbiTransport { place: PlaceId, byte_offset: u32 },
 }
 
 pub(crate) struct Admission<'source> {
@@ -64,6 +66,11 @@ pub(crate) fn admit<'source>(
         VirtualRegisterOrigin::InstructionScratch { instruction, .. } => {
             (instruction, Lineage::Scratch)
         }
+        VirtualRegisterOrigin::AbiTransport {
+            instruction,
+            place,
+            byte_offset,
+        } => (instruction, Lineage::AbiTransport { place, byte_offset }),
         _ => return Err(RuntimeRematerializationError::UnsupportedValue),
     };
     if victim.entry_fixed_view.is_some() {
@@ -103,21 +110,30 @@ pub(crate) fn admit<'source>(
         }
         SelectedInstructionKind::FrameAddress {
             slot: FrameStorageSlotId::Local(slot),
-            ..
+            byte_offset,
         } if !matches!(slot, LocalStorageSlotId::Spill { .. }) => {
             // A frame address is the frame base plus a constant, and the
             // frame is fixed for the whole body: encoding admission resolves
             // every `FrameAddress` of a slot to one displacement, wherever
-            // it sits (`frame_address::resolve`). A copy placed before a
-            // use therefore yields the same pointer. Memory-access rows
-            // name instructions by identity, so a definition that rows
-            // describe keeps its single instruction instead.
+            // it sits (`frame_address::resolve`). Keep the original block
+            // address and its unique evidence row. Copies at uses compute
+            // the same address without creating another establishment.
             if !matches!(victim.scalar_type, ScalarType::Integer(integer)
                 if integer.bits() == Some(64))
                 || function
                     .memory_accesses
                     .iter()
-                    .any(|access| access.instruction == definition)
+                    .filter(|access| access.instruction == definition)
+                    .any(|access| {
+                        !matches!(
+                            (lineage, access.origin, access.role),
+                            (Lineage::AbiTransport { place, byte_offset: offset },
+                             SelectedMemoryAccessOrigin::Block(_),
+                             SelectedMemoryAccessRole::AddressLocal { slot: established })
+                            if place == access.place && offset == access.byte_offset
+                                && offset == byte_offset && established == slot
+                        )
+                    })
             {
                 return Err(RuntimeRematerializationError::UnsupportedValue);
             }
@@ -219,12 +235,32 @@ pub(crate) fn admit<'source>(
                 _ => return Err(RuntimeRematerializationError::UnsupportedUse),
             }
         }
+        let mut retains_edge_address = false;
         if successors.into_iter().flatten().any(|successor| {
             successor.bindings.iter().any(|binding| {
                 matches!(binding.transport,
                 SelectedValueTransport::Registers { argument, parameter }
                     if argument == register || parameter == register)
             }) || successor.structural_bindings.iter().any(|binding| {
+                // Selection elides the descriptor copy on a self-transfer.
+                // The edge still records its source pointer. Leave that evidence
+                // on its original definition and shorten only executable uses.
+                if let SelectedStructuralTransport::WholeValue {
+                    argument,
+                    source_byte_offset: 0,
+                    destination,
+                    ..
+                } = binding.transport
+                    && argument == register
+                    && successor.role
+                        == selected_instructions::SelectedSuccessorRole::EdgeTransferContinuation
+                    && matches!(defined_instruction.kind, SelectedInstructionKind::FrameAddress {
+                        slot: FrameStorageSlotId::Local(slot), byte_offset: 0,
+                    } if slot == destination)
+                {
+                    retains_edge_address = true;
+                    return false;
+                }
                 matches!(binding.transport,
                 SelectedStructuralTransport::WholeValue { argument, .. }
                 | SelectedStructuralTransport::ScalarReference {
@@ -259,6 +295,9 @@ pub(crate) fn admit<'source>(
                 for operand in &instruction.operands {
                     if operand.virtual_register != register {
                         continue;
+                    }
+                    if retains_edge_address {
+                        return Err(RuntimeRematerializationError::UnsupportedUse);
                     }
                     match operand.access {
                         RegisterOperandAccess::Def
@@ -399,6 +438,13 @@ pub(crate) fn materialization(
                     instruction,
                     source_value,
                 },
+                Lineage::AbiTransport { place, byte_offset } => {
+                    VirtualRegisterOrigin::AbiTransport {
+                        instruction,
+                        place,
+                        byte_offset,
+                    }
+                }
                 Lineage::Scratch => VirtualRegisterOrigin::InstructionScratch {
                     instruction,
                     operand: row_operand.operand,

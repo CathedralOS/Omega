@@ -3043,6 +3043,7 @@ dependencies = [
  "allocated-body",
  "allocated-body-issuer",
  "operation-evidence",
+ "operation-operands",
  "optimization-core",
  "physical-program",
  "rayon",

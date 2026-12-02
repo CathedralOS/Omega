@@ -537,7 +537,8 @@ fn a_target_without_sixteen_byte_packed_moves_refuses_to_spill_a_vector() {
 /// A pointer to a local array stays live while every general-purpose register
 /// holds another value, and is used once afterwards.
 fn pointer_live_across_pressure(
-    described: bool,
+    evidence: Option<SelectedMemoryAccessOrigin>,
+    transport: Option<(PlaceId, u32)>,
 ) -> (ValidatedTargetRegisterEnvironment, SelectedProgram) {
     let environment = environment();
     let keys = environment.selected_keys();
@@ -546,23 +547,37 @@ fn pointer_live_across_pressure(
     let store = keys.store.unwrap();
     let pointer_class = environment.constraint(frame_address).unwrap().operands[0].class;
     let values = homes_in(&environment, pointer_class) as u32;
-    let array = LocalStorageSlotId::Inlined {
-        call_site: 0,
-        slot_index: 0,
+    let array = match transport {
+        Some((place, _)) => LocalStorageSlotId::StructuralBlockParameter {
+            block: BlockId::new(2).unwrap(),
+            place,
+        },
+        None => LocalStorageSlotId::Inlined {
+            call_site: 0,
+            slot_index: 0,
+        },
     };
     let mut body = Body {
         environment: &environment,
         instructions: Vec::new(),
     };
+    let offset = transport.map_or(0, |(_, offset)| offset);
     let pointer = body.push(
         SelectedInstructionKind::FrameAddress {
             slot: slot_of(array),
-            byte_offset: 0,
+            byte_offset: offset,
         },
         frame_address,
         &[0],
     );
     let mut registers = vec![scratch(0, pointer_class, unsigned(64))];
+    if let Some((place, byte_offset)) = transport {
+        registers[0].origin = VirtualRegisterOrigin::AbiTransport {
+            instruction: pointer,
+            place,
+            byte_offset,
+        };
+    }
     for value in 1..=values {
         body.push(
             SelectedInstructionKind::MaterializeI64 {
@@ -593,12 +608,12 @@ fn pointer_live_across_pressure(
         store,
         &[0, 0],
     );
-    let memory_accesses = if described {
+    let memory_accesses = if let Some(origin) = evidence {
         vec![SelectedMemoryAccess {
             instruction: pointer,
-            origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(1).unwrap()),
-            place: PlaceId::new(1).unwrap(),
-            byte_offset: 0,
+            origin,
+            place: transport.map_or(PlaceId::new(1).unwrap(), |(place, _)| place),
+            byte_offset: offset,
             byte_count: 8,
             role: SelectedMemoryAccessRole::AddressLocal { slot: array },
         }]
@@ -607,7 +622,7 @@ fn pointer_live_across_pressure(
     };
     let slots = vec![SelectedLocalStorageSlot {
         id: array,
-        byte_size: 8,
+        byte_size: 8 + offset,
         alignment: 8,
     }];
     let selected = program(&environment, slots, registers, body, memory_accesses);
@@ -616,7 +631,19 @@ fn pointer_live_across_pressure(
 
 #[test]
 fn a_frame_address_under_pressure_is_rematerialized_before_its_use_not_spilled() {
-    let (environment, selected) = pointer_live_across_pressure(false);
+    assert_address_recovery(None);
+}
+
+#[test]
+fn an_abi_transport_frame_address_retains_its_place_and_offset_after_recovery() {
+    assert_address_recovery(Some((PlaceId::new(13).unwrap(), 8)));
+}
+
+fn assert_address_recovery(transport: Option<(PlaceId, u32)>) {
+    let (environment, selected) = pointer_live_across_pressure(
+        transport.map(|_| SelectedMemoryAccessOrigin::Block(BlockId::new(1).unwrap())),
+        transport,
+    );
     assert!(matches!(
         assign(&environment, &selected),
         Err(RegisterHomeError::NoCompatibleHome { function: 0, .. })
@@ -642,6 +669,14 @@ fn a_frame_address_under_pressure_is_rematerialized_before_its_use_not_spilled()
     // defined just before the store by the same `FrameAddress`.
     let instructions = &function.blocks[0].instructions;
     let original = &instructions[0];
+    assert_eq!(
+        original,
+        &selected.plan().functions[0].blocks[0].instructions[0]
+    );
+    assert_eq!(
+        function.memory_accesses,
+        selected.plan().functions[0].memory_accesses
+    );
     let (last_store, before) = instructions.split_last().unwrap();
     let copies = &before[before.len() - last_store.operands.len()..];
     for (operand, copy) in last_store.operands.iter().zip(copies) {
@@ -655,9 +690,16 @@ fn a_frame_address_under_pressure_is_rematerialized_before_its_use_not_spilled()
         assert_eq!(operand.virtual_register, regenerated);
         assert_eq!(
             function.virtual_register(regenerated).unwrap().origin,
-            VirtualRegisterOrigin::InstructionScratch {
-                instruction: copy.id,
-                operand: 0,
+            match transport {
+                Some((place, byte_offset)) => VirtualRegisterOrigin::AbiTransport {
+                    instruction: copy.id,
+                    place,
+                    byte_offset,
+                },
+                None => VirtualRegisterOrigin::InstructionScratch {
+                    instruction: copy.id,
+                    operand: 0,
+                },
             }
         );
     }
@@ -666,21 +708,174 @@ fn a_frame_address_under_pressure_is_rematerialized_before_its_use_not_spilled()
 }
 
 #[test]
-fn a_frame_address_that_a_memory_access_row_names_keeps_its_one_instruction() {
-    // The row ties the address to its defining instruction's identity, which a
-    // copy would not carry.
-    let (environment, selected) = pointer_live_across_pressure(true);
+fn an_operation_owned_frame_address_keeps_its_one_instruction() {
+    for transport in [None, Some((PlaceId::new(13).unwrap(), 8))] {
+        // The row ties the address to its defining instruction's identity, which a
+        // copy would not carry.
+        let (environment, selected) = pointer_live_across_pressure(
+            Some(SelectedMemoryAccessOrigin::Operation(
+                OperationId::new(1).unwrap(),
+            )),
+            transport,
+        );
+        assert_eq!(
+            rematerialize_selected_runtime_value(
+                &selected,
+                0,
+                VirtualRegisterId(0),
+                &environment,
+                budget(),
+                &dominance(&selected),
+            )
+            .err(),
+            Some(RuntimeRematerializationError::UnsupportedValue)
+        );
+    }
+}
+
+/// A loop can pass a descriptor back in the slot it already occupies.
+/// Selection keeps the binding as evidence but emits no copy on that edge.
+#[test]
+fn a_resident_descriptor_edge_keeps_its_original_address_evidence() {
+    use selected_instructions::{SelectedStructuralBinding, SelectedStructuralTransport};
+
+    let target = BlockId::new(2).unwrap();
+    let edge = EdgeId::new(2).unwrap();
+    let place = PlaceId::new(13).unwrap();
+    let (environment, mut selected) = pointer_live_across_pressure(
+        Some(SelectedMemoryAccessOrigin::Block(BlockId::new(1).unwrap())),
+        Some((place, 0)),
+    );
+    let function = &mut Arc::make_mut(&mut selected.plan).functions[0];
+    let mut entry = function.blocks[0].clone();
+    let ret = entry.terminator.clone();
+    let successor = |role, block, structural_bindings| SelectedSuccessor {
+        role,
+        psi_edge: Some(edge),
+        block: SelectedBlockId(block),
+        source_target: target,
+        bindings: Vec::new(),
+        structural_bindings,
+        structural_case: None,
+        work: Vec::new(),
+    };
+    let jump = |id, successor| SelectedTerminator::Jump {
+        instruction: crate::allocation::rewrites::instruction(
+            SelectedInstructionId(id),
+            SelectedInstructionKind::Jump,
+            environment
+                .constraint(environment.selected_keys().jump)
+                .unwrap(),
+            &[],
+        ),
+        successor,
+    };
+    let first_free = selected_instructions::terminator_instruction(&ret).id.0 + 1;
+    entry.terminator = jump(
+        first_free,
+        successor(SelectedSuccessorRole::Semantic, 1, vec![]),
+    );
+    let victim = VirtualRegisterId(0);
+    let binding = SelectedStructuralBinding {
+        semantic: operation_operands::values::AbstractStructuralBinding {
+            parameter: place,
+            argument: terminal_psi::StructuralArgument::whole(
+                place,
+                terminal_psi::StructuralAccess::SharedBorrow,
+            ),
+        },
+        transport: SelectedStructuralTransport::WholeValue {
+            argument: victim,
+            source_byte_offset: 0,
+            destination: function.local_storage_slots[0].id,
+            byte_size: 8,
+            alignment: 8,
+        },
+        source_indices: vec![],
+    };
+    // Other bindings may still need work on this edge.
+    let unrelated = crate::allocation::rewrites::instruction(
+        SelectedInstructionId(first_free + 2),
+        SelectedInstructionKind::MaterializeI64 {
+            value: IntegerValue::Unsigned(0),
+        },
+        environment
+            .constraint(environment.selected_keys().materialize_i64)
+            .unwrap(),
+        &[VirtualRegisterId(function.virtual_registers.len() as u32)],
+    );
+    function.virtual_registers.push(VirtualRegister {
+        origin: VirtualRegisterOrigin::InstructionScratch {
+            instruction: unrelated.id,
+            operand: 0,
+        },
+        ..scratch(
+            unrelated.operands[0].virtual_register.0,
+            unrelated.operands[0].class,
+            unsigned(64),
+        )
+    });
+    let transfer = SelectedBlock {
+        id: SelectedBlockId(1),
+        origin: SelectedBlockOrigin::EdgeTransfer { edge, target },
+        instructions: vec![unrelated],
+        terminator: jump(
+            first_free + 1,
+            successor(
+                SelectedSuccessorRole::EdgeTransferContinuation,
+                2,
+                vec![binding],
+            ),
+        ),
+    };
+    let end = SelectedBlock {
+        id: SelectedBlockId(2),
+        origin: SelectedBlockOrigin::Source(target),
+        instructions: vec![],
+        terminator: ret,
+    };
+    function.blocks = vec![entry, transfer.clone(), end].into();
+    assert!(matches!(
+        assign(&environment, &selected),
+        Err(RegisterHomeError::NoCompatibleHome { .. })
+    ));
+    let recovered = rematerialize_selected_runtime_value(
+        &selected,
+        0,
+        victim,
+        &environment,
+        budget(),
+        &dominance(&selected),
+    )
+    .unwrap();
+    assert_eq!(recovered.selected_plan().functions[0].blocks[1], transfer);
+    assign(&environment, &recovered).unwrap();
+
+    let mut term = transfer.terminator.clone();
+    let SelectedTerminator::Jump { successor, .. } = &mut term else {
+        unreachable!()
+    };
+    let SelectedStructuralTransport::WholeValue {
+        source_byte_offset, ..
+    } = &mut successor.structural_bindings[0].transport
+    else {
+        unreachable!()
+    };
+    *source_byte_offset = 8;
+    Arc::make_mut(&mut selected.plan).functions[0]
+        .blocks
+        .replace_block_contents(1, transfer.instructions, term);
     assert_eq!(
         rematerialize_selected_runtime_value(
             &selected,
             0,
-            VirtualRegisterId(0),
+            victim,
             &environment,
             budget(),
             &dominance(&selected),
         )
         .err(),
-        Some(RuntimeRematerializationError::UnsupportedValue)
+        Some(RuntimeRematerializationError::UnsupportedUse)
     );
 }
 
@@ -739,7 +934,7 @@ fn block_dominance_matches_paths_that_avoid_the_anchor() {
             }
         })
         .collect();
-    let (_, selected) = pointer_live_across_pressure(false);
+    let (_, selected) = pointer_live_across_pressure(None, None);
     let mut function = selected.plan().functions[0].clone();
     function.blocks = blocks.into();
     let dominance = BlockDominance::of_function(0, &function).unwrap();
