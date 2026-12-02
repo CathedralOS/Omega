@@ -55,7 +55,15 @@ The governing clauses are
 Linux x86-64 the native/Psi comparison reports native exit 0 and interpreter exit 0
 for the root and all nine places. All nine `<place>/invalid` twins reject.
 The diagnostic fragment is `` `Other` implements `Loose<>`, which neither is
-nor inherits `Reading` ``. Windows, macOS, and QEMU were not run.
+nor inherits `Reading` ``.
+
+On macOS x86-64 (`Darwin x86_64`), `mbx xtask sample-gate --filter
+samples/cli/facts/core/positional_implementation_binder` reports native exit 0
+and Psi unit return for the root and all nine positive places (`local`, `field`,
+`parameter`, `call_result`, `match_join`, `const_name`, `other_state`,
+`other_machine`, and `target_body`), and rejects all nine `invalid_*` twins
+with `` `Other` implements `Loose<>`, which neither is nor inherits `Reading` ``.
+Windows, macOS ARM64, and Linux ARM64 were not run.
 
 This row removes product-producer parity for positional trait implementation
 binders and their ordered mixed telescopes. It does not close the parent.
@@ -72,6 +80,6 @@ implementations (`X86...` and `Arm...`) of a boundary-trait requirement, selecte
 by explicit target-keyed Build rows. The operation, inputs, contracts and exit
 oracle are unchanged. The entry wrapper and each implementation check a tag
 (17 for x86-64, 29 for AArch64), so a wrong Build row traps. Observed evidence is
-Linux x86-64 native and Terminal Psi agreement for the positive and source
-rejection for the twin; the other hosted targets keep their authored rows,
-unexecuted here.
+Linux x86-64 and macOS x86-64 native and Psi agreement for the positive and
+source rejection for the twin; the other hosted targets keep their authored
+rows, unexecuted here.
