@@ -12,6 +12,23 @@ use crate::source_state::expression::ExpressionNode;
 use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
 
 impl<'t> Program<'t> {
+    pub(in crate::read) fn rigid_source_scope(
+        &self,
+    ) -> std::sync::Arc<crate::source_state::SourceTypeScope> {
+        if self.scope.iter().any(|(binder, value)| {
+            matches!(value, ValueType::Rigid(_))
+                && !self.source_scope.rigid_parameters.contains(binder)
+        }) {
+            let mut extended = (*self.source_scope).clone();
+            extended.rigid_parameters.extend(self.scope.iter().filter_map(
+                |(binder, value)| matches!(value, ValueType::Rigid(_)).then_some(*binder),
+            ));
+            std::sync::Arc::new(extended)
+        } else {
+            self.source_scope.clone()
+        }
+    }
+
     /// An application carries its prepared theory, not permission to replace
     /// an unavailable one with the family's unapplied predicate.
     pub(crate) fn domain_theory(
@@ -19,19 +36,11 @@ impl<'t> Program<'t> {
         id: MachineId,
         domain: crate::body::DomainInstance,
     ) -> Checked<&'t crate::source_state::domain::DomainDefinition> {
-        let scope = self.source_scope.as_ref();
         if self.reading_schema || self.is_generic_check_form() {
-            if self.scope.iter().any(|(binder, value)| {
-                matches!(value, ValueType::Rigid(_)) && !scope.rigid_parameters.contains(binder)
-            }) {
-                let mut extended = scope.clone();
-                extended.rigid_parameters.extend(self.scope.iter().filter_map(
-                    |(binder, value)| matches!(value, ValueType::Rigid(_)).then_some(*binder),
-                ));
-                return self.domain_theory_in_scope(id, domain, Some(&extended));
-            }
-            return self.domain_theory_in_scope(id, domain, Some(scope));
+            let scope = self.rigid_source_scope();
+            return self.domain_theory_in_scope(id, domain, Some(scope.as_ref()));
         }
+        let scope = self.source_scope.as_ref();
         // An erased package can retain Resident<P, S> on its stored carrier.
         // Only hidden types bound in this exact declaration or opening can
         // justify a symbolic application when reading an ordinary machine.
@@ -92,41 +101,10 @@ impl<'t> Program<'t> {
                                     )
                                     .is_some())
                     });
-                let admits_dual_scope_rigid = |argument: TypeReferenceHandle| {
-                    let Some(sym) = self
-                        .typed
-                        .type_reference_table
-                        .type_reference(argument)
-                        .as_named_symbol()
-                    else {
-                        return false;
-                    };
-                    if self.typed.symbols.get(sym).kind != symbols::SymbolKind::TypeParameter {
-                        return false;
-                    }
-                    let Ok(expected) = self.typed.normalized_hermetic_symbol_identity(sym) else {
-                        return false;
-                    };
-                    std::iter::successors(Some(scope), |frame| frame.parent.as_deref()).any(
-                        |frame| {
-                            frame.rigid_parameters.iter().any(|rigid| {
-                                self.typed.symbols.get(*rigid).kind
-                                    == symbols::SymbolKind::TypeParameter
-                                    && self
-                                        .typed
-                                        .normalized_hermetic_symbol_identity(*rigid)
-                                        .ok()
-                                        .as_deref()
-                                        == Some(expected.as_str())
-                            })
-                        },
-                    )
-                };
                 application.arguments.iter().all(|argument| {
                     let retained = self.typed.normalized_type_identity(*argument);
                     retained.is_valid()
-                        && (scope.admits_argument(self.typed, *argument)
-                            || admits_dual_scope_rigid(*argument))
+                        && scope.admits_argument(self.typed, *argument)
                         && (invariant_theory
                             || scope.type_identity(self.typed, *argument) == retained)
                 })
@@ -612,25 +590,9 @@ impl Program<'_> {
             let schema_scope = typed
                 .domain_application(domain.declaration, domain.identity)
                 .filter(|application| !application.is_closed)
-                .map(|_| {
-                    let source = if self.scope.iter().any(|(binder, value)| {
-                        matches!(value, ValueType::Rigid(_))
-                            && !self.source_scope.rigid_parameters.contains(binder)
-                    }) {
-                        let mut extended = (*self.source_scope).clone();
-                        extended.rigid_parameters.extend(self.scope.iter().filter_map(
-                            |(binder, value)| {
-                                matches!(value, ValueType::Rigid(_)).then_some(*binder)
-                            },
-                        ));
-                        std::sync::Arc::new(extended)
-                    } else {
-                        self.source_scope.clone()
-                    };
-                    crate::read::traits::RequirementTypeScope {
-                        values: self.scope.clone(),
-                        source,
-                    }
+                .map(|_| crate::read::traits::RequirementTypeScope {
+                    values: self.scope.clone(),
+                    source: self.rigid_source_scope(),
                 });
             let content_projection = self.form_content_projection(id, declaration, plain)?;
             self.declared_domains.push(crate::read::DeclaredDomain {

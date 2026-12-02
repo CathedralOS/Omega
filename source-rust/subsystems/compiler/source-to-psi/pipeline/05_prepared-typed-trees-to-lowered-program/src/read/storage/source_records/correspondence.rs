@@ -58,7 +58,7 @@ impl Program<'_> {
             reference,
             semantic,
             machine,
-            self.source_scope.clone(),
+            self.rigid_source_scope(),
             true,
             !self.mathematical,
         )
@@ -266,7 +266,7 @@ impl Program<'_> {
             subject,
             semantic,
             machine,
-            self.source_scope.clone(),
+            self.rigid_source_scope(),
             false,
             !self.mathematical,
         )?;

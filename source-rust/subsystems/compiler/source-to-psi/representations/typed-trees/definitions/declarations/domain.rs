@@ -1425,11 +1425,29 @@ impl Extend<symbols::SymbolHandle> for StaticArgumentClosure<'_> {
                     | symbols::SymbolKind::Parameter
                     | symbols::SymbolKind::Local
             ) {
-                self.open |= !self.rigid_parameters.contains(&symbol)
-                    || !matches!(
-                        self.program.symbols.get(symbol).kind,
-                        symbols::SymbolKind::TypeParameter | symbols::SymbolKind::MachineParameter
-                    );
+                let kind = self.program.symbols.get(symbol).kind;
+                let admitted = matches!(
+                    kind,
+                    symbols::SymbolKind::TypeParameter | symbols::SymbolKind::MachineParameter
+                ) && (self.rigid_parameters.contains(&symbol)
+                    || (kind == symbols::SymbolKind::TypeParameter
+                        && self
+                            .program
+                            .normalized_hermetic_symbol_identity(symbol)
+                            .ok()
+                            .is_some_and(|expected| {
+                                self.rigid_parameters.iter().any(|rigid| {
+                                    self.program.symbols.get(*rigid).kind
+                                        == symbols::SymbolKind::TypeParameter
+                                        && self
+                                            .program
+                                            .normalized_hermetic_symbol_identity(*rigid)
+                                            .ok()
+                                            .as_deref()
+                                            == Some(expected.as_str())
+                                })
+                            })));
+                self.open |= !admitted;
             }
         }
     }

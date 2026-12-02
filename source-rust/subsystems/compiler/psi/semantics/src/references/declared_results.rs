@@ -559,6 +559,7 @@ fn declared_region(
                         ..
                     },
                 ) if access == supplied => {}
+                StructuralTypeShape::BorrowingOpaque { .. } => {}
                 _ => {
                     return Err(
                         "selected lifetime stored input differs from its declared descriptor",
