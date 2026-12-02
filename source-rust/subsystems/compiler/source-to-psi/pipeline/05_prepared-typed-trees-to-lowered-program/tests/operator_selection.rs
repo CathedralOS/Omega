@@ -419,3 +419,379 @@ machine [] pick(v: u8 in Km, i: u8) -> u8 { i }";
     );
     program.judged(|_| {}).accepted();
 }
+
+/// Operator ownership does not infer a denotation/dimension role or block
+/// composition: a value may carry two operator-owning qualifications (with
+/// disjoint tokens or the same token, or a predicate domain alongside a unit
+/// domain) for storage, fields, parameters and returns, both before and after
+/// adding a comparison operator to one of them.
+#[test]
+fn two_operator_owning_domains_compose_for_storage_and_calls_before_and_after_comparison() {
+    let base_disjoint = "domain i32::Km;
+domain i32::Frame;
+data Placed { value: i32 in Km & Frame; }
+machine + Km::add(left: i32 in Km, right: i32 in Km) -> i32 in Km {
+    ((left as -Km) +% (right as -Km)) as +Km
+}
+machine - Frame::sub(left: i32 in Frame, right: i32 in Frame) -> i32 in Frame {
+    ((left as -Frame) -% (right as -Frame)) as +Frame
+}
+machine forward(x: i32 in Km & Frame) -> i32 in Km & Frame {
+    let saved: i32 in Km & Frame = x;
+    let boxed: Placed = Placed { value: saved };
+    boxed.value
+}";
+    let with_disjoint_cmp = format!(
+        "{base_disjoint}\n\
+         machine > Km::gt(left: i32 in Km, right: i32) -> bool {{ (left as -Km) > right }}"
+    );
+    for source in [base_disjoint, with_disjoint_cmp.as_str()] {
+        Program::of(source).judged(|_| {}).accepted();
+    }
+
+    let base_same_token = "domain i32::Km;
+domain i32::Offset;
+machine + Km::add(left: i32 in Km, right: i32 in Km) -> i32 in Km {
+    ((left as -Km) +% (right as -Km)) as +Km
+}
+machine + Offset::add(left: i32 in Offset, right: i32 in Offset) -> i32 in Offset {
+    ((left as -Offset) +% (right as -Offset)) as +Offset
+}
+machine pass_both(x: i32 in Km & Offset) -> i32 in Km & Offset { x }";
+    let with_same_token_cmp = format!(
+        "{base_same_token}\n\
+         machine > Offset::gt(left: i32 in Offset, right: i32) -> bool {{ (left as -Offset) > right }}"
+    );
+    for source in [base_same_token, with_same_token_cmp.as_str()] {
+        Program::of(source).judged(|_| {}).accepted();
+    }
+
+    let predicate_and_unit = "domain i32::Km;
+domain i32::Small requires self >= 0 && self <= 10;
+machine + Km::add(left: i32 in Km, right: i32 in Km) -> i32 in Km {
+    ((left as -Km) +% (right as -Km)) as +Km
+}
+machine > Small::gt(left: i32 in Small, right: i32) -> bool { (left as -Small) > right }
+machine keep(x: i32 in Km & Small) -> i32 in Km & Small { x }";
+    Program::of(predicate_and_unit).judged(|_| {}).accepted();
+}
+
+/// An operator applies only when one declaration matches the operands' complete
+/// qualified types: a combined declaration is selected for `Km & Offset`, while
+/// missing combined declarations and competing exact candidates reject. A false
+/// result predicate rejects in the checker independently of successful selection.
+#[test]
+fn combined_operand_requires_exact_operator_and_checks_result_predicate() {
+    let combined = Program::of(
+        "domain i32::Km;
+domain i32::Offset;
+machine + Km::add(left: i32 in Km, right: i32 in Km) -> i32 in Km {
+    ((left as -Km) +% (right as -Km)) as +Km
+}
+machine + Offset::add(left: i32 in Offset, right: i32 in Offset) -> i32 in Offset {
+    ((left as -Offset) +% (right as -Offset)) as +Offset
+}
+machine + Km::add_offset(left: i32 in Km & Offset, right: i32 in Km & Offset) -> i32 in Km & Offset {
+    ((left as -Km -Offset) +% (right as -Km -Offset)) as +Km +Offset
+}
+machine sum(a: i32 in Km & Offset, b: i32 in Km & Offset) -> i32 in Km & Offset { a + b }",
+    );
+    let lowered = combined.lower();
+    assert_eq!(
+        only_call(&combined, "sum"),
+        (
+            lowered.machine_id("Km::add_offset"),
+            formals(lowered.machine("sum")),
+        )
+    );
+    combined.judged(|_| {}).accepted();
+
+    // Missing exact combined operator for `Km & Offset` rejects even though
+    // both `Km` and `Offset` declare `+`.
+    let missing_combined = Program::try_of(&[(
+        "product/main.omg",
+        "domain i32::Km;
+domain i32::Offset;
+machine + Km::add(left: i32 in Km, right: i32 in Km) -> i32 in Km {
+    ((left as -Km) +% (right as -Km)) as +Km
+}
+machine + Offset::add(left: i32 in Offset, right: i32 in Offset) -> i32 in Offset {
+    ((left as -Offset) +% (right as -Offset)) as +Offset
+}
+machine sum(a: i32 in Km & Offset, b: i32 in Km & Offset) -> i32 in Km & Offset { a + b }",
+    )])
+    .err()
+    .expect("missing exact combined operator must reject");
+    assert!(
+        missing_combined
+            .message
+            .contains("unqualified operands only"),
+        "{missing_combined:?}"
+    );
+
+    // Missing exact combined comparison for `Km & Small` rejects even though
+    // `Small` declares `>`.
+    let missing_cmp = Program::try_of(&[(
+        "product/main.omg",
+        "domain i32::Km;
+domain i32::Small requires self >= 0 && self <= 10;
+machine > Small::gt(left: i32 in Small, right: i32) -> bool { (left as -Small) > right }
+machine check(a: i32 in Km & Small) -> bool { a > 0 }",
+    )])
+    .err()
+    .expect("missing exact combined comparison must reject");
+    assert!(
+        missing_cmp.message.contains("unqualified operands only"),
+        "{missing_cmp:?}"
+    );
+
+    // Competing exact candidates for the same operand types reject.
+    let duplicate_op = Program::try_of(&[(
+        "product/main.omg",
+        "domain i32::Km;
+machine + Km::first(left: i32 in Km, right: i32 in Km) -> i32 in Km { left }
+machine + Km::second(left: i32 in Km, right: i32 in Km) -> i32 in Km { right }",
+    )])
+    .err()
+    .expect("competing exact operator declarations must reject");
+    assert!(
+        duplicate_op.message.contains("already bound"),
+        "{duplicate_op:?}"
+    );
+
+    // A false result predicate rejects in the checker even when selection succeeds.
+    let bad_predicate = Program::of(
+        "domain i32::Positive requires self > 0;
+machine + Positive::bad(left: i32 in Positive, right: i32 in Positive) -> i32 in Positive {
+    0 as +Positive
+}
+machine run(a: i32 in Positive, b: i32 in Positive) -> i32 in Positive { a + b }",
+    );
+    let verdict = bad_predicate.judged(|_| {}).rejected();
+    assert!(
+        !verdict.unproved.is_empty(),
+        "false result predicate must be rejected by the checker: {verdict:?}"
+    );
+}
+
+/// Result-domain overloads distinguish named predicate domains without
+/// operators (even with equivalent predicates), retain the exact same
+/// selection after adding an operator to one of them, select the empty domain
+/// set when no expected result domain is given, and ignore flow membership.
+#[test]
+fn result_domain_overloads_distinguish_predicate_domains_and_ignore_operators() {
+    let base = "domain u32::PosA requires self > 0;
+domain u32::PosB requires self > 0;
+machine pick(x: u32) -> u32 in PosA requires x > 0 { x as +PosA }
+machine pick(x: u32) -> u32 in PosB requires x > 0 { x as +PosB }
+machine pick(x: u32) -> u32 { x }
+machine want_a(x: u32) -> u32 in PosA requires x > 0 { pick(x) }
+machine want_b(x: u32) -> u32 in PosB requires x > 0 { pick(x) }
+machine want_plain(x: u32) -> u32 { pick(x) }
+machine flow_only(x: u32) -> u32 requires x in PosA { pick(x) }
+machine flow_cmp(x: u32) -> bool requires x in PosA { x > 0u32 }";
+    let with_operator = format!(
+        "{base}\n\
+         machine > PosA::gt(left: u32 in PosA, right: u32) -> bool {{ (left as -PosA) > right }}"
+    );
+
+    for (label, source) in [
+        ("without_operator", base),
+        ("with_operator", &with_operator),
+    ] {
+        let program = Program::of(source);
+        let lowered = program.lower();
+        let (callee_a, _) = only_call(&program, "want_a");
+        let (callee_b, _) = only_call(&program, "want_b");
+        let (callee_plain, _) = only_call(&program, "want_plain");
+        let (callee_flow, _) = only_call(&program, "flow_only");
+        assert_ne!(callee_a, callee_b, "{label}: PosA and PosB must differ");
+        assert_ne!(
+            callee_a, callee_plain,
+            "{label}: PosA and plain must differ"
+        );
+        assert_ne!(
+            callee_b, callee_plain,
+            "{label}: PosB and plain must differ"
+        );
+        assert_eq!(
+            callee_flow, callee_plain,
+            "{label}: flow membership must not select a result overload"
+        );
+        assert!(
+            lowered
+                .operations("flow_cmp")
+                .iter()
+                .all(|(_, op)| !matches!(op.kind, OperationKind::Call { .. })),
+            "{label}: flow membership must not select PosA::gt"
+        );
+        program.judged(|_| {}).accepted();
+    }
+}
+
+/// Declaration-site duplicate result-domain overloads reject for alias-expanded
+/// keys, refinement-expanded keys, and repeated predicate domains with different
+/// ensures clauses. Calling a qualified-only machine without an expected result
+/// domain also rejects.
+#[test]
+fn result_domain_overloads_reject_duplicate_alias_and_missing_expected_context() {
+    let dup_alias = Program::try_of(&[(
+        "product/main.omg",
+        "domain u32::A;
+domain u32::B;
+domain u32::AB = u32::A & u32::B;
+machine dup(x: u32) -> u32 in A & B { x as +A +B }
+machine dup(x: u32) -> u32 in AB { x as +AB }",
+    )])
+    .err()
+    .expect("duplicate alias-expanded result-domain key must reject");
+    assert!(
+        dup_alias.message.contains("duplicate declaration of"),
+        "{dup_alias:?}"
+    );
+
+    let dup_refinement = Program::try_of(&[(
+        "product/main.omg",
+        "domain u32::Pos requires self > 0;
+domain u32::Pos::Small requires self < 10;
+machine dup(x: u32) -> u32 in Pos::Small requires x > 0 && x < 10 { x as +Pos::Small }
+machine dup(x: u32) -> u32 in Pos & Pos::Small requires x > 0 && x < 10 { x as +Pos +Pos::Small }",
+    )])
+    .err()
+    .expect("duplicate refinement-expanded result-domain key must reject");
+    assert!(
+        dup_refinement.message.contains("duplicate declaration of"),
+        "{dup_refinement:?}"
+    );
+
+    let dup_predicate = Program::try_of(&[(
+        "product/main.omg",
+        "domain u32::Pos requires self > 0;
+machine dup(x: u32) -> u32 in Pos requires x > 0 ensures (result as -Pos) == x { x as +Pos }
+machine dup(x: u32) -> u32 in Pos requires x > 0 ensures (result as -Pos) >= 1 { x as +Pos }",
+    )])
+    .err()
+    .expect("different ensures clauses must not distinguish duplicate result-domain keys");
+    assert!(
+        dup_predicate.message.contains("duplicate declaration of"),
+        "{dup_predicate:?}"
+    );
+
+    let missing_expected = Program::try_of(&[(
+        "product/main.omg",
+        "domain u32::Pos requires self > 0;
+machine only() -> u32 in Pos { 1u32 as +Pos }
+machine caller() { only(); }",
+    )])
+    .err()
+    .expect("calling a qualified-only machine without an expected result must reject");
+    assert!(
+        missing_expected.message.contains("declared result domains")
+            || missing_expected.message.contains("result"),
+        "{missing_expected:?}"
+    );
+}
+
+/// Selected combined-domain operators and predicate-domain result overloads
+/// preserve their identities and signatures through portable `.psi` artifact
+/// publication, independent wire decoding, and Psi execution.
+#[test]
+fn composed_domains_and_predicate_overloads_round_trip_through_portable_psi_artifact_and_execute() {
+    use semantic_vocabulary::{IntegerValue, PackageKeyIdentity};
+    use source_compiler::test_support::{TerminalSourceCompilation, judge_terminal_source};
+    use source_provenance::DependencyScope;
+    use terminal_interpreter::{
+        TerminalExecutionResult, TerminalExecutionStatus, TerminalProgram, TerminalScalarValue,
+    };
+
+    let source = "domain i32::Km;
+domain i32::Offset;
+domain i32::PosA requires self > 0;
+domain i32::PosB requires self > 0;
+data Placed { value: i32 in Km & Offset; }
+machine + Km::add(left: i32 in Km, right: i32 in Km) -> i32 in Km {
+    ((left as -Km) +% (right as -Km)) as +Km
+}
+machine + Offset::add(left: i32 in Offset, right: i32 in Offset) -> i32 in Offset {
+    ((left as -Offset) +% (right as -Offset)) as +Offset
+}
+machine > Offset::gt(left: i32 in Offset, right: i32) -> bool {
+    (left as -Offset) > right
+}
+machine + Km::add_offset(left: i32 in Km & Offset, right: i32 in Km & Offset) -> i32 in Km & Offset {
+    ((left as -Km -Offset) +% (right as -Km -Offset)) as +Km +Offset
+}
+machine > PosA::gt(left: i32 in PosA, right: i32) -> bool {
+    (left as -PosA) > right
+}
+machine pick(x: i32) -> i32 in PosA requires x > 0 && x < 100 { (x + 10) as +PosA }
+machine pick(x: i32) -> i32 in PosB requires x > 0 && x < 100 { (x + 20) as +PosB }
+machine pick(x: i32) -> i32 { x }
+machine compute() -> i32 {
+    let a: i32 in Km & Offset = 5 as +Km +Offset;
+    let b: i32 in Km & Offset = 7 as +Km +Offset;
+    let boxed: Placed = Placed { value: a + b };
+    let pa: i32 in PosA = pick(1i32);
+    let pb: i32 in PosB = pick(2i32);
+    let plain: i32 = pick(3i32);
+    (boxed.value as -Km -Offset) +% (pa as -PosA) +% (pb as -PosB) +% plain
+}";
+    let program = Program::of(source);
+    let entry = program
+        .prepared
+        .trees()
+        .machines()
+        .iter()
+        .find(|machine| machine.name.as_str() == "compute")
+        .expect("compute entry")
+        .symbol;
+    let package = PackageKeyIdentity::from_digest(program::PACKAGE).expect("package key");
+    let accepted = judge_terminal_source(
+        program.prepared.clone(),
+        TerminalSourceCompilation {
+            declaration_metadata: &[],
+            supplies: &[],
+            entries: &[entry],
+            subjects: &[Some(package)],
+            purpose: DependencyScope::Product,
+            selected: &[],
+            calling: None,
+            providers: None,
+            bindings: &[],
+        },
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .unwrap_or_else(|refused| panic!("portable publication must accept: {refused:?}"));
+
+    let artifact = accepted
+        .produce(Default::default(), &mut Default::default())
+        .expect("accepted source publishes")
+        .into_portable_publication()
+        .expect("portable publication");
+    let wire_bytes = artifact.to_bytes();
+    let reloaded = terminal_codec::CanonicalTerminalArtifact::from_bytes(&wire_bytes)
+        .expect("saved portable .psi artifact must decode cleanly");
+    assert_eq!(artifact.view().identity(), reloaded.view().identity());
+
+    let host = psi_authorization::HostProducerTrust::accept("operator selection test host");
+    let authorized =
+        psi_authorization::authorize_terminal_artifact(std::sync::Arc::new(reloaded), Some(&host))
+            .expect("host-authorized reloaded Psi artifact");
+    let terminal = TerminalProgram::admit(&authorized);
+    let mut instance = terminal
+        .instantiate(Default::default())
+        .expect("instantiate reloaded Psi program");
+    let status = instance
+        .invoke(&mut build_model::work::unsponsored_meter(Some(10_000)))
+        .expect("execute reloaded Psi program");
+    let TerminalExecutionStatus::Complete(TerminalExecutionResult::Scalar(
+        TerminalScalarValue::Integer {
+            value: IntegerValue::Signed(value),
+            ..
+        },
+    )) = status
+    else {
+        panic!("expected signed integer result from compute(): {status:?}");
+    };
+    assert_eq!(value, 48);
+}

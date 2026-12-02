@@ -75,37 +75,55 @@ fn collect_declared_result_dispatch_terms(
         .symbol
         .is_valid()
         .then(|| program.domain_definition(constraint.symbol));
-    if let Some(Some(definition)) = definition
-        && let Some(alias) = definition.alias.as_ref()
-    {
+    if let Some(Some(definition)) = definition {
         if alias_stack.contains(&definition.symbol) {
             return;
         }
-        alias_stack.push(definition.symbol);
-        for constituent in &alias.constituents {
-            let Some(constituent_definition) = program.domain_definition(constituent.domain_symbol)
-            else {
-                continue;
-            };
-            let identity = if constituent_definition.type_parameters.is_empty() {
-                constituent_definition.semantic_id
-            } else {
-                constituent.semantic_domain
-            };
-            let constituent_constraint = constituent_definition.applied_constraint(
-                constituent_definition.name.clone(),
-                Vec::new(),
-                identity,
-            );
-            collect_declared_result_dispatch_terms(
-                program,
-                &constituent_constraint,
-                terms,
-                alias_stack,
-            );
+        if let Some(alias) = definition.alias.as_ref() {
+            alias_stack.push(definition.symbol);
+            for constituent in &alias.constituents {
+                let Some(constituent_definition) =
+                    program.domain_definition(constituent.domain_symbol)
+                else {
+                    continue;
+                };
+                let identity = if constituent_definition.type_parameters.is_empty() {
+                    constituent_definition.semantic_id
+                } else {
+                    constituent.semantic_domain
+                };
+                let constituent_constraint = constituent_definition.applied_constraint(
+                    constituent_definition.name.clone(),
+                    Vec::new(),
+                    identity,
+                );
+                collect_declared_result_dispatch_terms(
+                    program,
+                    &constituent_constraint,
+                    terms,
+                    alias_stack,
+                );
+            }
+            alias_stack.pop();
+            return;
         }
-        alias_stack.pop();
-        return;
+        if let Some(parent) = crate::source_state::domain::refinement_parent(program, definition)
+            && let Some(parent_definition) = program.domain_definition(parent.domain_symbol)
+        {
+            alias_stack.push(definition.symbol);
+            let parent_identity = if parent.semantic_domain.is_valid() {
+                parent.semantic_domain
+            } else {
+                parent_definition.semantic_id
+            };
+            let parent_constraint = parent_definition.applied_constraint(
+                parent_definition.name.clone(),
+                Vec::new(),
+                parent_identity,
+            );
+            collect_declared_result_dispatch_terms(program, &parent_constraint, terms, alias_stack);
+            alias_stack.pop();
+        }
     }
 
     // Named predicate domains, indexed applications, core policies, routed
