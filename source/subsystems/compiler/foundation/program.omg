@@ -1001,8 +1001,8 @@ public const MAX_DECLS: u64 = 512;
 public const MAX_PARAMS: u64 = 1024;
 public const MAX_MEMBERS: u64 = 512;
 public const MAX_VARIANTS: u64 = 128;
-public const MAX_REQS: u64 = 256;
-public const MAX_CONTRACTS: u64 = 128;
+public const MAX_REQS: u64 = 512;
+public const MAX_CONTRACTS: u64 = 512;
 public const MAX_GPARAMS: u64 = 256;
 public const MAX_TYPES: u64 = 256;
 public const MAX_TRAIT_OPS: u64 = 256;
@@ -1059,10 +1059,10 @@ public data ProgramArena {
     member_count: u64;         // Always <= 511.
     variants: [Variant; 128];  // :ProgramSentinelZero — live entries 1..=variant_count.
     variant_count: u64;        // Always <= 127.
-    reqs: [ReqClause; 256];    // :ProgramSentinelZero — live entries 1..=req_count.
-    req_count: u64;            // Always <= 255.
-    contracts: [ContractSpan; 128]; // :ProgramSentinelZero — live entries 1..=contract_count.
-    contract_count: u64;       // Always <= 127.
+    reqs: [ReqClause; 512];    // :ProgramSentinelZero — live entries 1..=req_count.
+    req_count: u64;            // Always <= 511.
+    contracts: [ContractSpan; 512]; // :ProgramSentinelZero — live entries 1..=contract_count.
+    contract_count: u64;       // Always <= 511.
     lifetimes: [LifetimeParam; 128]; // :ProgramSentinelZero — live entries 1..=lifetime_count.
     lifetime_count: u64;       // Always <= 127.
     gparams: [GenericParam; 256]; // :ProgramSentinelZero — live entries 1..=gparam_count.
@@ -3228,12 +3228,12 @@ public machine push_decl(prog: @mutable ProgramArena, d: Decl, err_pos: u64) -> 
 }
 
 public machine push_req(prog: @mutable ProgramArena, r: ReqClause, err_pos: u64) -> bool terminates? {
-    transition prog.req_count < 255 {
+    transition prog.req_count < 511 {
         true -> write_req(prog, r),
         _ -> fail_program(prog, err_pos)
     }
     machine write_req(prog: @mutable ProgramArena, r: ReqClause) -> bool
-    requires prog.req_count < 255 terminates? {
+    requires prog.req_count < 511 terminates? {
         let next: u64 = prog.req_count + 1;
         prog.reqs[next] = r;
         prog.req_count = next;
@@ -3256,12 +3256,12 @@ public machine push_variant(prog: @mutable ProgramArena, v: Variant, err_pos: u6
 }
 
 public machine push_contract(prog: @mutable ProgramArena, c: ContractSpan, err_pos: u64) -> bool terminates? {
-    transition prog.contract_count < 127 {
+    transition prog.contract_count < 511 {
         true -> write_c(prog, c),
         _ -> fail_program(prog, err_pos)
     }
     machine write_c(prog: @mutable ProgramArena, c: ContractSpan) -> bool
-    requires prog.contract_count < 127 terminates? {
+    requires prog.contract_count < 511 terminates? {
         let next: u64 = prog.contract_count + 1;
         prog.contracts[next] = c;
         prog.contract_count = next;
@@ -3565,5 +3565,301 @@ machine append_direct_parents(prog: @ProgramArena, tdid: u64, tas: u64, tal: u64
         let tp: TraitParent = prog.trait_parents[slot];
         push_anc(out, tp.parent_trait, tp.type_args_start, tp.type_args_len, tas, tal);
         transition { _ -> walk_p(prog, fp, pc, tas, tal, k + 1, out) }
+    }
+}
+
+// --- Persistent Cross-File / Cross-Batch Streaming Symbol & Type Summary Index ---
+// Allocated exclusively in CLI leaf frames (never inside `ProgramArena` or `CfgStates`),
+// so self-tests and Gate 2 Psi incur zero memory or reset overhead.
+
+public const MAX_STREAM_DECLS: u64 = 4096;
+public const STREAM_DECL_BUCKETS: u64 = 4096;
+public const MAX_STREAM_ALIASES: u64 = 64;
+
+public data StreamDeclSummary [copy] {
+    name_hash: u64;       // 64-bit FNV-1a of declaration name.
+    file_path_hash: u32;  // Low 32 bits of FNV-1a of canonical relative file path.
+    byte_size: u32;       // Data byte_size (DECL_DATA) or scalar const low32 (DECL_CONST).
+    pkg_id: u16;          // Owning package ID (PKG_ROOT=0, ..., PKG_OMEGA=16).
+    ret_ty: u16;          // Resolved scalar ret_ty (DECL_MACHINE) or align (DECL_DATA).
+    kind: u8;             // DECL_* kind.
+    flags: u8;            // FLAG_* bitmask.
+    copy_kind: u8;        // COPY_* multiplicity.
+    param_count: u8;      // Param count (DECL_MACHINE) or field count (DECL_DATA), capped at 255.
+}
+
+public data StreamAliasEntry [copy] {
+    alias_hash: u64;      // 64-bit FNV-1a of effective import alias.
+    target_file_hash: u32;// Low 32 bits of FNV-1a of target relative path.
+    target_pkg_id: u16;   // Resolved target package ID.
+    reserved: u16;
+}
+
+public data StreamDeclIndex {
+    entries: [StreamDeclSummary; 4096]; // Slot 0 = ZII sentinel; live 1..=count.
+    buckets: [u16; 4096];               // Hash head indexed by (name_hash & 4095); 0 = empty.
+    next_chain: [u16; 4096];            // Chained next 1-based entry index; 0 = end.
+    cur_aliases: [StreamAliasEntry; 64];// Current file's `use` aliases persisted across batches.
+    cur_alias_count: u64;               // Always <= 64.
+    count: u64;                         // Always <= 4095.
+    overflow_count: u64;                // Declarations skipped after hitting 4095.
+    cur_file_hash: u32;                 // Active file path hash during streaming.
+    cur_pkg_id: u16;                    // Active package ID during streaming.
+    active: u8;                         // 1 if populated during streaming mode; 0 otherwise.
+}
+
+public machine fnv1a_span32(src: @[u8], start: u64, len: u64) -> u32 terminates? {
+    (fnv1a_span(src, start, len) & 4294967295u64) as u32
+}
+
+public machine reset_stream_decl_index(sidx: @mutable StreamDeclIndex) terminates? {
+    let was: u8 = sidx.active;
+    sidx.active = 0;
+    sidx.count = 0;
+    sidx.overflow_count = 0;
+    sidx.cur_alias_count = 0;
+    sidx.cur_file_hash = 0;
+    sidx.cur_pkg_id = 0;
+    match was != 0 {
+        true -> clear_b(sidx, 0),
+        _ -> {}
+    };
+    machine clear_b(sidx: @mutable StreamDeclIndex, i: u64) terminates? {
+        transition i < 4096 {
+            true -> step_b(sidx, i),
+            _ -> {}
+        }
+    }
+    machine step_b(sidx: @mutable StreamDeclIndex, i: u64)
+    requires i < 4096 terminates? {
+        sidx.buckets[i] = 0;
+        transition { _ -> clear_b(sidx, i + 1) }
+    }
+}
+
+public machine stream_decl_begin_file(sidx: @mutable StreamDeclIndex, pkg_id: u16, file_path_hash: u32) terminates? {
+    sidx.cur_pkg_id = pkg_id;
+    sidx.cur_file_hash = file_path_hash;
+    sidx.cur_alias_count = 0;
+}
+
+public machine stream_alias_lookup(sidx: @StreamDeclIndex, alias_hash: u64) -> u64 terminates? {
+    walk(sidx, alias_hash, 0)
+    machine walk(sidx: @StreamDeclIndex, ah: u64, i: u64) -> u64 terminates? {
+        transition i < sidx.cur_alias_count && i < 64 {
+            true -> step(sidx, ah, i),
+            _ -> 0
+        }
+    }
+    machine step(sidx: @StreamDeclIndex, ah: u64, i: u64) -> u64
+    requires i < 64 terminates? {
+        transition sidx.cur_aliases[i].alias_hash == ah {
+            true -> (i + 1),
+            _ -> walk(sidx, ah, i + 1)
+        }
+    }
+}
+
+public machine stream_decl_record_imports(src: @[u8], prog: @ProgramArena, cur_pkg: u16, sidx: @mutable StreamDeclIndex) terminates? {
+    walk(src, prog, cur_pkg, sidx, 1)
+    machine walk(src: @[u8], prog: @ProgramArena, cur_pkg: u16, sidx: @mutable StreamDeclIndex, i: u64) terminates? {
+        transition i <= prog.import_count && i < 128 {
+            true -> step(src, prog, cur_pkg, sidx, i),
+            _ -> {}
+        }
+    }
+    machine step(src: @[u8], prog: @ProgramArena, cur_pkg: u16, sidx: @mutable StreamDeclIndex, i: u64)
+    requires i < 128 terminates? {
+        let imp: Import = prog.imports[i];
+        let eff_s: u64 = match prog.mods.imp_eff_alias_len[i] > 0 { true -> prog.mods.imp_eff_alias_start[i], _ -> imp.alias_start };
+        let eff_l: u64 = match prog.mods.imp_eff_alias_len[i] > 0 { true -> prog.mods.imp_eff_alias_len[i], _ -> imp.alias_len };
+        let rs: u64 = prog.mods.imp_root_start[i];
+        let rl: u64 = prog.mods.imp_root_len[i];
+        let rel_s: u64 = match prog.mods.imp_rel_len[i] > 0 { true -> prog.mods.imp_rel_start[i], _ -> imp.path_start };
+        let rel_l: u64 = match prog.mods.imp_rel_len[i] > 0 { true -> prog.mods.imp_rel_len[i], _ -> imp.path_len };
+        let tgt_pkg: u16 = match rl > 0 { true -> resolve_pkg_dep(src, prog, cur_pkg, rs, rl), _ -> cur_pkg };
+        let ah: u64 = match eff_l > 0 { true -> fnv1a_span(src, eff_s, eff_l), _ -> 0 };
+        let fh: u32 = match rel_l > 0 { true -> fnv1a_span32(src, rel_s, rel_l), _ -> 0 };
+        let exists: u64 = match ah != 0 { true -> stream_alias_lookup(sidx, ah), _ -> 1 };
+        match ah != 0 && tgt_pkg != PKG_INVALID && exists == 0 && sidx.cur_alias_count < 64 {
+            true -> push_al(sidx, ah, fh, tgt_pkg),
+            _ -> {}
+        };
+        transition { _ -> walk(src, prog, cur_pkg, sidx, i + 1) }
+    }
+    machine push_al(sidx: @mutable StreamDeclIndex, ah: u64, fh: u32, tgt_pkg: u16)
+    requires sidx.cur_alias_count < 64 terminates? {
+        let idx: u64 = sidx.cur_alias_count;
+        sidx.cur_aliases[idx] = StreamAliasEntry { alias_hash: ah, target_file_hash: fh, target_pkg_id: tgt_pkg, reserved: 0 };
+        sidx.cur_alias_count = idx + 1;
+    }
+}
+
+machine resolve_stream_scalar_ty(src: @[u8], s: u64, l: u64) -> u16 terminates? {
+    let k_bool: [u8; 4] = "bool";
+    let k_u8: [u8; 2] = "u8";
+    let k_u16: [u8; 3] = "u16";
+    let k_u32: [u8; 3] = "u32";
+    let k_u64: [u8; 3] = "u64";
+    let k_i8: [u8; 2] = "i8";
+    let k_i16: [u8; 3] = "i16";
+    let k_i32: [u8; 3] = "i32";
+    let k_i64: [u8; 3] = "i64";
+    let k_f32: [u8; 3] = "f32";
+    let k_f64: [u8; 3] = "f64";
+    let k_nev: [u8; 5] = "Never";
+    let k_addr: [u8; 7] = "address";
+    transition {
+        l == 0 -> 1, // TY_UNIT
+        span_eq_lit_a(src, s, l, @k_bool[..]) -> 2,
+        span_eq_lit_a(src, s, l, @k_u8[..])   -> 3,
+        span_eq_lit_a(src, s, l, @k_u32[..])  -> 4,
+        span_eq_lit_a(src, s, l, @k_u64[..])  -> 5,
+        span_eq_lit_a(src, s, l, @k_u16[..])  -> 9,
+        span_eq_lit_a(src, s, l, @k_i8[..])   -> 13,
+        span_eq_lit_a(src, s, l, @k_i16[..])  -> 14,
+        span_eq_lit_a(src, s, l, @k_i32[..])  -> 15,
+        span_eq_lit_a(src, s, l, @k_i64[..])  -> 16,
+        span_eq_lit_a(src, s, l, @k_nev[..])  -> 17,
+        span_eq_lit_a(src, s, l, @k_addr[..]) -> 24,
+        span_eq_lit_a(src, s, l, @k_f32[..])  -> 25,
+        span_eq_lit_a(src, s, l, @k_f64[..])  -> 26,
+        s < 1000000000 && l >= 2 && s + 1 < src.length && src[s] == 64 -> chk_at(src, s + 1),
+        _ -> 0
+    }
+    machine chk_at(src: @[u8], p1: u64) -> u16
+    requires p1 < src.length terminates? {
+        transition src[p1] == 91 {
+            true -> 10, // TY_SLICE (@[...])
+            _ -> 7      // TY_BORROW (@...)
+        }
+    }
+    machine span_eq_lit_a(src: @[u8], s: u64, l: u64, lit: @[u8]) -> bool terminates? {
+        transition l == lit.length && s <= src.length && l <= src.length - s {
+            true -> walk_l(src, s, lit, 0),
+            _ -> false
+        }
+        machine walk_l(src: @[u8], s: u64, lit: @[u8], i: u64) -> bool
+        requires s <= src.length, lit.length <= src.length - s terminates? {
+            transition i < lit.length {
+                true -> step_l(src, s, lit, i),
+                _ -> true
+            }
+        }
+        machine step_l(src: @[u8], s: u64, lit: @[u8], i: u64) -> bool
+        requires s <= src.length, lit.length <= src.length - s, i < lit.length terminates? {
+            transition src[s + i] == lit[i] {
+                true -> walk_l(src, s, lit, i + 1),
+                _ -> false
+            }
+        }
+    }
+}
+
+public machine stream_decl_lookup(
+    sidx: @StreamDeclIndex,
+    pkg_id: u16,
+    file_path_hash: u32,
+    name_hash: u64,
+    want_kind: u8,
+    require_pub: bool
+) -> u64 terminates? {
+    transition sidx.active != 0 && name_hash != 0 {
+        true -> walk(sidx, pkg_id, file_path_hash, name_hash, want_kind, require_pub, sidx.buckets[name_hash & 4095] as u64, 0),
+        _ -> 0
+    }
+    machine walk(sidx: @StreamDeclIndex, pkg_id: u16, fhash: u32, nh: u64, wk: u8, rpub: bool, cur: u64, steps: u64) -> u64 terminates? {
+        transition cur > 0 && cur < 4096 && steps < 64 {
+            true -> step(sidx, pkg_id, fhash, nh, wk, rpub, cur, steps),
+            _ -> 0
+        }
+    }
+    machine step(sidx: @StreamDeclIndex, pkg_id: u16, fhash: u32, nh: u64, wk: u8, rpub: bool, cur: u64, steps: u64) -> u64
+    requires cur < 4096, steps < 64 terminates? {
+        let e: StreamDeclSummary = sidx.entries[cur];
+        let hit: bool = e.name_hash == nh
+            && e.pkg_id == pkg_id
+            && (fhash == 0 || e.file_path_hash == fhash)
+            && (wk == 0 || e.kind == wk)
+            && (!rpub || (e.flags & FLAG_PUBLIC) != 0);
+        transition hit {
+            true -> cur,
+            _ -> walk(sidx, pkg_id, fhash, nh, wk, rpub, sidx.next_chain[cur] as u64, steps + 1)
+        }
+    }
+}
+
+public machine stream_decl_record_batch(
+    src: @[u8],
+    prog: @ProgramArena,
+    pkg_id: u16,
+    file_path_hash: u32,
+    include_private: bool,
+    sidx: @mutable StreamDeclIndex
+) terminates? {
+    sidx.active = 1;
+    walk(src, prog, pkg_id, file_path_hash, include_private, sidx, 1)
+    machine walk(src: @[u8], prog: @ProgramArena, pkg_id: u16, fhash: u32, inc_priv: bool, sidx: @mutable StreamDeclIndex, did: u64) terminates? {
+        transition did <= prog.decl_count && did < 512 {
+            true -> step(src, prog, pkg_id, fhash, inc_priv, sidx, did),
+            _ -> {}
+        }
+    }
+    machine step(src: @[u8], prog: @ProgramArena, pkg_id: u16, fhash: u32, inc_priv: bool, sidx: @mutable StreamDeclIndex, did: u64)
+    requires did < 512 terminates? {
+        let d: Decl = prog.decls[did];
+        let is_top: bool = d.parent_decl == 0 && d.kind != DECL_NONE && d.name_len > 0;
+        let is_pub: bool = (d.flags & FLAG_PUBLIC) != 0;
+        match is_top && (is_pub || inc_priv) {
+            true -> record_one(src, d, pkg_id, fhash, sidx),
+            _ -> {}
+        };
+        transition { _ -> walk(src, prog, pkg_id, fhash, inc_priv, sidx, did + 1) }
+    }
+    machine record_one(src: @[u8], d: Decl, pkg_id: u16, fhash: u32, sidx: @mutable StreamDeclIndex) terminates? {
+        let nh: u64 = fnv1a_span(src, d.name_start, d.name_len);
+        let dup: u64 = stream_decl_lookup(sidx, pkg_id, fhash, nh, d.kind, false);
+        transition {
+            dup > 0 -> {},
+            sidx.count < 4095 -> insert_one(src, d, nh, pkg_id, fhash, sidx),
+            _ -> {
+                match sidx.overflow_count < 1000000000 {
+                    true -> { sidx.overflow_count = sidx.overflow_count + 1; },
+                    _ -> {}
+                };
+            }
+        }
+    }
+    machine insert_one(src: @[u8], d: Decl, nh: u64, pkg_id: u16, fhash: u32, sidx: @mutable StreamDeclIndex)
+    requires sidx.count < 4095 terminates? {
+        let slot: u64 = sidx.count + 1;
+        let b: u64 = nh & 4095;
+        let rty: u16 = match d.kind == DECL_MACHINE {
+            true -> resolve_stream_scalar_ty(src, d.ret_type_start, d.ret_type_len),
+            _ -> match d.kind == DECL_DATA {
+                true -> match d.align > 0 && d.align < 65536 { true -> (d.align as u16), _ -> 1 },
+                _ -> resolve_stream_scalar_ty(src, d.ret_type_start, d.ret_type_len)
+            }
+        };
+        let bsz: u32 = match d.kind == DECL_CONST {
+            true -> ((d.const_val & 4294967295u64) as u32),
+            _ -> match d.byte_size <= 4294967295u64 { true -> (d.byte_size as u32), _ -> 4294967295u32 }
+        };
+        let ar_raw: u64 = match d.kind == DECL_DATA { true -> d.member_count, _ -> d.param_count };
+        let ar: u8 = match ar_raw <= 255 { true -> (ar_raw as u8), _ -> 255 };
+        sidx.entries[slot] = StreamDeclSummary {
+            name_hash: nh,
+            file_path_hash: fhash,
+            byte_size: bsz,
+            pkg_id: pkg_id,
+            ret_ty: rty,
+            kind: d.kind,
+            flags: d.flags,
+            copy_kind: d.copy_kind,
+            param_count: ar
+        };
+        sidx.next_chain[slot] = sidx.buckets[b];
+        sidx.buckets[b] = slot as u16;
+        sidx.count = slot;
     }
 }

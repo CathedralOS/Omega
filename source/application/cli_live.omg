@@ -2418,6 +2418,27 @@ reaches |process_authority|::StandardOutput
         }
     }
 
+    machine load_and_materialize(
+        path: @[u8],
+        pool: @mutable |loader|::ProjectPool,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |arena|::ProgramArena
+    ) -> bool
+    blocks?
+    reaches |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        // Leaf-frame `StreamDeclIndex` (113 KiB): popped before `dispatch_loaded` allocates `FlatIR`/`CheckState`/`Pe64Image`.
+        let mutable sidx: |arena|::StreamDeclIndex;
+        let loaded: bool = blocks? |loader|::load_project_from_disk(path, pool, ts, prog, @mutable sidx);
+        match loaded && pool.streaming_mode && pool.len <= |loader|::POOL_CAP {
+            true -> |loader|::materialize_stream_stubs(@pool.buf[0..pool.len], prog, @sidx, ts),
+            _ -> {}
+        };
+        loaded
+    }
+
     machine do_project_cmd(
         av: @|cli_spec|::CliArgv,
         plan: @|cli_spec|::SpecCliPlan,
@@ -2435,12 +2456,18 @@ reaches |process_authority|::StandardOutput
           + |fsauth|::FilesystemContentWrite
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
-        let loaded: bool = blocks? |loader|::load_project_from_disk(path, pool, ts, prog);
+        let loaded: bool = blocks? load_and_materialize(path, pool, ts, prog);
         let rc: i32 = match loaded && pool.len <= |loader|::POOL_CAP {
-            true -> blocks? dispatch_loaded(av, plan, path, out_path, budget, pool, ts, prog),
+            true -> {
+                match pool.streaming_mode {
+                    true -> report_stream_summary(pool, false),
+                    _ -> {}
+                };
+                blocks? dispatch_loaded(av, plan, path, out_path, budget, pool, ts, prog)
+            },
             _ -> {
                 match pool.streaming_mode {
-                    true -> report_stream_summary(pool),
+                    true -> report_stream_summary(pool, true),
                     _ -> {}
                 };
                 report_load_fail(path, pool.err_stage, ts, prog);
@@ -2451,7 +2478,7 @@ reaches |process_authority|::StandardOutput
         rc
     }
 
-    machine report_stream_summary(pool: @|loader|::ProjectPool)
+    machine report_stream_summary(pool: @|loader|::ProjectPool, show_blocker: bool)
     reaches |process_authority|::StandardError terminates? {
         |stderr_svc|::ErrorConsole::write("note: loaded ");
         write_err_u64(pool.file_count);
@@ -2461,9 +2488,11 @@ reaches |process_authority|::StandardOutput
         write_err_u64(pool.pkg_count);
         |stderr_svc|::ErrorConsole::write(" packages, ");
         write_err_u64(pool.stream_indexed_files);
-        |stderr_svc|::ErrorConsole::write(" indexed)");
+        |stderr_svc|::ErrorConsole::write(" indexed, ");
+        write_err_u64(pool.stream_indexed_decls);
+        |stderr_svc|::ErrorConsole::write(" decls)");
         let fi: u64 = pool.err_file_idx;
-        transition fi < pool.file_count && fi < |loader|::MAX_LOADED_FILES {
+        transition show_blocker && fi < pool.file_count && fi < |loader|::MAX_LOADED_FILES {
             true -> write_err_file(pool, fi),
             _ -> |stderr_svc|::ErrorConsole::write_line("")
         }
