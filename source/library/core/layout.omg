@@ -88,32 +88,10 @@ public data Schema requires field_count <= 32, retired_field_identity_count <= 3
     retired_case_identity_count: u64;
 }
 
-// One field's REPRESENTATION -- the closed vocabulary the compiler knows how to
-// read and lower (wiki/spec/layouts/plans.md). Policies CHOOSE representations from
-// this sum; a new representation KIND is a compiler release, never user-invented.
-// The validator walks `At`, `Bits`, and `IntegerAt`. `stored_width` is a bit
-// width; `offset` remains byte-denominated. `At` or a complete repeated `Bits`
-// tiling has live direct plan-laid projection. A fixed primitive array admits
-// one whole-extent `At`, not scalar `Bits` or `IntegerAt`. `IntegerAt` is normalized for
-// consumers and is the only fixed-layout spelling for a foreign integer whose
-// stored width differs from its semantic carrier. Direct owned/reference-backed
-// and runtime-indexed projection widen according to `interpretation`. Direct
-// stable-owned mutation is live when the compiler derives total-write evidence;
-// read-only interpreter record views use the same decode. Concrete proved-fit
-// mutation remains fail-closed. Tagged/wire placements remain consumers of the
-// wire-plan path today.
-public data IntegerInterpretation {
-    case Signed;
-    case Unsigned;
-}
-
+// Fixed plans place the declared field type. At uses a byte offset, and Bits
+// places fragments of that same type. Wire plans use the tagged placements.
 public data FieldPlan {
     case At(offset: u64);
-    case IntegerAt(
-        offset: u64,
-        stored_width: u64,
-        interpretation: IntegerInterpretation
-    );
     case Bits(
         container: u64,
         container_width: u64,

@@ -93,24 +93,11 @@ fn placement(
     encoder: &mut Encoder,
     placement: &layout_plans::LayoutPlacementReport,
 ) -> Result<(), PackageReviewEncodingError> {
-    use layout_plans::{IntegerInterpretation, LayoutPlacementReport};
+    use layout_plans::LayoutPlacementReport;
     match *placement {
         LayoutPlacementReport::At { offset } => {
             encoder.tag("at", 0);
             encoder.u64_field("offset", offset)?;
-        }
-        LayoutPlacementReport::IntegerAt {
-            offset,
-            stored_width,
-            interpretation,
-        } => {
-            encoder.tag("integer_at", 1);
-            encoder.u64_field("offset", offset)?;
-            encoder.u64_field("stored_width", stored_width)?;
-            match interpretation {
-                IntegerInterpretation::Signed => encoder.tag("signed", 0),
-                IntegerInterpretation::Unsigned => encoder.tag("unsigned", 1),
-            }
         }
         LayoutPlacementReport::Bits {
             container,

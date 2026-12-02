@@ -310,24 +310,11 @@ pub fn encode_private_callback_placements(
 ) {
     bytes.extend_from_slice(&(placements.as_slice().len() as u64).to_le_bytes());
     for placement in placements.as_slice() {
-        use layout_plans::{IntegerInterpretation, LayoutPlacementReport};
+        use layout_plans::LayoutPlacementReport;
         match *placement {
             LayoutPlacementReport::At { offset } => {
                 bytes.push(0);
                 bytes.extend_from_slice(&offset.to_le_bytes());
-            }
-            LayoutPlacementReport::IntegerAt {
-                offset,
-                stored_width,
-                interpretation,
-            } => {
-                bytes.push(1);
-                bytes.extend_from_slice(&offset.to_le_bytes());
-                bytes.extend_from_slice(&stored_width.to_le_bytes());
-                bytes.push(match interpretation {
-                    IntegerInterpretation::Signed => 0,
-                    IntegerInterpretation::Unsigned => 1,
-                });
             }
             LayoutPlacementReport::Bits {
                 container,

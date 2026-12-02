@@ -7,9 +7,7 @@ use access_vocabulary::{
     AccessExposure, AccessPermissions, AtomicPermissions, BoundaryReach, BoundaryServiceReachId,
     ExternalRead, FieldAccess, ObservationModel, StablePermissions,
 };
-use layout_plans::{
-    IntegerInterpretation, LayoutFieldEntryReport, LayoutPlacementReport, LayoutPlanReport,
-};
+use layout_plans::{LayoutFieldEntryReport, LayoutPlacementReport, LayoutPlanReport};
 use terminal_psi::{
     TerminalAccessFieldPlan, TerminalAccessViewPlan, TerminalAccessor, TerminalAccessorKind,
 };
@@ -96,13 +94,8 @@ wire_record! {
 
 wire_enum! {
     AccessorKind: TerminalAccessorKind, "accessor operation" { 0 => Read, 1 => Take, 2 => Write, 3 => Swap }
-    Interpretation: IntegerInterpretation, "placement integer interpretation" {
-        0 => Signed,
-        1 => Unsigned,
-    }
     LayoutSlot: LayoutPlacementReport, "placement layout" {
         0 => At { offset: U64 },
-        1 => IntegerAt { offset: U64, stored_width: U64, interpretation: Interpretation },
         2 => Bits {
             container: U64,
             container_width: U64,

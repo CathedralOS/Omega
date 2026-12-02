@@ -518,6 +518,19 @@ mod authored_storage_envelope_tests {
             extent!(&super::StructuralCatalog::from(&module) => &field => &offset => u64::MAX)
                 .is_err()
         );
+        for (sign, bits, matches) in [
+            (IntegerSign::Signed, 64, true),
+            (IntegerSign::Signed, 8, false),
+            (IntegerSign::Unsigned, 64, false),
+        ] {
+            let storage = AuthoredFieldStorage::Scalar {
+                byte_offset: 0,
+                stored_scalar: Some(ScalarType::Integer(IntegerType::new(sign, bits).unwrap())),
+            };
+            let result =
+                extent!(&super::StructuralCatalog::from(&module) => &field => &storage => 8);
+            assert_eq!(result.is_ok(), matches);
+        }
     }
 
     #[test]

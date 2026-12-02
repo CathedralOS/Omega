@@ -192,7 +192,7 @@ pub mod field_identities {
 
 pub mod field_values {
     use crate::materialization_records::MaterializationDiagnostic;
-    use crate::materialization_records::stored_integer_checks::low_mask;
+    use crate::materialization_records::scalar_fragments::low_mask;
 
     pub fn validate_authored_width(
         kind: &str,
@@ -376,12 +376,9 @@ pub mod field_values {
     }
 }
 
-pub mod stored_integer_checks {
-    use crate::layout_reports::{
-        IntegerInterpretation, LayoutFieldEntryReport, LayoutPlacementReport,
-    };
+pub mod scalar_fragments {
+    use crate::layout_reports::{LayoutFieldEntryReport, LayoutPlacementReport};
     use crate::materialization_records::MaterializationDiagnostic;
-    use crate::materialization_records::field_values::ScalarFieldValue;
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub struct ScalarFragment {
@@ -421,11 +418,6 @@ pub mod stored_integer_checks {
                 0,
                 u64::from(access_width_bits),
             ),
-            LayoutPlacementReport::IntegerAt {
-                offset,
-                stored_width,
-                ..
-            } => (offset, stored_width, 0, 0, stored_width),
             LayoutPlacementReport::Bits {
                 container,
                 container_width,
@@ -472,91 +464,6 @@ pub mod stored_integer_checks {
                 ))
             })?,
         ))
-    }
-
-    pub fn validate_stored_integer_value(
-        entry: &LayoutFieldEntryReport,
-        value: &ScalarFieldValue,
-    ) -> Result<(), MaterializationDiagnostic> {
-        validate_stored_integer_bits(entry, value.width_bits, value.value, "scalar")
-    }
-
-    pub const fn byte_sized_width(width_bits: u16) -> bool {
-        width_bits != 0 && width_bits <= 64 && width_bits.is_multiple_of(8)
-    }
-
-    pub fn stored_value_fits(
-        interpretation: IntegerInterpretation,
-        stored_width_bits: u16,
-        source_width_bits: u16,
-        source_value: u64,
-    ) -> bool {
-        let (minimum, maximum) = interpretation.stored_bounds(u64::from(stored_width_bits));
-        let semantic = match interpretation {
-            IntegerInterpretation::Signed => signed_bits(source_value, source_width_bits),
-            IntegerInterpretation::Unsigned => i128::from(source_value),
-        };
-        semantic >= minimum && semantic <= maximum
-    }
-
-    fn validate_stored_integer_bits(
-        entry: &LayoutFieldEntryReport,
-        source_width_bits: u16,
-        source_value: u64,
-        value_kind: &str,
-    ) -> Result<(), MaterializationDiagnostic> {
-        let LayoutPlacementReport::IntegerAt {
-            stored_width,
-            interpretation,
-            ..
-        } = entry.placement
-        else {
-            return Ok(());
-        };
-        let stored_width = u16::try_from(stored_width).map_err(|_| {
-            MaterializationDiagnostic(format!(
-                "{value_kind} field `{}` has an invalid stored-integer width",
-                entry.field,
-            ))
-        })?;
-        if !byte_sized_width(stored_width) {
-            return Err(MaterializationDiagnostic(format!(
-                "{value_kind} field `{}` has an invalid {stored_width}-bit stored-integer width",
-                entry.field
-            )));
-        }
-        if source_width_bits < stored_width {
-            return Err(MaterializationDiagnostic(format!(
-                "{value_kind} field `{}` has a {source_width_bits}-bit value narrower than its {stored_width}-bit storage",
-                entry.field,
-            )));
-        }
-
-        if !stored_value_fits(
-            interpretation,
-            stored_width,
-            source_width_bits,
-            source_value,
-        ) {
-            return Err(MaterializationDiagnostic(format!(
-                "{value_kind} field `{}` value {source_value:#x} does not fit its {stored_width}-bit {} storage",
-                entry.field,
-                match interpretation {
-                    IntegerInterpretation::Signed => "signed",
-                    IntegerInterpretation::Unsigned => "unsigned",
-                }
-            )));
-        }
-        Ok(())
-    }
-
-    fn signed_bits(value: u64, width: u16) -> i128 {
-        let value = value & low_mask(width);
-        if value & (1_u64 << (width - 1)) == 0 {
-            i128::from(value)
-        } else {
-            i128::from(value) - (1_i128 << width)
-        }
     }
 
     #[allow(clippy::too_many_arguments)]

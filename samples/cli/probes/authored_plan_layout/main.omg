@@ -7,11 +7,7 @@ SignedByte satisfies |layout|::FixedLayout<PortableByte> {
         let mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry {
             key: schema.fields[0].key,
-            representation: |layout|::FieldPlan::IntegerAt {
-                offset: 0,
-                stored_width: 8,
-                interpretation: |layout|::IntegerInterpretation::Signed,
-            },
+            representation: |layout|::FieldPlan::At { offset: 0 },
         };
         |layout|::LayoutPlan {
             entries: entries,
@@ -22,7 +18,7 @@ SignedByte satisfies |layout|::FixedLayout<PortableByte> {
         }
     }
 }
-data PortableByte [copy] { value: i64; }
+data PortableByte [copy] { value: i8; }
 data RawView { value: |layout|::LayoutStorage<PortableByte, SignedByte>; }
 data Instant { seconds: i64; nanoseconds: i64; }
 machine fill(instant: @mutable Instant, seconds: i64) -> i64 {

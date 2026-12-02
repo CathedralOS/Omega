@@ -221,6 +221,16 @@ pub fn authored_field_storage_extent<'types>(
             byte_offset,
             stored_scalar: Some(stored),
         } => {
+            let logical = scalar.or_else(|| {
+                let id = field.field_type.as_structural()?;
+                match crate::structural_declaration(types.clone(), id)?.shape {
+                    StructuralTypeShape::PrimitiveScalar(scalar) => Some(scalar),
+                    _ => None,
+                }
+            });
+            if matches!(logical, Some(ScalarType::Integer(_))) && logical != Some(*stored) {
+                return Err("whole integer field storage must match its declared type");
+            }
             let width = crate::reference_storage_byte_width(*stored)
                 .ok_or("encoded field has no contiguous scalar footprint")?;
             (byte_offset, Some(u64::from(width)))

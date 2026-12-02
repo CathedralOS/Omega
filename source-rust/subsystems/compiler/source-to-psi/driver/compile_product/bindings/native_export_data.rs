@@ -8,9 +8,7 @@ use application_identity::const_value::{DecodedCanonicalConstValue, decode_decla
 use checked_program_to_psi::AcceptedTerminalSource;
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use language_core::core_vocabulary::CoreVocabulary;
-use layout_plans::{
-    IntegerInterpretation, LayoutPlacementReport, LayoutTargetFacts, StorageGeometry,
-};
+use layout_plans::{LayoutPlacementReport, LayoutTargetFacts, StorageGeometry};
 use lowered_source_publication::source_roster::{
     PreparedExportedDataObject, PreparedExportedDataRelocation,
 };
@@ -863,16 +861,6 @@ impl LayoutByteEncoder<'_> {
                         depth + 1,
                     )?;
                 }
-                LayoutPlacementReport::IntegerAt {
-                    offset,
-                    stored_width,
-                    interpretation,
-                } => {
-                    let field_offset = base_offset
-                        .checked_add(offset)
-                        .ok_or("exported integer field offset overflows")?;
-                    self.write_integer_at(field_offset, stored_width, interpretation, field_value)?;
-                }
                 LayoutPlacementReport::Bits {
                     container,
                     container_width,
@@ -1356,72 +1344,29 @@ impl LayoutByteEncoder<'_> {
                 let integer = semantic_vocabulary::ClosedIntegerType::from_fixed(carrier)
                     .ok_or("exported integer has no fixed native carrier")?;
                 let bits = u64::from(integer.bits());
-                let interpretation = if integer.sign() == semantic_vocabulary::IntegerSign::Signed {
-                    IntegerInterpretation::Signed
+                if !matches!(bits, 8 | 16 | 32 | 64 | 128) {
+                    return Err(format!(
+                        "exported integer width {bits} is not byte-addressable"
+                    ));
+                }
+                if !carrier.admits(value) {
+                    return Err(format!(
+                        "exported integer {value} falls outside {carrier} range"
+                    ));
+                }
+                let raw = if carrier.is_signed() {
+                    value
+                        .to_i128()
+                        .ok_or("exported signed integer overflows i128")?
+                        as u128
                 } else {
-                    IntegerInterpretation::Unsigned
+                    value
+                        .to_u128()
+                        .ok_or("exported unsigned integer overflows u128")?
                 };
-                self.write_integer_value(offset, bits, interpretation, value)
+                self.write_unsigned(offset, bits / 8, raw)
             }
             _ => Err("exported primitive constant disagrees with its field type".into()),
-        }
-    }
-
-    fn write_integer_at(
-        &mut self,
-        offset: u64,
-        stored_width: u64,
-        interpretation: IntegerInterpretation,
-        value: &DecodedCanonicalConstValue,
-    ) -> Result<(), String> {
-        let DecodedCanonicalConstValue::Integer { value, .. } = value else {
-            return Err("exported integer field value is not an integer constant".into());
-        };
-        self.write_integer_value(offset, stored_width, interpretation, value)
-    }
-
-    fn write_integer_value(
-        &mut self,
-        offset: u64,
-        stored_width: u64,
-        interpretation: IntegerInterpretation,
-        value: &bignum::BigInt,
-    ) -> Result<(), String> {
-        if !matches!(stored_width, 8 | 16 | 32 | 64 | 128) {
-            return Err(format!(
-                "exported integer width {stored_width} is not byte-addressable"
-            ));
-        }
-        let byte_width = stored_width / 8;
-        match interpretation {
-            IntegerInterpretation::Signed => {
-                let signed = value
-                    .to_i128()
-                    .ok_or("exported signed integer overflows i128")?;
-                if stored_width < 128 {
-                    let (lo, hi) = interpretation.stored_bounds(stored_width);
-                    if signed < lo || signed > hi {
-                        return Err(format!(
-                            "exported signed integer {signed} falls outside {stored_width}-bit range"
-                        ));
-                    }
-                }
-                self.write_unsigned(offset, byte_width, signed as u128)
-            }
-            IntegerInterpretation::Unsigned => {
-                let unsigned = value
-                    .to_u128()
-                    .ok_or("exported unsigned integer is negative or overflows u128")?;
-                if stored_width < 128 {
-                    let max = (1u128 << stored_width) - 1;
-                    if unsigned > max {
-                        return Err(format!(
-                            "exported unsigned integer {unsigned} falls outside {stored_width}-bit range"
-                        ));
-                    }
-                }
-                self.write_unsigned(offset, byte_width, unsigned)
-            }
         }
     }
 
@@ -1537,8 +1482,10 @@ mod tests {
     }
 
     #[test]
-    fn integer_at_uses_bit_width_respects_endianness_and_checks_range() {
+    fn exported_integers_use_the_declared_width_order_and_range() {
         let typed = TypedTrees::default();
+        let primitive =
+            |name| PrimitiveType::from_landed_integer(LandedIntegerType::from_name(name).unwrap());
         let le_facts = make_facts(true);
         let mut bytes = [0xeeu8; 16];
         let mut relocations = Vec::new();
@@ -1556,32 +1503,27 @@ mod tests {
                 relocations: &mut relocations,
                 callback_roots: &mut callback_roots,
             };
-            // 8-bit IntegerAt writes exactly 1 byte and must not clobber adjacent bytes.
+            // u8 field writes exactly 1 byte and must not clobber adjacent bytes.
             encoder
-                .write_integer_at(0, 8, IntegerInterpretation::Unsigned, &int_const(0x5a))
-                .expect("8-bit unsigned IntegerAt");
-            // 32-bit unsigned IntegerAt writes 4 little-endian bytes.
+                .write_primitive(0, primitive("u8"), &int_const(0x5a))
+                .expect("8-bit unsigned field");
+            // 32-bit unsigned field writes 4 little-endian bytes.
             encoder
-                .write_integer_at(
-                    4,
-                    32,
-                    IntegerInterpretation::Unsigned,
-                    &int_const(0x1234_5678),
-                )
-                .expect("32-bit unsigned IntegerAt");
-            // 16-bit signed negative IntegerAt writes two's-complement bytes.
+                .write_primitive(4, primitive("u32"), &int_const(0x1234_5678))
+                .expect("32-bit unsigned field");
+            // 16-bit signed negative field writes two's-complement bytes.
             encoder
-                .write_integer_at(8, 16, IntegerInterpretation::Signed, &int_const(-2))
-                .expect("16-bit signed IntegerAt");
+                .write_primitive(8, primitive("i16"), &int_const(-2))
+                .expect("16-bit signed field");
             // Out-of-range values must be refused rather than truncated.
             assert!(
                 encoder
-                    .write_integer_at(0, 8, IntegerInterpretation::Unsigned, &int_const(256))
+                    .write_primitive(0, primitive("u8"), &int_const(256))
                     .is_err()
             );
             assert!(
                 encoder
-                    .write_integer_at(0, 8, IntegerInterpretation::Signed, &int_const(-129))
+                    .write_primitive(0, primitive("i8"), &int_const(-129))
                     .is_err()
             );
             // Bitfield extraction into an existing container preserves unrelated bits.
@@ -1590,7 +1532,7 @@ mod tests {
                 .expect("bitfield write");
         }
         assert_eq!(bytes[0], 0x5a);
-        assert_eq!(bytes[1], 0xee, "8-bit IntegerAt must not clobber byte 1");
+        assert_eq!(bytes[1], 0xee, "u8 field must not clobber byte 1");
         assert_eq!(&bytes[4..8], &0x1234_5678u32.to_le_bytes());
         assert_eq!(&bytes[8..10], &(-2i16).to_le_bytes());
         assert_eq!(
@@ -1598,7 +1540,7 @@ mod tests {
             0x0000_abc0
         );
 
-        // Verify big-endian byte ordering for 32-bit IntegerAt.
+        // Verify big-endian byte ordering for u32 field.
         let be_facts = make_facts(false);
         let mut be_bytes = [0u8; 8];
         let mut encoder = LayoutByteEncoder {
@@ -1614,13 +1556,8 @@ mod tests {
             callback_roots: &mut callback_roots,
         };
         encoder
-            .write_integer_at(
-                0,
-                32,
-                IntegerInterpretation::Unsigned,
-                &int_const(0x1122_3344),
-            )
-            .expect("big-endian 32-bit IntegerAt");
+            .write_primitive(0, primitive("u32"), &int_const(0x1122_3344))
+            .expect("big-endian u32 field");
         assert_eq!(&be_bytes[0..4], &[0x11, 0x22, 0x33, 0x44]);
     }
 }

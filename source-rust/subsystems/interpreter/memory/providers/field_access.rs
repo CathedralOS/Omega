@@ -368,8 +368,7 @@ fn field_window(
     for entry in layout.entries.iter().filter(|entry| entry.field == field) {
         let mut entry = entry.clone();
         let offset = match &mut entry.placement {
-            LayoutPlacementReport::At { offset }
-            | LayoutPlacementReport::IntegerAt { offset, .. } => offset,
+            LayoutPlacementReport::At { offset } => offset,
             LayoutPlacementReport::Bits { container, .. } => container,
         };
         *offset = offset.checked_sub(base).ok_or(malformed())?;

@@ -54,7 +54,6 @@ mod private_callback_placements {
                 source_lsb,
                 width,
             ),
-            LayoutPlacementReport::IntegerAt { .. } => return None,
         };
         let fragment = crate::ScalarFragment {
             container_byte_offset,
@@ -119,7 +118,7 @@ mod private_callback_placements {
                 width,
             } = *placement
             else {
-                return Err("private callback slots require one whole pointer or a complete set of Bits fragments; narrowed IntegerAt storage requires an address-fit contract".into());
+                return Err("private callback slots require one whole pointer or a complete set of Bits fragments".into());
             };
             let narrow = |value| {
                 u16::try_from(value)
@@ -180,8 +179,7 @@ mod private_callback_placements {
             .copied()
             .map(|mut placement| {
                 let offset = match &mut placement {
-                    LayoutPlacementReport::At { offset }
-                    | LayoutPlacementReport::IntegerAt { offset, .. } => offset,
+                    LayoutPlacementReport::At { offset } => offset,
                     LayoutPlacementReport::Bits { container, .. } => container,
                 };
                 *offset = offset
@@ -340,18 +338,17 @@ pub use layout_reports::{
     ConventionalRecordSumChildLayoutReport, ConventionalRecursiveRecordSumPathsLayoutReport,
     ConventionalSumArrayFieldLayoutReport, ConventionalSumCaseLayoutReport,
     ConventionalSumFieldLayoutReport, ConventionalSumLayoutReport,
-    ConventionalSumPayloadFieldLayoutReport, IntegerInterpretation, LayoutFieldEntryReport,
-    LayoutPlacementReport, LayoutPlanReport, NativeLayoutPlanReport,
-    PrivateCallbackLayoutDemandReport, conventional_sum_layout_reports_match_for_replay,
-    layout_placement_sort_key, layout_plan_reports_match_for_replay,
-    normalized_conventional_sum_layout_report_fingerprint,
+    ConventionalSumPayloadFieldLayoutReport, LayoutFieldEntryReport, LayoutPlacementReport,
+    LayoutPlanReport, NativeLayoutPlanReport, PrivateCallbackLayoutDemandReport,
+    conventional_sum_layout_reports_match_for_replay, layout_placement_sort_key,
+    layout_plan_reports_match_for_replay, normalized_conventional_sum_layout_report_fingerprint,
     normalized_layout_plan_report_fingerprint, normalized_native_layout_plan_report_fingerprint,
 };
 pub use materialization_records::MaterializationDiagnostic;
 pub use materialization_records::field_values::{
     AggregateFieldSchema, AggregateFieldValue, ScalarFieldSchema, ScalarFieldValue,
 };
-pub use materialization_records::stored_integer_checks::{ScalarFragment, validate_fragment};
+pub use materialization_records::scalar_fragments::{ScalarFragment, validate_fragment};
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support {
@@ -472,4 +469,4 @@ pub use private_callback_placements::{
     validate_private_callback_placements,
 };
 
-pub use materialization_records::{field_identities, field_values, stored_integer_checks};
+pub use materialization_records::{field_identities, field_values, scalar_fragments};

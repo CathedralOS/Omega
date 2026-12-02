@@ -8,32 +8,9 @@ cache layout geometry across compilation stages.
 use crate::materialization_records::field_identities::validate_materialization_field_identities;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, record_storage::Record)]
-pub enum IntegerInterpretation {
-    Signed,
-    Unsigned,
-}
-
-impl IntegerInterpretation {
-    pub fn stored_bounds(self, stored_width: u64) -> (i128, i128) {
-        match self {
-            Self::Signed => (
-                -(1i128 << (stored_width - 1)),
-                (1i128 << (stored_width - 1)) - 1,
-            ),
-            Self::Unsigned => (0, (1i128 << stored_width) - 1),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, record_storage::Record)]
 pub enum LayoutPlacementReport {
     At {
         offset: u64,
-    },
-    IntegerAt {
-        offset: u64,
-        stored_width: u64,
-        interpretation: IntegerInterpretation,
     },
     Bits {
         container: u64,
@@ -211,19 +188,6 @@ pub fn normalized_layout_plan_report_fingerprint(layout: &LayoutPlanReport) -> u
             LayoutPlacementReport::At { offset } => {
                 hash.byte(0);
                 hash.u64(offset);
-            }
-            LayoutPlacementReport::IntegerAt {
-                offset,
-                stored_width,
-                interpretation,
-            } => {
-                hash.byte(2);
-                hash.u64(offset);
-                hash.u64(stored_width);
-                hash.byte(match interpretation {
-                    IntegerInterpretation::Signed => 0,
-                    IntegerInterpretation::Unsigned => 1,
-                });
             }
             LayoutPlacementReport::Bits {
                 container,
@@ -469,21 +433,6 @@ pub fn layout_placement_sort_key(
 ) -> (u8, u64, u64, u64, u64, u64) {
     match *placement {
         LayoutPlacementReport::At { offset } => (0, offset, 0, 0, 0, 0),
-        LayoutPlacementReport::IntegerAt {
-            offset,
-            stored_width,
-            interpretation,
-        } => (
-            2,
-            offset,
-            stored_width,
-            match interpretation {
-                IntegerInterpretation::Signed => 0,
-                IntegerInterpretation::Unsigned => 1,
-            },
-            0,
-            0,
-        ),
         LayoutPlacementReport::Bits {
             container,
             container_width,

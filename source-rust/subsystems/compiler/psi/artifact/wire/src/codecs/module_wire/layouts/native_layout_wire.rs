@@ -7,8 +7,8 @@ use super::super::super::super::{
 };
 use application_identity::callback_declarations::PrivateCallbackSlotSelection;
 use layout_plans::{
-    IntegerInterpretation, LayoutFieldEntryReport, LayoutPlacementReport, LayoutPlanReport,
-    NativeLayoutPlanReport, PrivateCallbackLayoutDemandReport,
+    LayoutFieldEntryReport, LayoutPlacementReport, LayoutPlanReport, NativeLayoutPlanReport,
+    PrivateCallbackLayoutDemandReport,
 };
 use terminal_psi::{NativeLayoutCatalog, NativeLayoutFieldIdentity, NativeLayoutRealization};
 type NativeReport = NativeLayoutPlanReport<PrivateCallbackSlotSelection>;
@@ -95,13 +95,8 @@ wire_record! {
 }
 
 wire_enum! {
-    Interpretation: IntegerInterpretation, "native integer interpretation" {
-        0 => Signed,
-        1 => Unsigned,
-    }
     Placement: LayoutPlacementReport, "native layout placement" {
         0 => At { offset: U64 },
-        1 => IntegerAt { offset: U64, stored_width: U64, interpretation: Interpretation },
         2 => Bits { container: U64, container_width: U64, destination_lsb: U64, source_lsb: U64, width: U64 },
     }
 }

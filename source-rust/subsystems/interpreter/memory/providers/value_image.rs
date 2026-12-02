@@ -3,10 +3,10 @@ use crate::engine::execution::TerminalExecution;
 use crate::storage::byte_sequences::storage::ByteSequenceStorage;
 use build_model::accounting::EvaluationInvocationAccount;
 use layout_plans::{
-    AggregateFieldSchema, AggregateFieldValue, ByteOrder, IntegerInterpretation,
-    LayoutFieldEntryReport, LayoutPlacementReport, LayoutPlanReport,
+    AggregateFieldSchema, AggregateFieldValue, ByteOrder, LayoutFieldEntryReport,
+    LayoutPlacementReport, LayoutPlanReport,
 };
-use semantic_vocabulary::{AuthoredFieldStorage, IntegerSign, ScalarType, StructuralTypeId};
+use semantic_vocabulary::{AuthoredFieldStorage, ScalarType, StructuralTypeId};
 use terminal_psi::{
     StructuralArgument, StructuralFieldDeclaration, StructuralPathSegment, StructuralRecordStorage,
     StructuralTypeShape, TerminalAccessLifecyclePlan,
@@ -459,25 +459,6 @@ fn record_layout(
                         .ok_or(malformed())?;
                     append(&mut layout, LayoutPlacementReport::At { offset });
                 }
-            }
-            (
-                StructuralRecordStorage::Authored(_),
-                Some(AuthoredFieldStorage::Scalar {
-                    byte_offset,
-                    stored_scalar: Some(ScalarType::Integer(integer)),
-                }),
-            ) => {
-                append(
-                    &mut layout,
-                    LayoutPlacementReport::IntegerAt {
-                        offset: *byte_offset,
-                        stored_width: u64::from(execution.closed_integer(*integer)?.bits()),
-                        interpretation: match integer.sign() {
-                            IntegerSign::Signed => IntegerInterpretation::Signed,
-                            IntegerSign::Unsigned => IntegerInterpretation::Unsigned,
-                        },
-                    },
-                );
             }
             (StructuralRecordStorage::Authored(_), Some(placement)) => {
                 append(

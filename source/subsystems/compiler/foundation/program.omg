@@ -512,7 +512,6 @@ public const LPF_PACKED: u8         = 16;
 
 public const FPLAN_NONE: u8         = 0;
 public const FPLAN_AT: u8           = 1; // At(offset)
-public const FPLAN_INT_AT: u8       = 2; // IntegerAt(offset, stored_width, Signed=1/Unsigned=0)
 public const FPLAN_BITS: u8         = 3; // Bits(container, container_width, dst_lsb, src_lsb, width)
 public const FPLAN_VARINT: u8       = 4; // Varint(tag)
 public const FPLAN_LEN_PREFIXED: u8 = 5; // LengthPrefixed(tag)
@@ -532,8 +531,8 @@ public data LayoutPlanTable {
     entry_count: u16;             // <= 255 (slot 0 = ZII sentinel)
     entry_field_key: [u16; 256];  // 0-based schema field index
     entry_kind: [u8; 256];        // FPLAN_*
-    entry_offset: [u64; 256];     // Byte offset (At/IntegerAt) or container offset (Bits)
-    entry_width: [u16; 256];      // stored_width (IntegerAt) or bit width (Bits)
+    entry_offset: [u64; 256];     // Byte offset (At) or container offset (Bits)
+    entry_width: [u16; 256];      // Bit width (Bits)
     entry_aux: [u64; 256];        // Bits: (container_w<<32)|(dst_lsb<<16)|src_lsb; IntAt: signed; Wire: tag
 
     // Parallel Member/Decl layout metadata (zero bloat on Member/Decl struct literals):
