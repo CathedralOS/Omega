@@ -251,9 +251,7 @@ pub(crate) fn infer(
             for (id, beyond, proposals, local_activity) in evaluated {
                 activity.finish_continuation(local_activity);
                 let proposals = proposals?;
-                if beyond {
-                    unreached.mark_result(id);
-                }
+                unreached.set_result(id, beyond);
                 if !proposals.is_empty() {
                     if !only_changed {
                         for &caller in scope.callers_of(id) {
@@ -302,9 +300,7 @@ pub(crate) fn infer(
                     &mut beyond,
                     activity,
                 )?;
-                if beyond {
-                    unreached.mark_result(id);
-                }
+                unreached.set_result(id, beyond);
                 if !proposals.is_empty() {
                     if !only_changed {
                         for &caller in scope.callers_of(id) {
@@ -1350,6 +1346,7 @@ fn summarize<'module>(
                         point,
                         &[value],
                     ) else {
+                        *result_beyond = unreached.results.get(id).copied().unwrap_or(false);
                         return Ok(proposals);
                     };
                     let mut prover = prove::Prover::new(

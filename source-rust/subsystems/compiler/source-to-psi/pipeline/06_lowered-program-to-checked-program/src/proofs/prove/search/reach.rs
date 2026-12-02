@@ -38,16 +38,16 @@ call to a private helper whose body returns such a value. Those are passed
 in as `unreached` (`crate::Unreached`).
 */
 
-use semantic_vocabulary::{Proposition, ScalarTerm, ValueId};
+use semantic_vocabulary::{Proposition, ScalarTerm, ScalarType, ValueId};
 
-use super::super::Prover;
+use super::super::{Direction, Prover};
 
 impl Prover<'_> {
     /// Whether deciding `goal` needs the interval of a value the rules do
     /// not reach: one of `unreached`, or one a result equation defines by an
     /// operation the rules give no exact interval, followed through every
     /// equation that defines a value the goal names.
-    pub(crate) fn beyond_rules(&self, goal: &Proposition, unreached: &[ValueId]) -> bool {
+    pub(crate) fn beyond_rules(&mut self, goal: &Proposition, unreached: &[ValueId]) -> bool {
         let mut pending = Vec::new();
         goal.visit_value_ids(|value| pending.push(value));
         let exposed = pending.clone();
@@ -56,14 +56,14 @@ impl Prover<'_> {
 
     /// `beyond_rules` for one value: whether its interval is one the rules
     /// do not reach.
-    pub(crate) fn value_beyond_rules(&self, value: ValueId, unreached: &[ValueId]) -> bool {
+    pub(crate) fn value_beyond_rules(&mut self, value: ValueId, unreached: &[ValueId]) -> bool {
         self.any_beyond_rules(vec![value], &[value], unreached)
     }
 
     /// `beyond_rules` for one crossing value when `exposed` lists every value
     /// crossing the same boundary.
     pub(crate) fn crossing_beyond_rules(
-        &self,
+        &mut self,
         value: ValueId,
         exposed: &[ValueId],
         unreached: &[ValueId],
@@ -71,8 +71,24 @@ impl Prover<'_> {
         self.any_beyond_rules(vec![value], exposed, unreached)
     }
 
+    /// Whether the prover already derives a single exact literal for `value`
+    /// (`lower == upper`). Once an operation's result lands on a concrete
+    /// literal, there is no interval-approximation loss on that value.
+    fn is_landed_literal(&mut self, value: ValueId) -> bool {
+        let Some(ScalarType::Integer(integer)) = self.values.scalar_type(value) else {
+            return false;
+        };
+        let Some(lower) = self.bound_literal(value, Direction::Lower) else {
+            return false;
+        };
+        let Some(upper) = self.bound_literal(value, Direction::Upper) else {
+            return false;
+        };
+        integer.compare(lower, upper) == Some(std::cmp::Ordering::Equal)
+    }
+
     fn any_beyond_rules(
-        &self,
+        &mut self,
         mut pending: Vec<ValueId>,
         exposed: &[ValueId],
         unreached: &[ValueId],
@@ -91,7 +107,9 @@ impl Prover<'_> {
                 Proposition::Conjunction(parts) => {
                     propositions.extend(parts.iter().map(|part| (part, axiom)))
                 }
-                Proposition::Equal(left, right) => definitions.push((left, right, axiom)),
+                Proposition::Equal(left, right) => {
+                    definitions.push((left.clone(), right.clone(), axiom))
+                }
                 _ => {}
             }
         }
@@ -104,26 +122,29 @@ impl Prover<'_> {
                 continue;
             }
             if unreached.contains(&value) {
+                if self.is_landed_literal(value) {
+                    continue;
+                }
                 return true;
             }
-            for &(left, right, axiom) in &definitions {
+            for (left, right, axiom) in &definitions {
                 for (subject, definition) in [(left, right), (right, left)] {
                     if !matches!(subject, ScalarTerm::Value { id, .. } if *id == value) {
                         continue;
                     }
-                    if self.exact_low_bit_mask(definition, axiom, exposed, unreached) {
+                    if self.exact_low_bit_mask(definition, *axiom, exposed, unreached) {
                         continue;
                     }
                     // A checked arrival can retain an exact operation's
                     // denotation inside its predicate. Moving that equation
                     // from an operation axiom to a block assumption does not
                     // add integer rules for wrapping or saturating arithmetic.
-                    if !within_rules(definition) {
-                        return true;
-                    }
-                    if let Some(axiom) = axiom
-                        && !self.reaches(axiom, definition)
+                    if !within_rules(definition)
+                        || axiom.is_some_and(|axiom| !self.reaches(axiom, definition))
                     {
+                        if self.is_landed_literal(value) {
+                            continue;
+                        }
                         return true;
                     }
                     definition.visit_value_ids(|operand| {
