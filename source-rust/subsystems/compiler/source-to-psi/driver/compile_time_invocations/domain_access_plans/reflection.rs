@@ -197,3 +197,120 @@ pub(super) fn authenticated_route(
     }
     Ok(route)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Description, authenticated_route};
+    use schema_reflection::CallableDescription;
+    use source_declarations::DomainEstablishmentRoute;
+    use source_provenance::DependencyScope;
+    use symbols::SymbolHandle;
+
+    fn sample_callable() -> CallableDescription {
+        (
+            false,
+            [
+                b"omega::core::device::reserve".to_vec(),
+                b"reserve()".to_vec(),
+                b"rev-1".to_vec(),
+            ],
+        )
+    }
+
+    fn machine_route(index: u32) -> DomainEstablishmentRoute {
+        DomainEstablishmentRoute::ExactMachine {
+            machine: SymbolHandle::from_parts(index, 1),
+        }
+    }
+
+    #[test]
+    fn authenticated_route_disambiguates_identical_callables_across_build_and_product_scopes() {
+        let callable = sample_callable();
+        let build_route = machine_route(1);
+        let product_route = machine_route(2);
+        let descriptions = [
+            Description {
+                scope: Some(DependencyScope::Build),
+                route: build_route,
+                callable: callable.clone(),
+            },
+            Description {
+                scope: Some(DependencyScope::Product),
+                route: product_route,
+                callable: callable.clone(),
+            },
+        ];
+
+        assert_eq!(
+            authenticated_route(&descriptions, Some(DependencyScope::Build), &callable),
+            Ok(build_route)
+        );
+        assert_eq!(
+            authenticated_route(&descriptions, Some(DependencyScope::Product), &callable),
+            Ok(product_route)
+        );
+    }
+
+    #[test]
+    fn authenticated_route_rejects_same_scope_ambiguity_and_cross_scope_mismatch() {
+        let callable = sample_callable();
+        let first_product = machine_route(10);
+        let second_product = machine_route(11);
+        let build_only = machine_route(12);
+
+        // Negative twin 1: two distinct declarations in the same DependencyScope must refuse.
+        let same_scope_ambiguous = [
+            Description {
+                scope: Some(DependencyScope::Product),
+                route: first_product,
+                callable: callable.clone(),
+            },
+            Description {
+                scope: Some(DependencyScope::Product),
+                route: second_product,
+                callable: callable.clone(),
+            },
+        ];
+        assert_eq!(
+            authenticated_route(
+                &same_scope_ambiguous,
+                Some(DependencyScope::Product),
+                &callable
+            ),
+            Err("a plan route names more than one declaration".to_owned())
+        );
+
+        // Negative twin 2: a Product domain must not authenticate a Build-only declaration.
+        let build_only_descriptions = [Description {
+            scope: Some(DependencyScope::Build),
+            route: build_only,
+            callable: callable.clone(),
+        }];
+        assert_eq!(
+            authenticated_route(
+                &build_only_descriptions,
+                Some(DependencyScope::Product),
+                &callable
+            ),
+            Err("a plan route names no callable this program describes".to_owned())
+        );
+
+        // Negative twin 3: an unscoped query still refuses distinct Build + Product declarations.
+        let mixed_scopes = [
+            Description {
+                scope: Some(DependencyScope::Build),
+                route: build_only,
+                callable: callable.clone(),
+            },
+            Description {
+                scope: Some(DependencyScope::Product),
+                route: first_product,
+                callable: callable.clone(),
+            },
+        ];
+        assert_eq!(
+            authenticated_route(&mixed_scopes, None, &callable),
+            Err("a plan route names more than one declaration".to_owned())
+        );
+    }
+}

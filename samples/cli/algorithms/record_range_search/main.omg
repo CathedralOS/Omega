@@ -8,6 +8,7 @@ machine bound(records: @[Record], key: u64, after_equal: bool) -> u64 {
     machine search(records: @[Record], key: u64, after_equal: bool,
                  lower: u64, upper: u64) -> u64
     requires lower <= upper && upper <= records.length
+    terminates by (lower, upper) -> Nat::BoundedDistance
     {
         transition lower < upper {
             true -> probe(records, key, after_equal, lower, upper),
@@ -17,6 +18,7 @@ machine bound(records: @[Record], key: u64, after_equal: bool) -> u64 {
     machine probe(records: @[Record], key: u64, after_equal: bool,
                 lower: u64, upper: u64) -> u64
     requires lower < upper && upper <= records.length
+    terminates by (lower, upper) -> Nat::BoundedDistance
     {
         let middle: u64 = lower + (upper - lower) / 2;
         let current: u64 = records[middle].key;
@@ -50,5 +52,5 @@ machine main() crashes? Trap {
         false -> wrong()
     }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }
