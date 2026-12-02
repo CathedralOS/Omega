@@ -1263,14 +1263,15 @@ data Laws [copy] { step: OnlySeven; }",
     );
 }
 
-/// The selected machine recurs until `n` is nonzero, so its guarantee
+/// The selected machine recurs until `n` reaches 1, so its guarantee
 /// holds only after it returns. It stays an ordinary callable value.
 const RETURNING: &str = "machine positive_after_return(n: u8)
 requires n != 0u8
 ensures n > 0u8
+terminates by n
 {
-    transition n == 0u8 {
-        true -> positive_after_return(n),
+    transition n > 1u8 {
+        true -> positive_after_return(n - 1u8),
         _ -> finish(n)
     }
 }
@@ -1952,7 +1953,7 @@ fn a_cited_theorem_may_calculate_the_input_of_an_empty_lemma() {
 
     let running_lemma = source.replace(
         "machine lemma(n: i8) {}",
-        "machine finish(n: i8) {}\n machine lemma(n: i8) { transition n == 0i8 { true -> lemma(n), _ -> finish(n) } }",
+        "machine finish(k: u8) {}\n machine countdown(k: u8) terminates by k { transition k > 0u8 { true -> countdown(k - 1u8), _ -> finish(k) } }\n machine lemma(n: i8) { countdown(1u8); }",
     );
     let negative = Program::of(&running_lemma).judged(|_| {});
     assert!(

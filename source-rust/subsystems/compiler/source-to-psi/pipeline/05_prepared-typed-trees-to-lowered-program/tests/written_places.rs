@@ -379,9 +379,9 @@ fn a_returned_record_names_the_parameter_the_body_names_in_either_file_order() {
 fn public_machines_get_the_effect_bounds_an_explicit_none_states() {
     let program = Program::of(
         "public machine implicit() {}
-public machine explicit() blocks false suspends false {}
+public machine explicit_open() blocks? suspends? {}
 machine private_one() {}
-machine private_explicit() blocks false suspends false {}
+machine private_open() blocks? suspends? {}
 ",
     );
     let lowered = program.lower();
@@ -394,11 +394,11 @@ machine private_explicit() blocks false suspends false {}
         )
     };
     let closed = (Some(vec![]), Some(false), Some(false));
+    let open = (Some(vec![]), Some(true), Some(true));
     assert_eq!(bounds("implicit"), closed);
-    assert_eq!(bounds("explicit"), closed);
-    assert_eq!(bounds("private_explicit"), closed);
-    // A private machine with no clause leaves its effects to inference.
-    assert_eq!(bounds("private_one"), (None, None, None));
+    assert_eq!(bounds("private_one"), closed);
+    assert_eq!(bounds("explicit_open"), open);
+    assert_eq!(bounds("private_open"), open);
 }
 
 #[test]
