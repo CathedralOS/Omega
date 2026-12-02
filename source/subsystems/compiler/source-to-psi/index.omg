@@ -3785,7 +3785,7 @@ machine resolve_scalar_tid(src: @[u8], start: u64, len: u64) -> u16 terminates? 
 machine find_data_before(src: @[u8], prog: @|arena|::ProgramArena, start: u64, len: u64, max_did: u64) -> u64 terminates? {
     walk(src, prog, start, len, max_did, 1)
     machine walk(src: @[u8], prog: @|arena|::ProgramArena, start: u64, len: u64, max_did: u64, i: u64) -> u64 terminates? {
-        transition i < max_did && i <= prog.decl_count && i < 512 {
+        transition i <= prog.decl_count && i < 512 {
             true -> step(src, prog, start, len, max_did, i),
             _ -> 0
         }
@@ -3795,7 +3795,9 @@ machine find_data_before(src: @[u8], prog: @|arena|::ProgramArena, start: u64, l
         let d: |arena|::Decl = prog.decls[i];
         let afid: u64 = prog.mods.active_fid;
         let fid_ok: bool = afid == 0 || d.file_id == afid;
-        transition d.kind == |arena|::DECL_DATA && fid_ok && spans_eq(src, d.name_start, d.name_len, start, len) {
+        let is_stub: bool = i > max_did && d.byte_size > 0 && d.member_count > 0 && d.first_member < 512 && prog.members[d.first_member].type_len == 0;
+        let ord_ok: bool = i < max_did || is_stub;
+        transition ord_ok && d.kind == |arena|::DECL_DATA && fid_ok && spans_eq(src, d.name_start, d.name_len, start, len) {
             true -> i,
             _ -> walk(src, prog, start, len, max_did, i + 1)
         }
@@ -4331,7 +4333,7 @@ machine layout_one_field(src: @[u8], prog: @mutable |arena|::ProgramArena, did: 
 requires did < 512, slot < 512 terminates? {
     let m: |arena|::Member = prog.members[slot];
     let fty: u16 = resolve_field_tid(src, prog, m.type_start, m.type_len, did);
-    transition fty > 0 && (fty as u64) < 256 && cur_off <= 1000000 {
+    transition fty > 0 && (fty as u64) < 256 && cur_off <= 4000000 {
         true -> place_f(prog, slot, fty, cur_off, max_al),
         _ -> fail_f(prog, m.type_start)
     }
@@ -4340,7 +4342,7 @@ requires did < 512, slot < 512 terminates? {
         FieldLayoutStep { ok: false, next_off: 0, next_al: 1, leaf_bytes: 0, layout_flags: 0, has_never: 0, copy_kind: 0 }
     }
     machine place_f(prog: @mutable |arena|::ProgramArena, slot: u64, fty: u16, cur_off: u64, max_al: u64) -> FieldLayoutStep
-    requires slot < 512, (fty as u64) < 256, cur_off <= 1000000 terminates? {
+    requires slot < 512, (fty as u64) < 256, cur_off <= 4000000 terminates? {
         let te: |arena|::TypeEntry = prog.types[fty as u64];
         let mpos: u64 = prog.members[slot].name_start;
         let is_er_m: bool = (prog.member_flags[slot] & |arena|::MEMBER_ERASED) != 0;
@@ -4362,13 +4364,13 @@ requires did < 512, slot < 512 terminates? {
         FieldLayoutStep { ok: true, next_off: cur_off, next_al: max_al, leaf_bytes: 0, layout_flags: |arena|::TYF_NO_PADDING | |arena|::TYF_ALL_BITS_VALID, has_never: 0, copy_kind: |arena|::COPY_COPY }
     }
     machine place_rt_f(prog: @mutable |arena|::ProgramArena, slot: u64, fty: u16, te: |arena|::TypeEntry, cur_off: u64, max_al: u64) -> FieldLayoutStep
-    requires slot < 512, cur_off <= 1000000 terminates? {
+    requires slot < 512, cur_off <= 4000000 terminates? {
         let fal: u64 = match te.align == 0 { true -> 1, _ -> te.align };
         let fsz: u64 = te.byte_size;
         let is_nev: u8 = match (te.flags & |arena|::TYF_NEVER) != 0 { true -> 1, _ -> 0 };
         let aligned: u64 = |arena|::align_up(cur_off, fal);
         let next_al: u64 = match fal > max_al { true -> fal, _ -> max_al };
-        transition aligned <= 1000000 && fsz <= 1000000 {
+        transition aligned <= 4000000 && fsz <= 4000000 {
             true -> write_f(prog, slot, fty, aligned, aligned + fsz, next_al, fsz, te.layout_flags, is_nev, te.copy_kind),
             _ -> FieldLayoutStep { ok: false, next_off: 0, next_al: 1, leaf_bytes: 0, layout_flags: 0, has_never: 0, copy_kind: 0 }
         }

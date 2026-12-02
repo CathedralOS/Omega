@@ -2202,14 +2202,16 @@ reaches |fsauth|::FilesystemContentRead
                 let pkg_id: u16 = pool.file_pkg[fidx];
                 let fhash: u32 = |arena|::fnv1a_span32(@pool.buf[0..META_CAP], pool.file_path_start[fidx], pool.file_path_len[fidx]);
                 let inc_priv: bool = true;
+                let orig_decls: u64 = prog.decl_count;
+                |arena|::stream_decl_record_imports(@pool.buf[0 .. META_CAP + win_len], prog, pkg_id, sidx);
+                materialize_stream_stubs_for_file(@pool.buf[0 .. META_CAP + win_len], prog, sidx, ts, pkg_id, fhash);
                 let _lay_ok: bool = |index|::resolve_batch_layouts(@pool.buf[0 .. META_CAP + win_len], prog);
                 prog.ok = true;
                 prog.err_kind = 0;
                 prog.err_pos = 0;
-                |arena|::stream_decl_record_imports(@pool.buf[0 .. META_CAP + win_len], prog, pkg_id, sidx);
                 |arena|::stream_decl_record_batch(@pool.buf[0 .. META_CAP + win_len], prog, pkg_id, fhash, inc_priv, sidx);
-                match pool.stream_indexed_decls <= 1000000000 && prog.decl_count <= 1000000 {
-                    true -> { pool.stream_indexed_decls = pool.stream_indexed_decls + prog.decl_count; },
+                match pool.stream_indexed_decls <= 1000000000 && orig_decls <= 1000000 {
+                    true -> { pool.stream_indexed_decls = pool.stream_indexed_decls + orig_decls; },
                     _ -> {}
                 };
                 true
@@ -3528,6 +3530,7 @@ public machine materialize_stream_stubs_for_file(
     ) requires cur_fid > 0, cur_fid < 64 terminates? {
         let orig_members: u64 = prog.member_count;
         scan_params(src, prog, sidx, cur_fid, cur_pkg, cur_fhash, 1);
+        scan_members(src, prog, sidx, cur_fid, cur_pkg, cur_fhash, orig_members, 1);
         scan_decl_rets(src, prog, sidx, cur_fid, cur_pkg, cur_fhash, orig_decls, 1);
         scan_decl_bodies(src, prog, sidx, ts, cur_fid, cur_pkg, cur_fhash, orig_decls, 1);
         match orig_members < 512 {
@@ -3839,7 +3842,7 @@ public machine materialize_stream_stubs_for_file(
             };
             let pushed: bool = |arena|::push_decl(prog, d, ns);
             let new_did: u64 = prog.decl_count;
-            match pushed && new_did > 0 && new_did < 512 {
+            match pushed && nl > 0 && new_did > 0 && new_did < 512 {
                 true -> { _ = |arena|::index_decl(src, prog, new_did); },
                 _ -> {}
             };
@@ -4148,6 +4151,27 @@ public machine materialize_stream_stubs_for_file(
             let p: |arena|::Param = prog.params[pid];
             scan_type_span(src, prog, sidx, cur_fid, cur_pkg, cur_fhash, p.type_start, p.type_len);
             transition { _ -> scan_params(src, prog, sidx, cur_fid, cur_pkg, cur_fhash, pid + 1) }
+        }
+    }
+
+    machine scan_members(
+        src: @[u8], prog: @mutable |arena|::ProgramArena, sidx: @|arena|::StreamDeclIndex,
+        cur_fid: u64, cur_pkg: u16, cur_fhash: u32, lim: u64, mid: u64
+    ) terminates? {
+        transition mid <= lim && mid < 512 {
+            true -> step_m(src, prog, sidx, cur_fid, cur_pkg, cur_fhash, lim, mid),
+            _ -> {}
+        }
+        machine step_m(
+            src: @[u8], prog: @mutable |arena|::ProgramArena, sidx: @|arena|::StreamDeclIndex,
+            cur_fid: u64, cur_pkg: u16, cur_fhash: u32, lim: u64, mid: u64
+        ) requires mid < 512 terminates? {
+            let m: |arena|::Member = prog.members[mid];
+            match m.type_len > 0 {
+                true -> scan_type_span(src, prog, sidx, cur_fid, cur_pkg, cur_fhash, m.type_start, m.type_len),
+                _ -> {}
+            };
+            transition { _ -> scan_members(src, prog, sidx, cur_fid, cur_pkg, cur_fhash, lim, mid + 1) }
         }
     }
 

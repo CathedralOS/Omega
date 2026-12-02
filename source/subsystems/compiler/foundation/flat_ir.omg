@@ -1647,7 +1647,7 @@ public machine fail_ir_kind(ir: @mutable FlatIR, kind: u8, pos: u64) -> bool ter
 public machine push_place_sized(ir: @mutable FlatIR, p: Place, byte_size: u64, align: u64, err_pos: u64) -> u64 terminates? {
     let fc: u64 = match p.field_count == 0 { true -> 1, _ -> p.field_count };
     let stored_fc: u64 = match p.type_id == TY_ARRAY { true -> p.field_count, _ -> fc };
-    let cslots: u64 = match p.type_id == TY_ARRAY || p.type_id == TY_SLICE { true -> 1, _ -> fc };
+    let cslots: u64 = match p.type_id == TY_ARRAY || p.type_id == TY_SLICE || fc > 16 { true -> 1, _ -> fc };
     let eff_sz: u64 = match byte_size == 0 { true -> 1, _ -> byte_size };
     let eff_al: u64 = match align == 0 { true -> 1, _ -> align };
     let fb: u64 = ir.frame_bytes;
@@ -1695,7 +1695,7 @@ public machine push_place_sized(ir: @mutable FlatIR, p: Place, byte_size: u64, a
 // Allocate an [erased] place with 0 frame bytes (byte_offset = 0) and 1 Pass 3 check_slot.
 public machine push_place_erased(ir: @mutable FlatIR, p: Place, err_pos: u64) -> u64 terminates? {
     let fc: u64 = match p.field_count == 0 { true -> 1, _ -> p.field_count };
-    let cslots: u64 = match p.type_id == TY_ARRAY || p.type_id == TY_SLICE { true -> 1, _ -> fc };
+    let cslots: u64 = match p.type_id == TY_ARRAY || p.type_id == TY_SLICE || fc > 16 { true -> 1, _ -> fc };
     transition ir.place_count < 127 && ir.check_slots < 127 && cslots <= 127 && ir.check_slots <= 127 - cslots {
         true -> write_ep(ir, p, fc, cslots),
         _ -> fail_ep(ir, err_pos)
