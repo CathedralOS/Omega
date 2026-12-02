@@ -90,7 +90,7 @@ machine record_frequency(frequencies: @mutable [u32 in |numeric_policy|::Wrappin
     frequencies[index] = frequencies[index] + 1;
 }
 
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
     |console|::Console::write_line("huffman_codec: bottom-up tree construction, bitstream pack, and round-trip decode");
 
     // Alphabet: 'A' (65), 'B' (66), 'C' (67), 'D' (68), 'R' (82)
@@ -132,83 +132,83 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     main.expected_packed[3] = 56 as u8 + |numeric_policy|::Wrapping;
 
     main.cursor = 0;
-    transition { _ -> clear_freq(main) }
+    transition { _ -> blocks? clear_freq(main) }
 
-    machine clear_freq(main: @mutable Main) {
+    machine clear_freq(main: @mutable Main) blocks? terminates? {
         transition main.cursor < 5 {
-            true -> clear_freq_slot(main),
-            _ -> start_count(main)
+            true -> blocks? clear_freq_slot(main),
+            _ -> blocks? start_count(main)
         }
     }
 
-    machine clear_freq_slot(main: @mutable Main) {
+    machine clear_freq_slot(main: @mutable Main) blocks? terminates? {
         transition main.cursor < 5 {
-            true -> write_zero_freq(main),
-            _ -> start_count(main)
+            true -> blocks? write_zero_freq(main),
+            _ -> blocks? start_count(main)
         }
     }
 
     machine write_zero_freq(main: @mutable Main)
-    requires main.cursor < 5 {
+    requires main.cursor < 5 blocks? terminates? {
         main.frequencies[main.cursor] = 0 as u32 + |numeric_policy|::Wrapping;
         main.code_lengths[main.cursor] = 0;
         main.cursor = main.cursor + 1;
-        transition { _ -> clear_freq(main) }
+        transition { _ -> blocks? clear_freq(main) }
     }
 
     // --- Step 1: Build frequency table ---
-    machine start_count(main: @mutable Main) {
+    machine start_count(main: @mutable Main) blocks? terminates? {
         main.cursor = 0;
-        transition { _ -> count_loop(main) }
+        transition { _ -> blocks? count_loop(main) }
     }
 
-    machine count_loop(main: @mutable Main) {
+    machine count_loop(main: @mutable Main) blocks? terminates? {
         transition main.cursor < 16 {
-            true -> count_byte(main),
-            _ -> init_leaves_start(main)
+            true -> blocks? count_byte(main),
+            _ -> blocks? init_leaves_start(main)
         }
     }
 
     machine count_byte(main: @mutable Main)
-    requires main.cursor < 16 {
+    requires main.cursor < 16 blocks? terminates? {
         let byte: u8 = main.input[main.cursor];
         transition byte == 65 || byte == 66 || byte == 67 || byte == 68 || byte == 82 {
-            true -> count_valid_symbol(main, byte),
-            _ -> fail(main)
+            true -> blocks? count_valid_symbol(main, byte),
+            _ -> blocks? fail(main)
         }
     }
 
     machine count_valid_symbol(main: @mutable Main, byte: u8)
-    requires byte == 65 || byte == 66 || byte == 67 || byte == 68 || byte == 82 {
+    requires byte == 65 || byte == 66 || byte == 67 || byte == 68 || byte == 82 blocks? terminates? {
         let slot: u64 = lookup_symbol(@main.alphabet, byte as +HuffmanSymbol);
         transition slot < 5 {
-            true -> bump_slot(main, slot),
-            _ -> fail(main)
+            true -> blocks? bump_slot(main, slot),
+            _ -> blocks? fail(main)
         }
     }
 
     machine bump_slot(main: @mutable Main, slot: u64)
-    requires slot < 5 {
+    requires slot < 5 blocks? terminates? {
         record_frequency(@mutable main.frequencies, slot as +SymbolSlot);
         main.cursor = main.cursor + 1;
-        transition { _ -> count_loop(main) }
+        transition { _ -> blocks? count_loop(main) }
     }
 
     // --- Step 2: Initialize leaf nodes 0..5 and empty branch slots 5..9 ---
-    machine init_leaves_start(main: @mutable Main) {
+    machine init_leaves_start(main: @mutable Main) blocks? terminates? {
         main.cursor = 0;
-        transition { _ -> init_leaves_loop(main) }
+        transition { _ -> blocks? init_leaves_loop(main) }
     }
 
-    machine init_leaves_loop(main: @mutable Main) {
+    machine init_leaves_loop(main: @mutable Main) blocks? terminates? {
         transition main.cursor < 5 {
-            true -> write_leaf(main),
-            _ -> init_branches_loop(main)
+            true -> blocks? write_leaf(main),
+            _ -> blocks? init_branches_loop(main)
         }
     }
 
     machine write_leaf(main: @mutable Main)
-    requires main.cursor < 5 {
+    requires main.cursor < 5 blocks? terminates? {
         main.nodes[main.cursor] = TreeNode {
             weight: main.frequencies[main.cursor],
             parent: 9 as u64 + |numeric_policy|::Wrapping,
@@ -217,18 +217,18 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             kind: TreeNode::Kind::Leaf { symbol: main.alphabet[main.cursor] },
         };
         main.cursor = main.cursor + 1;
-        transition { _ -> init_leaves_loop(main) }
+        transition { _ -> blocks? init_leaves_loop(main) }
     }
 
-    machine init_branches_loop(main: @mutable Main) {
+    machine init_branches_loop(main: @mutable Main) blocks? terminates? {
         transition main.cursor < 9 {
-            true -> write_empty_branch(main),
-            _ -> build_tree_start(main)
+            true -> blocks? write_empty_branch(main),
+            _ -> blocks? build_tree_start(main)
         }
     }
 
     machine write_empty_branch(main: @mutable Main)
-    requires main.cursor < 9 {
+    requires main.cursor < 9 blocks? terminates? {
         main.nodes[main.cursor] = TreeNode {
             weight: 0 as u32 + |numeric_policy|::Wrapping,
             parent: 9 as u64 + |numeric_policy|::Wrapping,
@@ -237,116 +237,116 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             kind: TreeNode::Kind::Empty,
         };
         main.cursor = main.cursor + 1;
-        transition { _ -> init_branches_loop(main) }
+        transition { _ -> blocks? init_branches_loop(main) }
     }
 
     // --- Step 3: Bottom-up Huffman tree construction (merges into slots 5..9) ---
-    machine build_tree_start(main: @mutable Main) {
+    machine build_tree_start(main: @mutable Main) blocks? terminates? {
         main.step = 0;
-        transition { _ -> merge_loop(main) }
+        transition { _ -> blocks? merge_loop(main) }
     }
 
-    machine merge_loop(main: @mutable Main) {
+    machine merge_loop(main: @mutable Main) blocks? terminates? {
         transition main.step < 4 {
-            true -> start_find_first(main),
-            _ -> derive_codes_start(main)
+            true -> blocks? start_find_first(main),
+            _ -> blocks? derive_codes_start(main)
         }
     }
 
-    machine start_find_first(main: @mutable Main) {
+    machine start_find_first(main: @mutable Main) blocks? terminates? {
         main.first_min = 9;
         main.best_weight = 1000 as u32 + |numeric_policy|::Wrapping;
         main.scan = 0;
-        transition { _ -> find_first_loop(main) }
+        transition { _ -> blocks? find_first_loop(main) }
     }
 
-    machine find_first_loop(main: @mutable Main) {
+    machine find_first_loop(main: @mutable Main) blocks? terminates? {
         let limit: u64 in |numeric_policy|::Wrapping = (5 as u64 + |numeric_policy|::Wrapping) + (main.step as u64 + |numeric_policy|::Wrapping);
         transition main.scan < (limit as - |numeric_policy|::Wrapping) && main.scan < 9 {
-            true -> check_first_candidate(main),
-            _ -> after_find_first(main)
+            true -> blocks? check_first_candidate(main),
+            _ -> blocks? after_find_first(main)
         }
     }
 
     machine check_first_candidate(main: @mutable Main)
-    requires main.scan < 9 {
+    requires main.scan < 9 blocks? terminates? {
         let active: bool = main.nodes[main.scan].active;
         let w: u32 in |numeric_policy|::Wrapping = main.nodes[main.scan].weight;
         transition active && w < main.best_weight {
-            true -> take_first_candidate(main, w),
-            _ -> next_first_candidate(main)
+            true -> blocks? take_first_candidate(main, w),
+            _ -> blocks? next_first_candidate(main)
         }
     }
 
-    machine take_first_candidate(main: @mutable Main, w: u32 in |numeric_policy|::Wrapping) {
+    machine take_first_candidate(main: @mutable Main, w: u32 in |numeric_policy|::Wrapping) blocks? terminates? {
         main.first_min = main.scan;
         main.best_weight = w;
         main.scan = main.scan + 1;
-        transition { _ -> find_first_loop(main) }
+        transition { _ -> blocks? find_first_loop(main) }
     }
 
-    machine next_first_candidate(main: @mutable Main) {
+    machine next_first_candidate(main: @mutable Main) blocks? terminates? {
         main.scan = main.scan + 1;
-        transition { _ -> find_first_loop(main) }
+        transition { _ -> blocks? find_first_loop(main) }
     }
 
-    machine after_find_first(main: @mutable Main) {
+    machine after_find_first(main: @mutable Main) blocks? terminates? {
         transition main.first_min < 9 {
-            true -> deactivate_first(main),
-            _ -> fail(main)
+            true -> blocks? deactivate_first(main),
+            _ -> blocks? fail(main)
         }
     }
 
     machine deactivate_first(main: @mutable Main)
-    requires main.first_min < 9 {
+    requires main.first_min < 9 blocks? terminates? {
         main.nodes[main.first_min].active = false;
         main.second_min = 9;
         main.best_weight = 1000 as u32 + |numeric_policy|::Wrapping;
         main.scan = 0;
-        transition { _ -> find_second_loop(main) }
+        transition { _ -> blocks? find_second_loop(main) }
     }
 
-    machine find_second_loop(main: @mutable Main) {
+    machine find_second_loop(main: @mutable Main) blocks? terminates? {
         let limit: u64 in |numeric_policy|::Wrapping = (5 as u64 + |numeric_policy|::Wrapping) + (main.step as u64 + |numeric_policy|::Wrapping);
         transition main.scan < (limit as - |numeric_policy|::Wrapping) && main.scan < 9 {
-            true -> check_second_candidate(main),
-            _ -> after_find_second(main)
+            true -> blocks? check_second_candidate(main),
+            _ -> blocks? after_find_second(main)
         }
     }
 
     machine check_second_candidate(main: @mutable Main)
-    requires main.scan < 9 {
+    requires main.scan < 9 blocks? terminates? {
         let active: bool = main.nodes[main.scan].active;
         let w: u32 in |numeric_policy|::Wrapping = main.nodes[main.scan].weight;
         transition active && w < main.best_weight {
-            true -> take_second_candidate(main, w),
-            _ -> next_second_candidate(main)
+            true -> blocks? take_second_candidate(main, w),
+            _ -> blocks? next_second_candidate(main)
         }
     }
 
-    machine take_second_candidate(main: @mutable Main, w: u32 in |numeric_policy|::Wrapping) {
+    machine take_second_candidate(main: @mutable Main, w: u32 in |numeric_policy|::Wrapping) blocks? terminates? {
         main.second_min = main.scan;
         main.best_weight = w;
         main.scan = main.scan + 1;
-        transition { _ -> find_second_loop(main) }
+        transition { _ -> blocks? find_second_loop(main) }
     }
 
-    machine next_second_candidate(main: @mutable Main) {
+    machine next_second_candidate(main: @mutable Main) blocks? terminates? {
         main.scan = main.scan + 1;
-        transition { _ -> find_second_loop(main) }
+        transition { _ -> blocks? find_second_loop(main) }
     }
 
-    machine after_find_second(main: @mutable Main) {
+    machine after_find_second(main: @mutable Main) blocks? terminates? {
         let branch_wrap: u64 in |numeric_policy|::Wrapping = (5 as u64 + |numeric_policy|::Wrapping) + (main.step as u64 + |numeric_policy|::Wrapping);
         let branch_idx: u64 = branch_wrap as - |numeric_policy|::Wrapping;
         transition main.first_min < 9 && main.second_min < 9 && branch_idx < 9 {
-            true -> create_branch(main, branch_idx),
-            _ -> fail(main)
+            true -> blocks? create_branch(main, branch_idx),
+            _ -> blocks? fail(main)
         }
     }
 
     machine create_branch(main: @mutable Main, branch_idx: u64)
-    requires main.first_min < 9 && main.second_min < 9 && branch_idx < 9 {
+    requires main.first_min < 9 && main.second_min < 9 && branch_idx < 9 blocks? terminates? {
         main.nodes[main.second_min].active = false;
         main.nodes[main.first_min].parent = branch_idx as + |numeric_policy|::Wrapping;
         main.nodes[main.first_min].parent_bit = 0 as u8 + |numeric_policy|::Wrapping;
@@ -365,380 +365,380 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         };
         let next_step: u64 in |numeric_policy|::Wrapping = (main.step as u64 + |numeric_policy|::Wrapping) + 1;
         main.step = next_step as - |numeric_policy|::Wrapping;
-        transition { _ -> merge_loop(main) }
+        transition { _ -> blocks? merge_loop(main) }
     }
 
     // --- Step 4: Derive per-symbol code lengths and prefix bits ---
-    machine derive_codes_start(main: @mutable Main) {
+    machine derive_codes_start(main: @mutable Main) blocks? terminates? {
         main.cursor = 0;
-        transition { _ -> clear_code_bits(main) }
+        transition { _ -> blocks? clear_code_bits(main) }
     }
 
-    machine clear_code_bits(main: @mutable Main) {
+    machine clear_code_bits(main: @mutable Main) blocks? terminates? {
         transition main.cursor < 40 {
-            true -> zero_code_bit(main),
-            _ -> derive_symbol_start(main)
+            true -> blocks? zero_code_bit(main),
+            _ -> blocks? derive_symbol_start(main)
         }
     }
 
     machine zero_code_bit(main: @mutable Main)
-    requires main.cursor < 40 {
+    requires main.cursor < 40 blocks? terminates? {
         main.code_bits[main.cursor] = 0;
         main.cursor = main.cursor + 1;
-        transition { _ -> clear_code_bits(main) }
+        transition { _ -> blocks? clear_code_bits(main) }
     }
 
-    machine derive_symbol_start(main: @mutable Main) {
+    machine derive_symbol_start(main: @mutable Main) blocks? terminates? {
         main.cursor = 0;
-        transition { _ -> derive_symbol_loop(main) }
+        transition { _ -> blocks? derive_symbol_loop(main) }
     }
 
-    machine derive_symbol_loop(main: @mutable Main) {
+    machine derive_symbol_loop(main: @mutable Main) blocks? terminates? {
         transition main.cursor < 5 {
-            true -> start_walk_depth(main),
-            _ -> encode_start(main)
+            true -> blocks? start_walk_depth(main),
+            _ -> blocks? encode_start(main)
         }
     }
 
     machine start_walk_depth(main: @mutable Main)
-    requires main.cursor < 5 {
+    requires main.cursor < 5 blocks? terminates? {
         main.walk_node = main.cursor;
         main.walk_depth = 0;
-        transition { _ -> walk_depth_loop(main) }
+        transition { _ -> blocks? walk_depth_loop(main) }
     }
 
-    machine walk_depth_loop(main: @mutable Main) {
+    machine walk_depth_loop(main: @mutable Main) blocks? terminates? {
         transition main.walk_node < 8 && main.walk_depth < 8 {
-            true -> step_walk_depth(main),
-            _ -> store_code_length(main)
+            true -> blocks? step_walk_depth(main),
+            _ -> blocks? store_code_length(main)
         }
     }
 
     machine step_walk_depth(main: @mutable Main)
-    requires main.walk_node < 8 && main.walk_depth < 8 {
+    requires main.walk_node < 8 && main.walk_depth < 8 blocks? terminates? {
         let p: u64 in |numeric_policy|::Wrapping = main.nodes[main.walk_node].parent;
         main.walk_node = p as - |numeric_policy|::Wrapping;
         main.walk_depth = main.walk_depth + 1;
-        transition { _ -> walk_depth_loop(main) }
+        transition { _ -> blocks? walk_depth_loop(main) }
     }
 
-    machine store_code_length(main: @mutable Main) {
+    machine store_code_length(main: @mutable Main) blocks? terminates? {
         transition main.cursor < 5 && main.walk_node == 8 && main.walk_depth >= 1 && main.walk_depth <= 8 {
-            true -> fill_symbol_bits_init(main),
-            _ -> fail(main)
+            true -> blocks? fill_symbol_bits_init(main),
+            _ -> blocks? fail(main)
         }
     }
 
     machine fill_symbol_bits_init(main: @mutable Main)
-    requires main.cursor < 5 && main.walk_depth >= 1 && main.walk_depth <= 8 {
+    requires main.cursor < 5 && main.walk_depth >= 1 && main.walk_depth <= 8 blocks? terminates? {
         main.code_lengths[main.cursor] = main.walk_depth;
         main.walk_node = main.cursor;
         main.rev_index = main.walk_depth;
-        transition { _ -> fill_symbol_bits_loop(main) }
+        transition { _ -> blocks? fill_symbol_bits_loop(main) }
     }
 
-    machine fill_symbol_bits_loop(main: @mutable Main) {
+    machine fill_symbol_bits_loop(main: @mutable Main) blocks? terminates? {
         transition main.rev_index > 0 && main.rev_index <= 8 && main.walk_node < 8 && main.cursor < 5 {
-            true -> write_symbol_bit(main),
-            _ -> next_derive_symbol(main)
+            true -> blocks? write_symbol_bit(main),
+            _ -> blocks? next_derive_symbol(main)
         }
     }
 
     machine write_symbol_bit(main: @mutable Main)
-    requires main.rev_index > 0 && main.rev_index <= 8 && main.walk_node < 8 && main.cursor < 5 {
+    requires main.rev_index > 0 && main.rev_index <= 8 && main.walk_node < 8 && main.cursor < 5 blocks? terminates? {
         let bit_pos: u64 = main.rev_index - 1;
         let table_idx: u64 = main.cursor * 8 + bit_pos;
         transition table_idx < 40 {
-            true -> commit_symbol_bit(main, table_idx),
-            _ -> fail(main)
+            true -> blocks? commit_symbol_bit(main, table_idx),
+            _ -> blocks? fail(main)
         }
     }
 
     machine commit_symbol_bit(main: @mutable Main, table_idx: u64)
-    requires table_idx < 40 && main.walk_node < 8 && main.rev_index > 0 {
+    requires table_idx < 40 && main.walk_node < 8 && main.rev_index > 0 blocks? terminates? {
         let b: u8 in |numeric_policy|::Wrapping = main.nodes[main.walk_node].parent_bit;
         main.code_bits[table_idx] = b as - |numeric_policy|::Wrapping;
         let p: u64 in |numeric_policy|::Wrapping = main.nodes[main.walk_node].parent;
         main.walk_node = p as - |numeric_policy|::Wrapping;
         main.rev_index = main.rev_index - 1;
-        transition { _ -> fill_symbol_bits_loop(main) }
+        transition { _ -> blocks? fill_symbol_bits_loop(main) }
     }
 
-    machine next_derive_symbol(main: @mutable Main) {
+    machine next_derive_symbol(main: @mutable Main) blocks? terminates? {
         main.cursor = main.cursor + 1;
-        transition { _ -> derive_symbol_loop(main) }
+        transition { _ -> blocks? derive_symbol_loop(main) }
     }
 
     // --- Step 5: Encode input bytes into packed bitstream ---
-    machine encode_start(main: @mutable Main) {
+    machine encode_start(main: @mutable Main) blocks? terminates? {
         main.packed[0] = 0 as u8 + |numeric_policy|::Wrapping;
         main.packed[1] = 0 as u8 + |numeric_policy|::Wrapping;
         main.packed[2] = 0 as u8 + |numeric_policy|::Wrapping;
         main.packed[3] = 0 as u8 + |numeric_policy|::Wrapping;
         main.cursor = 0;
         main.bit_cursor = 0;
-        transition { _ -> encode_byte_loop(main) }
+        transition { _ -> blocks? encode_byte_loop(main) }
     }
 
-    machine encode_byte_loop(main: @mutable Main) {
+    machine encode_byte_loop(main: @mutable Main) blocks? terminates? {
         transition main.cursor < 16 {
-            true -> encode_lookup(main),
-            _ -> encode_done(main)
+            true -> blocks? encode_lookup(main),
+            _ -> blocks? encode_done(main)
         }
     }
 
     machine encode_lookup(main: @mutable Main)
-    requires main.cursor < 16 {
+    requires main.cursor < 16 blocks? terminates? {
         let sym: u8 = main.input[main.cursor];
         transition sym == 65 || sym == 66 || sym == 67 || sym == 68 || sym == 82 {
-            true -> encode_valid_symbol(main, sym),
-            _ -> fail(main)
+            true -> blocks? encode_valid_symbol(main, sym),
+            _ -> blocks? fail(main)
         }
     }
 
     machine encode_valid_symbol(main: @mutable Main, sym: u8)
-    requires sym == 65 || sym == 66 || sym == 67 || sym == 68 || sym == 82 {
+    requires sym == 65 || sym == 66 || sym == 67 || sym == 68 || sym == 82 blocks? terminates? {
         let slot: u64 = lookup_symbol(@main.alphabet, sym as +HuffmanSymbol);
         transition slot < 5 {
-            true -> encode_symbol_init(main, slot),
-            _ -> fail(main)
+            true -> blocks? encode_symbol_init(main, slot),
+            _ -> blocks? fail(main)
         }
     }
 
     machine encode_symbol_init(main: @mutable Main, slot: u64)
-    requires slot < 5 {
+    requires slot < 5 blocks? terminates? {
         main.scan = 0;
         main.step = slot;
-        transition { _ -> encode_bit_loop(main) }
+        transition { _ -> blocks? encode_bit_loop(main) }
     }
 
-    machine encode_bit_loop(main: @mutable Main) {
+    machine encode_bit_loop(main: @mutable Main) blocks? terminates? {
         transition main.step < 5 {
-            true -> encode_bit_check(main),
-            _ -> fail(main)
+            true -> blocks? encode_bit_check(main),
+            _ -> blocks? fail(main)
         }
     }
 
     machine encode_bit_check(main: @mutable Main)
-    requires main.step < 5 {
+    requires main.step < 5 blocks? terminates? {
         let len: u64 = main.code_lengths[main.step];
         transition main.scan < len && main.scan < 8 {
-            true -> emit_one_bit(main),
-            _ -> next_encode_byte(main)
+            true -> blocks? emit_one_bit(main),
+            _ -> blocks? next_encode_byte(main)
         }
     }
 
     machine emit_one_bit(main: @mutable Main)
-    requires main.step < 5 && main.scan < 8 {
+    requires main.step < 5 && main.scan < 8 blocks? terminates? {
         let table_idx: u64 = main.step * 8 + main.scan;
         let byte_idx: u64 = main.bit_cursor / 8;
         let bit_offset: u64 = main.bit_cursor % 8;
         transition table_idx < 40 && byte_idx < 4 && bit_offset < 8 {
-            true -> pack_bit(main, table_idx, byte_idx, bit_offset),
-            _ -> fail(main)
+            true -> blocks? pack_bit(main, table_idx, byte_idx, bit_offset),
+            _ -> blocks? fail(main)
         }
     }
 
     machine pack_bit(main: @mutable Main, table_idx: u64, byte_idx: u64, bit_offset: u64)
-    requires table_idx < 40 && byte_idx < 4 && bit_offset < 8 {
+    requires table_idx < 40 && byte_idx < 4 && bit_offset < 8 blocks? terminates? {
         let bit: u8 = main.code_bits[table_idx];
         transition bit == 1 {
-            true -> set_packed_bit(main, byte_idx, bit_offset),
-            _ -> advance_bit_cursor(main)
+            true -> blocks? set_packed_bit(main, byte_idx, bit_offset),
+            _ -> blocks? advance_bit_cursor(main)
         }
     }
 
     machine set_packed_bit(main: @mutable Main, byte_idx: u64, bit_offset: u64)
-    requires byte_idx < 4 && bit_offset < 8 {
+    requires byte_idx < 4 && bit_offset < 8 blocks? terminates? {
         let shift_amt: u8 in |numeric_policy|::Wrapping = (7 - bit_offset) as u8 + |numeric_policy|::Wrapping;
         let mask: u8 in |numeric_policy|::Wrapping = (1 as u8 + |numeric_policy|::Wrapping) << shift_amt;
         main.packed[byte_idx] = main.packed[byte_idx] | mask;
-        transition { _ -> advance_bit_cursor(main) }
+        transition { _ -> blocks? advance_bit_cursor(main) }
     }
 
-    machine advance_bit_cursor(main: @mutable Main) {
+    machine advance_bit_cursor(main: @mutable Main) blocks? terminates? {
         main.bit_cursor = main.bit_cursor + 1;
         main.scan = main.scan + 1;
-        transition { _ -> encode_bit_loop(main) }
+        transition { _ -> blocks? encode_bit_loop(main) }
     }
 
-    machine next_encode_byte(main: @mutable Main) {
+    machine next_encode_byte(main: @mutable Main) blocks? terminates? {
         let next_cur: u64 in |numeric_policy|::Wrapping = (main.cursor as u64 + |numeric_policy|::Wrapping) + 1;
         main.cursor = next_cur as - |numeric_policy|::Wrapping;
-        transition { _ -> encode_byte_loop(main) }
+        transition { _ -> blocks? encode_byte_loop(main) }
     }
 
-    machine encode_done(main: @mutable Main) {
+    machine encode_done(main: @mutable Main) blocks? terminates? {
         main.total_bits = main.bit_cursor;
-        transition { _ -> decode_start(main) }
+        transition { _ -> blocks? decode_start(main) }
     }
 
     // --- Step 6: Decode packed bitstream back via TreeNode case dispatch ---
-    machine decode_start(main: @mutable Main) {
+    machine decode_start(main: @mutable Main) blocks? terminates? {
         main.bit_cursor = 0;
         main.out_cursor = 0;
         main.walk_node = 8;
-        transition { _ -> decode_inspect_node(main) }
+        transition { _ -> blocks? decode_inspect_node(main) }
     }
 
     machine decode_inspect_node(main: @mutable Main)
-    requires main.walk_node < 9 {
+    requires main.walk_node < 9 blocks? terminates? {
         let current: TreeNode = main.nodes[main.walk_node];
         transition current.kind {
-            TreeNode::Kind::Leaf { symbol } -> decode_emit_symbol(main, symbol),
-            TreeNode::Kind::Branch { left, right } -> decode_step_branch(main, left, right),
-            TreeNode::Kind::Empty -> fail(main)
+            TreeNode::Kind::Leaf { symbol } -> blocks? decode_emit_symbol(main, symbol),
+            TreeNode::Kind::Branch { left, right } -> blocks? decode_step_branch(main, left, right),
+            TreeNode::Kind::Empty -> blocks? fail(main)
         }
     }
 
-    machine decode_emit_symbol(main: @mutable Main, symbol: u8) {
+    machine decode_emit_symbol(main: @mutable Main, symbol: u8) blocks? terminates? {
         transition main.out_cursor < 16 {
-            true -> store_decoded_symbol(main, symbol),
-            _ -> fail(main)
+            true -> blocks? store_decoded_symbol(main, symbol),
+            _ -> blocks? fail(main)
         }
     }
 
     machine store_decoded_symbol(main: @mutable Main, symbol: u8)
-    requires main.out_cursor < 16 {
+    requires main.out_cursor < 16 blocks? terminates? {
         main.decoded[main.out_cursor] = symbol;
         main.out_cursor = main.out_cursor + 1;
         main.walk_node = 8;
         transition main.out_cursor == 16 {
-            true -> verify_start(main),
-            _ -> decode_inspect_node(main)
+            true -> blocks? verify_start(main),
+            _ -> blocks? decode_inspect_node(main)
         }
     }
 
     machine decode_step_branch(main: @mutable Main, left: u64, right: u64)
-    requires left < 9 && right < 9 {
+    requires left < 9 && right < 9 blocks? terminates? {
         let byte_idx: u64 = main.bit_cursor / 8;
         let bit_offset: u64 = main.bit_cursor % 8;
         transition main.bit_cursor < main.total_bits && byte_idx < 4 && bit_offset < 8 {
-            true -> read_stream_bit(main, left, right, byte_idx, bit_offset),
-            _ -> fail(main)
+            true -> blocks? read_stream_bit(main, left, right, byte_idx, bit_offset),
+            _ -> blocks? fail(main)
         }
     }
 
     machine read_stream_bit(main: @mutable Main, left: u64, right: u64, byte_idx: u64, bit_offset: u64)
-    requires left < 9 && right < 9 && byte_idx < 4 && bit_offset < 8 {
+    requires left < 9 && right < 9 && byte_idx < 4 && bit_offset < 8 blocks? terminates? {
         let shift_amt: u8 in |numeric_policy|::Wrapping = (7 - bit_offset) as u8 + |numeric_policy|::Wrapping;
         let byte_val: u8 in |numeric_policy|::Wrapping = main.packed[byte_idx];
         let bit: u8 in |numeric_policy|::Wrapping = (byte_val >> shift_amt) & 1;
         main.bit_cursor = main.bit_cursor + 1;
         transition bit == 0 {
-            true -> move_to_child(main, left),
-            _ -> move_to_child(main, right)
+            true -> blocks? move_to_child(main, left),
+            _ -> blocks? move_to_child(main, right)
         }
     }
 
     machine move_to_child(main: @mutable Main, child: u64)
-    requires child < 9 {
+    requires child < 9 blocks? terminates? {
         main.walk_node = child;
-        transition { _ -> decode_inspect_node(main) }
+        transition { _ -> blocks? decode_inspect_node(main) }
     }
 
     // --- Step 7: Self-verify frequencies, code lengths, bit count, packed bytes, and round-trip ---
-    machine verify_start(main: @mutable Main) {
+    machine verify_start(main: @mutable Main) blocks? terminates? {
         transition main.total_bits == 29 && main.bit_cursor == 29 && main.out_cursor == 16 && main.nodes[8].weight == 16 {
-            true -> verify_frequencies(main),
-            _ -> fail(main)
+            true -> blocks? verify_frequencies(main),
+            _ -> blocks? fail(main)
         }
     }
 
-    machine verify_frequencies(main: @mutable Main) {
+    machine verify_frequencies(main: @mutable Main) blocks? terminates? {
         transition main.frequencies[0] == 9
             && main.frequencies[1] == 3
             && main.frequencies[2] == 1
             && main.frequencies[3] == 1
             && main.frequencies[4] == 2 {
-            true -> verify_lengths_init(main),
-            _ -> fail(main)
+            true -> blocks? verify_lengths_init(main),
+            _ -> blocks? fail(main)
         }
     }
 
-    machine verify_lengths_init(main: @mutable Main) {
+    machine verify_lengths_init(main: @mutable Main) blocks? terminates? {
         main.cursor = 0;
-        transition { _ -> verify_lengths_loop(main) }
+        transition { _ -> blocks? verify_lengths_loop(main) }
     }
 
-    machine verify_lengths_loop(main: @mutable Main) {
+    machine verify_lengths_loop(main: @mutable Main) blocks? terminates? {
         transition main.cursor < 5 {
-            true -> check_one_length(main),
-            _ -> verify_packed_init(main)
+            true -> blocks? check_one_length(main),
+            _ -> blocks? verify_packed_init(main)
         }
     }
 
     machine check_one_length(main: @mutable Main)
-    requires main.cursor < 5 {
+    requires main.cursor < 5 blocks? terminates? {
         transition main.code_lengths[main.cursor] == main.expected_lengths[main.cursor] {
-            true -> next_length_check(main),
-            _ -> fail(main)
+            true -> blocks? next_length_check(main),
+            _ -> blocks? fail(main)
         }
     }
 
-    machine next_length_check(main: @mutable Main) {
+    machine next_length_check(main: @mutable Main) blocks? terminates? {
         main.cursor = main.cursor + 1;
-        transition { _ -> verify_lengths_loop(main) }
+        transition { _ -> blocks? verify_lengths_loop(main) }
     }
 
-    machine verify_packed_init(main: @mutable Main) {
+    machine verify_packed_init(main: @mutable Main) blocks? terminates? {
         main.cursor = 0;
-        transition { _ -> verify_packed_loop(main) }
+        transition { _ -> blocks? verify_packed_loop(main) }
     }
 
-    machine verify_packed_loop(main: @mutable Main) {
+    machine verify_packed_loop(main: @mutable Main) blocks? terminates? {
         transition main.cursor < 4 {
-            true -> check_one_packed(main),
-            _ -> verify_roundtrip_init(main)
+            true -> blocks? check_one_packed(main),
+            _ -> blocks? verify_roundtrip_init(main)
         }
     }
 
     machine check_one_packed(main: @mutable Main)
-    requires main.cursor < 4 {
+    requires main.cursor < 4 blocks? terminates? {
         transition main.packed[main.cursor] == main.expected_packed[main.cursor] {
-            true -> next_packed_check(main),
-            _ -> fail(main)
+            true -> blocks? next_packed_check(main),
+            _ -> blocks? fail(main)
         }
     }
 
-    machine next_packed_check(main: @mutable Main) {
+    machine next_packed_check(main: @mutable Main) blocks? terminates? {
         main.cursor = main.cursor + 1;
-        transition { _ -> verify_packed_loop(main) }
+        transition { _ -> blocks? verify_packed_loop(main) }
     }
 
-    machine verify_roundtrip_init(main: @mutable Main) {
+    machine verify_roundtrip_init(main: @mutable Main) blocks? terminates? {
         main.cursor = 0;
-        transition { _ -> verify_roundtrip_loop(main) }
+        transition { _ -> blocks? verify_roundtrip_loop(main) }
     }
 
-    machine verify_roundtrip_loop(main: @mutable Main) {
+    machine verify_roundtrip_loop(main: @mutable Main) blocks? terminates? {
         transition main.cursor < 16 {
-            true -> check_one_decoded(main),
-            _ -> pass(main)
+            true -> blocks? check_one_decoded(main),
+            _ -> blocks? pass(main)
         }
     }
 
     machine check_one_decoded(main: @mutable Main)
-    requires main.cursor < 16 {
+    requires main.cursor < 16 blocks? terminates? {
         transition main.decoded[main.cursor] == main.input[main.cursor] {
-            true -> next_decoded_check(main),
-            _ -> fail(main)
+            true -> blocks? next_decoded_check(main),
+            _ -> blocks? fail(main)
         }
     }
 
-    machine next_decoded_check(main: @mutable Main) {
+    machine next_decoded_check(main: @mutable Main) blocks? terminates? {
         main.cursor = main.cursor + 1;
-        transition { _ -> verify_roundtrip_loop(main) }
+        transition { _ -> blocks? verify_roundtrip_loop(main) }
     }
 
-    machine pass(main: @mutable Main) blocks? {
+    machine pass(main: @mutable Main) blocks? terminates? {
         |console|::Console::write_line("PASS: 16 bytes encoded to 29 bits [138, 215, 139, 56] and decoded back (exit 0)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(0);
     }
 
-    machine fail(main: @mutable Main) blocks? {
+    machine fail(main: @mutable Main) blocks? terminates? {
         |console|::Console::write_line("FAIL: Huffman codec verification mismatch (exit 1)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -747,7 +747,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }
