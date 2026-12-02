@@ -16,7 +16,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 ## Lowering, checker, and data-flow
 
-- **BORROWED-CALLBACK-RESULT-RELATIONS.** Forward a [callback’s normal-return guarantee](wiki/spec/language/effects.md#callback-result-relations) through a wrapper taking `x: @u64`. Extend the [scalar forwarding test](source-rust/application/tests/generics/binder_contract_dependencies.rs) so returning `F(x)` proves `ensures F::ensures(x, result)`. Changing only that claim to name an independent borrow `y` must fail at the postcondition. Check the generic binder and a concrete selection, then consume the published guarantee from saved Psi after the producer exits.
 
 - **PLACED-STABLE-TAKE-AND-SWAP.** Carry the [stable field permissions](wiki/spec/resources/access.md#projected-events) for `take` and `swap` through placed scalar and region access. Exercise a field holding a noncopyable resource. Taking it transfers ownership to the caller and leaves the field unreadable until refilled. Swapping it returns the displaced resource and leaves the replacement in the field. Check those outcomes on native and Psi, and refuse a second take before refill or a swap when only take permission was granted.
 
