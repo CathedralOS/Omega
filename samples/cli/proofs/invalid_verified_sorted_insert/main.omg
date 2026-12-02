@@ -1,3 +1,4 @@
+use {omega}/language/core/nat.omg;
 use {omega}/language/core/process_exit.omg;
 // Intended-invalid control for verified_sorted_insert: `search`'s
 // `requires sorted(values) == true` contract must reject a caller that never
@@ -35,7 +36,7 @@ requires width == hi - lo
 requires width <= 16
 requires sorted(values) == true
 ensures lo <= result && result <= hi
-terminates by width -> Nat::Descending in 0..=16
+terminates by width -> |nat|::Nat::Descending in 0..=16
 {
     transition lo < hi {
         true -> lo,
