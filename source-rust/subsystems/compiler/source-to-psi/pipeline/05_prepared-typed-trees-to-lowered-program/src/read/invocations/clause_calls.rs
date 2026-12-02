@@ -1430,13 +1430,9 @@ impl Program<'_> {
             match result {
                 Proposition::Truth => alternatives.push(premise),
                 Proposition::Falsehood => (),
-                _ => alternatives.push(Proposition::Conjunction(vec![premise, result])),
+                _ => alternatives.push(crate::canonical::conjunction(vec![premise, result], id)?),
             }
         }
-        Ok(match alternatives.len() {
-            0 => Proposition::Falsehood,
-            1 => alternatives.pop().expect("one alternative"),
-            _ => Proposition::Disjunction(alternatives),
-        })
+        crate::canonical::disjunction(alternatives, id)
     }
 }
