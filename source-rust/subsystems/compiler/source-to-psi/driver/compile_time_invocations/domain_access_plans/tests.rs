@@ -481,8 +481,8 @@ fn park_requires_the_source_revision_of_its_nominal_reply() {
         use {omega}/language/core/reply.omg;
         machine await_decision<'slot>(
             request: |reply|::Publication<'slot> in |reply|::Issued<|reply|::RequestRole, |generator|::Decision>
-        ) -> |generator|::Decision reaches none suspends {
-            suspend |activation|::park::<|generator|::Decision>(move request)
+        ) -> |generator|::Decision reaches none suspends? {
+            suspends? |activation|::park::<|generator|::Decision>(move request)
         }
     ";
     let accepted = judge_activation(source, &["await_decision"]).expect("a checked nominal reply");
@@ -579,8 +579,8 @@ fn fixed_step_and_resume_preserve_the_closed_owner_and_returned_inputs() {
         machine advance<'storage>(owner: |activation|::ReadyActivation<'storage, u8, u8, worker, |task|::ActivationStorage::Fixed>)
             -> |activation|::ActivationStep<'storage, u8,
                 |activation|::SuspendedActivation<'storage, u8, u8, worker, |task|::ActivationStorage::Fixed>>
-            blocks crashes Trap crashes Abort {
-            block |activation|::step_fixed::<u8, u8, worker>(move owner)
+            blocks? crashes? Trap crashes? Abort terminates? {
+            blocks? |activation|::step_fixed::<u8, u8, worker>(move owner)
         }
         machine answer<'storage, 'slot>(
             owner: |activation|::SuspendedActivation<'storage, u8, u8, worker, |task|::ActivationStorage::Fixed>,
@@ -650,10 +650,12 @@ fn fixed_step_and_resume_preserve_the_closed_owner_and_returned_inputs() {
         .access_policy
         .as_mut()
         .unwrap();
-    let [(_, issuer)] = policy.issuance.as_mut().unwrap().as_mut_slice() else {
-        panic!("expected the sole checked reply issuer");
-    };
-    *issuer = terminal_psi::StructuralEstablishmentRoute::ExactMachine {
+    let issuers = policy.issuance.as_mut().unwrap();
+    assert!(
+        !issuers.is_empty(),
+        "expected checked reply issuers on Publication::Issued"
+    );
+    issuers[0].1 = terminal_psi::StructuralEstablishmentRoute::ExactMachine {
         declaration: worker.machine.clone(),
         machine_identity: worker.callable,
     };
@@ -854,11 +856,11 @@ fn stepping_keeps_the_original_backing_live_in_both_outcomes() {
             case Rejected;
         }
         machine advance<'storage>(backing: @'storage mutable [u8]) -> Outcome<'storage>
-            blocks crashes Trap crashes Abort {
+            blocks? crashes? Trap crashes? Abort terminates? {
             let mutable scratch: [u8; 1] = [0u8];
             match |activation|::prepare::<u8, u8, worker, |task|::ActivationStorage::Fixed>(7u8, BACKING) {
                 |activation|::ActivationPreparation::Ready { owner } ->
-                    match block |activation|::step_fixed::<u8, u8, worker>(move owner) {
+                    match blocks? |activation|::step_fixed::<u8, u8, worker>(move owner) {
                         |activation|::ActivationStep::Returned { value, retained } -> Outcome::Completed { bytes: retained },
                         |activation|::ActivationStep::Parked { owner as parked } -> Outcome::Parked { owner: move parked },
                     },
@@ -896,15 +898,15 @@ fn a_stepped_worker_returns_its_input_reference_with_the_original_lifetime() {
         data Input<'value> { original: @'value u8; }
         machine worker<'value>(input: Input<'value>) -> @'value u8
             reaches none { input.original }
-        machine failed() -> |never|::Never reaches none crashes Trap { crash Trap; }
+        machine failed() -> |never|::Never reaches none crashes? Trap { crash Trap; }
 
         machine borrow_result<'value>(original: @'value u8, backing: @mutable [u8]) -> @'value u8
-            blocks crashes Trap crashes Abort {
+            blocks? crashes? Trap crashes? Abort terminates? {
             let local: u8 = 7u8;
             let input: Input = Input { original: SOURCE };
             match |activation|::prepare::<Input<'value>, @'value u8, worker, |task|::ActivationStorage::Fixed>(move input, backing) {
                 |activation|::ActivationPreparation::Ready { owner } ->
-                    match block |activation|::step_fixed::<Input<'value>, @'value u8, worker>(move owner) {
+                    match blocks? |activation|::step_fixed::<Input<'value>, @'value u8, worker>(move owner) {
                         |activation|::ActivationStep::Returned { value, retained } -> value,
                         |activation|::ActivationStep::Parked { owner as parked } -> failed(),
                     },
@@ -3167,8 +3169,6 @@ public CustomPolicy<
 > satisfies |layout|::AccessPolicy {
     machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
     reaches none
-    crashes none
-    terminates
     {
         let mutable plan: |layout|::AccessPlan = |access|::new_plan(
             @schema,
