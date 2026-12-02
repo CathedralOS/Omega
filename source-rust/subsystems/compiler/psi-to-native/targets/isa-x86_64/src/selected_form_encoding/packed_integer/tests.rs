@@ -10,6 +10,55 @@ fn packed_forms_match_golden_bytes_and_reject_corruptions() {
     let v = |name| physical.model().view_named(name).unwrap().id;
     let cases: &[(Kind, Family, &[&str], &[u8])] = &[
         (
+            Kind::PackedWidenI16x4ToI32x4,
+            Family::PackedWidenI16x4ToI32x4,
+            &["rdi", "rsi"],
+            &[
+                0xc5, 0xfa, 0x7e, 0x7, 0xc4, 0xe2, 0x79, 0x23, 0xc0, 0xc5, 0xfa, 0x7f, 0x6,
+            ],
+        ),
+        (
+            Kind::PackedWidenDupU8x4ToI16x8,
+            Family::PackedWidenDupU8x4ToI16x8,
+            &["rdi", "rsi"],
+            &[
+                0xc5, 0xf9, 0x6e, 0x7, 0xc4, 0xe2, 0x79, 0x30, 0xc0, 0xc5, 0xf9, 0x61, 0xc0, 0xc5,
+                0xfa, 0x7f, 0x6,
+            ],
+        ),
+        (
+            Kind::PackedNarrowI32x4ToI16x4Saturating,
+            Family::PackedNarrowI32x4ToI16x4Saturating,
+            &["rdi", "rsi"],
+            &[
+                0xc5, 0xfa, 0x6f, 0x7, 0xc5, 0xf9, 0x6b, 0xc0, 0xc5, 0xf9, 0xd6, 0x6,
+            ],
+        ),
+        (
+            Kind::PackedWidenHighI16x8ToI32x4Reg,
+            Family::PackedWidenHighI16x8ToI32x4Reg,
+            &["xmm2", "xmm1"],
+            &[0xc5, 0xe9, 0x6d, 0xca, 0xc4, 0xe2, 0x79, 0x23, 0xc9],
+        ),
+        (
+            Kind::PackedRoundingShiftRightArithmeticI32x4Reg { count: 31 },
+            Family::PackedRoundingShiftRightArithmeticI32x4Reg,
+            &["xmm0", "xmm1"],
+            &[
+                0xc5, 0xf1, 0x72, 0xe0, 0x1f, 0xc5, 0xf9, 0x72, 0xf0, 0x1, 0xc5, 0xf9, 0x72, 0xd0,
+                0x1f, 0xc5, 0xf1, 0xfe, 0xc8,
+            ],
+        ),
+        (
+            Kind::PackedRoundingShiftRightArithmeticI32x4Reg { count: 1 },
+            Family::PackedRoundingShiftRightArithmeticI32x4Reg,
+            &["xmm1", "xmm1"],
+            &[
+                0xc5, 0xf9, 0x72, 0xf1, 0x1f, 0xc5, 0xf9, 0x72, 0xd0, 0x1f, 0xc5, 0xf1, 0x72, 0xe1,
+                0x1, 0xc5, 0xf1, 0xfe, 0xc8,
+            ],
+        ),
+        (
             Kind::PackedAddI16x8,
             Family::PackedAddI16x8,
             &["rdi", "rsi", "rdx"],

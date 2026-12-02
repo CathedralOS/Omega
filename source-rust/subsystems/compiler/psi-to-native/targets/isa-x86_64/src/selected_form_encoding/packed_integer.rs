@@ -8,6 +8,8 @@ use super::{
 use selected_instructions::PackedShuffleFastPattern as Fast;
 use x86_64_encoding::packed_integer::Instruction as Insn;
 
+mod width_changes;
+
 struct PackedSpec {
     instructions: Vec<Insn>,
     reads: Vec<RegisterViewId>,
@@ -464,6 +466,26 @@ fn spec(
                 XMM01,
                 BINARY_MEM,
             ))
+        }
+        Kind::PackedWidenI16x4ToI32x4
+        | Kind::PackedWidenLowI16x8ToI32x4
+        | Kind::PackedWidenHighI16x8ToI32x4
+        | Kind::PackedWidenDupU8x4ToI16x8
+        | Kind::PackedNarrowI32x4ToI16x4Saturating
+        | Kind::PackedPackI32x4PairToI16x8Saturating
+        | Kind::PackedNarrowPairI16x8ToU8x16Saturating
+        | Kind::PackedRoundingShiftRightArithmeticI32x4 { .. } => {
+            width_changes::memory(physical, kind, alternative, operands)
+        }
+        Kind::PackedWidenI16x4ToI32x4Reg
+        | Kind::PackedWidenLowI16x8ToI32x4Reg
+        | Kind::PackedWidenHighI16x8ToI32x4Reg
+        | Kind::PackedWidenDupU8x4ToI16x8Reg
+        | Kind::PackedNarrowI32x4ToI16x4SaturatingReg
+        | Kind::PackedPackI32x4PairToI16x8SaturatingReg
+        | Kind::PackedNarrowPairI16x8ToU8x16SaturatingReg
+        | Kind::PackedRoundingShiftRightArithmeticI32x4Reg { .. } => {
+            width_changes::register(physical, kind, alternative, operands)
         }
         Kind::PackedTblU8x16 => {
             let [table, indices, dst] =

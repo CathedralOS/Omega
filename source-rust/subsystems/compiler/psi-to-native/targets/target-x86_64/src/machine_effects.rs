@@ -478,7 +478,6 @@ fn encoded_effects(
         | Semantic::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg
         | Semantic::PackedNarrowPairI16x8ToU8x16SaturatingReg => plain(vec![0, 1], vec![2]),
         Semantic::PackedShiftRightArithmeticI32x4Reg
-        | Semantic::PackedRoundingShiftRightArithmeticI32x4Reg
         | Semantic::PackedShiftLeftU32x4Reg
         | Semantic::PackedShiftRightLogicalU32x4Reg
         | Semantic::PackedWidenLowI16x8ToI32x4Reg
@@ -486,6 +485,11 @@ fn encoded_effects(
         | Semantic::PackedWidenI16x4ToI32x4Reg
         | Semantic::PackedWidenDupU8x4ToI16x8Reg
         | Semantic::PackedNarrowI32x4ToI16x4SaturatingReg => plain(vec![0], vec![1]),
+        Semantic::PackedRoundingShiftRightArithmeticI32x4Reg => {
+            let mut e = plain(vec![0], vec![1]);
+            e.implicit_unit_clobbers = units_of(&["xmm0", "xmm1"]);
+            e
+        }
         Semantic::ExactDivideU64 => {
             let mut effects = clobber_flags(vec![0, 1, 3], vec![2]);
             effects.implicit_unit_clobbers = units_of(&["rdx", "condition_flags"]);
@@ -684,16 +688,12 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedBitOrU8x16Reg
         | Semantic::PackedMulI32x4Reg
         | Semantic::PackedShiftRightArithmeticI32x4Reg
-        | Semantic::PackedWidenI16x4ToI32x4Reg
-        | Semantic::PackedNarrowI32x4ToI16x4SaturatingReg
         | Semantic::PackedSubI32x4Reg
         | Semantic::PackedPackI32x4PairToI16x8SaturatingReg
         | Semantic::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg
-        | Semantic::PackedNarrowPairI16x8ToU8x16SaturatingReg
-        | Semantic::PackedWidenDupU8x4ToI16x8Reg
-        | Semantic::PackedRoundingShiftRightArithmeticI32x4Reg
-        | Semantic::PackedWidenLowI16x8ToI32x4Reg
-        | Semantic::PackedWidenHighI16x8ToI32x4Reg => crate::encoder_resolved(4, Some(5)),
+        | Semantic::PackedNarrowPairI16x8ToU8x16SaturatingReg => {
+            crate::encoder_resolved(4, Some(5))
+        }
         Semantic::PackedFromGpr64ZeroExtend
         | Semantic::PackedWidenU8x8ToI16x8Reg
         | Semantic::PackedAbsI16x8Reg => Size::ExactBytes(5),
@@ -701,6 +701,14 @@ fn size(semantic: Semantic) -> Size {
         Semantic::PackedShiftRightArithmeticI16x8Reg
         | Semantic::PackedShiftLeftU32x4Reg
         | Semantic::PackedShiftRightLogicalU32x4Reg => crate::encoder_resolved(5, Some(6)),
+        Semantic::PackedWidenI16x4ToI32x4Reg => crate::encoder_resolved(5, Some(5)),
+        Semantic::PackedWidenLowI16x8ToI32x4Reg => crate::encoder_resolved(5, Some(5)),
+        Semantic::PackedWidenHighI16x8ToI32x4Reg => crate::encoder_resolved(9, Some(10)),
+        Semantic::PackedWidenDupU8x4ToI16x8Reg => crate::encoder_resolved(9, Some(10)),
+        Semantic::PackedNarrowI32x4ToI16x4SaturatingReg => crate::encoder_resolved(8, Some(10)),
+        Semantic::PackedRoundingShiftRightArithmeticI32x4Reg => {
+            crate::encoder_resolved(4, Some(23))
+        }
         Semantic::PackedTblU8x16Reg => crate::encoder_resolved(30, Some(36)),
         Semantic::PackedCopy128Reg => crate::encoder_resolved(0, Some(5)),
         Semantic::PackedShuffleI16x8Reg => crate::encoder_resolved(4, Some(10)),
