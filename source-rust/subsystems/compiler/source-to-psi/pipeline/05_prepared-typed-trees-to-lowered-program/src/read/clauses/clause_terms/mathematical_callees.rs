@@ -157,7 +157,7 @@ impl Program<'_> {
         })
     }
 
-    pub(super) fn check_executable_domain_tests(
+    pub(in crate::read::clauses) fn check_executable_domain_tests(
         &mut self,
         id: MachineId,
         scope: &ClauseScope<'_>,

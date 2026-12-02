@@ -821,7 +821,9 @@ impl<'t> Program<'t> {
                     }
                 }
                 ValueType::Record(record, _, regions) => {
-                    if crate::read::has_predicates(program.domain_theory(id, instance)?) {
+                    if open_schema {
+                        Ok(None)
+                    } else if crate::read::has_predicates(program.domain_theory(id, instance)?) {
                         let clauses = program.field_predicates(
                             id,
                             &[],

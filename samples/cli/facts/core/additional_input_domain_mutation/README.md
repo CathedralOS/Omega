@@ -5,9 +5,8 @@ promising `Before` on return. Every place starts with the same `Cell.value == 0`
 entry fact, calls the same qualified write-only update, and observes 73 afterward.
 The comparison is a runtime oracle, not a guard supplying the input fact.
 
-Parent: `DOMAIN-ACCESS-AUTHORITY` in [TASKS.md](../../../../../TASKS.md), specifically
-the ordinary validity and loan contracts required by its controlled writer.
-This row establishes the prerequisite distinction, not access-policy enforcement.
+This row establishes the ordinary validity and loan distinction required by a
+controlled writer, not access-policy enforcement.
 The governing rules are [qualified input admission](../../../../../wiki/spec/language/domains.md#declaration-and-membership),
 [mutable arguments and field defaults](../../../../../wiki/spec/language/dependent_values.md#mutable-receivers-and-declared-field-domains)
 and [write-only authority](../../../../../wiki/spec/terminal-psi/structural_access.md#write-only-authority).

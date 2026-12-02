@@ -612,7 +612,9 @@ pub(super) fn has_direct_machine_conformers(
         if let Some((_, row)) = typed.owned_conformance_realization(symbol) {
             return typed
                 .trait_machine_signature(row.requirement)
-                .is_some_and(|(owner, _)| owner.symbol == row.declaring_trait && !owner.is_boundary);
+                .is_some_and(|(owner, _)| {
+                    owner.symbol == row.declaring_trait && !owner.is_boundary
+                });
         }
         let Some([edge]) = typed.machine_trait_conformances(src_machine).as_array() else {
             return false;
@@ -650,9 +652,10 @@ fn publish_direct_machine_conformers(
             .closed_conformance_applications
             .iter()
             .any(|application| {
-                application.realization_callables.iter().any(|callable| {
-                    callable.callable == TargetMachineCallable::Machine(machine.id)
-                })
+                application
+                    .realization_callables
+                    .iter()
+                    .any(|callable| callable.callable == TargetMachineCallable::Machine(machine.id))
             })
         {
             continue;
@@ -701,14 +704,14 @@ fn publish_direct_machine_conformers(
                     continue;
                 };
                 let Some(scope) =
-                    crate::source_state::trait_definition::AppliedTraitScope::from_machine_conformance(
-                        typed,
-                        src_machine,
-                        edge,
-                    )
-                else {
-                    continue;
-                };
+                crate::source_state::trait_definition::AppliedTraitScope::from_machine_conformance(
+                    typed,
+                    src_machine,
+                    edge,
+                )
+            else {
+                continue;
+            };
                 (declaring, required, scope, src_machine.symbol)
             };
         let applied = if scope.keeps_declared_signatures(typed) {

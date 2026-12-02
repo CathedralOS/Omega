@@ -11,8 +11,7 @@ their layouts and valid representations match in both directions. The recast
 (`storage as @write Viewed`) changes the stated shape of the same storage; it
 does not copy the record or grant readable access.
 
-This row supports `DOMAIN-ACCESS-AUTHORITY` and the remaining source migration in
-Build-owned target selection in `TASKS.md`. The target-body example uses one
+The target-body example uses one
 `SelectedOverwrite` requirement and four ordinary checked implementations.
 Explicit Build rows choose an implementation for each target. The selected body
 performs the same recast and store as before; selection grants no extra access.

@@ -2,7 +2,6 @@
 
 Fact: an exact permitted Stable field operation writes its original storage.
 
-Owning migration: **DOMAIN-ACCESS-AUTHORITY** in [TASKS.md](../../../../../TASKS.md).
 This row exercises qualified access-view transport. A borrowed arrival
 retains its original backing, storage projection, access and established domain
 interpretation together. Every incoming path must justify the same interpretation

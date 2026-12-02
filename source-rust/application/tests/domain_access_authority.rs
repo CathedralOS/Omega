@@ -184,10 +184,7 @@ machine main() {}
 
     for (label, source) in negatives {
         let (out, report) = check_source(source);
-        assert!(
-            !out.status.success(),
-            "{label} must be rejected:\n{report}"
-        );
+        assert!(!out.status.success(), "{label} must be rejected:\n{report}");
         assert!(
             !report.contains("not supported yet"),
             "{label} must be a definite rejection, not unserved:\n{report}"

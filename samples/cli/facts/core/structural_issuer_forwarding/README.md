@@ -2,7 +2,7 @@
 
 An exact issuer establishes Token::Issued, and forwarding preserves it for consumption.
 
-This row belongs to **DOMAIN-ISSUER-ROUTES**. An explicitly selected named
+An explicitly selected named
 implementation supplies `Issuer::issue`; a generic evidence binder, forwarding
 wrapper and consumer carry its structural result. The consumer requires
 `Issued` before reading the payload. Its later equality guard checks the runtime

@@ -10,8 +10,8 @@ This is a prerequisite repair for filesystem platform services: the private
 Windows buffer-transfer leaf needs an explicit, privately issued synchronous
 handle classification. These programs test ordinary scalar predicate evidence,
 not the truth of Windows mode bits or foreign completion/lifetime promises.
-`TASKS.md`'s **DOMAIN-ISSUER-ROUTES** names this row's checked scalar result
-transport as the behavior its ordinary/boundary call lowering must preserve.
+Ordinary and boundary call lowering must preserve this checked scalar result
+transport.
 
 The places are [local](local/main.omg), [field](field/main.omg),
 [parameter](parameter/main.omg), [call result](call_result/main.omg), [match

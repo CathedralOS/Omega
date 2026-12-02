@@ -632,7 +632,7 @@ fn retain_intrinsic_application(
     intrinsic: crate::declaration_selection::AuthoredDeclarationSelectionIntrinsic,
 ) -> Result<(), Diagnostic> {
     let span = program.expression_table.source_span(handle);
-    let occurrences = program
+    let mut occurrences = program
         .expression_table
         .authored_selection_occurrences(handle)
         .filter(|occurrence| {
@@ -642,6 +642,21 @@ fn retain_intrinsic_application(
                 .is_some_and(|row| row.kind() == Kind::Operator && row.source_span() == span)
         })
         .collect::<Vec<_>>();
+    // An expanded domain membership (`7u32 in AtMost::<10u32>`) rewrites the
+    // outer node's span to the membership test while retaining the predicate's
+    // own unique `Kind::Operator` selection on the same handle.
+    if occurrences.is_empty() {
+        occurrences = program
+            .expression_table
+            .authored_selection_occurrences(handle)
+            .filter(|occurrence| {
+                program
+                    .authored_declaration_selections()
+                    .get(*occurrence)
+                    .is_some_and(|row| row.kind() == Kind::Operator)
+            })
+            .collect::<Vec<_>>();
+    }
     let [occurrence] = occurrences.as_slice() else {
         return Err(
             Diagnostic::error("core operator lost its unique source selection")
