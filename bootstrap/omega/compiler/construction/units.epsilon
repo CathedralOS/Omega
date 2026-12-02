@@ -10,6 +10,7 @@ data OmegaConstructionUnit {
     case_count: i32;
     payload_count: i32;
     service_count: i32;
+    const_count: i32;
 }
 
 data OmegaConstructionDeclaration {
@@ -48,7 +49,11 @@ data OmegaConstructionDirectory {
     arrays: [OmegaConstructionArray; 49152];
     machines: [OmegaConstructionDeclaration; 4096];
     types: [OmegaConstructionDeclaration; 4096];
+    data_empty: [i32; 4096];
     services: [OmegaConstructionDeclaration; 4096];
+    service_kinds: [i32; 4096];
+    service_starts: [i32; 4096];
+    consts: [OmegaConstructionDeclaration; 4096];
     units: [OmegaConstructionUnit; 513];
     total: OmegaConstructionUnit;
     active: i32;
@@ -86,6 +91,7 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
     self.construction.total.case_count = 0;
     self.construction.total.payload_count = 0;
     self.construction.total.service_count = 0;
+    self.construction.total.const_count = 0;
     self.construction.pooled_fits = 1;
     self.construction.ineligible_coordinate = -1;
     self.construction.pooled_roots = 0;
@@ -189,13 +195,14 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
         // Lifetime arguments refer to their owner's binder spans in the pooled syntax tables.
         transition (eligible == 1) && (self.parser.first_data_lifetime < 0) &&
             (self.parser.root_count == self.parser.machine_count + self.parser.use_count +
-                self.parser.data_count + self.parser.boundary_trait_count) &&
+                self.parser.data_count + self.parser.boundary_trait_count + self.parser.const_count) &&
             (self.parser.data_count <= 4096 - self.construction.total.data_count) &&
             (self.parser.data_member_count <= 16384 - self.construction.total.field_count - self.construction.total.case_count) &&
             (self.parser.data_payload_field_count <= 16384 - self.construction.total.payload_count) &&
             (self.parser.machine_count <= 4096 - self.construction.total.machine_count) &&
             (self.parser.machine_state_count <= 16384 - self.construction.total.state_count) &&
-            (self.parser.boundary_trait_count <= 4096 - self.construction.total.service_count) {
+            (self.parser.boundary_trait_count <= 4096 - self.construction.total.service_count) &&
+            (self.parser.const_count <= 4096 - self.construction.total.const_count) {
             true -> service_item(unit, 0)
             _ -> mark_ineligible(unit, self.parser.sources.units[unit].start)
         }
@@ -203,20 +210,41 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
     machine service_item(unit: i32, index: i32) {
         transition index < self.parser.boundary_trait_count {
             true -> service_shape(unit, index, self.parser.boundary_traits[index])
-            _ -> data_item(unit, 0)
+            _ -> const_item(unit, 0)
         }
     }
     machine service_shape(unit: i32, index: i32, row: OmegaBoundaryTraitSyntax) {
-        transition row.requirement_count == 0 {
-            true -> retain_service(unit, index, self.construction.total.service_count + index, row)
+        transition row.requirement_count {
+            0 -> retain_service(unit, index, self.construction.total.service_count + index, row, 0)
+            1 -> retain_service(unit, index, self.construction.total.service_count + index, row, 1)
+            _ -> console_service_shape(unit, index, row)
+        }
+    }
+    machine console_service_shape(unit: i32, index: i32, row: OmegaBoundaryTraitSyntax) {
+        transition (row.is_public == 1) && (self.span_equals(source, row.name.start, row.name.end, "Console") == 1) {
+            true -> retain_service(unit, index, self.construction.total.service_count + index, row, 2)
             _ -> mark_ineligible(unit, row.boundary_keyword.start)
         }
     }
-    machine retain_service(unit: i32, index: i32, global: i32, row: OmegaBoundaryTraitSyntax) {
+    machine retain_service(unit: i32, index: i32, global: i32, row: OmegaBoundaryTraitSyntax, kind: i32) {
         self.construction.services[global].name = row.name;
         self.construction.services[global].unit = unit;
         self.construction.services[global].is_public = row.is_public;
+        self.construction.service_kinds[global] = kind;
+        self.construction.service_starts[global] = row.boundary_keyword.start;
         transition true { true -> service_item(unit, index + 1) }
+    }
+    machine const_item(unit: i32, index: i32) {
+        transition index < self.parser.const_count {
+            true -> retain_const(unit, index, self.construction.total.const_count + index, self.parser.consts[index])
+            _ -> data_item(unit, 0)
+        }
+    }
+    machine retain_const(unit: i32, index: i32, global: i32, row: OmegaConstSyntax) {
+        self.construction.consts[global].name = row.name;
+        self.construction.consts[global].unit = unit;
+        self.construction.consts[global].is_public = row.is_public;
+        transition true { true -> const_item(unit, index + 1) }
     }
     // Each retained declaration has scalar or named fields. Keep its name even
     // when an earlier file's import is checked before these fields are loaded.
@@ -228,8 +256,9 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
     }
     machine data_shape(unit: i32, index: i32, row: OmegaDataSyntax) {
         // Records and sums check their predicates in the declaring file.
-        // A constrained fieldless, caseless data item still needs the pooled checker.
-        transition (row.requirement_count == 0) || (row.field_count > 0) || (row.case_count > 0) {
+        // Uninhabited records (requires false) retain their emptiness flag.
+        transition (row.requirement_count == 0) || (row.field_count > 0) || (row.case_count > 0) ||
+            (self.empty_record(row) == 1) {
             true -> retain_data(unit, index, self.construction.total.data_count + index, row)
             _ -> mark_ineligible(unit, row.start)
         }
@@ -238,6 +267,7 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
         self.construction.types[global].name = row.name;
         self.construction.types[global].unit = unit;
         self.construction.types[global].is_public = row.is_public;
+        self.construction.data_empty[global] = self.empty_record(row);
         transition true { true -> data_item(unit, index + 1) }
     }
     machine field(unit: i32, index: i32) {
@@ -380,6 +410,7 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
         self.construction.total.case_count = self.construction.total.case_count + self.parser.data_case_count;
         self.construction.total.payload_count = self.construction.total.payload_count + self.parser.data_payload_field_count;
         self.construction.total.service_count = self.construction.total.service_count + self.parser.boundary_trait_count;
+        self.construction.total.const_count = self.construction.total.const_count + self.parser.const_count;
         self.construction.total.parameter_count = self.construction.total.parameter_count + self.parser.machine_parameter_count;
         self.construction.total.root_parameters = self.construction.total.root_parameters + self.construction.unit_root_parameters;
         let nested: i32 = self.parser.machine_parameter_count - self.construction.unit_root_parameters;
@@ -423,10 +454,11 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
         self.construction.active = 1;
         self.construction.compact_parameters = self.construction.total.parameter_count > 16384;
         self.parser.root_count = self.construction.total.machine_count + self.construction.total.data_count +
-            self.construction.total.service_count;
+            self.construction.total.service_count + self.construction.total.const_count;
         self.parser.data_count = self.construction.total.data_count;
         self.parser.machine_count = self.construction.total.machine_count;
         self.parser.boundary_trait_count = self.construction.total.service_count;
+        self.parser.const_count = self.construction.total.const_count;
         transition true { true -> entry_machine(self.construction.units[self.entry_unit].machine_count) }
     }
     machine entry_machine(index: i32) {
@@ -462,13 +494,15 @@ machine OmegaScalarCompiler::load_construction_unit(@mutable self, source: @[u8]
     self.parser.data_case_count = first.case_count;
     self.parser.data_payload_field_count = first.payload_count;
     self.parser.boundary_trait_count = first.service_count;
+    self.parser.const_count = first.const_count;
     self.parser.unit_index = unit;
     self.parser.append_unit(source[0..self.parser.sources.units[unit].end], self.parser.sources.units[unit].start);
     transition (self.parser.machine_count == end.machine_count) && (self.parser.machine_state_count == end.state_count - first.state_count) &&
         (self.parser.machine_parameter_count == self.parameter_row_base(first.parameter_count) + end.parameter_count - first.parameter_count) && (self.parser.data_count == end.data_count) &&
         (self.parser.data_field_count == end.field_count) && (self.parser.data_case_count == end.case_count) &&
         (self.parser.data_payload_field_count == end.payload_count) &&
-        (self.parser.boundary_trait_count == end.service_count) {
+        (self.parser.boundary_trait_count == end.service_count) &&
+        (self.parser.const_count == end.const_count) {
         true -> machine_states(first.machine_count)
         _ -> internal()
     }
@@ -536,12 +570,15 @@ machine OmegaScalarCompiler::load_construction_unit(@mutable self, source: @[u8]
     }
 
     machine expose_signatures() {
+        self.parser.root_count = self.construction.total.machine_count + self.construction.total.data_count +
+            self.construction.total.service_count + self.construction.total.const_count + self.parser.use_count;
         self.parser.machine_count = self.construction.total.machine_count;
         self.parser.data_count = self.construction.total.data_count;
         self.parser.data_field_count = self.construction.total.field_count;
         self.parser.data_case_count = self.construction.total.case_count;
         self.parser.data_payload_field_count = self.construction.total.payload_count;
         self.parser.boundary_trait_count = self.construction.total.service_count;
+        self.parser.const_count = self.construction.total.const_count;
         transition self.construction.compact_parameters { 1 -> return _ -> all_parameters() }
     }
     machine all_parameters() { self.parser.machine_parameter_count = self.construction.total.parameter_count; }

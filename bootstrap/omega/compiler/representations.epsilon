@@ -279,6 +279,7 @@ data OmegaDeclarationKind {
     case Service;
     case BoundaryMachine;
     case Implementation;
+    case Const;
 }
 
 data OmegaRootKind {
@@ -290,11 +291,21 @@ data OmegaRootKind {
     case Implementation;
     case BoundaryMachine;
     case Trait;
+    case Const;
 }
 
 data OmegaRootSyntax {
     kind: OmegaRootKind;
     item_index: i32;
+}
+
+data OmegaConstSyntax {
+    name: OmegaRelativeSpan;
+    type_reference: i32;
+    value_expression: i32;
+    is_public: i32;
+    start: i32;
+    end: i32;
 }
 
 // The carrier and predicate handles point into the ordinary type and expression
@@ -388,6 +399,7 @@ data OmegaTypeConsumer {
     case Cast;
     case DomainCarrier;
     case TraitStaticParameter;
+    case ConstValue;
 }
 
 data OmegaTypeReferenceKind {
@@ -1045,6 +1057,10 @@ data OmegaParseDiagnosticCode {
     case RetiredTraitEvidenceBinder;
     case ExpectedInvokesBinding;
     case ClauseNotAdmitted;
+    case ExpectedConstName;
+    case ExpectedConstColon;
+    case ExpectedConstType;
+    case ExpectedConstEquals;
 }
 
 data OmegaParserResource {
@@ -1141,6 +1157,9 @@ data OmegaParser {
     // count. Failure/incomplete may leave unowned prefixes; reset invalidates
     // prior rows by zeroing counts rather than clearing arrays.
     roots: [OmegaRootSyntax; 4096];
+    consts: [OmegaConstSyntax; 4096];
+    const_count: i32;
+    parsing_const: i32;
     domains: [OmegaDomainSyntax; 4096];
     domain_count: i32;
     // Each trait is one root. Each requirement name consumes a path member.
@@ -1483,6 +1502,7 @@ data OmegaParser {
     stream_boundary_trait_count: i32;
     stream_ordinary_trait_count: i32;
     stream_domain_count: i32;
+    stream_const_count: i32;
     stream_implementation_count: i32;
     stream_boundary_machine_count: i32;
     stream_member_count: i32;
