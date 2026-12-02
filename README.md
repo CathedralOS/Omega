@@ -33,7 +33,7 @@ design is ahead of its implementation; native support is not finished. ([Contrib
   <img alt="Part I — Language Overview" src="wiki/assets/readme/part-overview-dark.svg#gh-dark-mode-only" width="900"><img alt="Part I — Language Overview" src="wiki/assets/readme/part-overview-light.svg#gh-light-mode-only" width="900">
 </p>
 
-### Failures Omega addresses
+### <img src="wiki/assets/readme/sec-variant-a-sigil-dark.svg#gh-dark-mode-only" width="20" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-variant-a-sigil-light.svg#gh-light-mode-only" width="20" align="absmiddle" alt="">&nbsp; Failures Omega addresses
 
 These are design guarantees, within the stated trust boundaries:
 
@@ -54,7 +54,7 @@ These guarantees rely on the contracts of external code and hardware. Calling
 from Omega does not make safe a foreign function that lies about its memory
 access, or an OS that breaks its contract.
 
-### Machines
+### <img src="wiki/assets/readme/sec-variant-a-sigil-dark.svg#gh-dark-mode-only" width="20" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-variant-a-sigil-light.svg#gh-light-mode-only" width="20" align="absmiddle" alt="">&nbsp; Machines
 
 A machine defines behavior, its inputs, and its contract. It can look like an
 ordinary function, but its contract is checked across calls. Here division may
@@ -109,7 +109,7 @@ tail loops carry values and ownership without growing the call stack.
 [Machines](wiki/language_guide/chapter_3_machines.md)
 [Nested machines and transitions](wiki/language_guide/chapter_4_nested_machines_transitions.md)
 
-### Data
+### <img src="wiki/assets/readme/sec-variant-a-sigil-dark.svg#gh-dark-mode-only" width="20" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-variant-a-sigil-light.svg#gh-light-mode-only" width="20" align="absmiddle" alt="">&nbsp; Data
 
 The `data` keyword is the only way to describe data in Omega. A declaration
 holds fields or cases, never both. Common fields belong in a record holding
@@ -154,7 +154,7 @@ Nesting `Operation` scopes its name; the `op` field stores its value. See
 [data decomposition](wiki/spec/language/patterns.md#data-and-case-decomposition)
 and [irrefutable bindings](wiki/spec/language/patterns.md#irrefutable-data-bindings).
 
-### Domains and invariants
+### <img src="wiki/assets/readme/sec-variant-b-lancet-dark.svg#gh-dark-mode-only" width="18" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-variant-b-lancet-light.svg#gh-light-mode-only" width="18" align="absmiddle" alt="">&nbsp; Domains and invariants
 
 The data declaration's `requires` keeps every valid player's health
 between 0 and 100. Named domains describe further facts: a player may respawn only
@@ -210,7 +210,7 @@ implementation.
 [Invariant windows](wiki/language_guide/chapter_11_invariant_windows.md) ·
 [Mathematical proofs](wiki/language_guide/chapter_10_compile_time_proofs.md)
 
-### Advanced Data
+### <img src="wiki/assets/readme/sec-variant-b-lancet-dark.svg#gh-dark-mode-only" width="18" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-variant-b-lancet-light.svg#gh-light-mode-only" width="18" align="absmiddle" alt="">&nbsp; Advanced Data
 
 Suppose commands are sent as data. GetUser should produce a User, CountUsers a u64, and DeleteUser a bool indicating whether a user was deleted. A more complex declaration adds common metadata, stable identities for serialization, and GADT (generalized algebraic data type) constraints tying each command to its result type:
 
@@ -278,7 +278,7 @@ let user_c: CLayout<User>;
 The numbered Command schema with its nested sum is not automatically eligible for that C-record policy. A library can instead encode it as protobuf using explicit byte storage and checked encode and decode operations; variable-length encoding is not just a fixed C-style layout.
 [Layouts](wiki/spec/layouts/plans.md) · [Codecs](wiki/spec/layouts/codecs.md)
 
-### Reach Reporting
+### <img src="wiki/assets/readme/sec-variant-b-lancet-dark.svg#gh-dark-mode-only" width="18" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-variant-b-lancet-light.svg#gh-light-mode-only" width="18" align="absmiddle" alt="">&nbsp; Reach Reporting
 
 A save-game operation needs to write its supplied file. It does not need to
 upload the save or launch another process:
@@ -306,6 +306,7 @@ operation always blocks or suspends on every normal path, while omitting them
 promises neither happens. Neither grants extra service access.
 
 ### Trust Boundaries
+<p align="left"><img src="wiki/assets/readme/sec-variant-c-rule-dark.svg#gh-dark-mode-only" width="900" alt=""><img src="wiki/assets/readme/sec-variant-c-rule-light.svg#gh-light-mode-only" width="900" alt=""></p>
 
 Omega can check calls into a foreign library, but it cannot prove that the
 library obeys its declared contract.
@@ -356,6 +357,7 @@ See [foreign bindings](wiki/spec/build/foreign_bindings.md#build-owned-native-bi
 and [reach contracts](wiki/spec/language/effects.md).
 
 ### Checked Inline Assembly
+<p align="left"><img src="wiki/assets/readme/sec-variant-c-rule-dark.svg#gh-dark-mode-only" width="900" alt=""><img src="wiki/assets/readme/sec-variant-c-rule-light.svg#gh-light-mode-only" width="900" alt=""></p>
 
 Omega supports checkable inline assembly. You may only write assembly that the
 compiler can prove is safe.
@@ -407,6 +409,7 @@ leaves an unproved memory access.
 clobbers are inferred.
 
 ### Hardware access
+<p align="left"><img src="wiki/assets/readme/sec-variant-c-rule-dark.svg#gh-dark-mode-only" width="900" alt=""><img src="wiki/assets/readme/sec-variant-c-rule-light.svg#gh-light-mode-only" width="900" alt=""></p>
 
 Memory of the same size does not always allow the same operations.
 Assume the platform's `DeviceRegisters` domain selects a policy for a
@@ -469,7 +472,8 @@ and [provider selection under build policy](wiki/language_guide/chapter_19_capab
   <img alt="Part II — Libraries &amp; Orchestration" src="wiki/assets/readme/part-libraries-dark.svg#gh-dark-mode-only" width="900"><img alt="Part II — Libraries &amp; Orchestration" src="wiki/assets/readme/part-libraries-light.svg#gh-light-mode-only" width="900">
 </p>
 
-### Fleet orchestration
+<a id="fleet-orchestration"></a>
+<p align="left"><img alt="Fleet orchestration" src="wiki/assets/readme/sec-variant-d-fleet-dark.svg#gh-dark-mode-only" width="900"><img alt="Fleet orchestration" src="wiki/assets/readme/sec-variant-d-fleet-light.svg#gh-light-mode-only" width="900"></p>
 
 Since an Omega Application can use the compiler as a library, a normal Omega app can orchestrate complex multi-binary build flows.
 
@@ -529,7 +533,8 @@ development hosts.
 Code kept for reference or piecemeal migration lives in the repository-root
 `_recycling/` directory, organized by its former owner. [Archive index](_recycling/README.md)
 
-### Explore
+<a id="explore"></a>
+<p align="left"><img alt="Explore" src="wiki/assets/readme/sec-variant-d-explore-dark.svg#gh-dark-mode-only" width="900"><img alt="Explore" src="wiki/assets/readme/sec-variant-d-explore-light.svg#gh-light-mode-only" width="900"></p>
 
 | If you want to… | Start here |
 | --- | --- |

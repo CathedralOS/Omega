@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="14" viewBox="0 0 900 14" role="img" aria-hidden="true">
+  <defs>
+    <linearGradient id="sc-l-stone-fade" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#87755e" stop-opacity="0.9"/>
+      <stop offset="35%" stop-color="#87755e" stop-opacity="0.55"/>
+      <stop offset="78%" stop-color="#87755e" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#87755e" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="sc-l-gold-fade" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#c98218" stop-opacity="0.92"/>
+      <stop offset="18%" stop-color="#c98218" stop-opacity="0.65"/>
+      <stop offset="52%" stop-color="#78480a" stop-opacity="0.15"/>
+      <stop offset="100%" stop-color="#78480a" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="sc-l-amber" cx="50%" cy="38%" r="68%">
+      <stop offset="0%" stop-color="#fff9de"/>
+      <stop offset="52%" stop-color="#ffe494"/>
+      <stop offset="100%" stop-color="#78480a"/>
+    </radialGradient>
+    <radialGradient id="sc-l-emerald" cx="50%" cy="40%" r="65%">
+      <stop offset="0%" stop-color="#8ad9bb"/>
+      <stop offset="100%" stop-color="#1b5947"/>
+    </radialGradient>
+  </defs>
+  <!-- Left-anchored sandstone + gold hairline rule -->
+  <line x1="20" y1="6.2" x2="880" y2="6.2" stroke="url(#sc-l-stone-fade)" stroke-width="1.0"/>
+  <line x1="20" y1="8.8" x2="620" y2="8.8" stroke="url(#sc-l-gold-fade)" stroke-width="0.75"/>
+  <!-- Left stained-glass clasp -->
+  <polygon points="8,1.6 15.2,7 8,12.4 0.8,7" fill="url(#sc-l-emerald)" stroke="#87755e" stroke-width="0.85"/>
+  <polygon points="8,4.0 11.4,7 8,10.0 4.6,7" fill="url(#sc-l-amber)" stroke="#423a31" stroke-width="0.65"/>
+  <!-- Small secondary bead -->
+  <polygon points="22,5.0 24.4,7 22,9.0 19.6,7" fill="#c98218" opacity="0.85"/>
+</svg>

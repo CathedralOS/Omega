@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" role="img" aria-hidden="true">
+  <defs>
+    <radialGradient id="sa-d-cobalt" cx="45%" cy="38%" r="65%">
+      <stop offset="0%" stop-color="#5591ff"/>
+      <stop offset="50%" stop-color="#2c5ec4"/>
+      <stop offset="100%" stop-color="#0b1a47"/>
+    </radialGradient>
+    <radialGradient id="sa-d-amber" cx="45%" cy="35%" r="68%">
+      <stop offset="0%" stop-color="#fff2c6"/>
+      <stop offset="50%" stop-color="#ffd98a"/>
+      <stop offset="88%" stop-color="#e09f3e"/>
+      <stop offset="100%" stop-color="#9e6218"/>
+    </radialGradient>
+    <linearGradient id="sa-d-stone" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#2b374c"/>
+      <stop offset="100%" stop-color="#141923"/>
+    </linearGradient>
+  </defs>
+  <!-- Outer stone bezel diamond -->
+  <polygon points="12,1.2 22.8,12 12,22.8 1.2,12" fill="url(#sa-d-stone)" stroke="#4e607d" stroke-width="1.0"/>
+  <!-- Sapphire stained-glass surround -->
+  <polygon points="12,3.4 20.6,12 12,20.6 3.4,12" fill="url(#sa-d-cobalt)" stroke="#090c12" stroke-width="1.0"/>
+  <!-- Leadwork crosshairs -->
+  <line x1="12" y1="3.4" x2="12" y2="20.6" stroke="#090c12" stroke-width="0.9"/>
+  <line x1="3.4" y1="12" x2="20.6" y2="12" stroke="#090c12" stroke-width="0.9"/>
+  <!-- Glass sheen -->
+  <polygon points="12,3.8 16.5,8.3 7.5,15.2 3.8,12" fill="#ffffff" opacity="0.14"/>
+  <!-- Central amber jewel -->
+  <polygon points="12,7.2 16.8,12 12,16.8 7.2,12" fill="url(#sa-d-amber)" stroke="#090c12" stroke-width="0.95"/>
+  <polygon points="12,8.4 14.2,12 12,13.6 9.8,12" fill="#fff9e2" opacity="0.55"/>
+</svg>

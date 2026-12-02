@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="42" viewBox="0 0 900 42" role="img" aria-label="Explore">
+  <defs>
+    <linearGradient id="sd-ex-l-stone" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ebe2d1"/>
+      <stop offset="55%" stop-color="#dcd1be"/>
+      <stop offset="100%" stop-color="#c9baa3"/>
+    </linearGradient>
+    <linearGradient id="sd-ex-l-rule" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#87755e" stop-opacity="0.85"/>
+      <stop offset="55%" stop-color="#87755e" stop-opacity="0.4"/>
+      <stop offset="100%" stop-color="#87755e" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="sd-ex-l-gold" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#c98218" stop-opacity="0.9"/>
+      <stop offset="28%" stop-color="#c98218" stop-opacity="0.6"/>
+      <stop offset="72%" stop-color="#78480a" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#78480a" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="sd-ex-l-emerald" cx="50%" cy="38%" r="65%">
+      <stop offset="0%" stop-color="#b8ebd6"/>
+      <stop offset="50%" stop-color="#5db898"/>
+      <stop offset="100%" stop-color="#1b5947"/>
+    </radialGradient>
+    <radialGradient id="sd-ex-l-amber" cx="50%" cy="38%" r="68%">
+      <stop offset="0%" stop-color="#fff9de"/>
+      <stop offset="52%" stop-color="#ffe494"/>
+      <stop offset="100%" stop-color="#78480a"/>
+    </radialGradient>
+  </defs>
+  <style>.h { font-family: Georgia, 'Palatino Linotype', serif; }</style>
+  <!-- Bottom cornice lines fading right -->
+  <line x1="2" y1="35" x2="896" y2="35" stroke="url(#sd-ex-l-rule)" stroke-width="1.0"/>
+  <line x1="2" y1="38.2" x2="720" y2="38.2" stroke="url(#sd-ex-l-gold)" stroke-width="0.75"/>
+  <!-- Left-aligned beveled sandstone plinth -->
+  <path d="M 2 35 L 2 8 L 154 8 C 172 8 178 35 200 35 Z"
+        fill="url(#sd-ex-l-stone)" stroke="#87755e" stroke-width="0.95"/>
+  <path d="M 5 35 L 5 11 L 152 11 C 168 11 174 35 192 35"
+        fill="none" stroke="#c98218" stroke-width="0.65" opacity="0.6"/>
+  <!-- Miniature emerald keystone on left -->
+  <path d="M 14 31 L 14 21 C 14 15.8 18 12.6 21.5 11.2 C 25 12.6 29 15.8 29 21 L 29 31 Z"
+        fill="url(#sd-ex-l-emerald)" stroke="#423a31" stroke-width="0.95"/>
+  <polygon points="21.5,15.4 24.3,19.4 21.5,23.4 18.7,19.4"
+           fill="url(#sd-ex-l-amber)" stroke="#423a31" stroke-width="0.7"/>
+  <!-- Left-aligned serif title -->
+  <text x="41" y="27.2" class="h" font-size="16" font-weight="600" letter-spacing="0.8" fill="#1f1912">Explore</text>
+</svg>
