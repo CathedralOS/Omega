@@ -29,6 +29,7 @@ use storage::ScalarArrayStorage;
 pub struct TerminalScalarArrayValue {
     pub(crate) storage_identity: Option<u64>,
     pub qualifications: Vec<semantic_vocabulary::StructuralDomainId>,
+    pub projected_qualifications: Vec<terminal_psi::StructuralPathQualification>,
     pub structural_type: StructuralTypeId,
     elements: Arc<ScalarArrayStorage<TerminalScalarValue>>,
 }
@@ -54,6 +55,7 @@ impl TerminalScalarArrayValue {
         Ok(Self {
             storage_identity: None,
             qualifications,
+            projected_qualifications: Vec::new(),
             structural_type,
             elements: Arc::new(ScalarArrayStorage::collect(count, values, account)?),
         })
@@ -67,6 +69,7 @@ impl TerminalScalarArrayValue {
         Ok(PackedScalarArrayValue {
             storage_identity: self.storage_identity,
             qualifications: self.qualifications,
+            projected_qualifications: self.projected_qualifications,
             structural_type: self.structural_type,
             elements: Rc::new(storage.into_cells()?),
         })
@@ -77,6 +80,7 @@ impl TerminalScalarArrayValue {
 pub(crate) struct PackedScalarArrayValue {
     pub(crate) storage_identity: Option<u64>,
     pub qualifications: Vec<semantic_vocabulary::StructuralDomainId>,
+    pub projected_qualifications: Vec<terminal_psi::StructuralPathQualification>,
     pub structural_type: StructuralTypeId,
     elements: Rc<ScalarArrayStorage<ScalarCell>>,
 }
@@ -183,6 +187,7 @@ impl PackedScalarArrayValue {
         Ok(Self {
             storage_identity: None,
             qualifications,
+            projected_qualifications: Vec::new(),
             structural_type,
             elements: Rc::new(ScalarArrayStorage::collect(
                 count,
@@ -196,6 +201,7 @@ impl PackedScalarArrayValue {
         Ok(TerminalScalarArrayValue {
             storage_identity: None,
             qualifications: self.qualifications.clone(),
+            projected_qualifications: self.projected_qualifications.clone(),
             structural_type: self.structural_type,
             elements: Arc::new(self.elements.observe()?),
         })
@@ -226,7 +232,6 @@ impl TerminalExecution<'_> {
         if parameter.access != StructuralAccess::Owned
             || argument.access != StructuralAccess::Owned
             || parameter.multiplicity != StructuralMultiplicity::Unrestricted
-            || !parameter.projected_qualifications.is_empty()
             || machine
                 .entry_claims
                 .iter()
@@ -241,6 +246,7 @@ impl TerminalExecution<'_> {
         let mut snapshot = self.scalar_array_snapshot(argument, parameter.structural_type)?;
         self.validate_scalar_array_qualifications(&snapshot, &parameter.qualifications)?;
         snapshot.qualifications = parameter.qualifications.clone();
+        snapshot.projected_qualifications = parameter.projected_qualifications.clone();
         Ok(snapshot)
     }
 
@@ -1216,7 +1222,6 @@ impl TerminalExecution<'_> {
         )
         .ok_or(malformed())?;
         if result.multiplicity != StructuralMultiplicity::Unrestricted
-            || !result.projected_qualifications.is_empty()
             || !result.claims.is_empty()
             || !result.qualification_establishments.is_empty()
             || u64::try_from(elements.len()).ok() != Some(count)
@@ -1232,13 +1237,14 @@ impl TerminalExecution<'_> {
             }
             Ok(value)
         });
-        let snapshot = TerminalScalarArrayValue::collect(
+        let mut snapshot = TerminalScalarArrayValue::collect(
             result.structural_type,
             result.qualifications.clone(),
             count,
             contents,
             self.account.as_ref(),
         )?;
+        snapshot.projected_qualifications = result.projected_qualifications.clone();
         self.validate_scalar_array_qualifications(&snapshot, &result.qualifications)?;
         self.scalar_array_values.publish(result.place, snapshot)?;
         Ok(())

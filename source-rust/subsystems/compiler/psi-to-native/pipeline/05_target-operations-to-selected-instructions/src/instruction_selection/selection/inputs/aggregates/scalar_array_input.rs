@@ -20,7 +20,6 @@ pub(crate) fn storage<'a>(
     if row.result.is_some()
         || result.multiplicity != terminal_psi::StructuralMultiplicity::Unrestricted
         || !result.claims.is_empty()
-        || !result.projected_qualifications.is_empty()
         || !storage.matches(
             result.structural_type,
             source.geometry().shape(result.structural_type).ok()?,

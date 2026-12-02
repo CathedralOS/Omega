@@ -812,6 +812,81 @@ pub(super) fn validate_machine(
                         "primitive local does not preserve its initializer's exact domains",
                     )?;
                 }
+                OperationKind::EstablishScalarArray { elements } => {
+                    let Some(carrier) = result_type else {
+                        return malformed(id, "scalar array has no declared result carrier");
+                    };
+                    let mut depth = 0usize;
+                    let mut current = carrier;
+                    while let Some(declaration) = module.structural_type(current) {
+                        match declaration.shape {
+                            StructuralTypeShape::FixedArray { element, .. } => {
+                                depth += 1;
+                                current = element;
+                            }
+                            _ => break,
+                        }
+                    }
+                    let path = vec![StructuralPathSegment::AllElements; depth];
+                    let Some(first) = elements.first() else {
+                        if !produced.is_empty() {
+                            return malformed(
+                                id,
+                                "an empty scalar array cannot establish a declared domain",
+                            );
+                        }
+                        continue;
+                    };
+                    let Some(first_source) = crate::scalar_qualifications::values(machine)
+                        .find(|declaration| declaration.id == *first)
+                    else {
+                        return malformed(
+                            id,
+                            "scalar array element lost its exact SSA declaration",
+                        );
+                    };
+                    let Some(expected_domains) = crate::primitive_scalar_memberships(
+                        module.types.structural_types.iter(),
+                        module.types.structural_domains.iter(),
+                        &module.types.scalar_qualifications,
+                        current,
+                        first_source,
+                    ) else {
+                        return malformed(
+                            id,
+                            "scalar array element lost its exact scalar membership correspondence",
+                        );
+                    };
+                    for element in &elements[1..] {
+                        let Some(source) = crate::scalar_qualifications::values(machine)
+                            .find(|declaration| declaration.id == *element)
+                        else {
+                            return malformed(
+                                id,
+                                "scalar array element lost its exact SSA declaration",
+                            );
+                        };
+                        if source.qualifications != first_source.qualifications {
+                            return malformed(
+                                id,
+                                "scalar array elements do not share one exact qualification set",
+                            );
+                        }
+                    }
+                    let projected: Vec<_> = expected_domains
+                        .into_iter()
+                        .map(|domain| StructuralPathQualification {
+                            path: path.clone(),
+                            domain,
+                        })
+                        .collect();
+                    require_exact(
+                        &places,
+                        &Memberships::of(&[], &projected),
+                        &produced,
+                        "scalar array does not preserve its elements' exact domains",
+                    )?;
+                }
                 OperationKind::EstablishZeroedStructural {} => {
                     let carrier = result_type.ok_or(StructuralQualificationError {
                         violation: None,

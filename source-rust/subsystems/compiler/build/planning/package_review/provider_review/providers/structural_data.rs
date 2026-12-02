@@ -194,16 +194,39 @@ pub(super) fn field_domains_retained(
     reference: TypeReferenceHandle,
     private_owner: Option<PackageKeyIdentity>,
 ) -> bool {
-    if !published.is_empty() {
-        if !reference.is_valid() {
+    let table = &accepted.source().type_reference_table;
+    let peeled_reference = if reference.is_valid() {
+        let mut current = table.unconstrained_type_reference(reference);
+        if let TypeReferenceNode::Reference { referee, .. } = table.type_reference(current) {
+            current = table.unconstrained_type_reference(*referee);
+        }
+        Some(current)
+    } else {
+        None
+    };
+    let root_shape = accepted
+        .module()
+        .structural_type(root)
+        .map(|declaration| &declaration.shape);
+    let array_root =
+        peeled_reference.and_then(
+            |current| match (root_shape?, table.type_reference(current)) {
+                (
+                    StructuralTypeShape::FixedArray { element, .. },
+                    TypeReferenceNode::FixedArray { element_type, .. },
+                )
+                | (
+                    StructuralTypeShape::ElementView { element, .. },
+                    TypeReferenceNode::Slice { element_type },
+                ) => Some((*element, *element_type)),
+                _ => None,
+            },
+        );
+    if !published.is_empty() && array_root.is_none() {
+        let Some(current) = peeled_reference else {
             return false;
-        }
-        let table = &accepted.source().type_reference_table;
-        let mut reference = table.unconstrained_type_reference(reference);
-        if let TypeReferenceNode::Reference { referee, .. } = table.type_reference(reference) {
-            reference = table.unconstrained_type_reference(*referee);
-        }
-        if declared_data(accepted, root, reference).is_none() {
+        };
+        if declared_data(accepted, root, current).is_none() {
             return false;
         }
     }
@@ -229,7 +252,13 @@ pub(super) fn field_domains_retained(
         active: IdSet::new(),
         empty: IdSet::new(),
     };
-    fields.check_record(root).is_some() && fields.pending.is_empty()
+    let checked = if let Some((element, element_type)) = array_root {
+        fields.path.push(StructuralPathSegment::AllElements);
+        fields.check_field(element, element_type, &[])
+    } else {
+        fields.check_record(root)
+    };
+    checked.is_some() && fields.pending.is_empty()
 }
 
 struct FieldDomains<'a> {
@@ -366,7 +395,10 @@ impl FieldDomains<'_> {
             }
         }
         let shape = &module.structural_type(storage)?.shape;
-        if matches!(shape, StructuralTypeShape::PrimitiveScalar(_)) {
+        if matches!(shape, StructuralTypeShape::PrimitiveScalar(_))
+            && !terminal_semantics::scalar_qualifications::primitive_qualifications(module, storage)
+                .is_empty()
+        {
             // Scalar predicates are accounted for with the primitive storage.
             return Some(());
         }
@@ -383,6 +415,9 @@ impl FieldDomains<'_> {
             self.pending
                 .remove(&(self.path.clone(), coordinate))
                 .then_some(())?;
+        }
+        if matches!(shape, StructuralTypeShape::PrimitiveScalar(_)) {
+            return Some(());
         }
         match (shape, table.type_reference(reference)) {
             (

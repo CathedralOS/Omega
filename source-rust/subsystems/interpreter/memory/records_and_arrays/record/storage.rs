@@ -53,7 +53,7 @@ impl<'execution> ConstructorValue<'execution> {
             let (qualifications, projected_qualifications) =
                 terminal_psi::StructuralPathQualification::select(
                     &array.qualifications,
-                    &[],
+                    &array.projected_qualifications,
                     &argument.path,
                 );
             return Ok(Self::PackedScalars {
