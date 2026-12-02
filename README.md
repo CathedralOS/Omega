@@ -33,7 +33,7 @@ design is ahead of its implementation; native support is not finished. ([Contrib
   <img alt="Part I — Language Overview" src="wiki/assets/readme/part-overview-dark.svg#gh-dark-mode-only" width="900"><img alt="Part I — Language Overview" src="wiki/assets/readme/part-overview-light.svg#gh-light-mode-only" width="900">
 </p>
 
-### <img src="wiki/assets/readme/sec-sigil-dark.svg#gh-dark-mode-only" width="20" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-sigil-light.svg#gh-light-mode-only" width="20" align="absmiddle" alt="">&nbsp; Failures Omega addresses &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
+### Failures Omega addresses &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
 
 These are design guarantees, within the stated trust boundaries:
 
@@ -54,7 +54,7 @@ These guarantees rely on the contracts of external code and hardware. Calling
 from Omega does not make safe a foreign function that lies about its memory
 access, or an OS that breaks its contract.
 
-### <img src="wiki/assets/readme/sec-sigil-dark.svg#gh-dark-mode-only" width="20" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-sigil-light.svg#gh-light-mode-only" width="20" align="absmiddle" alt="">&nbsp; Machines &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
+### Machines &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
 
 A machine defines behavior, its inputs, and its contract. It can look like an
 ordinary function, but its contract is checked across calls. Here division may
@@ -109,7 +109,7 @@ tail loops carry values and ownership without growing the call stack.
 [Machines](wiki/language_guide/chapter_3_machines.md)
 [Nested machines and transitions](wiki/language_guide/chapter_4_nested_machines_transitions.md)
 
-### <img src="wiki/assets/readme/sec-sigil-dark.svg#gh-dark-mode-only" width="20" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-sigil-light.svg#gh-light-mode-only" width="20" align="absmiddle" alt="">&nbsp; Data &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
+### Data &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
 
 The `data` keyword is the only way to describe data in Omega. A declaration
 holds fields or cases, never both. Common fields belong in a record holding
@@ -154,7 +154,7 @@ Nesting `Operation` scopes its name; the `op` field stores its value. See
 [data decomposition](wiki/spec/language/patterns.md#data-and-case-decomposition)
 and [irrefutable bindings](wiki/spec/language/patterns.md#irrefutable-data-bindings).
 
-### <img src="wiki/assets/readme/sec-sigil-dark.svg#gh-dark-mode-only" width="20" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-sigil-light.svg#gh-light-mode-only" width="20" align="absmiddle" alt="">&nbsp; Domains and invariants &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
+### Domains and invariants &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
 
 The data declaration's `requires` keeps every valid player's health
 between 0 and 100. Named domains describe further facts: a player may respawn only
@@ -210,7 +210,7 @@ implementation.
 [Invariant windows](wiki/language_guide/chapter_11_invariant_windows.md) ·
 [Mathematical proofs](wiki/language_guide/chapter_10_compile_time_proofs.md)
 
-### <img src="wiki/assets/readme/sec-sigil-dark.svg#gh-dark-mode-only" width="20" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-sigil-light.svg#gh-light-mode-only" width="20" align="absmiddle" alt="">&nbsp; Advanced Data &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
+### Advanced Data &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
 
 Suppose commands are sent as data. GetUser should produce a User, CountUsers a u64, and DeleteUser a bool indicating whether a user was deleted. A more complex declaration adds common metadata, stable identities for serialization, and GADT (generalized algebraic data type) constraints tying each command to its result type:
 
@@ -278,7 +278,7 @@ let user_c: CLayout<User>;
 The numbered Command schema with its nested sum is not automatically eligible for that C-record policy. A library can instead encode it as protobuf using explicit byte storage and checked encode and decode operations; variable-length encoding is not just a fixed C-style layout.
 [Layouts](wiki/spec/layouts/plans.md) · [Codecs](wiki/spec/layouts/codecs.md)
 
-### <img src="wiki/assets/readme/sec-sigil-dark.svg#gh-dark-mode-only" width="20" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-sigil-light.svg#gh-light-mode-only" width="20" align="absmiddle" alt="">&nbsp; Reach Reporting &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
+### Reach Reporting &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
 
 A save-game operation needs to write its supplied file. It does not need to
 upload the save or launch another process:
@@ -305,7 +305,7 @@ control to its executor. Dropping `?` (`blocks` or `suspends`) asserts the
 operation always blocks or suspends on every normal path, while omitting them
 promises neither happens. Neither grants extra service access.
 
-### <img src="wiki/assets/readme/sec-sigil-dark.svg#gh-dark-mode-only" width="20" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-sigil-light.svg#gh-light-mode-only" width="20" align="absmiddle" alt="">&nbsp; Trust Boundaries &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
+### Trust Boundaries &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
 
 Omega can check calls into a foreign library, but it cannot prove that the
 library obeys its declared contract.
@@ -355,7 +355,7 @@ controls what it can do. [Windows requirement](source/library/system/targets/win
 See [foreign bindings](wiki/spec/build/foreign_bindings.md#build-owned-native-binding)
 and [reach contracts](wiki/spec/language/effects.md).
 
-### <img src="wiki/assets/readme/sec-sigil-dark.svg#gh-dark-mode-only" width="20" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-sigil-light.svg#gh-light-mode-only" width="20" align="absmiddle" alt="">&nbsp; Checked Inline Assembly &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
+### Checked Inline Assembly &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
 
 Omega supports checkable inline assembly. You may only write assembly that the
 compiler can prove is safe.
@@ -406,7 +406,7 @@ leaves an unproved memory access.
 `jmp` branches. Both targets of a conditional jump are explicit, and register
 clobbers are inferred.
 
-### <img src="wiki/assets/readme/sec-sigil-dark.svg#gh-dark-mode-only" width="20" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-sigil-light.svg#gh-light-mode-only" width="20" align="absmiddle" alt="">&nbsp; Hardware access &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
+### Hardware access &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
 
 Memory of the same size does not always allow the same operations.
 Assume the platform's `DeviceRegisters` domain selects a policy for a
@@ -452,7 +452,7 @@ and [provider selection under build policy](wiki/language_guide/chapter_19_capab
 [Device loans](wiki/spec/resources/device_access.md) ·
 [Concurrency](wiki/language_guide/chapter_18_concurrency.md)
 
-### <img src="wiki/assets/readme/sec-sigil-dark.svg#gh-dark-mode-only" width="20" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-sigil-light.svg#gh-light-mode-only" width="20" align="absmiddle" alt="">&nbsp; Omega's big bets &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
+### Omega's big bets &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
 
 | The bet | How Omega helps |
 | --- | --- |
@@ -469,7 +469,7 @@ and [provider selection under build policy](wiki/language_guide/chapter_19_capab
   <img alt="Part II — Libraries &amp; Orchestration" src="wiki/assets/readme/part-libraries-dark.svg#gh-dark-mode-only" width="900"><img alt="Part II — Libraries &amp; Orchestration" src="wiki/assets/readme/part-libraries-light.svg#gh-light-mode-only" width="900">
 </p>
 
-### <img src="wiki/assets/readme/sec-sigil-dark.svg#gh-dark-mode-only" width="20" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-sigil-light.svg#gh-light-mode-only" width="20" align="absmiddle" alt="">&nbsp; Fleet orchestration &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
+### Fleet orchestration &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
 
 Since an Omega Application can use the compiler as a library, a normal Omega app can orchestrate complex multi-binary build flows.
 
@@ -487,7 +487,7 @@ Of course, the guarantee depends on what each service can actually reach. If the
 
 [Querying outgoing operations from a checked entry](wiki/spec/build/declarations.md#outgoing-operations-from-a-checked-entry)
 
-### <img src="wiki/assets/readme/sec-sigil-dark.svg#gh-dark-mode-only" width="20" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-sigil-light.svg#gh-light-mode-only" width="20" align="absmiddle" alt="">&nbsp; Compiler Pipeline &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
+### Compiler Pipeline &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
 
 Omega checks source and publishes **Psi** in memory. The same compilation can
 pass that program directly to the native compiler or prepare it for the Psi
@@ -529,7 +529,7 @@ development hosts.
 Code kept for reference or piecemeal migration lives in the repository-root
 `_recycling/` directory, organized by its former owner. [Archive index](_recycling/README.md)
 
-### <img src="wiki/assets/readme/sec-sigil-dark.svg#gh-dark-mode-only" width="20" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-sigil-light.svg#gh-light-mode-only" width="20" align="absmiddle" alt="">&nbsp; Explore &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
+### Explore &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
 
 | If you want to… | Start here |
 | --- | --- |
@@ -541,7 +541,7 @@ Code kept for reference or piecemeal migration lives in the repository-root
 | Understand bootstrap and trust | [Bootstrap](bootstrap/README.md) |
 | Discuss a language change | [Proposals](wiki/proposals/README.md) · [Open decisions](OWNER_QUESTIONS.md) |
 
-### <img src="wiki/assets/readme/sec-sigil-dark.svg#gh-dark-mode-only" width="20" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-sigil-light.svg#gh-light-mode-only" width="20" align="absmiddle" alt="">&nbsp; Installation &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
+### Installation &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
 
 Published experimental bundles do not require Rust or a native linker.
 On Apple Silicon macOS or Linux with Homebrew:
@@ -554,7 +554,7 @@ Windows and other archive installs: [download a prerelease](https://github.com/C
 See [installation, a first native program, and upgrades](wiki/installation.md)
 for supported hosts and instructions. Initial releases are unsigned and experimental.
 
-### <img src="wiki/assets/readme/sec-sigil-dark.svg#gh-dark-mode-only" width="20" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-sigil-light.svg#gh-light-mode-only" width="20" align="absmiddle" alt="">&nbsp; Building from source &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
+### Building from source &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
 
 Install Rust with `rustup`, clone this repository, and run from its root.
 The checked-in toolchain file selects the required Rust version.
@@ -596,7 +596,7 @@ Its instructions separate the intended result from current compiler
 limitations. The [command-line contract](wiki/spec/build/command_line.md) defines
 subsystem routing, optional source rewriting and independent validator selection.
 
-### <img src="wiki/assets/readme/sec-sigil-dark.svg#gh-dark-mode-only" width="20" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-sigil-light.svg#gh-light-mode-only" width="20" align="absmiddle" alt="">&nbsp; License &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
+### License &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
 
 Licensed under either of
 
