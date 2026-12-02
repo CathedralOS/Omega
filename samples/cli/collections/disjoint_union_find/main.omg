@@ -1,3 +1,4 @@
+use {omega}/language/core/foundation.omg as proof;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
@@ -14,8 +15,10 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Expected exit: 0
 
 
+domain u64::Element requires self < 64;
+
 data DisjointSet {
-    parent: [u64; 64];
+    parent: [u64 in Element; 64];
     rank: [u64 in |numeric_policy|::Wrapping; 64];
     components: u64 in |numeric_policy|::Wrapping;
 }
@@ -39,7 +42,7 @@ machine init(sets: @mutable DisjointSet) {
     machine body(sets: @mutable DisjointSet, index: u64)
     terminates by (index, 64) -> Nat::BoundedDistance
     requires index < 64 {
-        sets.parent[index] = index;
+        sets.parent[index] = index as +Element;
         sets.rank[index] = 0 as + |numeric_policy|::Wrapping;
         transition { _ -> loop_init(sets, index + 1) }
     }
@@ -55,7 +58,7 @@ ensures result < 64
 
     machine chase(sets: @mutable DisjointSet, element: u64, cursor: u64) -> u64
     requires element < 64 && cursor < 64 {
-        let next: u64 = sets.parent[cursor];
+        let next: u64 = sets.parent[cursor] as -Element;
         transition next == cursor {
             true -> compress(sets, element, cursor),
             _ -> step(sets, element, cursor, next)
@@ -80,8 +83,8 @@ ensures result < 64
 
     machine compress_step(sets: @mutable DisjointSet, cursor: u64, root: u64) -> u64
     requires cursor < 64 && root < 64 {
-        let next: u64 = sets.parent[cursor];
-        sets.parent[cursor] = root;
+        let next: u64 = sets.parent[cursor] as -Element;
+        sets.parent[cursor] = root as +Element;
         transition next < 64 {
             true -> compress(sets, next, root),
             _ -> done(root)
@@ -123,7 +126,7 @@ requires left < 64 && right < 64
     machine attach_left(sets: @mutable DisjointSet, root_left: u64, root_right: u64) -> bool
     requires root_left < 64 && root_right < 64
     {
-        sets.parent[root_left] = root_right;
+        sets.parent[root_left] = root_right as +Element;
         true
     }
 
@@ -136,7 +139,7 @@ requires left < 64 && right < 64
     ) -> bool
     requires root_left < 64 && root_right < 64
     {
-        sets.parent[root_right] = root_left;
+        sets.parent[root_right] = root_left as +Element;
         transition rank_left == rank_right {
             true -> bump_rank(sets, root_left, rank_left),
             _ -> merged()
