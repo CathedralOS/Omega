@@ -398,7 +398,7 @@ fn establishment_routes(
                             .executable_application_template(*symbol)
                             .map_err(unavailable)?
                             .unwrap_or(*symbol);
-                        if typed.machine_by_symbol(template).is_some_and(|machine| {
+                        let realizes = typed.machine_by_symbol(template).is_some_and(|machine| {
                             typed
                                 .machine_trait_conformances(machine)
                                 .iter()
@@ -406,7 +406,13 @@ fn establishment_routes(
                                     edge.symbol == *trait_definition
                                         && edge.requirement_symbol == *requirement
                                 })
-                        }) {
+                        }) || typed
+                            .owned_conformance_realization(template)
+                            .is_some_and(|(_, row)| {
+                                row.declaring_trait == *trait_definition
+                                    && row.requirement == *requirement
+                            });
+                        if realizes {
                             issuers.push((body, ordinal));
                         }
                     }

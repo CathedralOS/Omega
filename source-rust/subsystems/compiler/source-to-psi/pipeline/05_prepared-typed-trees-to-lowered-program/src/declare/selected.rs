@@ -600,14 +600,19 @@ pub(super) fn has_direct_machine_conformers(
     module: &TerminalModule,
 ) -> bool {
     module.machines.iter().any(|machine| {
+        if machine.declaration.is_none() {
+            return false;
+        }
         let Some(&symbol) = program.symbols.get(machine.id) else {
             return false;
         };
         let Some(src_machine) = typed.machine_by_symbol(symbol) else {
             return false;
         };
-        if typed.owned_conformance_realization(symbol).is_some() {
-            return false;
+        if let Some((_, row)) = typed.owned_conformance_realization(symbol) {
+            return typed
+                .trait_machine_signature(row.requirement)
+                .is_some_and(|(owner, _)| owner.symbol == row.declaring_trait && !owner.is_boundary);
         }
         let Some([edge]) = typed.machine_trait_conformances(src_machine).as_array() else {
             return false;
@@ -619,18 +624,18 @@ pub(super) fn has_direct_machine_conformers(
         {
             return false;
         }
-        machine.declaration.is_some()
-            && typed
-                .trait_machine_signature(edge.requirement_symbol)
-                .is_some_and(|(owner, _)| owner.symbol == edge.symbol && !owner.is_boundary)
+        typed
+            .trait_machine_signature(edge.requirement_symbol)
+            .is_some_and(|(owner, _)| owner.symbol == edge.symbol && !owner.is_boundary)
     })
 }
 
-/// Standalone `machine M(...) satisfies Trait::req` conformers have no
-/// surrounding `conformance` block, yet every invocation of their name routes
-/// through that requirement (conformances.md, "A conformer's name is its
-/// routed entry"). Publish their checked conformance witness so Terminal Psi
-/// domain issuance (`CheckedRequirement`) can verify their authority.
+/// Standalone `machine M(...) satisfies Trait::req` conformers and inline
+/// `Impl satisfies Trait { machine req(...) }` conformers invoked directly
+/// without a `required_contract` wrapper still route through their requirement
+/// (conformances.md, "A conformer's name is its routed entry"). Publish their
+/// checked conformance witness so Terminal Psi domain issuance
+/// (`CheckedRequirement`) can verify their authority.
 fn publish_direct_machine_conformers(
     typed: &TypedTrees,
     program: &Program<'_>,
@@ -640,43 +645,72 @@ fn publish_direct_machine_conformers(
 ) -> Result<(), &'static str> {
     let mut applications = Vec::new();
     for machine in &module.machines {
+        if module
+            .proofs
+            .closed_conformance_applications
+            .iter()
+            .any(|application| {
+                application.realization_callables.iter().any(|callable| {
+                    callable.callable == TargetMachineCallable::Machine(machine.id)
+                })
+            })
+        {
+            continue;
+        }
         let Some(&symbol) = program.symbols.get(machine.id) else {
             continue;
         };
         let Some(src_machine) = typed.machine_by_symbol(symbol) else {
             continue;
         };
-        if typed.owned_conformance_realization(symbol).is_some() {
-            continue;
-        }
-        let Some([edge]) = typed.machine_trait_conformances(src_machine).as_array() else {
-            continue;
-        };
-        if edge.external_binding.is_some()
-            || edge.external_binding_source_span.is_some()
-            || edge.via_expression.is_valid()
-            || edge.alias.is_some()
-        {
-            continue;
-        }
-        let Some((declaring, required)) = typed
-            .trait_machine_signature(edge.requirement_symbol)
-            .filter(|(owner, _)| owner.symbol == edge.symbol && !owner.is_boundary)
-        else {
-            continue;
-        };
         let Some(declared) = machine.declaration.as_ref() else {
             continue;
         };
-        let Some(scope) =
-            crate::source_state::trait_definition::AppliedTraitScope::from_machine_conformance(
-                typed,
-                src_machine,
-                edge,
-            )
-        else {
-            continue;
-        };
+        let (declaring, required, scope, owner_symbol) =
+            if let Some((conformance, row)) = typed.owned_conformance_realization(symbol) {
+                let Some((declaring, required)) = typed
+                    .trait_machine_signature(row.requirement)
+                    .filter(|(owner, _)| owner.symbol == row.declaring_trait && !owner.is_boundary)
+                else {
+                    continue;
+                };
+                let Some(scope) =
+                    crate::source_state::trait_definition::AppliedTraitScope::from_conformance(
+                        typed,
+                        conformance,
+                    )
+                else {
+                    continue;
+                };
+                (declaring, required, scope, conformance.symbol)
+            } else {
+                let Some([edge]) = typed.machine_trait_conformances(src_machine).as_array() else {
+                    continue;
+                };
+                if edge.external_binding.is_some()
+                    || edge.external_binding_source_span.is_some()
+                    || edge.via_expression.is_valid()
+                    || edge.alias.is_some()
+                {
+                    continue;
+                }
+                let Some((declaring, required)) = typed
+                    .trait_machine_signature(edge.requirement_symbol)
+                    .filter(|(owner, _)| owner.symbol == edge.symbol && !owner.is_boundary)
+                else {
+                    continue;
+                };
+                let Some(scope) =
+                    crate::source_state::trait_definition::AppliedTraitScope::from_machine_conformance(
+                        typed,
+                        src_machine,
+                        edge,
+                    )
+                else {
+                    continue;
+                };
+                (declaring, required, scope, src_machine.symbol)
+            };
         let applied = if scope.keeps_declared_signatures(typed) {
             required
         } else {
@@ -747,7 +781,7 @@ fn publish_direct_machine_conformers(
                 ClosedConformanceCallableResult::Structural(result.structural_type)
             }
         };
-        let declaration_identity = nominal(typed, sources, src_machine.symbol, identities)?;
+        let declaration_identity = nominal(typed, sources, owner_symbol, identities)?;
         let trait_identity = nominal(typed, sources, declaring.symbol, identities)?;
         let requirement_declaration =
             NominalDeclarationIdentity::new(nominal(typed, sources, required.symbol, identities)?);
