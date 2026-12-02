@@ -4293,6 +4293,15 @@ machine check_divmod_inst(prog: @|arena|::ProgramArena, ins: |fir|::Inst, idx: u
     }
 }
 
+machine bit_ceil_mask(v: u64) -> u64 terminates? {
+    let v1: u64 = v | (v >> 1);
+    let v2: u64 = v1 | (v1 >> 2);
+    let v3: u64 = v2 | (v2 >> 4);
+    let v4: u64 = v3 | (v3 >> 8);
+    let v5: u64 = v4 | (v4 >> 16);
+    v5 | (v5 >> 32)
+}
+
 machine check_bitwise_inst(prog: @|arena|::ProgramArena, ins: |fir|::Inst, idx: u64, is_and: bool, cs: @mutable CheckState) -> bool terminates? {
     transition ins.dst > 0 && ins.dst < 512 && ins.arg0 > 0 && ins.arg0 < 512 && ins.arg1 > 0 && ins.arg1 < 512 {
         true -> prove(prog, ins, idx, is_and, ins.dst, ins.arg0, ins.arg1, cs),
@@ -4300,12 +4309,38 @@ machine check_bitwise_inst(prog: @|arena|::ProgramArena, ins: |fir|::Inst, idx: 
     }
     machine prove(prog: @|arena|::ProgramArena, ins: |fir|::Inst, idx: u64, is_and: bool, dst: u64, a0: u64, a1: u64, cs: @mutable CheckState) -> bool
     requires dst < 512, a0 < 512, a1 < 512 terminates? {
+        let lo0: u64 = cs.val_lo[a0];
         let hi0: u64 = cs.val_hi[a0];
+        let lo1: u64 = cs.val_lo[a1];
         let hi1: u64 = cs.val_hi[a1];
-        let min_hi: u64 = match hi0 < hi1 { true -> hi0, _ -> hi1 };
+        let cmin: SmInt = carrier_min_p(prog, ins.type_id);
+        let cmax: SmInt = carrier_max_sm_p(prog, ins.type_id);
         let nonneg: bool = cs.val_lo_neg[a0] == 0 && cs.val_lo_neg[a1] == 0 && cs.val_hi_neg[a0] == 0 && cs.val_hi_neg[a1] == 0;
-        let rlo: SmInt = match is_and && nonneg { true -> SmInt { neg: 0, mag: 0 }, _ -> carrier_min_p(prog, ins.type_id) };
-        let rhi: SmInt = match is_and && nonneg { true -> SmInt { neg: 0, mag: min_hi }, _ -> carrier_max_sm_p(prog, ins.type_id) };
+        let both_const: bool = nonneg && lo0 == hi0 && lo1 == hi1;
+        let is_or: bool = ins.op == |fir|::OP_BIT_OR;
+        let is_xor: bool = ins.op == |fir|::OP_BIT_XOR;
+        let min_hi: u64 = match hi0 < hi1 { true -> hi0, _ -> hi1 };
+        let max_lo: u64 = match lo0 > lo1 { true -> lo0, _ -> lo1 };
+        let ceil_m: u64 = bit_ceil_mask(hi0 | hi1);
+        let or_hi: u64 = match ceil_m <= cmax.mag { true -> ceil_m, _ -> cmax.mag };
+        let exact_v: u64 = match {
+            is_and -> lo0 & lo1,
+            is_or -> lo0 | lo1,
+            _ -> lo0 ^ lo1
+        };
+        let rlo: SmInt = match {
+            both_const -> SmInt { neg: 0, mag: exact_v },
+            nonneg && is_and -> SmInt { neg: 0, mag: 0 },
+            nonneg && is_or -> SmInt { neg: 0, mag: max_lo },
+            nonneg && is_xor -> SmInt { neg: 0, mag: 0 },
+            _ -> cmin
+        };
+        let rhi: SmInt = match {
+            both_const -> SmInt { neg: 0, mag: exact_v },
+            nonneg && is_and -> SmInt { neg: 0, mag: min_hi },
+            nonneg && (is_or || is_xor) -> SmInt { neg: 0, mag: or_hi },
+            _ -> cmax
+        };
         transition cs.val_known[a0] == 1 && cs.val_known[a1] == 1 {
             true -> set_val_bounds(dst, rlo, rhi, cs),
             _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
@@ -4364,6 +4399,35 @@ machine check_select_inst(ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -
     }
 }
 
+machine sm_shr_bound(v: SmInt, k: u64) -> SmInt
+requires k < 64 terminates? {
+    transition {
+        k == 0 -> v,
+        v.neg == 1 && v.mag > 0 -> shr_neg(v.mag - 1, k),
+        _ -> SmInt { neg: 0, mag: v.mag >> k }
+    }
+    machine shr_neg(d: u64, k: u64) -> SmInt
+    requires k > 0, k < 64 terminates? {
+        let q: u64 = d >> k;
+        transition {
+            q < I64_MIN_MAG -> shr_neg_inc(q),
+            _ -> sm_make(1, q)
+        }
+    }
+    machine shr_neg_inc(q: u64) -> SmInt
+    requires q < I64_MIN_MAG terminates? {
+        sm_make(1, q + 1)
+    }
+}
+
+machine sm_shl_bound(v: SmInt, k: u64, fallback: SmInt) -> SmInt
+requires k < 64 terminates? {
+    transition v.mag <= (U64_MAX >> k) {
+        true -> sm_make(v.neg, (((v.mag as + |numeric_policy|::Wrapping) << k) as - |numeric_policy|::Wrapping)),
+        _ -> fallback
+    }
+}
+
 machine check_shift_inst(prog: @|arena|::ProgramArena, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool terminates? {
     transition ins.dst > 0 && ins.dst < 512 && ins.arg0 > 0 && ins.arg0 < 512 && ins.arg1 > 0 && ins.arg1 < 512 {
         true -> prove(prog, ins, idx, ins.dst, ins.arg0, ins.arg1, cs),
@@ -4374,33 +4438,50 @@ machine check_shift_inst(prog: @|arena|::ProgramArena, ins: |fir|::Inst, idx: u6
         let bits: u64 = carrier_bits_p(prog, ins.type_id);
         let cmin: SmInt = carrier_min_p(prog, ins.type_id);
         let cmax: SmInt = carrier_max_sm_p(prog, ins.type_id);
+        let lo0: SmInt = SmInt { neg: cs.val_lo_neg[a0], mag: cs.val_lo[a0] };
+        let hi0: SmInt = SmInt { neg: cs.val_hi_neg[a0], mag: cs.val_hi[a0] };
         let cnt_ok: bool = cs.val_lo_neg[a1] == 0 && cs.val_hi_neg[a1] == 0 && cs.val_hi[a1] < bits;
-        let sh_hi: u64 = match cnt_ok && cs.val_hi[a1] < 64 { true -> cs.val_hi[a1], _ -> 0 };
+        let sh_in_u64: bool = cnt_ok && cs.val_hi[a1] < 64 && cs.val_lo[a1] <= cs.val_hi[a1];
+        let sh_lo: u64 = match sh_in_u64 { true -> cs.val_lo[a1], _ -> 0 };
+        let sh_hi: u64 = match sh_in_u64 { true -> cs.val_hi[a1], _ -> 0 };
         let shl_hi_ok: bool = cs.val_hi_neg[a0] == 1 || cs.val_hi[a0] <= (cmax.mag >> sh_hi);
         let shl_lo_ok: bool = cs.val_lo_neg[a0] == 0 || (cmin.neg == 1 && cs.val_lo[a0] <= (cmin.mag >> sh_hi));
-        let shl_exact_ok: bool = cnt_ok && shl_hi_ok && shl_lo_ok;
-        let exact_ok: bool = match ins.op == |fir|::OP_SHL { true -> shl_exact_ok, _ -> cnt_ok };
+        let shl_exact_ok: bool = sh_in_u64 && shl_hi_ok && shl_lo_ok;
+        let is_shl: bool = ins.op == |fir|::OP_SHL;
+        let exact_ok: bool = match is_shl { true -> shl_exact_ok, _ -> cnt_ok };
+        let tight_ok: bool = exact_ok && sh_in_u64;
+        let rlo: SmInt = match {
+            tight_ok && is_shl -> sm_clamp(sm_min(sm_shl_bound(lo0, sh_lo, cmin), sm_shl_bound(lo0, sh_hi, cmin)), cmin, cmax),
+            tight_ok -> sm_clamp(sm_min(sm_shr_bound(lo0, sh_lo), sm_shr_bound(lo0, sh_hi)), cmin, cmax),
+            _ -> cmin
+        };
+        let rhi: SmInt = match {
+            tight_ok && is_shl -> sm_clamp(sm_max(sm_shl_bound(hi0, sh_lo, cmax), sm_shl_bound(hi0, sh_hi, cmax)), cmin, cmax),
+            tight_ok -> sm_clamp(sm_max(sm_shr_bound(hi0, sh_lo), sm_shr_bound(hi0, sh_hi)), cmin, cmax),
+            _ -> cmax
+        };
         transition {
             cs.val_known[a0] != 1 || cs.val_known[a1] != 1 -> reject(cs, CHK_SHIFT_RANGE, idx, ins.src_tok),
+            ins.imm == |fir|::ARITH_WRAP && !is_shl && tight_ok -> set_val_bounds(dst, rlo, rhi, cs),
             ins.imm == |fir|::ARITH_WRAP -> set_val_bounds(dst, cmin, cmax, cs),
-            ins.imm == |fir|::ARITH_SAT -> do_sat(dst, cmin, cmax, cnt_ok, idx, ins.src_tok, cs),
-            ins.imm == |fir|::ARITH_TRAP -> do_trap(dst, cmin, cmax, exact_ok, idx, ins.src_tok, cs),
-            exact_ok -> set_val_bounds(dst, cmin, cmax, cs),
+            ins.imm == |fir|::ARITH_SAT -> do_sat(dst, rlo, rhi, cnt_ok, idx, ins.src_tok, cs),
+            ins.imm == |fir|::ARITH_TRAP -> do_trap(dst, rlo, rhi, exact_ok, idx, ins.src_tok, cs),
+            exact_ok -> set_val_bounds(dst, rlo, rhi, cs),
             _ -> reject(cs, CHK_SHIFT_RANGE, idx, ins.src_tok)
         }
     }
-    machine do_sat(dst: u64, cmin: SmInt, cmax: SmInt, cnt_ok: bool, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
+    machine do_sat(dst: u64, rlo: SmInt, rhi: SmInt, cnt_ok: bool, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
     requires dst < 512 terminates? {
         transition cnt_ok {
-            true -> set_val_bounds(dst, cmin, cmax, cs),
+            true -> set_val_bounds(dst, rlo, rhi, cs),
             _ -> reject(cs, CHK_SHIFT_RANGE, idx, pos)
         }
     }
-    machine do_trap(dst: u64, cmin: SmInt, cmax: SmInt, exact_safe: bool, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
+    machine do_trap(dst: u64, rlo: SmInt, rhi: SmInt, exact_safe: bool, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
     requires dst < 512 terminates? {
         let ok: bool = exact_safe || check_trap_effect(idx, pos, cs);
         transition ok {
-            true -> set_val_bounds(dst, cmin, cmax, cs),
+            true -> set_val_bounds(dst, rlo, rhi, cs),
             _ -> false
         }
     }
