@@ -762,3 +762,80 @@ machine build(builder: @mutable BuildPlan) {
         "expected PrivateCallbackSlot refusal, got: {err:?}"
     );
 }
+
+#[test]
+fn shared_library_exported_machine_closes_clayout_target_layout() {
+    let project_dir = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "foreign-shared-library-exported-machine-clayout-src",
+        false,
+    )
+    .expect("create source temp dir");
+    let main_source = r#"
+use {omega}/language/core/c_layout.omg as c_layout;
+
+data PairFields [copy] {
+    left: u32;
+    right: u32;
+}
+
+data Pair = |c_layout|::CLayout<PairFields>;
+
+public machine sum_pair(a: u32, b: u32) -> u32
+    reaches none
+    requires a <= 1000u32 && b <= 1000u32
+{
+    let mutable pair: Pair;
+    pair.left = a;
+    pair.right = b;
+    pair.left + pair.right
+}
+"#;
+    let build_source = r#"
+use {omega}/language/core/external_binding.omg as native;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::SharedLibrary { name: "clayout_export_plugin" };
+    Build::export_native::<sum_pair>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignExport::PeByName {
+            export: "sum_pair",
+            section: "",
+        },
+    );
+    Build::export_native::<sum_pair>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignExport::ElfVersioned {
+            symbol: "sum_pair",
+            version: "",
+            section: "",
+        },
+    );
+    Build::export_native::<sum_pair>(
+        builder,
+        macos_arm64,
+        |native|::ForeignExport::MachOSymbol {
+            symbol: "_sum_pair",
+            section: "",
+        },
+    );
+}
+"#;
+    write_shared_library_project(project_dir.path(), main_source, build_source);
+
+    for (label, profile) in [
+        ("win", TargetProfile::WindowsX64),
+        ("linux", TargetProfile::LinuxX64),
+        ("macos", TargetProfile::MacosArm64),
+    ] {
+        let out_dir = platform_custody::temporary_directory::TemporaryDirectory::create(
+            &format!("foreign-shared-library-exported-machine-clayout-{label}-out"),
+            false,
+        )
+        .expect("create out dir");
+        let path = compile_shared_library(project_dir.path(), profile, out_dir.path())
+            .unwrap_or_else(|err| panic!("compile {label} shared library with CLayout: {err:?}"));
+        assert!(path.is_file(), "expected emitted library at {path:?}");
+    }
+}

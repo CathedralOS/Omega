@@ -14,12 +14,18 @@ use symbols::SymbolHandle;
 use symbols::root_grants::AuthoredRootGrant;
 use typed_trees::TypedTrees;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct AdmittedNativeExportMachine {
+    pub symbol: SymbolHandle,
+    pub target: semantic_vocabulary::source_selections::ProductTarget,
+}
+
 pub(crate) struct AdmittedProductPolicy {
     pub providers: Vec<ProviderSelection>,
     pub exports: Vec<ProviderSelection>,
     pub representations: Vec<OpaqueRepresentationSelection>,
     pub native_bindings: Vec<NativeBindingSelection>,
-    pub native_export_machines: Vec<SymbolHandle>,
+    pub native_export_machines: Vec<AdmittedNativeExportMachine>,
     pub native_export_constants:
         Vec<crate::compile_product::bindings::native_export_data::AdmittedNativeExportConstant>,
     pub grants: Vec<AuthoredRootGrant>,
@@ -204,7 +210,7 @@ fn resolve_native_exports(
     exports: &[crate::declaration_selection::ExecutedNativeExport],
 ) -> Result<
     (
-        Vec<SymbolHandle>,
+        Vec<AdmittedNativeExportMachine>,
         Vec<crate::compile_product::bindings::native_export_data::AdmittedNativeExportConstant>,
     ),
     Vec<Diagnostic>,
@@ -245,8 +251,12 @@ fn resolve_native_exports(
             leaf_machines
         };
         if let [symbol] = machine_candidates.as_slice() {
-            if !machines.contains(symbol) {
-                machines.push(*symbol);
+            let entry = AdmittedNativeExportMachine {
+                symbol: *symbol,
+                target: export.target,
+            };
+            if !machines.contains(&entry) {
+                machines.push(entry);
             }
             continue;
         }
