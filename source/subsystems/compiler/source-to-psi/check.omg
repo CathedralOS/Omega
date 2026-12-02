@@ -41,6 +41,7 @@ Positive, negative, and mutated-IR tests live in
 
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
+use private_progress.omg as progress;
 
 // --- Checker verdict codes (0 = OK / ZII) ---
 
@@ -10604,7 +10605,45 @@ machine compute_work_and_wcsu(prog: @mutable |arena|::ProgramArena, ir: @|fir|::
     }
 }
 
+// Product checking retains the locally checked bodies until it can substitute
+// the caller's private cells. A bare machine has no such caller evidence.
 public machine check_machine_prov(prog: @mutable |arena|::ProgramArena, prov: @|arena|::ProviderTable, ir: @|fir|::FlatIR, cs: @mutable CheckState) -> bool terminates? {
+    transition ir.has_atomic_receiver && !prog.private_progress_checked {
+        true -> refuse_progress(cs, |progress|::UNPROVED, ir.err_pos),
+        _ -> check_machine_body(prog, prov, ir, cs)
+    }
+}
+
+public machine refuse_progress(cs: @mutable CheckState, reason: u8, pos: u64) -> bool terminates? {
+    reset_check_state(cs);
+    reject(cs, reason, 0, pos)
+}
+
+public machine check_and_retain_machine(prog: @mutable |arena|::ProgramArena, ir: @|fir|::FlatIR, bodies: @mutable |progress|::Bodies, cs: @mutable CheckState) -> bool terminates? {
+    let mutable prov: |arena|::ProviderTable;
+    prov.ok = true;
+    let ok: bool = check_machine_body(prog, @prov, ir, cs);
+    match ok {
+        true -> {
+            bodies.needed = bodies.needed || ir.has_atomic_receiver;
+            let retained: bool = !bodies.incomplete && |progress|::retain(prog, ir, bodies);
+            bodies.incomplete = !retained;
+        }, _ -> {}
+    };
+    ok
+}
+
+public machine check_closed_progress(prog: @|arena|::ProgramArena, bodies: @|progress|::Bodies, entry: u64, cs: @mutable CheckState) -> bool terminates? {
+    // Installed entries and callbacks can run independently of the selected
+    // entry. Its private execution alone cannot discharge those obligations.
+    let independent: bool = prog.ext_roots.count > 0 || prog.callbacks.count > 0 || prog.entry_stacks.realization_count > 0;
+    let result: |progress|::Result = match (bodies.incomplete || independent) && bodies.needed {
+        true -> |progress|::Result { error: |progress|::UNPROVED, pos: 0 }, _ -> |progress|::verify(bodies, entry)
+    };
+    result.error == 0 || refuse_progress(cs, result.error, result.pos)
+}
+
+machine check_machine_body(prog: @mutable |arena|::ProgramArena, prov: @|arena|::ProviderTable, ir: @|fir|::FlatIR, cs: @mutable CheckState) -> bool terminates? {
     reset_check_state(cs);
     match ir.decl_id > 0 && ir.decl_id < 512 {
         true -> match prog.decls[ir.decl_id].parent_decl == 0 {

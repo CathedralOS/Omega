@@ -31,6 +31,7 @@ use {compiler_source_to_psi}/index.omg as index;
 use {compiler_source_to_psi}/mono.omg as mono;
 use {compiler_source_to_psi}/lower.omg as lower;
 use {compiler_source_to_psi}/check.omg as chk;
+use {compiler_source_to_psi}/private_progress.omg as progress;
 use {compiler_source_to_psi}/psi_opt.omg as popt;
 use {omega_interpreter}/psi_wire.omg as psi;
 use {compiler_psi_to_native}/emit.omg as emit;
@@ -618,6 +619,41 @@ requires did < 512 terminates? {
     |lower|::lower_machine_mono(src, prog, mt, did, @sub, 0, ts, ir)
 }
 
+// A retry may depend on a field initialized or released by the caller. Verify
+// all reachable steps from the selected entry before publishing that product.
+machine private_progress(src: @[u8], efid: u64, ens: u64, enl: u64, loaded: bool, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
+    let mutable bodies: |progress|::Bodies;
+    let mutable mt: |mono|::MonoTable;
+    |mono|::reset_mono(@mutable mt);
+    walk(src, efid, ens, enl, loaded, ts, prog, ir, cs, @mutable bodies, @mutable mt, 1, 0)
+    machine walk(src: @[u8], efid: u64, ens: u64, enl: u64, loaded: bool, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, b: @mutable |progress|::Bodies, mt: @mutable |mono|::MonoTable, did: u64, root: u64) -> bool terminates? {
+        transition did <= prog.decl_count && did < 512 {
+            true -> one(src, efid, ens, enl, loaded, ts, prog, ir, cs, b, mt, did, root),
+            _ -> |chk|::check_closed_progress(prog, b, root, cs)
+        }
+    }
+    machine one(src: @[u8], efid: u64, ens: u64, enl: u64, loaded: bool, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, b: @mutable |progress|::Bodies, mt: @mutable |mono|::MonoTable, did: u64, root: u64) -> bool
+    requires did < 512 terminates? {
+        let d: |arena|::Decl = prog.decls[did];
+        let body: bool = d.kind == |arena|::DECL_MACHINE && (d.flags & |arena|::FLAG_HAS_BODY) != 0 && !decl_is_generic_tpl(prog, did) && (!loaded || decl_is_user_pkg(prog, d));
+        let entry: bool = body && match loaded {
+            true -> decl_matches_entry(src, d, efid, ens, enl), _ -> is_main_decl_name(src, d.name_start, d.name_len)
+        };
+        let next_root: u64 = match { !entry -> root, root == 0 -> did, _ -> 512 };
+        let valid: bool = !body || (lower_decl_with_mono(src, prog, mt, did, ts, ir) && |chk|::check_and_retain_machine(prog, ir, b, cs));
+        transition valid {
+            true -> walk(src, efid, ens, enl, loaded, ts, prog, ir, cs, b, mt, did + 1, next_root), _ -> false
+        }
+    }
+}
+
+machine prepare_private_progress(src: @[u8], efid: u64, ens: u64, enl: u64, loaded: bool, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
+    prog.private_progress_checked = false;
+    let ok: bool = !prog.has_atomic_types || private_progress(src, efid, ens, enl, loaded, ts, prog, ir, cs);
+    prog.private_progress_checked = prog.has_atomic_types && ok;
+    ok
+}
+
 // Check all non-template user-package machines in an already-indexed multi-file `ProgramArena`.
 public machine cli_check_loaded_prog(
     src: @[u8],
@@ -628,7 +664,10 @@ public machine cli_check_loaded_prog(
 ) -> bool terminates? {
     let mutable mt: |mono|::MonoTable;
     |mono|::reset_mono(@mutable mt);
-    walk(src, ts, prog, @mutable mt, 1, ir, cs)
+    transition prog.has_atomic_types {
+        true -> private_progress(src, 0, 0, 0, true, ts, prog, ir, cs),
+        _ -> walk(src, ts, prog, @mutable mt, 1, ir, cs)
+    }
     machine walk(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mt: @mutable |mono|::MonoTable, did: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
         transition did <= prog.decl_count && did < 512 {
             true -> step(src, ts, prog, mt, did, ir, cs),
@@ -671,7 +710,11 @@ public machine cli_run_loaded_prog_psi(
     |psi|::reset_psi_module(psi_mod);
     let mutable mt: |mono|::MonoTable;
     |mono|::reset_mono(@mutable mt);
-    walk(src, entry_fid, entry_name_s, entry_name_l, ts, prog, @mutable mt, 1, 0, ir, cs, psi_mod, psi_buf, exec_st, budget)
+    let result: |psi|::PsiExecResult = match prepare_private_progress(src, entry_fid, entry_name_s, entry_name_l, true, ts, prog, ir, cs) {
+        true -> walk(src, entry_fid, entry_name_s, entry_name_l, ts, prog, @mutable mt, 1, 0, ir, cs, psi_mod, psi_buf, exec_st, budget), _ -> |psi|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+    };
+    prog.private_progress_checked = false;
+    result
     machine walk(
         src: @[u8], efid: u64, ens: u64, enl: u64,
         ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena,
@@ -740,7 +783,11 @@ public machine cli_emit_loaded_prog_psi(
     |psi|::reset_psi_module(psi_mod);
     let mutable mt: |mono|::MonoTable;
     |mono|::reset_mono(@mutable mt);
-    walk(src, entry_fid, entry_name_s, entry_name_l, disable_opt, ts, prog, @mutable mt, 1, 0, ir, cs, psi_mod, psi_buf)
+    let result: bool = match prepare_private_progress(src, entry_fid, entry_name_s, entry_name_l, true, ts, prog, ir, cs) {
+        true -> walk(src, entry_fid, entry_name_s, entry_name_l, disable_opt, ts, prog, @mutable mt, 1, 0, ir, cs, psi_mod, psi_buf), _ -> false
+    };
+    prog.private_progress_checked = false;
+    result
     machine walk(
         src: @[u8], efid: u64, ens: u64, enl: u64, disable_opt: bool,
         ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena,
@@ -850,10 +897,12 @@ public machine cli_build_loaded_prog_emit_opt(
     |emit|::reset_output(out);
     let mutable mt: |mono|::MonoTable;
     |mono|::reset_mono(@mutable mt);
-    transition target >= 1 && target <= 5 {
+    let result: u64 = match target >= 1 && target <= 5 && prepare_private_progress(src, entry_fid, entry_name_s, entry_name_l, true, ts, prog, ir, cs) {
         true -> walk(src, entry_fid, entry_name_s, entry_name_l, target, disable_opt, ts, prog, @mutable mt, 1, 0, ir, cs, out),
         _ -> 0
-    }
+    };
+    prog.private_progress_checked = false;
+    result
     machine walk(
         src: @[u8], efid: u64, ens: u64, enl: u64, target: u8, disable_opt: bool,
         ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena,
@@ -949,7 +998,9 @@ public machine cli_check_source(
     let mutable mt: |mono|::MonoTable;
     |mono|::reset_mono(@mutable mt);
     transition |index|::scan_file(src, ts, prog) {
-        true -> walk(src, ts, prog, @mutable mt, 1, ir, cs),
+        true -> match prog.has_atomic_types {
+            true -> private_progress(src, 0, 0, 0, false, ts, prog, ir, cs), _ -> walk(src, ts, prog, @mutable mt, 1, ir, cs)
+        },
         _ -> false
     }
     machine walk(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mt: @mutable |mono|::MonoTable, did: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
@@ -994,10 +1045,12 @@ public machine cli_run_source_psi(
     |psi|::reset_psi_module(psi_mod);
     let mutable mt: |mono|::MonoTable;
     |mono|::reset_mono(@mutable mt);
-    transition |index|::scan_file(src, ts, prog) {
+    let result: |psi|::PsiExecResult = match |index|::scan_file(src, ts, prog) && prepare_private_progress(src, 0, 0, 0, false, ts, prog, ir, cs) {
         true -> walk(src, ts, prog, @mutable mt, 1, 0, ir, cs, psi_mod, psi_buf, exec_st, budget),
         _ -> |psi|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
-    }
+    };
+    prog.private_progress_checked = false;
+    result
     machine walk(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mt: @mutable |mono|::MonoTable, did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, psi_mod: @mutable |psi|::PsiModule, psi_buf: @mutable |psi|::PsiBuffer, exec_st: @mutable |psi|::PsiExecState, budget: u64) -> |psi|::PsiExecResult terminates? {
         transition did <= prog.decl_count && did < 512 {
             true -> step(src, ts, prog, mt, did, main_id, ir, cs, psi_mod, psi_buf, exec_st, budget),
@@ -1047,10 +1100,12 @@ public machine cli_build_emit_code(
     |emit|::reset_output(out);
     let mutable mt: |mono|::MonoTable;
     |mono|::reset_mono(@mutable mt);
-    transition target >= 1 && target <= 5 && |index|::scan_file(src, ts, prog) {
+    let result: u64 = match target >= 1 && target <= 5 && |index|::scan_file(src, ts, prog) && prepare_private_progress(src, 0, 0, 0, false, ts, prog, ir, cs) {
         true -> walk(src, target, ts, prog, @mutable mt, 1, 0, ir, cs, out),
         _ -> 0
-    }
+    };
+    prog.private_progress_checked = false;
+    result
     machine walk(src: @[u8], target: u8, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mt: @mutable |mono|::MonoTable, did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> u64 terminates? {
         transition did <= prog.decl_count && did < 512 {
             true -> step(src, target, ts, prog, mt, did, main_id, ir, cs, out),
