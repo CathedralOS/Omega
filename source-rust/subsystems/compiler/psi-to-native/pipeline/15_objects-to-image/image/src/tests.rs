@@ -6,43 +6,50 @@ use target::{ForeignLocatorCandidate, NativeTarget, TargetProfile, normalize_for
 
 #[test]
 fn final_image_keeps_normalized_import_atomic_and_ignores_symbol_spelling() {
-    let target = NativeTarget::windows_x64();
-    let locator = normalize_foreign_locator(
-        ForeignLocatorCandidate::PeByOrdinal {
-            library: b"raw\xff.dll".to_vec(),
-            ordinal: 23,
-        },
-        TargetProfile::WindowsX64,
-    )
-    .expect("valid PE locator");
-    let mut object = ObjectPlan::with_capacity(target, 0, 1);
-    let symbol = object.layout.symbols.insert(SymbolPlan {
-        name: "diagnostic-only".into(),
-        section: SymbolSection::None,
-        offset: 0,
-        size: 0,
-        kind: SymbolKind::Import,
-    });
-    object.layout.normalized_imports.push(NormalizedImportPlan {
-        symbol,
-        locator: locator.clone().into(),
-    });
-    let relocations = RelocationPlan::with_target(target);
+    for (target, profile) in [
+        (NativeTarget::windows_x64(), TargetProfile::WindowsX64),
+        (NativeTarget::windows_arm64(), TargetProfile::WindowsArm64),
+    ] {
+        let locator = normalize_foreign_locator(
+            ForeignLocatorCandidate::PeByOrdinal {
+                library: b"raw\xff.dll".to_vec(),
+                ordinal: 23,
+            },
+            profile,
+        )
+        .expect("valid PE locator");
+        let mut object = ObjectPlan::with_capacity(target, 0, 1);
+        let symbol = object.layout.symbols.insert(SymbolPlan {
+            name: "diagnostic-only".into(),
+            section: SymbolSection::None,
+            offset: 0,
+            size: 0,
+            kind: SymbolKind::Import,
+        });
+        object.layout.normalized_imports.push(NormalizedImportPlan {
+            symbol,
+            locator: locator.clone().into(),
+        });
+        let relocations = RelocationPlan::with_target(target);
 
-    let image = build_final_image(FinalImageInput {
-        target,
-        import_program: &crate::test_support::import_program(target, vec![locator.clone().into()]),
-        object: &object,
-        relocations: &relocations,
-        text_bytes: &[],
-        data_bytes: &[],
-    });
-    let import = image.symbol_table.imports.iter().next().unwrap().1;
-    assert_eq!(
-        &import.import,
-        &FinalImageImportPlan::Normalized((locator).into()),
-        "normalized coordinates must win atomically over the symbol spelling"
-    );
+        let image = build_final_image(FinalImageInput {
+            target,
+            import_program: &crate::test_support::import_program(
+                target,
+                vec![locator.clone().into()],
+            ),
+            object: &object,
+            relocations: &relocations,
+            text_bytes: &[],
+            data_bytes: &[],
+        });
+        let import = image.symbol_table.imports.iter().next().unwrap().1;
+        assert_eq!(
+            &import.import,
+            &FinalImageImportPlan::Normalized((locator).into()),
+            "normalized coordinates must win atomically over the symbol spelling for {target:?}"
+        );
+    }
 }
 
 #[test]
