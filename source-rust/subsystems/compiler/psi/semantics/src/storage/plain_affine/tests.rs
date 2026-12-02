@@ -2979,3 +2979,98 @@ fn copyable_root_reconciles_one_sided_reference_release_at_join_and_rejects_post
         negative.unavailable
     );
 }
+
+#[test]
+fn copyable_home_retires_only_on_the_branch_that_establishes_it() {
+    use terminal_psi::{
+        Block, BoundaryParameterKind, Operation, OperationKind, OperationResult,
+        StructuralMultiplicity, StructuralOperationResult, StructuralPlaceDeclaration,
+        SuccessorEdge, Terminator, ValueDeclaration,
+    };
+
+    let mut types = reconvergence_types();
+    let ty = types[2].id;
+    types[2].multiplicity = StructuralMultiplicity::Unrestricted;
+    let mut machine = transferring(&[], &[], vec![]);
+    machine.contract.parameters.push(ValueDeclaration {
+        id: id(1),
+        scalar_type: semantic_vocabulary::ScalarType::Boolean,
+        qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
+    });
+    machine
+        .contract
+        .parameter_order
+        .push(BoundaryParameterKind::Scalar);
+    let place = id(1);
+    machine.structural_places.push(StructuralPlaceDeclaration {
+        id: place,
+        kind: StructuralPlaceKind::OperationResult {
+            producer: id(1),
+            structural_type: ty,
+        },
+    });
+    let edge = |number, target| SuccessorEdge {
+        edge: id(number),
+        target: id(target),
+        arguments: vec![],
+        erased_arguments: vec![],
+        erased_proof_arguments: vec![],
+        structural_arguments: vec![],
+        cleanup_actions: vec![],
+    };
+    let retire = TerminalAffineCleanupAction::RetireHome(place);
+    let finish = |number| Terminator::ReturnUnit {
+        edge: id(number),
+        cleanup_actions: vec![retire.clone()],
+    };
+    machine.blocks = vec![
+        Block::plain(
+            id(1),
+            vec![],
+            Terminator::Conditional {
+                condition: id(1),
+                when_true: edge(1, 2),
+                when_false: edge(2, 3),
+            },
+        ),
+        Block::plain(
+            id(2),
+            vec![Operation::unsuspended(
+                id(1),
+                OperationResult::Structural(StructuralOperationResult {
+                    place,
+                    structural_type: ty,
+                    multiplicity: StructuralMultiplicity::Unrestricted,
+                    qualifications: vec![],
+                    projected_qualifications: vec![],
+                    additional_input_qualifications: vec![],
+                    qualification_establishments: vec![],
+                    claims: vec![],
+                }),
+                OperationKind::EstablishRecord { fields: vec![] },
+            )],
+            finish(3),
+        ),
+        Block::plain(id(3), vec![], finish(4)),
+    ];
+
+    let planned = plan(&machine, &types).unwrap();
+    assert!(planned.scheduled_roots.contains(place));
+    let actions = |edge| {
+        planned
+            .cleanup
+            .iter()
+            .find(|(at, _)| *at == id(edge))
+            .map_or(&[][..], |(_, actions)| actions.as_slice())
+    };
+    assert_eq!(actions(3), &[retire]);
+    assert!(actions(4).is_empty());
+    assert!(verify(&machine, &types).is_err());
+    let (_, skipped_cleanup) = machine.blocks[2]
+        .terminator
+        .cleanup_rosters_mut()
+        .next()
+        .unwrap();
+    skipped_cleanup.clear();
+    verify(&machine, &types).unwrap();
+}

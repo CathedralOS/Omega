@@ -1282,7 +1282,7 @@ fn packed_memory_offsets_match_aarch64_scaled_and_unscaled_boundaries() {
                 key(Fam::PackedLoad128),
                 &operands
             ),
-            Err(Error::EncodedFormMismatch),
+            Err(Aarch64SelectedFormEncodingError::EncodedFormMismatch),
         );
     }
 }
