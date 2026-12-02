@@ -91,6 +91,7 @@ pub(super) struct Scope<'a, 'activity> {
     pub(super) inputs: Vec<ValueDeclaration>,
     pub(super) result: Option<ValueDeclaration>,
     pub(super) roots: Vec<Root>,
+    pub(super) subject_root: Option<(PlaceId, usize)>,
     pub(super) subject_prefix: Vec<Segment>,
     pub(super) completion: bool,
     pub(super) facts: Facts,
@@ -122,6 +123,7 @@ impl<'a, 'activity> Scope<'a, 'activity> {
             inputs,
             result: result.scalar(),
             roots,
+            subject_root: None,
             subject_prefix: Vec::new(),
             completion: false,
             facts: Facts::default(),
@@ -148,6 +150,7 @@ impl<'a, 'activity> Scope<'a, 'activity> {
                 result: false,
                 has_entry: false,
             }],
+            subject_root: None,
             subject_prefix: Vec::new(),
             completion: false,
             facts: Facts::default(),
@@ -296,6 +299,18 @@ impl Scope<'_, '_> {
     }
 
     pub(super) fn root(&self, place: PlaceId) -> Result<(usize, Root), BindingError> {
+        if let Some((expected, index)) = self.subject_root
+            && place == expected
+        {
+            let root = *self
+                .roots
+                .get(index)
+                .ok_or("contract field has no declared root")?;
+            if root.result && !self.completion {
+                return Err("contract field has an ambiguous or unavailable root".into());
+            }
+            return Ok((index, root));
+        }
         let mut roots = self
             .roots
             .iter()

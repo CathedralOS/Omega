@@ -110,6 +110,32 @@ pub(crate) fn contract(
         &contract.result,
         activity,
     );
+    let ensures_clauses: Vec<Proposition> = contract
+        .ensures
+        .iter()
+        .map(|clause| clause.proposition.clone())
+        .collect();
+    let all_clauses: Vec<Proposition> = contract
+        .requires
+        .iter()
+        .chain(&contract.source_checked_requires)
+        .chain(&ensures_clauses)
+        .chain(
+            contract
+                .outcome_specific_ensures
+                .iter()
+                .map(|clause| &clause.proposition),
+        )
+        .chain(guards.iter().copied())
+        .cloned()
+        .collect();
+    let ordered = OnceCell::new();
+    for root_index in 0..scope.roots.len() {
+        let root = scope.roots[root_index];
+        if !root.result && root.access != StructuralAccess::WriteOnlyBorrow {
+            add_contract_root_defaults(&mut scope, &ordered, root_index, &all_clauses)?;
+        }
+    }
     scope.clauses(&contract.requires, "callable requires")?;
     // Source-checked contracts are independently retained interfaces, not an
     // additional premise that can establish the executable input contract.
@@ -121,14 +147,23 @@ pub(crate) fn contract(
         scope.facts = entry.clone();
     }
     scope.completion = true;
-    scope.clauses(
-        &contract
-            .ensures
-            .iter()
-            .map(|clause| clause.proposition.clone())
-            .collect::<Vec<_>>(),
-        "normal ensures",
-    )?;
+    let completion_clauses: Vec<Proposition> = ensures_clauses
+        .iter()
+        .chain(
+            contract
+                .outcome_specific_ensures
+                .iter()
+                .map(|clause| &clause.proposition),
+        )
+        .cloned()
+        .collect();
+    for root_index in 0..scope.roots.len() {
+        let root = scope.roots[root_index];
+        if root.result || root.access != StructuralAccess::Owned {
+            add_contract_root_defaults(&mut scope, &ordered, root_index, &completion_clauses)?;
+        }
+    }
+    scope.clauses(&ensures_clauses, "normal ensures")?;
     let normal = scope.facts.clone();
     for clause in &contract.outcome_specific_ensures {
         scope.clauses(std::slice::from_ref(&clause.proposition), "outcome ensures")?;
@@ -214,6 +249,7 @@ pub(crate) fn module(
             inputs: definition.parameters.clone(),
             result: None,
             roots: Vec::new(),
+            subject_root: None,
             subject_prefix: Vec::new(),
             completion: false,
             facts: Facts::default(),
@@ -269,6 +305,7 @@ pub(crate) fn module(
             })?,
             result: boundary.scalar_contract_result(),
             roots: roots(&boundary.structural_parameters),
+            subject_root: None,
             subject_prefix: Vec::new(),
             completion: false,
             facts: Facts::default(),
@@ -308,6 +345,7 @@ pub(crate) fn module(
                 }],
                 result: None,
                 roots: Vec::new(),
+                subject_root: None,
                 subject_prefix: Vec::new(),
                 completion: false,
                 facts: Facts::default(),
@@ -322,11 +360,82 @@ pub(crate) fn module(
     Ok(())
 }
 
-struct DataSubject<'a> {
-    carrier: &'a StructuralTypeDeclaration,
+/// Seed the declared default-domain invariants of a machine contract's
+/// structural root (and any nested inline carriers observed in the contract or
+/// its invariants) before checking `requires`/`ensures` totality.
+fn add_contract_root_defaults<'types>(
+    scope: &mut Scope<'types, '_>,
+    ordered: &OnceCell<Vec<&'types StructuralTypeDeclaration>>,
+    root_index: usize,
+    contract_clauses: &[Proposition],
+) -> Checked<()> {
+    let root = scope.roots[root_index];
+    let types = &scope.module.types.structural_types;
+    let declarations = ordered.get_or_init(|| {
+        let mut rows = types.iter().collect::<Vec<_>>();
+        rows.sort_unstable_by_key(|row| row.id);
+        rows
+    });
+    let start = declarations.partition_point(|row| row.id < root.ty);
+    let Some(&carrier) = declarations.get(start) else {
+        return Ok(());
+    };
+    if carrier.id != root.ty
+        || declarations
+            .get(start + 1)
+            .is_some_and(|next| next.id == root.ty)
+    {
+        return Ok(());
+    }
+    let default_subject = PlaceId::new(1).expect("one is a place");
+    let mut pending = Vec::new();
+    if !carrier.requires.is_empty() {
+        pending.push(DataSubject {
+            carrier,
+            subject: default_subject,
+            prefix: Vec::new(),
+            clauses: &carrier.requires,
+        });
+    }
+    if !contract_clauses.is_empty() {
+        pending.push(DataSubject {
+            carrier,
+            subject: root.place,
+            prefix: Vec::new(),
+            clauses: contract_clauses,
+        });
+    }
+    if pending.is_empty() {
+        return Ok(());
+    }
+    scope.subject_root = Some((default_subject, root_index));
+    let seeded = (|| {
+        add_projected_defaults(scope, ordered, pending, default_subject)?;
+        if !carrier.requires.is_empty() {
+            let root_subject = DataSubject {
+                carrier,
+                subject: default_subject,
+                prefix: Vec::new(),
+                clauses: &carrier.requires,
+            };
+            let clauses = carrier
+                .requires
+                .iter()
+                .filter(|clause| root_subject.inline_clause(clause));
+            scope.clauses(clauses, "data domain")?;
+        }
+        Ok(())
+    })();
+    scope.subject_root = None;
+    scope.subject_prefix.clear();
+    seeded
+}
+
+struct DataSubject<'types, 'clauses> {
+    carrier: &'types StructuralTypeDeclaration,
     subject: PlaceId,
     prefix: Vec<Segment>,
-    clauses: &'a [Proposition],
+    clauses: &'clauses [Proposition],
 }
 
 /// Read the storage coordinates already served by scalar clause binding.
@@ -348,7 +457,7 @@ fn clause_storage(term: &ScalarTerm) -> Option<(Version, PlaceId, &[Segment])> {
     }
 }
 
-impl DataSubject<'_> {
+impl DataSubject<'_, '_> {
     fn observed_inline_paths(&self) -> Vec<Vec<Segment>> {
         let mut paths = Vec::new();
         for clause in self
@@ -357,9 +466,12 @@ impl DataSubject<'_> {
             .filter(|clause| self.prefix.is_empty() || self.inline_clause(clause))
         {
             clause.visit_scalar_terms(|term| {
-                let Some((Version::Current, root, path)) = clause_storage(term) else {
+                let Some((version, root, path)) = clause_storage(term) else {
                     return;
                 };
+                if version != Version::Current && !self.prefix.is_empty() {
+                    return;
+                }
                 let owners = if matches!(term, ScalarTerm::ViewExtent { .. }) {
                     path
                 } else {
@@ -403,12 +515,15 @@ impl DataSubject<'_> {
 /// are established at those projections, and may themselves observe another
 /// nested value. Form deeper declarations first, before any enclosing clause
 /// can contribute assumptions.
-fn add_projected_defaults<'types>(
+fn add_projected_defaults<'types, 'clauses>(
     scope: &mut Scope<'types, '_>,
     ordered: &OnceCell<Vec<&'types StructuralTypeDeclaration>>,
-    mut pending: Vec<DataSubject<'types>>,
+    mut pending: Vec<DataSubject<'types, 'clauses>>,
     default_subject: PlaceId,
-) -> Checked<()> {
+) -> Checked<()>
+where
+    'types: 'clauses,
+{
     let types = &scope.module.types.structural_types;
     let mut visited = BTreeSet::new();
     let mut defaults = Vec::new();
