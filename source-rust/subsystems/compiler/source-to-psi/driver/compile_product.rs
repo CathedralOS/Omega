@@ -313,17 +313,36 @@ pub(crate) fn prepare_lower_and_check(
         || typed.machines().iter().any(|machine| {
             machine.purpose == crate::source_state::machine::MachinePurpose::ProviderDefaults
         });
-    let roots = match entry {
-        ProductEntry::RegisteredTest { root, target } => {
-            root.bind(&mut typed, &admitted.declarations.test_groups, target)?
-        }
-        _ => ProductRoots::Direct(
-            crate::compile_product::declaration_lookup::collect_root_bindings(
-                &typed,
-                inputs.root_binding_requests,
-            )?,
+    let (roots, callback_bindings) = match entry {
+        ProductEntry::RegisteredTest { root, target } => (
+            root.bind(&mut typed, &admitted.declarations.test_groups, target)?,
+            Vec::new(),
         ),
+        _ => {
+            let allow_private_callback_slots = !admitted.native_export_machines.is_empty()
+                || !admitted.native_export_constants.is_empty();
+            let (program_entry_requests, callback_bindings) =
+                bindings::native_export_data::partition_root_and_callback_bindings(
+                    &typed,
+                    inputs.root_binding_requests,
+                    inputs.targets,
+                    allow_private_callback_slots,
+                )?;
+            let roots = ProductRoots::Direct(
+                crate::compile_product::declaration_lookup::collect_root_bindings(
+                    &typed,
+                    &program_entry_requests,
+                )?,
+            );
+            (roots, callback_bindings)
+        }
     };
+    let data_export_anchor = bindings::native_export_data::ensure_data_only_shared_library_anchor(
+        &mut typed,
+        admitted.native_export_machines.is_empty(),
+        &admitted.native_export_constants,
+        &callback_bindings,
+    );
     let source_defaults = if has_defaults {
         product_provider_defaults(&typed, &default_provider_selections)?
     } else {
@@ -348,6 +367,8 @@ pub(crate) fn prepare_lower_and_check(
         native_supplies,
         native_export_machines: admitted.native_export_machines,
         native_export_constants: admitted.native_export_constants,
+        callback_bindings,
+        data_export_anchor,
         roots,
         default_provider_selections,
         source_defaults,
@@ -504,6 +525,18 @@ pub(crate) fn prepare_lower_and_check(
             }
         }
     };
+    if !pass.native_export_machines.is_empty()
+        || !pass.callback_bindings.is_empty()
+        || !judged.publication.roster()?.exported_data.is_empty()
+    {
+        bindings::native_export_data::validate_foreign_callable_contracts(
+            &judged.program,
+            judged.publication.accepted()?,
+            &pass.native_export_machines,
+            &pass.callback_bindings,
+            &judged.publication.roster()?.exported_data,
+        )?;
+    }
     if let (
         ProductRoots::Applied { test, application },
         ProductEntry::RegisteredTest { target, .. },
@@ -564,6 +597,17 @@ pub(crate) fn prepare_lower_and_check(
         }
         for supply in &pass.native_supplies {
             usage_roots.extend([supply.selection.subject, supply.selection.requirement]);
+        }
+        for export in &pass.native_export_constants {
+            usage_roots.push(export.symbol);
+        }
+        for binding in &pass.callback_bindings {
+            usage_roots.extend([binding.slot_symbol, binding.implementation_symbol]);
+        }
+        for object in &roster.exported_data {
+            for relocation in &object.relocations {
+                usage_roots.push(relocation.target_symbol);
+            }
         }
         for exclusion in &pass.exclusions {
             if let build_model::behavior_exclusions::AuthoredBehaviorExclusionKind::Service {
@@ -647,6 +691,11 @@ fn predicted_default_layouts(
             roots.push(export.symbol);
         }
     }
+    for binding in &pass.callback_bindings {
+        if !roots.contains(&binding.implementation_symbol) {
+            roots.push(binding.implementation_symbol);
+        }
+    }
     let targets = pass
         .inputs
         .targets
@@ -701,6 +750,8 @@ struct ProductSourcePass<'a, 'f> {
     native_supplies: Vec<provider_choice_inputs::NativeBuildSupply>,
     native_export_machines: Vec<policy::product_policy::AdmittedNativeExportMachine>,
     native_export_constants: Vec<bindings::native_export_data::AdmittedNativeExportConstant>,
+    callback_bindings: Vec<bindings::native_export_data::PrivateCallbackSlotBinding>,
+    data_export_anchor: Option<symbols::SymbolHandle>,
     roots: ProductRoots,
     default_provider_selections: Vec<provider_choice_inputs::ProviderSelection>,
     source_defaults: Vec<provider_choice_inputs::TargetProviderDefaults>,

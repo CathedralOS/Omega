@@ -23,7 +23,7 @@ type CallingLocationRow = (
 
 /// Relocation filling a `PrivateCallbackSlot` pointer field inside an exported
 /// immutable `CLayout`/`LayoutStorage` data object with a lowered machine address.
-#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, record_storage::Record)]
 pub struct ExportedDataRelocation {
     pub offset: u64,
     pub target_machine: semantic_vocabulary::MachineId,
@@ -40,7 +40,9 @@ pub struct ExportedDataObject {
     pub relocations: Vec<ExportedDataRelocation>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
+const EXPORTED_DATA_EXTENSION_TAG: u8 = 1;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PublishedEntryMetadata {
     provenance: crate::TerminalMachineProvenance,
     has_bound_applications: bool,
@@ -48,6 +50,59 @@ pub struct PublishedEntryMetadata {
     calling_custody: Result<Vec<DeclarationOwner>, String>,
     calling_locations: Vec<CallingLocationRow>,
     exported_data: Vec<ExportedDataObject>,
+}
+
+impl record_storage::Record for PublishedEntryMetadata {
+    fn write(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        record_storage::Record::write(&self.provenance, output)?;
+        record_storage::Record::write(&self.has_bound_applications, output)?;
+        record_storage::Record::write(&self.entry_custody, output)?;
+        record_storage::Record::write(&self.calling_custody, output)?;
+        record_storage::Record::write(&self.calling_locations, output)?;
+        // Omit the trailing extension when empty so saved Psi artifacts without
+        // shared-library data exports keep byte-identical canonical encoding.
+        if !self.exported_data.is_empty() {
+            record_storage::Record::write(&EXPORTED_DATA_EXTENSION_TAG, output)?;
+            record_storage::Record::write(&self.exported_data, output)?;
+        }
+        Ok(())
+    }
+
+    fn read<Context>(
+        reader: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        reader.record(|reader| {
+            let provenance = record_storage::Record::read(reader)?;
+            let has_bound_applications = record_storage::Record::read(reader)?;
+            let entry_custody = record_storage::Record::read(reader)?;
+            let calling_custody = record_storage::Record::read(reader)?;
+            let calling_locations = record_storage::Record::read(reader)?;
+            let exported_data = match reader.take(1) {
+                Err(_) => Vec::new(),
+                Ok([EXPORTED_DATA_EXTENSION_TAG]) => {
+                    let exports: Vec<ExportedDataObject> = record_storage::Record::read(reader)?;
+                    if exports.is_empty() {
+                        return Err(reader.error("non-canonical empty exported_data extension"));
+                    }
+                    exports
+                }
+                Ok(_) => {
+                    return Err(reader.error("unknown PublishedEntryMetadata extension tag"));
+                }
+            };
+            Ok(Self {
+                provenance,
+                has_bound_applications,
+                entry_custody,
+                calling_custody,
+                calling_locations,
+                exported_data,
+            })
+        })
+    }
 }
 
 impl PublishedEntryMetadata {
@@ -74,7 +129,15 @@ impl PublishedEntryMetadata {
         }
     }
 
-    pub fn with_exported_data(mut self, exported_data: Vec<ExportedDataObject>) -> Self {
+    pub fn with_exported_data(mut self, mut exported_data: Vec<ExportedDataObject>) -> Self {
+        for object in &mut exported_data {
+            object.relocations.sort_unstable();
+        }
+        exported_data.sort_by(|left, right| {
+            left.target
+                .cmp(&right.target)
+                .then_with(|| left.declaration_path.cmp(&right.declaration_path))
+        });
         self.exported_data = exported_data;
         self
     }
@@ -109,6 +172,39 @@ impl PublishedEntryMetadata {
                 .calling_locations
                 .iter()
                 .all(|row| calling_declarations.binary_search(&row.0).is_ok());
+        let exported_data_valid = self.exported_data.windows(2).all(|pair| {
+            (&pair[0].target, &pair[0].declaration_path)
+                < (&pair[1].target, &pair[1].declaration_path)
+        }) && self.exported_data.iter().all(|object| {
+            if object.target.is_empty()
+                || object.declaration_path.is_empty()
+                || object.bytes.is_empty()
+                || !object.align.is_power_of_two()
+            {
+                return false;
+            }
+            let byte_len = object.bytes.len() as u64;
+            let mut prev_end = 0u64;
+            for relocation in &object.relocations {
+                let Some(end) = relocation.offset.checked_add(8) else {
+                    return false;
+                };
+                if relocation.offset < prev_end || end > byte_len {
+                    return false;
+                }
+                let Ok(start) = usize::try_from(relocation.offset) else {
+                    return false;
+                };
+                if object.bytes[start..start + 8] != [0u8; 8] {
+                    return false;
+                }
+                if module.machine(relocation.target_machine).is_none() {
+                    return false;
+                }
+                prev_end = end;
+            }
+            true
+        });
         matches(
             &self.entry_custody,
             module
@@ -121,6 +217,7 @@ impl PublishedEntryMetadata {
             .as_ref()
             .map_or(true, |rows| matches(rows, calling_declarations.into_iter()))
             && locations_valid
+            && exported_data_valid
     }
 
     pub fn calling_relationship_location(
@@ -173,5 +270,58 @@ impl PublishedEntryMetadata {
             .binary_search_by_key(&declaration, |row| row.0)
             .map_err(|_| "selected declaration has no authenticated source custody".to_owned())?;
         rows[index].1.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::MachineId;
+
+    #[test]
+    fn exported_data_roundtrips_and_preserves_empty_wire_compatibility() {
+        let empty = PublishedEntryMetadata::new(
+            crate::TerminalMachineProvenance::default(),
+            false,
+            Vec::new(),
+            Ok(Vec::new()),
+            Vec::new(),
+        );
+        let empty_bytes = record_storage::encode(&empty, Default::default()).unwrap();
+        let decoded_empty: PublishedEntryMetadata =
+            record_storage::decode(&empty_bytes, Default::default()).unwrap();
+        assert_eq!(decoded_empty, empty);
+        assert!(decoded_empty.exported_data().is_empty());
+
+        // A non-canonical empty extension (tag 1 + length 0) must be rejected.
+        let mut non_canonical = empty_bytes.clone();
+        non_canonical.push(EXPORTED_DATA_EXTENSION_TAG);
+        non_canonical.extend_from_slice(&0u64.to_le_bytes());
+        assert!(
+            record_storage::decode::<PublishedEntryMetadata>(&non_canonical, Default::default())
+                .is_err(),
+            "empty trailing extension must be rejected as non-canonical"
+        );
+
+        let with_data = empty.with_exported_data(vec![ExportedDataObject {
+            target: "linux_x86_64".into(),
+            declaration_path: "CLAP_ENTRY".into(),
+            bytes: vec![1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            align: 8,
+            relocations: vec![ExportedDataRelocation {
+                offset: 8,
+                target_machine: MachineId::new(1).unwrap(),
+            }],
+        }]);
+        let populated_bytes = record_storage::encode(&with_data, Default::default()).unwrap();
+        assert!(populated_bytes.starts_with(&empty_bytes));
+        assert_eq!(
+            populated_bytes[empty_bytes.len()],
+            EXPORTED_DATA_EXTENSION_TAG
+        );
+        let decoded_populated: PublishedEntryMetadata =
+            record_storage::decode(&populated_bytes, Default::default()).unwrap();
+        assert_eq!(decoded_populated, with_data);
+        assert_eq!(decoded_populated.exported_data().len(), 1);
     }
 }

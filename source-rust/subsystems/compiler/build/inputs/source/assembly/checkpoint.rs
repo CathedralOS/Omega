@@ -68,6 +68,7 @@ pub struct ProductEntrySources<'a> {
     pub bindings: &'a [ProductEntryBinding],
     pub has_registered_tests: bool,
     pub exclude_product_subject: bool,
+    pub is_shared_library: bool,
 }
 
 pub(super) struct ProductSourceSelection<'a> {
@@ -104,6 +105,7 @@ impl ProductSourceSelection<'_> {
             packages,
             self.entries.bindings,
             implicit_main || self.entries.has_registered_tests,
+            self.entries.is_shared_library,
         )?;
         if let Some(named) = &storage.entry
             && named.selected_by(self.entries.bindings)

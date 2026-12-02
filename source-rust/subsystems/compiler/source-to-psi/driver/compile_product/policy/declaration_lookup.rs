@@ -80,16 +80,20 @@ pub fn capture_build_selection_origin(
 }
 
 /// Where a path is read from, and what it may name there.
-struct ProductScope<'path> {
-    occurrence: SourceSpan,
-    path: &'path str,
+pub(in super::super) struct ProductScope<'path> {
+    pub(in super::super) occurrence: SourceSpan,
+    pub(in super::super) path: &'path str,
     qualified: bool,
     file: Option<crate::source_symbols::ImportedProductMember<'path>>,
     dependency: Option<semantic_vocabulary::PackageKeyIdentity>,
 }
 
 impl<'path> ProductScope<'path> {
-    fn new(program: &TypedTrees, occurrence: SourceSpan, name: &'path str) -> Self {
+    pub(in super::super) fn new(
+        program: &TypedTrees,
+        occurrence: SourceSpan,
+        name: &'path str,
+    ) -> Self {
         let qualified = name.split_once("::");
         let dependency = qualified
             .and_then(|(alias, _)| program.symbols.product_dependency_target(occurrence, alias));
@@ -105,7 +109,12 @@ impl<'path> ProductScope<'path> {
         }
     }
 
-    fn contains(&self, program: &TypedTrees, symbol: SymbolHandle, is_public: bool) -> bool {
+    pub(in super::super) fn contains(
+        &self,
+        program: &TypedTrees,
+        symbol: SymbolHandle,
+        is_public: bool,
+    ) -> bool {
         if let Some(file) = self.file {
             return file.matches(&program.symbols, self.occurrence, symbol, is_public);
         }
@@ -137,7 +146,7 @@ impl<'path> ProductScope<'path> {
 
     /// The path with its dependency alias removed, as a declaration of any
     /// package would be spelled: used only to say why nothing was selected.
-    fn probe(name: &str) -> &str {
+    pub(in super::super) fn probe(name: &str) -> &str {
         name.split_once("::").map_or(name, |(_, path)| path)
     }
 }

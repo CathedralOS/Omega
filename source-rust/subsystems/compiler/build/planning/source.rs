@@ -719,6 +719,10 @@ impl PlanningSource {
                         .iter()
                         .any(|event| event.test_group.is_some()),
                     exclude_product_subject,
+                    is_shared_library: matches!(
+                        evaluated.configuration.project_declaration,
+                        Some(build_declarations::BuildDeclaration::SharedLibrary(_))
+                    ),
                 },
                 &evaluated.configuration.generated_sources,
                 &evaluated.configuration.declared_product_selections,

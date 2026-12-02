@@ -141,13 +141,20 @@ impl super::super::ProductSourceInputs<'_> {
     pub(crate) fn deployment_entry(&self, target: &str) -> Result<(), Vec<Diagnostic>> {
         let profile = super::source_targets::target_named(self.targets, target)
             .map_err(|error| vec![error])?;
-        let selected = selected_entry_slot(
-            self.root_binding_requests
-                .iter()
-                .map(|row| row.slot.as_str()),
-            profile,
-            self.targets,
-        )?;
+        let allow_private_callback_slots = !self.policy.native_exports.is_empty();
+        let entry_slots = self
+            .root_binding_requests
+            .iter()
+            .map(|row| row.slot.as_str())
+            .filter(|slot| {
+                !allow_private_callback_slots
+                    || crate::compile_product::bindings::native_export_data::is_program_entry_slot(
+                        slot,
+                        self.targets,
+                    )
+            })
+            .collect::<Vec<_>>();
+        let selected = selected_entry_slot(entry_slots.into_iter(), profile, self.targets)?;
         if selected.is_some() {
             physical_entry_contract(profile)?;
         }

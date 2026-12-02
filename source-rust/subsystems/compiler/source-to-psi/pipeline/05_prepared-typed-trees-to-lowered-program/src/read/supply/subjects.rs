@@ -159,7 +159,7 @@ impl Program<'_> {
                 continue;
             }
             if typed.machine_by_symbol(*symbol).is_some() {
-                let machine = self.machine(*symbol)?;
+                let machine = self.subject_machine(*symbol)?;
                 self.fixed_contracts
                     .push(crate::read::FixedContract::Interface(machine));
             } else if let Some(data) = self.data_declaration(*symbol) {

@@ -3388,12 +3388,15 @@ a published artifact. Both use the following field order.
 
 The publication section starts with a `u64` byte length followed by that many
 bytes of record-storage encoded `PublishedEntryMetadata`. It records machine
-provenance, whether the program has bound applications, and custody for entry
-and calling declarations. Any bytes remaining in the section form one complete
-`PSIOEVD\0` operation-evidence record for the same semantic module. Ending
-the section immediately after the metadata encodes absent evidence. The
-receiver checks the declarations against the module and validates the evidence
-seals when present.
+provenance, whether the program has bound applications, custody for entry and
+calling declarations, calling relationship locations, and an optional trailing
+extension (`u8` tag `1` followed by a non-empty list of target-scoped
+`ExportedDataObject` records with evaluated `CLayout`/`LayoutStorage` bytes and
+`PrivateCallbackSlot` machine relocations; omitted when empty). Any bytes
+remaining in the section form one complete `PSIOEVD\0` operation-evidence
+record for the same semantic module. Ending the section immediately after the
+metadata encodes absent evidence. The receiver checks the declarations against
+the module and validates the evidence seals when present.
 
 The receiver validates the semantic module, rebinds the optimization and debug
 sections to it, and reconstructs the artifact manifest. It rejects unknown
