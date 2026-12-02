@@ -324,21 +324,25 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedPackI32x4PairToI16x8Saturating => {
                 return self.rows.packed_pack_i32x4_pair_to_i16x8_saturating;
             }
-            MachineSemanticKind::PackedRgb24ToRgba16 => return self.rows.packed_rgb24_to_rgba16,
-            MachineSemanticKind::PackedRgbaToRgb24_16 => return self.rows.packed_rgba_to_rgb24_16,
-            MachineSemanticKind::PackedConcatU8x8 => return self.rows.packed_concat_u8x8,
-            MachineSemanticKind::PackedInterleaveRgBToRgba32
-            | MachineSemanticKind::PackedYuv420Bt601Chroma32 => {
-                return self.rows.packed_interleave_rg_b_to_rgba32;
+            MachineSemanticKind::PackedDeinterleave3U8x16 => {
+                return self.rows.packed_deinterleave3_u8x16;
             }
-            MachineSemanticKind::PackedYuv420Bt601Row16ToRgba => {
-                return self.rows.packed_yuv420_bt601_row16_to_rgba;
+            MachineSemanticKind::PackedInterleave3U8x16 => {
+                return self.rows.packed_interleave3_u8x16;
+            }
+            MachineSemanticKind::PackedConcatU8x8 => return self.rows.packed_concat_u8x8,
+            MachineSemanticKind::PackedDeinterleave4U8x16 => {
+                return self.rows.packed_deinterleave4_u8x16;
             }
             MachineSemanticKind::PackedNarrowPairI16x8ToU8x16Saturating => {
                 return self.rows.packed_narrow_pair_i16x8_to_u8x16_saturating;
             }
-            MachineSemanticKind::PackedRgb24ToRgba64 => return self.rows.packed_rgb24_to_rgba64,
-            MachineSemanticKind::PackedRgbaToRgb24_64 => return self.rows.packed_rgba_to_rgb24_64,
+            MachineSemanticKind::PackedInterleave4U8x16 => {
+                return self.rows.packed_interleave4_u8x16;
+            }
+            MachineSemanticKind::PackedInterleave4U8x8 => {
+                return self.rows.packed_interleave4_u8x8;
+            }
             MachineSemanticKind::PackedWidenDupU8x4ToI16x8 => {
                 return self.rows.packed_widen_dup_u8x4_to_i16x8;
             }
@@ -448,9 +452,6 @@ impl SelectedConstraintKeys {
             }
             MachineSemanticKind::PackedWidenHighI16x8ToI32x4Reg => {
                 return self.rows.packed_widen_high_i16x8_to_i32x4_reg;
-            }
-            MachineSemanticKind::PackedInterleaveRgBToRgba32Reg => {
-                return self.rows.packed_interleave_rg_b_to_rgba32_reg;
             }
             MachineSemanticKind::PackedMulAddI32x4Reg => return self.rows.packed_fma_f32x4_reg,
             MachineSemanticKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg => {

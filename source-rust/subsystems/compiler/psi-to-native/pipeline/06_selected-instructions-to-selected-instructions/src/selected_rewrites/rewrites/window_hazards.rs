@@ -147,20 +147,17 @@ pub(crate) fn unrostered_reach(instruction: &SelectedInstruction) -> UnrosteredR
         | PackedNarrowI32x4ToI16x4Saturating
         | PackedSubI32x4
         | PackedPackI32x4PairToI16x8Saturating
-        | PackedRgb24ToRgba16
-        | PackedRgbaToRgb24_16
+        | PackedDeinterleave3U8x16
+        | PackedInterleave3U8x16
+        | PackedDeinterleave4U8x16
+        | PackedInterleave4U8x16
+        | PackedInterleave4U8x8
         | PackedConcatU8x8
-        | PackedInterleaveRgBToRgba32
-        | PackedYuv420Bt601Row16ToRgba
-        | PackedYuv420Bt601Chroma32
         | PackedNarrowPairI16x8ToU8x16Saturating
-        | PackedRgb24ToRgba64
-        | PackedRgbaToRgb24_64
         | PackedWidenDupU8x4ToI16x8
         | PackedRoundingShiftRightArithmeticI32x4 { .. }
         | PackedWidenLowI16x8ToI32x4
         | PackedWidenHighI16x8ToI32x4
-        | PackedInterleaveRgBToRgba32Reg
         | PackedCmpGtI16x8
         | PackedBitAndI16x8
         | PackedBitAndNotI16x8

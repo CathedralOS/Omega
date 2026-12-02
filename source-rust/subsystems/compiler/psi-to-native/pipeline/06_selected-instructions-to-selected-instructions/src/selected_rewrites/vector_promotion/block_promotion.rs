@@ -514,54 +514,6 @@ impl<'a> BlockCtx<'a> {
                 _ => {
                     if let Some(spec) = packed_op_spec(&inst.kind) {
                         self.promote_packed_inst(&mut out, inst, spec)?;
-                    } else if matches!(
-                        inst.kind,
-                        SelectedInstructionKind::PackedInterleaveRgBToRgba32
-                    ) && let Some(reg_key) =
-                        self.packed_keys.interleave_rg_b_to_rgba32_reg
-                        && inst.operands.len() == 3
-                        && !matches!(
-                            self.resolve_ptr(inst.operands[2].virtual_register),
-                            Some(PtrOrigin::Local { .. })
-                        )
-                    {
-                        let mut remapped_reads = Vec::new();
-                        let (r0, v_rg) = self.resolve_packed_input(
-                            &mut out,
-                            inst.operands[0].virtual_register,
-                            16,
-                            false,
-                            None,
-                        )?;
-                        if let Some(id) = r0 {
-                            remapped_reads.push(id);
-                        }
-                        let (r1, v_b) = self.resolve_packed_input(
-                            &mut out,
-                            inst.operands[1].virtual_register,
-                            16,
-                            false,
-                            None,
-                        )?;
-                        if let Some(id) = r1 {
-                            remapped_reads.push(id);
-                        }
-                        let dst_ptr = inst.operands[2].virtual_register;
-                        let s_inst = self.make_inst(
-                            SelectedInstructionKind::PackedInterleaveRgBToRgba32Reg,
-                            reg_key,
-                            &[dst_ptr, v_rg, v_b],
-                            inst.provenance.clone(),
-                        )?;
-                        let s_id = s_inst.id;
-                        out.push(s_inst);
-                        self.invalidate_ext_loads();
-                        let mut remap = Vec::new();
-                        for rid in remapped_reads {
-                            remap.push((false, rid));
-                        }
-                        remap.push((true, s_id));
-                        self.mem_remap.insert(inst.id, remap);
                     } else {
                         self.invalidate_ext_loads();
                         out.push(inst.clone());

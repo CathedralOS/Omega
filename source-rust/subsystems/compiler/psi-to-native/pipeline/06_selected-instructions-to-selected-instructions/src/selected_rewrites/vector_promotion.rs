@@ -126,7 +126,6 @@ struct PackedRegKeys {
     rounding_shift_right_i32x4_reg: Option<RegisterConstraintKey>,
     widen_low_i16x8_to_i32x4_reg: Option<RegisterConstraintKey>,
     widen_high_i16x8_to_i32x4_reg: Option<RegisterConstraintKey>,
-    interleave_rg_b_to_rgba32_reg: Option<RegisterConstraintKey>,
 }
 
 impl PackedRegKeys {
@@ -181,7 +180,6 @@ impl PackedRegKeys {
             rounding_shift_right_i32x4_reg: keys.packed_rounding_shift_right_i32x4_reg,
             widen_low_i16x8_to_i32x4_reg: keys.packed_widen_low_i16x8_to_i32x4_reg,
             widen_high_i16x8_to_i32x4_reg: keys.packed_widen_high_i16x8_to_i32x4_reg,
-            interleave_rg_b_to_rgba32_reg: keys.packed_interleave_rg_b_to_rgba32_reg,
         };
         for key in [
             out.load_128,

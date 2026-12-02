@@ -99,13 +99,13 @@ public machine vpackssdw_i16x8<'left, 'right>(left: @'left [i32; 4], right: @'ri
 reaches none
 ;
 
-// Convert 16 packed RGB24 pixels (48 bytes) to 16 RGBA32 pixels (64 bytes, alpha=255).
-public machine vrgb24_to_rgba16<'input>(source: @'input [u8; 48]) -> [u8; 64]
+// Deinterleave 16 packed 3-byte tuples (48 bytes AoS) into 3 contiguous 16-byte planes (48 bytes SoA).
+public machine vdeinterleave3_u8x16<'input>(source: @'input [u8; 48]) -> [u8; 48]
 reaches none
 ;
 
-// Convert 16 packed RGBA32 pixels (64 bytes) to 16 RGB24 pixels (48 bytes).
-public machine vrgba_to_rgb24_16<'input>(source: @'input [u8; 64]) -> [u8; 48]
+// Interleave 3 contiguous 16-byte planes (48 bytes SoA) into 16 packed 3-byte tuples (48 bytes AoS).
+public machine vinterleave3_u8x16<'input>(source: @'input [u8; 48]) -> [u8; 48]
 reaches none
 ;
 
@@ -114,8 +114,18 @@ public machine vconcat_u8x8<'left, 'right>(left: @'left [u8; 8], right: @'right 
 reaches none
 ;
 
-// Interleave 8 R bytes (rg[0..8]), 8 G bytes (rg[8..16]), 8 B bytes (b[0..8]) + alpha=255 into 32 RGBA bytes.
-public machine vinterleave_rg_b_rgba32<'left, 'right>(rg: @'left [u8; 16], b: @'right [u8; 16]) -> [u8; 32]
+// Deinterleave 16 packed 4-byte tuples (64 bytes AoS) into 4 contiguous 16-byte planes (64 bytes SoA).
+public machine vdeinterleave4_u8x16<'input>(source: @'input [u8; 64]) -> [u8; 64]
+reaches none
+;
+
+// Interleave 4 contiguous 16-byte planes (64 bytes SoA) into 16 packed 4-byte tuples (64 bytes AoS).
+public machine vinterleave4_u8x16<'input>(source: @'input [u8; 64]) -> [u8; 64]
+reaches none
+;
+
+// Interleave 4 contiguous 8-byte planes (32 bytes SoA) into 8 packed 4-byte tuples (32 bytes AoS).
+public machine vinterleave4_u8x8<'input>(source: @'input [u8; 32]) -> [u8; 32]
 reaches none
 ;
 
@@ -223,16 +233,6 @@ public machine vpackuswb_u8x16<'left, 'right>(low: @'left [i16; 8], high: @'righ
 reaches none
 ;
 
-// Expand 16384 RGB24 pixels (49152 bytes) to 16384 RGBA8 pixels (65536 bytes, A=255).
-public machine vrgb24_to_rgba64<'input>(input: @'input [u8; 49152]) -> [u8; 65536]
-reaches none
-;
-
-// Pack 16384 RGBA8 pixels (65536 bytes) to 16384 RGB24 pixels (49152 bytes, dropping alpha).
-public machine vrgba_to_rgb24_64<'input>(input: @'input [u8; 65536]) -> [u8; 49152]
-reaches none
-;
-
 // Widen and duplicate 4 u8 samples into 8 i16 lanes: [u0, u0, u1, u1, u2, u2, u3, u3].
 public machine vwiden_dup_u8x4_i16x8<'input>(input: @'input [u8; 4]) -> [i16; 8]
 reaches none
@@ -251,15 +251,5 @@ reaches none
 
 // Sign-extend high 4 lanes of [i16; 8] to [i32; 4].
 public machine vwiden_high_i16x8<'input>(input: @'input [i16; 8]) -> [i32; 4]
-reaches none
-;
-
-// Pack 64 Cb + 64 Cr bytes into one contiguous 128-byte chroma buffer.
-public machine vyuv420_bt601_chroma32<'cb, 'cr>(cb64: @'cb [u8; 64], cr64: @'cr [u8; 64]) -> [u8; 128]
-reaches none
-;
-
-// Convert a 128-wide YUV420p row pair (256 Y bytes + 128 Cb||Cr bytes) to 256 RGBA8 pixels (1024 bytes).
-public machine vyuv420_bt601_row64_to_rgba<'y, 'ch>(y256: @'y [u8; 256], cbcr128: @'ch [u8; 128]) -> [u8; 1024]
 reaches none
 ;

@@ -177,23 +177,21 @@ pub enum PackedIntegerPrimitive {
     NarrowI32x4ToI16x4Saturating,
     WrappingSubI32x4,
     PackI32x4PairToI16x8Saturating,
-    Rgb24ToRgba16,
-    RgbaToRgb24_16,
+    Deinterleave3U8x16,
+    Interleave3U8x16,
     ConcatU8x8,
-    InterleaveRgBToRgba32,
+    Deinterleave4U8x16,
+    Interleave4U8x16,
+    Interleave4U8x8,
     NarrowPairI16x8ToU8x16Saturating,
-    Rgb24ToRgba64,
-    RgbaToRgb24_64,
     WidenDupU8x4ToI16x8,
     RoundingShiftRightI32x4,
     WidenLowI16x8ToI32x4,
     WidenHighI16x8ToI32x4,
-    Yuv420Bt601Row16ToRgba,
-    Yuv420Bt601Chroma32,
 }
 
 impl PackedIntegerPrimitive {
-    pub const ALL: [Self; 52] = [
+    pub const ALL: [Self; 50] = [
         Self::WrappingAddI16x8,
         Self::WrappingSubI16x8,
         Self::UnpackLowWords,
@@ -233,19 +231,17 @@ impl PackedIntegerPrimitive {
         Self::NarrowI32x4ToI16x4Saturating,
         Self::WrappingSubI32x4,
         Self::PackI32x4PairToI16x8Saturating,
-        Self::Rgb24ToRgba16,
-        Self::RgbaToRgb24_16,
+        Self::Deinterleave3U8x16,
+        Self::Interleave3U8x16,
         Self::ConcatU8x8,
-        Self::InterleaveRgBToRgba32,
+        Self::Deinterleave4U8x16,
+        Self::Interleave4U8x16,
+        Self::Interleave4U8x8,
         Self::NarrowPairI16x8ToU8x16Saturating,
-        Self::Rgb24ToRgba64,
-        Self::RgbaToRgb24_64,
         Self::WidenDupU8x4ToI16x8,
         Self::RoundingShiftRightI32x4,
         Self::WidenLowI16x8ToI32x4,
         Self::WidenHighI16x8ToI32x4,
-        Self::Yuv420Bt601Row16ToRgba,
-        Self::Yuv420Bt601Chroma32,
     ];
 
     /// The x86-64 mnemonic that spells this instruction in `asm`; it is also
@@ -294,19 +290,17 @@ impl PackedIntegerPrimitive {
             Self::NarrowI32x4ToI16x4Saturating => "vpackssdw_low4",
             Self::WrappingSubI32x4 => "vpsubd_i32",
             Self::PackI32x4PairToI16x8Saturating => "vpackssdw_i16x8",
-            Self::Rgb24ToRgba16 => "vrgb24_to_rgba16",
-            Self::RgbaToRgb24_16 => "vrgba_to_rgb24_16",
+            Self::Deinterleave3U8x16 => "vdeinterleave3_u8x16",
+            Self::Interleave3U8x16 => "vinterleave3_u8x16",
             Self::ConcatU8x8 => "vconcat_u8x8",
-            Self::InterleaveRgBToRgba32 => "vinterleave_rg_b_rgba32",
+            Self::Deinterleave4U8x16 => "vdeinterleave4_u8x16",
+            Self::Interleave4U8x16 => "vinterleave4_u8x16",
+            Self::Interleave4U8x8 => "vinterleave4_u8x8",
             Self::NarrowPairI16x8ToU8x16Saturating => "vpackuswb_u8x16",
-            Self::Rgb24ToRgba64 => "vrgb24_to_rgba64",
-            Self::RgbaToRgb24_64 => "vrgba_to_rgb24_64",
             Self::WidenDupU8x4ToI16x8 => "vwiden_dup_u8x4_i16x8",
             Self::RoundingShiftRightI32x4 => "vsrshrd",
             Self::WidenLowI16x8ToI32x4 => "vwiden_low_i16x8",
             Self::WidenHighI16x8ToI32x4 => "vwiden_high_i16x8",
-            Self::Yuv420Bt601Row16ToRgba => "vyuv420_bt601_row64_to_rgba",
-            Self::Yuv420Bt601Chroma32 => "vyuv420_bt601_chroma32",
         }
     }
 
@@ -347,10 +341,7 @@ impl PackedIntegerPrimitive {
             | Self::WrappingSubI32x4
             | Self::PackI32x4PairToI16x8Saturating
             | Self::ConcatU8x8
-            | Self::InterleaveRgBToRgba32
-            | Self::NarrowPairI16x8ToU8x16Saturating
-            | Self::Yuv420Bt601Row16ToRgba
-            | Self::Yuv420Bt601Chroma32 => 2,
+            | Self::NarrowPairI16x8ToU8x16Saturating => 2,
             Self::FmaF32x4 => 3,
             Self::ShiftRightI16x8
             | Self::WidenU8x8ToI16x8
@@ -362,10 +353,11 @@ impl PackedIntegerPrimitive {
             | Self::ShiftRightI32x4
             | Self::WidenI16x4ToI32x4
             | Self::NarrowI32x4ToI16x4Saturating
-            | Self::Rgb24ToRgba16
-            | Self::RgbaToRgb24_16
-            | Self::Rgb24ToRgba64
-            | Self::RgbaToRgb24_64
+            | Self::Deinterleave3U8x16
+            | Self::Interleave3U8x16
+            | Self::Deinterleave4U8x16
+            | Self::Interleave4U8x16
+            | Self::Interleave4U8x8
             | Self::WidenDupU8x4ToI16x8
             | Self::RoundingShiftRightI32x4
             | Self::WidenLowI16x8ToI32x4
@@ -932,18 +924,18 @@ const ROWS: &[SealedIntrinsicRow] = &[
     ),
     row(
         "assembly_packed_integer.omg",
-        "vrgb24_to_rgba16",
+        "vdeinterleave3_u8x16",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
-            PackedIntegerPrimitive::Rgb24ToRgba16,
+            PackedIntegerPrimitive::Deinterleave3U8x16,
         )),
     ),
     row(
         "assembly_packed_integer.omg",
-        "vrgba_to_rgb24_16",
+        "vinterleave3_u8x16",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
-            PackedIntegerPrimitive::RgbaToRgb24_16,
+            PackedIntegerPrimitive::Interleave3U8x16,
         )),
     ),
     row(
@@ -956,10 +948,26 @@ const ROWS: &[SealedIntrinsicRow] = &[
     ),
     row(
         "assembly_packed_integer.omg",
-        "vinterleave_rg_b_rgba32",
+        "vdeinterleave4_u8x16",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
-            PackedIntegerPrimitive::InterleaveRgBToRgba32,
+            PackedIntegerPrimitive::Deinterleave4U8x16,
+        )),
+    ),
+    row(
+        "assembly_packed_integer.omg",
+        "vinterleave4_u8x16",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::Interleave4U8x16,
+        )),
+    ),
+    row(
+        "assembly_packed_integer.omg",
+        "vinterleave4_u8x8",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::Interleave4U8x8,
         )),
     ),
     row(
@@ -968,22 +976,6 @@ const ROWS: &[SealedIntrinsicRow] = &[
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
             PackedIntegerPrimitive::NarrowPairI16x8ToU8x16Saturating,
-        )),
-    ),
-    row(
-        "assembly_packed_integer.omg",
-        "vrgb24_to_rgba64",
-        BundledFile::CoreAssemblyPackedInteger,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
-            PackedIntegerPrimitive::Rgb24ToRgba64,
-        )),
-    ),
-    row(
-        "assembly_packed_integer.omg",
-        "vrgba_to_rgb24_64",
-        BundledFile::CoreAssemblyPackedInteger,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
-            PackedIntegerPrimitive::RgbaToRgb24_64,
         )),
     ),
     row(
@@ -1016,22 +1008,6 @@ const ROWS: &[SealedIntrinsicRow] = &[
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
             PackedIntegerPrimitive::WidenHighI16x8ToI32x4,
-        )),
-    ),
-    row(
-        "assembly_packed_integer.omg",
-        "vyuv420_bt601_row64_to_rgba",
-        BundledFile::CoreAssemblyPackedInteger,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
-            PackedIntegerPrimitive::Yuv420Bt601Row16ToRgba,
-        )),
-    ),
-    row(
-        "assembly_packed_integer.omg",
-        "vyuv420_bt601_chroma32",
-        BundledFile::CoreAssemblyPackedInteger,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
-            PackedIntegerPrimitive::Yuv420Bt601Chroma32,
         )),
     ),
     row(

@@ -195,10 +195,10 @@ field!(
         semantic_vocabulary::PackedIntegerUnaryOperation::NarrowI32x4ToI16x4Saturating => {
             bytes.u8(9)
         }
-        semantic_vocabulary::PackedIntegerUnaryOperation::Rgb24ToRgba16 => bytes.u8(10),
-        semantic_vocabulary::PackedIntegerUnaryOperation::RgbaToRgb24_16 => bytes.u8(11),
-        semantic_vocabulary::PackedIntegerUnaryOperation::Rgb24ToRgba64 => bytes.u8(12),
-        semantic_vocabulary::PackedIntegerUnaryOperation::RgbaToRgb24_64 => bytes.u8(13),
+        semantic_vocabulary::PackedIntegerUnaryOperation::Deinterleave3U8x16 => bytes.u8(10),
+        semantic_vocabulary::PackedIntegerUnaryOperation::Interleave3U8x16 => bytes.u8(11),
+        semantic_vocabulary::PackedIntegerUnaryOperation::Deinterleave4U8x16 => bytes.u8(12),
+        semantic_vocabulary::PackedIntegerUnaryOperation::Interleave4U8x16 => bytes.u8(13),
         semantic_vocabulary::PackedIntegerUnaryOperation::WidenDupU8x4ToI16x8 => bytes.u8(14),
         semantic_vocabulary::PackedIntegerUnaryOperation::RoundingShiftRightArithmeticI32x4 {
             count,
@@ -208,6 +208,7 @@ field!(
         }
         semantic_vocabulary::PackedIntegerUnaryOperation::WidenLowI16x8ToI32x4 => bytes.u8(16),
         semantic_vocabulary::PackedIntegerUnaryOperation::WidenHighI16x8ToI32x4 => bytes.u8(17),
+        semantic_vocabulary::PackedIntegerUnaryOperation::Interleave4U8x8 => bytes.u8(18),
     }
 );
 field!(
@@ -253,12 +254,9 @@ field!(
             bytes.u8(19)
         }
         semantic_vocabulary::PackedIntegerBinaryOperation::ConcatU8x8 => bytes.u8(20),
-        semantic_vocabulary::PackedIntegerBinaryOperation::InterleaveRgBToRgba32 => bytes.u8(21),
         semantic_vocabulary::PackedIntegerBinaryOperation::NarrowPairI16x8ToU8x16Saturating => {
-            bytes.u8(22)
+            bytes.u8(21)
         }
-        semantic_vocabulary::PackedIntegerBinaryOperation::Yuv420Bt601Row16ToRgba => bytes.u8(23),
-        semantic_vocabulary::PackedIntegerBinaryOperation::Yuv420Bt601Chroma32 => bytes.u8(24),
     }
 );
 field!(

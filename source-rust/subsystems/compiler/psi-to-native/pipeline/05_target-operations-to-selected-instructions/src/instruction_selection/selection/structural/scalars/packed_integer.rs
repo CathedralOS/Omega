@@ -213,14 +213,6 @@ pub(crate) fn emit(
                         .packed_concat_u8x8
                         .ok_or_else(invalid)?,
                 ),
-                PackedIntegerBinaryOperation::InterleaveRgBToRgba32 => (
-                    SelectedInstructionKind::PackedInterleaveRgBToRgba32,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_interleave_rg_b_to_rgba32
-                        .ok_or_else(invalid)?,
-                ),
                 PackedIntegerBinaryOperation::NarrowPairI16x8ToU8x16Saturating => (
                     SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16Saturating,
                     builder
@@ -229,27 +221,9 @@ pub(crate) fn emit(
                         .packed_narrow_pair_i16x8_to_u8x16_saturating
                         .ok_or_else(invalid)?,
                 ),
-                PackedIntegerBinaryOperation::Yuv420Bt601Row16ToRgba => (
-                    SelectedInstructionKind::PackedYuv420Bt601Row16ToRgba,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_yuv420_bt601_row16_to_rgba
-                        .ok_or_else(invalid)?,
-                ),
-                PackedIntegerBinaryOperation::Yuv420Bt601Chroma32 => (
-                    SelectedInstructionKind::PackedYuv420Bt601Chroma32,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_interleave_rg_b_to_rgba32
-                        .ok_or_else(invalid)?,
-                ),
             };
             let (left_bytes, right_bytes) = match operation {
                 PackedIntegerBinaryOperation::ConcatU8x8 => (8, 8),
-                PackedIntegerBinaryOperation::Yuv420Bt601Row16ToRgba => (256, 128),
-                PackedIntegerBinaryOperation::Yuv420Bt601Chroma32 => (64, 64),
                 _ => (16, 16),
             };
             (
@@ -362,40 +336,49 @@ pub(crate) fn emit(
                         .packed_narrow_i32x4_to_i16x4_saturating
                         .ok_or_else(invalid)?,
                 ),
-                PackedIntegerUnaryOperation::Rgb24ToRgba16 => (
+                PackedIntegerUnaryOperation::Deinterleave3U8x16 => (
                     48,
-                    SelectedInstructionKind::PackedRgb24ToRgba16,
+                    SelectedInstructionKind::PackedDeinterleave3U8x16,
                     builder
                         .constraints
                         .keys
-                        .packed_rgb24_to_rgba16
+                        .packed_deinterleave3_u8x16
                         .ok_or_else(invalid)?,
                 ),
-                PackedIntegerUnaryOperation::RgbaToRgb24_16 => (
+                PackedIntegerUnaryOperation::Interleave3U8x16 => (
+                    48,
+                    SelectedInstructionKind::PackedInterleave3U8x16,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_interleave3_u8x16
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerUnaryOperation::Deinterleave4U8x16 => (
                     64,
-                    SelectedInstructionKind::PackedRgbaToRgb24_16,
+                    SelectedInstructionKind::PackedDeinterleave4U8x16,
                     builder
                         .constraints
                         .keys
-                        .packed_rgba_to_rgb24_16
+                        .packed_deinterleave4_u8x16
                         .ok_or_else(invalid)?,
                 ),
-                PackedIntegerUnaryOperation::Rgb24ToRgba64 => (
-                    49152,
-                    SelectedInstructionKind::PackedRgb24ToRgba64,
+                PackedIntegerUnaryOperation::Interleave4U8x16 => (
+                    64,
+                    SelectedInstructionKind::PackedInterleave4U8x16,
                     builder
                         .constraints
                         .keys
-                        .packed_rgb24_to_rgba64
+                        .packed_interleave4_u8x16
                         .ok_or_else(invalid)?,
                 ),
-                PackedIntegerUnaryOperation::RgbaToRgb24_64 => (
-                    65536,
-                    SelectedInstructionKind::PackedRgbaToRgb24_64,
+                PackedIntegerUnaryOperation::Interleave4U8x8 => (
+                    32,
+                    SelectedInstructionKind::PackedInterleave4U8x8,
                     builder
                         .constraints
                         .keys
-                        .packed_rgba_to_rgb24_64
+                        .packed_interleave4_u8x8
                         .ok_or_else(invalid)?,
                 ),
                 PackedIntegerUnaryOperation::WidenDupU8x4ToI16x8 => (

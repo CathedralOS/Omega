@@ -600,23 +600,25 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedPackI32x4PairToI16x8Saturating => {
             MachineSemanticKind::PackedPackI32x4PairToI16x8Saturating
         }
-        SelectedInstructionKind::PackedRgb24ToRgba16 => MachineSemanticKind::PackedRgb24ToRgba16,
-        SelectedInstructionKind::PackedRgbaToRgb24_16 => MachineSemanticKind::PackedRgbaToRgb24_16,
+        SelectedInstructionKind::PackedDeinterleave3U8x16 => {
+            MachineSemanticKind::PackedDeinterleave3U8x16
+        }
+        SelectedInstructionKind::PackedInterleave3U8x16 => {
+            MachineSemanticKind::PackedInterleave3U8x16
+        }
+        SelectedInstructionKind::PackedDeinterleave4U8x16 => {
+            MachineSemanticKind::PackedDeinterleave4U8x16
+        }
+        SelectedInstructionKind::PackedInterleave4U8x16 => {
+            MachineSemanticKind::PackedInterleave4U8x16
+        }
+        SelectedInstructionKind::PackedInterleave4U8x8 => {
+            MachineSemanticKind::PackedInterleave4U8x8
+        }
         SelectedInstructionKind::PackedConcatU8x8 => MachineSemanticKind::PackedConcatU8x8,
-        SelectedInstructionKind::PackedInterleaveRgBToRgba32 => {
-            MachineSemanticKind::PackedInterleaveRgBToRgba32
-        }
-        SelectedInstructionKind::PackedYuv420Bt601Row16ToRgba => {
-            MachineSemanticKind::PackedYuv420Bt601Row16ToRgba
-        }
-        SelectedInstructionKind::PackedYuv420Bt601Chroma32 => {
-            MachineSemanticKind::PackedYuv420Bt601Chroma32
-        }
         SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16Saturating => {
             MachineSemanticKind::PackedNarrowPairI16x8ToU8x16Saturating
         }
-        SelectedInstructionKind::PackedRgb24ToRgba64 => MachineSemanticKind::PackedRgb24ToRgba64,
-        SelectedInstructionKind::PackedRgbaToRgb24_64 => MachineSemanticKind::PackedRgbaToRgb24_64,
         SelectedInstructionKind::PackedWidenDupU8x4ToI16x8 => {
             MachineSemanticKind::PackedWidenDupU8x4ToI16x8
         }
@@ -720,9 +722,6 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         }
         SelectedInstructionKind::PackedWidenHighI16x8ToI32x4Reg => {
             MachineSemanticKind::PackedWidenHighI16x8ToI32x4Reg
-        }
-        SelectedInstructionKind::PackedInterleaveRgBToRgba32Reg => {
-            MachineSemanticKind::PackedInterleaveRgBToRgba32Reg
         }
         SelectedInstructionKind::PackedAbsI16x8Reg => MachineSemanticKind::PackedAbsI16x8Reg,
         SelectedInstructionKind::PackedMulAddI32x4Reg => MachineSemanticKind::PackedMulAddI32x4Reg,

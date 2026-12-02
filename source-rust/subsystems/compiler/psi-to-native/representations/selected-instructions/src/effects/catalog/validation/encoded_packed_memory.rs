@@ -96,9 +96,6 @@ pub(super) fn matches_hosted_packed_or_byte_memory(
                 | MachineSemanticKind::PackedSubI32x4
                 | MachineSemanticKind::PackedPackI32x4PairToI16x8Saturating
                 | MachineSemanticKind::PackedConcatU8x8
-                | MachineSemanticKind::PackedInterleaveRgBToRgba32
-                | MachineSemanticKind::PackedYuv420Bt601Row16ToRgba
-                | MachineSemanticKind::PackedYuv420Bt601Chroma32
                 | MachineSemanticKind::PackedNarrowPairI16x8ToU8x16Saturating
         ) && declaration.memory == crate::MachineMemoryEffect::PackedBinary16BytesV1
             && declaration.trap == MayArchitecturalFaultV1
@@ -162,10 +159,11 @@ pub(super) fn matches_hosted_packed_or_byte_memory(
                 | MachineSemanticKind::PackedShiftRightArithmeticI32x4
                 | MachineSemanticKind::PackedRoundingShiftRightArithmeticI32x4
                 | MachineSemanticKind::PackedAbsI16x8
-                | MachineSemanticKind::PackedRgb24ToRgba16
-                | MachineSemanticKind::PackedRgbaToRgb24_16
-                | MachineSemanticKind::PackedRgb24ToRgba64
-                | MachineSemanticKind::PackedRgbaToRgb24_64
+                | MachineSemanticKind::PackedDeinterleave3U8x16
+                | MachineSemanticKind::PackedInterleave3U8x16
+                | MachineSemanticKind::PackedDeinterleave4U8x16
+                | MachineSemanticKind::PackedInterleave4U8x16
+                | MachineSemanticKind::PackedInterleave4U8x8
                 | MachineSemanticKind::PackedWidenLowI16x8ToI32x4
                 | MachineSemanticKind::PackedWidenHighI16x8ToI32x4
         ) && declaration.memory == crate::MachineMemoryEffect::PackedUnary16To16BytesV1
@@ -310,24 +308,6 @@ pub(super) fn matches_hosted_packed_or_byte_memory(
             && encoded.external_operand_reads == [0, 1]
             && encoded.external_operand_writes.is_empty()
             && positional_roster(constraint, 2, 2)
-            && implicit_roster_matches(encoded, constraint) =>
-        {
-            true
-        }
-        (
-            MachineEncodedMemoryEffect::PackedVectorStoreBytesV1 {
-                pointer_operand: 0,
-                byte_count: 32,
-            },
-            MachineEncodedStackEffect::UnchangedV1,
-            MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
-        ) if declaration.semantic == MachineSemanticKind::PackedInterleaveRgBToRgba32Reg
-            && declaration.memory == crate::MachineMemoryEffect::PackedVectorStoreBytesV1
-            && declaration.trap == MayArchitecturalFaultV1
-            && encoded.control == MachineEncodedControlEffect::FallThroughV1
-            && encoded.external_operand_reads == [0, 1, 2]
-            && encoded.external_operand_writes.is_empty()
-            && positional_roster(constraint, 3, 3)
             && implicit_roster_matches(encoded, constraint) =>
         {
             true

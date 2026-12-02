@@ -223,10 +223,7 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
             WrappingSubI32x4 => writer.u8(18),
             PackI32x4PairToI16x8Saturating => writer.u8(19),
             ConcatU8x8 => writer.u8(20),
-            InterleaveRgBToRgba32 => writer.u8(21),
-            NarrowPairI16x8ToU8x16Saturating => writer.u8(22),
-            Yuv420Bt601Row16ToRgba => writer.u8(23),
-            Yuv420Bt601Chroma32 => writer.u8(24),
+            NarrowPairI16x8ToU8x16Saturating => writer.u8(21),
         }
         Ok(())
     }
@@ -264,10 +261,7 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
             18 => WrappingSubI32x4,
             19 => PackI32x4PairToI16x8Saturating,
             20 => ConcatU8x8,
-            21 => InterleaveRgBToRgba32,
-            22 => NarrowPairI16x8ToU8x16Saturating,
-            23 => Yuv420Bt601Row16ToRgba,
-            24 => Yuv420Bt601Chroma32,
+            21 => NarrowPairI16x8ToU8x16Saturating,
             tag => return Err(CodecError::InvalidTag("PackedIntegerBinaryOperation", tag)),
         })
     }
@@ -297,10 +291,10 @@ impl Field<semantic_vocabulary::PackedIntegerUnaryOperation> for PackedIntegerUn
             }
             WidenI16x4ToI32x4 => writer.u8(8),
             NarrowI32x4ToI16x4Saturating => writer.u8(9),
-            Rgb24ToRgba16 => writer.u8(10),
-            RgbaToRgb24_16 => writer.u8(11),
-            Rgb24ToRgba64 => writer.u8(12),
-            RgbaToRgb24_64 => writer.u8(13),
+            Deinterleave3U8x16 => writer.u8(10),
+            Interleave3U8x16 => writer.u8(11),
+            Deinterleave4U8x16 => writer.u8(12),
+            Interleave4U8x16 => writer.u8(13),
             WidenDupU8x4ToI16x8 => writer.u8(14),
             RoundingShiftRightArithmeticI32x4 { count } => {
                 writer.u8(15);
@@ -308,6 +302,7 @@ impl Field<semantic_vocabulary::PackedIntegerUnaryOperation> for PackedIntegerUn
             }
             WidenLowI16x8ToI32x4 => writer.u8(16),
             WidenHighI16x8ToI32x4 => writer.u8(17),
+            Interleave4U8x8 => writer.u8(18),
         }
         Ok(())
     }
@@ -342,10 +337,10 @@ impl Field<semantic_vocabulary::PackedIntegerUnaryOperation> for PackedIntegerUn
             }
             8 => WidenI16x4ToI32x4,
             9 => NarrowI32x4ToI16x4Saturating,
-            10 => Rgb24ToRgba16,
-            11 => RgbaToRgb24_16,
-            12 => Rgb24ToRgba64,
-            13 => RgbaToRgb24_64,
+            10 => Deinterleave3U8x16,
+            11 => Interleave3U8x16,
+            12 => Deinterleave4U8x16,
+            13 => Interleave4U8x16,
             14 => WidenDupU8x4ToI16x8,
             15 => {
                 let count = reader.u8()?;
@@ -358,6 +353,7 @@ impl Field<semantic_vocabulary::PackedIntegerUnaryOperation> for PackedIntegerUn
             }
             16 => WidenLowI16x8ToI32x4,
             17 => WidenHighI16x8ToI32x4,
+            18 => Interleave4U8x8,
             tag => return Err(CodecError::InvalidTag("PackedIntegerUnaryOperation", tag)),
         })
     }

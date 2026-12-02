@@ -242,9 +242,6 @@ pub(super) fn validate_encoded_effects(
             | MachineSemanticKind::PackedSubI32x4
             | MachineSemanticKind::PackedPackI32x4PairToI16x8Saturating
             | MachineSemanticKind::PackedConcatU8x8
-            | MachineSemanticKind::PackedInterleaveRgBToRgba32
-            | MachineSemanticKind::PackedYuv420Bt601Row16ToRgba
-            | MachineSemanticKind::PackedYuv420Bt601Chroma32
             | MachineSemanticKind::PackedNarrowPairI16x8ToU8x16Saturating
     ) && (declaration.memory != crate::MachineMemoryEffect::PackedBinary16BytesV1
         || !matches!(
@@ -276,10 +273,11 @@ pub(super) fn validate_encoded_effects(
         | MachineSemanticKind::PackedShiftRightArithmeticI32x4
         | MachineSemanticKind::PackedRoundingShiftRightArithmeticI32x4
         | MachineSemanticKind::PackedAbsI16x8
-        | MachineSemanticKind::PackedRgb24ToRgba16
-        | MachineSemanticKind::PackedRgbaToRgb24_16
-        | MachineSemanticKind::PackedRgb24ToRgba64
-        | MachineSemanticKind::PackedRgbaToRgb24_64
+        | MachineSemanticKind::PackedDeinterleave3U8x16
+        | MachineSemanticKind::PackedInterleave3U8x16
+        | MachineSemanticKind::PackedDeinterleave4U8x16
+        | MachineSemanticKind::PackedInterleave4U8x16
+        | MachineSemanticKind::PackedInterleave4U8x8
         | MachineSemanticKind::PackedWidenLowI16x8ToI32x4
         | MachineSemanticKind::PackedWidenHighI16x8ToI32x4 => {
             Some(crate::MachineMemoryEffect::PackedUnary16To16BytesV1)
@@ -310,10 +308,11 @@ pub(super) fn validate_encoded_effects(
                     | MachineSemanticKind::PackedShiftRightArithmeticI32x4
                     | MachineSemanticKind::PackedRoundingShiftRightArithmeticI32x4
                     | MachineSemanticKind::PackedAbsI16x8
-                    | MachineSemanticKind::PackedRgb24ToRgba16
-                    | MachineSemanticKind::PackedRgbaToRgb24_16
-                    | MachineSemanticKind::PackedRgb24ToRgba64
-                    | MachineSemanticKind::PackedRgbaToRgb24_64
+                    | MachineSemanticKind::PackedDeinterleave3U8x16
+                    | MachineSemanticKind::PackedInterleave3U8x16
+                    | MachineSemanticKind::PackedDeinterleave4U8x16
+                    | MachineSemanticKind::PackedInterleave4U8x16
+                    | MachineSemanticKind::PackedInterleave4U8x8
                     | MachineSemanticKind::PackedWidenLowI16x8ToI32x4
                     | MachineSemanticKind::PackedWidenHighI16x8ToI32x4,
                 MachineEncodedMemoryEffect::PackedUnary16To16BytesV1 { .. },
@@ -372,11 +371,6 @@ pub(super) fn validate_encoded_effects(
             false,
             4,
         )),
-        MachineSemanticKind::PackedInterleaveRgBToRgba32Reg => Some((
-            crate::MachineMemoryEffect::PackedVectorStoreBytesV1,
-            false,
-            32,
-        )),
         _ => None,
     };
     if let Some((expected_memory, is_load, expected_bytes)) = expected_vec_mem {
@@ -398,8 +392,7 @@ pub(super) fn validate_encoded_effects(
             || declaration.call != crate::MachineCallEffect::NoneV1
             || !constraint.implicit_uses.is_empty()
             || !constraint.implicit_defs.is_empty()
-            || (declaration.semantic != MachineSemanticKind::PackedInterleaveRgBToRgba32Reg
-                && !constraint.clobbers.is_empty())
+            || !constraint.clobbers.is_empty()
         {
             return Err(());
         }

@@ -17,24 +17,13 @@ pub fn packed_integer_array_type<'types>(
     use semantic_vocabulary::{IntegerSign, PackedIntegerBinaryOperation::*};
     let (sign, bits, lanes) = match (operation, role) {
         (WrappingAddU8x16 | BitXorU64x2 | ClmulStepU64x2 | ShuffleBytesU8x16 | BitOrU8x16, _)
-        | (
-            UdotU8x16ToU32x4 | InterleaveRgBToRgba32,
-            PackedArrayRole::Input | PackedArrayRole::RightInput,
-        )
+        | (UdotU8x16ToU32x4, PackedArrayRole::Input | PackedArrayRole::RightInput)
         | (ConcatU8x8 | NarrowPairI16x8ToU8x16Saturating, PackedArrayRole::Result) => {
             (IntegerSign::Unsigned, 8, 16)
         }
         (ConcatU8x8, PackedArrayRole::Input | PackedArrayRole::RightInput) => {
             (IntegerSign::Unsigned, 8, 8)
         }
-        (InterleaveRgBToRgba32, PackedArrayRole::Result) => (IntegerSign::Unsigned, 8, 32),
-        (Yuv420Bt601Row16ToRgba, PackedArrayRole::Input) => (IntegerSign::Unsigned, 8, 256),
-        (Yuv420Bt601Row16ToRgba, PackedArrayRole::RightInput) => (IntegerSign::Unsigned, 8, 128),
-        (Yuv420Bt601Row16ToRgba, PackedArrayRole::Result) => (IntegerSign::Unsigned, 8, 1024),
-        (Yuv420Bt601Chroma32, PackedArrayRole::Input | PackedArrayRole::RightInput) => {
-            (IntegerSign::Unsigned, 8, 64)
-        }
-        (Yuv420Bt601Chroma32, PackedArrayRole::Result) => (IntegerSign::Unsigned, 8, 128),
         (WrappingAddU32x4, _) | (UdotU8x16ToU32x4, PackedArrayRole::Result) => {
             (IntegerSign::Unsigned, 32, 4)
         }
@@ -96,17 +85,16 @@ pub fn packed_integer_unary_array_type<'types>(
         | (NarrowI16x8ToU8x8Saturating, PackedArrayRole::Result) => (IntegerSign::Unsigned, 8, 8),
         (WidenU8x4ToI16x8 | WidenDupU8x4ToI16x8, PackedArrayRole::Input)
         | (NarrowI16x8ToU8x4Saturating, PackedArrayRole::Result) => (IntegerSign::Unsigned, 8, 4),
-        (Rgb24ToRgba16, PackedArrayRole::Input) | (RgbaToRgb24_16, PackedArrayRole::Result) => {
-            (IntegerSign::Unsigned, 8, 48)
-        }
-        (Rgb24ToRgba16, PackedArrayRole::Result) | (RgbaToRgb24_16, PackedArrayRole::Input) => {
-            (IntegerSign::Unsigned, 8, 64)
-        }
-        (Rgb24ToRgba64, PackedArrayRole::Input | PackedArrayRole::RightInput)
-        | (RgbaToRgb24_64, PackedArrayRole::Result) => (IntegerSign::Unsigned, 8, 49152),
-        (Rgb24ToRgba64, PackedArrayRole::Result)
-        | (RgbaToRgb24_64, PackedArrayRole::Input | PackedArrayRole::RightInput) => {
-            (IntegerSign::Unsigned, 8, 65536)
+        (
+            Deinterleave3U8x16 | Interleave3U8x16,
+            PackedArrayRole::Input | PackedArrayRole::Result,
+        ) => (IntegerSign::Unsigned, 8, 48),
+        (
+            Deinterleave4U8x16 | Interleave4U8x16,
+            PackedArrayRole::Input | PackedArrayRole::Result,
+        ) => (IntegerSign::Unsigned, 8, 64),
+        (Interleave4U8x8, PackedArrayRole::Input | PackedArrayRole::Result) => {
+            (IntegerSign::Unsigned, 8, 32)
         }
         (
             ShiftRightArithmeticI16x8 { .. }
