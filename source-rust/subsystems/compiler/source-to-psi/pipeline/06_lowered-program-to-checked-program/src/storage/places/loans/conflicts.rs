@@ -764,9 +764,31 @@ impl<'a> super::super::Storage<'a> {
                         )
                         .map_err(|reason| self.unsupported(concerns, reason))?;
                     }
-                    for (other_access, other) in &captured {
-                        if let Some(conflict) =
-                            competing_borrows(access, &backing, *other_access, other)
+                    // Every incoming edge checks its arguments together. A
+                    // successor may forward two distinct inputs from that
+                    // same entry even if iterations permute their addresses.
+                    let input = match (&backing, resource) {
+                        (LoanRegion::Storage(storage), BorrowedResource::Storage) => {
+                            match storage.inline_borrowed_input(&raw) {
+                                Some(owner)
+                                    if self.graph.dominates(
+                                        ProgramPoint::BlockEntry(owner),
+                                        ProgramPoint::Edge(edge),
+                                    )? =>
+                                {
+                                    Some((owner, raw.root))
+                                }
+                                _ => None,
+                            }
+                        }
+                        _ => None,
+                    };
+                    for (other_access, other, other_input) in &captured {
+                        let separate_inputs = matches!((input, *other_input),
+                            (Some((block, a)), Some((other_block, b))) if block == other_block && a != b);
+                        if !separate_inputs
+                            && let Some(conflict) =
+                                competing_borrows(access, &backing, *other_access, other)
                         {
                             return Err(self.successor_conflict(concerns, conflict));
                         }
@@ -790,7 +812,7 @@ impl<'a> super::super::Storage<'a> {
                             }
                         }
                     }
-                    captured.push((access, backing));
+                    captured.push((access, backing, input));
                 }
                 if captured.is_empty() {
                     continue;
@@ -812,7 +834,7 @@ impl<'a> super::super::Storage<'a> {
                     let backing = LoanRegion::Storage(
                         self.cleanup_backing(references, &cleaned, edge, ordinal, concerns)?,
                     );
-                    if captured.iter().any(|(access, capture)| {
+                    if captured.iter().any(|(access, capture, _)| {
                         competing_borrows(*access, capture, ReferenceAccess::Mutable, &backing)
                             .is_some()
                     }) {
@@ -828,7 +850,7 @@ impl<'a> super::super::Storage<'a> {
                         for (_, backing, effect) in
                             self.cleanup_reference_accesses(references, edge, ordinal, cleanup)?
                         {
-                            if captured.iter().any(|(access, capture)| {
+                            if captured.iter().any(|(access, capture, _)| {
                                 competing_borrows(*access, capture, effect, &backing).is_some()
                             }) {
                                 return Err(crate::refusal(

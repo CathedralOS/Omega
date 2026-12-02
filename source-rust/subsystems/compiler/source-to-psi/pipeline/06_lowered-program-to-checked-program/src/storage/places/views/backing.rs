@@ -279,6 +279,16 @@ impl Backing {
         Ok(backing)
     }
 
+    /// Only an inline path retains the block input's own storage permission.
+    /// Following a stored reference can reach a different input's referent.
+    pub(in crate::storage::places) fn inline_borrowed_input(
+        &self,
+        actual: &Lineage,
+    ) -> Option<BlockId> {
+        let (block, subject) = self.subject.as_ref()?;
+        (subject == actual && !subject.segments.contains(&Segment::Referent)).then_some(*block)
+    }
+
     /// The same borrowed block input keeps its selected address during this
     /// entry. Crossing that entry or a captured selector retires this shortcut.
     pub(in crate::storage::places) fn current_subject_contains(
