@@ -5,13 +5,15 @@ use ::optimization::{PsiOptimization, PsiOptimizationSelections};
 use arena::{IdSet, IdTable};
 use diagnostics::{CheckingRefusalKind, Diagnostic};
 use semantic_vocabulary::{
-    BlockId, EdgeId, IntegerSign, IntegerValue, QualifiedScalarType, ScalarQualificationSetId,
-    ScalarType, ValueId,
+    BlockId, EdgeId, IntegerSign, IntegerValue, OperationId, QualifiedScalarType,
+    ScalarQualificationSetId, ScalarType, ValueId,
 };
+use std::cmp::Reverse;
 use std::collections::{HashMap, VecDeque};
 use terminal_check_tables::compilation::TerminalCompilation;
 use terminal_check_tables::edges::{Actual, Callee};
 use terminal_check_tables::obligations::ObligationKind;
+use terminal_check_tables::values::{Justification, ValueOrigin};
 use terminal_check_tables::{MachineTables, ProgramPoint};
 use terminal_psi::{Block, OperationKind, SuccessorEdge, TerminalMachine, Terminator};
 
@@ -38,7 +40,8 @@ pub(super) fn apply(
             | PsiOptimization::CopyPropagation
             | PsiOptimization::GlobalValueNumbering
             | PsiOptimization::DeadPureScalarElimination
-            | PsiOptimization::ProofCheckElision => {
+            | PsiOptimization::ProofCheckElision
+            | PsiOptimization::LoopInvariantScalarMotion => {
                 let scalar_qualifications = &closure.module.types.scalar_qualifications;
                 for machine in &mut closure.module.machines {
                     let tables = closure.tables.machines.get(machine.id).ok_or_else(|| {
@@ -67,6 +70,9 @@ pub(super) fn apply(
                         }
                         PsiOptimization::ProofCheckElision => {
                             elide_proof_checks(machine, tables, scalar_qualifications);
+                        }
+                        PsiOptimization::LoopInvariantScalarMotion => {
+                            hoist_loop_invariant_scalars(machine, tables, scalar_qualifications);
                         }
                         _ => unreachable!(),
                     }
@@ -889,6 +895,548 @@ fn elide_proof_checks(
             };
             if let Some(replacement) = replacement {
                 operation.kind = replacement;
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ScalarDefSite {
+    MachineEntry,
+    Block(BlockId),
+}
+
+struct NaturalLoop {
+    header: BlockId,
+    preheader: BlockId,
+    header_depth: usize,
+    blocks: IdSet<BlockId>,
+}
+
+fn hoistable_pure_scalar_operands(kind: &OperationKind) -> Option<(bool, [Option<ValueId>; 2])> {
+    use OperationKind as Op;
+    Some(match *kind {
+        Op::BooleanConstant { .. } | Op::IntegerConstant { .. } => (true, [None, None]),
+        Op::BooleanNot { operand }
+        | Op::IntegerBitwiseNot { operand }
+        | Op::IntegerWiden { operand }
+        | Op::ScalarRepresentationView {
+            operand,
+            landing_obligation: None,
+        } => (false, [Some(operand), None]),
+        Op::BooleanEqual { left, right }
+        | Op::IntegerEqual { left, right }
+        | Op::IntegerLessThan { left, right }
+        | Op::IntegerLessOrEqual { left, right }
+        | Op::IntegerBitwiseAnd { left, right }
+        | Op::IntegerBitwiseOr { left, right }
+        | Op::IntegerBitwiseXor { left, right }
+        | Op::WrappingIntegerAdd { left, right }
+        | Op::WrappingIntegerSubtract { left, right }
+        | Op::WrappingIntegerMultiply { left, right }
+        | Op::SaturatingIntegerAdd { left, right }
+        | Op::SaturatingIntegerSubtract { left, right }
+        | Op::SaturatingIntegerMultiply { left, right } => (false, [Some(left), Some(right)]),
+        Op::WrappingIntegerShiftLeft { value, count }
+        | Op::WrappingIntegerShiftRight { value, count } => (false, [Some(value), Some(count)]),
+        _ => return None,
+    })
+}
+
+struct HoistProtections {
+    /// Operations that cannot be moved at all (obligations, storage boundaries,
+    /// or knowledge rows with loop-local premises).
+    pinned_ops: IdSet<OperationId>,
+    /// Operations whose `OperationSemantics` is recorded in `tables.knowledge`.
+    /// Moving them intact (without rewriting operands) preserves dominance;
+    /// rewriting an operand via a loop-parameter alias would mismatch the fact.
+    semantics_ops: IdSet<OperationId>,
+}
+
+fn hoist_protections(tables: &MachineTables) -> HoistProtections {
+    let mut pinned_ops = IdSet::default();
+    let mut semantics_ops = IdSet::default();
+    for (_, row) in tables.obligations.iter() {
+        if let ProgramPoint::AfterOperation(operation) = row.created_at {
+            pinned_ops.insert(operation);
+        }
+    }
+    for (_, row) in tables.knowledge.iter() {
+        let is_unconditional_op_semantics = matches!(
+            (row.available_from, row.justification),
+            (
+                ProgramPoint::AfterOperation(available),
+                Justification::OperationSemantics(justified),
+            ) if available == justified && row.premises.is_empty()
+        );
+        if is_unconditional_op_semantics {
+            if let Justification::OperationSemantics(operation) = row.justification {
+                semantics_ops.insert(operation);
+            }
+        } else {
+            if let ProgramPoint::AfterOperation(operation) = row.available_from {
+                pinned_ops.insert(operation);
+            }
+            if let Justification::OperationSemantics(operation) = row.justification {
+                pinned_ops.insert(operation);
+            }
+        }
+    }
+    for (_, row) in tables.values.iter() {
+        match row.origin {
+            ValueOrigin::StorageContent {
+                after: Some(operation),
+                ..
+            }
+            | ValueOrigin::StorageCase {
+                after: Some(operation),
+                ..
+            } => {
+                pinned_ops.insert(operation);
+            }
+            _ => {}
+        }
+    }
+    HoistProtections {
+        pinned_ops,
+        semantics_ops,
+    }
+}
+
+fn natural_loops(machine: &TerminalMachine, graph: &crate::Graph) -> Vec<NaturalLoop> {
+    let mut back_edges_by_header: Vec<Vec<BlockId>> = vec![Vec::new(); machine.blocks.len()];
+    for block in &machine.blocks {
+        let Ok(latch_dom) = graph.dominance_of(block.id) else {
+            continue;
+        };
+        for target in block.terminator.successor_targets() {
+            if let Ok(header_dom) = graph.dominance_of(target)
+                && header_dom.dominates(latch_dom)
+            {
+                back_edges_by_header[block_index(target)].push(block.id);
+            }
+        }
+    }
+
+    let mut loops = Vec::new();
+    for (header_slot, latches) in back_edges_by_header.into_iter().enumerate() {
+        if latches.is_empty() {
+            continue;
+        }
+        let header = machine.blocks[header_slot].id;
+        if header == machine.entry {
+            continue;
+        }
+        let Ok(header_dom) = graph.dominance_of(header) else {
+            continue;
+        };
+        let mut blocks = IdSet::default();
+        blocks.insert(header);
+        let mut worklist = Vec::new();
+        for latch in latches {
+            if blocks.insert(latch) {
+                worklist.push(latch);
+            }
+        }
+        while let Some(current) = worklist.pop() {
+            let Ok(preds) = graph.predecessors(current) else {
+                continue;
+            };
+            for &pred in preds {
+                if blocks.insert(pred) {
+                    worklist.push(pred);
+                }
+            }
+        }
+        let reducible = machine.blocks.iter().all(|block| {
+            !blocks.contains(block.id)
+                || graph
+                    .dominance_of(block.id)
+                    .is_ok_and(|dom| header_dom.dominates(dom))
+        });
+        if !reducible {
+            continue;
+        }
+        let Ok(header_preds) = graph.predecessors(header) else {
+            continue;
+        };
+        let mut outside_preheader: Option<BlockId> = None;
+        let mut unique_preheader = true;
+        for &pred in header_preds {
+            if blocks.contains(pred) {
+                continue;
+            }
+            match outside_preheader {
+                None => outside_preheader = Some(pred),
+                Some(existing) if existing == pred => {}
+                Some(_) => {
+                    unique_preheader = false;
+                    break;
+                }
+            }
+        }
+        let Some(preheader) = outside_preheader.filter(|_| unique_preheader) else {
+            continue;
+        };
+        if !graph
+            .dominance_of(preheader)
+            .is_ok_and(|pred_dom| pred_dom.dominates(header_dom))
+        {
+            continue;
+        }
+        loops.push(NaturalLoop {
+            header,
+            preheader,
+            header_depth: header_dom.depth(),
+            blocks,
+        });
+    }
+
+    loops.sort_by_key(|natural_loop| (Reverse(natural_loop.header_depth), natural_loop.header));
+    loops
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ParamSource {
+    Unseen,
+    Outside(ValueId),
+    Varying,
+}
+
+impl ParamSource {
+    fn join(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Unseen, value) | (value, Self::Unseen) => value,
+            (Self::Outside(left), Self::Outside(right)) if left == right => Self::Outside(left),
+            _ => Self::Varying,
+        }
+    }
+}
+
+/// Resolve loop-local block parameters that always carry the same outside
+/// dominating value on every arrival into and within `natural_loop`.
+fn loop_invariant_block_parameters(
+    machine: &TerminalMachine,
+    tables: &MachineTables,
+    graph: &crate::Graph,
+    natural_loop: &NaturalLoop,
+    incoming_args: &[Vec<Vec<ValueId>>],
+    outside_invariant: &IdSet<ValueId>,
+    value_types: &IdTable<ValueId, Option<QualifiedScalarType>>,
+) -> (IdTable<ValueId, Option<ValueId>>, bool) {
+    let mut param_sources: IdTable<ValueId, Option<ParamSource>> = tables.values.map(|_, _| None);
+    let mut loop_param_blocks = Vec::new();
+    let mut has_params = false;
+    for block in &machine.blocks {
+        if !natural_loop.blocks.contains(block.id) || block.parameters.is_empty() {
+            continue;
+        }
+        loop_param_blocks.push(block.id);
+        for formal in &block.parameters {
+            if let Some(slot) = param_sources.get_mut(formal.id) {
+                *slot = Some(ParamSource::Unseen);
+                has_params = true;
+            }
+        }
+    }
+    let mut resolved: IdTable<ValueId, Option<ValueId>> = tables.values.map(|_, _| None);
+    if !has_params {
+        return (resolved, false);
+    }
+
+    loop {
+        let mut changed = false;
+        for &block_id in &loop_param_blocks {
+            let block = &machine.blocks[block_index(block_id)];
+            let arrivals = &incoming_args[block_index(block_id)];
+            let expected_preds = graph.predecessors(block_id).map(|p| p.len()).unwrap_or(0);
+            let complete_arrivals = !arrivals.is_empty() && arrivals.len() == expected_preds;
+            for (position, formal) in block.parameters.iter().enumerate() {
+                let current = param_sources
+                    .get(formal.id)
+                    .copied()
+                    .flatten()
+                    .unwrap_or(ParamSource::Varying);
+                if current == ParamSource::Varying {
+                    continue;
+                }
+                let next = if !complete_arrivals {
+                    ParamSource::Varying
+                } else {
+                    let mut joined = ParamSource::Unseen;
+                    for args in arrivals {
+                        let Some(&arg) = args.get(position) else {
+                            joined = ParamSource::Varying;
+                            break;
+                        };
+                        let incoming = if arg == formal.id {
+                            ParamSource::Unseen
+                        } else if outside_invariant.contains(arg) {
+                            ParamSource::Outside(arg)
+                        } else if let Some(source) = param_sources.get(arg).copied().flatten() {
+                            source
+                        } else {
+                            ParamSource::Varying
+                        };
+                        joined = joined.join(incoming);
+                        if joined == ParamSource::Varying {
+                            break;
+                        }
+                    }
+                    joined
+                };
+                if next != current
+                    && let Some(slot) = param_sources.get_mut(formal.id)
+                {
+                    *slot = Some(next);
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+
+    let mut has_resolved = false;
+    for &block_id in &loop_param_blocks {
+        let block = &machine.blocks[block_index(block_id)];
+        for formal in &block.parameters {
+            if let Some(ParamSource::Outside(source)) =
+                param_sources.get(formal.id).copied().flatten()
+                && value_types.get(source).copied().flatten() == Some(formal.value_type())
+                && let Some(slot) = resolved.get_mut(formal.id)
+            {
+                *slot = Some(source);
+                has_resolved = true;
+            }
+        }
+    }
+    (resolved, has_resolved)
+}
+
+/// Hoist pure, non-trapping, obligation-free loop-invariant scalar operations
+/// out of natural loops into their unique dominating preheader. Bare constants
+/// stay in place unless needed by a hoisted computation.
+fn hoist_loop_invariant_scalars(
+    machine: &mut TerminalMachine,
+    tables: &MachineTables,
+    scalar_qualifications: &terminal_psi::ScalarQualificationCatalog,
+) {
+    if machine.blocks.len() < 2 {
+        return;
+    }
+    let Ok(graph) = crate::Graph::new(machine.id, machine, tables) else {
+        return;
+    };
+    let loops = natural_loops(machine, &graph);
+    if loops.is_empty() {
+        return;
+    }
+    let Ok(rpo) = graph.reverse_postorder() else {
+        return;
+    };
+    let protected_vals = protected_values(machine, tables, scalar_qualifications);
+    let protections = hoist_protections(tables);
+
+    let mut value_defs: IdTable<ValueId, Option<ScalarDefSite>> = tables.values.map(|_, _| None);
+    let mut value_types: IdTable<ValueId, Option<QualifiedScalarType>> =
+        tables.values.map(|_, _| None);
+    for parameter in &machine.parameters {
+        if let Some(slot) = value_defs.get_mut(parameter.id) {
+            *slot = Some(ScalarDefSite::MachineEntry);
+        }
+        if let Some(slot) = value_types.get_mut(parameter.id) {
+            *slot = Some(parameter.value_type());
+        }
+    }
+    for block in &machine.blocks {
+        for parameter in &block.parameters {
+            if let Some(slot) = value_defs.get_mut(parameter.id) {
+                *slot = Some(ScalarDefSite::Block(block.id));
+            }
+            if let Some(slot) = value_types.get_mut(parameter.id) {
+                *slot = Some(parameter.value_type());
+            }
+        }
+        for operation in &block.operations {
+            if let Some(result) = operation.result.scalar() {
+                if let Some(slot) = value_defs.get_mut(result.id) {
+                    *slot = Some(ScalarDefSite::Block(block.id));
+                }
+                if let Some(slot) = value_types.get_mut(result.id) {
+                    *slot = Some(result.value_type());
+                }
+            }
+        }
+    }
+
+    let mut incoming_args: Vec<Vec<Vec<ValueId>>> = vec![Vec::new(); machine.blocks.len()];
+    for block in &machine.blocks {
+        let mut seen_targets = IdSet::default();
+        for target in block.terminator.successor_targets() {
+            if !seen_targets.insert(target) {
+                continue;
+            }
+            for args in block.terminator.scalar_arguments_to(target) {
+                incoming_args[block_index(target)].push(args.to_vec());
+            }
+        }
+    }
+
+    for natural_loop in loops {
+        let preheader = natural_loop.preheader;
+        let Ok(preheader_dom) = graph.dominance_of(preheader) else {
+            continue;
+        };
+        let mut outside_invariant = IdSet::default();
+        for (value_id, def_site) in value_defs.iter() {
+            let dominates_preheader = match *def_site {
+                Some(ScalarDefSite::MachineEntry) => true,
+                Some(ScalarDefSite::Block(def_block)) => {
+                    !natural_loop.blocks.contains(def_block)
+                        && graph
+                            .dominance_of(def_block)
+                            .is_ok_and(|dom| dom.dominates(preheader_dom))
+                }
+                None => false,
+            };
+            if dominates_preheader {
+                outside_invariant.insert(value_id);
+            }
+        }
+
+        let (param_aliases, has_param_aliases) = loop_invariant_block_parameters(
+            machine,
+            tables,
+            &graph,
+            &natural_loop,
+            &incoming_args,
+            &outside_invariant,
+            &value_types,
+        );
+        let mut invariant_values = outside_invariant;
+        if has_param_aliases {
+            for (formal, alias) in param_aliases.iter() {
+                if alias.is_some() {
+                    invariant_values.insert(formal);
+                }
+            }
+        }
+
+        let loop_rpo: Vec<BlockId> = rpo
+            .iter()
+            .copied()
+            .filter(|&block_id| natural_loop.blocks.contains(block_id))
+            .collect();
+        let mut invariant_ops = IdSet::default();
+        let mut candidates: Vec<(BlockId, OperationId, ValueId, bool, [Option<ValueId>; 2])> =
+            Vec::new();
+        loop {
+            let mut changed = false;
+            for &block_id in &loop_rpo {
+                let block = &machine.blocks[block_index(block_id)];
+                for operation in &block.operations {
+                    if invariant_ops.contains(operation.id)
+                        || protections.pinned_ops.contains(operation.id)
+                        || operation.static_reach_binding.is_some()
+                        || operation.required_contract.is_some()
+                        || operation.suspension_crossing.is_some()
+                    {
+                        continue;
+                    }
+                    let Some(result) = operation.result.scalar() else {
+                        continue;
+                    };
+                    let Some((is_constant, operands)) =
+                        hoistable_pure_scalar_operands(&operation.kind)
+                    else {
+                        continue;
+                    };
+                    let rewrites_operand = has_param_aliases
+                        && operands
+                            .into_iter()
+                            .flatten()
+                            .any(|operand| param_aliases.get(operand).copied().flatten().is_some());
+                    let is_comparison_or_boolean = matches!(
+                        operation.kind,
+                        OperationKind::BooleanNot { .. }
+                            | OperationKind::BooleanEqual { .. }
+                            | OperationKind::IntegerEqual { .. }
+                            | OperationKind::IntegerLessThan { .. }
+                            | OperationKind::IntegerLessOrEqual { .. }
+                    );
+                    if rewrites_operand
+                        && (is_comparison_or_boolean
+                            || protected_vals.contains(result.id)
+                            || protections.semantics_ops.contains(operation.id))
+                    {
+                        continue;
+                    }
+                    if operands
+                        .into_iter()
+                        .flatten()
+                        .all(|operand| invariant_values.contains(operand))
+                    {
+                        invariant_ops.insert(operation.id);
+                        invariant_values.insert(result.id);
+                        candidates.push((block_id, operation.id, result.id, is_constant, operands));
+                        changed = true;
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+
+        let mut needed_constants = IdSet::default();
+        let mut hoist_ids = IdSet::default();
+        let mut hoist_order = Vec::new();
+        for &(block_id, op_id, result_id, is_constant, operands) in candidates.iter().rev() {
+            if !is_constant || needed_constants.contains(result_id) {
+                hoist_ids.insert(op_id);
+                hoist_order.push((block_id, op_id, result_id));
+                for operand in operands.into_iter().flatten() {
+                    needed_constants.insert(operand);
+                }
+            }
+        }
+        if hoist_order.is_empty() {
+            continue;
+        }
+        hoist_order.reverse();
+
+        let mut extracted: Vec<Option<terminal_psi::Operation>> =
+            vec![None; graph.operation_count()];
+        for &block_id in &loop_rpo {
+            let block = &mut machine.blocks[block_index(block_id)];
+            let mut kept = Vec::with_capacity(block.operations.len());
+            for operation in std::mem::take(&mut block.operations) {
+                if hoist_ids.contains(operation.id) {
+                    let slot =
+                        usize::try_from(operation.id.get() - 1).expect("checked operation ordinal");
+                    extracted[slot] = Some(operation);
+                } else {
+                    kept.push(operation);
+                }
+            }
+            block.operations = kept;
+        }
+
+        let preheader_block = &mut machine.blocks[block_index(preheader)];
+        for (_, op_id, result_id) in hoist_order {
+            let slot = usize::try_from(op_id.get() - 1).expect("checked operation ordinal");
+            if let Some(mut operation) = extracted[slot].take() {
+                if has_param_aliases {
+                    operation.kind.map_scalar_uses(&mut |id| {
+                        param_aliases.get(id).copied().flatten().unwrap_or(id)
+                    });
+                }
+                preheader_block.operations.push(operation);
+                if let Some(slot) = value_defs.get_mut(result_id) {
+                    *slot = Some(ScalarDefSite::Block(preheader));
+                }
             }
         }
     }
