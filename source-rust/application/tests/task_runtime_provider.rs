@@ -33,26 +33,20 @@ public OwnedActivationProvision satisfies |task|::TaskRuntimeProvision {
     }
 }
 
-machine step_fixed_done<'back, T, Arguments, const Target: |task|::TaskWorker<Arguments, T>>(
-    ready: |activation|::ReadyActivation<'back, Arguments, T, Target, |task|::ActivationStorage::Fixed>
-) -> T
-reaches none blocks? crashes? Trap crashes? Abort {
-    match blocks? |activation|::step_fixed_progress::<Arguments, T, Target>(move ready) {
-        |activation|::ActivationStep::Returned { value, retained } -> move value,
-        |activation|::ActivationStep::Parked { owner } -> failed()
-    }
-}
-
-machine run_fixed_on<'back, T, Arguments, const Target: |task|::TaskWorker<Arguments, T>>(
+machine run_fixed_on<'s, T, Arguments, const Target: |task|::TaskWorker<Arguments, T>>(
     input: Arguments,
-    backing: @'back mutable [u8]
+    backing: @'s mutable [u8]
 ) -> T
 reaches none blocks? crashes? Trap crashes? Abort {
     match |activation|::prepare::<Arguments, T, Target, |task|::ActivationStorage::Fixed>(
         move input,
         backing
     ) {
-        |activation|::ActivationPreparation::Ready { owner } -> blocks? step_fixed_done::<T, Arguments, Target>(move owner),
+        |activation|::ActivationPreparation::Ready { owner } ->
+            match blocks? |activation|::step_fixed_progress::<Arguments, T, Target>(move owner) {
+                |activation|::ActivationStep::Returned { value, retained } -> move value,
+                |activation|::ActivationStep::Parked { owner as parked } -> failed()
+            },
         |activation|::ActivationPreparation::Rejected { arguments, retained } -> failed()
     }
 }
@@ -65,29 +59,25 @@ reaches none blocks? crashes? Trap crashes? Abort {
     blocks? run_fixed_on::<T, Arguments, Target>(move input, @mutable backing[..])
 }
 
-machine step_split_done<'back, 'exec, T, Arguments, const Target: |task|::TaskWorker<Arguments, T>>(
-    ready: |activation|::ReadyActivation<'back, Arguments, T, Target, |task|::ActivationStorage::Split>,
-    execution: @'exec mutable [u8]
-) -> T
-reaches none blocks? crashes? Trap crashes? Abort {
-    match blocks? |activation|::step_split_progress::<Arguments, T, Target>(move ready, execution) {
-        |activation|::SplitActivationStep::Returned { value, retained } -> move value,
-        |activation|::SplitActivationStep::Parked { owner } -> failed(),
-        |activation|::SplitActivationStep::Rejected { owner } -> failed()
-    }
-}
-
-machine run_split_on<'back, 'exec, T, Arguments, const Target: |task|::TaskWorker<Arguments, T>>(
+machine run_split_on<'s, 'e, T, Arguments, const Target: |task|::TaskWorker<Arguments, T>>(
     input: Arguments,
-    backing: @'back mutable [u8],
-    execution: @'exec mutable [u8]
+    backing: @'s mutable [u8],
+    execution: @'e mutable [u8]
 ) -> T
 reaches none blocks? crashes? Trap crashes? Abort {
     match |activation|::prepare::<Arguments, T, Target, |task|::ActivationStorage::Split>(
         move input,
         backing
     ) {
-        |activation|::ActivationPreparation::Ready { owner } -> blocks? step_split_done::<T, Arguments, Target>(move owner, execution),
+        |activation|::ActivationPreparation::Ready { owner } ->
+            match blocks? |activation|::step_split_progress::<Arguments, T, Target>(
+                move owner,
+                execution
+            ) {
+                |activation|::SplitActivationStep::Returned { value, retained } -> move value,
+                |activation|::SplitActivationStep::Parked { owner as parked } -> failed(),
+                |activation|::SplitActivationStep::Rejected { owner as rejected_owner } -> failed()
+            },
         |activation|::ActivationPreparation::Rejected { arguments, retained } -> failed()
     }
 }

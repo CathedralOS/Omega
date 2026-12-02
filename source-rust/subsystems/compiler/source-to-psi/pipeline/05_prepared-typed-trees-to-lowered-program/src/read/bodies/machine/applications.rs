@@ -476,7 +476,9 @@ impl<'t> Program<'t> {
         source
             .rigid_parameters
             .extend(self.scope.iter().filter_map(|(binder, value)| {
-                self.logical_parameter(*value).is_some().then_some(*binder)
+                (self.logical_parameter(*value).is_some()
+                    || matches!(value, ValueType::Rigid(_)))
+                .then_some(*binder)
             }));
         self.source_scope = std::sync::Arc::new(source);
     }
