@@ -155,7 +155,7 @@ pub(crate) fn unproved(
         ObligationKind::OperationSafety { site: execution } => {
             let statement = match execution {
                 ExecutionSite::Operation(operation) => {
-                    operation_safety(elaboration, machine, names, operation, site)
+                    operation_safety(elaboration, machine, names, operation, obligation, site)
                 }
                 ExecutionSite::Block(_) => format!(
                     "cannot prove storage index bounds in {}",
@@ -198,7 +198,7 @@ pub(crate) fn unproved(
             if row.terminal_obligation == Some(obligation) {
                 let statement = match row.site {
                     ExecutionSite::Operation(operation) => {
-                        operation_safety(elaboration, machine, names, operation, site)
+                        operation_safety(elaboration, machine, names, operation, obligation, site)
                     }
                     ExecutionSite::Block(_) => format!(
                         "cannot prove storage index bounds in {}",
@@ -575,19 +575,14 @@ fn operation_safety(
     machine: MachineId,
     names: Option<&MachineNames>,
     operation: OperationId,
+    obligation: ObligationId,
     site: SourceOrigin,
 ) -> String {
     let owner = owner(names, site);
-    let found = usize::try_from(machine.get() - 1)
-        .ok()
-        .and_then(|position| elaboration.module.machines.get(position))
-        .and_then(|lowered| {
-            lowered
-                .blocks
-                .iter()
-                .flat_map(|block| &block.operations)
-                .find(|candidate| candidate.id == operation)
-        });
+    let found = elaboration
+        .module
+        .machine(machine)
+        .and_then(|lowered| lowered.operation(operation));
     let Some(found) = found else {
         return format!("cannot prove operation safety in {owner}");
     };
@@ -610,6 +605,14 @@ fn operation_safety(
         format!("partial exact {operation} in {owner}: {conditions}")
     };
     match found.kind {
+        OperationKind::ByteSequenceSubslice {
+            obligation: range, ..
+        }
+        | OperationKind::ElementViewSubslice {
+            obligation: range, ..
+        } if range == obligation => {
+            format!("cannot prove subslice range in {owner}: need start <= end <= slice length")
+        }
         OperationKind::ExactIntegerAdd { .. }
         | OperationKind::ExactIntegerSubtract { .. }
         | OperationKind::ExactIntegerMultiply { .. } => format!(
