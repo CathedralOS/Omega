@@ -30,3 +30,12 @@ public boundary trait ThreadHost {
     blocks?
     crashes? Trap crashes? Abort;
 }
+
+// Separate OS thread spawner for custom `WorkerTask` pools (`worker_pool::start_tasks`).
+// Kept distinct from `ThreadHost` so pools that only use `dispatch_fetch_add`
+// do not pull `WorkerTask` into their reachable requirement closure.
+public boundary trait TaskThreadHost {
+    machine spawn_task_worker(pool: @|pool_state|::WorkerPoolState) -> u64
+    reaches |core_wait|::WaitWake
+    crashes? Trap crashes? Abort;
+}

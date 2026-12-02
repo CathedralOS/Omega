@@ -26,6 +26,17 @@ public DarwinWorkerPoolEntry satisfies DarwinThreadEntry {
     }
 }
 
+public DarwinTaskWorkerEntry satisfies DarwinThreadEntry {
+    machine run(pool: @|pool_state|::WorkerPoolState) -> u64
+    reaches |core_wait|::WaitWake
+    blocks?
+    terminates?
+    crashes? Trap crashes? Abort {
+        blocks? |pool_state|::worker_pool_run_task_loop(pool);
+        0u64
+    }
+}
+
 boundary trait DarwinThreadIo {
     machine pthread_create<const Entry: DarwinThreadEntry::run>(
         thread_out: @mutable u64,
@@ -90,5 +101,22 @@ public DarwinThreadHost satisfies |thread|::ThreadHost {
         }
 
         machine noop() reaches none {}
+    }
+}
+
+public DarwinTaskThreadHost satisfies |thread|::TaskThreadHost {
+    machine spawn_task_worker(pool: @|pool_state|::WorkerPoolState) -> u64
+    reaches |core_wait|::WaitWake
+    crashes? Trap crashes? Abort {
+        let mutable handle: u64 = 0u64;
+        let rc: i32 = DarwinThreadIo::pthread_create::<DarwinTaskWorkerEntry::run>(
+            @mutable handle,
+            0u64,
+            pool
+        );
+        transition rc == 0i32 {
+            true -> handle,
+            false -> 0u64
+        }
     }
 }
