@@ -1,0 +1,168 @@
+use wait_wake.omg as sys_wait;
+use {omega}/language/core/wait_wake.omg as core_wait;
+
+// Windows WaitWake and AtomicWaitWake providers over `api-ms-win-core-synch-l1-2-0.dll`:
+//   BOOL WaitOnAddress(volatile VOID* Address, PVOID CompareAddress, SIZE_T AddressSize, DWORD dwMilliseconds)
+//   VOID WakeByAddressSingle(PVOID Address)
+//   VOID WakeByAddressAll(PVOID Address)
+// Shared by windows_x86_64 and windows_arm64 with target-keyed Build bindings.
+
+boundary trait WindowsWaitWakeIo {
+    machine wait_on_address(
+        address: @u64,
+        compare_address: @u64,
+        address_size: u64,
+        timeout_milliseconds: u32
+    ) -> i32
+    reaches |core_wait|::WaitWake
+    blocks?
+    crashes? Trap crashes? Abort;
+
+    machine wake_by_address_single(address: @u64)
+    reaches |core_wait|::WaitWake
+    crashes? Trap crashes? Abort;
+
+    machine wake_by_address_all(address: @u64)
+    reaches |core_wait|::WaitWake
+    crashes? Trap crashes? Abort;
+
+    machine atomic_wait_on_address(
+        address: @AtomicU64,
+        compare_address: @u64,
+        address_size: u64,
+        timeout_milliseconds: u32
+    ) -> i32
+    reaches |core_wait|::WaitWake
+    blocks?
+    crashes? Trap crashes? Abort;
+
+    machine atomic_wake_by_address_single(address: @AtomicU64)
+    reaches |core_wait|::WaitWake
+    crashes? Trap crashes? Abort;
+
+    machine atomic_wake_by_address_all(address: @AtomicU64)
+    reaches |core_wait|::WaitWake
+    crashes? Trap crashes? Abort;
+}
+
+public WindowsWaitWake satisfies |core_wait|::WaitWake {
+    machine wait(word: @u64, expected: u64) -> |core_wait|::WaitOutcome
+    reaches |core_wait|::WaitWake
+    blocks?
+    crashes? Trap crashes? Abort {
+        let observed: u64 = $word;
+        transition observed != expected {
+            true -> |core_wait|::WaitOutcome::Mismatched,
+            false -> blocks? park(word, expected)
+        }
+
+        machine park(word: @u64, expected: u64) -> |core_wait|::WaitOutcome
+        reaches |core_wait|::WaitWake
+        blocks?
+        crashes? Trap crashes? Abort {
+            let compare: u64 = expected;
+            let _ok: i32 = blocks? WindowsWaitWakeIo::wait_on_address(word, @compare, 8u64, 4294967295u32);
+            |core_wait|::WaitOutcome::Woken
+        }
+    }
+
+    machine wake_one(word: @u64) -> u64
+    reaches |core_wait|::WaitWake
+    crashes? Trap crashes? Abort {
+        WindowsWaitWakeIo::wake_by_address_single(word);
+        1u64
+    }
+
+    machine wake_many(word: @u64, limit: u64) -> u64
+    reaches |core_wait|::WaitWake
+    crashes? Trap crashes? Abort {
+        transition limit == 0u64 {
+            true -> 0u64,
+            false -> wake_nonzero(word, limit)
+        }
+
+        machine wake_nonzero(word: @u64, limit: u64) -> u64
+        reaches |core_wait|::WaitWake
+        crashes? Trap crashes? Abort {
+            transition limit == 1u64 {
+                true -> wake_single(word),
+                false -> wake_all(word, limit)
+            }
+        }
+
+        machine wake_single(word: @u64) -> u64
+        reaches |core_wait|::WaitWake
+        crashes? Trap crashes? Abort {
+            WindowsWaitWakeIo::wake_by_address_single(word);
+            1u64
+        }
+
+        machine wake_all(word: @u64, limit: u64) -> u64
+        reaches |core_wait|::WaitWake
+        crashes? Trap crashes? Abort {
+            WindowsWaitWakeIo::wake_by_address_all(word);
+            limit
+        }
+    }
+}
+
+public WindowsAtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
+    machine wait(word: @AtomicU64, expected: u64) -> |core_wait|::WaitOutcome
+    reaches |core_wait|::WaitWake
+    blocks?
+    crashes? Trap crashes? Abort {
+        let observed: u64 = word.load(Receive);
+        transition observed != expected {
+            true -> |core_wait|::WaitOutcome::Mismatched,
+            false -> blocks? park(word, expected)
+        }
+
+        machine park(word: @AtomicU64, expected: u64) -> |core_wait|::WaitOutcome
+        reaches |core_wait|::WaitWake
+        blocks?
+        crashes? Trap crashes? Abort {
+            let compare: u64 = expected;
+            let _ok: i32 = blocks? WindowsWaitWakeIo::atomic_wait_on_address(word, @compare, 8u64, 4294967295u32);
+            |core_wait|::WaitOutcome::Woken
+        }
+    }
+
+    machine wake_one(word: @AtomicU64) -> u64
+    reaches |core_wait|::WaitWake
+    crashes? Trap crashes? Abort {
+        WindowsWaitWakeIo::atomic_wake_by_address_single(word);
+        1u64
+    }
+
+    machine wake_many(word: @AtomicU64, limit: u64) -> u64
+    reaches |core_wait|::WaitWake
+    crashes? Trap crashes? Abort {
+        transition limit == 0u64 {
+            true -> 0u64,
+            false -> wake_nonzero(word, limit)
+        }
+
+        machine wake_nonzero(word: @AtomicU64, limit: u64) -> u64
+        reaches |core_wait|::WaitWake
+        crashes? Trap crashes? Abort {
+            transition limit == 1u64 {
+                true -> wake_single(word),
+                false -> wake_all(word, limit)
+            }
+        }
+
+        machine wake_single(word: @AtomicU64) -> u64
+        reaches |core_wait|::WaitWake
+        crashes? Trap crashes? Abort {
+            WindowsWaitWakeIo::atomic_wake_by_address_single(word);
+            1u64
+        }
+
+        machine wake_all(word: @AtomicU64, limit: u64) -> u64
+        reaches |core_wait|::WaitWake
+        crashes? Trap crashes? Abort {
+            WindowsWaitWakeIo::atomic_wake_by_address_all(word);
+            limit
+        }
+    }
+}

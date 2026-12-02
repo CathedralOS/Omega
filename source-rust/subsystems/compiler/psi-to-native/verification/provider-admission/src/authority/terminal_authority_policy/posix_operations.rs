@@ -39,6 +39,13 @@ fn linux_operation(target: TargetProfile, number: u32) -> Option<&'static [Class
     ) {
         return Some(&[Class::ProcessTermination]);
     }
+    // SYS_futex (202 on x86-64, 98 on arm64) operates on caller-owned words.
+    if matches!(
+        (target, number),
+        (TargetProfile::LinuxX64, 202) | (TargetProfile::LinuxArm64, 98)
+    ) {
+        return Some(&[]);
+    }
     linux_filesystem_classes(Op::from_syscall(target, i64::from(number))?)
 }
 
@@ -141,6 +148,11 @@ fn reviewed_import(
             (b"___open", FILESYSTEM_ALL),
             (b"_openat", FILESYSTEM_ALL),
             (b"__exit", &[Class::ProcessTermination]),
+            (b"_pthread_create", &[]),
+            (b"_pthread_join", &[]),
+            (b"___ulock_wait", &[]),
+            (b"___ulock_wake", &[]),
+            (b"_sysconf", &[]),
         ];
         let mut imports = Vec::with_capacity(operations.len() * 2 + 2);
         for target in [MacosArm64, MacosX64] {
@@ -169,6 +181,12 @@ fn reviewed_import(
             (LinuxArm64, b"__errno_location", b"GLIBC_2.17", &[]),
             (LinuxX64, b"realpath", b"GLIBC_2.3", METADATA),
             (LinuxArm64, b"realpath", b"GLIBC_2.17", METADATA),
+            (LinuxX64, b"pthread_create", b"GLIBC_2.34", &[]),
+            (LinuxArm64, b"pthread_create", b"GLIBC_2.34", &[]),
+            (LinuxX64, b"pthread_join", b"GLIBC_2.34", &[]),
+            (LinuxArm64, b"pthread_join", b"GLIBC_2.34", &[]),
+            (LinuxX64, b"sysconf", b"GLIBC_2.2.5", &[]),
+            (LinuxArm64, b"sysconf", b"GLIBC_2.17", &[]),
         ] {
             let locator = target::normalize_foreign_locator(
                 target::ForeignLocatorCandidate::ElfVersioned {
@@ -351,6 +369,74 @@ mod tests {
         ] {
             let call = SyscallTerminalMechanismIdentity::new(target, number, checked);
             assert!(mechanism_row(call.into()).is_none());
+        }
+    }
+
+    #[test]
+    fn thread_and_wait_wake_posix_operations_classify_on_exact_targets() {
+        let checked = CheckedSyscallArgumentContractIdentity::from_digest([9; 32]);
+        for (target, number) in [
+            (TargetProfile::LinuxX64, 202),
+            (TargetProfile::LinuxArm64, 98),
+        ] {
+            let futex = SyscallTerminalMechanismIdentity::new(target, number, checked);
+            let row = mechanism_row(futex.into()).unwrap();
+            assert!(row.disposition().classes().is_empty());
+        }
+        // Swapped futex numbers must not classify on the wrong architecture.
+        assert!(
+            mechanism_row(
+                SyscallTerminalMechanismIdentity::new(TargetProfile::LinuxX64, 98, checked).into()
+            )
+            .is_none()
+        );
+        assert!(
+            mechanism_row(
+                SyscallTerminalMechanismIdentity::new(TargetProfile::LinuxArm64, 202, checked)
+                    .into()
+            )
+            .is_none()
+        );
+
+        for symbol in [
+            b"_pthread_create".as_slice(),
+            b"_pthread_join",
+            b"___ulock_wait",
+            b"___ulock_wake",
+            b"_sysconf",
+        ] {
+            let import = darwin(b"/usr/lib/libSystem.B.dylib", symbol, 2);
+            let row = mechanism_row(import.into()).unwrap();
+            assert!(row.disposition().classes().is_empty());
+        }
+
+        for (target, symbol, version) in [
+            (
+                TargetProfile::LinuxX64,
+                b"pthread_create".as_slice(),
+                b"GLIBC_2.34".as_slice(),
+            ),
+            (TargetProfile::LinuxArm64, b"pthread_create", b"GLIBC_2.34"),
+            (TargetProfile::LinuxX64, b"pthread_join", b"GLIBC_2.34"),
+            (TargetProfile::LinuxArm64, b"pthread_join", b"GLIBC_2.34"),
+            (TargetProfile::LinuxX64, b"sysconf", b"GLIBC_2.2.5"),
+            (TargetProfile::LinuxArm64, b"sysconf", b"GLIBC_2.17"),
+        ] {
+            let locator = target::normalize_foreign_locator(
+                target::ForeignLocatorCandidate::ElfVersioned {
+                    object: b"libc.so.6".to_vec(),
+                    symbol: symbol.to_vec(),
+                    version: version.to_vec(),
+                },
+                target,
+            )
+            .unwrap();
+            let import = NormalizedForeignTerminalMechanismIdentity::from_normalized_locator(
+                &locator,
+                BoundaryCallingPlanCommitment::from_digest([5; 32]),
+            );
+            let row = mechanism_row(import.into()).unwrap();
+            assert!(row.disposition().classes().is_empty());
         }
     }
 }
