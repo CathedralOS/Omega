@@ -2440,25 +2440,158 @@ reaches |process_authority|::StandardOutput
         }
     }
 
-    machine load_and_materialize(
+    machine report_stream_pass_stats(pool: @|loader|::ProjectPool, sidx: @|arena|::StreamDeclIndex, st: @|loader|::StreamPassStats, is_build: bool)
+    reaches |process_authority|::StandardError terminates? {
+        |stderr_svc|::ErrorConsole::write("note: stream pass2=");
+        write_err_u64(st.pass2_files);
+        |stderr_svc|::ErrorConsole::write(" files / ");
+        write_err_u64(st.pass2_machines);
+        |stderr_svc|::ErrorConsole::write(" machines, pass3=");
+        write_err_u64(st.pass3_machines);
+        match is_build {
+            true -> {
+                |stderr_svc|::ErrorConsole::write(", pass4=");
+                write_err_u64(st.pass4_machines);
+                |stderr_svc|::ErrorConsole::write(" (");
+                write_err_u64(st.total_code_bytes);
+                |stderr_svc|::ErrorConsole::write(" code bytes)");
+            },
+            _ -> {}
+        };
+        |stderr_svc|::ErrorConsole::write(" [sidx=");
+        write_err_u64(sidx.count);
+        |stderr_svc|::ErrorConsole::write(" decls, ");
+        write_err_u64(sidx.field_count);
+        |stderr_svc|::ErrorConsole::write(" fields, ");
+        write_err_u64(sidx.param_ty_count);
+        |stderr_svc|::ErrorConsole::write(" params, ovf=");
+        write_err_u64(sidx.overflow_count);
+        |stderr_svc|::ErrorConsole::write("]");
+        let fi: u64 = st.fail_file_idx;
+        transition !st.ok && fi < pool.file_count && fi < |loader|::MAX_LOADED_FILES {
+            true -> write_fail_detail(pool, st, fi),
+            _ -> |stderr_svc|::ErrorConsole::write_line("")
+        }
+        machine write_fail_detail(pool: @|loader|::ProjectPool, st: @|loader|::StreamPassStats, fi: u64)
+        requires fi < |loader|::MAX_LOADED_FILES
+        reaches |process_authority|::StandardError terminates? {
+            let ps: u64 = pool.file_path_start[fi];
+            let pl: u64 = pool.file_path_len[fi];
+            |stderr_svc|::ErrorConsole::write(" fail_file=");
+            match ps <= |loader|::POOL_CAP && pl <= |loader|::POOL_CAP - ps {
+                true -> |stderr_svc|::ErrorConsole::write(@pool.buf[ps .. ps + pl]),
+                _ -> |stderr_svc|::ErrorConsole::write("?")
+            };
+            |stderr_svc|::ErrorConsole::write(" stage=");
+            match st.fail_stage {
+                1 -> |stderr_svc|::ErrorConsole::write("io"),
+                2 -> |stderr_svc|::ErrorConsole::write("index"),
+                3 -> |stderr_svc|::ErrorConsole::write("lower"),
+                4 -> |stderr_svc|::ErrorConsole::write("check"),
+                5 -> |stderr_svc|::ErrorConsole::write("emit"),
+                _ -> |stderr_svc|::ErrorConsole::write("unknown")
+            };
+            |stderr_svc|::ErrorConsole::write(" err=");
+            write_err_u64(st.fail_err_kind as u64);
+            |stderr_svc|::ErrorConsole::write(" pos=");
+            write_err_u64(st.fail_pos);
+            |stderr_svc|::ErrorConsole::write(" msg=");
+            match st.fail_err_kind != 0 {
+                true -> |stderr_svc|::ErrorConsole::write_line(|diag|::chk_message(st.fail_err_kind)),
+                _ -> |stderr_svc|::ErrorConsole::write_line("failed")
+            }
+        }
+    }
+
+    machine os_handle_stream_cmd(
+        plan: @|cli_spec|::SpecCliPlan,
         path: @[u8],
+        out_path: @[u8],
         pool: @mutable |loader|::ProjectPool,
+        sidx: @mutable |arena|::StreamDeclIndex,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena
-    ) -> bool
+    ) -> i32
     blocks?
-    reaches |fsauth|::FilesystemContentRead
+    reaches |process_authority|::StandardOutput
+          + |process_authority|::StandardError
+          + |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
-        // Leaf-frame `StreamDeclIndex` (113 KiB): popped before `dispatch_loaded` allocates `FlatIR`/`CheckState`/`Pe64Image`.
-        let mutable sidx: |arena|::StreamDeclIndex;
-        let loaded: bool = blocks? |loader|::load_project_from_disk(path, pool, ts, prog, @mutable sidx);
-        match loaded && pool.streaming_mode && pool.len <= |loader|::POOL_CAP {
-            true -> |loader|::materialize_stream_stubs(@pool.buf[0..pool.len], prog, @sidx, ts),
-            _ -> {}
-        };
-        loaded
+        let is_build: bool = plan.cmd == |cli_spec|::SCMD_BUILD;
+        let mode: u8 = match is_build { true -> |loader|::STREAM_MODE_BUILD, _ -> |loader|::STREAM_MODE_CHECK };
+        let eff_target: u8 = match plan.target == |cli|::TGT_NONE { true -> |cli|::TGT_WINDOWS_X86_64, _ -> plan.target };
+        let mutable ir: |fir|::FlatIR;
+        let mutable cs: |chk|::CheckState;
+        let mutable out: |emit|::OutputBuffer;
+        let mutable st: |loader|::StreamPassStats;
+        let ok: bool = blocks? |loader|::stream_project_passes(
+            pool, sidx, mode, eff_target, plan.disable_optimization,
+            ts, prog, @mutable ir, @mutable cs, @mutable out, @mutable st
+        );
+        report_stream_pass_stats(pool, sidx, @st, is_build);
+        transition {
+            !ok -> 1,
+            !is_build -> 0,
+            !st.out_overflowed && st.main_did > 0 && eff_target == |cli|::TGT_WINDOWS_X86_64 ->
+                blocks? emit_stream_pe64(path, out_path, st.main_did, @out),
+            _ -> 0
+        }
+        machine emit_stream_pe64(path: @[u8], out_path: @[u8], main_id: u64, out: @|emit|::OutputBuffer) -> i32
+        blocks?
+        reaches |process_authority|::StandardError
+              + |fsauth|::FilesystemContentRead
+              + |fsauth|::FilesystemContentWrite
+              + |fsauth|::FilesystemMetadataMutation
+              + |fsauth|::FilesystemNamespaceMutation terminates? {
+            let mutable img: |pe64|::Pe64Image;
+            transition out.has_dll_import != 0 {
+                true -> blocks? emit_mdll(path, out_path, main_id, out, @mutable img),
+                _ -> blocks? emit_cls(path, out_path, main_id, out, @mutable img)
+            }
+        }
+        machine emit_cls(path: @[u8], out_path: @[u8], main_id: u64, out: @|emit|::OutputBuffer, img: @mutable |pe64|::Pe64Image) -> i32
+        blocks?
+        reaches |process_authority|::StandardError
+              + |fsauth|::FilesystemContentRead
+              + |fsauth|::FilesystemContentWrite
+              + |fsauth|::FilesystemMetadataMutation
+              + |fsauth|::FilesystemNamespaceMutation terminates? {
+            let pe_ok: bool = |pe64|::emit_pe64(out, main_id, img);
+            transition pe_ok && img.ok && img.len <= 66560 && |bytes|::no_nul(out_path) {
+                true -> blocks? write_img(out_path, @img.bytes[0..img.len]),
+                _ -> { report_err_simple("build", path, "pe64 emission failed"); 1 }
+            }
+        }
+        machine emit_mdll(path: @[u8], out_path: @[u8], main_id: u64, out: @|emit|::OutputBuffer, img: @mutable |pe64|::Pe64Image) -> i32
+        blocks?
+        reaches |process_authority|::StandardError
+              + |fsauth|::FilesystemContentRead
+              + |fsauth|::FilesystemContentWrite
+              + |fsauth|::FilesystemMetadataMutation
+              + |fsauth|::FilesystemNamespaceMutation terminates? {
+            let mutable view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 66560, 0);
+            let lay: |pe64|::Pe64LinkedLayout = |pe64|::emit_pe64_from_output_linked(out, main_id, @mutable view, @mutable img.bytes[..]);
+            transition lay.ok && view.ok && view.len <= 66560 && |bytes|::no_nul(out_path) {
+                true -> blocks? write_img(out_path, @img.bytes[0..view.len]),
+                _ -> { report_err_simple("build", path, "pe64 multi-dll emission failed"); 1 }
+            }
+        }
+        machine write_img(out_path: @[u8], data: @[u8]) -> i32
+        requires |bytes|::no_nul(out_path)
+        blocks?
+        reaches |process_authority|::StandardError
+              + |fsauth|::FilesystemContentRead
+              + |fsauth|::FilesystemContentWrite
+              + |fsauth|::FilesystemMetadataMutation
+              + |fsauth|::FilesystemNamespaceMutation terminates? {
+            let wr: |fs|::UnitResult = blocks? |cli|::cli_host_write_file(out_path as + |fshost|::Path, data);
+            transition wr {
+                |fs|::UnitResult::Ok -> 0,
+                _ -> { report_err_simple("build", out_path, "cannot write output file"); 1 }
+            }
+        }
     }
 
     machine do_project_cmd(
@@ -2478,14 +2611,27 @@ reaches |process_authority|::StandardOutput
           + |fsauth|::FilesystemContentWrite
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
-        let loaded: bool = blocks? load_and_materialize(path, pool, ts, prog);
+        let mutable sidx: |arena|::StreamDeclIndex;
+        let loaded: bool = blocks? |loader|::load_project_from_disk(path, pool, ts, prog, @mutable sidx);
+        let use_stream_p2: bool = loaded && pool.streaming_mode
+            && (plan.cmd == |cli_spec|::SCMD_CHECK
+                || (plan.cmd == |cli_spec|::SCMD_BUILD && !plan.emit_psi && !plan.compare_tests));
         let rc: i32 = match loaded && pool.len <= |loader|::POOL_CAP {
             true -> {
                 match pool.streaming_mode {
                     true -> report_stream_summary(pool, false),
                     _ -> {}
                 };
-                blocks? dispatch_loaded(av, plan, path, out_path, budget, pool, ts, prog)
+                match use_stream_p2 {
+                    true -> blocks? os_handle_stream_cmd(plan, path, out_path, pool, @mutable sidx, ts, prog),
+                    _ -> {
+                        match pool.streaming_mode {
+                            true -> |loader|::materialize_stream_stubs(@pool.buf[0..pool.len], prog, @sidx, ts),
+                            _ -> {}
+                        };
+                        blocks? dispatch_loaded(av, plan, path, out_path, budget, pool, ts, prog)
+                    }
+                }
             },
             _ -> {
                 match pool.streaming_mode {

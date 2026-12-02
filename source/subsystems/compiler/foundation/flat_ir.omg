@@ -1650,13 +1650,13 @@ public machine push_place_sized(ir: @mutable FlatIR, p: Place, byte_size: u64, a
     let eff_sz: u64 = match byte_size == 0 { true -> 1, _ -> byte_size };
     let eff_al: u64 = match align == 0 { true -> 1, _ -> align };
     let fb: u64 = ir.frame_bytes;
-    transition ir.place_count < 127 && ir.check_slots < 127 && cslots <= 127 && ir.check_slots <= 127 - cslots && fb <= 8192 && eff_sz <= 4096 && eff_al <= 64 {
+    transition ir.place_count < 127 && ir.check_slots < 127 && cslots <= 127 && ir.check_slots <= 127 - cslots && fb <= 1048576 && eff_sz <= 1048576 && eff_al <= 64 {
         true -> check_frame(ir, p, fc, cslots, align_up(fb + eff_sz, eff_al), err_pos),
         _ -> fail_p(ir, err_pos)
     }
     machine check_frame(ir: @mutable FlatIR, p: Place, fc: u64, cslots: u64, end_off: u64, err_pos: u64) -> u64
     requires ir.place_count < 127, ir.check_slots < 127, cslots <= 127, ir.check_slots <= 127 - cslots terminates? {
-        transition end_off > 0 && end_off <= 8192 {
+        transition end_off > 0 && end_off <= 1048576 {
             true -> write_p(ir, p, fc, cslots, end_off),
             _ -> fail_p(ir, err_pos)
         }
