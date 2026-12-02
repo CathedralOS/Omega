@@ -783,8 +783,8 @@ fn core_policy_comparisons_keep_the_selected_mixed_operand_signature() {
             .unwrap_or_else(|| panic!("core numeric_policy declares {suffix}"))
             .symbol
     };
-    let ge_operator = find_wrapping_op("Wrapping::ge_i64_plain_right");
-    let other_operator = find_wrapping_op("Wrapping::le_i64_plain_right");
+    let ge_operator = find_wrapping_op("Wrapping::ge_plain_right");
+    let other_operator = find_wrapping_op("Wrapping::le_plain_right");
     let comparison = typed
         .expression_table
         .iter_expressions()
