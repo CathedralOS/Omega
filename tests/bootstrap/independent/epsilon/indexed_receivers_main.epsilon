@@ -1,0 +1,137 @@
+data Inner {
+    total: i32;
+}
+
+machine Inner::add(&mut self, delta: i32) -> i32 {
+    self.total = self.total + delta;
+    return self.total;
+}
+
+data Slot {
+    value: i32;
+    tag: u8;
+    inner: Inner;
+}
+
+machine Slot::bump(&mut self, delta: i32) -> i32 {
+    self.value = self.value + delta;
+    return self.value;
+}
+
+machine Slot::set_tag(&mut self, value: i32) -> i32 {
+    self.tag = value;
+    return self.tag;
+}
+
+data Bag {
+    case Pack(slots: [Slot; 2]);
+    case Empty;
+}
+
+machine make_pack(slots: [Slot; 2]) -> Bag {
+    return Bag::Pack(slots);
+}
+
+machine bump_bag(bag: Bag) -> i32 {
+    transition bag {
+        Bag::Pack{arr} -> return arr[0].bump(4)
+        Bag::Empty -> return -1
+    }
+}
+
+data Main {
+    console: Console;
+    items: [Slot; 3];
+    grid: [[Slot; 2]; 2];
+}
+
+machine Main::pick_and_log(&mut self, byte: i32, index: i32) -> i32 {
+    self.console.write_byte(byte);
+    transition index {
+        1 -> bump_one()
+        _ -> return index
+    }
+    state bump_one() {
+        self.items[1].value = self.items[1].value + 100;
+        return index;
+    }
+}
+
+machine Main::log_and_val(&mut self, byte: i32, value: i32) -> i32 {
+    self.console.write_byte(byte);
+    return value;
+}
+
+machine Main::main(&mut self) {
+    let mode: i32 = self.console.read_byte();
+    transition mode {
+        0 -> run_positive()
+        1 -> trap_oob_high_data()
+        2 -> trap_oob_neg_data()
+        3 -> trap_oob_before_arg_trap()
+        4 -> trap_in_bounds_arg_trap()
+        _ -> self.console.exit_process(99)
+    }
+
+    state run_positive() {
+        let a: i32 = self.items[0].bump(5);
+        assert a == 5;
+        assert self.items[0].value == 5;
+        assert self.items[1].value == 0;
+
+        let b: i32 = self.items[2].inner.add(9);
+        assert b == 9;
+        assert self.items[2].inner.total == 9;
+
+        let g: i32 = self.grid[1][0].bump(11);
+        assert g == 11;
+        assert self.grid[1][0].value == 11;
+        assert self.grid[0][0].value == 0;
+
+        let local_items: [Slot; 3] = self.items;
+        let l: i32 = local_items[0].bump(20);
+        assert l == 25;
+        assert local_items[0].value == 25;
+        assert self.items[0].value == 5;
+
+        let grp: i32 = (self.items[0]).bump(3);
+        assert grp == 8;
+        assert self.items[0].value == 8;
+
+        let ord: i32 = self.items[self.pick_and_log(65, 1)].bump(self.log_and_val(66, 7));
+        assert ord == 107;
+        assert self.items[1].value == 107;
+
+        let t: i32 = self.items[2].set_tag(77);
+        assert t == 77;
+        assert self.items[2].tag == 77;
+
+        let bag: Bag = make_pack(self.grid[1]);
+        let p: i32 = bump_bag(bag);
+        assert p == 15;
+        assert self.grid[1][0].value == 11;
+
+        self.console.write_byte(79);
+        self.console.exit_process(42);
+    }
+
+    state trap_oob_high_data() {
+        let bad: i32 = self.items[self.pick_and_log(88, 5)].bump(self.log_and_val(89, 1));
+        self.console.exit_process(bad);
+    }
+
+    state trap_oob_neg_data() {
+        let bad: i32 = self.items[self.pick_and_log(88, -1)].bump(self.log_and_val(89, 1));
+        self.console.exit_process(bad);
+    }
+
+    state trap_oob_before_arg_trap() {
+        let bad: i32 = self.items[self.pick_and_log(88, 3)].set_tag(self.log_and_val(89, 256));
+        self.console.exit_process(bad);
+    }
+
+    state trap_in_bounds_arg_trap() {
+        let bad: i32 = self.items[self.pick_and_log(88, 0)].set_tag(self.log_and_val(89, 256));
+        self.console.exit_process(bad);
+    }
+}
