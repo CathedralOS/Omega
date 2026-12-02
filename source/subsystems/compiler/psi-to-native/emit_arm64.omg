@@ -2312,13 +2312,13 @@ public machine emit_arm64_append(
         }
     }
     machine walk_blocks(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, cs_base: u64, abi: u8, bi: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
-        transition bi <= ir.block_count && bi < 64 {
+        transition bi <= ir.block_count && bi < 128 {
             true -> step_blk(prog, ir, plan, cs_base, abi, bi, out),
             _ -> finish_fn(out)
         }
     }
     machine step_blk(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, cs_base: u64, abi: u8, bi: u64, out: @mutable |emit|::OutputBuffer) -> bool
-    requires bi < 64 terminates? {
+    requires bi < 128 terminates? {
         out.block_offsets[bi] = out.len;
         let b: |fir|::Block = ir.blocks[bi];
         let fi: u64 = match b.first_inst <= 512 { true -> b.first_inst, _ -> 512 };
@@ -2470,7 +2470,7 @@ public machine emit_arm64_append_debug(
         bi: u64,
         cur: |ud|::LineCursor
     ) -> bool terminates? {
-        transition bi <= ir.block_count && bi < 64 {
+        transition bi <= ir.block_count && bi < 128 {
             true -> step_blk(src, ts, prog, ir, file_id, out, lm, bi, cur),
             _ -> true
         }
@@ -2487,7 +2487,7 @@ public machine emit_arm64_append_debug(
         bi: u64,
         cur: |ud|::LineCursor
     ) -> bool
-    requires bi < 64 terminates? {
+    requires bi < 128 terminates? {
         let b: |fir|::Block = ir.blocks[bi];
         let byte_pos: u64 = find_bp(ts, prog, ir, b.first_inst, b.inst_count);
         let next_cur: |ud|::LineCursor = |ud|::line_cursor_advance(src, cur, byte_pos);

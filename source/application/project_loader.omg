@@ -3728,10 +3728,13 @@ public machine materialize_stream_stubs_for_file(
                 true -> (e.ret_ty as u64),
                 _ -> 1
             };
-            let cval: u64 = match e.kind == |arena|::DECL_CONST {
+            let is_arr_c: bool = e.kind == |arena|::DECL_CONST && e.ret_ty == 6;
+            let cval: u64 = match e.kind == |arena|::DECL_CONST && !is_arr_c {
                 true -> e.const_val,
                 _ -> 0
             };
+            let cas_s: u64 = match is_arr_c { true -> (e.const_val >> 24), _ -> 0 };
+            let cas_l: u64 = match is_arr_c { true -> (e.const_val & 16777215), _ -> 0 };
             let is_rec: bool = e.kind == |arena|::DECL_DATA && (e.flags & |arena|::FLAG_IS_SUM) == 0 && e.sub_count > 0;
             let is_mach: bool = e.kind == |arena|::DECL_MACHINE && e.sub_count > 0;
             let fm: u64 = match is_rec && prog.member_count < 511 { true -> prog.member_count + 1, _ -> 0 };
@@ -3767,8 +3770,8 @@ public machine materialize_stream_stubs_for_file(
                 lifetime_count: 0,
                 first_gparam: 0,
                 gparam_count: 0,
-                alias_type_start: 0,
-                alias_type_len: 0,
+                alias_type_start: cas_s,
+                alias_type_len: cas_l,
                 mono_origin_decl: 0,
                 mono_id: 0,
                 byte_size: bsz,

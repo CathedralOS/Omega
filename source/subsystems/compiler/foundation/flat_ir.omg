@@ -41,7 +41,7 @@ use program.omg as arena;
 public const MAX_PLACES: u64 = 128;
 public const MAX_VALS: u64 = 512;
 public const MAX_INSTS: u64 = 512;
-public const MAX_BLOCKS: u64 = 64;
+public const MAX_BLOCKS: u64 = 128;
 public const MAX_CALL_ARGS: u64 = 128;
 public const PLACE_BUCKET_CAP: u64 = 256;
 
@@ -1327,8 +1327,8 @@ public data FlatIR {
     // Compact 16-entry suspension crossing table (~320 B, O(1) reset):
     crossings: [SuspensionCrossing; 16];
     crossing_count: u8;
-    blocks: [Block; 64];  // :IrSentinelZero — live entries 1..=block_count.
-    block_count: u64;     // Always <= 63.
+    blocks: [Block; 128]; // :IrSentinelZero — live entries 1..=block_count.
+    block_count: u64;     // Always <= 127.
     cur_blk: u64;         // Active BlockId being appended to (0 if closed).
     cur_blk_start: u64;   // First InstId of cur_blk (ir.inst_count + 1 when opened).
     call_args: [u64; 128];     // :IrSentinelZero — ValIds passed to OP_CALL / OP_MAKE_CASE (1..=call_arg_count).
@@ -1859,12 +1859,12 @@ public machine push_crossing(ir: @mutable FlatIR, c: SuspensionCrossing) -> u64 
 }
 
 public machine push_block(ir: @mutable FlatIR, b: Block, err_pos: u64) -> u64 terminates? {
-    transition ir.block_count < 63 {
+    transition ir.block_count < 127 {
         true -> write_b(ir, b),
         _ -> fail_b(ir, err_pos)
     }
     machine write_b(ir: @mutable FlatIR, b: Block) -> u64
-    requires ir.block_count < 63 terminates? {
+    requires ir.block_count < 127 terminates? {
         let next: u64 = ir.block_count + 1;
         ir.blocks[next] = b;
         ir.block_count = next;
@@ -1943,12 +1943,12 @@ public machine open_block(ir: @mutable FlatIR, pos: u64) -> u64 terminates? {
 public machine close_block(ir: @mutable FlatIR, term_inst: u64, pos: u64) -> bool terminates? {
     let bid: u64 = ir.cur_blk;
     let first: u64 = ir.cur_blk_start;
-    transition bid > 0 && bid <= ir.block_count && bid < 64 && term_inst >= first && term_inst <= ir.inst_count && term_inst < 512 {
+    transition bid > 0 && bid <= ir.block_count && bid < 128 && term_inst >= first && term_inst <= ir.inst_count && term_inst < 512 {
         true -> commit(ir, bid, first, term_inst),
         _ -> fail_ir(ir, pos)
     }
     machine commit(ir: @mutable FlatIR, bid: u64, first: u64, term_inst: u64) -> bool
-    requires bid < 64, term_inst >= first, term_inst < 512 terminates? {
+    requires bid < 128, term_inst >= first, term_inst < 512 terminates? {
         ir.blocks[bid] = Block { first_inst: first, inst_count: term_inst - first + 1, term_inst: term_inst };
         ir.cur_blk = 0;
         ir.cur_blk_start = 0;
@@ -1957,7 +1957,7 @@ public machine close_block(ir: @mutable FlatIR, term_inst: u64, pos: u64) -> boo
 }
 
 public machine patch_jump(ir: @mutable FlatIR, inst_id: u64, target_blk: u64) -> bool terminates? {
-    transition inst_id > 0 && inst_id <= ir.inst_count && inst_id < 512 && target_blk > 0 && target_blk < 64 {
+    transition inst_id > 0 && inst_id <= ir.inst_count && inst_id < 512 && target_blk > 0 && target_blk < 128 {
         true -> write_j(ir, inst_id, target_blk),
         _ -> false
     }
@@ -1969,7 +1969,7 @@ public machine patch_jump(ir: @mutable FlatIR, inst_id: u64, target_blk: u64) ->
 }
 
 public machine patch_branch_true(ir: @mutable FlatIR, inst_id: u64, target_blk: u64) -> bool terminates? {
-    transition inst_id > 0 && inst_id <= ir.inst_count && inst_id < 512 && target_blk > 0 && target_blk < 64 {
+    transition inst_id > 0 && inst_id <= ir.inst_count && inst_id < 512 && target_blk > 0 && target_blk < 128 {
         true -> write_bt(ir, inst_id, target_blk),
         _ -> false
     }
@@ -1981,7 +1981,7 @@ public machine patch_branch_true(ir: @mutable FlatIR, inst_id: u64, target_blk: 
 }
 
 public machine patch_branch_false(ir: @mutable FlatIR, inst_id: u64, target_blk: u64) -> bool terminates? {
-    transition inst_id > 0 && inst_id <= ir.inst_count && inst_id < 512 && target_blk > 0 && target_blk < 64 {
+    transition inst_id > 0 && inst_id <= ir.inst_count && inst_id < 512 && target_blk > 0 && target_blk < 128 {
         true -> write_bf(ir, inst_id, target_blk),
         _ -> false
     }

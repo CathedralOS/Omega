@@ -811,13 +811,13 @@ public machine plan_regalloc(
         walk_b(prog, ir, arch, self_sret, 1, plan);
     }
     machine walk_b(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, self_sret: bool, bi: u64, plan: @mutable RegAllocPlan) terminates? {
-        transition bi <= ir.block_count && bi < 64 {
+        transition bi <= ir.block_count && bi < 128 {
             true -> step_b(prog, ir, arch, self_sret, bi, plan),
             _ -> {}
         }
     }
     machine step_b(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, self_sret: bool, bi: u64, plan: @mutable RegAllocPlan)
-    requires bi < 64 terminates? {
+    requires bi < 128 terminates? {
         let b: |fir|::Block = ir.blocks[bi];
         let s: u64 = match b.first_inst < 512 { true -> b.first_inst, _ -> 0 };
         let c: u64 = match b.inst_count <= 512 { true -> b.inst_count, _ -> 0 };
@@ -1225,13 +1225,13 @@ public machine plan_regalloc(
         }
     }
     machine walk_fc(ir: @|fir|::FlatIR, bi: u64, plan: @mutable RegAllocPlan) terminates? {
-        transition bi <= ir.block_count && bi < 64 {
+        transition bi <= ir.block_count && bi < 128 {
             true -> step_fc(ir, bi, plan),
             _ -> {}
         }
     }
     machine step_fc(ir: @|fir|::FlatIR, bi: u64, plan: @mutable RegAllocPlan)
-    requires bi < 64 terminates? {
+    requires bi < 128 terminates? {
         let b: |fir|::Block = ir.blocks[bi];
         let fi: u64 = b.first_inst;
         let ic: u64 = b.inst_count;
