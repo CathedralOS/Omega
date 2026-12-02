@@ -594,16 +594,16 @@ fn placed_stable_transfers_preserve_independent_resident_scalar_access() {
     assert_resident_lifecycle(&source);
 }
 
-fn assert_resident_lifecycle(source: &str) {
-    let stage = || {
-        program::project::stage(
-            "omega-resident-lifecycle",
-            &[
-                ("build.omg", RESIDENT_LIFECYCLE_BUILD),
-                ("main.omg", source),
-            ],
-        )
-    };
+pub(super) fn resident_project(
+    source: &str,
+) -> platform_custody::temporary_directory::TemporaryDirectory {
+    program::project::stage(
+        "omega-resident-lifecycle",
+        &[("build.omg", RESIDENT_LIFECYCLE_BUILD), ("main.omg", source)],
+    )
+}
+
+pub(super) fn assert_resident_lifecycle(source: &str) {
     let inputs = &[
         "--build-input",
         "build.omg",
@@ -612,7 +612,7 @@ fn assert_resident_lifecycle(source: &str) {
         "build.omg",
     ];
 
-    let psi_scratch = stage();
+    let psi_scratch = resident_project(source);
     let (psi_output, psi_report) =
         program::observations::run(&psi_scratch, &["run", "--outputs", "observed"], inputs);
     assert!(psi_output.status.success(), "{psi_report}");
@@ -620,7 +620,7 @@ fn assert_resident_lifecycle(source: &str) {
         std::fs::read_to_string(psi_scratch.path().join("observed/termination.tsv")).unwrap();
     assert_eq!(termination, "psi\texit\t0\n", "{psi_report}");
 
-    let native_scratch = stage();
+    let native_scratch = resident_project(source);
     let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_omega"));
     command
         .arg("build")
