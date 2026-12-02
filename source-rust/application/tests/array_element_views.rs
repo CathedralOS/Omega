@@ -92,7 +92,7 @@ requires buffer.length == 38
     }
 }
 
-public machine main() crashes Trap {
+public machine main() crashes? Trap {
     let mutable bytes: [u8; 38];
     bytes[0] = 3u8;
     bytes[1] = 4u8;
@@ -161,7 +161,7 @@ public machine main() crashes Trap {
         false -> wrong()
     }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }
 "#;
     observations::assert_silent_return(|| stage("array-views-positions", main), &["build.omg"]);
@@ -207,7 +207,7 @@ requires N > 0 && N < 1000
     require_words_n::<N>(view) + (view[0] as u64)
 }
 
-public machine main() crashes Trap {
+public machine main() crashes? Trap {
     let mutable bytes: [u8; 5] = [1u8, 2u8, 3u8, 4u8, 5u8];
     let b: u64 = check_bytes::<5>(@mutable bytes);
     let words: [u32; 3] = [7u32, 8u32, 9u32];
@@ -217,7 +217,7 @@ public machine main() crashes Trap {
         false -> wrong()
     }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }
 "#;
     observations::assert_silent_return(
@@ -287,7 +287,7 @@ requires view.length == 0
 {
     view.length
 }
-public machine main() crashes Trap {
+public machine main() crashes? Trap {
     let empty: [u8; 0] = [];
     let view: @[u8] = @empty[..];
     transition check_empty(view) == 0u64 {
@@ -295,7 +295,7 @@ public machine main() crashes Trap {
         false -> wrong()
     }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }
 "#;
     observations::assert_silent_return(
@@ -344,7 +344,7 @@ machine length<T>(items: @[T]) -> u64 {
 machine mut_length<T>(items: @mutable [T]) -> u64 {
     items.length
 }
-public machine main() crashes Trap {
+public machine main() crashes? Trap {
     let mutable bytes: [u8; 6] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8];
     let words: [u32; 3] = [10u32, 20u32, 30u32];
     let a: u64 = length(@bytes[..]);
@@ -355,7 +355,7 @@ public machine main() crashes Trap {
         false -> wrong()
     }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }
 "#;
     observations::assert_silent_return(|| stage("array-views-generic-infer", main), &["build.omg"]);

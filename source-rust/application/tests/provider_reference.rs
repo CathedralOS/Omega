@@ -78,7 +78,7 @@ machine main() reaches Source + Sink invokes Source invokes Sink crashes? Trap {
     let observed: i32 = Sink::read(Source::cell());
     transition observed == 37i32 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 "#
         } else if fixture == Fixture::Pair {
@@ -90,7 +90,7 @@ machine main() reaches Source invokes Source crashes? Trap {
     let observed: bool = matches(Source::cell());
     transition observed { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 "#
         } else {
@@ -101,7 +101,7 @@ machine main() reaches Source invokes Source crashes? Trap {
     let observed: i32 = read(Source::cell());
     transition observed == 37i32 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 "#
         },
@@ -310,7 +310,7 @@ public data ProtocolFields { marker: u8; apply: address; }
 public data Protocol = |abi|::CLayout<ProtocolFields>;
 public domain ProtocolFields::Initialized access ProtocolIssuance;
 ProtocolIssuance satisfies |layout|::AccessPolicy {
-    machine plan(schema: |reflection|::TypeSchema) -> |layout|::AccessPlan reaches none terminates {
+    machine plan(schema: |reflection|::TypeSchema) -> |layout|::AccessPlan reaches none {
         |policy|::new_plan(@schema, |layout|::Issuance::Only { routes: [
             |reflection|::callable(TableSource::provide)
         ] })
@@ -323,14 +323,14 @@ public boundary trait TableSource {
 public boundary trait Operation {
     machine apply(value: i32, table: @Protocol in ProtocolFields::Initialized) -> i32 reaches none;
 }
-public machine main() reaches none crashes Trap {
+public machine main() reaches none crashes? Trap {
     let left: IssuedTable = TableSource::provide(0u32);
     let right: IssuedTable = TableSource::provide(1u32);
     let first: i32 = Operation::apply(25i32, @left.table);
     let second: i32 = Operation::apply(25i32, @right.table);
     transition first == 32i32 && second == 22i32 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 ";
     std::fs::write(root.join("main.omg"), program).unwrap();

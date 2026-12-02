@@ -55,8 +55,8 @@ fn saved_artifact_observation_profile_is_bound_to_the_inspected_program() {
         project.path().join("main.omg"),
         r#"machine first(fail: bool) crashes? Trap crashes? Abort {
     transition fail { true -> stop(), false -> abort() }
-    machine stop() { crash Trap; }
-    machine abort() { crash Abort; }
+    machine stop() crashes Trap { crash Trap; }
+    machine abort() crashes Abort { crash Abort; }
 }
 machine second(x: u32) -> u32 { x +% 1u32 }
 "#,
@@ -168,7 +168,7 @@ machine checked_step(value: i32) -> i32 crashes? Trap {
         true -> fail(),
         false -> ok(value)
     }
-    machine fail() -> i32 { crash Trap; }
+    machine fail() -> i32 crashes Trap { crash Trap; }
     machine ok(v: i32) -> i32 { v +% 1i32 }
 }
 "#,
@@ -299,7 +299,7 @@ machine require_nonempty(bytes: @[u8]) {
         true -> fail(),
         _ -> done()
     }
-    machine fail() { crash Trap; }
+    machine fail() crashes Trap { crash Trap; }
     machine done() {}
 }
 "#,

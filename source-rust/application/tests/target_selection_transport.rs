@@ -88,24 +88,24 @@ fn target_selection_transports_requirement_and_implementation_identities() {
     let alt_target = other_hosted_target(host);
 
     let main = r#"boundary trait Compute {
-    machine answer() -> u64 reaches none crashes none;
+    machine answer() -> u64 reaches none;
 }
 
 ImplAlpha satisfies Compute {
-    machine answer() -> u64 reaches none crashes none { 101u64 }
+    machine answer() -> u64 reaches none { 101u64 }
 }
 
 ImplBeta satisfies Compute {
-    machine answer() -> u64 reaches none crashes none { 202u64 }
+    machine answer() -> u64 reaches none { 202u64 }
 }
 
-machine entry() reaches Compute invokes Compute crashes Trap {
+machine entry() reaches Compute invokes Compute crashes? Trap {
     transition Compute::answer() == EXPECTED {
         true -> ok(),
         false -> bad()
     }
     machine ok() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 "#;
 
@@ -219,16 +219,16 @@ machine build(builder: @mutable BuildPlan) {{
     let main_bad_unselected = main
         .replace("EXPECTED", "101u64")
         .replace(
-            "machine answer() -> u64 reaches none crashes none;",
-            "machine answer() -> u64 reaches none crashes none ensures result >= 100u64;",
+            "machine answer() -> u64 reaches none;",
+            "machine answer() -> u64 reaches none ensures result >= 100u64;",
         )
         .replace(
-            "machine answer() -> u64 reaches none crashes none { 101u64 }",
-            "machine answer() -> u64 reaches none crashes none ensures result >= 100u64 { 101u64 }",
+            "machine answer() -> u64 reaches none { 101u64 }",
+            "machine answer() -> u64 reaches none ensures result >= 100u64 { 101u64 }",
         )
         .replace(
-            "machine answer() -> u64 reaches none crashes none { 202u64 }",
-            "machine answer() -> u64 reaches none crashes none ensures result >= 100u64 { 5u64 }",
+            "machine answer() -> u64 reaches none { 202u64 }",
+            "machine answer() -> u64 reaches none ensures result >= 100u64 { 5u64 }",
         );
     let dir_bad_alt = program::project::stage(
         "transport-id-bad-unselected",
@@ -262,21 +262,22 @@ machine build(builder: @mutable BuildPlan) {{
 "#
     );
 
-    let main_ok = r#"boundary trait Selector {
-    machine choose<'a, 'b>(left: @'a u32, right: @'b u32) -> @'a u32 reaches none crashes none;
-    machine bump<'a>(slot: @'a mutable u32) reaches none crashes none;
+    let main_ok = r#"use {omega}/language/core/numeric_policy/numeric_policy.omg;
+boundary trait Selector {
+    machine choose<'a, 'b>(left: @'a u32, right: @'b u32) -> @'a u32 reaches none;
+    machine bump<'a>(slot: @'a mutable u32) reaches none;
 }
 
 PickLeft satisfies Selector {
-    machine choose<'a, 'b>(left: @'a u32, right: @'b u32) -> @'a u32 reaches none crashes none {
+    machine choose<'a, 'b>(left: @'a u32, right: @'b u32) -> @'a u32 reaches none {
         left
     }
-    machine bump<'a>(slot: @'a mutable u32) reaches none crashes none {
-        $slot = (($slot as u32 +Saturating) + 1u32) as u32;
+    machine bump<'a>(slot: @'a mutable u32) reaches none {
+        $slot = (($slot as u32 + |numeric_policy|::Saturating) + 1u32) as - |numeric_policy|::Saturating;
     }
 }
 
-machine entry() reaches Selector invokes Selector crashes Trap {
+machine entry() reaches Selector invokes Selector crashes? Trap {
     let first: u32 = 41u32;
     let second: u32 = 99u32;
     let chosen: @u32 = Selector::choose(@first, @second);
@@ -287,7 +288,7 @@ machine entry() reaches Selector invokes Selector crashes Trap {
         false -> bad()
     }
     machine ok() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 "#;
 
@@ -330,38 +331,39 @@ machine build(builder: @mutable BuildPlan) {{
 "#
     );
 
-    let main_ok = r#"trait Step {
-    machine next(x: u64) -> u64 reaches none crashes none;
+    let main_ok = r#"use {omega}/language/core/numeric_policy/numeric_policy.omg;
+trait Step {
+    machine next(x: u64) -> u64 reaches none;
 }
 
 AddOne satisfies Step {
-    machine next(x: u64) -> u64 reaches none crashes none {
-        ((x as u64 +Saturating) + 1u64) as u64
+    machine next(x: u64) -> u64 reaches none {
+        ((x as u64 + |numeric_policy|::Saturating) + 1u64) as - |numeric_policy|::Saturating
     }
 }
 
 AddTen satisfies Step {
-    machine next(x: u64) -> u64 reaches none crashes none {
-        ((x as u64 +Saturating) + 10u64) as u64
+    machine next(x: u64) -> u64 reaches none {
+        ((x as u64 + |numeric_policy|::Saturating) + 10u64) as - |numeric_policy|::Saturating
     }
 }
 
 boundary trait Scale<const Factor: u64> {
-    machine apply(x: u64) -> u64 reaches none crashes none;
+    machine apply(x: u64) -> u64 reaches none;
 }
 
 MulScale<const Factor: u64> satisfies Scale<Factor> {
-    machine apply(x: u64) -> u64 reaches none crashes none {
-        ((x as u64 +Saturating) * Factor) as u64
+    machine apply(x: u64) -> u64 reaches none {
+        ((x as u64 + |numeric_policy|::Saturating) * Factor) as - |numeric_policy|::Saturating
     }
 }
 
 boundary trait Runner {
-    machine twice<const S: Step>(x: u64) -> u64 reaches none crashes none;
+    machine twice<const S: Step>(x: u64) -> u64 reaches none;
 }
 
 TwiceRunner satisfies Runner {
-    machine twice<const S: Step>(x: u64) -> u64 reaches none crashes none {
+    machine twice<const S: Step>(x: u64) -> u64 reaches none {
         S::next(S::next(x))
     }
 }
@@ -371,7 +373,7 @@ machine entry()
     invokes Scale<3u64>
     invokes Scale<7u64>
     invokes Runner
-    crashes Trap
+    crashes? Trap
 {
     let a: u64 = Scale::<3u64>::apply(10u64);
     let b: u64 = Scale::<7u64>::apply(10u64);
@@ -382,7 +384,7 @@ machine entry()
         false -> bad()
     }
     machine ok() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 "#;
 
@@ -413,7 +415,7 @@ machine entry()
     // Negative twin B: passing an implementation that does not satisfy `Step` rejects.
     let bad_ev_main = main_ok.replace(
         "AddTen satisfies Step",
-        "trait Other { machine next(x: u64) -> u64 reaches none crashes none; }\nAddTen satisfies Other",
+        "trait Other { machine next(x: u64) -> u64 reaches none; }\nAddTen satisfies Other",
     );
     let dir_bad_ev = program::project::stage(
         "transport-telescope-bad-evidence",
@@ -432,7 +434,7 @@ machine entry()
     // on its generic method (`S satisfies Other` vs `S satisfies Step`) rejects.
     let bad_bound_main = main_ok.replace(
         "TwiceRunner satisfies Runner {\n    machine twice<const S: Step>",
-        "trait Other { machine next(x: u64) -> u64 reaches none crashes none; }\nTwiceRunner satisfies Runner {\n    machine twice<const S: Other>",
+        "trait Other { machine next(x: u64) -> u64 reaches none; }\nTwiceRunner satisfies Runner {\n    machine twice<const S: Other>",
     );
     let dir_bad_bound = program::project::stage(
         "transport-telescope-bad-bound",
@@ -464,27 +466,28 @@ machine build(builder: @mutable BuildPlan) {{
 "#
     );
 
-    let main_ok = r#"boundary trait Helper {
-    machine bump(x: u64) -> u64 reaches none crashes none;
+    let main_ok = r#"use {omega}/language/core/numeric_policy/numeric_policy.omg;
+boundary trait Helper {
+    machine bump(x: u64) -> u64 reaches none;
 }
 
 HostHelper satisfies Helper {
-    machine bump(x: u64) -> u64 reaches none crashes none {
-        ((x as u64 +Saturating) + 5u64) as u64
+    machine bump(x: u64) -> u64 reaches none {
+        ((x as u64 + |numeric_policy|::Saturating) + 5u64) as - |numeric_policy|::Saturating
     }
 }
 
 data StepCallback = machine(x: u64) -> u64
     reaches Helper
     invokes Helper
-    crashes none;
+   ;
 
 boundary trait ScopedApply {
     machine apply(value: u64, cb: StepCallback) -> u64
         reaches Helper
         invokes Helper
         invokes cb
-        crashes none;
+       ;
 }
 
 HostApply satisfies ScopedApply {
@@ -492,7 +495,7 @@ HostApply satisfies ScopedApply {
         reaches Helper
         invokes Helper
         invokes cb
-        crashes none
+
     {
         cb(value)
     }
@@ -501,7 +504,7 @@ HostApply satisfies ScopedApply {
 machine call_helper(x: u64) -> u64
     reaches Helper
     invokes Helper
-    crashes none
+
 {
     Helper::bump(x)
 }
@@ -510,7 +513,7 @@ machine entry()
     reaches Helper + ScopedApply
     invokes Helper
     invokes ScopedApply
-    crashes Trap
+    crashes? Trap
 {
     let result: u64 = ScopedApply::apply(10u64, call_helper);
     transition result == 15u64 {
@@ -518,7 +521,7 @@ machine entry()
         false -> bad()
     }
     machine ok() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 "#;
 
@@ -529,27 +532,28 @@ machine entry()
     run_psi_and_native(dir_ok.path());
 
     // Negative twin A: provider exceeding requirement's `invokes` ceiling must reject.
-    let main_missing_invokes = r#"boundary trait Helper {
-    machine bump(x: u64) -> u64 reaches none crashes none;
+    let main_missing_invokes = r#"use {omega}/language/core/numeric_policy/numeric_policy.omg;
+boundary trait Helper {
+    machine bump(x: u64) -> u64 reaches none;
 }
 
 HostHelper satisfies Helper {
-    machine bump(x: u64) -> u64 reaches none crashes none {
-        ((x as u64 +Saturating) + 5u64) as u64
+    machine bump(x: u64) -> u64 reaches none {
+        ((x as u64 + |numeric_policy|::Saturating) + 5u64) as - |numeric_policy|::Saturating
     }
 }
 
 boundary trait Outer {
-    machine run(x: u64) -> u64 reaches Helper crashes none;
+    machine run(x: u64) -> u64 reaches Helper;
 }
 
 BadOuter satisfies Outer {
-    machine run(x: u64) -> u64 reaches Helper invokes Helper crashes none {
+    machine run(x: u64) -> u64 reaches Helper invokes Helper {
         Helper::bump(x)
     }
 }
 
-machine entry() reaches Helper + Outer invokes Outer crashes none {
+machine entry() reaches Helper + Outer invokes Outer {
     let _r: u64 = Outer::run(1u64);
 }
 "#;
@@ -581,26 +585,26 @@ machine build(builder: @mutable BuildPlan) {{
 
     // Negative twin B: cross-provider synchronous cycle selected on the target must reject.
     let main_cycle = r#"boundary trait CycleA {
-    machine step(x: u64) -> u64 reaches CycleB invokes CycleB crashes none;
+    machine step(x: u64) -> u64 reaches CycleB invokes CycleB;
 }
 
 boundary trait CycleB {
-    machine step(x: u64) -> u64 reaches CycleA invokes CycleA crashes none;
+    machine step(x: u64) -> u64 reaches CycleA invokes CycleA;
 }
 
 ImplA satisfies CycleA {
-    machine step(x: u64) -> u64 reaches CycleB invokes CycleB crashes none {
+    machine step(x: u64) -> u64 reaches CycleB invokes CycleB {
         CycleB::step(x)
     }
 }
 
 ImplB satisfies CycleB {
-    machine step(x: u64) -> u64 reaches CycleA invokes CycleA crashes none {
+    machine step(x: u64) -> u64 reaches CycleA invokes CycleA {
         CycleA::step(x)
     }
 }
 
-machine entry() reaches CycleA + CycleB invokes CycleA invokes CycleB crashes none {
+machine entry() reaches CycleA + CycleB invokes CycleA invokes CycleB {
     let _r: u64 = CycleA::step(1u64);
 }
 "#;
