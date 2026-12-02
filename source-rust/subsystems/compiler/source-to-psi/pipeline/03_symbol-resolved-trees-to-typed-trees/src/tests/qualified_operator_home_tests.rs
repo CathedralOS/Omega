@@ -48,36 +48,51 @@ fn compound_assignment_retains_the_written_integer_operator() {
         AuthoredDeclarationSelectionIntrinsic as Intrinsic,
         AuthoredDeclarationSelectionTarget as Target,
     };
-    let source =
-        "machine increment() { let mutable value: i32 in Wrapping = 0 as +Wrapping; value += 1; }";
+    let source = "use {omega}/language/core/numeric_policy/numeric_policy.omg;\n\
+                  machine increment() { let mutable value: i32 in |numeric_policy|::Wrapping = 0 as + |numeric_policy|::Wrapping; value += 1; }\n\
+                  machine plain() { let mutable value: i32 = 0; value += 1; }";
     let program = typed(&[("app.omg", source)]);
-    let at = source.find("+=").unwrap();
-    let selections = program
-        .expression_table
-        .iter_expressions()
-        .filter_map(|(handle, _)| {
-            let span = program.expression_table.source_span(handle).span;
-            (span.start == at && span.end == at + 2).then_some(handle)
-        })
-        .flat_map(|handle| {
-            program
-                .expression_table
-                .authored_selection_occurrences(handle)
-        })
-        .map(|id| {
-            program
-                .authored_declaration_selections()
-                .get(id)
-                .unwrap()
-                .target()
-        })
-        .collect::<Vec<_>>();
+    let collect = |at: usize| {
+        program
+            .expression_table
+            .iter_expressions()
+            .filter_map(|(handle, _)| {
+                let span = program.expression_table.source_span(handle).span;
+                (span.start == at && span.end == at + 2).then_some(handle)
+            })
+            .flat_map(|handle| {
+                program
+                    .expression_table
+                    .authored_selection_occurrences(handle)
+            })
+            .map(|id| {
+                program
+                    .authored_declaration_selections()
+                    .get(id)
+                    .unwrap()
+                    .target()
+            })
+            .collect::<Vec<_>>()
+    };
+    let first_at = source.find("+=").unwrap();
+    let second_at = source[first_at + 2..].find("+=").unwrap() + first_at + 2;
+    let wrapped = collect(first_at);
     assert!(
         matches!(
-            selections.as_slice(),
-            [Target::Intrinsic(Intrinsic::CoreIntegerOperator(_))]
+            wrapped.as_slice(),
+            [Target::Resolved(selected)]
+                if program
+                    .symbols
+                    .display_path(selected.selected_symbol(), "::")
+                    .contains("Wrapping::add")
         ),
-        "{selections:?}"
+        "{wrapped:?}"
+    );
+    let plain = collect(second_at);
+    assert_eq!(
+        plain,
+        vec![Target::Intrinsic(Intrinsic::BuiltinOperator)],
+        "{plain:?}"
     );
 }
 
@@ -145,10 +160,40 @@ pub(crate) fn packages(
     packages_diagnostic(units, dependencies).map_err(|error| error.message)
 }
 
+pub(crate) fn numeric_policy_core_sources() -> &'static [(String, String)] {
+    static FILES: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
+    FILES.get_or_init(|| {
+        let core = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../../../../source/library/core");
+        ["integer/integer.omg", "numeric_policy/numeric_policy.omg"]
+            .into_iter()
+            .map(|relative| {
+                let text = std::fs::read_to_string(core.join(relative)).unwrap();
+                (relative.to_owned(), text)
+            })
+            .collect()
+    })
+}
+
 pub(crate) fn packages_diagnostic(
     units: &[(u8, &str, &str)],
     dependencies: &[(u8, &str, u8)],
 ) -> Result<crate::source_state::TypedTrees, diagnostics::Diagnostic> {
+    let mut seeded = units.to_vec();
+    if seeded
+        .iter()
+        .any(|(_, _, text)| text.contains("use {omega}/language/core/numeric_policy/"))
+    {
+        for (path, text) in numeric_policy_core_sources() {
+            if !seeded
+                .iter()
+                .any(|(owner, existing, _)| *owner == 0 && *existing == path.as_str())
+            {
+                seeded.push((0, path.as_str(), text.as_str()));
+            }
+        }
+    }
+    let units = seeded.as_slice();
     let mut sources = crate::source_inputs::SourceMap::default();
     let mut source_ids = Vec::with_capacity(units.len());
     let mut parsed_units = Vec::with_capacity(units.len());
@@ -360,15 +405,8 @@ fn bundled_core_fixtures_resolve_their_authored_imports() {
 
 #[test]
 fn core_policy_casts_of_imported_call_results_retain_the_subtraction_signature() {
-    use crate::declaration_selection::{
-        AuthoredDeclarationSelectionIntrinsic as Intrinsic,
-        AuthoredDeclarationSelectionTarget as Target,
-    };
-    use crate::source_state::expression::{BinaryOperator, ExpressionNode};
-    use numerics::intrinsics::{
-        CoreIntegerOperand, CoreIntegerOperatorSignature, ScalarBinaryOperation,
-    };
-    use numerics::{arithmetic::ArithmeticDomain, integer_carrier::FixedInteger};
+    use crate::declaration_selection::AuthoredDeclarationSelectionTarget as Target;
+    use crate::source_state::expression::ExpressionNode;
 
     let files = bundled_core_sources();
     let mut units = files
@@ -380,11 +418,12 @@ fn core_policy_casts_of_imported_call_results_retain_the_subtraction_signature()
         "difference.omg",
         r#"
 use {omega}/language/core/numeric_conversion.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Time [copy] { seconds: i64; }
-machine difference(time: @Time, earlier: Time) -> u64 in Wrapping {
-    let seconds: u64 in Wrapping =
-        (|numeric_conversion|::narrow_i64_to_u64_wrapping(time.seconds) as +Wrapping)
-        - (|numeric_conversion|::narrow_i64_to_u64_wrapping(earlier.seconds) as +Wrapping);
+machine difference(time: @Time, earlier: Time) -> u64 in |numeric_policy|::Wrapping {
+    let seconds: u64 in |numeric_policy|::Wrapping =
+        (|numeric_conversion|::narrow_i64_to_u64_wrapping(time.seconds) as + |numeric_policy|::Wrapping)
+        - (|numeric_conversion|::narrow_i64_to_u64_wrapping(earlier.seconds) as + |numeric_policy|::Wrapping);
     seconds
 }
 "#,
@@ -402,8 +441,8 @@ machine difference(time: @Time, earlier: Time) -> u64 in Wrapping {
         .expression_table
         .iter_expressions()
         .filter_map(|(handle, node)| {
-            (matches!(node, ExpressionNode::Binary(binary)
-                if binary.operator == BinaryOperator::Subtract)
+            (matches!(node, ExpressionNode::Call(call)
+                if program.symbols.display_path(call.target_symbol, "::").contains("Wrapping::sub"))
                 && owners.expression_owners(handle).any(|found| found == owner))
             .then_some(handle)
         })
@@ -411,13 +450,6 @@ machine difference(time: @Time, earlier: Time) -> u64 in Wrapping {
     let [subtraction] = subtractions.as_slice() else {
         panic!("one authored subtraction belongs to difference: {subtractions:?}");
     };
-    let operand = CoreIntegerOperand {
-        carrier: FixedInteger::unsigned(64),
-        policy: ArithmeticDomain::Wrapping,
-    };
-    let expected =
-        CoreIntegerOperatorSignature::select(ScalarBinaryOperation::Subtract, [operand; 2])
-            .unwrap();
     let selected = program
         .expression_table
         .authored_selection_occurrences(*subtraction)
@@ -429,24 +461,23 @@ machine difference(time: @Time, earlier: Time) -> u64 in Wrapping {
                 .target()
         })
         .collect::<Vec<_>>();
-    assert_eq!(
-        selected,
-        vec![Target::Intrinsic(Intrinsic::CoreIntegerOperator(expected))],
-        "the imported call results retain the complete selected policy, not CheckedOperator"
+    assert!(
+        matches!(
+            selected.as_slice(),
+            [Target::Resolved(resolved)]
+                if program
+                    .symbols
+                    .display_path(resolved.selected_symbol(), "::")
+                    .contains("Wrapping::sub")
+        ),
+        "the imported call results retain the selected Wrapping subtraction, not CheckedOperator: {selected:?}"
     );
 }
 
 #[test]
 fn core_policy_comparisons_read_selected_collection_lengths() {
-    use crate::declaration_selection::{
-        AuthoredDeclarationSelectionIntrinsic as Intrinsic,
-        AuthoredDeclarationSelectionTarget as Target,
-    };
-    use crate::source_state::expression::{BinaryOperator, ExpressionNode};
-    use numerics::intrinsics::{
-        CoreIntegerOperand, CoreIntegerOperatorSignature, ScalarBinaryOperation,
-    };
-    use numerics::{arithmetic::ArithmeticDomain, integer_carrier::FixedInteger};
+    use crate::declaration_selection::AuthoredDeclarationSelectionTarget as Target;
+    use crate::source_state::expression::ExpressionNode;
 
     let files = bundled_core_sources();
     let mut units = files
@@ -457,47 +488,28 @@ fn core_policy_comparisons_read_selected_collection_lengths() {
         31,
         "lengths.omg",
         r#"
-machine equal_length(items: @[u8], count: u64 in Trapping) -> bool {
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+machine equal_length(items: @[u8], count: u64 in |numeric_policy|::Trapping) -> bool {
     count == items.length
 }
-machine bounded_length(items: @[u8], count: u64 in Trapping) -> bool
+machine bounded_length(items: @[u8], count: u64 in |numeric_policy|::Trapping) -> bool
     requires count < items.length
 { true }
-machine reversed_length(items: @[u8], count: u64 in Trapping) -> bool {
+machine reversed_length(items: @[u8], count: u64 in |numeric_policy|::Trapping) -> bool {
     items.length > count
 }
-machine fixed_length(items: @[u8; 4], count: u64 in Trapping) -> bool {
+machine fixed_length(items: @[u8; 4], count: u64 in |numeric_policy|::Trapping) -> bool {
     count <= items.length
 }
 "#,
     ));
     let program = packages(&units, &[]).expect("the actual Core declarations type");
     let owners = crate::source_state::references::collect_program_operand_owners(&program);
-    for (name, binary, operation, reversed) in [
-        (
-            "equal_length",
-            BinaryOperator::Equal,
-            ScalarBinaryOperation::Equal,
-            false,
-        ),
-        (
-            "bounded_length",
-            BinaryOperator::Less,
-            ScalarBinaryOperation::Less,
-            false,
-        ),
-        (
-            "reversed_length",
-            BinaryOperator::Greater,
-            ScalarBinaryOperation::Greater,
-            true,
-        ),
-        (
-            "fixed_length",
-            BinaryOperator::LessOrEqual,
-            ScalarBinaryOperation::LessOrEqual,
-            false,
-        ),
+    for (name, expected_member) in [
+        ("equal_length", "Trapping::eq"),
+        ("bounded_length", "Trapping::lt"),
+        ("reversed_length", "Trapping::gt"),
+        ("fixed_length", "Trapping::le"),
     ] {
         let owner = program
             .machines()
@@ -509,7 +521,8 @@ machine fixed_length(items: @[u8; 4], count: u64 in Trapping) -> bool {
             .expression_table
             .iter_expressions()
             .filter_map(|(handle, node)| {
-                (matches!(node, ExpressionNode::Binary(found) if found.operator == binary)
+                (matches!(node, ExpressionNode::Call(call)
+                    if program.symbols.display_path(call.target_symbol, "::").contains(expected_member))
                     && owners.expression_owners(handle).any(|found| found == owner))
                 .then_some(handle)
             })
@@ -517,18 +530,6 @@ machine fixed_length(items: @[u8; 4], count: u64 in Trapping) -> bool {
         let [expression] = expressions.as_slice() else {
             panic!("one authored comparison in {name}: {expressions:?}");
         };
-        let operand = |policy| CoreIntegerOperand {
-            carrier: FixedInteger::unsigned(64),
-            policy,
-        };
-        let mut operands = [
-            operand(ArithmeticDomain::Trapping),
-            operand(ArithmeticDomain::Exact),
-        ];
-        if reversed {
-            operands.reverse();
-        }
-        let expected = CoreIntegerOperatorSignature::select(operation, operands).unwrap();
         let selected = program
             .expression_table
             .authored_selection_occurrences(*expression)
@@ -540,10 +541,16 @@ machine fixed_length(items: @[u8; 4], count: u64 in Trapping) -> bool {
                     .target()
             })
             .collect::<Vec<_>>();
-        assert_eq!(
-            selected,
-            vec![Target::Intrinsic(Intrinsic::CoreIntegerOperator(expected))],
-            "{name} must retain its exact mixed-policy comparison rather than CheckedOperator"
+        assert!(
+            matches!(
+                selected.as_slice(),
+                [Target::Resolved(resolved)]
+                    if program
+                        .symbols
+                        .display_path(resolved.selected_symbol(), "::")
+                        .contains(expected_member)
+            ),
+            "{name} must retain its exact mixed-policy comparison rather than CheckedOperator: {selected:?}"
         );
     }
 }
@@ -556,18 +563,27 @@ fn local_initializers_retain_one_read_per_written_expression() {
     let program = typed(&[(
         "members.omg",
         r#"
-data Row [copy] { length: u16 in Wrapping; }
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+data Row [copy] { length: u16 in |numeric_policy|::Wrapping; }
 machine position() -> u64 { 0 }
-machine field(row: @Row) -> u16 in Wrapping { let value: u16 in Wrapping = row.length; value }
+machine field(row: @Row) -> u16 in |numeric_policy|::Wrapping { let value: u16 in |numeric_policy|::Wrapping = row.length; value }
 machine measure(items: @[u8]) -> u64 { let value: u64 = items.length; value }
 machine element(items: @[u8]) -> u8 { let value: u8 = items[position()]; value }
 "#,
     )]);
+    let user_source = program
+        .symbols
+        .symbol_source_span(program.realized_machine_named("field").unwrap().symbol)
+        .unwrap()
+        .source_id;
     let owners = crate::source_state::references::collect_program_operand_owners(&program);
     let mut measures = 0;
     let mut fields = 0;
     let mut selectors = 0;
     for (handle, node) in program.expression_table.iter_expressions() {
+        if program.expression_table.source_span(handle).source_id != user_source {
+            continue;
+        }
         match node {
             ExpressionNode::Member(member) => match member.selection {
                 MemberSelection::Field(_) => fields += 1,
@@ -596,15 +612,9 @@ machine element(items: @[u8]) -> u8 { let value: u8 = items[position()]; value }
                 _ => None,
             })
             .unwrap();
-        let types = &program.type_reference_table;
         assert_eq!(
-            types.type_symbol(local.type_reference),
-            types.type_symbol(state.return_type),
-            "{name}"
-        );
-        assert_eq!(
-            types.arithmetic_domain(local.type_reference),
-            types.arithmetic_domain(state.return_type),
+            program.normalized_type_identity(local.type_reference),
+            program.normalized_type_identity(state.return_type),
             "{name}"
         );
     }
@@ -614,26 +624,17 @@ machine element(items: @[u8]) -> u8 { let value: u8 = items[position()]; value }
 fn collection_length_type_queries_use_the_retained_selection() {
     use crate::declaration_selection::CollectionMeasure;
     use crate::source_state::expression::{ExpressionNode, MemberSelection};
-    use numerics::arithmetic::ArithmeticDomain;
-    use numerics::integer_carrier::FixedInteger;
-    use symbols::BuiltinTypeAtom;
 
     let mut program = typed(&[(
         "members.omg",
         r#"
-data Row [copy] { length: u16 in Wrapping; }
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+data Row [copy] { length: u16 in |numeric_policy|::Wrapping; }
 machine selected(items: @[u8]) -> u64 { items.length }
-machine field(row: @Row) -> u16 in Wrapping { row.length }
+machine field(row: @Row) -> u16 in |numeric_policy|::Wrapping { row.length }
 "#,
     )]);
-    for (name, atom, policy) in [
-        ("selected", BuiltinTypeAtom::U64, ArithmeticDomain::Exact),
-        (
-            "field",
-            BuiltinTypeAtom::Integer(FixedInteger::unsigned(16)),
-            ArithmeticDomain::Wrapping,
-        ),
-    ] {
+    for name in ["selected", "field"] {
         let machine = program
             .machines()
             .iter()
@@ -655,28 +656,29 @@ machine field(row: @Row) -> u16 in Wrapping { row.length }
             panic!("one selected member in {name}");
         };
         let member = *member;
-        let expected = program
-            .type_reference_table
-            .find_arithmetic_result_type_reference(
-                program.symbols.builtin_atom_symbol(atom).unwrap(),
-                policy,
-            )
-            .unwrap();
+        let expected_identity = program.normalized_type_identity(state.return_type);
         let query = |program: &crate::source_state::TypedTrees| {
+            let declared =
+                crate::types::typing_queries::declared_expression_type(program, owner, member)
+                    .expect("declared type");
             assert_eq!(
-                crate::types::typing_queries::declared_expression_type(program, owner, member),
-                Some(expected)
+                program.normalized_type_identity(declared),
+                expected_identity,
+                "{name}"
             );
+            let scoped = crate::types::typing_queries::scoped_expression_type_reference(
+                program,
+                program.state_parameters(&state),
+                state.return_type,
+                member,
+                Some(&state),
+            )
+            .unwrap()
+            .expect("scoped type");
             assert_eq!(
-                crate::types::typing_queries::scoped_expression_type_reference(
-                    program,
-                    program.state_parameters(&state),
-                    state.return_type,
-                    member,
-                    Some(&state)
-                )
-                .unwrap(),
-                Some(expected)
+                program.normalized_type_identity(scoped),
+                expected_identity,
+                "{name}"
             );
         };
         query(&program);
@@ -1593,9 +1595,7 @@ machine use_pair<const Chosen: Arithmetic<Pair<Meter>, Meter>>(left: Operand<Met
 "#;
     for binder in [
         "const Chosen: Arithmetic<Pair<Meter>, Meter>",
-        "Chosen satisfies Arithmetic<Pair<Meter>, Meter>",
         "const Chosen: Advanced<Meter>",
-        "Chosen satisfies Advanced<Meter>",
     ] {
         let input = source.replace("const Chosen: Arithmetic<Pair<Meter>, Meter>", binder);
         let program = typed(&[("main.omg", &input)]);

@@ -899,20 +899,21 @@ fn closed_call_families_bind_complete_operands_in_every_call_position() {
 #[test]
 fn result_domain_families_use_the_complete_receiving_set_and_cast_input() {
     let library = r#"
+            use {omega}/language/core/numeric_policy/numeric_policy.omg;
             public domain u32::Tagged;
             public domain u32::OtherTagged;
             public machine pick(value: u32) -> u32 { value }
-            public machine pick(value: u32) -> u32 in Saturating { value }
+            public machine pick(value: u32) -> u32 in |numeric_policy|::Saturating { value }
             public machine pick(value: u32) -> u32 in Tagged { value }
             public machine only() -> u32 in Tagged { 0u32 }
         "#;
     let client = r#"
-            machine policy(value: u32) { let selected: u32 in Saturating = pick(value); }
+            machine policy(value: u32) { let selected: u32 in |numeric_policy|::Saturating = pick(value); }
             machine plain(value: u32) { pick(value); }
             machine absent(value: u32) -> bool { pick(value) == value }
             machine tagged(value: u32) -> u32 in Tagged { pick(value) }
             machine added(value: u32) -> u32 in Tagged { pick(value) as +Tagged }
-            machine removed(value: u32) -> u32 { pick(value) as -Saturating }
+            machine removed(value: u32) -> u32 { pick(value) as - |numeric_policy|::Saturating }
             machine unmatched(value: u32) -> u32 in OtherTagged { pick(value) }
             machine unique_missing_context() { only(); }
             machine unique_matching_context() -> u32 in Tagged { only() }
@@ -920,9 +921,10 @@ fn result_domain_families_use_the_complete_receiving_set_and_cast_input() {
     let unit = format!("{library}\n{client}");
     let program = checked(&[("kit/overloads.omg", &unit)])
         .expect("retain source selections without claiming their body proofs");
+    const SATURATING_U32: &str = "declared:declared-domain(name(nominal\\(toolchain-owner\\,path\\(numeric_policy::Saturating\\)\\)),named(name(u32)))";
     for (owner, expected) in [
-        ("policy", "arithmetic:Saturating"),
-        ("removed", "arithmetic:Saturating"),
+        ("policy", SATURATING_U32),
+        ("removed", SATURATING_U32),
         ("plain", ""),
         ("absent", ""),
         ("added", ""),
@@ -988,16 +990,18 @@ fn file_qualified_calls_select_ordinary_machines_and_refuse_data_ownership() {
         (
             "operations.omg",
             r#"
+                use {omega}/language/core/numeric_policy/numeric_policy.omg;
                 public machine pick(value: u32) -> u32 { value }
-                public machine pick(value: u32) -> u32 in Saturating { value }
+                public machine pick(value: u32) -> u32 in |numeric_policy|::Saturating { value }
             "#,
         ),
         (
             "client.omg",
             r#"
+                use {omega}/language/core/numeric_policy/numeric_policy.omg;
                 use operations.omg as ops;
                 machine namespace_call(value: u32) {
-                    let selected: u32 in Saturating = |ops|::pick(value);
+                    let selected: u32 in |numeric_policy|::Saturating = |ops|::pick(value);
                 }
             "#,
         ),
@@ -1013,7 +1017,7 @@ fn file_qualified_calls_select_ordinary_machines_and_refuse_data_ownership() {
         program
             .normalized_result_dispatch_set(program.machine_states(selected)[0].return_type)
             .identity(),
-        "arithmetic:Saturating"
+        "declared:declared-domain(name(nominal\\(toolchain-owner\\,path\\(numeric_policy::Saturating\\)\\)),named(name(u32)))"
     );
 
     let error = checked(&[(

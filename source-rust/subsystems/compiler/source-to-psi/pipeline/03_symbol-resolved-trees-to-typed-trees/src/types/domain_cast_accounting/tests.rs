@@ -12,14 +12,83 @@ fn source_result(
     Result<TypedTrees, diagnostics::Diagnostic>,
 ) {
     let mut sources = crate::source_inputs::SourceMap::default();
-    let id = sources
+    let main_id = sources
         .add("cast_contexts/main.omg".into(), text.to_owned())
         .source_id;
     let tokens = crate::frontend_fixture::Lexer::new(text)
         .tokenize()
         .unwrap();
-    let syntax = crate::frontend_fixture::parse_syntax_trees_with_id(id, &tokens).unwrap();
+    let main_syntax =
+        crate::frontend_fixture::parse_syntax_trees_with_id(main_id, &tokens).unwrap();
+    let mut units = vec![(false, "cast_contexts/main.omg", main_id, main_syntax)];
+    if text.contains("use {omega}/language/core/numeric_policy/") {
+        for (path, core_text) in crate::qualified_operator_home_tests::numeric_policy_core_sources()
+        {
+            let root = std::path::PathBuf::from("package-0");
+            let id = sources
+                .add_with_metadata(
+                    root.join(path),
+                    core_text.clone(),
+                    root,
+                    None,
+                    source_admission::SourceOrigin::Toolchain,
+                )
+                .source_id;
+            let tokens = crate::frontend_fixture::Lexer::new(core_text)
+                .tokenize()
+                .unwrap();
+            let parsed = crate::frontend_fixture::parse_syntax_trees_with_id(id, &tokens).unwrap();
+            units.push((true, path.as_str(), id, parsed));
+        }
+    }
+    let mut top_level_bindings = Vec::new();
+    for (_, _, _, unit) in &units {
+        for item in unit.root_items() {
+            let syntax_trees::item::Item::Use(syntax_trees::item::UseItem {
+                root,
+                components,
+                alias,
+                ..
+            }) = item
+            else {
+                continue;
+            };
+            let mut components = unit
+                .items
+                .identifier_path_members(*components)
+                .iter()
+                .map(|part| part.as_str(unit));
+            assert_eq!(root.as_ref().map(|name| name.as_str(unit)), Some("omega"));
+            assert_eq!(
+                (components.next(), components.next()),
+                (Some("language"), Some("core"))
+            );
+            let mut path = components.collect::<std::path::PathBuf>();
+            path.set_extension("omg");
+            let target_id = units
+                .iter()
+                .find(|(is_core, file, _, _)| *is_core && std::path::Path::new(file) == path)
+                .expect("the fixture supplies the imported core file")
+                .2;
+            top_level_bindings.push(
+                crate::source_symbols::SourceScopedTopLevelBinding::file_import(
+                    unit.source_id,
+                    target_id,
+                    alias.as_str(unit),
+                ),
+            );
+        }
+    }
+    let syntax = units
+        .into_iter()
+        .map(|(_, _, _, unit)| unit)
+        .reduce(|mut combined, unit| {
+            combined.extend_from(&unit);
+            combined
+        })
+        .unwrap();
     let mut request = crate::resolution::ResolutionRequest::new(syntax);
+    request.top_level_bindings = top_level_bindings;
     request.sources = Some(Arc::new(sources));
     let resolved = crate::resolution::test_support::resolve_complete(request).unwrap();
     let typed = crate::lower_symbol_resolved_trees(&resolved);
@@ -44,11 +113,12 @@ fn machine(typed: &TypedTrees, name: &str) -> SymbolHandle {
 fn a_domain_cast_reads_a_named_requirements_declared_result() {
     let (_, typed) = source(
         r#"
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 boundary trait Offset {
     machine value() -> u64 reaches none;
 }
-machine read() -> u64 in Wrapping {
-    Offset::value() as u64 +Wrapping
+machine read() -> u64 in |numeric_policy|::Wrapping {
+    Offset::value() as u64 + |numeric_policy|::Wrapping
 }
 "#,
     );
@@ -72,12 +142,13 @@ machine read() -> u64 in Wrapping {
 fn a_carrier_cast_cannot_drop_a_named_requirements_result_domain() {
     let (_, result) = source_result(
         r#"
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 domain u64::Tagged;
 boundary trait Offset {
     machine value() -> u64 in Tagged reaches none;
 }
-machine read() -> u64 in Wrapping {
-    Offset::value() as u64 +Wrapping
+machine read() -> u64 in |numeric_policy|::Wrapping {
+    Offset::value() as u64 + |numeric_policy|::Wrapping
 }
 "#,
     );
@@ -86,6 +157,11 @@ machine read() -> u64 in Wrapping {
         error.refusal_kind,
         Some(diagnostics::TypingRefusalKind::DomainMembershipInvalid.into()),
         "{error:?}"
+    );
+    assert!(
+        error.message.contains("Tagged"),
+        "expected refusal for dropping Tagged, got: {}",
+        error.message
     );
 }
 
@@ -190,20 +266,16 @@ machine update(packet: @mutable Packet) {
 
 #[test]
 fn policy_entries_keep_the_written_domain_and_independent_result_type() {
-    let mut text = String::new();
+    let mut text = String::from("use {omega}/language/core/numeric_policy/numeric_policy.omg;\n");
     let mut expected = Vec::new();
-    for policy in [
-        ArithmeticDomain::Wrapping,
-        ArithmeticDomain::Saturating,
-        ArithmeticDomain::Trapping,
-    ] {
+    for policy in ["Wrapping", "Saturating", "Trapping"] {
         for (verb, kind) in [
             ("add", CastEntryKind::Add),
             ("keep", CastEntryKind::Keep),
             ("remove", CastEntryKind::Remove),
         ] {
-            let name = format!("{verb}_{}", policy.name());
-            let qualified = format!("u32 in {}", policy.name());
+            let name = format!("{verb}_{policy}");
+            let qualified = format!("u32 in |numeric_policy|::{policy}");
             let input = if kind == CastEntryKind::Add {
                 "u32"
             } else {
@@ -215,9 +287,8 @@ fn policy_entries_keep_the_written_domain_and_independent_result_type() {
                 &qualified
             };
             text.push_str(&format!(
-                "machine {name}(value: {input}) -> {result} {{ value as {}{} }}\n",
+                "machine {name}(value: {input}) -> {result} {{ value as {} |numeric_policy|::{policy} }}\n",
                 kind.sign(),
-                policy.name()
             ));
             expected.push((name, policy, kind));
         }
@@ -246,7 +317,18 @@ fn policy_entries_keep_the_written_domain_and_independent_result_type() {
             panic!("the authored entry survives accounting");
         };
         assert_eq!(cast.form.entry().unwrap().kind, kind);
-        assert_eq!(cast.domain, policy, "{name} lost its source policy");
+        let domain = typed
+            .domain_definition(cast.semantic_domain_symbol)
+            .expect("the authored policy entry resolves to a declared domain");
+        assert!(
+            domain.name.as_str().ends_with(policy),
+            "{name} lost its source policy: {}",
+            domain.name.as_str()
+        );
+        assert_ne!(
+            cast.semantic_domain_id,
+            semantic_vocabulary::SemanticDomainId::NULL
+        );
         assert!(cast.result_type.is_valid());
         assert_eq!(
             typed.normalized_type_identity(cast.result_type),
@@ -595,10 +677,11 @@ machine second(value: i64 in Marked) -> i64 { value as -Marked }
 fn a_captured_cast_index_retains_its_declared_result_type() {
     let (_, typed) = source(
         r#"
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 domain [u8; 8]::Terminated requires self[7] == 0;
-data Packet { bytes: [u8; 8] in Terminated; index: i32 in Wrapping; }
+data Packet { bytes: [u8; 8] in Terminated; index: i32 in |numeric_policy|::Wrapping; }
 machine update(packet: @mutable Packet) {
-    (@mutable packet.bytes as -Terminated)[packet.index as -Wrapping] = 0;
+    (@mutable packet.bytes as -Terminated)[packet.index as - |numeric_policy|::Wrapping] = 0;
 }
 "#,
     );
@@ -917,10 +1000,11 @@ fn casts_and_refinements_share_their_familys_typed_index() {
 fn an_indexed_assignment_uses_the_element_type_after_its_reference_cast_settles() {
     let (_, typed) = source(
         r#"
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 domain [u8; 2]::Pair requires true;
 data Buffer { values: [u8; 2] in Pair; }
-machine put(buffer: @mutable Buffer, byte: u8 in Wrapping) {
-    (@mutable buffer.values as -Pair)[1] = byte as -Wrapping;
+machine put(buffer: @mutable Buffer, byte: u8 in |numeric_policy|::Wrapping) {
+    (@mutable buffer.values as -Pair)[1] = byte as - |numeric_policy|::Wrapping;
 }
 "#,
     );
