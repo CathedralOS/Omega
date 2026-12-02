@@ -5,8 +5,9 @@ use register_model::{RegisterInstructionConstraint, RegisterOperandAccess};
 use selected_instructions::{
     FrameStorageSlotId, LocalStorageSlotId, SelectedCasePayloadTransport, SelectedFunction,
     SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
-    SelectedInstructionProvenance, SelectedStructuralTransport, SelectedValueTransport,
-    VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
+    SelectedInstructionProvenance, SelectedMemoryAccessOrigin, SelectedMemoryAccessRole,
+    SelectedStructuralTransport, SelectedValueTransport, VirtualRegister, VirtualRegisterId,
+    VirtualRegisterOrigin,
 };
 use semantic_vocabulary::{PlaceId, ScalarType, ValueId};
 
@@ -109,21 +110,30 @@ pub(crate) fn admit<'source>(
         }
         SelectedInstructionKind::FrameAddress {
             slot: FrameStorageSlotId::Local(slot),
-            ..
+            byte_offset,
         } if !matches!(slot, LocalStorageSlotId::Spill { .. }) => {
             // A frame address is the frame base plus a constant, and the
             // frame is fixed for the whole body: encoding admission resolves
             // every `FrameAddress` of a slot to one displacement, wherever
-            // it sits (`frame_address::resolve`). A copy placed before a
-            // use therefore yields the same pointer. Memory-access rows
-            // name instructions by identity, so a definition that rows
-            // describe keeps its single instruction instead.
+            // it sits (`frame_address::resolve`). Keep the original block
+            // address and its unique evidence row. Copies at uses compute
+            // the same address without creating another establishment.
             if !matches!(victim.scalar_type, ScalarType::Integer(integer)
                 if integer.bits() == Some(64))
                 || function
                     .memory_accesses
                     .iter()
-                    .any(|access| access.instruction == definition)
+                    .filter(|access| access.instruction == definition)
+                    .any(|access| {
+                        !matches!(
+                            (lineage, access.origin, access.role),
+                            (Lineage::AbiTransport { place, byte_offset: offset },
+                             SelectedMemoryAccessOrigin::Block(_),
+                             SelectedMemoryAccessRole::AddressLocal { slot: established })
+                            if place == access.place && offset == access.byte_offset
+                                && offset == byte_offset && established == slot
+                        )
+                    })
             {
                 return Err(RuntimeRematerializationError::UnsupportedValue);
             }

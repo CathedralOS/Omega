@@ -537,7 +537,7 @@ fn a_target_without_sixteen_byte_packed_moves_refuses_to_spill_a_vector() {
 /// A pointer to a local array stays live while every general-purpose register
 /// holds another value, and is used once afterwards.
 fn pointer_live_across_pressure(
-    described: bool,
+    evidence: Option<SelectedMemoryAccessOrigin>,
     transport: Option<(PlaceId, u32)>,
 ) -> (ValidatedTargetRegisterEnvironment, SelectedProgram) {
     let environment = environment();
@@ -555,10 +555,11 @@ fn pointer_live_across_pressure(
         environment: &environment,
         instructions: Vec::new(),
     };
+    let offset = transport.map_or(0, |(_, offset)| offset);
     let pointer = body.push(
         SelectedInstructionKind::FrameAddress {
             slot: slot_of(array),
-            byte_offset: 0,
+            byte_offset: offset,
         },
         frame_address,
         &[0],
@@ -601,12 +602,12 @@ fn pointer_live_across_pressure(
         store,
         &[0, 0],
     );
-    let memory_accesses = if described {
+    let memory_accesses = if let Some(origin) = evidence {
         vec![SelectedMemoryAccess {
             instruction: pointer,
-            origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(1).unwrap()),
-            place: PlaceId::new(1).unwrap(),
-            byte_offset: 0,
+            origin,
+            place: transport.map_or(PlaceId::new(1).unwrap(), |(place, _)| place),
+            byte_offset: offset,
             byte_count: 8,
             role: SelectedMemoryAccessRole::AddressLocal { slot: array },
         }]
@@ -615,7 +616,7 @@ fn pointer_live_across_pressure(
     };
     let slots = vec![SelectedLocalStorageSlot {
         id: array,
-        byte_size: 8,
+        byte_size: 8 + offset,
         alignment: 8,
     }];
     let selected = program(&environment, slots, registers, body, memory_accesses);
@@ -633,7 +634,10 @@ fn an_abi_transport_frame_address_retains_its_place_and_offset_after_recovery() 
 }
 
 fn assert_address_recovery(transport: Option<(PlaceId, u32)>) {
-    let (environment, selected) = pointer_live_across_pressure(false, transport);
+    let (environment, selected) = pointer_live_across_pressure(
+        transport.map(|_| SelectedMemoryAccessOrigin::Block(BlockId::new(1).unwrap())),
+        transport,
+    );
     assert!(matches!(
         assign(&environment, &selected),
         Err(RegisterHomeError::NoCompatibleHome { function: 0, .. })
@@ -659,6 +663,14 @@ fn assert_address_recovery(transport: Option<(PlaceId, u32)>) {
     // defined just before the store by the same `FrameAddress`.
     let instructions = &function.blocks[0].instructions;
     let original = &instructions[0];
+    assert_eq!(
+        original,
+        &selected.plan().functions[0].blocks[0].instructions[0]
+    );
+    assert_eq!(
+        function.memory_accesses,
+        selected.plan().functions[0].memory_accesses
+    );
     let (last_store, before) = instructions.split_last().unwrap();
     let copies = &before[before.len() - last_store.operands.len()..];
     for (operand, copy) in last_store.operands.iter().zip(copies) {
@@ -690,22 +702,29 @@ fn assert_address_recovery(transport: Option<(PlaceId, u32)>) {
 }
 
 #[test]
-fn a_frame_address_that_a_memory_access_row_names_keeps_its_one_instruction() {
-    // The row ties the address to its defining instruction's identity, which a
-    // copy would not carry.
-    let (environment, selected) = pointer_live_across_pressure(true, None);
-    assert_eq!(
-        rematerialize_selected_runtime_value(
-            &selected,
-            0,
-            VirtualRegisterId(0),
-            &environment,
-            budget(),
-            &dominance(&selected),
-        )
-        .err(),
-        Some(RuntimeRematerializationError::UnsupportedValue)
-    );
+fn an_operation_owned_frame_address_keeps_its_one_instruction() {
+    for transport in [None, Some((PlaceId::new(13).unwrap(), 8))] {
+        // The row ties the address to its defining instruction's identity, which a
+        // copy would not carry.
+        let (environment, selected) = pointer_live_across_pressure(
+            Some(SelectedMemoryAccessOrigin::Operation(
+                OperationId::new(1).unwrap(),
+            )),
+            transport,
+        );
+        assert_eq!(
+            rematerialize_selected_runtime_value(
+                &selected,
+                0,
+                VirtualRegisterId(0),
+                &environment,
+                budget(),
+                &dominance(&selected),
+            )
+            .err(),
+            Some(RuntimeRematerializationError::UnsupportedValue)
+        );
+    }
 }
 
 /// The dominator tree must answer exactly what "every path from the entry to
@@ -763,7 +782,7 @@ fn block_dominance_matches_paths_that_avoid_the_anchor() {
             }
         })
         .collect();
-    let (_, selected) = pointer_live_across_pressure(false, None);
+    let (_, selected) = pointer_live_across_pressure(None, None);
     let mut function = selected.plan().functions[0].clone();
     function.blocks = blocks.into();
     let dominance = BlockDominance::of_function(0, &function).unwrap();
