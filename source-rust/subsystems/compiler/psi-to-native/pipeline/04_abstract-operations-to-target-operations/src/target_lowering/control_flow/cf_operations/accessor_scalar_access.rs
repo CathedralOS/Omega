@@ -50,7 +50,6 @@ pub(crate) fn lower(
         || argument.access != demand.access
         || super::references::reference_source_type(function, live, types, argument)
             != Some(demand.accessor)
-        || !completion_receipts.is_empty()
     {
         return Err(invalid!());
     }
@@ -63,7 +62,7 @@ pub(crate) fn lower(
     let yields_value = demand.operation != TerminalAccessorKind::Write;
     let (transfer, result_home) = match demand.value {
         AccessorValue::Scalar(scalar) => {
-            if !replacements.is_empty() {
+            if !replacements.is_empty() || !completion_receipts.is_empty() {
                 return Err(invalid!());
             }
             let replacement = match (writes, arguments.as_slice()) {
@@ -97,7 +96,15 @@ pub(crate) fn lower(
             (AccessorTransfer::Scalar { replacement }, home)
         }
         AccessorValue::Structural(ty) => {
-            if !arguments.is_empty() || !demand.uses_stable_observation() {
+            // Terminal ownership evidence transfers the replacement's claims into
+            // the resident. The receiver remains a borrow. The target instruction
+            // carries those completion receipts in its ownership metadata.
+            if !arguments.is_empty()
+                || !demand.uses_stable_observation()
+                || completion_receipts
+                    .iter()
+                    .any(|receipt| !writes || receipt.argument_index != 1)
+            {
                 return Err(invalid!());
             }
             let replacement = match (writes, replacements) {

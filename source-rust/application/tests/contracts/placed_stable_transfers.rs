@@ -85,7 +85,7 @@ fn placed_stable_write_cannot_discard_an_occupied_resource() {
     let (output, report) = program::invoke(&source, &["run"]);
     assert!(
         !output.status.success()
-            && report.contains("stable write displaces a nondiscardable value"),
+            && report.contains("whole-value replacement cannot implicitly discard a linear value"),
         "{report}"
     );
 }

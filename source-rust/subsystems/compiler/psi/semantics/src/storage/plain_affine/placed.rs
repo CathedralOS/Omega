@@ -161,7 +161,16 @@ impl Analysis<'_> {
                 self.read(state, place, &selected, site)?;
             }
             Kind::Take | Kind::Swap => {
-                self.read(state, place, &selected, site)?;
+                // A transfer has to supply the resident value's claims now.
+                // A reachable arrival without that value already refutes the
+                // transfer; meeting more arrivals can only shrink availability.
+                if !self.path_available(state, place, &selected)? {
+                    return Err(Error::Unavailable(Unavailable {
+                        site,
+                        place,
+                        reason: UnavailableReason::Use,
+                    }));
+                }
                 if accessor.kind == Kind::Take {
                     if !self.nominal_ancestors_partitioned(state, place, &selected)? {
                         return Err(Error::unsupported(
@@ -183,6 +192,14 @@ impl Analysis<'_> {
                     ));
                 }
                 match classify_store(self.types, root_type, region, &selected, &mut rel)? {
+                    StoreTarget::Occupied
+                        if settled
+                            && value.is_some_and(|value| {
+                                value.multiplicity == terminal_psi::StructuralMultiplicity::Linear
+                            }) =>
+                    {
+                        return Err(Error::LinearReplacement(operation.id));
+                    }
                     StoreTarget::Occupied
                         if settled
                             && value.is_some_and(|value| {
@@ -296,14 +313,22 @@ mod tests {
         apply(&mut state, Kind::Take, 1, exclusive).unwrap();
         assert!(!state.regions[0].as_ref().unwrap().available(&[]));
         apply(&mut state, Kind::Swap, 2, exclusive).unwrap();
-        apply(&mut state, Kind::Take, 1, exclusive).unwrap();
+        assert!(matches!(
+            apply(&mut state, Kind::Take, 1, exclusive),
+            Err(Error::Unavailable(Unavailable {
+                reason: UnavailableReason::Use,
+                ..
+            }))
+        ));
+        assert!(matches!(
+            apply(&mut state, Kind::Swap, 1, exclusive),
+            Err(Error::Unavailable(Unavailable {
+                reason: UnavailableReason::Use,
+                ..
+            }))
+        ));
         apply(&mut state, Kind::Write, 1, exclusive).unwrap();
         assert!(state.regions[0].as_ref().unwrap().available(&[]));
         assert!(apply(&mut state, Kind::Take, 1, StructuralAccess::SharedBorrow).is_err());
-        assert_eq!(check.unavailable.len(), 1);
-        assert!(matches!(
-            check.unavailable[0].reason,
-            UnavailableReason::Use
-        ));
     }
 }

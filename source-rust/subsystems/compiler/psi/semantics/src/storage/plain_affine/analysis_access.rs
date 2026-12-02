@@ -424,6 +424,24 @@ impl<'a> Analysis<'a> {
         Ok((static_path(&array), false))
     }
 
+    pub(super) fn path_available(
+        &mut self,
+        state: &State,
+        place: PlaceId,
+        path: &[AffineSegment],
+    ) -> Result<bool, Error> {
+        if self.root(place)?.is_none() {
+            return Ok(true);
+        }
+        let block = self.position.map(|(block, _)| block);
+        let mut rel = Self::relation_fn(&mut self.index_relations, self.body, block);
+        Ok(state
+            .regions
+            .get(index(place.get())?)
+            .and_then(Option::as_ref)
+            .is_some_and(|region| region.available_with(path, &mut rel)))
+    }
+
     pub(super) fn read(
         &mut self,
         state: &State,
@@ -431,19 +449,8 @@ impl<'a> Analysis<'a> {
         path: &[AffineSegment],
         site: Site,
     ) -> Result<(), Error> {
-        if self.root(place)?.is_none() {
-            return Ok(());
-        }
-        let block = self.position.map(|(block, _)| block);
-        let ok = {
-            let mut rel = Self::relation_fn(&mut self.index_relations, self.body, block);
-            state
-                .regions
-                .get(index(place.get())?)
-                .and_then(Option::as_ref)
-                .is_some_and(|region| region.available_with(path, &mut rel))
-        };
-        self.record_read_result(place, site, ok)
+        let available = self.path_available(state, place, path)?;
+        self.record_read_result(place, site, available)
     }
 
     pub(super) fn read_available(
