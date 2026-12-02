@@ -39,6 +39,19 @@ terminates by length {
     }
 }
 
+machine rank_fits(sets: @DisjointSet, index: u64) -> bool
+requires index < 64 {
+    let components: u64 = sets.components as - |numeric_policy|::Wrapping;
+    transition components <= 64 {
+        true -> within(sets, index, components),
+        false -> (false)
+    }
+    machine within(sets: @DisjointSet, index: u64, components: u64) -> bool
+    requires index < 64 && components <= 64 {
+        (sets.rank[index] as - |numeric_policy|::Wrapping) <= 64 - components
+    }
+}
+
 // Each parent is in range. Following a non-root edge strictly increases rank.
 machine ranked_prefix(sets: @DisjointSet, length: u64) -> bool
 requires length <= 64
@@ -60,7 +73,7 @@ terminates by length {
     machine edge(sets: @DisjointSet, index: u64, parent: u64) -> bool
     requires index < 64 && parent < 64
     terminates by index {
-        transition parent == index || sets.rank[index] < sets.rank[parent] {
+        transition rank_fits(sets, index) && (parent == index || sets.rank[index] < sets.rank[parent]) {
             true -> ranked_prefix(sets, index),
             false -> (false)
         }
@@ -72,12 +85,15 @@ data Main {
 }
 
 machine init(sets: @mutable DisjointSet)
+ensures sets.components == 64
 ensures ranked_prefix(sets, 64u64) {
     sets.components = 64 as + |numeric_policy|::Wrapping;
     transition { _ -> loop_init(sets, 0) }
 
     machine loop_init(sets: @mutable DisjointSet, index: u64)
     requires index <= 64 && singleton_prefix(sets, index)
+    requires sets.components == 64
+    ensures sets.components == 64
     ensures ranked_prefix(sets, 64u64)
     terminates by (index, 64) -> Nat::BoundedDistance {
         transition index < 64 {
@@ -88,6 +104,8 @@ ensures ranked_prefix(sets, 64u64) {
 
     machine body(sets: @mutable DisjointSet, index: u64)
     requires singleton_prefix(sets, index)
+    requires sets.components == 64
+    ensures sets.components == 64
     ensures ranked_prefix(sets, 64u64)
     terminates by (index, 64) -> Nat::BoundedDistance
     requires index < 64 {
@@ -99,9 +117,32 @@ ensures ranked_prefix(sets, 64u64) {
     machine done() {}
 }
 
+// A target belongs to this node's parent chain exactly when chasing parents
+// reaches it before a different root. This predicate is used only in contracts.
+machine on_parent_chain(sets: @DisjointSet, cursor: u64, target: u64) -> bool
+requires cursor < 64 && target < 64
+requires ranked_prefix(sets, 64u64)
+terminates by (sets.rank[cursor] as - |numeric_policy|::Wrapping, 18446744073709551615u64) -> Nat::BoundedDistance {
+    transition cursor == target {
+        true -> (true),
+        false -> follow(sets, cursor, target)
+    }
+    machine follow(sets: @DisjointSet, cursor: u64, target: u64) -> bool
+    requires cursor < 64 && target < 64
+    requires ranked_prefix(sets, 64u64)
+    terminates by (sets.rank[cursor] as - |numeric_policy|::Wrapping, 18446744073709551615u64) -> Nat::BoundedDistance {
+        let next: u64 = sets.parent[cursor];
+        transition next != cursor && next < 64 {
+            true -> on_parent_chain(sets, next, target),
+            false -> (false)
+        }
+    }
+}
+
 machine find(sets: @mutable DisjointSet, element: u64) -> u64
 requires element < 64
 requires ranked_prefix(sets, 64u64)
+ensures sets.components == old(sets.components)
 ensures ranked_prefix(sets, 64u64)
 ensures result < 64
 ensures sets.parent[result] == result
@@ -112,6 +153,8 @@ ensures sets.parent[result] == result
     requires element < 64 && cursor < 64
     terminates by (sets.rank[cursor] as - |numeric_policy|::Wrapping, 18446744073709551615u64) -> Nat::BoundedDistance
     requires ranked_prefix(sets, 64u64)
+    requires on_parent_chain(sets, element, cursor)
+    ensures sets.components == old(sets.components)
     ensures ranked_prefix(sets, 64u64)
     ensures result < 64 {
         let next: u64 = sets.parent[cursor];
@@ -126,6 +169,8 @@ ensures sets.parent[result] == result
     terminates by (sets.rank[cursor] as - |numeric_policy|::Wrapping, 18446744073709551615u64) -> Nat::BoundedDistance
     requires ranked_prefix(sets, 64u64)
     requires next == sets.parent[cursor] && next != cursor
+    requires on_parent_chain(sets, element, cursor)
+    ensures sets.components == old(sets.components)
     ensures ranked_prefix(sets, 64u64)
     ensures result < 64 {
         transition next < 64 {
@@ -138,6 +183,8 @@ ensures sets.parent[result] == result
     requires cursor < 64 && root < 64
     terminates by (sets.rank[cursor] as - |numeric_policy|::Wrapping, 18446744073709551615u64) -> Nat::BoundedDistance
     requires ranked_prefix(sets, 64u64)
+    requires sets.parent[root] == root && on_parent_chain(sets, cursor, root)
+    ensures sets.components == old(sets.components)
     ensures ranked_prefix(sets, 64u64)
     ensures result < 64 {
         transition cursor == root {
@@ -150,6 +197,9 @@ ensures sets.parent[result] == result
     requires cursor < 64 && root < 64
     terminates by (sets.rank[cursor] as - |numeric_policy|::Wrapping, 18446744073709551615u64) -> Nat::BoundedDistance
     requires ranked_prefix(sets, 64u64)
+    requires sets.parent[root] == root && on_parent_chain(sets, cursor, root)
+    requires cursor != root
+    ensures sets.components == old(sets.components)
     ensures ranked_prefix(sets, 64u64)
     ensures result < 64 {
         let next: u64 = sets.parent[cursor];
@@ -168,6 +218,8 @@ ensures sets.parent[result] == result
 
 machine union_sets(sets: @mutable DisjointSet, left: u64, right: u64) -> bool
 requires ranked_prefix(sets, 64u64)
+requires (sets.components as - |numeric_policy|::Wrapping) > 0
+ensures (sets.components as - |numeric_policy|::Wrapping) >= (old(sets.components) as - |numeric_policy|::Wrapping) - 1
 ensures ranked_prefix(sets, 64u64)
 requires left < 64 && right < 64
 {
@@ -231,11 +283,14 @@ requires left < 64 && right < 64
 
 machine run_waves(sets: @mutable DisjointSet)
 requires ranked_prefix(sets, 64u64)
+requires sets.components == 64
 ensures ranked_prefix(sets, 64u64) {
     transition { _ -> wave1(sets, 0) }
 
     machine wave1(sets: @mutable DisjointSet, group: u64)
     requires ranked_prefix(sets, 64u64)
+    requires group <= 32
+    requires (sets.components as - |numeric_policy|::Wrapping) >= 64 - group
     ensures ranked_prefix(sets, 64u64)
     terminates by (group, 32) -> Nat::BoundedDistance {
         transition group < 32 {
@@ -246,6 +301,8 @@ ensures ranked_prefix(sets, 64u64) {
 
     machine wave1_step(sets: @mutable DisjointSet, group: u64)
     requires ranked_prefix(sets, 64u64)
+    requires group <= 32
+    requires (sets.components as - |numeric_policy|::Wrapping) >= 64 - group
     ensures ranked_prefix(sets, 64u64)
     terminates by (group, 32) -> Nat::BoundedDistance
     requires group < 32 {
@@ -259,6 +316,8 @@ ensures ranked_prefix(sets, 64u64) {
 
     machine wave1_union(sets: @mutable DisjointSet, group: u64, first: u64, second: u64)
     requires ranked_prefix(sets, 64u64)
+    requires group <= 32
+    requires (sets.components as - |numeric_policy|::Wrapping) >= 64 - group
     ensures ranked_prefix(sets, 64u64)
     terminates by (group, 32) -> Nat::BoundedDistance
     requires group < 32 && first < 64 && second < 64 {
@@ -268,6 +327,8 @@ ensures ranked_prefix(sets, 64u64) {
 
     machine wave2(sets: @mutable DisjointSet, group: u64)
     requires ranked_prefix(sets, 64u64)
+    requires group <= 16
+    requires (sets.components as - |numeric_policy|::Wrapping) >= 32 - group
     ensures ranked_prefix(sets, 64u64)
     terminates by (group, 16) -> Nat::BoundedDistance {
         transition group < 16 {
@@ -278,6 +339,8 @@ ensures ranked_prefix(sets, 64u64) {
 
     machine wave2_step(sets: @mutable DisjointSet, group: u64)
     requires ranked_prefix(sets, 64u64)
+    requires group <= 16
+    requires (sets.components as - |numeric_policy|::Wrapping) >= 32 - group
     ensures ranked_prefix(sets, 64u64)
     terminates by (group, 16) -> Nat::BoundedDistance
     requires group < 16 {
@@ -291,6 +354,8 @@ ensures ranked_prefix(sets, 64u64) {
 
     machine wave2_union(sets: @mutable DisjointSet, group: u64, first: u64, second: u64)
     requires ranked_prefix(sets, 64u64)
+    requires group <= 16
+    requires (sets.components as - |numeric_policy|::Wrapping) >= 32 - group
     ensures ranked_prefix(sets, 64u64)
     terminates by (group, 16) -> Nat::BoundedDistance
     requires group < 16 && first < 64 && second < 64 {
@@ -300,6 +365,8 @@ ensures ranked_prefix(sets, 64u64) {
 
     machine wave3(sets: @mutable DisjointSet, group: u64)
     requires ranked_prefix(sets, 64u64)
+    requires group <= 4
+    requires (sets.components as - |numeric_policy|::Wrapping) >= 16 - group
     ensures ranked_prefix(sets, 64u64)
     terminates by (group, 4) -> Nat::BoundedDistance {
         transition group < 4 {
@@ -310,6 +377,8 @@ ensures ranked_prefix(sets, 64u64) {
 
     machine wave3_step(sets: @mutable DisjointSet, group: u64)
     requires ranked_prefix(sets, 64u64)
+    requires group <= 4
+    requires (sets.components as - |numeric_policy|::Wrapping) >= 16 - group
     ensures ranked_prefix(sets, 64u64)
     terminates by (group, 4) -> Nat::BoundedDistance
     requires group < 4 {
@@ -323,6 +392,8 @@ ensures ranked_prefix(sets, 64u64) {
 
     machine wave3_union(sets: @mutable DisjointSet, group: u64, first: u64, second: u64)
     requires ranked_prefix(sets, 64u64)
+    requires group <= 4
+    requires (sets.components as - |numeric_policy|::Wrapping) >= 16 - group
     ensures ranked_prefix(sets, 64u64)
     terminates by (group, 4) -> Nat::BoundedDistance
     requires group < 4 && first < 64 && second < 64 {
@@ -332,6 +403,7 @@ ensures ranked_prefix(sets, 64u64) {
 
     machine wave4(sets: @mutable DisjointSet)
     requires ranked_prefix(sets, 64u64)
+    requires (sets.components as - |numeric_policy|::Wrapping) >= 12
     ensures ranked_prefix(sets, 64u64) {
         _ = union_sets(sets, 32, 0);
         _ = union_sets(sets, 8, 36);
