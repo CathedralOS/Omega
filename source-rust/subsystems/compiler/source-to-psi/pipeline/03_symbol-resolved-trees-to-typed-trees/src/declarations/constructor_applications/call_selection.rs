@@ -73,6 +73,51 @@ impl<'a> CallResultSelections<'a> {
         self.source
     }
 
+    /// Return a carrier-bearing type for an unreceived call expression so an
+    /// enclosing domain-only cast (`call() as =Keep -Remove`) can resolve its
+    /// named input domains without borrowing any outer destination.
+    pub(crate) fn unreceived_call_carrier(
+        &self,
+        program: &TypedTrees,
+        expression: ExpressionHandle,
+    ) -> Option<(SymbolHandle, TypeReferenceHandle)> {
+        let owner = expression_owner(program, self.owners, expression)?;
+        let input = CallInput::expression(program, expression, None)?;
+        if input.target.is_valid() {
+            let declared =
+                crate::types::typing_queries::declared_expression_type(program, owner, expression)?;
+            return declared.is_valid().then_some((owner, declared));
+        }
+        if !input.ordinary {
+            return None;
+        }
+        let candidates =
+            source_call_candidates(program, owner, input.name.as_str(), input.source_span)?;
+        let mut selected = None;
+        for candidate in candidates {
+            let machine = program.machine_by_symbol(candidate)?;
+            if !program.machine_type_parameters(machine).is_empty()
+                || machine.has_data_owner()
+                || program.symbols.get(candidate).declaration_owner.is_valid()
+            {
+                return None;
+            }
+            let state = program.machine_states(machine).first()?;
+            if program.state_parameters(state).len() != input.arguments.len()
+                || !state.return_type.is_valid()
+            {
+                continue;
+            }
+            let carrier = bare_carrier_identity(program, state.return_type)?;
+            match selected {
+                None => selected = Some((state.return_type, carrier)),
+                Some((_, expected)) if expected == carrier => {}
+                Some(_) => return None,
+            }
+        }
+        selected.map(|(return_type, _)| (owner, return_type))
+    }
+
     pub(crate) fn select(
         &self,
         program: &mut TypedTrees,
@@ -593,6 +638,32 @@ pub(super) fn select_closed_call(
         selected = Some(candidate);
     }
     Ok(selected)
+}
+
+fn bare_carrier_identity(
+    program: &TypedTrees,
+    mut reference: TypeReferenceHandle,
+) -> Option<crate::source_state::type_identity::NormalizedTypeIdentity> {
+    while let crate::source_state::types::TypeReferenceNode::Constrained { base_type, .. } =
+        program.type_reference_table.type_reference(reference)
+    {
+        reference = *base_type;
+    }
+    let inner = match program.type_reference_table.type_reference(reference) {
+        crate::source_state::types::TypeReferenceNode::Reference { referee, .. } => {
+            let mut stripped = *referee;
+            while let crate::source_state::types::TypeReferenceNode::Constrained {
+                base_type, ..
+            } = program.type_reference_table.type_reference(stripped)
+            {
+                stripped = *base_type;
+            }
+            stripped
+        }
+        _ => reference,
+    };
+    let identity = program.normalized_type_identity(inner);
+    identity.is_valid().then_some(identity)
 }
 
 pub(super) fn same_closed_type(

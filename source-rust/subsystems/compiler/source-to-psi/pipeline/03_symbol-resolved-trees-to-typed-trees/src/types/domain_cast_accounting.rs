@@ -133,6 +133,15 @@ pub(crate) fn type_for_domain_selection(
     Ok(carrier)
 }
 
+pub(crate) fn domain_cast_operand(
+    program: &TypedTrees,
+    outermost: ExpressionHandle,
+) -> Option<ExpressionHandle> {
+    read_run(program, outermost)
+        .first()
+        .map(|(_, first, _)| first.value)
+}
+
 /// A domain-only cast names its complete input set with `=` and `-`.
 /// Use that set to select an operand call, without establishing any domain
 /// or borrowing the post-cast domains from its receiving declaration.
@@ -151,9 +160,10 @@ pub(crate) fn call_operand_destination(
         ));
     };
     let operand = first.value;
+    let (unconstrained, _) = flatten(program, destination);
     let (carrier, view) = match program
         .type_reference_table
-        .type_reference(destination)
+        .type_reference(unconstrained)
         .clone()
     {
         TypeReferenceNode::Reference {
@@ -161,7 +171,7 @@ pub(crate) fn call_operand_destination(
             access,
             lifetime,
         } => (flatten(program, referee).0, Some((access, lifetime))),
-        _ => (flatten(program, destination).0, None),
+        _ => (unconstrained, None),
     };
     let named = named_domains(source, program, &run, carrier)?;
     let input: Vec<_> = named

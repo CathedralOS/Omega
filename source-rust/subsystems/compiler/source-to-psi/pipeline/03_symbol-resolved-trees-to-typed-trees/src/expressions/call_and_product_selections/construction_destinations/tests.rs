@@ -1086,3 +1086,98 @@ fn deferred_destinations_do_not_complete_or_hide_expression_identity() {
         "{error:?}"
     );
 }
+
+#[test]
+fn unreceived_domain_cast_selects_call_result_domains() {
+    use crate::source_state::deferred_refusals::DeferredRequest;
+
+    let with_removal = crate::qualified_operator_home_tests::checked(&[(
+        "main.omg",
+        "domain u32::Tag requires self == 0;\n\
+         machine tagged() -> u32 in Tag { 0u32 as +Tag }\n\
+         machine check() -> bool { (tagged() as -Tag) == 0u32 }\n",
+    )])
+    .unwrap();
+    assert!(
+        !with_removal
+            .deferred_refusals
+            .iter()
+            .any(|row| row.request == DeferredRequest::CallResultDomainMismatch),
+        "unexpected refusal: {:?}",
+        with_removal.deferred_refusals
+    );
+
+    let overloaded = crate::qualified_operator_home_tests::checked(&[(
+        "main.omg",
+        "domain u32::Tag requires self == 0;\n\
+         machine pick() -> u32 { 1u32 }\n\
+         machine pick() -> u32 in Tag { 0u32 as +Tag }\n\
+         machine check() -> bool { (pick() as -Tag) == 0u32 }\n",
+    )])
+    .unwrap();
+    assert!(
+        !overloaded
+            .deferred_refusals
+            .iter()
+            .any(|row| row.request == DeferredRequest::CallResultDomainMismatch),
+        "unexpected refusal: {:?}",
+        overloaded.deferred_refusals
+    );
+    let selected_target = overloaded
+        .expression_table
+        .expression_entries()
+        .find_map(|(_, node)| match node {
+            ExpressionNode::Call(call) if call.target.as_str() == "pick" => {
+                Some(call.target_symbol)
+            }
+            _ => None,
+        })
+        .unwrap();
+    let selected_machine = overloaded
+        .machine_by_own_or_state_symbol(selected_target)
+        .unwrap();
+    let selected_return = overloaded.machine_states(selected_machine)[0].return_type;
+    assert!(
+        overloaded
+            .normalized_result_dispatch_set(selected_return)
+            .identity()
+            .ends_with("::Tag"),
+        "expected Tag overload, got {}",
+        overloaded
+            .normalized_result_dispatch_set(selected_return)
+            .identity()
+    );
+
+    let without_cast = crate::qualified_operator_home_tests::checked(&[(
+        "main.omg",
+        "domain u32::Tag requires self == 0;\n\
+         machine tagged() -> u32 in Tag { 0u32 as +Tag }\n\
+         machine check() { _ = tagged(); }\n",
+    )])
+    .unwrap();
+    assert!(
+        without_cast
+            .deferred_refusals
+            .iter()
+            .any(|row| row.request == DeferredRequest::CallResultDomainMismatch),
+        "bare unreceived call with result domain must still refuse"
+    );
+
+    let missing_removal = crate::qualified_operator_home_tests::checked(&[(
+        "main.omg",
+        "domain u32::Tag requires self == 0;\n\
+         domain u32::Other requires self == 0;\n\
+         machine tagged() -> u32 in Tag { 0u32 as +Tag }\n\
+         machine check() -> bool { (tagged() as +Other) == 0u32 }\n",
+    )]);
+    assert!(
+        missing_removal.is_err()
+            || missing_removal
+                .as_ref()
+                .unwrap()
+                .deferred_refusals
+                .iter()
+                .any(|row| row.request == DeferredRequest::CallResultDomainMismatch),
+        "domain cast omitting -Tag/=Tag must still refuse"
+    );
+}
