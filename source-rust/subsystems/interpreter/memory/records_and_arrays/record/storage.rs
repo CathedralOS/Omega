@@ -418,6 +418,28 @@ impl ConstructorStorage {
             &mut frontier,
             &|current| self.case_at_projection(execution, &value, &current.path),
         )?;
+        if result.multiplicity == terminal_psi::StructuralMultiplicity::Affine
+            && let Some(constructor) = execution
+                .program
+                .machine(execution.current_machine)?
+                .producing_operation(result.place)
+                .ok_or(malformed())?
+                .0
+                .kind
+                .constructor_fields()
+        {
+            crate::engine::custody::exclude_uninitialized_fields(
+                &execution.structural_types(),
+                &mut frontier,
+                &terminal_psi::StructuralAffineDiscard {
+                    place: result.place,
+                    path: vec![],
+                    structural_type: result.structural_type,
+                },
+                constructor,
+                &|current| self.case_at_projection(execution, &value, &current.path),
+            )?;
+        }
         let retirement = execution.prepare_constructor_operands(frontier, consumed, claims)?;
         self.publish(execution)?;
         execution.structural_values.insert(result.place, value)?;
@@ -718,11 +740,11 @@ impl ConstructorStorage {
         self.provider_descriptors.remove(home);
         Ok(())
     }
-    pub(crate) fn validate_projected_memberships(
+    pub(crate) fn validate_projected_memberships<'r>(
         &self,
         execution: &TerminalExecution,
         root: &TerminalStructuralValue,
-        required: &[terminal_psi::StructuralPathQualification],
+        required: impl IntoIterator<Item = &'r terminal_psi::StructuralPathQualification>,
     ) -> Result<(), TerminalInterpretError> {
         for row in required {
             let active = crate::boundary::structural_inputs::case_membership::case_projection_with_membership_is_active(

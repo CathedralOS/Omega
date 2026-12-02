@@ -1021,7 +1021,10 @@ impl Lowering<'_> {
         source: SourceOrigin,
     ) -> Evaluation<Value> {
         let before = BeforeArms::capture(self);
-        let mut arrivals = Arrivals::default();
+        let mut arrivals = Arrivals {
+            outer_roots: self.roots.len(),
+            ..Arrivals::default()
+        };
         self.match_arrivals(subjects, arms, default, source, &mut arrivals)?;
         self.join(
             arrivals,
@@ -1531,7 +1534,21 @@ impl Lowering<'_> {
                 for &(home, source) in arrivals.temporaries.iter().rev() {
                     self.retire_homes(&[home], source)?;
                 }
-                arrivals.values.push((self.current()?, self.here()?, value));
+                let block = self.current()?;
+                if !self.tables.mutable_omission_constructions.is_empty() {
+                    // A block may bind an existing owner under another name.
+                    // Only storage introduced after the split can end here.
+                    let start = self.tables.omission_scope_exits.len();
+                    for bound in self.slots.iter().flatten() {
+                        if let Bound::Record(place) = bound
+                            && place.get() > arrivals.outer_roots as u64
+                            && !self.tables.omission_scope_exits[start..].contains(&(block, *place))
+                        {
+                            self.tables.omission_scope_exits.push((block, *place));
+                        }
+                    }
+                }
+                arrivals.values.push((block, self.here()?, value));
             }
             Reached::Ended(call) => arrivals.ended = Some(call),
         }
@@ -1858,6 +1875,7 @@ fn logical_operands(root: &Expression, conjunction: bool) -> impl Iterator<Item 
 /// which an arm ended instead.
 #[derive(Default)]
 struct Arrivals {
+    outer_roots: usize,
     /// Computed subjects whose selected arms are being evaluated.
     temporaries: Vec<(PlaceId, SourceOrigin)>,
     values: Vec<(BlockId, ProgramPoint, Value)>,

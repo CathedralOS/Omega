@@ -427,21 +427,25 @@ impl TerminalExecution<'_> {
         ) {
             return Err(malformed());
         }
-        let copies_storage = machine
-            .structural_parameter(value.place)
-            .map(|parameter| parameter.multiplicity)
-            .or_else(|| {
-                machine
-                    .producing_operation(value.place)
-                    .and_then(|(operation, _)| {
-                        operation
-                            .result
-                            .structural()
-                            .map(|result| result.multiplicity)
-                    })
-            })
-            .ok_or(malformed())?
-            == StructuralMultiplicity::Unrestricted;
+        // The fresh partial home transfers all the members it has. Copy
+        // permission becomes usable only after the destination is complete.
+        let partial = machine.direct_partial_initializer(self.current, self.next_operation, value);
+        let copies_storage = partial.is_none()
+            && machine
+                .structural_parameter(value.place)
+                .map(|parameter| parameter.multiplicity)
+                .or_else(|| {
+                    machine
+                        .producing_operation(value.place)
+                        .and_then(|(operation, _)| {
+                            operation
+                                .result
+                                .structural()
+                                .map(|result| result.multiplicity)
+                        })
+                })
+                .ok_or(malformed())?
+                == StructuralMultiplicity::Unrestricted;
         // A mutable `[T; N]` reference into a byte view's window, such as
         // `@mutable row[a..b] as @mutable [u8; N]`, has no structural home:
         // its elements are the view's bytes. Replacing the whole array
@@ -631,6 +635,12 @@ impl TerminalExecution<'_> {
         self.restore_store_frontier(&mut frontier, destination, path, &hole, field_type)
             .map_err(|error| failure("restoration frontier", error))?;
         let mut claims = self.live_claims.clone();
+        // The preceding constructor checked every supplied claim. Its omitted
+        // fields acquire their first claim at a later store.
+        if partial.is_none() {
+            self.require_owned_value_claims(value)
+                .map_err(|error| failure("replacement custody", error))?;
+        }
         self.stage_window_store_claims(
             &mut claims,
             destination,
@@ -641,6 +651,25 @@ impl TerminalExecution<'_> {
             &mut frontier,
         )
         .map_err(|error| failure("restored claims", error))?;
+        if let Some(constructor) = partial
+            && let Some(owner) = self.owned_window_projection(destination, &storage, path, &hole)?
+        {
+            let source = self.structural_value(value.place)?;
+            crate::engine::custody::exclude_uninitialized_fields(
+                &self.structural_types(),
+                &mut frontier,
+                &terminal_psi::StructuralAffineDiscard {
+                    place: owner.place,
+                    path: owner.path.clone(),
+                    structural_type: field_type,
+                },
+                constructor,
+                &|entry| match entry.path.strip_prefix(owner.path.as_slice()) {
+                    Some(relative) => self.stored_case_at_value(source, relative),
+                    None => self.stored_case_at_value(&storage, &entry.path),
+                },
+            )?;
+        }
         let initializes_home = disposition == terminal_psi::StructuralStoreDisposition::Vacant
             && path.is_empty()
             && field.is_none()
@@ -669,6 +698,16 @@ impl TerminalExecution<'_> {
                 let cases = self.array_initialization.cases(&self.structural_cases);
                 let mut missing = false;
                 for row in &projected_required {
+                    if let Some((case, fields)) = partial
+                        && terminal_psi::uninitialized_constructor_member(
+                            &types.declaration(&access_value.structural_type)?.shape,
+                            case,
+                            fields,
+                            &row.path,
+                        )
+                    {
+                        continue;
+                    }
                     let active = crate::boundary::structural_inputs::case_membership::case_projection_with_membership_is_active(
                         &types,
                         access_value.structural_type,

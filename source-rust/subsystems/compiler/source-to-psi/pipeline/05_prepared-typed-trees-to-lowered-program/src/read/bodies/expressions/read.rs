@@ -76,6 +76,7 @@ impl<'t> Program<'t> {
         slots: &[Slot],
         handle: ExpressionHandle,
         expected: Option<ValueType>,
+        mutable_destination: bool,
     ) -> Checked<Expression> {
         let typed = self.typed;
         let node = self.node(id, handle)?;
@@ -704,7 +705,14 @@ impl<'t> Program<'t> {
             ExpressionNode::Range(_) => return unserved("range"),
             ExpressionNode::StructLiteral(literal) => {
                 self.expected = expected;
-                return self.record_literal(id, slots, handle, literal, source);
+                return self.record_literal(
+                    id,
+                    slots,
+                    handle,
+                    literal,
+                    source,
+                    mutable_destination,
+                );
             }
             ExpressionNode::String(bytes) => return self.byte_literal(id, bytes, expected, source),
             ExpressionNode::ZeroValue(_) => return unserved("zero value"),

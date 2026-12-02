@@ -255,6 +255,18 @@ impl<'a> Lowering<'a> {
                         value: StructuralArgument::whole(constructed, StructuralAccess::Owned),
                     },
                 };
+                // Only the literal written directly into this destination transfers its
+                // initial debt. Assigning another local consumes that local as a value.
+                if value.mutable_omission() {
+                    let Some((StructuralPlaceKind::OperationResult { producer, .. }, _)) =
+                        self.roots.get(constructed)
+                    else {
+                        return Err(self.internal("mutable literal has no constructor operation"));
+                    };
+                    self.tables
+                        .mutable_omission_stores
+                        .push((*producer, operation));
+                }
                 self.emit(operation, None, kind)?;
                 self.write(
                     place,

@@ -127,9 +127,12 @@ pub(crate) fn field_shape(
         return None;
     }
     match &field.value {
-        RecordFieldValue::Scalar {
-            range_obligation, ..
-        } => {
+        RecordFieldValue::Uninitialized => source
+            .geometry()
+            .field_storage_shape(expected, parent.structural_type)
+            .ok(),
+        value @ (RecordFieldValue::Scalar { .. } | RecordFieldValue::PendingScalar { .. }) => {
+            let range_obligation = value.range_obligation();
             if terminal_semantics::scalar_field_requires_evidence(operand_type)
                 != range_obligation.is_some()
             {

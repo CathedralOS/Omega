@@ -2674,6 +2674,7 @@ fn member(base: Expression, field: usize, result: ValueType) -> Expression {
 fn literal(fields: Vec<(usize, Expression)>, result: ValueType) -> Expression {
     of_type(
         ExpressionKind::Record {
+            mutable_omission: None,
             package_witnesses: Vec::new(),
             fields,
             erased: Vec::new(),
@@ -3790,6 +3791,7 @@ fn sums() -> IdTable<StructuralTypeId, RecordType> {
 fn case_of(case: usize, fields: Vec<(usize, Expression)>) -> Expression {
     of_type(
         ExpressionKind::Case {
+            mutable_omission: None,
             case,
             fields,
             erased: Vec::new(),

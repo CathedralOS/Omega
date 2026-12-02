@@ -181,9 +181,17 @@ pub(super) fn walk(
         }
     }
     let mut has_borrowed_windows = false;
+    let mut has_partial_construction = false;
     for operation in machine.operations() {
         if let terminal_psi::OperationKind::ReleaseReference { source, .. } = operation.kind {
             descriptor_releases.insert(source);
+        }
+        if let terminal_psi::OperationKind::EstablishRecord { fields }
+        | terminal_psi::OperationKind::EstablishStructuralCase { fields, .. } = &operation.kind
+        {
+            has_partial_construction |= fields
+                .iter()
+                .any(|f| f.value == terminal_psi::RecordFieldValue::Uninitialized);
         }
         has_borrowed_windows |= matches!(
             operation.kind,
@@ -305,7 +313,8 @@ pub(super) fn walk(
             .operations()
             .any(|operation| placed::needs_custody(module, operation))
     });
-    let observe_copyable = placed_transfers
+    let observe_copyable = has_partial_construction
+        || placed_transfers
         || machine.blocks.iter().any(|block| {
             matches!(
                 block.terminator,

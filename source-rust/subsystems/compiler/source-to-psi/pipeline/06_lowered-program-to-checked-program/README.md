@@ -788,6 +788,15 @@ refused at `take(g)`, because `g.b` is still the zero `1 <= b` fails on. A
 read of a leaf a store wrote observes that store, not zeroed storage, and is
 established as before.
 
+A mutable literal can also initialize a record or selected case in stages.
+An omitted field with no zero value starts vacant. The checker follows that
+field across branches and requires an establishing store before a read,
+borrow, return or scope cleanup can consume it. A direct assignment places
+the same obligation on the assigned storage. The checker verifies which
+constructor supplied that store and which fields received synthesized
+defaults. Ordinary nested literals prove their own clauses when constructed.
+[Explicit field omission](../../../../../../wiki/spec/language/data_and_literals.md#explicit-field-omission)
+
 A scalar local declared without an initializer is zero-constructed by the
 same rule: elaboration logs the zero constant on its home at
 `EstablishPrimitiveLocal`, so `let mutable x: u32; f(x)` reads a value that is
@@ -864,8 +873,10 @@ s.low = 12; s.high = 20; width(s)` is valid: the first store breaks
   that owns the clause (`s` for `Span`, `w.span` for a `Span` inside a
   `Wrap`, each enclosing type separately), for that one clause. The
   obligation is the window's identity; its verdict is `Discharged::Window`,
-  which keeps why the clause was not proved there. A construction makes a
-  value and opens nothing: its unproved clause is still `Unproved`.
+  which keeps why the clause was not proved there. A mutable literal with
+  omitted fields can open an initial window on its destination. Its generated
+  defaults carry their own pending clauses into their exact fields. An
+  immediately consumed literal must prove its clauses at construction.
   A call that lends a place exclusively (`@mutable` or `@write`) is a store
   into every value above that place: the callee may write anything beneath
   it, so `bump(@mutable s.low)` owes `Span`'s clauses for `s` and opens a window

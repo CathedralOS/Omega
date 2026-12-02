@@ -1818,8 +1818,8 @@ from the operations.
 
 | Operation | What is logged |
 | --- | --- |
-| `EstablishRecord` | each scalar field `Content::Value(operand)`; each record field one `Content::Overwritten` on that field's place |
-| `EstablishScalarCase`, `EstablishStructuralCase` | one `Content::Overwritten` on the root, then each scalar payload field `Content::Value(operand)` and each data payload field one `Content::Overwritten`, on the place `Case` then `Field` |
+| `EstablishRecord` | `Content::Value(operand)` for a scalar, `Content::Overwritten` for a supplied record, or `Content::Vacated` for a field left uninitialized by mutable omission |
+| `EstablishScalarCase`, `EstablishStructuralCase` | one `Content::Overwritten` on the root, then each scalar payload field `Content::Value(operand)` and each data payload field one `Content::Overwritten`, on the place `Case` then `Field`. An omitted payload with no zero value gets `Content::Vacated` |
 | `StructuralScalarFieldStore`, `WriteOnlyPrimitiveStore` | `Content::Value(stored)` on exactly the leaf it names |
 | `StoreStructuralField` (a record into a field) | one `Content::Overwritten` on that field's place |
 | `StructuralLeafCopy` | one `Content::Overwritten` on its fresh root |
@@ -1930,10 +1930,11 @@ the contract the place declared in the domain already has, with the domain's
 
 On a data carrier the clauses name fields beneath `self`, so a field
 `player: Player in Alive` of `domain Player::Alive requires self.health > 0`
-owes `self.player.health > 0` among its owner's clauses. A formal or a result
-whose data type carries such a domain has no owner to join and is refused by
-name, as are a cast that adds one, a borrowed formal, a case payload and an
-array element in a domain with predicates.
+owes `self.player.health > 0` at that field. When a mutable literal omits
+`player`, lowering attaches `Alive` to the zeroed field's storage. The
+checker follows the predicate into the owner until a write establishes it.
+A literal fixed array with a qualified element type owes its element
+predicate at each index.
 
 Lowering mints one `DataDomain` obligation per owed clause, at the point
 before the operation that owes it
@@ -1944,12 +1945,15 @@ clauses."):
 | Operation | Clauses owed, in the order `DataDomain::clause` numbers them |
 | --- | --- |
 | `EstablishRecord`, `EstablishScalarCase`, `EstablishStructuralCase` | the constructed type's |
-| `EstablishZeroedStructural` | the type's, then those of each data-typed field of the zero value in declaration order, parent first |
+| `EstablishZeroedStructural` | the type's and its declared domain predicates, then those of its fields, active case payload or fixed-array elements, parent first |
 | `StructuralScalarFieldStore`, `StoreStructuralField` | those of the type that declares the written field, then of each type that contains it, outward to the root |
 
-A record stored whole into a field owes nothing for its own type: it was
-established where it was constructed. The goal of each obligation is built
-by the checker, not here.
+An ordinary whole-field store consumes a record established at its constructor.
+When a mutable destination receives a literal with `..`, lowering identifies
+the constructor, the direct assignment that installs it, and any structural
+defaults the compiler supplied for omitted fields. The checker follows each
+unfinished predicate and each absent field to its destination. A nested literal
+written by the programmer still owes immediate establishment.
 
 **The Terminal Psi forms.** Operands of a literal are evaluated in authored
 order and the one `EstablishRecord` follows them with its roster in

@@ -954,6 +954,7 @@ impl Program<'_> {
         Ok(crate::body::Expression {
             call_context: None,
             kind: crate::body::ExpressionKind::Record {
+                mutable_omission: None,
                 package_witnesses: Vec::new(),
                 fields,
                 erased: Vec::new(),

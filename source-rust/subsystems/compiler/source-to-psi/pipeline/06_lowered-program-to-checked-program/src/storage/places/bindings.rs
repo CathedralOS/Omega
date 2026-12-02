@@ -460,11 +460,11 @@ impl<'a> Storage<'a> {
         operation: OperationId,
         mut owner: Owner,
         concerns: Construct,
-    ) -> Checked<CapturedOwner> {
+    ) -> Checked<Owner> {
         let (block, after) = self.graph.locate(ProgramPoint::AfterOperation(operation))?;
         let backing = self.backing(references, &owner.place, block, after, concerns)?;
-        owner.place = backing.place.clone();
-        Ok(CapturedOwner { owner, backing })
+        owner.place = backing.place;
+        Ok(owner)
     }
 
     pub(super) fn clause(&self, owner: &Owner, concerns: Construct) -> Checked<Proposition> {

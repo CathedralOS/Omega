@@ -761,6 +761,7 @@ impl<'t> Program<'t> {
                     operands.push(Expression {
                         call_context: None,
                         kind: ExpressionKind::Case {
+                            mutable_omission: None,
                             case: *case,
                             fields: Vec::new(),
                             erased: Vec::new(),
@@ -774,7 +775,13 @@ impl<'t> Program<'t> {
                     expression,
                     carrier,
                 } => {
-                    operands.push(self.read_expression(id, slots, *expression, Some(*carrier))?);
+                    operands.push(self.read_expression(
+                        id,
+                        slots,
+                        *expression,
+                        Some(*carrier),
+                        false,
+                    )?);
                     continue;
                 }
             };

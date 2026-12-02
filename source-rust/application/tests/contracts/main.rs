@@ -12,6 +12,7 @@ mod evaluated_array_lengths;
 mod indexed_slice_reads;
 mod invokes_entry_ceiling;
 mod lifetime_callback_contracts;
+mod mutable_omission;
 mod placed_stable_transfers;
 mod proof_goal_form_coverage;
 mod proof_only_contract_identity;

@@ -852,6 +852,138 @@ fn a_partial_record_disposes_its_remaining_field_only_when_authorized() {
     ));
 }
 
+/// Moving an unfinished constructor into its destination must preserve the
+/// vacant member. The store that fills it can then install an owned value
+/// without disposing a previous one. A normal exit before that store owes
+/// initialization at the destination.
+#[test]
+fn a_direct_initialization_store_transfers_the_omitted_field_to_the_destination() {
+    use terminal_psi::{
+        Operation, OperationKind, OperationResult, RecordFieldInitializer, RecordFieldValue,
+        StructuralAffineDiscard, StructuralMultiplicity, StructuralOperationResult,
+        StructuralPlaceDeclaration, Terminator,
+    };
+
+    let types = reconvergence_types();
+    let mut machine = transferring(&[id(1), id(2), id(2)], &[], vec![]);
+    machine.blocks.truncate(1);
+    machine.blocks[0].terminator = Terminator::ReturnUnit {
+        edge: id(1),
+        cleanup_actions: vec![],
+    };
+    machine.structural_places.push(StructuralPlaceDeclaration {
+        id: id(4),
+        kind: StructuralPlaceKind::OperationResult {
+            producer: id(1),
+            structural_type: id(1),
+        },
+    });
+    let aggregate = Operation::unsuspended(
+        id(1),
+        OperationResult::Structural(StructuralOperationResult {
+            place: id(4),
+            structural_type: id(1),
+            multiplicity: StructuralMultiplicity::Affine,
+            qualifications: vec![],
+            projected_qualifications: vec![],
+            additional_input_qualifications: vec![],
+            qualification_establishments: vec![],
+            claims: vec![],
+        }),
+        OperationKind::EstablishRecord {
+            fields: vec![
+                RecordFieldInitializer {
+                    field: id(1),
+                    value: RecordFieldValue::Uninitialized,
+                },
+                RecordFieldInitializer {
+                    field: id(2),
+                    value: RecordFieldValue::Structural(StructuralArgument::whole(
+                        id(2),
+                        StructuralAccess::Owned,
+                    )),
+                },
+            ],
+        },
+    );
+    let store = |ordinal, disposition, field, source| {
+        Operation::unsuspended(
+            id(ordinal),
+            OperationResult::Unit,
+            OperationKind::StoreStructuralField {
+                disposition,
+                destination: id(1),
+                path: vec![],
+                field,
+                value: StructuralArgument::whole(id(source), StructuralAccess::Owned),
+            },
+        )
+    };
+    machine.blocks[0].operations = vec![
+        aggregate,
+        store(2, StructuralStoreDisposition::ReplaceDiscardable, None, 4),
+    ];
+    let unfilled = plan(&machine, &types).unwrap();
+    assert!(unfilled.unavailable.iter().any(|u| u.place == id(1)
+        && u.site == Site::Edge(id(1))
+        && u.reason == UnavailableReason::Uninitialized));
+    let actions = unfilled
+        .cleanup
+        .iter()
+        .find(|(edge, _)| *edge == id(1))
+        .unwrap()
+        .1
+        .iter()
+        .filter(|action| action.place() == id(1))
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(
+        actions,
+        vec![
+            TerminalAffineCleanupAction::DiscardResidual(StructuralAffineDiscard {
+                place: id(1),
+                path: vec![StructuralPathSegment::Field(
+                    terminal_psi::TerminalIdentityIndex(2)
+                )],
+                structural_type: id(2),
+            }),
+            TerminalAffineCleanupAction::RetireHome(id(1)),
+        ]
+    );
+
+    machine.blocks[0]
+        .operations
+        .push(store(3, StructuralStoreDisposition::Vacant, Some(id(1)), 3));
+    let filled = plan(&machine, &types).unwrap();
+    assert!(filled.unavailable.is_empty(), "{:?}", filled.unavailable);
+    assert!(
+        filled
+            .stores
+            .contains(&(id(3), StructuralStoreDisposition::Vacant))
+    );
+
+    // A copyable aggregate still has to close its initialization holes.
+    let mut copyable = types;
+    for declaration in &mut copyable {
+        declaration.multiplicity = StructuralMultiplicity::Unrestricted;
+    }
+    for parameter in &mut machine.contract.structural_parameters {
+        parameter.multiplicity = StructuralMultiplicity::Unrestricted;
+    }
+    if let OperationResult::Structural(result) = &mut machine.blocks[0].operations[0].result {
+        result.multiplicity = StructuralMultiplicity::Unrestricted;
+    }
+    assert!(plan(&machine, &copyable).unwrap().unavailable.is_empty());
+    machine.blocks[0].operations.pop();
+    assert!(
+        plan(&machine, &copyable)
+            .unwrap()
+            .unavailable
+            .iter()
+            .any(|u| u.place == id(1) && u.reason == UnavailableReason::Uninitialized)
+    );
+}
+
 #[test]
 fn a_join_cannot_discard_a_live_transfer_only_residual() {
     let types = transfer_only_types(true);

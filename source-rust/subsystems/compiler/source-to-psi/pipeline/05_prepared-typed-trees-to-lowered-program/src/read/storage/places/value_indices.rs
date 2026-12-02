@@ -505,13 +505,59 @@ impl Program<'_> {
         omitted: Option<&str>,
         source: SourceOrigin,
     ) -> Checked<Expression> {
+        self.field_zero(id, result, omitted, source, false)
+    }
+
+    /// Generated subfields of a mutable default share its initial establishment.
+    /// Authored sub-literals enter through the ordinary expression reader.
+    pub(in crate::read) fn field_zero(
+        &mut self,
+        id: MachineId,
+        result: ValueType,
+        omitted: Option<&str>,
+        source: SourceOrigin,
+        mutable_default: bool,
+    ) -> Checked<Expression> {
         let plain = result
             .qualified(crate::body::Qualification::NONE)
             .ok_or_else(|| refuse_at(id, Unserved::Expression("zero of a rigid type")))?;
+        // A generated structural default has its own storage. Its declared
+        // domains follow that storage into the mutable field, where the
+        // checker can require each predicate at its exact path.
+        if mutable_default
+            && let ValueType::Record(record, _, _) = result
+            && match &self.data_type(id, record)?.shape {
+                StorageShape::Record(_) | StorageShape::Sum(_) => {
+                    !result.qualification().domains.is_empty()
+                }
+                StorageShape::FixedArray {
+                    length: terminal_psi::ArrayExtent::Literal(_),
+                    ..
+                } => true,
+                _ => false,
+            }
+            && self.has_zero_representation(id, result)?
+        {
+            return Ok(Expression {
+                call_context: None,
+                kind: ExpressionKind::Zero,
+                result: Some(result),
+                source,
+            });
+        }
         // Ordinary field construction retains each field's qualification
         // evidence. An opaque zero operation cannot establish issuer permissions
         // or per-element domain predicates; plain sub-trees stay opaque zero.
         let kind = match plain {
+            ValueType::Record(record, _, _)
+                if omitted.is_some()
+                    && matches!(&self.data_type(id, record)?.shape,
+                    StorageShape::ByteSequence(carrier) if carrier.is_shared_readable_view()) =>
+            {
+                // The empty descriptor needs no loan. Use the same producer as an
+                // authored empty byte literal so the backend knows its extent.
+                ExpressionKind::ByteLiteral(Vec::new())
+            }
             ValueType::Record(record, _, regions)
                 if self.zero_needs_field_construction(id, plain)? =>
             {
@@ -558,10 +604,11 @@ impl Program<'_> {
                             let field_type = self.substitute(field.value_type, &substitution);
                             fields.push((
                                 position,
-                                self.zero_value(id, field_type, omitted, source)?,
+                                self.field_zero(id, field_type, omitted, source, mutable_default)?,
                             ));
                         }
                         ExpressionKind::Record {
+                            mutable_omission: mutable_default.then_some(0),
                             package_witnesses: Vec::new(),
                             fields,
                             erased: Vec::new(),
@@ -574,10 +621,11 @@ impl Program<'_> {
                             let field_type = self.substitute(field.value_type, &substitution);
                             fields.push((
                                 position,
-                                self.zero_value(id, field_type, omitted, source)?,
+                                self.field_zero(id, field_type, omitted, source, mutable_default)?,
                             ));
                         }
                         ExpressionKind::Case {
+                            mutable_omission: mutable_default.then_some(0),
                             case: 0,
                             fields,
                             erased: Vec::new(),
@@ -638,6 +686,12 @@ impl Program<'_> {
         if !domains.is_empty() {
             for domain in domains.members() {
                 self.issue(id, domain, source)?;
+            }
+            // A scalar field's named predicates are also clauses of its owner.
+            // The constructor stores the actual zero and leaves those clauses
+            // to the owner's window. The scalar itself has no membership yet.
+            if mutable_default && result.scalar().is_some() {
+                return Ok(operand);
             }
             let qualified = plain
                 .qualified(crate::body::Qualification {

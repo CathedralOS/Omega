@@ -1208,7 +1208,7 @@ crossing id binding the call-side suspension demand; 0 records none).
 | 64 | EstablishScalarArray | counted value ids |
 | 65 | IeeeFloatCompare | IEEE float relation + left value id + right value id |
 | 66 | StructuralCaseMembership | source place id + structural path + case id |
-| 68 | EstablishRecord | counted fields (field id + `u8` operand tag: 1 + value id + optional obligation id; 2 + structural argument) |
+| 68 | EstablishRecord | counted fields (field id + [record field operand](#record-field-operands)) |
 | 69 | EstablishReference | structural argument |
 | 70 | ReleaseReference | place id |
 | 75 | StructuralScalarFieldStore | destination place id + structural path + field id + value id + obligation id; range-checked form |
@@ -1220,7 +1220,7 @@ crossing id binding the call-side suspension demand; 0 records none).
 | 80 | retired | rejected; old whole-place element-length payload |
 | 81 | ElementViewRead | element descriptor source + index value id + length value id + obligation id |
 | 82 | retired | whole-place ElementViewSubslice payload is rejected |
-| 83 | EstablishStructuralCase | structural case id + counted fields (field id + `u8` operand tag: 1 + value id + optional obligation id; 2 + structural argument) |
+| 83 | EstablishStructuralCase | structural case id + counted fields (field id + [record field operand](#record-field-operands)) |
 | 84 | StructuralLeafCopy | source place id + structural path |
 | 85 | StructuralCaseLeafCopy | canonical structural field (source place id + canonical path whose `Case` steps name the case the authorizing edge selected) |
 | 86 | StructuralByteSequenceFieldRead | source place id + structural path + field id + index value id + length value id + obligation id |
@@ -1368,7 +1368,7 @@ source evidence term id + instantiated proposition id + target parameter
 place id + caller result place id).
 
 The result byte in the operation row header and the operand bytes nested in
-tag-68 and tag-41 rows are their own closed `u8` spaces:
+tag-68, tag-83 and tag-41 rows each use the corresponding table below.
 
 <!-- operation-result-tags -->
 | Tag | Operation result | Fields after the tag |
@@ -1377,11 +1377,15 @@ tag-68 and tag-41 rows are their own closed `u8` spaces:
 | 1 | Scalar | value declaration |
 | 2 | Structural | structural operation result |
 
+<a id="record-field-operands"></a>
+
 <!-- record-field-value-tags -->
 | Tag | Record field operand | Fields after the tag |
 | --- | --- | --- |
 | 1 | Scalar | value id + optional obligation id |
 | 2 | Structural | structural argument |
+| 3 | Uninitialized | — |
+| 4 | PendingScalar | unqualified zero value id |
 
 <!-- outcome-result-substitution-tags -->
 | Tag | Outcome result substitution | Fields after the tag |

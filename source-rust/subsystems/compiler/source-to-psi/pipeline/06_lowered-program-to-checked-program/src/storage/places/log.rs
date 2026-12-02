@@ -271,14 +271,31 @@ impl<'a> Storage<'a> {
                 })
         };
         let beneath = |place: &Lineage, steps: &[Segment]| -> Checked<Lineage> {
-            let mut leaf = place.clone();
-            leaf.segments.extend_from_slice(steps);
+            let leaf = place.beneath(steps);
             // Resolving the shape checks each step against its type.
             self.shape(&leaf, concerns)?;
             Ok(leaf)
         };
         let operand = |value: &RecordFieldValue| -> Checked<Stored> {
             Ok(match value {
+                RecordFieldValue::Uninitialized | RecordFieldValue::PendingScalar { .. } => {
+                    if tables
+                        .mutable_omission_constructions
+                        .binary_search(&operation.id)
+                        .is_err()
+                    {
+                        return Err(refusal(
+                            RefusalReason::Unestablished,
+                            self.machine,
+                            concerns,
+                            "an established literal cannot leave a field without its complete value",
+                        ));
+                    }
+                    match value {
+                        RecordFieldValue::PendingScalar { value } => Stored::Value(*value),
+                        _ => Stored::Vacated,
+                    }
+                }
                 RecordFieldValue::Scalar { value, .. } => Stored::Value(*value),
                 RecordFieldValue::Structural(argument) => {
                     Stored::Moved(self.argument(argument, concerns)?)

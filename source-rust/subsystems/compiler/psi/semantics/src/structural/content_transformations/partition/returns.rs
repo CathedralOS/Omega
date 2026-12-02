@@ -286,7 +286,9 @@ impl Flow {
                 let mut initialized = Rows::default();
                 for field in fields {
                     let value = match &field.value {
-                        RecordFieldValue::Scalar { value, .. } => {
+                        RecordFieldValue::Uninitialized => continue,
+                        RecordFieldValue::Scalar { value, .. }
+                        | RecordFieldValue::PendingScalar { value } => {
                             Slot::Scalar(self.number(*value)?)
                         }
                         RecordFieldValue::Structural(arg) => {

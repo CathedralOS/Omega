@@ -94,7 +94,7 @@ impl<'a> Storage<'a> {
                         member.field == field
                             && matches!(
                                 member.value,
-                                terminal_psi::RecordFieldValue::Scalar { value, .. } if value == *id
+                                terminal_psi::RecordFieldValue::Scalar { value, .. } | terminal_psi::RecordFieldValue::PendingScalar { value } if value == *id
                             )
                     })
             })

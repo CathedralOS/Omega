@@ -154,6 +154,7 @@ impl Program<'_> {
         Ok(Expression {
             call_context: None,
             kind: ExpressionKind::Record {
+                mutable_omission: None,
                 package_witnesses: Vec::new(),
                 fields: values,
                 erased: Vec::new(),
@@ -323,6 +324,7 @@ impl Program<'_> {
         Ok(Expression {
             call_context: None,
             kind: ExpressionKind::Record {
+                mutable_omission: None,
                 package_witnesses: Vec::new(),
                 fields: values,
                 erased: Vec::new(),
@@ -442,6 +444,7 @@ impl Program<'_> {
         Ok(Expression {
             call_context: None,
             kind: ExpressionKind::Record {
+                mutable_omission: None,
                 package_witnesses: Vec::new(),
                 fields: vec![(0, value)],
                 erased: Vec::new(),
@@ -627,6 +630,7 @@ impl Program<'_> {
         Ok(Some(Expression {
             call_context: None,
             kind: ExpressionKind::Case {
+                mutable_omission: None,
                 case: case_index,
                 fields,
                 erased: Vec::new(),

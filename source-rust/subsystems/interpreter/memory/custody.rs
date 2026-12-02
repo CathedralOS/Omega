@@ -232,7 +232,6 @@ pub(crate) mod windows {
             frontier: &mut BTreeSet<StructuralAffineDiscard>,
         ) -> Result<(), TerminalInterpretError> {
             let destination = self.owned_window_projection(destination, storage, path, hole)?;
-            self.require_owned_value_claims(value)?;
             for (identity, claim) in &self.live_claims {
                 if claim.place != Some(value.place) {
                     continue;

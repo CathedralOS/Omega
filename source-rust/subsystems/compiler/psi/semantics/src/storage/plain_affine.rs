@@ -49,6 +49,8 @@ pub enum UnavailableReason {
     /// still leaves part of it vacant. This includes descriptor release and
     /// cleanup as well as normal handback of incoming storage.
     Unrestored,
+    /// A read or scope exit observes a constructor with omitted fields still vacant.
+    Uninitialized,
     /// The site calls code whose contract does not rule out observing or
     /// exposing the incomplete owner while an owned move leaves borrowed
     /// storage vacant (`fences`). `place` is the storage holding the vacancy.
@@ -71,6 +73,9 @@ impl Unavailable {
                 "an owned value was moved out of borrowed storage, and the place does not \
                  hold a value again where the machine returns the borrow: a replacement \
                  must be stored into the vacant place on every path that leaves the machine"
+            }
+            UnavailableReason::Uninitialized => {
+                "an omitted field is still uninitialized at this use or scope exit"
             }
             UnavailableReason::FencedCall(fence) => fence.message(),
             UnavailableReason::AmbiguousIndexStore => {
@@ -238,6 +243,7 @@ pub struct ReferenceEnd {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Mode {
     Value,
+    Initializing,
     Components,
 }
 
@@ -262,6 +268,23 @@ impl AffineSegment {
             Self::RuntimeIndex(_) => None,
         }
     }
+}
+
+/// A case selects its payload roster. Only the complete member path names
+/// the storage observed, transferred or replenished by a field operation.
+fn field_path(
+    types: &[StructuralTypeDeclaration],
+    root: StructuralTypeId,
+    path: &[StructuralPathSegment],
+    field: Option<semantic_vocabulary::StructuralFieldId>,
+) -> Result<Vec<StructuralPathSegment>, Error> {
+    let mut selected = path.to_vec();
+    if let Some(field) = field {
+        let member = crate::projected_field_declaration(types.iter(), root, path, field)
+            .ok_or_else(|| Error::malformed("field is not declared on its exact carrier"))?;
+        selected.push(StructuralPathSegment::Field(member.identity));
+    }
+    Ok(selected)
 }
 
 fn static_path(path: &[Segment]) -> Vec<AffineSegment> {
