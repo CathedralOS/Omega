@@ -345,7 +345,7 @@ machine run_self_tests() reaches |process_exit|::ProcessExit + |process_authorit
     machine run_layer18(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) terminates? {
         |console|::Console::write_line("PASS [Layer 17 — math_kernel_test.omg (1:1 sMLTT Mathematical Proof Kernel, 3 Layers)]: 12/12 groups passed");
         transition |mod_test|::run_all_diag(ts, prog, mono, ir, cs) {
-            0 -> run_layer19(),
+            0 -> run_layer19(ts, prog, ir, cs),
             1 -> fail("FAIL: Layer 18 (module_resolution_test.omg G1: direct_file_imports)"),
             2 -> fail("FAIL: Layer 18 (module_resolution_test.omg G2: visibility_and_direct_deps)"),
             3 -> fail("FAIL: Layer 18 (module_resolution_test.omg G3: public_addresses_across_moves)"),
@@ -353,9 +353,9 @@ machine run_self_tests() reaches |process_exit|::ProcessExit + |process_authorit
         }
     }
 
-    machine run_layer19() terminates? {
+    machine run_layer19(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) terminates? {
         |console|::Console::write_line("PASS [Layer 18 — module_resolution_test.omg (Exact-File Imports, Visibility/Deps, Public Addresses, Generated Files)]: 4/4 groups passed");
-        transition |m25_test|::run_all_diag() {
+        transition |m25_test|::run_all_diag(ts, prog, ir, cs) {
             0  -> run_layer20(),
             1  -> fail("FAIL: Layer 19 (m25_test.omg G1)"),
             2  -> fail("FAIL: Layer 19 (m25_test.omg G2)"),
