@@ -229,8 +229,33 @@ machine test_g4_deadlock_lock_orders(prog: @mutable |arena|::ProgramArena, ir: @
     let neg_self_ok: bool = !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_DEADLOCK_SELF_LOOP;
 
     pos1 && pos2 && neg_cyc_ok && neg_self_ok
+        && test_serial_lock_orders(prog, ir, cs)
         && test_g4_try_lock_backoff(prog, ir, cs)
         && test_g4_dynamic_lock_rank(prog, ir, cs)
+}
+
+// Reversing the order after both releases is safe until another worker takes
+// one of the same orders. The shared edge must retain both workers.
+machine test_serial_lock_orders(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
+    |arena|::reset_program(prog);
+    let serial: bool = check_order(prog, ir, cs, 1, 1, 2) && check_order(prog, ir, cs, 1, 2, 1);
+    let concurrent: bool = check_order(prog, ir, cs, 2, 1, 2);
+    serial && !concurrent && cs.err_kind == |chk|::CHK_DEADLOCK_LOCK_CYCLE
+
+    machine check_order(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, worker: u64, first: u64, second: u64) -> bool terminates? {
+        |fir|::reset_flat_ir(ir);
+        ir.decl_id = worker;
+        ir.ret_type = |fir|::TY_UNIT;
+        _ = |fir|::open_block(ir, 0);
+        _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_LOCK_ACQUIRE, |fir|::TY_UNIT, 0, first, 1, worker), 0);
+        _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_LOCK_ACQUIRE, |fir|::TY_UNIT, 0, second, 1, worker), 0);
+        _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_LOCK_RELEASE, |fir|::TY_UNIT, 0, second, 0, 0), 0);
+        _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_LOCK_RELEASE, |fir|::TY_UNIT, 0, first, 0, 0), 0);
+        let ret: u64 = |fir|::push_inst(ir, mk_inst(|fir|::OP_RETURN, |fir|::TY_UNIT, 0, 0, 0, 0), 0);
+        _ = |fir|::close_block(ir, ret, 0);
+        ir.ok = true;
+        |chk|::check_machine(prog, ir, cs)
+    }
 }
 
 // Deadlock Completeness #1 (`wiki/spec/language/concurrency.md` L240):

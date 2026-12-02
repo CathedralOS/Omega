@@ -10935,28 +10935,35 @@ machine dl_prove_rank_lt(ir: @|fir|::FlatIR, cs: @CheckState, a: u64, b: u64) ->
     }
 }
 
-machine dl_add_lock_edges(ir: @|fir|::FlatIR, cs: @CheckState, g: @mutable |arena|::DeadlockGraph, held: u16, new_bit: u16, cur_rank: u64) terminates? {
-    walk(ir, cs, g, held, new_bit, cur_rank, 1);
-    machine walk(ir: @|fir|::FlatIR, cs: @CheckState, g: @mutable |arena|::DeadlockGraph, held: u16, new_bit: u16, cur_rank: u64, u: u64) terminates? {
-        transition u >= 1 && u <= 15 {
-            true -> step(ir, cs, g, held, new_bit, cur_rank, u),
+machine dl_add_lock_edges(ir: @|fir|::FlatIR, cs: @CheckState, g: @mutable |arena|::DeadlockGraph, held: u16, new_lock: u64, worker: u8, cur_rank: u64) terminates? {
+    walk(ir, cs, g, held, new_lock, worker, cur_rank, 1);
+    machine walk(ir: @|fir|::FlatIR, cs: @CheckState, g: @mutable |arena|::DeadlockGraph, held: u16, new_lock: u64, worker: u8, cur_rank: u64, u: u64) terminates? {
+        transition u >= 1 && u <= 15 && new_lock < 16 {
+            true -> step(ir, cs, g, held, new_lock, worker, cur_rank, u),
             _ -> {}
         }
     }
-    machine step(ir: @|fir|::FlatIR, cs: @CheckState, g: @mutable |arena|::DeadlockGraph, held: u16, new_bit: u16, cur_rank: u64, u: u64)
-    requires u >= 1, u <= 15 terminates? {
+    machine step(ir: @|fir|::FlatIR, cs: @CheckState, g: @mutable |arena|::DeadlockGraph, held: u16, new_lock: u64, worker: u8, cur_rank: u64, u: u64)
+    requires u >= 1, u <= 15, new_lock < 16 terminates? {
         match (held & dl_bit16(u)) != 0 {
             true -> {
                 let prev_r: u64 = g.held_rank[u] as u64;
                 let rank_ok: bool = cur_rank > 0 && prev_r > 0 && dl_prove_rank_lt(ir, cs, prev_r, cur_rank);
                 match rank_ok {
                     true -> {},
-                    _ -> { g.edge_adj[u] = g.edge_adj[u] | new_bit; }
+                    _ -> {
+                        let bit: u16 = dl_bit16(new_lock);
+                        let edge: u64 = u * 16 + new_lock;
+                        let fresh: bool = (g.edge_adj[u] & bit) == 0;
+                        let previous: u8 = g.edge_worker[edge];
+                        g.edge_worker[edge] = match fresh || previous == worker { true -> worker, _ -> 0 };
+                        g.edge_adj[u] = g.edge_adj[u] | bit;
+                    }
                 };
             },
             _ -> {}
         };
-        transition { _ -> walk(ir, cs, g, held, new_bit, cur_rank, u + 1) }
+        transition { _ -> walk(ir, cs, g, held, new_lock, worker, cur_rank, u + 1) }
     }
 }
 
@@ -11027,7 +11034,7 @@ requires blk < 128 terminates? {
         transition {
             bit == 0 -> fail_dl(g, cs, CHK_BAD_IR, idx, ins.src_tok),
             same_held && !same_rank_ok -> fail_dl(g, cs, CHK_DEADLOCK_SELF_LOOP, idx, ins.src_tok),
-            _ -> commit_acq(ir, g, blk, idx, end_i, lid, bit, ins.arg1, cur_rank, held, try_val, try_bit, try_lid, try_rank, cs)
+            _ -> commit_acq(ir, g, blk, idx, end_i, lid, bit, ins.arg1, (ins.imm & 255) as u8, cur_rank, held, try_val, try_bit, try_lid, try_rank, cs)
         }
     }
 
@@ -11037,10 +11044,10 @@ requires blk < 128 terminates? {
         prev_r > 0 && dl_prove_rank_lt(ir, cs, prev_r, cur_rank)
     }
 
-    machine commit_acq(ir: @|fir|::FlatIR, g: @mutable |arena|::DeadlockGraph, blk: u64, idx: u64, end_i: u64, lid: u64, bit: u16, irq_masked: u64, cur_rank: u64, held: u16, try_val: u64, try_bit: u16, try_lid: u64, try_rank: u64, cs: @mutable CheckState) -> DlScanRes
+    machine commit_acq(ir: @|fir|::FlatIR, g: @mutable |arena|::DeadlockGraph, blk: u64, idx: u64, end_i: u64, lid: u64, bit: u16, irq_masked: u64, worker: u8, cur_rank: u64, held: u16, try_val: u64, try_bit: u16, try_lid: u64, try_rank: u64, cs: @mutable CheckState) -> DlScanRes
     requires blk < 128, idx < 1024 terminates? {
         // Add wait-for edges from other held locks (excluding self when same-class rank-ordered).
-        dl_add_lock_edges(ir, cs, g, held & (~bit), bit, cur_rank);
+        dl_add_lock_edges(ir, cs, g, held & (~bit), lid, worker, cur_rank);
         match lid >= 1 && lid <= 15 {
             true -> set_held_rank(g, lid, cur_rank),
             _ -> {}
@@ -11254,9 +11261,32 @@ public machine verify_deadlock_graph(prog: @mutable |arena|::ProgramArena, cs: @
     }
     machine step_diag(prog: @mutable |arena|::ProgramArena, reach: @[u16; 16], i: u64, cs: @mutable CheckState) -> bool
     requires i >= 1, i <= 15 terminates? {
-        transition (reach[i] & dl_bit16(i)) != 0 {
+        let cyclic: bool = (reach[i] & dl_bit16(i)) != 0;
+        transition cyclic && !one_worker(@prog.deadlock, reach, reach[i], dl_bit16(i), 16, 0) {
             true -> fail_cyc(prog, cs),
             _ -> check_diag(prog, reach, i + 1, cs)
+        }
+    }
+    // One worker cannot wait for itself across disjoint acquisitions. Check only
+    // edges on a path back to this lock. An unidentified or shared edge supplies
+    // no evidence that the two acquisitions are serialized.
+    machine one_worker(g: @|arena|::DeadlockGraph, reach: @[u16; 16], outbound: u16, root_bit: u16, edge: u64, owner: u8) -> bool terminates? {
+        transition edge < 256 {
+            true -> inspect_edge(g, reach, outbound, root_bit, edge, owner),
+            _ -> true
+        }
+    }
+    machine inspect_edge(g: @|arena|::DeadlockGraph, reach: @[u16; 16], outbound: u16, root_bit: u16, edge: u64, owner: u8) -> bool
+    requires edge < 256 terminates? {
+        let from_lock: u64 = edge / 16;
+        let to_lock: u64 = edge % 16;
+        let present: bool = (outbound & dl_bit16(from_lock)) != 0
+            && (g.edge_adj[from_lock] & dl_bit16(to_lock)) != 0 && (reach[to_lock] & root_bit) != 0;
+        let worker: u8 = g.edge_worker[edge];
+        transition {
+            !present -> one_worker(g, reach, outbound, root_bit, edge + 1, owner),
+            worker == 0 || (owner != 0 && worker != owner) -> false,
+            _ -> one_worker(g, reach, outbound, root_bit, edge + 1, worker)
         }
     }
     machine fail_cyc(prog: @mutable |arena|::ProgramArena, cs: @mutable CheckState) -> bool terminates? {

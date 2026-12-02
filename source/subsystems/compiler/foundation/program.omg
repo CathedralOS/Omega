@@ -820,7 +820,7 @@ public data ModuleTable {
     dep_count: u64;             // Always <= 31
 }
 
-// --- M25 dirty-gated Static Deadlock Soundness Graph (~240 B; 0 bytes in CfgStates!) ---
+// Lock orders accumulate across machines and reset with the program.
 
 public data DeadlockGraph {
     dirty: u8;
@@ -828,6 +828,7 @@ public data DeadlockGraph {
     sig_count: u8;                // Max observed completion signal ID (1..=15)
     last_err: u8;                 // Last CHK_DEADLOCK_* code
     edge_adj: [u16; 16];          // Bit v set in edge_adj[u] iff lock u -> lock v acquisition edge
+    edge_worker: [u8; 256];        // For a present edge (from * 16 + to), zero means unknown or multiple workers.
     wait_adj: [u16; 16];          // Bit v set in wait_adj[u] iff worker u waits on worker v
     irq_lock_mask: u16;           // Locks acquired inside an IRQ handler
     thread_unmasked_mask: u16;    // Locks acquired in thread context with interrupts enabled
