@@ -3,7 +3,7 @@ use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Expected exit: 0.
-// Expected output contains: PASS
+// Expected output contains: PASS: 16 bytes encoded to 29 bits [138, 215, 139, 56] and decoded back (exit 0)
 //
 // Huffman coding over the fixed 16-byte input "ABRACADABRAABAAA":
 //   1. Build a frequency table for the 5 alphabet symbols 'A'..'D', 'R'

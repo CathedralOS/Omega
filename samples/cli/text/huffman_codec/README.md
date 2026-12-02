@@ -31,5 +31,8 @@ After completing the sample's package review, run from the repository root:
 omega run samples/cli/text/huffman_codec/main.omg < /dev/null
 ```
 
-To compare the published native program with the interpreter, run
-`mbx xtask sample-gate --filter samples/cli/text/huffman_codec` from the repository root.
+Run the positive and its rejection control together from the repository root:
+
+```sh
+mbx xtask sample-gate --exact --filter samples/cli/text/huffman_codec,samples/cli/text/invalid_huffman_codec
+```
