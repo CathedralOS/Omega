@@ -246,7 +246,7 @@ fn the_plan_cannot_return_a_name_borrowed_from_its_own_stack_frame() {
 fn a_queried_declaration_keeps_its_product_identity() {
     let first = r#"use {omega}/build/dependency.omg;
 use {omega}/language/core/reflect/reflect.omg as reflect;
-machine build(plan: @mutable BuildPlan) {
+machine build(plan: @mutable BuildPlan) crashes? Trap {
     plan.product = BuildProduct::Package { name: "first" };
     let mutable description: DependencyDescription = |dependency|::from_source(Source::Path { location: "library" });
     |dependency|::with_alias(@mutable description, "api");

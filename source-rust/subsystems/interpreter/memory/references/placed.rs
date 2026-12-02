@@ -9,6 +9,8 @@ use terminal_psi::{
     Operation, StructuralAccess, StructuralArgument, StructuralMultiplicity, StructuralTypeShape,
 };
 
+mod scalar;
+mod transfer;
 pub(crate) mod view;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,6 +44,62 @@ enum AccessStorage {
 }
 
 impl AccessReference {
+    fn authorize_ram_transfer(
+        &self,
+        plan: &terminal_psi::TerminalAccessViewPlan,
+        field: &terminal_psi::TerminalAccessFieldPlan,
+        kind: terminal_psi::TerminalAccessorKind,
+        byte_offset: u64,
+        width: u16,
+    ) -> Result<(), TerminalInterpretError> {
+        use crate::storage_access::AccessAuthorization;
+        use access_vocabulary::{AccessOperation, BorrowPolarity, ObservationModel};
+        use terminal_psi::TerminalAccessorKind;
+
+        let event = match kind {
+            TerminalAccessorKind::Read => AccessOperation::Read,
+            TerminalAccessorKind::Take => AccessOperation::Take,
+            TerminalAccessorKind::Write => AccessOperation::Write,
+            TerminalAccessorKind::Swap => AccessOperation::Swap,
+        };
+        let source_borrow = match self.access {
+            StructuralAccess::MutableBorrow => BorrowPolarity::Exclusive,
+            StructuralAccess::SharedBorrow => BorrowPolarity::Shared,
+            _ => return Err(malformed()),
+        };
+        let access = plan.placement.access();
+        let key = access
+            .plan()
+            .entries()
+            .get(field.access_slot as usize)
+            .ok_or(malformed())?
+            .key();
+        let authorized = if access.field_region(key).is_some() {
+            access.authorize_region_projection(
+                key,
+                byte_offset,
+                width,
+                event.receiver_polarity(),
+                source_borrow,
+                event,
+            )
+        } else {
+            access.authorize(key, event.receiver_polarity(), source_borrow, event)
+        }
+        .map_err(|reason| TerminalInterpretError::AccessReference(reason.to_string()))?;
+        let descriptor = authorized.descriptor();
+        if descriptor.effect_footprint().byte_offset() != byte_offset
+            || descriptor.transfer_width_bits() != width
+            || (matches!(
+                kind,
+                TerminalAccessorKind::Take | TerminalAccessorKind::Swap
+            ) && descriptor.observation() != ObservationModel::Stable)
+        {
+            return Err(malformed());
+        }
+        Ok(())
+    }
+
     pub(crate) fn carrier(&self) -> semantic_vocabulary::StructuralTypeId {
         match &self.storage {
             AccessStorage::Ram { correspondence, .. } => correspondence.carrier,
@@ -359,6 +417,19 @@ impl TerminalExecution<'_> {
         for field in fields.iter().filter(|field| !field.relevance.is_erased()) {
             let Some(scalar) = field.field_type.scalar_type() else {
                 let root = field.field_type.as_structural().ok_or(malformed())?;
+                // Structural access transfers the actual subtree. Its validated layout and
+                // source custody supply the backing, without flattening it into scalar cells.
+                if let AccessStorage::Ram { correspondence, .. } = &captured.storage
+                    && correspondence.fields.iter().any(|source| {
+                        source.source_field == field.id
+                            && matches!(
+                                source.codec,
+                                terminal_psi::AccessRamFieldCodec::Structural(_)
+                            )
+                    })
+                {
+                    continue;
+                }
                 let (scalar, count) = terminal_semantics::scalar_array_leaf_shape(
                     self.structural_types().values(),
                     root,
@@ -644,10 +715,22 @@ impl TerminalExecution<'_> {
         if operations.next().is_some() {
             return Err(malformed());
         }
-        let [argument] = structural_arguments else {
+        let Some((argument, operands)) = structural_arguments.split_first() else {
             return Err(malformed());
         };
-        let (presentation, Some(ram)) = self.resolve_live_access_projection(argument)? else {
+        let (presentation, captured) = self.resolve_live_access_projection(argument)?;
+        let structural_transfer = operation.result.structural().is_some() || !operands.is_empty();
+        if structural_transfer
+            && !matches!(
+                captured.as_ref().map(|view| &view.storage),
+                Some(AccessStorage::Ram { .. })
+            )
+        {
+            return Err(TerminalInterpretError::UnsupportedSemanticVariant(
+                "placed structural transfer requires backing that retains the resident value",
+            ));
+        }
+        let Some(ram) = captured else {
             return Ok(false);
         };
         self.validate_access_backing(&ram)?;
@@ -658,17 +741,11 @@ impl TerminalExecution<'_> {
         else {
             return Err(malformed());
         };
-        if !completion_receipts.is_empty() {
-            return Err(malformed());
-        }
         let required = match kind {
             terminal_psi::TerminalAccessorKind::Read => StructuralAccess::SharedBorrow,
-            terminal_psi::TerminalAccessorKind::Write => StructuralAccess::MutableBorrow,
-            terminal_psi::TerminalAccessorKind::Take => {
-                return Err(TerminalInterpretError::UnsupportedSemanticVariant(
-                    "ordinary RAM does not establish destructive External supply",
-                ));
-            }
+            terminal_psi::TerminalAccessorKind::Write
+            | terminal_psi::TerminalAccessorKind::Take
+            | terminal_psi::TerminalAccessorKind::Swap => StructuralAccess::MutableBorrow,
         };
         if argument.access != required
             || !super::access_covers(ram.access, required)
@@ -681,192 +758,49 @@ impl TerminalExecution<'_> {
         {
             return Err(malformed());
         }
-        crate::engine::custody::bind_structural_arguments(
+        let mut presentations = vec![presentation];
+        presentations.extend(self.resolve_reference_call_arguments(operands)?);
+        crate::engine::custody::bind_active_structural_arguments(
             &declaration.structural_parameters,
-            std::slice::from_ref(&presentation),
+            &presentations,
+            &self.structural_types(),
+            &self.array_initialization.cases(&self.structural_cases),
             self.account.as_ref(),
         )?;
         crate::engine::custody::validate_boundary_requirements(declaration, |index| {
-            (index == 0).then_some(&presentation)
+            presentations.get(index)
         })?;
-        self.preflight_boundary_result(declaration, &operation.result)?;
-        if kind == terminal_psi::TerminalAccessorKind::Write
-            && (declaration.result != terminal_psi::BoundaryMachineResult::Unit
-                || operation.result != terminal_psi::OperationResult::Unit)
-        {
-            return Err(malformed());
-        }
-        let returned = match &ram.storage {
-            AccessStorage::Resident { binding, .. } => self.execute_provider_field(
-                *binding,
-                crate::storage::provider_storage::field_access::ProviderFieldContent::Resident,
-                plan,
-                field,
-                &ram.projection,
-                kind,
-                ram.access,
-                arguments,
-            )?,
-            AccessStorage::External {
-                binding,
-                compatibility,
-                ..
-            } => self.execute_provider_field(
-                *binding,
-                crate::storage::provider_storage::field_access::ProviderFieldContent::Borrowed(
-                    compatibility,
-                ),
-                plan,
-                field,
-                &ram.projection,
-                kind,
-                ram.access,
-                arguments,
-            )?,
-            AccessStorage::Ram {
-                correspondence,
-                byte_offset,
-                home,
-            } => {
-                let source = correspondence
-                    .fields
-                    .iter()
-                    .find(|source| source.access_slot == field.access_slot)
-                    .ok_or(malformed())?;
-                let selected_projection = if ram.projection.is_empty() {
-                    terminal_semantics::ReferenceStorageProjection {
-                        byte_offset: source.byte_offset,
-                        logical_scalar: source.logical_scalar,
-                        stored_scalar: source.stored_scalar,
-                    }
-                } else {
-                    terminal_semantics::access_region_projection(
-                        &program.catalogs.types.structural_types,
-                        plan,
-                        field,
-                        &ram.projection,
-                    )
-                    .map_err(TerminalInterpretError::AccessReference)?
-                };
-                let width = u64::from(source.transfer_width_bits)
-                    .checked_div(8)
-                    .ok_or(malformed())?;
-                if width == 0
-                    || source.transfer_width_bits % 8 != 0
-                    || selected_projection
-                        .byte_offset
-                        .checked_add(width)
-                        .is_none_or(|end| end > correspondence.source_byte_length)
-                    || byte_offset
-                        .checked_add(selected_projection.byte_offset)
-                        .is_none()
-                {
-                    return Err(malformed());
-                }
-                let StructuralTypeShape::Record { fields, .. } = &program
-                    .structural_declaration(ram.source.structural_type)?
-                    .shape
-                else {
-                    return Err(malformed());
-                };
-                let source_field = fields
-                    .iter()
-                    .find(|field| field.id == source.source_field)
-                    .ok_or(malformed())?;
-                let storage = if !ram.projection.is_empty() {
-                    let AccessRamHome::Frame {
-                        depth,
-                        machine,
-                        place,
-                        allocation,
-                    } = home
-                    else {
-                        return Err(malformed());
-                    };
-                    let mut path = ram.source.path[allocation.path.len()..].to_vec();
-                    path.push(terminal_psi::StructuralPathSegment::Field(
-                        source_field.identity,
-                    ));
-                    path.extend_from_slice(&ram.projection);
-                    let (storage, scalar, _) = self.primitive_home_access(
-                        crate::storage::primitive_storage::PrimitiveStorageHome::captured_frame(
-                            *depth,
-                            *machine,
-                            *place,
-                            allocation.structural_type,
-                        ),
-                        kind == terminal_psi::TerminalAccessorKind::Write,
-                        &path,
-                    )?;
-                    if scalar != selected_projection.logical_scalar {
-                        return Err(malformed());
-                    }
-                    storage
-                } else {
-                    let cell = StructuralScalarRuntimeField::member(
-                        StructuralRuntimePlace::from(&ram.source),
-                        source.source_field,
-                    );
-                    crate::storage::primitive_storage::PrimitiveStorage {
-                        endpoint:
-                            crate::storage::primitive_storage::PrimitiveStorageEndpoint::ScalarField(
-                                cell,
-                            ),
-                        encoding: Some(
-                            crate::storage::primitive_storage::PrimitiveStorageEncoding {
-                                source: source.stored_scalar,
-                                view: source.stored_scalar,
-                            },
-                        ),
-                    }
-                };
-                let value_type = if ram.projection.is_empty() {
-                    source_field.field_type.clone()
-                } else {
-                    terminal_psi::StructuralFieldType::Scalar(selected_projection.logical_scalar)
-                };
-                let write = match (kind, arguments) {
-                    (terminal_psi::TerminalAccessorKind::Read, []) => None,
-                    (terminal_psi::TerminalAccessorKind::Write, [value])
-                        if value.scalar_type() == source.logical_scalar
-                            && value.satisfies_field(&value_type) =>
-                    {
-                        Some(value.clone())
-                    }
-                    _ => return Err(malformed()),
-                };
-                if write.is_some()
-                    && (!ram.source.qualifications.is_empty()
-                        || !ram.source.projected_qualifications.is_empty())
-                {
-                    return Err(TerminalInterpretError::UnsupportedSemanticVariant(
-                        "qualified RAM writes require source frame correspondence",
-                    ));
-                }
-                if let Some(value) = write {
-                    self.store_primitive_storage(
-                        argument.place,
-                        storage,
-                        source.logical_scalar,
-                        value,
-                    )?;
-                    crate::boundary::effects::results::TerminalEffectResult::Unit
-                } else {
-                    let value = self.read_primitive_storage(
-                        argument.place,
-                        storage,
-                        source.logical_scalar,
-                        source.logical_scalar,
-                        false,
-                    )?;
-                    if !value.satisfies_field(&value_type) {
-                        return Err(malformed());
-                    }
-                    crate::boundary::effects::results::TerminalEffectResult::Scalar(value)
-                }
-            }
+        let structural_ram = match &ram.storage {
+            AccessStorage::Ram { correspondence, .. } => correspondence
+                .fields
+                .iter()
+                .find(|source| source.access_slot == field.access_slot)
+                .and_then(|source| match source.codec {
+                    terminal_psi::AccessRamFieldCodec::Structural(value) => Some((source, value)),
+                    terminal_psi::AccessRamFieldCodec::Scalar { .. } => None,
+                }),
+            _ => None,
         };
-        self.commit_host_boundary_result(declaration, &operation.result, returned)?;
+        if let Some((source, value)) = structural_ram {
+            if !arguments.is_empty() {
+                return Err(malformed());
+            }
+            self.transfer_placed_value(operation, plan, field, kind, &ram, source, value)?;
+        } else {
+            if structural_transfer || !completion_receipts.is_empty() {
+                return Err(malformed());
+            }
+            self.execute_placed_scalar(
+                operation,
+                declaration,
+                plan,
+                field,
+                kind,
+                &ram,
+                argument,
+                arguments,
+            )?;
+        }
         self.effects
             .push(crate::boundary::effects::TerminalEffect::BoundaryCall {
                 float_evaluation: self.float_evaluation,
@@ -878,9 +812,9 @@ impl TerminalExecution<'_> {
                     boundary: declaration.id,
                 },
                 arguments: arguments.to_vec(),
-                structural_arguments: vec![presentation],
-                byte_sequence_arguments: vec![None],
-                completion_receipts: Vec::new(),
+                byte_sequence_arguments: vec![None; presentations.len()],
+                structural_arguments: presentations,
+                completion_receipts: completion_receipts.clone(),
                 result: declaration.result.clone(),
             });
         Ok(true)

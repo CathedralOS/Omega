@@ -230,9 +230,11 @@ impl<'input> ValueEqualities<'input> {
                     return Err(PredicateDenotationError::InvalidValueEquality);
                 }
                 let term =
-                    crate::proof::integer_math_normalization::lift_exact_integer_term(&scalar)
-                        .or_else(|| IntegerMathTerm::embed(scalar))
-                        .ok_or(PredicateDenotationError::InvalidValueEquality)?;
+                    crate::proof::integer_math_normalization::lift_exact_integer_term_with_applications(
+                        &scalar,
+                    )
+                    .or_else(|| IntegerMathTerm::embed(scalar))
+                    .ok_or(PredicateDenotationError::InvalidValueEquality)?;
                 let any = changed || &term != original;
                 (term, any)
             }

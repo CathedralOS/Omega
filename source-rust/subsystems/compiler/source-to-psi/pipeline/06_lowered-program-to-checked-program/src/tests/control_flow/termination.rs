@@ -395,23 +395,22 @@ fn a_witness_form_the_route_does_not_rank_is_refused_by_name() {
     // The same pair naming `Nat::BoundedDistance` is ranked: the view reads
     // `(cursor, limit)` as the distance from cursor to limit. Counting
     // `remaining` down widens that distance, so the comparison at the
-    // recursive call is the one thing left unproved. The distance is a
-    // saturating subtraction, a form the rules do not decide
-    // (`prove::reach::within_rules`), so the verdict is `Incomplete`.
+    // recursive call is rejected as unproved (`NoDerivation`) once saturating
+    // subtraction is within the prover's decided rules.
     let pair = looping(scalars, "(remaining, limit) -> |nat|::Nat::BoundedDistance");
     match judged(&pair) {
-        RouteVerdict::Incomplete(unproved) => assert!(
+        RouteVerdict::Rejected { unproved, .. } => assert!(
             matches!(
                 unproved.as_slice(),
                 [UnprovedObligation {
                     kind: ObligationKind::RankComparison { .. },
-                    cause: terminal_check_tables::UnprovedCause::NoRuleForGoalForm,
+                    cause: terminal_check_tables::UnprovedCause::NoDerivation,
                     ..
                 }]
             ),
             "{unproved:#?}"
         ),
-        verdict => panic!("the pair must be ranked and left unproved: {verdict:?}\n{pair}"),
+        verdict => panic!("the pair must be ranked and rejected as unproved: {verdict:?}\n{pair}"),
     }
     // A signed subject: `Nat::Descending` is declared for unsigned values.
     assert_eq!(

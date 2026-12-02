@@ -18,14 +18,13 @@ requirement by construction: two calls of one machine on the same argument
 terms unfold to the same proposition, and no fact about the call outlives its
 argument terms.
 
-Only a machine whose meaning is exactly one body expression the clause reader
-itself accepts is unfolded, so the call adds no operation a clause could not
-already state. The callee must be closed (no type parameters or static
-arguments) and end in a single value expression. Scalar arguments retain
+Each unfolded result uses the clause reader or an exhaustive Boolean dispatch
+over immutable scalar locals. Recursive dispatch requires decreasing concrete
+operands and independent executable admission. Scalar arguments retain
 their exact qualification through the call. Proof-only IEEE views may
 declare result guarantees that their checked body establishes for every
 input (`float_meaning`). The caller must establish each precondition before
-unfolding the body. Recursion through unfolding is refused.
+unfolding the body.
 */
 
 use crate::source_state::expression::TableCallExpression;
@@ -81,7 +80,7 @@ pub(in crate::read) struct UnfoldedCall {
     pub(in crate::read) formal_fields: bool,
     pub(in crate::read) requires: Vec<crate::source_state::expression::ExpressionHandle>,
     pub(in crate::read) ensures: Vec<crate::source_state::expression::ExpressionHandle>,
-    pub(in crate::read) body: crate::source_state::expression::ExpressionHandle,
+    pub(in crate::read) body: Option<crate::source_state::expression::ExpressionHandle>,
     pub(in crate::read) result: ValueType,
 }
 
@@ -93,6 +92,8 @@ pub(in crate::read) struct Unfolding {
     qualifications: Vec<(usize, Qualification)>,
     machine: SymbolHandle,
     used: Vec<bool>,
+    pub(in crate::read) reading_dispatch: bool,
+    pub(in crate::read) closed_arguments: Vec<Option<u128>>,
 }
 
 impl Unfolding {
@@ -105,6 +106,8 @@ impl Unfolding {
             machine,
             qualifications,
             used: vec![false; arguments],
+            reading_dispatch: false,
+            closed_arguments: Vec::new(),
         }
     }
 }
@@ -215,7 +218,8 @@ impl Program<'_> {
         &mut self,
         id: MachineId,
         scope: &ClauseScope<'_>,
-        expression: crate::source_state::expression::ExpressionHandle,
+        source: source_text::SourceSpan,
+        arguments: &[crate::source_state::expression::ExpressionHandle],
         call: &TableCallExpression,
     ) -> Checked<UnfoldedCall> {
         let unserved = |what| Err(refuse_at(id, Unserved::Contract(what)));
@@ -232,7 +236,7 @@ impl Program<'_> {
         if self
             .unfolding_calls
             .iter()
-            .any(|frame| frame.machine == machine)
+            .any(|frame| frame.machine == machine && !frame.reading_dispatch)
         {
             return unserved("recursive call in a clause");
         }
@@ -256,7 +260,7 @@ impl Program<'_> {
         if declaration.suspends || declaration.blocks || has_service_reach || has_crash_route {
             return Err(crate::reject(
                 id,
-                crate::SourceOrigin::of(typed.expression_table.source_span(expression)),
+                crate::SourceOrigin::of(source),
                 format!(
                     "call `{}` has no observation-free, reach-free, crash-free value denotation",
                     typed.symbols.display_path(machine, "::")
@@ -268,11 +272,8 @@ impl Program<'_> {
                 "called machine in a clause has an unbound input or operational effect",
             );
         }
-        let Some(body) = state.returned_expression(typed) else {
-            return unserved("called machine in a clause is not one value expression");
-        };
+        let body = state.returned_expression(typed);
         let parameters = typed.state_parameters(state);
-        let arguments = typed.expression_table.expression_handles(call.arguments);
         if arguments.len() != parameters.len() {
             return unserved("call in a clause with the wrong number of arguments");
         }
@@ -391,6 +392,34 @@ impl Program<'_> {
                 _ => {
                     return unserved("called machine in a clause takes a non-scalar parameter");
                 }
+            }
+        }
+        // This is an expansion limit, independent of the ordinary termination
+        // proof. Re-enter a dispatch only with a lexicographically smaller
+        // tuple of closed natural operands; symbolic cycles stay unserved.
+        if let Some(previous) = self
+            .unfolding_calls
+            .iter()
+            .rev()
+            .find(|f| f.machine == machine)
+        {
+            if self.unfolding_calls.len() >= 96 {
+                return unserved("recursive predicate exceeds the clause expansion budget");
+            }
+            let before = &previous.closed_arguments;
+            let after = Self::closed_unfolding_arguments(&bound);
+            if before.len() != after.len()
+                || !before
+                    .iter()
+                    .zip(after)
+                    .find_map(|(a, b)| match (*a, b) {
+                        (Some(a), Some(b)) if a != b => Some(b < a),
+                        (None, None) | (Some(_), Some(_)) => None,
+                        _ => Some(false),
+                    })
+                    .unwrap_or(false)
+            {
+                return unserved("recursive clause call without decreasing concrete operands");
             }
         }
         let mut requires = Vec::new();
@@ -1165,5 +1194,249 @@ pub(in crate::read) fn callee_scope<'b>(
         subject: None,
         formal_fields: false,
         logical: None,
+    }
+}
+
+impl Program<'_> {
+    pub(in crate::read) fn closed_unfolding_arguments(
+        bound: &[(SymbolHandle, ScalarTerm)],
+    ) -> Vec<Option<u128>> {
+        bound
+            .iter()
+            .map(|(_, term)| match term.integer_value() {
+                Some((_, semantic_vocabulary::IntegerValue::Unsigned(n))) => Some(n),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Interpret a total Boolean dispatch under the clause's actual arguments.
+    /// The executable machine still owes its ordinary body, progress, coverage,
+    /// and operation-selection checks. Only immutable scalar bindings are read.
+    pub(in crate::read) fn dispatch_proposition(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        machine: SymbolHandle,
+    ) -> Checked<semantic_vocabulary::Proposition> {
+        use crate::source_state::expression::ExpressionNode;
+        use crate::source_state::statement::{StatementNode, TransitionExit, TransitionTargetNode};
+        use semantic_vocabulary::Proposition;
+
+        let unsupported = |reason| refuse_at(id, Unserved::Contract(reason));
+        let typed = self.typed;
+        let (decl, state) = self.declaration(id, machine)?;
+        if decl
+            .termination_plan
+            .interface
+            .published()
+            .is_some_and(|g| !g.promises_termination())
+        {
+            return Err(unsupported(
+                "predicate dispatch has no termination guarantee",
+            ));
+        }
+        let statements = typed.statement_table.statements(state.statement_nodes);
+        let [
+            locals @ ..,
+            StatementNode::Transition(first),
+            StatementNode::Transition(second),
+        ] = statements
+        else {
+            return Err(unsupported(
+                "predicate body is not an exhaustive Boolean dispatch",
+            ));
+        };
+        let pattern = |arm: &crate::source_state::statement::TableTransition| {
+            let [p] = typed.statement_table.transition_patterns(arm.patterns) else {
+                return None;
+            };
+            if arm.exit != TransitionExit::Ordinary
+                || arm.has_row_guard
+                || arm.continuation.is_valid()
+                || !arm.proof_selectors.is_empty()
+                || p.is_structural
+                || !p.pattern.fields.is_empty()
+                || p.pattern.guard.is_valid()
+                || !p.pattern.proof_selectors.is_empty()
+            {
+                return None;
+            }
+            if p.pattern.head.is_valid()
+                || !p.pattern.condition.is_valid()
+                || p.pattern.application_type.is_valid()
+            {
+                return None;
+            }
+            let ExpressionNode::Binary(binary) =
+                typed.expression_table.expression(p.pattern.condition)
+            else {
+                return None;
+            };
+            let crate::source_state::statement::TransitionGuardNode::When(guard) = arm.guard else {
+                return None;
+            };
+            if binary.operator != crate::source_state::expression::BinaryOperator::Equal
+                || !typed
+                    .expression_table
+                    .expressions_structurally_equal(binary.left, p.subject)
+                || !typed
+                    .expression_table
+                    .expressions_structurally_equal(guard, p.pattern.condition)
+            {
+                return None;
+            }
+            match typed.expression_table.expression(binary.right) {
+                ExpressionNode::Boolean(b) => Some((p.subject, *b)),
+                _ => None,
+            }
+        };
+        let (subject, positive) =
+            pattern(first).ok_or_else(|| unsupported("non-Boolean predicate dispatch arm"))?;
+        let (other, negative) =
+            pattern(second).ok_or_else(|| unsupported("non-Boolean predicate dispatch arm"))?;
+        if positive == negative
+            || !typed
+                .expression_table
+                .expressions_structurally_equal(subject, other)
+        {
+            return Err(unsupported(
+                "predicate dispatch arms do not cover one Boolean subject",
+            ));
+        }
+        let boolean = self
+            .operator_operand_reference(ValueType::plain(semantic_vocabulary::ScalarType::Boolean));
+        for arm in [first, second] {
+            let [pattern] = typed.statement_table.transition_patterns(arm.patterns) else {
+                unreachable!("checked above")
+            };
+            let crate::source_state::statement::TransitionGuardNode::When(guard) = arm.guard else {
+                unreachable!("checked above")
+            };
+            self.complete_contract_operator(id, scope, guard, [boolean; 2])?;
+            self.complete_contract_operator(id, scope, pattern.pattern.condition, [boolean; 2])?;
+        }
+        let mut bindings = scope.bound.to_vec();
+        let mut subject = subject;
+        for statement in locals {
+            let StatementNode::LocalData(local) = statement else {
+                return Err(unsupported("effect in predicate dispatch"));
+            };
+            if local.is_mutable
+                || !local.role.has_ordinary_initializer()
+                || !local.initial_value.is_valid()
+            {
+                return Err(unsupported("non-value binding in predicate dispatch"));
+            }
+            if local.role == language_core::LocalBindingRole::DispatchSubject
+                && matches!(typed.expression_table.expression(subject), ExpressionNode::Name(path) if path.symbol == local.symbol)
+            {
+                subject = local.initial_value;
+                continue;
+            }
+            let expected = self.value_type(id, local.type_reference)?;
+            let local_scope = ClauseScope {
+                bound: &bindings,
+                ..*scope
+            };
+            let (value, ty) = self
+                .clause_term(
+                    id,
+                    &local_scope,
+                    local.initial_value,
+                    ClauseUse::Scalar(expected.scalar()),
+                )?
+                .scalar(id)?;
+            if ty != expected || ty.qualification() != Qualification::NONE {
+                return Err(unsupported("predicate local differs from its scalar type"));
+            }
+            self.retain_term_formation(id, [value.clone()])?;
+            bindings.push((local.symbol, value));
+            self.unfolding_calls
+                .last_mut()
+                .expect("dispatch unfolds its owner")
+                .used
+                .push(false);
+        }
+        let local_scope = ClauseScope {
+            bound: &bindings,
+            ..*scope
+        };
+        let condition = self.clause(id, &local_scope, subject)?;
+        let decided = proof_admission::closed_guard(&condition, &mut Default::default())
+            .map_err(|_| unsupported("closed predicate guard exceeded the evaluation budget"))?;
+        let negation = |condition: Proposition| Proposition::Implication {
+            premise: Box::new(condition),
+            conclusion: Box::new(Proposition::Falsehood),
+        };
+        let mut alternatives = Vec::new();
+        for (arm, selected) in [(first, positive), (second, negative)] {
+            if decided.is_some_and(|value| value != selected) {
+                continue;
+            }
+            let premise = if selected {
+                condition.clone()
+            } else {
+                negation(condition.clone())
+            };
+            self.enclosing_requires.push(premise.clone());
+            self.unfolding_calls
+                .last_mut()
+                .expect("dispatch unfolds its owner")
+                .reading_dispatch = true;
+            let result = match typed.statement_table.transition_target(arm.target) {
+                TransitionTargetNode::Value(expr) => self.clause(id, &local_scope, *expr)?,
+                TransitionTargetNode::Named {
+                    path,
+                    arguments,
+                    static_machine_parameter,
+                    operational_acknowledgement,
+                    authored_call_selection,
+                    source_span,
+                    evidence_arguments,
+                } if !path.receiver_symbol.is_valid()
+                    && !static_machine_parameter.is_valid()
+                    && evidence_arguments.is_empty() =>
+                {
+                    let call = TableCallExpression {
+                        target_symbol: path.symbol,
+                        operational_acknowledgement: *operational_acknowledgement,
+                        authored_call_selection: *authored_call_selection,
+                        ..Default::default()
+                    };
+                    let args = typed.statement_table.expression_handles(*arguments);
+                    let unfolded = self.unfold(id, &local_scope, *source_span, args, &call)?;
+                    self.within_clause_call(
+                        id,
+                        *source_span,
+                        unfolded,
+                        true,
+                        |program, callee, body, result, places| {
+                            let value = program.predicate_body(id, callee, body, result)?;
+                            Self::rebind_clause_proposition(id, &value, places)
+                        },
+                    )?
+                }
+                _ => {
+                    return Err(unsupported(
+                        "predicate dispatch target has no value denotation",
+                    ));
+                }
+            };
+            self.unfolding_calls
+                .last_mut()
+                .expect("dispatch unfolds its owner")
+                .reading_dispatch = false;
+            self.enclosing_requires.pop();
+            if decided.is_some() {
+                return Ok(result);
+            }
+            match result {
+                Proposition::Truth => alternatives.push(premise),
+                Proposition::Falsehood => (),
+                _ => alternatives.push(crate::canonical::conjunction(vec![premise, result], id)?),
+            }
+        }
+        crate::canonical::disjunction(alternatives, id)
     }
 }

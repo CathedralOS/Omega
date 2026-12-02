@@ -87,7 +87,7 @@ fn private_filesystems_are_fresh_per_test_and_engine() {
 fn private_backing_does_not_grant_a_sibling_group_the_same_operation() {
     let build = BUILD.replace(
         "group.inputs.private_filesystem = true;",
-        "group.inputs.private_filesystem = true;\n    _ = builder.tests.group::<|app|::Checks::plain>();",
+        "group.inputs.private_filesystem = true;\n    let plain: TestGroup = builder.tests.group::<|app|::Checks::plain>();\n    Build::select_provider::<|app|::FileCalls, |app|::LinuxX86FileCallsProvider>(builder, linux_x86_64, plain);\n    Build::select_provider::<|app|::FileCalls, |app|::LinuxArm64FileCallsProvider>(builder, linux_arm64, plain);",
     );
     let program = PROGRAM.replace("trait Checks {", "trait Checks {\n    machine plain() reaches FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataMutation + FilesystemNamespaceMutation crashes? Trap;") + "\nmachine sibling_file() satisfies Checks::plain crashes? Trap { round_trip(67u8); }\n";
     let target = if cfg!(target_arch = "x86_64") {
@@ -581,7 +581,8 @@ public trait Checks {
         + |authority|::FilesystemMetadataMutation
         + |authority|::FilesystemMetadataQuery
         + |authority|::FilesystemNamespaceMutation
-    crashes? Trap;
+    crashes? Trap
+    terminates?;
 }
 
 machine main() {}
@@ -592,11 +593,11 @@ use {omega}/language/core/filesystem_authority.omg as authority;
 use {system}/filesystem.omg;
 use {system}/filesystem_host.omg as paths;
 
-machine first_file() satisfies |app|::Checks::file blocks? crashes? Trap {
+machine first_file() satisfies |app|::Checks::file blocks? crashes? Trap terminates? {
     blocks? exercise(65u8);
 }
 
-machine second_file() satisfies |app|::Checks::file blocks? crashes? Trap {
+machine second_file() satisfies |app|::Checks::file blocks? crashes? Trap terminates? {
     blocks? exercise(66u8);
 }
 
@@ -609,6 +610,7 @@ reaches |authority|::DirectoryEnumeration
     + |authority|::FilesystemMetadataQuery
     + |authority|::FilesystemNamespaceMutation
 crashes? Trap
+terminates?
 {
     let made: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::create_dir("sub" as + |paths|::Path);
     transition made {
@@ -616,7 +618,7 @@ crashes? Trap
         _ -> failed()
     }
 
-    machine create_file(value: u8) {
+    machine create_file(value: u8) blocks? crashes? Trap terminates? {
         let opened: |filesystem|::OpenResult = blocks? |filesystem|::Filesystem::create_new("sub/note.txt" as + |paths|::Path);
         transition opened {
             |filesystem|::OpenResult::Ok { file } -> blocks? write_file(file, value),
@@ -624,7 +626,7 @@ crashes? Trap
         }
     }
 
-    machine write_file(file: |filesystem|::File, value: u8) {
+    machine write_file(file: |filesystem|::File, value: u8) blocks? crashes? Trap terminates? {
         let payload: [u8; 1] = [value];
         let written: |filesystem|::IoResult = blocks? |filesystem|::Filesystem::write(file, @payload[..]);
         let closed: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::close(file);
@@ -634,14 +636,14 @@ crashes? Trap
         }
     }
 
-    machine check_write(count: u64, closed: |filesystem|::UnitResult, value: u8) {
+    machine check_write(count: u64, closed: |filesystem|::UnitResult, value: u8) blocks? crashes? Trap terminates? {
         transition closed {
             |filesystem|::UnitResult::Ok -> blocks? check_count(count, value),
             _ -> failed()
         }
     }
 
-    machine check_count(count: u64, value: u8) {
+    machine check_count(count: u64, value: u8) blocks? crashes? Trap terminates? {
         transition count == 1 {
             true -> blocks? child_observe(value),
             _ -> failed()
@@ -662,6 +664,7 @@ reaches |authority|::DirectoryEnumeration
     + |authority|::FilesystemMetadataQuery
     + |authority|::FilesystemNamespaceMutation
 crashes? Trap
+terminates?
 {
     let mutable buf: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
     let read: |filesystem|::IoResult = blocks? |filesystem|::Filesystem::read_all("sub/note.txt" as + |paths|::Path, @mutable buf[..], 4);
@@ -670,14 +673,14 @@ crashes? Trap
         _ -> failed()
     }
 
-    machine check_bytes(count: u64, byte: u8, expected: u8) {
+    machine check_bytes(count: u64, byte: u8, expected: u8) blocks? crashes? Trap terminates? {
         transition count == 1 && byte == expected {
             true -> blocks? check_meta(),
             _ -> failed()
         }
     }
 
-    machine check_meta() {
+    machine check_meta() blocks? crashes? Trap terminates? {
         let found: |filesystem|::MetadataResult = blocks? |filesystem|::Filesystem::metadata_path("sub/note.txt" as + |paths|::Path);
         transition found {
             |filesystem|::MetadataResult::Ok { meta } -> blocks? check_meta_len(meta),
@@ -685,14 +688,14 @@ crashes? Trap
         }
     }
 
-    machine check_meta_len(meta: |filesystem|::Metadata) {
+    machine check_meta_len(meta: |filesystem|::Metadata) blocks? crashes? Trap terminates? {
         transition meta.length == 1 {
             true -> blocks? check_dir(),
             _ -> failed()
         }
     }
 
-    machine check_dir() {
+    machine check_dir() blocks? crashes? Trap terminates? {
         let entries: |filesystem|::IoResult = blocks? |filesystem|::Filesystem::read_dir_count("sub" as + |paths|::Path);
         transition entries {
             |filesystem|::IoResult::Ok { count } -> blocks? check_dir_count(count),
@@ -700,14 +703,14 @@ crashes? Trap
         }
     }
 
-    machine check_dir_count(count: u64) {
+    machine check_dir_count(count: u64) blocks? crashes? Trap {
         transition count == 1 {
             true -> blocks? check_canonical(),
             _ -> failed()
         }
     }
 
-    machine check_canonical() {
+    machine check_canonical() blocks? crashes? Trap {
         let mutable canonical: [u8; 64];
         let resolved: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::canonicalize("sub/../sub/./note.txt" as + |paths|::Path, @mutable canonical[..]);
         transition resolved {
@@ -716,7 +719,7 @@ crashes? Trap
         }
     }
 
-    machine check_canonical_bytes(canonical: [u8; 64]) {
+    machine check_canonical_bytes(canonical: [u8; 64]) blocks? crashes? Trap {
         // Expect "/sub/note.txt\0"
         transition canonical[0] == 47u8
             && canonical[1] == 115u8
@@ -738,7 +741,7 @@ crashes? Trap
         }
     }
 
-    machine check_missing_canonical() {
+    machine check_missing_canonical() blocks? crashes? Trap {
         let mutable canonical: [u8; 64];
         let missing: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::canonicalize("missing" as + |paths|::Path, @mutable canonical[..]);
         transition missing {
@@ -747,7 +750,7 @@ crashes? Trap
         }
     }
 
-    machine check_not_found(kind: |filesystem|::ErrorKind) {
+    machine check_not_found(kind: |filesystem|::ErrorKind) crashes? Trap {
         transition kind {
             |filesystem|::ErrorKind::NotFound -> passed(),
             _ -> failed()

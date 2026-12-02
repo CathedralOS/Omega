@@ -28,7 +28,7 @@ machine main() crashes? Trap {
     transition pair {
         (first, second) -> check(first, second, by_rest, by_place, size),
     }
-    machine check(first: i32, second: i32, by_rest: i32, by_place: i32, size: i32) {
+    machine check(first: i32, second: i32, by_rest: i32, by_place: i32, size: i32) crashes? Trap {
         transition first == 3 && second == 7 && by_rest == 3 && by_place == 7 && size == 5 {
             true -> done(),
             false -> failed(),

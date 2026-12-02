@@ -76,34 +76,29 @@ use {system}/posix_byte_view_calling.omg as syscall_abi;
 
 public boundary trait KernelWrite {
     machine write_bytes(descriptor: i32, bytes: @[u8]) -> i64
-    reaches KernelWrite
-    crashes none;
+    reaches KernelWrite;
 }
 
 boundary trait LinuxX86Syscalls: |abi|::Calling<|syscall_abi|::LinuxX86ByteViewCalling> {
     machine write_bytes(descriptor: i32, bytes: @[u8]) -> i64
-    reaches KernelWrite
-    crashes none;
+    reaches KernelWrite;
 }
 
 boundary trait LinuxArm64Syscalls: |abi|::Calling<|syscall_abi|::LinuxArm64ByteViewCalling> {
     machine write_bytes(descriptor: i32, bytes: @[u8]) -> i64
-    reaches KernelWrite
-    crashes none;
+    reaches KernelWrite;
 }
 
 LinuxX86Write satisfies KernelWrite {
     machine write_bytes(descriptor: i32, bytes: @[u8]) -> i64
-    reaches KernelWrite
-    crashes none {
+    reaches KernelWrite {
         LinuxX86Syscalls::write_bytes(descriptor, bytes)
     }
 }
 
 LinuxArm64Write satisfies KernelWrite {
     machine write_bytes(descriptor: i32, bytes: @[u8]) -> i64
-    reaches KernelWrite
-    crashes none {
+    reaches KernelWrite {
         LinuxArm64Syscalls::write_bytes(descriptor, bytes)
     }
 }
@@ -111,13 +106,11 @@ LinuxArm64Write satisfies KernelWrite {
 public boundary trait ForeignMath {
     machine absolute(value: i32) -> i32
     reaches ForeignMath
-    requires value > -2147483648
-    crashes none;
+    requires value > -2147483648;
 }
 
 public machine entry_start()
 reaches KernelWrite + ForeignMath + |process_exit|::ProcessExit
-crashes none
 {
     let first: [u8; 2] = [111u8, 107u8];
     let written: i64 = KernelWrite::write_bytes(1i32, @first[..]);
@@ -215,60 +208,49 @@ use {system}/posix_byte_view_calling.omg as syscall_abi;
 
 public boundary trait KernelChain {
     machine write_bytes(descriptor: i32, bytes: @[u8]) -> i64
-    reaches KernelChain
-    crashes none;
+    reaches KernelChain;
     machine unavailable() -> i32
-    reaches KernelChain
-    crashes none;
+    reaches KernelChain;
 }
 
 boundary trait LinuxX86Syscalls: |abi|::Calling<|syscall_abi|::LinuxX86ByteViewCalling> {
     machine write_bytes(descriptor: i32, bytes: @[u8]) -> i64
-    reaches KernelChain
-    crashes none;
+    reaches KernelChain;
     machine unavailable() -> i32
-    reaches KernelChain
-    crashes none;
+    reaches KernelChain;
 }
 
 boundary trait LinuxArm64Syscalls: |abi|::Calling<|syscall_abi|::LinuxArm64ByteViewCalling> {
     machine write_bytes(descriptor: i32, bytes: @[u8]) -> i64
-    reaches KernelChain
-    crashes none;
+    reaches KernelChain;
     machine unavailable() -> i32
-    reaches KernelChain
-    crashes none;
+    reaches KernelChain;
 }
 
 LinuxX86Chain satisfies KernelChain {
     machine write_bytes(descriptor: i32, bytes: @[u8]) -> i64
-    reaches KernelChain
-    crashes none {
+    reaches KernelChain {
         LinuxX86Syscalls::write_bytes(descriptor, bytes)
     }
     machine unavailable() -> i32
-    reaches KernelChain
-    crashes none {
+    reaches KernelChain {
         LinuxX86Syscalls::unavailable()
     }
 }
 
 LinuxArm64Chain satisfies KernelChain {
     machine write_bytes(descriptor: i32, bytes: @[u8]) -> i64
-    reaches KernelChain
-    crashes none {
+    reaches KernelChain {
         LinuxArm64Syscalls::write_bytes(descriptor, bytes)
     }
     machine unavailable() -> i32
-    reaches KernelChain
-    crashes none {
+    reaches KernelChain {
         LinuxArm64Syscalls::unavailable()
     }
 }
 
 public machine entry_start()
 reaches KernelChain + |process_exit|::ProcessExit
-crashes none
 {
     let marker: [u8; 6] = [77u8, 65u8, 82u8, 75u8, 69u8, 82u8];
     let ignored: i64 = KernelChain::write_bytes(1i32, @marker[..]);
@@ -373,53 +355,43 @@ use {system}/posix_byte_view_calling.omg as syscall_abi;
 
 public boundary trait ProcessProbe {
     machine process_id() -> i32
-    reaches ProcessProbe
-    crashes none;
+    reaches ProcessProbe;
     machine group_id(process: i32) -> i32
-    reaches ProcessProbe
-    crashes none;
+    reaches ProcessProbe;
 }
 
 boundary trait LinuxX86Syscalls: |abi|::Calling<|syscall_abi|::LinuxX86ByteViewCalling> {
     machine process_id() -> i32
-    reaches ProcessProbe
-    crashes none;
+    reaches ProcessProbe;
     machine group_id(process: i32) -> i32
-    reaches ProcessProbe
-    crashes none;
+    reaches ProcessProbe;
 }
 
 boundary trait LinuxArm64Syscalls: |abi|::Calling<|syscall_abi|::LinuxArm64ByteViewCalling> {
     machine process_id() -> i32
-    reaches ProcessProbe
-    crashes none;
+    reaches ProcessProbe;
     machine group_id(process: i32) -> i32
-    reaches ProcessProbe
-    crashes none;
+    reaches ProcessProbe;
 }
 
 LinuxX86Probe satisfies ProcessProbe {
     machine process_id() -> i32
-    reaches ProcessProbe
-    crashes none {
+    reaches ProcessProbe {
         LinuxX86Syscalls::process_id()
     }
     machine group_id(process: i32) -> i32
-    reaches ProcessProbe
-    crashes none {
+    reaches ProcessProbe {
         LinuxX86Syscalls::group_id(process)
     }
 }
 
 LinuxArm64Probe satisfies ProcessProbe {
     machine process_id() -> i32
-    reaches ProcessProbe
-    crashes none {
+    reaches ProcessProbe {
         LinuxArm64Syscalls::process_id()
     }
     machine group_id(process: i32) -> i32
-    reaches ProcessProbe
-    crashes none {
+    reaches ProcessProbe {
         LinuxArm64Syscalls::group_id(process)
     }
 }
@@ -427,13 +399,11 @@ LinuxArm64Probe satisfies ProcessProbe {
 public boundary trait ForeignMath {
     machine absolute(value: i32) -> i32
     reaches ForeignMath
-    requires value > -2147483648
-    crashes none;
+    requires value > -2147483648;
 }
 
 public machine entry_start()
 reaches ProcessProbe + ForeignMath + |process_exit|::ProcessExit
-crashes none
 {
     let process: i32 = ProcessProbe::process_id();
     transition process > 0i32 {

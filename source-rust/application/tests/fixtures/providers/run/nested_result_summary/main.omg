@@ -18,7 +18,7 @@ Evaluator satisfies SelectedEvaluate {
         machine ok() -> i32 {
             0i32
         }
-        machine bad() -> i32 {
+        machine bad() -> i32 crashes Trap {
             crash Trap;
         }
     }

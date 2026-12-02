@@ -637,6 +637,11 @@ fn normal_facts(mut description: Proposition, result: Option<ValueId>) -> Vec<Pr
         matches!(term, ScalarTerm::Value { .. })
             || !term.any_value_id(|value| Some(value) == result)
     };
+    let whole_math = |term: &semantic_vocabulary::IntegerMathTerm| {
+        matches!(term, semantic_vocabulary::IntegerMathTerm::MathValue { .. })
+            || !Proposition::IntegerMathEqual(term.clone(), term.clone())
+                .any_value_id(|value| Some(value) == result)
+    };
     let parts = match &mut description {
         Proposition::Conjunction(parts) => std::mem::take(parts),
         _ => vec![description],
@@ -648,6 +653,9 @@ fn normal_facts(mut description: Proposition, result: Option<ValueId>) -> Vec<Pr
             | Proposition::LessThan(left, right)
             | Proposition::LessOrEqual(left, right) => {
                 whole(left) && whole(right) && part.any_value_id(|_| true)
+            }
+            Proposition::IntegerMathEqual(left, right) => {
+                whole_math(left) && whole_math(right) && part.any_value_id(|_| true)
             }
             other if is_float_meaning_summary(other) => true,
             _ => false,

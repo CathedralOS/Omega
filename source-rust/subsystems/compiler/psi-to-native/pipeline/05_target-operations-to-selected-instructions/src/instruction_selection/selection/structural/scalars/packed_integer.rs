@@ -229,6 +229,46 @@ pub(crate) fn emit(
                         .packed_bit_or_u32x4
                         .ok_or_else(invalid)?,
                 ),
+                PackedIntegerBinaryOperation::UnpackLowDoublewordsU32x4 => (
+                    SelectedInstructionKind::PackedShuffleI16x8 {
+                        lanes: [0, 1, 8, 9, 2, 3, 10, 11],
+                    },
+                    builder
+                        .constraints
+                        .keys
+                        .packed_shuffle_i16x8
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::UnpackHighDoublewordsU32x4 => (
+                    SelectedInstructionKind::PackedShuffleI16x8 {
+                        lanes: [4, 5, 12, 13, 6, 7, 14, 15],
+                    },
+                    builder
+                        .constraints
+                        .keys
+                        .packed_shuffle_i16x8
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::UnpackLowQuadwordsU32x4 => (
+                    SelectedInstructionKind::PackedShuffleI16x8 {
+                        lanes: [0, 1, 2, 3, 8, 9, 10, 11],
+                    },
+                    builder
+                        .constraints
+                        .keys
+                        .packed_shuffle_i16x8
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::UnpackHighQuadwordsU32x4 => (
+                    SelectedInstructionKind::PackedShuffleI16x8 {
+                        lanes: [4, 5, 6, 7, 12, 13, 14, 15],
+                    },
+                    builder
+                        .constraints
+                        .keys
+                        .packed_shuffle_i16x8
+                        .ok_or_else(invalid)?,
+                ),
                 PackedIntegerBinaryOperation::WrappingAddI32x4 => (
                     SelectedInstructionKind::PackedAddU32x4,
                     builder
@@ -502,8 +542,22 @@ pub(crate) fn emit(
                         .packed_movemask_u8x16
                         .ok_or_else(invalid)?,
                 ),
+                PackedIntegerUnaryOperation::LoadLeU32x4 => (
+                    16,
+                    SelectedInstructionKind::PackedBitOrU32x4,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_bit_or_u32x4
+                        .ok_or_else(invalid)?,
+                ),
             };
-            (result, vec![(arg, input_bytes)], kind, key)
+            let inputs = if matches!(operation, PackedIntegerUnaryOperation::LoadLeU32x4) {
+                vec![(arg, input_bytes), (arg, input_bytes)]
+            } else {
+                vec![(arg, input_bytes)]
+            };
+            (result, inputs, kind, key)
         }
         LegalizedScalarInstructionKind::PackedFloatBinary {
             result,

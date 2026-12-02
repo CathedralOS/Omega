@@ -12,6 +12,20 @@ use terminal_psi::{
     StructuralParameterDeclaration, StructuralPathQualification,
 };
 
+/// Storage transported by a generated placed accessor. Scalar results travel
+/// in the instruction's scalar result channel. Structural values have homes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AccessorTransfer<Scalar, Index, Result> {
+    Scalar {
+        replacement: Option<Scalar>,
+    },
+    Structural {
+        replacement: Option<(terminal_psi::StructuralArgument, Vec<Index>)>,
+        displaced: Option<Result>,
+        shape: ValueShape,
+    },
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TargetUnitScalarHomeRequirement {
     pub defining_operation: OperationId,

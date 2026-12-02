@@ -794,9 +794,8 @@ pub(super) fn const_argument(
             .under_invocation(typed, owner, owner, &type_bindings, &[])
             .ok_or("an application's record argument lost its instantiated schema")?;
         let operand = typed.static_operand_from_type_reference(reference)?;
-        let closed_applied = operand.application.as_ref().is_some_and(|application| {
+        let applied_conformance = operand.application.as_ref().is_some_and(|application| {
             !application.member.is_valid()
-                && typed.implementation_is_closed_value(operand.symbol)
                 && typed
                     .conformance_by_symbol(operand.symbol)
                     .is_some_and(|selected| {
@@ -805,11 +804,41 @@ pub(super) fn const_argument(
                                 == typed.conformance_type_parameters(selected).len()
                     })
         });
-        if (operand.application.is_some() && !closed_applied)
+        if (operand.application.is_some() && !applied_conformance)
             || operand.evidence_projection.is_some()
             || operand.const_literal.is_some()
         {
             return Err("an application's record argument changed its exact named operand");
+        }
+        if applied_conformance && !typed.implementation_is_closed_value(operand.symbol) {
+            let actual = crate::source_state::trait_definition::AppliedTraitScope::from_conformance_type_reference(
+                typed, reference, owner,
+            )
+            .ok_or("an application's record argument has no exact named value")?;
+            if !required.same_application(typed, &actual) {
+                return Err("an application's record argument has another declared schema");
+            }
+            let schema = actual
+                .portable_application_identity(typed)
+                .and_then(|identity| typed.type_identity_text(identity))
+                .filter(|text| !text.is_empty())
+                .ok_or("an application's record argument lost its schema identity")?;
+            let applied_id = type_argument(typed, reference)?;
+            return CanonicalConstValue::from_decoded(
+                &application_identity::const_value::DecodedCanonicalConstValue::Record {
+                    type_name: schema,
+                    fields: vec![(
+                        "applied".to_owned(),
+                        application_identity::const_value::DecodedCanonicalConstValue::StaticCallable {
+                            declaration: applied_id,
+                            application: None,
+                            requirement: None,
+                        },
+                    )],
+                },
+                "",
+            )
+            .ok_or("an application's record argument exceeds the admitted static value profile");
         }
         let (target, actual, _) = typed
             .resolve_static_record_target(operand.symbol, &required, true)

@@ -106,13 +106,13 @@ machine build(plan: @mutable BuildPlan) blocks? {
     fs::write(&entry, r#"use {system}/filesystem.omg as files;
 use {system}/filesystem_host.omg as paths;
 
-machine build(plan: @mutable BuildPlan) blocks? {
+machine build(plan: @mutable BuildPlan) blocks? crashes? Trap {
     let opened: |files|::OpenResult = blocks? |files|::Filesystem::open("/grammar/sql.txt" as + |paths|::Path);
     transition opened {
         |files|::OpenResult::Ok { file } -> blocks? consume(plan, file),
         _ -> failed()
     }
-    machine consume(plan: @mutable BuildPlan, file: |files|::File) blocks? {
+    machine consume(plan: @mutable BuildPlan, file: |files|::File) blocks? crashes? Trap {
         let mutable first: [u8; 1];
         let mutable second: [u8; 1];
         let a: |files|::IoResult = blocks? |files|::Filesystem::read(file, @mutable first[..], 1u64);
@@ -137,7 +137,7 @@ machine build(plan: @mutable BuildPlan) blocks? {
     machine read_count(value: |files|::IoResult, expected: u64) -> bool {
         transition value { |files|::IoResult::Ok { count } -> { count == expected }, _ -> false }
     }
-    machine finish(plan: @mutable BuildPlan, closed: |files|::UnitResult) {
+    machine finish(plan: @mutable BuildPlan, closed: |files|::UnitResult) crashes? Trap {
         transition closed {
             |files|::UnitResult::Ok -> { plan.product = BuildProduct::Package { name: "stream_reader" }; },
             _ -> failed()
@@ -293,7 +293,7 @@ machine build(plan: @mutable BuildPlan) {{
 use {{system}}/filesystem.omg as files;
 use {{system}}/filesystem_host.omg as paths;
 
-machine build(plan: @mutable BuildPlan) blocks crashes Trap {{
+machine build(plan: @mutable BuildPlan) blocks? crashes? Trap terminates? {{
     let mutable byte: [u8; 1] = [0u8];
     let ro_read: |files|::IoResult = blocks? |files|::Filesystem::read_all(
         "/ro/input" as + |paths|::Path, @mutable byte[..], 1u64);
@@ -301,13 +301,13 @@ machine build(plan: @mutable BuildPlan) blocks crashes Trap {{
         |files|::IoResult::Ok {{ count }} -> blocks? check_ro(plan, count, byte[0]),
         _ -> failed()
     }}
-    machine check_ro(plan: @mutable BuildPlan, count: u64, value: u8) blocks crashes Trap {{
+    machine check_ro(plan: @mutable BuildPlan, count: u64, value: u8) blocks? crashes? Trap terminates? {{
         transition count == 1u64 && value == 82u8 {{
             true -> blocks? check_ro_write_denied(plan),
             false -> failed()
         }}
     }}
-    machine check_ro_write_denied(plan: @mutable BuildPlan) blocks crashes Trap {{
+    machine check_ro_write_denied(plan: @mutable BuildPlan) blocks? crashes? Trap terminates? {{
         let denied: |files|::UnitResult = blocks? |files|::Filesystem::write_all(
             "/ro/input" as + |paths|::Path, "X");
         transition denied {{
@@ -315,13 +315,13 @@ machine build(plan: @mutable BuildPlan) blocks crashes Trap {{
             |files|::UnitResult::Ok -> failed()
         }}
     }}
-    machine check_denied_then_write(plan: @mutable BuildPlan, kind: |files|::ErrorKind) blocks crashes Trap {{
+    machine check_denied_then_write(plan: @mutable BuildPlan, kind: |files|::ErrorKind) blocks? crashes? Trap terminates? {{
         transition kind {{
             |files|::ErrorKind::PermissionDenied -> blocks? write_rw(plan),
             _ -> failed()
         }}
     }}
-    machine write_rw(plan: @mutable BuildPlan) blocks crashes Trap {{
+    machine write_rw(plan: @mutable BuildPlan) blocks? crashes? Trap terminates? {{
         let written: |files|::UnitResult = blocks? |files|::Filesystem::write_all(
             "/rw/from_build" as + |paths|::Path, "B");
         transition written {{
@@ -329,7 +329,7 @@ machine build(plan: @mutable BuildPlan) blocks crashes Trap {{
             _ -> failed()
         }}
     }}
-    machine check_product_hidden(plan: @mutable BuildPlan) blocks crashes Trap {{
+    machine check_product_hidden(plan: @mutable BuildPlan) blocks? crashes? Trap terminates? {{
         let mutable hidden: [u8; 1] = [0u8];
         let prod: |files|::IoResult = blocks? |files|::Filesystem::read_all(
             "/prod_ro/input" as + |paths|::Path, @mutable hidden[..], 1u64);
@@ -338,7 +338,7 @@ machine build(plan: @mutable BuildPlan) blocks crashes Trap {{
             |files|::IoResult::Ok {{ count }} -> failed()
         }}
     }}
-    machine check_prod_denied(plan: @mutable BuildPlan, kind: |files|::ErrorKind) crashes Trap {{
+    machine check_prod_denied(plan: @mutable BuildPlan, kind: |files|::ErrorKind) crashes? Trap {{
         transition kind {{
             |files|::ErrorKind::PermissionDenied -> emit_product(plan),
             _ -> failed()

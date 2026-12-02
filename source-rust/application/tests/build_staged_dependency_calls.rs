@@ -1495,7 +1495,7 @@ fn reflection_can_describe_a_product_file_without_a_host_import() {
     let build = r#"use {kit}/main.omg as api;
 use {omega}/language/core/reflect/reflect.omg as describe;
 use {omega}/build/dependency.omg;
-machine build(builder: @mutable BuildPlan) {
+machine build(builder: @mutable BuildPlan) crashes? Trap {
     builder.product = BuildProduct::Package { name: "query" };
     let mutable request: DependencyDescription = |dependency|::from_source(Source::Path { location: "dep" });
     |dependency|::with_alias(@mutable request, "kit");

@@ -10,6 +10,7 @@ pub enum AccessOperation {
     Write,
     CompoundMutation,
     Atomic(AtomicAccessOperation),
+    Swap,
 }
 
 impl AccessOperation {
@@ -22,6 +23,7 @@ impl AccessOperation {
             Self::Write | Self::Atomic(AtomicAccessOperation::Store(_)) => (false, true),
             Self::Take
             | Self::CompoundMutation
+            | Self::Swap
             | Self::Atomic(AtomicAccessOperation::FetchAdd(_))
             | Self::Atomic(AtomicAccessOperation::FetchSub(_))
             | Self::Atomic(AtomicAccessOperation::FetchXor(_))
@@ -38,7 +40,9 @@ impl AccessOperation {
         match self {
             Self::Read => BorrowPolarity::Shared,
             Self::Atomic(operation) => operation.receiver_polarity(),
-            Self::Take | Self::Write | Self::CompoundMutation => BorrowPolarity::Exclusive,
+            Self::Take | Self::Write | Self::Swap | Self::CompoundMutation => {
+                BorrowPolarity::Exclusive
+            }
         }
     }
 }

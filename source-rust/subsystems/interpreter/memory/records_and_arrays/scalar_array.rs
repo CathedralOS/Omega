@@ -45,7 +45,7 @@ impl TerminalScalarArrayValue {
         self.elements().is_empty()
     }
 
-    fn collect(
+    pub(crate) fn collect(
         structural_type: StructuralTypeId,
         qualifications: Vec<semantic_vocabulary::StructuralDomainId>,
         count: u64,
@@ -177,7 +177,7 @@ impl PackedScalarArrayValue {
         Ok(())
     }
 
-    fn collect(
+    pub(crate) fn collect(
         structural_type: StructuralTypeId,
         qualifications: Vec<semantic_vocabulary::StructuralDomainId>,
         count: u64,
@@ -658,7 +658,11 @@ impl TerminalExecution<'_> {
                 | PackedIntegerBinaryOperation::BitAndU32x4
                 | PackedIntegerBinaryOperation::BitAndNotU32x4
                 | PackedIntegerBinaryOperation::BitXorU32x4
-                | PackedIntegerBinaryOperation::BitOrU32x4),
+                | PackedIntegerBinaryOperation::BitOrU32x4
+                | PackedIntegerBinaryOperation::UnpackLowDoublewordsU32x4
+                | PackedIntegerBinaryOperation::UnpackHighDoublewordsU32x4
+                | PackedIntegerBinaryOperation::UnpackLowQuadwordsU32x4
+                | PackedIntegerBinaryOperation::UnpackHighQuadwordsU32x4),
             left,
             right,
         } = &operation.kind
@@ -767,6 +771,46 @@ impl TerminalExecution<'_> {
                     (0..4)
                         .map(|i| u64::from((l[i] as u32) | (r[i] as u32)))
                         .collect()
+                }
+                PackedIntegerBinaryOperation::UnpackLowDoublewordsU32x4 => {
+                    let l: [u64; 4] = self.packed_input_u64_lanes(left, input_check)?;
+                    let r: [u64; 4] = self.packed_input_u64_lanes(right, input_check)?;
+                    vec![
+                        u64::from(l[0] as u32),
+                        u64::from(r[0] as u32),
+                        u64::from(l[1] as u32),
+                        u64::from(r[1] as u32),
+                    ]
+                }
+                PackedIntegerBinaryOperation::UnpackHighDoublewordsU32x4 => {
+                    let l: [u64; 4] = self.packed_input_u64_lanes(left, input_check)?;
+                    let r: [u64; 4] = self.packed_input_u64_lanes(right, input_check)?;
+                    vec![
+                        u64::from(l[2] as u32),
+                        u64::from(r[2] as u32),
+                        u64::from(l[3] as u32),
+                        u64::from(r[3] as u32),
+                    ]
+                }
+                PackedIntegerBinaryOperation::UnpackLowQuadwordsU32x4 => {
+                    let l: [u64; 4] = self.packed_input_u64_lanes(left, input_check)?;
+                    let r: [u64; 4] = self.packed_input_u64_lanes(right, input_check)?;
+                    vec![
+                        u64::from(l[0] as u32),
+                        u64::from(l[1] as u32),
+                        u64::from(r[0] as u32),
+                        u64::from(r[1] as u32),
+                    ]
+                }
+                PackedIntegerBinaryOperation::UnpackHighQuadwordsU32x4 => {
+                    let l: [u64; 4] = self.packed_input_u64_lanes(left, input_check)?;
+                    let r: [u64; 4] = self.packed_input_u64_lanes(right, input_check)?;
+                    vec![
+                        u64::from(l[2] as u32),
+                        u64::from(l[3] as u32),
+                        u64::from(r[2] as u32),
+                        u64::from(r[3] as u32),
+                    ]
                 }
                 PackedIntegerBinaryOperation::ShuffleBytesU8x16 => {
                     let l: [u64; 16] = self.packed_input_u64_lanes(left, input_check)?;
@@ -1154,6 +1198,45 @@ impl TerminalExecution<'_> {
             return self.scalar_array_values.publish(result.place, snapshot);
         }
         if let OperationKind::PackedIntegerUnary {
+            operation: PackedIntegerUnaryOperation::LoadLeU32x4,
+            source,
+        } = &operation.kind
+        {
+            let check = |ty, role| {
+                terminal_semantics::packed_integer_unary_array_type(
+                    types.values(),
+                    ty,
+                    PackedIntegerUnaryOperation::LoadLeU32x4,
+                    role,
+                )
+            };
+            let result_int =
+                check(result.structural_type, PackedArrayRole::Result).ok_or(malformed())?;
+            let bytes: [u64; 16] =
+                self.packed_input_u64_lanes(source, |ty| check(ty, PackedArrayRole::Input))?;
+            let elements = (0..4).map(|j| {
+                let base = j * 4;
+                let word = u32::from_le_bytes([
+                    bytes[base] as u8,
+                    bytes[base + 1] as u8,
+                    bytes[base + 2] as u8,
+                    bytes[base + 3] as u8,
+                ]);
+                Ok(TerminalScalarValue::Integer {
+                    scalar_type: result_int,
+                    value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(word)),
+                })
+            });
+            let snapshot = TerminalScalarArrayValue::collect(
+                result.structural_type,
+                Vec::new(),
+                4,
+                elements,
+                self.account.as_ref(),
+            )?;
+            return self.scalar_array_values.publish(result.place, snapshot);
+        }
+        if let OperationKind::PackedIntegerUnary {
             operation:
                 op @ (PackedIntegerUnaryOperation::ShiftLeftU32x4 { .. }
                 | PackedIntegerUnaryOperation::ShiftRightLogicalU32x4 { .. }),
@@ -1437,6 +1520,10 @@ fn packed_binary_lanes(
         | BitAndNotU32x4
         | BitXorU32x4
         | BitOrU32x4
+        | UnpackLowDoublewordsU32x4
+        | UnpackHighDoublewordsU32x4
+        | UnpackLowQuadwordsU32x4
+        | UnpackHighQuadwordsU32x4
         | WrappingAddI32x4
         | WrappingMulI32x4
         | WrappingSubI32x4
@@ -1501,6 +1588,7 @@ fn packed_unary_lanes(
         | Interleave4U8x8
         | MovemaskU8x16
         | ShiftLeftU32x4 { .. }
-        | ShiftRightLogicalU32x4 { .. } => return Err(malformed()),
+        | ShiftRightLogicalU32x4 { .. }
+        | LoadLeU32x4 => return Err(malformed()),
     })
 }

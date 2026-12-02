@@ -13,14 +13,16 @@ data Packet<'input> { sequence: u64; segments: [Segment<'input>; 4]; }
 machine fold_bytes(values: @[u8], checksum: u32 in |numeric_policy|::Wrapping) -> u32 in |numeric_policy|::Wrapping {
     transition { _ -> scan(values, 0, checksum) }
     machine scan(values: @[u8], cursor: u64, checksum: u32 in |numeric_policy|::Wrapping) -> u32 in |numeric_policy|::Wrapping
-    requires cursor <= values.length {
+    requires cursor <= values.length
+    terminates by (cursor, values.length) -> Nat::BoundedDistance {
         transition cursor < values.length {
             true -> read(values, cursor, checksum),
             false -> checksum
         }
     }
     machine read(values: @[u8], cursor: u64, checksum: u32 in |numeric_policy|::Wrapping) -> u32 in |numeric_policy|::Wrapping
-    requires cursor < values.length {
+    requires cursor < values.length
+    terminates by (cursor, values.length) -> Nat::BoundedDistance {
         let next: u32 in |numeric_policy|::Wrapping = checksum * 31 + (values[cursor] as u32 + |numeric_policy|::Wrapping);
         transition { _ -> scan(values, cursor + 1, next) }
     }
@@ -36,14 +38,16 @@ machine fold_segment(segment: @Segment, checksum: u32 in |numeric_policy|::Wrapp
 machine checksum(packet: @Packet) -> u32 in |numeric_policy|::Wrapping {
     transition { _ -> scan(packet, 0, 0u32 as + |numeric_policy|::Wrapping) }
     machine scan(packet: @Packet, cursor: u64, accumulated: u32 in |numeric_policy|::Wrapping) -> u32 in |numeric_policy|::Wrapping
-    requires cursor <= 4 {
+    requires cursor <= 4
+    terminates by (cursor, 4) -> Nat::BoundedDistance {
         transition cursor < 4 {
             true -> read(packet, cursor, accumulated),
             false -> accumulated
         }
     }
     machine read(packet: @Packet, cursor: u64, accumulated: u32 in |numeric_policy|::Wrapping) -> u32 in |numeric_policy|::Wrapping
-    requires cursor < 4 {
+    requires cursor < 4
+    terminates by (cursor, 4) -> Nat::BoundedDistance {
         let next: u32 in |numeric_policy|::Wrapping = fold_segment(@packet.segments[cursor], accumulated);
         transition { _ -> scan(packet, cursor + 1, next) }
     }
@@ -71,5 +75,5 @@ machine main() crashes? Trap {
         false -> wrong()
     }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }

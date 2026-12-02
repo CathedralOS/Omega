@@ -148,6 +148,22 @@ pub(super) fn walk(
     // Copyable storage joins the region walk when a disposition affects it.
     // Borrowed names without a release keep their existing arrival semantics.
     let mut descriptor_releases = IdSet::new();
+    // An explicit retirement of a copyable home needs the same per-edge
+    // frontier as a release: the home may exist on only one branch.
+    let mut explicit_retirements = IdSet::new();
+    for block in &machine.blocks {
+        for (edge, actions) in block.terminator.cleanup_rosters() {
+            for action in actions {
+                if let terminal_psi::TerminalAffineCleanupAction::RetireHome(place) = action {
+                    if index(place.get())? >= machine.structural_places.len() {
+                        return Err(Error::malformed("retired place is outside the machine")
+                            .at(Site::Edge(edge)));
+                    }
+                    explicit_retirements.insert(*place);
+                }
+            }
+        }
+    }
     if let Some(candidates) = reference_candidates {
         for candidate in candidates.values().flatten() {
             descriptor_releases.insert(candidate.argument.place);
@@ -273,12 +289,18 @@ pub(super) fn walk(
     // An empty-domain observation needs an actual initialized value even
     // when it has no scalar leaves. Follow its producers and copies through
     // the same region transfer, without converting copies into affine moves.
-    let observe_copyable = machine.blocks.iter().any(|block| {
-        matches!(
-            block.terminator,
-            terminal_psi::Terminator::EliminateEmpty { .. }
-        )
+    let placed_transfers = module.is_some_and(|module| {
+        machine
+            .operations()
+            .any(|operation| placed::needs_custody(module, operation))
     });
+    let observe_copyable = placed_transfers
+        || machine.blocks.iter().any(|block| {
+            matches!(
+                block.terminator,
+                terminal_psi::Terminator::EliminateEmpty { .. }
+            )
+        });
     let mut roots = Vec::with_capacity(machine.structural_places.len());
     let mut copyable_owned_roots = IdSet::new();
     for place in &machine.structural_places {
@@ -396,22 +418,23 @@ pub(super) fn walk(
         // A shared descriptor may be copied, but releasing one copy
         // still vacates its own storage region.
         let descriptor_region = owned && descriptor_releases.contains(place.id);
-        roots.push(
-            (tracked || observe_copyable || descriptor_region).then_some(Root {
-                structural_type: ty,
-                owned,
-                affine: tracked,
-                multiplicity,
-                whole_restoration: owned && whole_restoration[roots.len()],
-                decomposition: if owned {
-                    std::mem::take(&mut qualified[roots.len()])
-                } else {
-                    Decomposition::QualifiedRoot
-                },
-                parameter,
-                exclusive,
-            }),
-        );
+        let retirement_region =
+            copyable_owned_roots.contains(place.id) && explicit_retirements.contains(place.id);
+        let needs_region = tracked || observe_copyable || descriptor_region || retirement_region;
+        roots.push(needs_region.then_some(Root {
+            structural_type: ty,
+            owned,
+            affine: tracked,
+            multiplicity,
+            whole_restoration: owned && whole_restoration[roots.len()],
+            decomposition: if owned {
+                std::mem::take(&mut qualified[roots.len()])
+            } else {
+                Decomposition::QualifiedRoot
+            },
+            parameter,
+            exclusive,
+        }));
     }
     // Prepare disposition facts for the actual affine type family once,
     // before transfer replay. Consumers read the completed dense rows; they
@@ -517,18 +540,20 @@ pub(super) fn walk(
     if first >= machine.blocks.len() {
         return Err(Error::malformed("entry block is outside the machine"));
     }
-    let needs_backing = roots.iter().flatten().any(|root| {
-        terminal_psi::structural_type_contains_reference_by(
-            |id| types.iter().find(|declaration| declaration.id == id),
-            root.structural_type,
-        )
-    }) || machine.operations().any(|operation| {
-        matches!(
-            &operation.kind,
-            terminal_psi::OperationKind::MoveStructuralField { path, .. }
-                if path.contains(&StructuralPathSegment::Referent)
-        )
-    });
+    let needs_backing = placed_transfers
+        || roots.iter().flatten().any(|root| {
+            terminal_psi::structural_type_contains_reference_by(
+                |id| types.iter().find(|declaration| declaration.id == id),
+                root.structural_type,
+            )
+        })
+        || machine.operations().any(|operation| {
+            matches!(
+                &operation.kind,
+                terminal_psi::OperationKind::MoveStructuralField { path, .. }
+                    if path.contains(&StructuralPathSegment::Referent)
+            )
+        });
     // The active case determines which payload needs cleanup, even when
     // the type contains no references. Ordinary type-wide cleanup needs no
     // additional flow. Captured homes and reference backing remain separate.
@@ -609,7 +634,7 @@ pub(super) fn walk(
         let graph = reference_graph
             .find(machine.id)
             .ok_or(Error::malformed("reference storage lost its machine graph"))?;
-        reference_backing_uses(types, graph, references, reference_candidates)?
+        reference_backing_uses(machine, types, graph, references, reference_candidates)?
     } else {
         Default::default()
     };
@@ -663,6 +688,8 @@ pub(super) fn walk(
         compute_must_execute_completion_effect(machine, first)?
     };
     let mut analysis = Analysis {
+        placed_transfers,
+        resolving_formations: Vec::new(),
         module,
         fences: walks.map(MachineAffine::fences),
         types,

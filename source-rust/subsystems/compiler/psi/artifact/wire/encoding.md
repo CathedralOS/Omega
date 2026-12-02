@@ -1298,7 +1298,10 @@ narrowing of two `i16x8` inputs to `u8x16` (21), byte equality mask over 16
 bytes (22), signed byte greater-than mask over 16 bytes (23), bitwise
 128-bit and over 16 bytes (24), bitwise 128-bit and over `u32x4` (25),
 bitwise 128-bit and-not (`!mask & value`) over `u32x4` (26), bitwise 128-bit
-xor over `u32x4` (27), or bitwise 128-bit or over `u32x4` (28).
+xor over `u32x4` (27), bitwise 128-bit or over `u32x4` (28), interleave low
+32-bit lanes over `u32x4` (29), interleave high 32-bit lanes over `u32x4`
+(30), interleave low 64-bit halves over `u32x4` (31), or interleave high
+64-bit halves over `u32x4` (32).
 A shuffle encodes eight index bytes in result order. Indices 0 through 7
 select from the left input and indices 8 through 15 select from the right.
 Tag 143 selects arithmetic right shift of `i16x8` (0, followed by a count byte
@@ -1314,8 +1317,9 @@ SoA-to-AoS interleave (13), 4-byte widening with horizontal duplication to
 count byte from 0 through 31), low 4-word widening of `i16x8` to `i32x4` (16),
 high 4-word widening of `i16x8` to `i32x4` (17), 4-channel 8-lane SoA-to-AoS
 interleave (18), 16-byte sign-bit movemask to `[u32; 1]` (19), logical left
-shift of `u32x4` (20, followed by a count byte from 0 through 31), or logical
-right shift of `u32x4` (21, followed by a count byte from 0 through 31).
+shift of `u32x4` (20, followed by a count byte from 0 through 31), logical
+right shift of `u32x4` (21, followed by a count byte from 0 through 31), or
+16-byte little-endian load to `u32x4` (22).
 
 An element descriptor source in tags 81 and 92 is encoded as the existing
 nonzero place ID when selecting a whole descriptor. A zero `u64` introduces
@@ -1571,6 +1575,17 @@ as its result type, independently projected exact nominal owner and callable
 identity. Receiving joins that coordinate to both identities; matching a
 profile's shape does not identify its issuer. Source proof/admission authenticates
 the projection itself; these consistency joins do not replace it.
+
+Section 15 field plans encode each accessor as a boundary id and a `u8`
+operation (0 read, 1 take, 2 write, 3 swap). The validated placement's
+Stable scalar field (tag 1) carries its `u16` transfer width, two operation
+bytes and exposure. Bit 0 of the first byte grants read and bit 1 grants
+take. Bit 0 of the second grants write and bit 1 grants swap. A repeated
+region (tag 5) keeps separate read and take Booleans followed by that same
+write/swap byte. Higher bits reject. Only Stable regions admit swap, and
+External regions cannot grant both read and take. Existing scalar read/write
+and region read/take/write decisions retain their original bytes.
+
 Lifecycle plans retain every represented schema field in normalized access-slot
 order, including inaccessible fields. Erased and zero-byte children stay in
 semantic custody but have no image entry; field-view accessors are not the
@@ -2461,9 +2476,10 @@ A present domain access policy carries the complete runtime schema image,
 optional issuance callers, counted reader and writer rules, observations and
 service reach. Each rule retains its exact schema region and optional structural
 path. A caller retains its required flag, three description byte strings and
-establishment route. An observation retains its presence, model (stable,
-external or atomic), full read/take/write/atomic permissions and exported or
-binding-private exposure. These saved rules participate in the same canonical
+establishment route. An observation retains its presence, model, permissions
+and exported or binding-private exposure. Domain tags 0 and 3 both denote
+Stable. Tag 3 also grants swap. The following read, take and write bytes remain
+Booleans in this record. Tags 1 and 2 denote External and Atomic respectively. These saved rules participate in the same canonical
 domain encoding for artifact transport and downstream identity checks; receiving
 cannot replace a missing rule or source identity with permission.
 

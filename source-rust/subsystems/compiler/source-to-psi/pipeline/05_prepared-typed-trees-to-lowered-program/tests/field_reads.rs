@@ -286,12 +286,12 @@ machine inspect<'outer, 'inside>(socket: @'outer Socket<'inside>) -> u8 {
     let packed: Reader<'outer> = pack::<Socket<'inside>>(socket, 42u8);
     packed.tag
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let file: File = File { byte: 17u8 };
     let socket: Socket = Socket { file: @file };
     transition inspect(@socket) == 42u8 { true -> done(), false -> wrong() }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }";
     Program::of(source).judged(|_| {}).accepted();
     let wrong = source.replace("let packed: Reader<'outer>", "let packed: Reader<'inside>");
@@ -315,12 +315,12 @@ machine inspect<'outer, 'inside>(socket: @'outer Socket<'inside>) -> u8 {
     let packed: Reader<'outer> = Reader { state: [held, held], tag: 42u8 };
     packed.tag
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let file: File = File { byte: 17u8 };
     let socket: Socket = Socket { file: @file };
     transition inspect(@socket) == 42u8 { true -> done(), false -> wrong() }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }";
     Program::of(source).judged(|_| {}).accepted();
     for (from, to, reason) in [
@@ -402,12 +402,12 @@ fn a_branch_reads_plain_array_metadata_without_opening_the_witness() {
         r"
 data File { byte: u8; }
 data Pair<'a, some S> { state: @'a S; tag: [u8; 2]; }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let file: File = File { byte: 17u8 };
     let p: Pair = Pair { state: @file, tag: [11u8, 42u8] };
     transition p.tag[1] == 42u8 { true -> done(), false -> wrong() }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }",
     );
     assert!(
@@ -435,7 +435,7 @@ machine keep<'a>(p: @Pair<'a>, other: @Pair<'a>) -> Pair<'a> {
     Pair { left: p.left, spare_left: p.spare_left,
            right: p.right, spare_right: p.spare_right, tag: p.tag }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let file: File = File { marker: 17u8 };
     let socket: Socket = Socket { port: 80u64, marker: 42u8 };
     let left: Pair = Pair { left: @file, spare_left: @file, right: @socket, spare_right: @socket, tag: 17u8 };
@@ -444,7 +444,7 @@ machine main() crashes Trap {
     let b: Pair = keep(@right, @left);
     transition a.tag == 17u8 && b.tag == 42u8 { true -> done(), false -> wrong() }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }";
     Program::of(source).judged(|_| {}).accepted();
 

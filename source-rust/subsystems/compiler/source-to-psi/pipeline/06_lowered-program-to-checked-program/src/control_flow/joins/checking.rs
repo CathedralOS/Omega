@@ -331,6 +331,7 @@ pub(crate) fn check<'a>(
             Ok(())
         };
 
+        let mut shared_pool: Option<crate::KnowledgeIndexPool<'_>> = None;
         if worker_budget::current_workers() > 1 && parallel_items.len() >= PARALLEL_JOIN_THRESHOLD {
             let mut weakenable_targets: Vec<BlockId> = parallel_items
                 .iter()
@@ -355,6 +356,7 @@ pub(crate) fn check<'a>(
             let machine_id = machine.id;
             let unreached = machine.unreached;
             let verified_arrivals = &machine.plan.verified_arrivals;
+            let pool = shared_pool.insert(crate::KnowledgeIndexPool::new(graph, tables)?);
             type ItemOutcome = (
                 usize,
                 usize,
@@ -368,59 +370,52 @@ pub(crate) fn check<'a>(
             let item_results: Vec<Option<ItemOutcome>> = parallel_items
                 .into_par_iter()
                 .with_max_len(1)
-                .map_init(
-                    || None::<crate::KnowledgeIndex<'_>>,
-                    |local_knowledge, item| {
-                        if let Some(flag) = flag_for(item.target)
-                            && flag.load(Ordering::Relaxed)
-                        {
-                            return None;
-                        }
-                        let mut local_activity = crate::ProofSearchActivity::default();
-                        let mut local_counterexamples = Vec::new();
-                        let verdict = item.formed.and_then(|goal| {
-                            let knowledge = match local_knowledge {
-                                Some(index) => index,
-                                None => local_knowledge
-                                    .insert(crate::KnowledgeIndex::new(graph, tables)?),
-                            };
-                            crate::decide_indexed_with_arrivals(
-                                context,
-                                graph,
-                                tables,
-                                knowledge,
-                                machine_id,
-                                item.obligation,
-                                item.point,
-                                goal,
-                                unreached,
-                                verified_arrivals,
-                                item.slot,
-                                disposition,
-                                &mut local_activity,
-                                want_counterexamples.then_some(&mut local_counterexamples),
-                                want_diagnose && !item.target_can_weaken,
-                            )
-                            .map(from_outcome)
-                        });
-                        if verdict.is_err()
-                            && item.target_can_weaken
-                            && let Some(flag) = flag_for(item.target)
-                        {
-                            flag.store(true, Ordering::Relaxed);
-                        }
-                        Some((
-                            item.slot,
-                            item.index,
+                .map(|item| {
+                    if let Some(flag) = flag_for(item.target)
+                        && flag.load(Ordering::Relaxed)
+                    {
+                        return None;
+                    }
+                    let mut local_activity = crate::ProofSearchActivity::default();
+                    let mut local_counterexamples = Vec::new();
+                    let verdict = item.formed.and_then(|goal| {
+                        let mut knowledge = pool.checkout();
+                        crate::decide_indexed_with_arrivals(
+                            context,
+                            graph,
+                            tables,
+                            &mut knowledge,
+                            machine_id,
                             item.obligation,
-                            item.target,
-                            item.target_can_weaken,
-                            verdict,
-                            local_activity,
-                            local_counterexamples,
-                        ))
-                    },
-                )
+                            item.point,
+                            goal,
+                            unreached,
+                            verified_arrivals,
+                            item.slot,
+                            disposition,
+                            &mut local_activity,
+                            want_counterexamples.then_some(&mut local_counterexamples),
+                            want_diagnose && !item.target_can_weaken,
+                        )
+                        .map(from_outcome)
+                    });
+                    if verdict.is_err()
+                        && item.target_can_weaken
+                        && let Some(flag) = flag_for(item.target)
+                    {
+                        flag.store(true, Ordering::Relaxed);
+                    }
+                    Some((
+                        item.slot,
+                        item.index,
+                        item.obligation,
+                        item.target,
+                        item.target_can_weaken,
+                        verdict,
+                        local_activity,
+                        local_counterexamples,
+                    ))
+                })
                 .collect();
             for (
                 slot,
@@ -461,9 +456,11 @@ pub(crate) fn check<'a>(
                     let mut certify = |goal| {
                         let knowledge = match &mut knowledge {
                             Some(index) => index,
-                            None => {
-                                knowledge.insert(crate::KnowledgeIndex::new(machine.graph, tables)?)
-                            }
+                            None => match &shared_pool {
+                                Some(pool) => knowledge.insert(pool.checkout_owned()),
+                                None => knowledge
+                                    .insert(crate::KnowledgeIndex::new(machine.graph, tables)?),
+                            },
                         };
                         crate::decide_indexed_with_arrivals(
                             machine.context,

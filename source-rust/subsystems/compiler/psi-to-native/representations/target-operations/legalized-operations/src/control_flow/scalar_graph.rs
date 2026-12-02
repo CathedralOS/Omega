@@ -393,10 +393,21 @@ impl LegalizedScalarInstruction {
                 }
             }
             LegalizedScalarInstructionKind::AccessorScalarAccess {
-                operand, indices, ..
+                transfer, indices, ..
             } => {
-                if let Some(value) = operand {
-                    visit(*value);
+                match transfer {
+                    target_vocabulary::storage::AccessorTransfer::Scalar {
+                        replacement: Some(value),
+                    } => visit(*value),
+                    target_vocabulary::storage::AccessorTransfer::Structural {
+                        replacement: Some((_, selectors)),
+                        ..
+                    } => {
+                        selectors
+                            .iter()
+                            .for_each(|index| visit(index.operand.value));
+                    }
+                    _ => {}
                 }
                 indices.iter().for_each(|index| visit(index.operand.value));
             }
@@ -643,7 +654,11 @@ pub enum LegalizedScalarInstructionKind {
         realization: target_vocabulary::AccessorScalarAccessRealization,
         location: terminal_psi::StructuralArgument,
         indices: Vec<LegalizedRuntimeIndexOperand>,
-        operand: Option<ValueId>,
+        transfer: target_vocabulary::storage::AccessorTransfer<
+            ValueId,
+            LegalizedRuntimeIndexOperand,
+            terminal_psi::StructuralOperationResult,
+        >,
     },
     AtomicFence {
         ordering: terminal_psi::FenceOrdering,
@@ -1145,6 +1160,12 @@ impl LegalizedScalarInstructionKind {
             | Self::ByteSequenceSubslice { result, .. }
             | Self::EstablishElementView { result, .. }
             | Self::ElementViewSubslice { result, .. } => Some(result),
+            Self::AccessorScalarAccess { transfer, .. } => match transfer {
+                target_vocabulary::storage::AccessorTransfer::Structural { displaced, .. } => {
+                    displaced.as_ref()
+                }
+                target_vocabulary::storage::AccessorTransfer::Scalar { .. } => None,
+            },
             Self::StaticInterrupt { result, .. } => result.as_ref(),
             Self::Call(call) => call.structural_result.as_ref(),
             Self::AtomicAccess { outcome, .. } => outcome.as_ref().map(|(result, _)| result),
@@ -1166,7 +1187,6 @@ impl LegalizedScalarInstructionKind {
             | Self::GlobalDescriptorTable { .. }
             | Self::RegisterAccess { .. }
             | Self::AtomicFence { .. }
-            | Self::AccessorScalarAccess { .. }
             | Self::IeeeFloatCompare { .. }
             | Self::NearestIeeeFloatArithmetic { .. }
             | Self::ReleaseReference { .. }

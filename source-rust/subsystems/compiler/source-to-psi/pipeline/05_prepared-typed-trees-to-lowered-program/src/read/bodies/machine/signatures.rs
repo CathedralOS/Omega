@@ -385,14 +385,40 @@ impl<'t> Program<'t> {
             || matches!(reading, Reading::Applied(_)) && self.unapplied_map_body(symbol))
             && let Some((owner, requirement)) = self.conformer_requirement(id, machine)?
         {
-            let (arguments, sources) = self.conformer_value_bindings(id, machine, requirement)?;
+            let rigid_map_member = self.rigid
+                && matches!(reading, Reading::Applied(_))
+                && self.unapplied_map_body(symbol);
+            let (arguments, sources) = if rigid_map_member {
+                (Vec::new(), Vec::new())
+            } else {
+                self.conformer_value_bindings(id, machine, requirement)?
+            };
             // The requirement's clauses name the rows of this member's
             // implementation, as the member's own clauses do.
             let (routed, routed_names) =
                 self.with_member_conformance(machine.symbol, |program| {
                     program.with_boundary_provider_requirement(requirement.symbol, |program| {
                         program.with_conformer_source_scope(sources, |program| {
-                            program.requirement_signature(id, requirement, &arguments)
+                            if rigid_map_member {
+                                let outer_view =
+                                    program.signature_view_owner.replace(machine.symbol);
+                                let read = program.with_method_parameters(
+                                    id,
+                                    machine,
+                                    requirement,
+                                    |program| {
+                                        program.applied_requirement_signature(
+                                            id,
+                                            requirement,
+                                            RequirementValues::Rigid,
+                                        )
+                                    },
+                                );
+                                program.signature_view_owner = outer_view;
+                                read
+                            } else {
+                                program.requirement_signature(id, requirement, &arguments)
+                            }
                         })
                     })
                 })?;

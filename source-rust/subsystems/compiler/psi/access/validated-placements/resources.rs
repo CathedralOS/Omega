@@ -265,12 +265,13 @@ pub(crate) mod resource_compatibility {
         }
         for region in &plan.access.field_regions {
             if region.observation == crate::ObservationModel::Stable {
+                let (read, write) = region.permissions.ordinary().supply_requirements();
                 require_stable_region_supply(
                     profile,
                     region.byte_offset,
                     region.byte_length,
-                    region.permissions.read,
-                    region.permissions.write,
+                    read,
+                    write,
                     &plan.reach,
                     &format!("stable structural field `{}`", region.field),
                 )?;
@@ -339,11 +340,11 @@ pub(crate) mod resource_compatibility {
             }
             FieldAccess::Stable {
                 transfer_width_bits,
-                read,
-                write,
+                operations,
                 ..
             } => {
-                if !region.stable.permits(*read, *write) {
+                let (read, write) = operations.supply_requirements();
+                if !region.stable.permits(read, write) {
                     return Err(AccessPlanDiagnostic(format!(
                         "field `{field}` requests Stable read={read} write={write}, but its resource region does not supply them"
                     )));

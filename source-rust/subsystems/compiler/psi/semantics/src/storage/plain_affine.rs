@@ -85,6 +85,8 @@ impl Unavailable {
 pub enum Error {
     /// A supported ownership check found unavailable storage at an exact site.
     Unavailable(Unavailable),
+    /// A store would discard an occupied linear value.
+    LinearReplacement(OperationId),
     /// A linear value is still live where a normal edge ends its storage, or
     /// is live on only some of the paths that meet at a join. ownership.md:
     /// "Every normal path accounts for each live linear obligation by
@@ -129,7 +131,7 @@ impl Error {
     /// machine or guessing a neighboring source construct.
     fn at(self, at: Site) -> Self {
         match self {
-            Self::Unavailable(unavailable) => Self::Unavailable(unavailable),
+            error @ (Self::Unavailable(_) | Self::LinearReplacement(_)) => error,
             Self::Unconsumed {
                 place,
                 at_join,
@@ -164,11 +166,16 @@ impl Error {
     pub const fn site(&self) -> Option<Site> {
         match self {
             Self::Unavailable(unavailable) => Some(unavailable.site),
+            Self::LinearReplacement(operation) => Some(Site::Operation(*operation)),
             Self::Unconsumed { site, .. }
             | Self::MissingActiveCase { site, .. }
             | Self::Unsupported { site, .. }
             | Self::Malformed { site, .. } => *site,
         }
+    }
+
+    pub const fn linear_replacement_message() -> &'static str {
+        "whole-value replacement cannot implicitly discard a linear value"
     }
 
     pub const fn missing_active_case_message() -> &'static str {
@@ -370,10 +377,14 @@ type BackingPath = (PlaceId, Vec<StructuralPathSegment>);
 
 enum WindowBacking {
     Exact(BackingPath),
+    /// Every active origin addresses a placed extent outside this frame.
+    Resident,
     Alternatives(Vec<BackingPath>),
 }
 
 struct Analysis<'a> {
+    placed_transfers: bool,
+    resolving_formations: Vec<OperationId>,
     module: Option<&'a terminal_psi::TerminalModule>,
     /// The call fences of `module`; `None` exactly when `module` is.
     fences: Option<&'a fences::CallFences<'a>>,
@@ -407,6 +418,7 @@ mod analysis_operations;
 mod entry;
 mod liveness;
 mod permissions;
+mod placed;
 mod regions;
 mod walk;
 

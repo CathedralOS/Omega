@@ -974,6 +974,10 @@ pub(crate) fn affine_refusal(
     };
     let (reason, detail) = match error {
         Error::Unavailable(unavailable) => (RefusalReason::Unestablished, unavailable.message()),
+        Error::LinearReplacement(_) => (
+            RefusalReason::Violation,
+            Error::linear_replacement_message(),
+        ),
         Error::Unconsumed { at_join, .. } => {
             (RefusalReason::Violation, Error::unconsumed_message(at_join))
         }

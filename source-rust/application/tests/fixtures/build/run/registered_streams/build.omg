@@ -1,17 +1,27 @@
+use {omega}/build/dependency.omg;
 use {omega}/language/core/external_binding.omg as native;
 use main.omg as app;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "registered_streams" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let allowed: [BoundaryServiceReference; 0] = [];
+    _ = |dependency|::add(builder, system, @allowed[..]);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
-    Build::bind_native::<|app|::Streams::read>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 0 });
-    Build::bind_native::<|app|::Streams::write>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 1 });
-    Build::bind_native::<|app|::Streams::read>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 63 });
-    Build::bind_native::<|app|::Streams::write>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 64 });
+    Build::select_provider::<|app|::Streams, |app|::LinuxX86StreamsProvider>(builder, linux_x86_64);
+    Build::bind_native::<|app|::LinuxX86Streams::read>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 0 });
+    Build::bind_native::<|app|::LinuxX86Streams::write>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 1 });
+    Build::select_provider::<|app|::Streams, |app|::LinuxArm64StreamsProvider>(builder, linux_arm64);
+    Build::bind_native::<|app|::LinuxArm64Streams::read>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 63 });
+    Build::bind_native::<|app|::LinuxArm64Streams::write>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 64 });
 
-    _ = builder.tests.group::<|app|::Checks::empty_input>();
+    let empty: TestGroup = builder.tests.group::<|app|::Checks::empty_input>();
+    Build::select_provider::<|app|::Streams, |app|::LinuxX86StreamsProvider>(builder, linux_x86_64, empty);
+    Build::select_provider::<|app|::Streams, |app|::LinuxArm64StreamsProvider>(builder, linux_arm64, empty);
     let echo: TestGroup = builder.tests.group::<|app|::Checks::echo>();
+    Build::select_provider::<|app|::Streams, |app|::LinuxX86StreamsProvider>(builder, linux_x86_64, echo);
+    Build::select_provider::<|app|::Streams, |app|::LinuxArm64StreamsProvider>(builder, linux_arm64, echo);
     let mutable bytes: [u8; 2] = [57, 57];
     TestGroup::stdin(echo, @bytes[..]);
     bytes[0] = 52;

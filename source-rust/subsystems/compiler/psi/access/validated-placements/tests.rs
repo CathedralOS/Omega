@@ -197,3 +197,83 @@ fn field_keys_reject_cross_layout_and_out_of_cardinality_use() {
         .expect_err("out-of-cardinality key must reject");
     assert!(error.0.contains("outside the schema cardinality"));
 }
+
+#[test]
+fn stable_transfer_permissions_survive_placement_and_require_mutable_backing() {
+    let layout = layout_report(
+        vec![layout_field_entry(
+            "slot",
+            LayoutPlacementReport::At { offset: 0 },
+        )],
+        None,
+        Some(8),
+        8,
+    );
+    let mut commitments = std::collections::BTreeSet::new();
+    for is_region in [false, true] {
+        for (take, swap) in [(true, false), (false, true), (true, true)] {
+            let operations = StablePermissions {
+                take,
+                swap,
+                ..Default::default()
+            };
+            let field = if is_region {
+                FieldAccess::Region {
+                    byte_length: 8,
+                    byte_alignment: 8,
+                    transfer_width_bits: 64,
+                    observation: ObservationModel::Stable,
+                    permissions: operations.into(),
+                    exposure: AccessExposure::Exported,
+                }
+            } else {
+                FieldAccess::Stable {
+                    transfer_width_bits: 64,
+                    operations,
+                    exposure: AccessExposure::Exported,
+                }
+            };
+            let issued = validate_placement(
+                layout.clone(),
+                access_plan(&layout, &[("slot", field.clone())]),
+                uart_reach(),
+            )
+            .unwrap();
+            let snapshot = issued.snapshot();
+            assert_eq!(snapshot.access, vec![field]);
+            let restored = snapshot.validate().unwrap();
+            assert_eq!(
+                issued.content_interpretation(),
+                restored.content_interpretation()
+            );
+            assert!(commitments.insert(restored.content_interpretation().commitment()));
+            for supply in [
+                StableCapability::Read,
+                StableCapability::Write,
+                StableCapability::ReadWrite,
+            ] {
+                let mut profile = uart_resource_profile_data(8, &uart_reach());
+                profile.regions[0].stable = supply;
+                let granted = validate_resource_profile(profile, 8).unwrap();
+                assert_eq!(
+                    validate_access_resources(&restored, &granted).is_ok(),
+                    supply == StableCapability::ReadWrite
+                );
+            }
+        }
+    }
+    let external_swap = FieldAccess::Region {
+        byte_length: 8,
+        byte_alignment: 8,
+        transfer_width_bits: 64,
+        observation: ObservationModel::External,
+        permissions: AccessPermissions {
+            swap: true,
+            ..Default::default()
+        },
+        exposure: AccessExposure::Exported,
+    };
+    assert!(
+        validate_access_fields(access_plan(&layout, &[("slot", external_swap)]), &layout).is_err()
+    );
+}

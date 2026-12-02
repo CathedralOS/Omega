@@ -146,8 +146,20 @@ fn an_adapter_observes_returned_values_and_mutated_fields_across_both_engines() 
         return;
     };
     let target = host.target_name();
-    let (binding, write_sig, write_call) = match host {
+    let (
+        build_imports,
+        build_deps,
+        calling_imports,
+        calling_clause,
+        binding,
+        write_sig,
+        write_call,
+    ) = match host {
         target::TargetProfile::WindowsX64 | target::TargetProfile::WindowsArm64 => (
+            "",
+            "",
+            "",
+            "",
             format!(
                 r#"Build::bind_native::<|app|::Out::write>(builder, {target},
         |native|::ForeignBinding::DllImport {{ import: |native|::DllImport::PeByName {{ library: "msvcrt.dll", export: "_write" }} }});"#
@@ -156,6 +168,13 @@ fn an_adapter_observes_returned_values_and_mutated_fields_across_both_engines() 
             "let _: i32 = Out::write(1, @value, 1u32);",
         ),
         target::TargetProfile::LinuxX64 => (
+            "use {omega}/build/dependency.omg;\n",
+            r#"    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let allowed: [BoundaryServiceReference; 0] = [];
+    _ = |dependency|::add(builder, system, @allowed[..]);
+"#,
+            "use {system}/calling.omg as abi;\nuse {system}/posix_byte_view_calling.omg as byte_views;\n",
+            ": |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling>",
             format!(
                 r#"Build::bind_native::<|app|::Out::write>(builder, {target}, |native|::ForeignBinding::Syscall {{ number: 1 }});"#
             ),
@@ -163,6 +182,13 @@ fn an_adapter_observes_returned_values_and_mutated_fields_across_both_engines() 
             "let _: i64 = Out::write(1, @value, 1u64);",
         ),
         target::TargetProfile::LinuxArm64 => (
+            "use {omega}/build/dependency.omg;\n",
+            r#"    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let allowed: [BoundaryServiceReference; 0] = [];
+    _ = |dependency|::add(builder, system, @allowed[..]);
+"#,
+            "use {system}/calling.omg as abi;\nuse {system}/posix_byte_view_calling.omg as byte_views;\n",
+            ": |abi|::Calling<|byte_views|::LinuxArm64ByteViewCalling>",
             format!(
                 r#"Build::bind_native::<|app|::Out::write>(builder, {target}, |native|::ForeignBinding::Syscall {{ number: 64 }});"#
             ),
@@ -173,11 +199,11 @@ fn an_adapter_observes_returned_values_and_mutated_fields_across_both_engines() 
     };
     let build = format!(
         r#"use main.omg as app;
-use {{omega}}/language/core/external_binding.omg as native;
+{build_imports}use {{omega}}/language/core/external_binding.omg as native;
 
 machine build(builder: @mutable BuildPlan) {{
     builder.product = BuildProduct::Application {{ name: "observed_value_and_field" }};
-    Build::bind(builder, {target}::ProgramEntry, |app|::main);
+{build_deps}    Build::bind(builder, {target}::ProgramEntry, |app|::main);
     {binding}
     let group: TestGroup = builder.tests.group::<|app|::Checks::compute, observe_value_and_field>();
     TestGroup::expect(group, TestOutput::Stdout, "AB");
@@ -185,8 +211,8 @@ machine build(builder: @mutable BuildPlan) {{
     );
     let product = format!(
         r#"use {{omega}}/language/core/process_authority.omg;
-
-boundary trait Out {{
+{calling_imports}
+boundary trait Out{calling_clause} {{
     {write_sig} reaches |process_authority|::StandardOutput;
 }}
 

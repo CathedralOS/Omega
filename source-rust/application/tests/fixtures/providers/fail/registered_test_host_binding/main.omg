@@ -1,8 +1,11 @@
-boundary trait HostProcessId {
+use {system}/calling.omg as abi;
+use {system}/posix_byte_view_calling.omg as byte_views;
+
+boundary trait HostProcessId: |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling> {
     machine get() -> i32 reaches none;
 }
 
-boundary trait HostFile {
+boundary trait HostFile: |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling> {
     machine resize(fd: i32, length: i64) -> i32 reaches none;
 }
 

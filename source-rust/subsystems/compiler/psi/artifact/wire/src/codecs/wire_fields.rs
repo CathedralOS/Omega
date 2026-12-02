@@ -231,6 +231,10 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
             BitAndNotU32x4 => writer.u8(26),
             BitXorU32x4 => writer.u8(27),
             BitOrU32x4 => writer.u8(28),
+            UnpackLowDoublewordsU32x4 => writer.u8(29),
+            UnpackHighDoublewordsU32x4 => writer.u8(30),
+            UnpackLowQuadwordsU32x4 => writer.u8(31),
+            UnpackHighQuadwordsU32x4 => writer.u8(32),
         }
         Ok(())
     }
@@ -276,6 +280,10 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
             26 => BitAndNotU32x4,
             27 => BitXorU32x4,
             28 => BitOrU32x4,
+            29 => UnpackLowDoublewordsU32x4,
+            30 => UnpackHighDoublewordsU32x4,
+            31 => UnpackLowQuadwordsU32x4,
+            32 => UnpackHighQuadwordsU32x4,
             tag => return Err(CodecError::InvalidTag("PackedIntegerBinaryOperation", tag)),
         })
     }
@@ -326,6 +334,7 @@ impl Field<semantic_vocabulary::PackedIntegerUnaryOperation> for PackedIntegerUn
                 writer.u8(21);
                 writer.u8(*count);
             }
+            LoadLeU32x4 => writer.u8(22),
         }
         Ok(())
     }
@@ -396,6 +405,7 @@ impl Field<semantic_vocabulary::PackedIntegerUnaryOperation> for PackedIntegerUn
                 }
                 ShiftRightLogicalU32x4 { count }
             }
+            22 => LoadLeU32x4,
             tag => return Err(CodecError::InvalidTag("PackedIntegerUnaryOperation", tag)),
         })
     }

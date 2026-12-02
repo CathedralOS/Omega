@@ -412,8 +412,8 @@ fn routes(machine: &TerminalMachine) -> Vec<(String, Vec<Option<ValueId>>)> {
 #[test]
 fn routes_are_kept_per_cause_whatever_order_they_are_written_in() {
     let program = Program::of(
-        "machine pick(a: u8, b: u8) -> u8 crashes Abort b == 0 crashes Trap { a } \
-         machine swapped(a: u8, b: u8) -> u8 crashes Trap crashes Abort b == 0 { a } \
+        "machine pick(a: u8, b: u8) -> u8 crashes? Abort b == 0 crashes? Trap { a } \
+         machine swapped(a: u8, b: u8) -> u8 crashes? Trap crashes? Abort b == 0 { a } \
          machine never(a: u8, b: u8) -> u8 { a }",
     );
     let lowered = program.lower();
@@ -438,18 +438,18 @@ fn routes_are_kept_per_cause_whatever_order_they_are_written_in() {
 
 fn generic(ceiling: &str) -> Program {
     Program::of(&format!(
-        "machine keep<T>(value: T, count: u8) -> T crashes Trap count == 0 {{ value }} \
+        "machine keep<T>(value: T, count: u8) -> T crashes? Trap count == 0 {{ value }} \
          machine run(x: u8, n: u8) -> u8 {ceiling} {{ keep::<u8>(x, n) }}"
     ))
 }
 
 /// `keep::<u8>(x, n)` calls the `u8` instance of `keep`, which keeps the
 /// route its declaration wrote over its own second formal, and passes `x`
-/// and `n` in that order. `run` must cover the route: `crashes Trap`
-/// does, and `crashes none` is rejected at the call.
+/// and `n` in that order. `run` must cover the route: `crashes? Trap`
+/// does, and omitting `crashes?` is rejected at the call.
 #[test]
 fn a_generic_instance_keeps_the_route_of_its_declaration() {
-    let program = generic("crashes Trap");
+    let program = generic("crashes? Trap");
     let lowered = program.lower();
     let run = lowered.machine("run");
     let [(_, call)] = lowered.operations("run")[..] else {
@@ -475,7 +475,7 @@ fn a_generic_instance_keeps_the_route_of_its_declaration() {
     );
     program.judged(|_| {}).accepted();
 
-    let uncovered = generic("crashes none").judged(|_| {}).rejected();
+    let uncovered = generic("").judged(|_| {}).rejected();
     assert_eq!(
         uncovered.unproved,
         ["CrashCoverage { site: Operation(OperationId(1)), cause: Trap }"],
@@ -485,7 +485,7 @@ fn a_generic_instance_keeps_the_route_of_its_declaration() {
 
 fn member(route: &str) -> Program {
     Program::of(&format!(
-        "trait Step {{ machine next(v: u8) -> u8; }} \
+        "trait Step {{ machine next(v: u8) -> u8 {route}; }} \
          machine risky(v: u8) -> u8 {route} {{ v }} \
          Local satisfies Step {{ Step::next = risky; }} \
          machine use_step<const E: Step>(n: u8) -> u8 {{ E::next(n) }} \
@@ -493,15 +493,15 @@ fn member(route: &str) -> Program {
     ))
 }
 
-/// `outer` promises `crashes none` and reaches `risky` only through the
+/// `outer` promises no crash routes and reaches `risky` only through the
 /// conformance `Local` supplies for `Step::next`. Without a route on
-/// `risky` the program is accepted; with `crashes Trap v == 0` the
+/// `risky` the program is accepted; with `crashes? Trap v == 0` the
 /// selected member may trap on `outer`'s own argument, and the call is
 /// rejected.
 #[test]
 fn a_conformance_member_brings_the_route_of_the_machine_it_selects() {
     member("").judged(|_| {}).accepted();
-    let routed = member("crashes Trap v == 0").judged(|_| {}).rejected();
+    let routed = member("crashes? Trap v == 0").judged(|_| {}).rejected();
     assert_eq!(
         routed.unproved,
         ["CrashCoverage { site: Operation(OperationId(1)), cause: Trap }"],

@@ -64,6 +64,9 @@ impl ObservationDemand {
     }
 
     pub fn from_stored_permissions(tag: u8, flags: AccessPermissions) -> Option<Self> {
+        if flags.swap {
+            return None;
+        }
         match tag {
             0 | 3 if !flags.atomic.any() => Some(Self::Stable {
                 read: flags.read,

@@ -49,11 +49,8 @@ impl TerminalExecution<'_> {
         let operation = match kind {
             TerminalAccessorKind::Read => AccessOperation::Read,
             TerminalAccessorKind::Write => AccessOperation::Write,
-            TerminalAccessorKind::Take => {
-                return Err(TerminalInterpretError::UnsupportedSemanticVariant(
-                    "resident take requires partial custody transfer",
-                ));
-            }
+            TerminalAccessorKind::Take => AccessOperation::Take,
+            TerminalAccessorKind::Swap => AccessOperation::Swap,
         };
         let source_borrow = match source_access {
             StructuralAccess::SharedBorrow => BorrowPolarity::Shared,
@@ -97,11 +94,15 @@ impl TerminalExecution<'_> {
         }
         .map_err(|reason| TerminalInterpretError::AccessReference(reason.to_string()))?;
         let descriptor = authorized.descriptor();
-        if matches!(content, ProviderFieldContent::Resident)
+        if (matches!(content, ProviderFieldContent::Resident)
+            || matches!(
+                kind,
+                TerminalAccessorKind::Swap | TerminalAccessorKind::Take
+            ))
             && descriptor.observation() != ObservationModel::Stable
         {
             return Err(TerminalInterpretError::UnsupportedSemanticVariant(
-                "resident scalar events require Stable observation",
+                "resident and ownership-transferring scalar events require Stable observation",
             ));
         }
         let (compatibility, initialized, custody, content_bytes) = match content {
@@ -173,8 +174,8 @@ impl TerminalExecution<'_> {
                 ))?;
         let width = reference_storage_byte_width(scalar).ok_or(malformed())?;
         let write = match (kind, arguments) {
-            (TerminalAccessorKind::Read, []) => None,
-            (TerminalAccessorKind::Write, [value])
+            (TerminalAccessorKind::Read | TerminalAccessorKind::Take, []) => None,
+            (TerminalAccessorKind::Write | TerminalAccessorKind::Swap, [value])
                 if value.scalar_type() == scalar && value.satisfies_field(&value_type) =>
             {
                 Some(value.clone())
@@ -210,7 +211,8 @@ impl TerminalExecution<'_> {
                 sum.checked_add(fragment.width_bits())
             })
             .ok_or(malformed())?;
-        let needs_read = write.is_none() || represented_bits != footprint.length_bytes() * 8;
+        let needs_read =
+            kind != TerminalAccessorKind::Write || represented_bits != footprint.length_bytes() * 8;
         let (allocation, profile, _) = self.provider_storage.live_provider_allocation(&binding)?;
         let actual = super::restrict_allocation_profile_for_access(allocation, profile, &binding)?;
         if descriptor.observation() == ObservationModel::Stable {
@@ -267,30 +269,7 @@ impl TerminalExecution<'_> {
             )?
         };
         let member = layout.entries.first().ok_or(malformed())?.member_identity;
-        let result = if let Some(value) = write.as_ref() {
-            let bits = crate::storage::primitive_storage::encoding::encode(scalar, value.clone())?;
-            let bits = u64::try_from(bits).map_err(|_| {
-                TerminalInterpretError::UnsupportedSemanticVariant(
-                    "resident scalar codec exceeds its 64-bit materialization carrier",
-                )
-            })?;
-            let value = match member {
-                Some(member) => ScalarFieldValue::new_numbered(
-                    entry.field(),
-                    member,
-                    u16::from(width) * 8,
-                    bits,
-                ),
-                None => ScalarFieldValue::new(entry.field(), u16::from(width) * 8, bits),
-            }
-            .map_err(TerminalInterpretError::ValueImage)?;
-            crate::storage_materialization::stage_scalar_field(
-                &layout,
-                &value,
-                ByteOrder::LittleEndian,
-                transfer.bytes_mut(),
-            )
-            .map_err(TerminalInterpretError::ValueImage)?;
+        let result = if kind == TerminalAccessorKind::Write {
             TerminalEffectResult::Unit
         } else {
             let schema = match member {
@@ -319,6 +298,31 @@ impl TerminalExecution<'_> {
             }
             TerminalEffectResult::Scalar(value)
         };
+        if let Some(value) = write.as_ref() {
+            let bits = crate::storage::primitive_storage::encoding::encode(scalar, value.clone())?;
+            let bits = u64::try_from(bits).map_err(|_| {
+                TerminalInterpretError::UnsupportedSemanticVariant(
+                    "resident scalar codec exceeds its 64-bit materialization carrier",
+                )
+            })?;
+            let value = match member {
+                Some(member) => ScalarFieldValue::new_numbered(
+                    entry.field(),
+                    member,
+                    u16::from(width) * 8,
+                    bits,
+                ),
+                None => ScalarFieldValue::new(entry.field(), u16::from(width) * 8, bits),
+            }
+            .map_err(TerminalInterpretError::ValueImage)?;
+            crate::storage_materialization::stage_scalar_field(
+                &layout,
+                &value,
+                ByteOrder::LittleEndian,
+                transfer.bytes_mut(),
+            )
+            .map_err(TerminalInterpretError::ValueImage)?;
+        }
         drop(backing);
         if write.is_some() {
             let ProviderStorageSlot::Live { allocation, .. } = self
