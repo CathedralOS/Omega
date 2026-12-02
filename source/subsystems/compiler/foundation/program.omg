@@ -3970,16 +3970,23 @@ public machine stream_decl_record_batch(
     requires sidx.count < 8191 terminates? {
         let slot: u64 = sidx.count + 1;
         let b: u64 = nh & 8191;
-        let rty: u16 = match d.kind == DECL_MACHINE {
-            true -> resolve_stream_scalar_ty(src, d.ret_type_start, d.ret_type_len),
-            _ -> match d.kind == DECL_DATA {
-                true -> match d.align > 0 && d.align < 65536 { true -> (d.align as u16), _ -> 1 },
-                _ -> resolve_stream_scalar_ty(src, d.ret_type_start, d.ret_type_len)
+        let is_arr_const: bool = d.kind == DECL_CONST && d.alias_type_len >= 2 && d.alias_type_start < src.length && src[d.alias_type_start] == 91;
+        let rty: u16 = match is_arr_const {
+            true -> 6,
+            _ -> match d.kind == DECL_MACHINE {
+                true -> resolve_stream_scalar_ty(src, d.ret_type_start, d.ret_type_len),
+                _ -> match d.kind == DECL_DATA {
+                    true -> match d.align > 0 && d.align < 65536 { true -> (d.align as u16), _ -> 1 },
+                    _ -> resolve_stream_scalar_ty(src, d.ret_type_start, d.ret_type_len)
+                }
             }
         };
-        let cval: u64 = match d.kind == DECL_CONST {
-            true -> d.const_val,
-            _ -> d.byte_size
+        let cval: u64 = match is_arr_const {
+            true -> ((d.alias_type_start & 1099511627775) << 24) | (d.alias_type_len & 16777215),
+            _ -> match d.kind == DECL_CONST {
+                true -> d.const_val,
+                _ -> d.byte_size
+            }
         };
         let is_rec: bool = d.kind == DECL_DATA && (d.flags & FLAG_IS_SUM) == 0 && d.member_count > 0;
         let is_mach: bool = d.kind == DECL_MACHINE && d.param_count > 0;

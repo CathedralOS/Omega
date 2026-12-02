@@ -801,20 +801,20 @@ public machine append_checked_ir_to_psi(ir: @|fir|::FlatIR, cs: @|chk|::CheckSta
         walk_blks(ir, m, 1)
     }
     machine walk_blks(ir: @|fir|::FlatIR, m: @mutable PsiModule, bi: u64) -> bool terminates? {
-        transition bi <= ir.block_count && bi < 64 {
+        transition bi <= ir.block_count && bi < 128 {
             true -> step_blk(ir, m, bi),
             _ -> finish_m(m)
         }
     }
     machine step_blk(ir: @|fir|::FlatIR, m: @mutable PsiModule, bi: u64) -> bool
-    requires bi < 64 terminates? {
+    requires bi < 128 terminates? {
         transition m.blk_count < 511 && m.op_count < 2048 {
             true -> emit_blk(ir, m, bi),
             _ -> fail_m(m, PSI_ERR_LIMIT)
         }
     }
     machine emit_blk(ir: @|fir|::FlatIR, m: @mutable PsiModule, bi: u64) -> bool
-    requires bi < 64, m.blk_count < 511, m.op_count < 2048 terminates? {
+    requires bi < 128, m.blk_count < 511, m.op_count < 2048 terminates? {
         let b: |fir|::Block = ir.blocks[bi];
         let bslot: u64 = m.blk_count + 1;
         let first_op: u64 = m.op_count + 1;

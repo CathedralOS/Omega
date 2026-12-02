@@ -2244,8 +2244,10 @@ machine emit_make_subslice(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @
         let stride: u64 = |fir|::scalar_byte_size(ir.places[arr_p].elem_type);
         let sh_imm: u8 = match stride == 2 { true -> 1, _ -> match stride == 4 { true -> 2, _ -> match stride == 8 { true -> 3, _ -> 0 } } };
         let ptr_op: u8 = match ir.places[arr_p].type_id == |fir|::TY_ARRAY { true -> 141, _ -> 139 };
+        let is_sl: bool = ir.places[arr_p].type_id == |fir|::TY_SLICE;
         transition h_off > 8 {
             true -> (emit_rbp_byte(out, ptr_op, a_off)                       // lea/mov rax, [rbp - a_off]
+                && match is_sl { true -> (push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 0)), _ -> true } // mov rax, [rax] (slice data_ptr)
                 && x64_load_val_gpr(ir, plan, out, vb, lo_v, 1)              // mov rcx, lo (reg/imm/stack)
                 && match sh_imm > 0 { true -> (push_u8(out, 72) && push_u8(out, 193) && push_u8(out, 225) && push_u8(out, sh_imm)), _ -> true } // shl rcx, sh_imm
                 && push_u8(out, 72) && push_u8(out, 1) && push_u8(out, 200)  // 48 01 C8: add rax, rcx
@@ -4172,14 +4174,14 @@ public machine emit_x64_append(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR,
     }
 
     machine walk_blocks(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, blk_id: u64, start_fix: u64, abi: u8, sret_save_off: u64, call_sret_off: u64, cs_base_off: u64, out: @mutable OutputBuffer) -> bool terminates? {
-        transition blk_id <= ir.block_count && blk_id < 64 {
+        transition blk_id <= ir.block_count && blk_id < 128 {
             true -> emit_one_block(prog, ir, plan, blk_id, start_fix, abi, sret_save_off, call_sret_off, cs_base_off, out),
             _ -> patch_block_fixups(out, start_fix)
         }
     }
 
     machine emit_one_block(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, blk_id: u64, start_fix: u64, abi: u8, sret_save_off: u64, call_sret_off: u64, cs_base_off: u64, out: @mutable OutputBuffer) -> bool
-    requires blk_id < 64 terminates? {
+    requires blk_id < 128 terminates? {
         out.block_offsets[blk_id] = out.len;
         let b: |fir|::Block = ir.blocks[blk_id];
         transition b.first_inst <= 512 && b.inst_count <= 512 && b.first_inst + b.inst_count <= 512 {
@@ -5585,7 +5587,7 @@ public machine emit_x64_append_debug(
         bi: u64,
         cur: |ud|::LineCursor
     ) -> bool terminates? {
-        transition bi <= ir.block_count && bi < 64 {
+        transition bi <= ir.block_count && bi < 128 {
             true -> step_blk(src, ts, prog, ir, file_id, out, lm, bi, cur),
             _ -> true
         }
@@ -5602,7 +5604,7 @@ public machine emit_x64_append_debug(
         bi: u64,
         cur: |ud|::LineCursor
     ) -> bool
-    requires bi < 64 terminates? {
+    requires bi < 128 terminates? {
         let b: |fir|::Block = ir.blocks[bi];
         let byte_pos: u64 = find_block_byte_pos(ts, prog, ir, b.first_inst, b.inst_count);
         let next_cur: |ud|::LineCursor = |ud|::line_cursor_advance(src, cur, byte_pos);
