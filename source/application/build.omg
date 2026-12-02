@@ -8,6 +8,13 @@ use {system}/worker_pool_state.omg as pool_state;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "omega" };
+    Optimizations::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SparseConditionalConstantPropagation);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::CopyPropagation);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::GlobalValueNumbering);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::DeadPureScalarElimination);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::ProofCheckElision);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::UnsignedPowerOfTwoRemainderMask);
     let source_pkg: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path {
         location: "../subsystems/source"
     }));
