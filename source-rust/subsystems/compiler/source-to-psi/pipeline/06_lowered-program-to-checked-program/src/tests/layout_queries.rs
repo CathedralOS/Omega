@@ -776,3 +776,84 @@ fn view_location_alignment_bounds_support_arithmetic_and_fresh_slice_views() {
         );
     }
 }
+
+#[test]
+fn layout_arithmetic_summaries_carry_through_private_calls_and_states() {
+    use bignum::BigInt;
+    use terminal_psi::{LayoutMeasurement, ScalarApplication, ScalarRangeObservation};
+
+    let source = r#"
+        data Row { tag: u8; word: u64; }
+        machine produce() -> u64 {
+            let s: u64 = size_of::<Row>();
+            let a: u64 = align_of::<Row>();
+            s + a
+        }
+        machine caller() -> u64 {
+            let total: u64 = produce();
+            transition true {
+                true -> step(total),
+                _ -> step(total)
+            }
+            machine step(forwarded: u64) -> u64 {
+                forwarded - 24u64
+            }
+        }
+    "#;
+    let typed = super::boundary_calls::typed(source);
+    let prepared = crate::preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
+    let verdict = super::entryless::judged_typed_result(prepared.trees(), false).unwrap();
+    let RouteVerdict::Accepted(closure) = verdict else {
+        panic!("expected portable acceptance with target range prerequisites: {verdict:?}");
+    };
+    let module = &closure.elaboration.module;
+    let conditions = &module.scalars.scalar_applications.conditions;
+    assert!(
+        !conditions.ranges().is_empty(),
+        "expected retained target range prerequisites for layout arithmetic across call and state boundaries"
+    );
+    let eval_with = |row_size: u64| -> Vec<(BigInt, BigInt)> {
+        conditions
+            .ranges()
+            .iter()
+            .map(|range| {
+                numerics::integer_bounds::evaluate(
+                    conditions.steps(range).unwrap(),
+                    &mut |observation| match observation {
+                        ScalarRangeObservation::Literal(value) => Ok(value.clone()),
+                        ScalarRangeObservation::Application(app) => {
+                            let Some(ScalarApplication::LayoutObservation { measurement, .. }) =
+                                module.scalars.scalar_applications.declaration(*app)
+                            else {
+                                return Err("unexpected application".to_owned());
+                            };
+                            let val = match measurement {
+                                LayoutMeasurement::Size => row_size,
+                                LayoutMeasurement::Alignment => 8,
+                            };
+                            Ok(BigInt::from_u64(val))
+                        }
+                        _ => Err("unexpected observation".to_owned()),
+                    },
+                )
+                .unwrap()
+            })
+            .collect()
+    };
+    // Positive twin: Row size 16 + align 8 = 24, so forwarded - 24 evaluates to [0, 0].
+    let positive_bounds = eval_with(16);
+    assert!(
+        positive_bounds
+            .iter()
+            .any(|(lo, hi)| *lo == BigInt::from_u64(0) && *hi == BigInt::from_u64(0)),
+        "expected exact 0 subtraction bound under size 16, got {positive_bounds:?}"
+    );
+    // Negative twin: Row size 8 + align 8 = 16, so forwarded - 24 underflows to [-8, -8].
+    let negative_bounds = eval_with(8);
+    assert!(
+        negative_bounds
+            .iter()
+            .any(|(lo, hi)| *lo == BigInt::from_i64(-8) && *hi == BigInt::from_i64(-8)),
+        "expected [-8, -8] underflow bound under size 8, got {negative_bounds:?}"
+    );
+}
