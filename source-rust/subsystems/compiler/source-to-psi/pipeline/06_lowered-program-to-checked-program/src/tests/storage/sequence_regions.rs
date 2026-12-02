@@ -831,3 +831,37 @@ fn writing_through_a_match_joined_mutable_view_checks_bounds_and_conflicts_on_al
         );
     }
 }
+
+#[test]
+fn simultaneous_element_loans_require_the_predicate_to_exclude_equality() {
+    let samples = [
+        (
+            include_str!(
+                "../../../../../../../../../samples/cli/facts/core/checked_predicate_disjoint_loans/local/main.omg"
+            ),
+            true,
+        ),
+        (
+            include_str!(
+                "../../../../../../../../../samples/cli/facts/core/checked_predicate_disjoint_loans/invalid_local/main.omg"
+            ),
+            false,
+        ),
+    ];
+    for (source, distinct) in samples {
+        let verdict =
+            judge_build(&source.replace("machine main()", "machine build_entry()")).unwrap();
+        match verdict {
+            RouteVerdict::Accepted(_) if distinct => {}
+            RouteVerdict::Rejected { ref conflicts, .. }
+                if !distinct
+                    && conflicts.iter().any(|conflict| {
+                        conflict.conflict == crate::LoanConflict::TwiceExclusive
+                            && conflict
+                                .statement
+                                .contains("while local borrow `first` is still active")
+                    }) => {}
+            other => panic!("distinct={distinct}: {other:?}"),
+        }
+    }
+}

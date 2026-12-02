@@ -745,7 +745,36 @@ pub(crate) fn decide_case_goal(
     goal: &places::CaseGoal,
     activity: &mut ProofSearchActivity,
 ) -> Checked<bool> {
-    let mut accepted = |hypotheses: &Hypotheses, statement: &Proposition| {
+    for name in &goal.names {
+        let statement = Proposition::Equal(
+            ScalarTerm::value(*name, ScalarType::Boolean),
+            ScalarTerm::Boolean(true),
+        );
+        let proved = decide_storage_predicate(
+            context, graph, tables, knowledge, id, goal.at, goal.point, &statement, activity,
+        )?;
+        if !proved {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// A storage judgment may rely on a logical relation only after the kernel
+/// checks its certificate against the facts available at that operation.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn decide_storage_predicate(
+    context: &PropositionContext,
+    graph: &Graph,
+    tables: &MachineTables,
+    knowledge: &mut KnowledgeIndex<'_>,
+    id: MachineId,
+    at: Construct,
+    point: ProgramPoint,
+    statement: &Proposition,
+    activity: &mut ProofSearchActivity,
+) -> Checked<bool> {
+    let mut accepted = |hypotheses: &Hypotheses| {
         prove::Prover::new(
             context,
             &hypotheses.assumptions,
@@ -765,24 +794,15 @@ pub(crate) fn decide_case_goal(
             .is_ok()
         })
     };
-    for name in &goal.names {
-        let statement = Proposition::Equal(
-            ScalarTerm::value(*name, ScalarType::Boolean),
-            ScalarTerm::Boolean(true),
-        );
-        let proved =
-            match knowledge.narrowed_or_full(graph, tables, id, goal.at, goal.point, &statement)? {
-                NarrowedKnowledge::Narrowed(narrowed) => {
-                    accepted(&narrowed, &statement) || {
-                        let full = knowledge.full(graph, tables, id, goal.at, goal.point)?;
-                        accepted(&full, &statement)
-                    }
+    Ok(
+        match knowledge.narrowed_or_full(graph, tables, id, at, point, statement)? {
+            NarrowedKnowledge::Narrowed(narrowed) => {
+                accepted(&narrowed) || {
+                    let full = knowledge.full(graph, tables, id, at, point)?;
+                    accepted(&full)
                 }
-                NarrowedKnowledge::All(hypotheses) => accepted(&hypotheses, &statement),
-            };
-        if !proved {
-            return Ok(false);
-        }
-    }
-    Ok(true)
+            }
+            NarrowedKnowledge::All(hypotheses) => accepted(&hypotheses),
+        },
+    )
 }

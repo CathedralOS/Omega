@@ -19,6 +19,7 @@ impl<'a> super::super::Storage<'a> {
         cleanup_cohorts: &CleanupCohorts,
         prepared: &mut PreparedSiteEffects,
         events: &mut Vec<(usize, u32, LoanCheckEvent)>,
+        prove_distinct: &mut IndexProof<'_>,
     ) -> Checked<Option<(Construct, LoanConflict)>> {
         let Some(lifetime) = &loan.lifetime else {
             return Ok(None);
@@ -118,7 +119,15 @@ impl<'a> super::super::Storage<'a> {
                     let concerns = effects.concerns;
                     for (place, backing, touch) in &effects.touches {
                         if let Some(conflict) = self.prepared_conflict(
-                            references, loan, formed, post_loans, place, backing, *touch, at,
+                            references,
+                            loan,
+                            formed,
+                            post_loans,
+                            place,
+                            backing,
+                            *touch,
+                            at,
+                            prove_distinct,
                         )? {
                             return Ok(Some((concerns, conflict)));
                         }
@@ -129,7 +138,15 @@ impl<'a> super::super::Storage<'a> {
                     let concerns = effects.concerns;
                     for (place, backing, touch) in &effects.touches {
                         if let Some(conflict) = self.prepared_conflict(
-                            references, loan, formed, post_loans, place, backing, *touch, at,
+                            references,
+                            loan,
+                            formed,
+                            post_loans,
+                            place,
+                            backing,
+                            *touch,
+                            at,
+                            prove_distinct,
                         )? {
                             return Ok(Some((concerns, conflict)));
                         }
@@ -208,12 +225,15 @@ impl<'a> super::super::Storage<'a> {
         backing: &LoanRegion,
         touch: Touch,
         at: terminal_semantics::descriptor_lifetimes::DescriptorPosition,
+        prove_distinct: &mut IndexProof<'_>,
     ) -> Checked<Option<LoanConflict>> {
         let access = match touch {
             Touch::Read | Touch::AtomicChange => ReferenceAccess::Shared,
             Touch::Change | Touch::CallUpgrade | Touch::NativeWrite => ReferenceAccess::Mutable,
         };
-        if competing_borrows(loan.access, &loan.lineage, access, backing).is_none() {
+        if competing_borrows(loan.access, &loan.lineage, access, backing).is_none()
+            || self.proved_distinct_elements(&loan.lineage, backing, at, prove_distinct)?
+        {
             return Ok(None);
         }
         if matches!(touch, Touch::Read | Touch::Change)
