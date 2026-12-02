@@ -103,6 +103,22 @@ machine build(builder: @mutable BuildPlan) {
             section: "",
         },
     );
+    Build::export_native::<get_magic>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignExport::MachOSymbol {
+            symbol: "_get_magic",
+            section: "",
+        },
+    );
+    Build::export_native::<add_pair>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignExport::MachOSymbol {
+            symbol: "_add_pair",
+            section: "",
+        },
+    );
 }
 "#;
     write_shared_library_project(project_dir.path(), main_source, build_source);
@@ -181,6 +197,95 @@ machine build(builder: @mutable BuildPlan) {
         ]),
         6
     ); // MH_DYLIB
+
+    // 3b. macOS x86-64 Mach-O .dylib
+    let mac_x64_out = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "foreign-shared-library-e2e-mac-x64",
+        false,
+    )
+    .expect("create mac x64 out dir");
+    let x64_dylib_path = compile_shared_library(
+        project_dir.path(),
+        TargetProfile::MacosX64,
+        mac_x64_out.path(),
+    )
+    .expect("compile macos_x86_64 shared library");
+    assert_eq!(
+        x64_dylib_path.file_name().and_then(|name| name.to_str()),
+        Some("libaudio_plugin.dylib")
+    );
+    let x64_dylib_bytes =
+        std::fs::read(&x64_dylib_path).expect("read macos_x86_64 libaudio_plugin.dylib");
+    assert_eq!(
+        u32::from_le_bytes([
+            x64_dylib_bytes[0],
+            x64_dylib_bytes[1],
+            x64_dylib_bytes[2],
+            x64_dylib_bytes[3]
+        ]),
+        0xfeed_facf
+    );
+    assert_eq!(
+        u32::from_le_bytes([
+            x64_dylib_bytes[4],
+            x64_dylib_bytes[5],
+            x64_dylib_bytes[6],
+            x64_dylib_bytes[7]
+        ]),
+        0x0100_0007
+    ); // CPU_TYPE_X86_64
+    assert_eq!(
+        u32::from_le_bytes([
+            x64_dylib_bytes[12],
+            x64_dylib_bytes[13],
+            x64_dylib_bytes[14],
+            x64_dylib_bytes[15]
+        ]),
+        6
+    ); // MH_DYLIB
+
+    // 3c. Live macOS x86-64 dyld verification: dlopen + dlsym + native call!
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    {
+        use std::ffi::{CStr, CString, c_char, c_int, c_void};
+
+        unsafe extern "C" {
+            fn dlopen(path: *const c_char, mode: c_int) -> *mut c_void;
+            fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+            fn dlclose(handle: *mut c_void) -> c_int;
+            fn dlerror() -> *const c_char;
+        }
+
+        const RTLD_NOW: c_int = 2;
+        let dylib_c =
+            CString::new(x64_dylib_path.to_str().expect("utf-8 dylib path")).expect("cstr");
+        let get_magic_c = CString::new("get_magic").expect("cstr");
+        let add_pair_c = CString::new("add_pair").expect("cstr");
+        unsafe {
+            let handle = dlopen(dylib_c.as_ptr(), RTLD_NOW);
+            if handle.is_null() {
+                let err = dlerror();
+                let msg = if err.is_null() {
+                    "unknown dlopen error".to_string()
+                } else {
+                    CStr::from_ptr(err).to_string_lossy().into_owned()
+                };
+                panic!("dlopen failed for {}: {msg}", x64_dylib_path.display());
+            }
+
+            let get_magic_ptr = dlsym(handle, get_magic_c.as_ptr());
+            assert!(!get_magic_ptr.is_null(), "dlsym(get_magic) failed");
+            let get_magic: extern "C" fn() -> i32 = std::mem::transmute(get_magic_ptr);
+            assert_eq!(get_magic(), 42);
+
+            let add_pair_ptr = dlsym(handle, add_pair_c.as_ptr());
+            assert!(!add_pair_ptr.is_null(), "dlsym(add_pair) failed");
+            let add_pair: extern "C" fn(i32, i32) -> i32 = std::mem::transmute(add_pair_ptr);
+            assert_eq!(add_pair(19, 23), 42);
+
+            assert_eq!(dlclose(handle), 0, "dlclose failed");
+        }
+    }
 
     // 4. Live Windows loader verification: LoadLibraryA + GetProcAddress + call!
     #[cfg(all(windows, target_arch = "x86_64"))]
