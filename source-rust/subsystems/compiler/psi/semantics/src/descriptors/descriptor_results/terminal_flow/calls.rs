@@ -455,14 +455,10 @@ impl FlowAdapter<'_> {
                     )
                     .is_ok()
                     && plan.fields.iter().any(|field| {
-                        field.operations.iter().any(|accessor| {
-                            accessor.boundary == boundary
-                                && matches!(
-                                    accessor.kind,
-                                    terminal_psi::TerminalAccessorKind::Read
-                                        | terminal_psi::TerminalAccessorKind::Write
-                                )
-                        })
+                        field
+                            .operations
+                            .iter()
+                            .any(|accessor| accessor.boundary == boundary)
                     })
             });
         let declaration = self.module.boundary_machine(boundary)?;

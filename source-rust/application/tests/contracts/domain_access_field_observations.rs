@@ -305,6 +305,34 @@ fn placed_access_view_refuses_disallowed_operations() {
     }
 }
 
+const PLACED_STABLE_TRANSFER: &str =
+    include_str!("../fixtures/layout/run/placed_stable_transfer/main.omg");
+
+#[test]
+fn placed_stable_take_refill_and_swap_transfer_the_complete_resource() {
+    program::assert_silent_return(PLACED_STABLE_TRANSFER);
+}
+
+#[test]
+fn placed_stable_transfer_refuses_an_empty_field_or_missing_permission() {
+    let refill = "|layout|::write::<|layout|::Accessor<Token>, Token>(@mutable view.number, Token { id: 29, guard: 202 });";
+    for (old, new, reason) in [
+        (
+            refill,
+            "let duplicate: Token = |layout|::take::<|layout|::Accessor<Token>, Token>(@mutable view.number);\n    |drop|::drop(duplicate);",
+            "owned storage is used after its value was transferred or consumed",
+        ),
+        ("swap: true", "swap: false", "does not permit swap"),
+    ] {
+        assert!(PLACED_STABLE_TRANSFER.contains(old));
+        let (_, report) = program::invoke(&PLACED_STABLE_TRANSFER.replace(old, new), &["run"]);
+        assert!(
+            report.contains(reason) && !report.contains("defect of the checker"),
+            "{report}"
+        );
+    }
+}
+
 const RESIDENT_LIFECYCLE_BUILD: &str = r#"use main.omg as app;
 use {omega}/language/core/external_binding.omg as binding;
 use {omega}/language/core/extent.omg as extent;

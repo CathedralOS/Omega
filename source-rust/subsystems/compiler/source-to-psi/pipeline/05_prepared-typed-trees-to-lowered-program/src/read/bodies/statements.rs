@@ -331,8 +331,7 @@ impl Program<'_> {
                         language_core::ReferenceAccess::WriteOnly,
                         source,
                     )?;
-                    let value_expected =
-                        ValueType::Scalar(accessor.leaf_scalar, Qualification::NONE);
+                    let value_expected = accessor.value;
                     let value =
                         self.expression(id, slots, assignment.value, Some(value_expected))?;
                     if !value.diverges() && !self.agrees(value.result, Some(value_expected)) {
