@@ -25,6 +25,46 @@ pub(crate) fn copy(
     to: CopyEnd<'_>,
     byte_size: u32,
 ) -> Result<(), SelectedInstructionError> {
+    copy_chunks(
+        builder,
+        origin,
+        provenance,
+        from,
+        to,
+        byte_size,
+        extent_copy::chunks(byte_size),
+    )
+}
+
+pub(crate) fn copy_to_fresh_home(
+    builder: &mut Builder<'_>,
+    origin: SelectedMemoryAccessOrigin,
+    provenance: SelectedInstructionProvenance,
+    from: CopyEnd<'_>,
+    to: CopyEnd<'_>,
+    byte_size: u32,
+) -> Result<(), SelectedInstructionError> {
+    // A fresh result slot cannot overlap the source, so one load can snapshot 16 bytes.
+    copy_chunks(
+        builder,
+        origin,
+        provenance,
+        from,
+        to,
+        byte_size,
+        extent_copy::packed_chunks(byte_size),
+    )
+}
+
+fn copy_chunks(
+    builder: &mut Builder<'_>,
+    origin: SelectedMemoryAccessOrigin,
+    provenance: SelectedInstructionProvenance,
+    from: CopyEnd<'_>,
+    to: CopyEnd<'_>,
+    byte_size: u32,
+    chunks: impl Iterator<Item = (u32, u8)>,
+) -> Result<(), SelectedInstructionError> {
     if byte_size > extent_copy::INLINE_MAX_BYTES {
         let source = address(builder, &from, provenance.clone())?;
         let destination = address(builder, &to, provenance.clone())?;
@@ -62,7 +102,7 @@ pub(crate) fn copy(
             provenance,
         );
     }
-    for (cursor, width) in extent_copy::chunks(byte_size) {
+    for (cursor, width) in chunks {
         let offset = from
             .byte_offset
             .checked_add(cursor)
@@ -76,7 +116,29 @@ pub(crate) fn copy(
                 u32::from(width),
                 provenance.clone(),
             )?;
-        let value = transport_register(builder, from.place, offset)?;
+        let (kind, key, value) = if width == 16 {
+            let key = builder
+                .constraints
+                .keys
+                .packed_load_128
+                .ok_or_else(SelectedInstructionError::custody)?;
+            (
+                SelectedInstructionKind::PackedLoad128 {
+                    byte_offset: displacement,
+                },
+                key,
+                extent_copy::vector_result(builder, key, 1)?,
+            )
+        } else {
+            let (kind, key) =
+                load_transfer(&builder.constraints.keys, u32::from(width), displacement)
+                    .ok_or_else(SelectedInstructionError::custody)?;
+            (
+                kind,
+                key.ok_or_else(SelectedInstructionError::custody)?,
+                transport_register(builder, from.place, offset)?,
+            )
+        };
         access(
             builder,
             origin,
@@ -85,14 +147,7 @@ pub(crate) fn copy(
             u32::from(width),
             Written::None,
         )?;
-        let (kind, key) = load_transfer(&builder.constraints.keys, u32::from(width), displacement)
-            .ok_or_else(SelectedInstructionError::custody)?;
-        builder.emit(
-            kind,
-            key.ok_or_else(SelectedInstructionError::custody)?,
-            &[input, value],
-            provenance.clone(),
-        )?;
+        builder.emit(kind, key, &[input, value], provenance.clone())?;
         let offset = to
             .byte_offset
             .checked_add(cursor)
@@ -114,7 +169,22 @@ pub(crate) fn copy(
             u32::from(width),
             Written::Structural,
         )?;
-        builder.emit_store(displacement, width, output, value, provenance.clone())?;
+        if width == 16 {
+            builder.emit(
+                SelectedInstructionKind::PackedStore128 {
+                    byte_offset: displacement,
+                },
+                builder
+                    .constraints
+                    .keys
+                    .packed_store_128
+                    .ok_or_else(SelectedInstructionError::custody)?,
+                &[output, value],
+                provenance.clone(),
+            )?;
+        } else {
+            builder.emit_store(displacement, width, output, value, provenance.clone())?;
+        }
     }
     Ok(())
 }

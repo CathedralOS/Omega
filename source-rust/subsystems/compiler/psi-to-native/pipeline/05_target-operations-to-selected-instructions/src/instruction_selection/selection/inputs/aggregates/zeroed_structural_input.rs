@@ -116,7 +116,9 @@ pub(crate) fn storage(
                     return None;
                 }
                 let length = u32::try_from(*length).ok()?;
-                for (offset, width) in crate::instruction_selection::selection::extent_copy::chunks(length) {
+                for (offset, width) in
+                    crate::instruction_selection::selection::extent_copy::packed_chunks(length)
+                {
                     stores.push((base.checked_add(offset)?, width));
                 }
                 continue;

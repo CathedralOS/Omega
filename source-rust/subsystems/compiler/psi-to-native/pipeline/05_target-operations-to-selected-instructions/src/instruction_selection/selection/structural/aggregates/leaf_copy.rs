@@ -115,9 +115,10 @@ pub(crate) fn copy(
     let indices = indices.get(leaf_index..).ok_or(invalid())?;
     let input = scale(builder, row, *source, *byte_offset, input, indices)?;
     let start = builder.instructions.len();
-    copy_bytes(
+    super::super::byte_copy::copy_to_fresh_home(
         builder,
-        row,
+        crate::instruction_selection::selection::construction::scalar_graph::call_arguments::invocation_memory_origin(row),
+        provenance(row),
         CopyEnd {
             place: *source,
             pointer: input,

@@ -190,7 +190,7 @@ impl ValidatedTargetRegisterEnvironment {
     }
 
     pub fn admits_pointer_displacement(&self, byte_offset: u32, byte_size: u32) -> bool {
-        if !matches!(byte_size, 1 | 2 | 4 | 8) {
+        if !matches!(byte_size, 1 | 2 | 4 | 8 | 16) {
             return false;
         }
         match self.parts.target.architecture {

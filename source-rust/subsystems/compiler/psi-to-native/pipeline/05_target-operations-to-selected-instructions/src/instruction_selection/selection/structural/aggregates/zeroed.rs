@@ -1,5 +1,6 @@
 use super::super::{
-    Builder, LegalizedScalarInstruction, SelectedMemoryAccessRole, memory, transport_register,
+    Builder, LegalizedScalarInstruction, SelectedInstructionKind, SelectedMemoryAccessRole, memory,
+    transport_register,
 };
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::local_storage;
@@ -57,11 +58,64 @@ fn store_each_leaf(
     pointer: VirtualRegisterId,
     stores: &[(u32, u8)],
 ) -> Result<(), SelectedInstructionError> {
-    let zero = transport_register(builder, place, 0)?;
-    builder.emit_materialize_i64(IntegerValue::Unsigned(0), zero, provenance(row))?;
+    let mut scalar_zero = None;
+    let mut vector_zero = None;
     for &(offset, width) in stores {
         let (pointer, displacement) =
             super::super::memory_pointer(builder, row, place, pointer, offset, u32::from(width))?;
+        let (value, kind, key) = if width == 16 {
+            let key = builder
+                .constraints
+                .keys
+                .packed_materialize_zero
+                .ok_or_else(SelectedInstructionError::custody)?;
+            let value = match vector_zero {
+                Some(value) => value,
+                None => {
+                    let value =
+                        crate::instruction_selection::selection::extent_copy::vector_result(
+                            builder, key, 0,
+                        )?;
+                    builder.emit(
+                        SelectedInstructionKind::PackedMaterializeZero,
+                        key,
+                        &[value],
+                        provenance(row),
+                    )?;
+                    vector_zero = Some(value);
+                    value
+                }
+            };
+            (
+                value,
+                SelectedInstructionKind::PackedStore128 {
+                    byte_offset: displacement,
+                },
+                builder.constraints.keys.packed_store_128,
+            )
+        } else {
+            let value = match scalar_zero {
+                Some(value) => value,
+                None => {
+                    let value = transport_register(builder, place, 0)?;
+                    builder.emit_materialize_i64(
+                        IntegerValue::Unsigned(0),
+                        value,
+                        provenance(row),
+                    )?;
+                    scalar_zero = Some(value);
+                    value
+                }
+            };
+            (
+                value,
+                SelectedInstructionKind::Store {
+                    byte_offset: displacement,
+                    byte_size: width,
+                },
+                builder.constraints.keys.store,
+            )
+        };
         memory(
             builder,
             row,
@@ -70,7 +124,12 @@ fn store_each_leaf(
             u32::from(width),
             SelectedMemoryAccessRole::WritePlace,
         )?;
-        builder.emit_store(displacement, width, pointer, zero, provenance(row))?;
+        builder.emit(
+            kind,
+            key.ok_or_else(SelectedInstructionError::custody)?,
+            &[pointer, value],
+            provenance(row),
+        )?;
     }
     Ok(())
 }

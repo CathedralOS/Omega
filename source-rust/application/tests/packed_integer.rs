@@ -895,3 +895,31 @@ public machine main() crashes? Trap {{
         }
     }
 }
+
+#[test]
+fn fixed_byte_array_copy_preserves_zeroes_tail_and_copy_independence() {
+    let source = r#"
+public machine main() crashes? Trap {
+    let mutable bytes: [u8; 65];
+    bytes[15] = 13u8;
+    bytes[32] = 29u8;
+    bytes[64] = 61u8;
+    let snapshot: [u8; 65] = bytes;
+    bytes[32] = 7u8;
+    transition snapshot[0] == 0u8 && snapshot[14] == 0u8 && snapshot[15] == 13u8
+        && snapshot[16] == 0u8 && snapshot[31] == 0u8 && snapshot[32] == 29u8
+        && snapshot[63] == 0u8 && snapshot[64] == 61u8 && bytes[32] == 7u8 {
+        true -> done(), false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    assert_silent_return_under_each_selection(source);
+    for target in ["linux_x86_64", "linux_arm64"] {
+        let scratch = project_source(source);
+        let (output, report) =
+            observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
+        assert!(output.status.success(), "{target}: {report}");
+    }
+}

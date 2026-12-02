@@ -20,13 +20,13 @@ use selected_instructions::{
 };
 
 #[test]
-fn scalar_pointer_displacements_follow_the_selected_isa_limits() {
+fn pointer_displacements_follow_the_selected_isa_limits() {
     for target in [
         target::NativeTarget::macos_arm64(),
         target::NativeTarget::linux_x64(),
     ] {
         let environment = baseline_target_register_environment(target).unwrap();
-        for width in [1, 2, 4, 8] {
+        for width in [1, 2, 4, 8, 16] {
             assert!(environment.admits_pointer_displacement(4095 * width, width));
             if target.architecture == Architecture::Aarch64 {
                 assert!(!environment.admits_pointer_displacement(4096 * width, width));
@@ -39,7 +39,7 @@ fn scalar_pointer_displacements_follow_the_selected_isa_limits() {
                 assert!(!environment.admits_pointer_displacement(1 << 31, width));
             }
         }
-        for width in [0, 3, 16] {
+        for width in [0, 3, 32] {
             assert!(!environment.admits_pointer_displacement(0, width));
         }
     }
