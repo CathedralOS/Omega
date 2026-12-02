@@ -38,7 +38,7 @@ fn matching_task_fields_do_not_supply_an_activation() {
         .replace("task: |task|::Task<u32> in |task|::Task::Live<u32>", "")
         .replace(
             "    |task|::TaskLifecycle::request_cancel",
-            "    let task: |task|::Task<u32> = |task|::Task { provider: 1, activation: 7 };\n    |task|::TaskLifecycle::request_cancel",
+            "    let task: |task|::Task<u32> = |task|::Task { provider: 1, activation: 7, settlement: |task|::TaskSettlement::Pending };\n    |task|::TaskLifecycle::request_cancel",
         );
     // Check both operations independently. A failure at request_cancel must
     // not hide a finish that still accepts manufactured claim fields.
@@ -61,7 +61,7 @@ fn a_numeric_task_cannot_issue_its_own_membership() {
         r#"
 use {omega}/language/core/task.omg;
 machine mint() -> |task|::Task<u32> in |task|::Task::Live<u32> {
-    let task: |task|::Task<u32> = |task|::Task { provider: 1, activation: 2 };
+    let task: |task|::Task<u32> = |task|::Task { provider: 1, activation: 2, settlement: |task|::TaskSettlement::Pending };
     task as +Live<u32>
 }
 machine main() {}

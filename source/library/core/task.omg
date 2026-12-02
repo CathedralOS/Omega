@@ -12,9 +12,18 @@ use reflect/reflect.omg;
 // The integer fields are the bootstrap carrier for provider and activation
 // identity. They are not public proof that a provider accepted custody: TR4's
 // boundary requirement and admission path own establishment of real claims.
+// Inline completion may embed an outcome while still keeping the linear
+// `Task<T>` claim unsettled until `TaskLifecycle::finish` consumes it.
+// Pooled or asynchronous providers leave `settlement` as `Pending`.
+public data TaskSettlement<T> {
+    case Pending;
+    case Completed(outcome: TaskOutcome<T>);
+}
+
 public data Task<T> [linear] {
     provider: u64;
     activation: u64;
+    settlement: TaskSettlement<T>;
 }
 
 // The bits of a Task can describe a provider and activation. Only a start
@@ -77,18 +86,51 @@ public data ActivationStorage [copy] {
 // acknowledges the suspension and blocking permitted by this contract.
 public data TaskWorker<Arguments, T> = machine(arguments: Arguments) -> T suspends? blocks? crashes? Trap crashes? Abort terminates?;
 
-// Provider selection chooses the implementation. Activation admission must
-// still establish caller authority, backing and execution custody.
+// Explicit runtime-instance authority required before starting any task
+// activation. Constructing matching fields grants no permission; only an
+// admitted `TaskRuntimeProvision::open` route may establish `Authorized`.
+public data TaskRuntimeAuthority {
+    provider: u64;
+    instance: u64;
+}
+
+public domain TaskRuntimeAuthority::Authorized access TaskRuntimeAuthorityAccess;
+
+public TaskRuntimeAuthorityAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+    reaches none {
+        |access|::new_plan(@schema, |layout|::Issuance::Only {
+            routes: [|reflect|::callable(TaskRuntimeProvision::open)]
+        })
+    }
+}
+
+// Admitted entry route that binds a runtime instance to caller-supplied
+// capacity and issues its `TaskRuntimeAuthority::Authorized` handle.
+// Provider selection chooses the implementation; callers without `reaches` on
+// `TaskRuntimeProvision` must receive a forwarded authority handle.
+public boundary trait TaskRuntimeProvision {
+    machine open(capacity: u64) -> TaskRuntimeAuthority in TaskRuntimeAuthority::Authorized
+    ensures result in TaskRuntimeAuthority::Authorized
+    reaches none
+    crashes? Trap crashes? Abort;
+}
+
+// Provider selection chooses the implementation. Callers must supply a checked
+// `TaskRuntimeAuthority in Authorized` before starting work; the selected
+// provider establishes backing and execution custody.
 public boundary trait TaskRuntime {
     machine start<T, Arguments, const Target: TaskWorker<Arguments, T>, const Plan: ActivationStorage>(
+        authority: @TaskRuntimeAuthority in TaskRuntimeAuthority::Authorized,
         arguments: Arguments
     ) -> Task<T> in Live<T>
     ensures true reaches none
-    crashes? Trap crashes? Abort;
+    blocks? crashes? Trap crashes? Abort;
 
     machine try_start<T, Arguments, const Target: TaskWorker<Arguments, T>, const Plan: ActivationStorage>(
+        authority: @TaskRuntimeAuthority in TaskRuntimeAuthority::Authorized,
         arguments: Arguments
     ) -> StartOutcome<T, Arguments>
     ensures true reaches none
-    crashes? Trap crashes? Abort;
+    blocks? crashes? Trap crashes? Abort;
 }

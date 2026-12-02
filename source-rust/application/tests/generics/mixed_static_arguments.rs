@@ -226,16 +226,22 @@ fn choosing_activation_storage_alone_does_not_establish_custody() {
         let source = format!(
             r#"
 use {{omega}}/language/core/task.omg;
-machine schedule<T, const Worker: |task|::TaskWorker<T, T>, const Plan: |task|::ActivationStorage>(job: T) -> |task|::{outcome}
-reaches |task|::TaskRuntime invokes |task|::TaskRuntime crashes Trap crashes Abort {{
-    |task|::TaskRuntime::{entry}::<T, T, Worker, Plan>(job)
+machine schedule<T, const Worker: |task|::TaskWorker<T, T>, const Plan: |task|::ActivationStorage>(
+    authority: @|task|::TaskRuntimeAuthority,
+    job: T
+) -> |task|::{outcome}
+reaches |task|::TaskRuntime invokes |task|::TaskRuntime blocks? crashes Trap crashes Abort {{
+    blocks? |task|::TaskRuntime::{entry}::<T, T, Worker, Plan>(authority, job)
 }}
 machine main() {{}}
 "#
         );
         let (output, report) = program::invoke(&source, &["--check"]);
         assert!(!output.status.success(), "{entry}: {report}");
-        assert!(report.contains("execution custody"), "{entry}: {report}");
+        assert!(
+            report.contains("TaskRuntimeAuthority::Authorized"),
+            "{entry}: {report}"
+        );
     }
 }
 
@@ -601,16 +607,20 @@ machine main() {}
 
 #[test]
 fn selecting_split_activation_storage_rejects_explicitly_without_fallback_to_fixed() {
-    // TaskRuntime Split has no realization yet and must reject explicitly without falling back to Fixed.
+    // Calling TaskRuntime::start without a selected TaskRuntime provider must reject explicitly
+    // rather than fabricating a task or falling back to a stub.
     let source = r#"
 use {omega}/language/core/task.omg;
 
 machine worker(input: u32) -> u32 reaches none { input +% 1u32 }
 
 public machine main()
-reaches |task|::TaskRuntime reaches |task|::TaskLifecycle
+reaches |task|::TaskRuntimeProvision reaches |task|::TaskRuntime reaches |task|::TaskLifecycle
 blocks? suspends? crashes? Trap crashes? Abort {
-    let t: |task|::Task<u32> in |task|::Live<u32> = |task|::TaskRuntime::start::<u32, u32, worker, |task|::ActivationStorage::Split>(1u32);
+    let authority: |task|::TaskRuntimeAuthority in |task|::TaskRuntimeAuthority::Authorized =
+        |task|::TaskRuntimeProvision::open(1u64);
+    let t: |task|::Task<u32> in |task|::Live<u32> =
+        blocks? |task|::TaskRuntime::start::<u32, u32, worker, |task|::ActivationStorage::Split>(@authority, 1u32);
     match suspends? blocks? |task|::TaskLifecycle::finish::<u32>(move t) {
         |task|::TaskOutcome::Returned { value } -> done(),
         |task|::TaskOutcome::Cancelled -> done(),
@@ -633,7 +643,7 @@ machine build(plan: @mutable BuildPlan) {
     );
     assert!(!built, "{diagnostic}");
     assert!(
-        diagnostic.contains("storage plan") || diagnostic.contains("Split"),
+        diagnostic.contains("provider") || diagnostic.contains("TaskRuntime"),
         "{diagnostic}"
     );
 }
