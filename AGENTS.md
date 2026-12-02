@@ -559,6 +559,15 @@ reads the allowed lanes from this table:
   supplemental claim; `claims note` updates progress and the lease, not the
   path roster. Keep related claims through the original acceptance and
   reconcile overlapping edits at rebase.
+- **Open a draft PR on claim and push WIP checkpoints early:** When you claim a
+  task, open a draft PR on `work/<lane>-<topic>` naming the claim ticket and
+  planned scope so both humans and other agents see what is in flight on GitHub.
+  Push WIP checkpoint commits as soon as real changes exist—before long test or
+  Clippy runs—so the live diff is visible and backed up. When verification
+  passes, update the PR body, mark it ready with `gh pr ready`, and
+  squash-merge after `admission` passes; close the draft PR and delete its
+  branch if superseded. See
+  [multi-host draft PR slots](wiki/development/landing.md#multi-host-draft-pr-slots).
 - **Keep sample coverage out of the shipped CLI.**
 
 ## Design references
