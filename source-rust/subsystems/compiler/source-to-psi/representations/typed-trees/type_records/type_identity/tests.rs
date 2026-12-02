@@ -1036,3 +1036,704 @@ mod declared_array_extent_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod fixed_canonical_index_identity_tests {
+    use super::super::package_policy_reading_tests::fixture::Fixture;
+    use crate::source_state::data::{TypeParameter, TypeParameterKind};
+    use crate::source_state::expression::{
+        BinaryOperator, ExpressionHandle, ExpressionNode, NamePath, TableBinaryExpression,
+        TableCallExpression, TableUnaryExpression, UnaryOperator,
+    };
+    use crate::source_state::name::Identifier;
+    use crate::source_state::types::{FixedArrayLength, TypeReferenceHandle, TypeReferenceNode};
+    use application_identity::type_identity::{
+        TypeIdentityPackageOwnerVisitor, TypeIdentityVisitError, visit_type_identity_package_owners,
+    };
+    use numeric_literals::{IntegerLanding, IntegerLiteral, LandedIntegerType};
+    use numerics::arithmetic::ArithmeticDomain;
+    use numerics::integer_carrier::FixedInteger;
+    use symbols::SymbolHandle;
+
+    struct NoOwners;
+    impl TypeIdentityPackageOwnerVisitor for NoOwners {
+        fn enter(&mut self) -> Result<(), TypeIdentityVisitError> {
+            Ok(())
+        }
+        fn leave(&mut self) {}
+        fn reserve(&mut self, _: usize) -> Result<(), TypeIdentityVisitError> {
+            Ok(())
+        }
+        fn package_owner(&mut self, _: [u8; 32]) -> Result<(), TypeIdentityVisitError> {
+            Ok(())
+        }
+        fn embedded_name(&mut self, _: &str) -> Result<(), TypeIdentityVisitError> {
+            Ok(())
+        }
+    }
+
+    fn bind_const_param(
+        fixture: &mut Fixture,
+        symbol: SymbolHandle,
+        name: &str,
+        type_reference: TypeReferenceHandle,
+    ) {
+        fixture.program.data_type_parameters.insert(TypeParameter {
+            symbol,
+            name: Identifier::generated(name),
+            kind: TypeParameterKind::Const { type_reference },
+            ..Default::default()
+        });
+    }
+
+    fn builtin_type(
+        fixture: &mut Fixture,
+        atom: symbols::BuiltinTypeAtom,
+        name: &str,
+    ) -> TypeReferenceHandle {
+        let root = fixture.program.symbols.root();
+        let symbol = fixture
+            .program
+            .symbols
+            .get(root)
+            .children
+            .handle_at(atom.ordinal() as u32);
+        assert_eq!(
+            fixture.program.symbols.builtin_type_atom(symbol),
+            Some(atom)
+        );
+        fixture.type_node(TypeReferenceNode::Named {
+            symbol,
+            name: Identifier::generated(name),
+        })
+    }
+
+    fn name_expr(fixture: &mut Fixture, symbol: SymbolHandle, name: &str) -> ExpressionHandle {
+        fixture
+            .program
+            .expression_table
+            .insert_name_path(&NamePath::resolved(
+                vec![Identifier::generated(name)],
+                symbol,
+                symbol,
+            ))
+    }
+
+    fn int_expr(
+        fixture: &mut Fixture,
+        value: i64,
+        carrier: Option<FixedInteger>,
+    ) -> ExpressionHandle {
+        let literal = match carrier {
+            Some(fixed) => IntegerLiteral::from_value(value).with_landing(IntegerLanding {
+                landed_type: LandedIntegerType::Fixed(fixed),
+                domain: ArithmeticDomain::Exact,
+            }),
+            None => IntegerLiteral::from_value(value),
+        };
+        fixture.expression(ExpressionNode::Integer(literal))
+    }
+
+    fn bin(
+        fixture: &mut Fixture,
+        left: ExpressionHandle,
+        operator: BinaryOperator,
+        right: ExpressionHandle,
+    ) -> ExpressionHandle {
+        fixture.expression(ExpressionNode::Binary(TableBinaryExpression {
+            left,
+            right,
+            operator,
+            policy: ArithmeticDomain::Exact,
+            policy_operands: None,
+            negation: false,
+        }))
+    }
+
+    fn policy_bin(
+        fixture: &mut Fixture,
+        left: ExpressionHandle,
+        operator: BinaryOperator,
+        policy: ArithmeticDomain,
+        carrier: FixedInteger,
+        right: ExpressionHandle,
+    ) -> ExpressionHandle {
+        fixture.expression(ExpressionNode::Binary(TableBinaryExpression {
+            left,
+            right,
+            operator,
+            policy,
+            policy_operands: Some([carrier, carrier]),
+            negation: false,
+        }))
+    }
+
+    fn render_index(
+        fixture: &mut Fixture,
+        owner: SymbolHandle,
+        binders: &[(SymbolHandle, String)],
+        substitutions: &[(SymbolHandle, TypeReferenceHandle)],
+        expression: ExpressionHandle,
+    ) -> String {
+        let index_ref = fixture.index(expression);
+        let rendered = fixture
+            .render_in_lifetime_scope(index_ref, owner, &[], binders, substitutions)
+            .expect("well-formed index expression publishes an identity");
+        assert_eq!(
+            visit_type_identity_package_owners(&rendered, &mut NoOwners),
+            Ok(()),
+            "canonical identity reader must accept {rendered}"
+        );
+        rendered
+    }
+
+    #[test]
+    fn exact_core_integer_operations_canonicalize_ac_units_without_distributing_or_annihilating() {
+        let mut fixture = Fixture::new();
+        let owner = fixture.symbol("size");
+        let u64_ty = fixture.u64_type;
+        let a_sym = fixture.symbol("N");
+        let b_sym = fixture.symbol("V");
+        let c_sym = fixture.symbol("LIMIT");
+        let x_sym = fixture.symbol("WIDTH");
+        let y_sym = fixture.symbol("left");
+        for (sym, name) in [
+            (a_sym, "N"),
+            (b_sym, "V"),
+            (c_sym, "LIMIT"),
+            (x_sym, "WIDTH"),
+            (y_sym, "left"),
+        ] {
+            bind_const_param(&mut fixture, sym, name, u64_ty);
+        }
+        let binders = [
+            (a_sym, "const:0".to_owned()),
+            (b_sym, "const:1".to_owned()),
+            (c_sym, "const:2".to_owned()),
+        ];
+
+        let a = name_expr(&mut fixture, a_sym, "N");
+        let b = name_expr(&mut fixture, b_sym, "V");
+        let c = name_expr(&mut fixture, c_sym, "LIMIT");
+        let zero = int_expr(&mut fixture, 0, Some(FixedInteger::U64));
+        let one = int_expr(&mut fixture, 1, Some(FixedInteger::U64));
+        let two = int_expr(&mut fixture, 2, Some(FixedInteger::U64));
+        let three = int_expr(&mut fixture, 3, Some(FixedInteger::U64));
+        let five = int_expr(&mut fixture, 5, Some(FixedInteger::U64));
+
+        // Commutativity and associativity for Exact + and *.
+        let ab = bin(&mut fixture, a, BinaryOperator::Add, b);
+        let ba = bin(&mut fixture, b, BinaryOperator::Add, a);
+        assert_eq!(
+            render_index(&mut fixture, owner, &binders, &[], ab),
+            render_index(&mut fixture, owner, &binders, &[], ba)
+        );
+
+        let ab_c = bin(&mut fixture, ab, BinaryOperator::Add, c);
+        let bc = bin(&mut fixture, b, BinaryOperator::Add, c);
+        let a_bc = bin(&mut fixture, a, BinaryOperator::Add, bc);
+        let ca = bin(&mut fixture, c, BinaryOperator::Add, a);
+        let ca_b = bin(&mut fixture, ca, BinaryOperator::Add, b);
+        let k_ab_c = render_index(&mut fixture, owner, &binders, &[], ab_c);
+        assert_eq!(
+            k_ab_c,
+            render_index(&mut fixture, owner, &binders, &[], a_bc)
+        );
+        assert_eq!(
+            k_ab_c,
+            render_index(&mut fixture, owner, &binders, &[], ca_b)
+        );
+
+        // Neutral removal for +, *, -, |, ^.
+        let a_plus_0 = bin(&mut fixture, a, BinaryOperator::Add, zero);
+        let zero_plus_a = bin(&mut fixture, zero, BinaryOperator::Add, a);
+        let a_mul_1 = bin(&mut fixture, a, BinaryOperator::Multiply, one);
+        let a_sub_0 = bin(&mut fixture, a, BinaryOperator::Subtract, zero);
+        let zero_sub_a = bin(&mut fixture, zero, BinaryOperator::Subtract, a);
+        let a_or_0 = bin(&mut fixture, a, BinaryOperator::BitwiseOr, zero);
+        let a_xor_0 = bin(&mut fixture, a, BinaryOperator::BitwiseXor, zero);
+        let k_a = render_index(&mut fixture, owner, &binders, &[], a);
+        assert_eq!(
+            render_index(&mut fixture, owner, &binders, &[], a_plus_0),
+            k_a
+        );
+        assert_eq!(
+            render_index(&mut fixture, owner, &binders, &[], zero_plus_a),
+            k_a
+        );
+        assert_eq!(
+            render_index(&mut fixture, owner, &binders, &[], a_mul_1),
+            k_a
+        );
+        assert_eq!(
+            render_index(&mut fixture, owner, &binders, &[], a_sub_0),
+            k_a
+        );
+        assert_eq!(
+            render_index(&mut fixture, owner, &binders, &[], a_or_0),
+            k_a
+        );
+        assert_eq!(
+            render_index(&mut fixture, owner, &binders, &[], a_xor_0),
+            k_a
+        );
+        assert_ne!(
+            render_index(&mut fixture, owner, &binders, &[], zero_sub_a),
+            k_a,
+            "left zero is not a subtraction neutral"
+        );
+
+        // No annihilation: A * 0 stays distinct from 0.
+        let a_mul_0 = bin(&mut fixture, a, BinaryOperator::Multiply, zero);
+        assert_ne!(
+            render_index(&mut fixture, owner, &binders, &[], a_mul_0),
+            render_index(&mut fixture, owner, &binders, &[], zero)
+        );
+
+        // No distributive expansion: A * (B + C) stays distinct from A * B + A * C.
+        let a_mul_bc = bin(&mut fixture, a, BinaryOperator::Multiply, bc);
+        let a_mul_b = bin(&mut fixture, a, BinaryOperator::Multiply, b);
+        let a_mul_c = bin(&mut fixture, a, BinaryOperator::Multiply, c);
+        let ab_plus_ac = bin(&mut fixture, a_mul_b, BinaryOperator::Add, a_mul_c);
+        assert_ne!(
+            render_index(&mut fixture, owner, &binders, &[], a_mul_bc),
+            render_index(&mut fixture, owner, &binders, &[], ab_plus_ac)
+        );
+
+        // Closed subexpression folding inside an open expression.
+        let two_plus_three = bin(&mut fixture, two, BinaryOperator::Add, three);
+        let a_plus_2_3 = bin(&mut fixture, a, BinaryOperator::Add, two_plus_three);
+        let a_plus_5 = bin(&mut fixture, a, BinaryOperator::Add, five);
+        assert_eq!(
+            render_index(&mut fixture, owner, &binders, &[], a_plus_2_3),
+            render_index(&mut fixture, owner, &binders, &[], a_plus_5)
+        );
+
+        // Transparent substitution commutes with canonicalization:
+        // substituting (X = A + B, Y = C) into X + Y matches (X = A, Y = B + C).
+        let x = name_expr(&mut fixture, x_sym, "WIDTH");
+        let y = name_expr(&mut fixture, y_sym, "left");
+        let xy = bin(&mut fixture, x, BinaryOperator::Add, y);
+        let ab_ref = fixture.index(ab);
+        let bc_ref = fixture.index(bc);
+        let a_ref = fixture.index(a);
+        let c_ref = fixture.index(c);
+        assert_eq!(
+            render_index(
+                &mut fixture,
+                owner,
+                &binders,
+                &[(x_sym, ab_ref), (y_sym, c_ref)],
+                xy
+            ),
+            render_index(
+                &mut fixture,
+                owner,
+                &binders,
+                &[(x_sym, a_ref), (y_sym, bc_ref)],
+                xy
+            )
+        );
+
+        // Exact overflow does not fold.
+        let u8_255 = int_expr(&mut fixture, 255, Some(FixedInteger::U8));
+        let u8_1 = int_expr(&mut fixture, 1, Some(FixedInteger::U8));
+        let u8_0 = int_expr(&mut fixture, 0, Some(FixedInteger::U8));
+        let exact_overflow = bin(&mut fixture, u8_255, BinaryOperator::Add, u8_1);
+        let k_overflow = render_index(&mut fixture, owner, &binders, &[], exact_overflow);
+        assert_ne!(
+            k_overflow,
+            render_index(&mut fixture, owner, &binders, &[], u8_0)
+        );
+        assert!(k_overflow.contains("add("));
+    }
+
+    #[test]
+    fn policy_profiles_keep_signed_saturating_non_associative_and_trapping_untouched() {
+        let mut fixture = Fixture::new();
+        let owner = fixture.symbol("size");
+        let i8_carrier = FixedInteger::signed(8);
+        let u8_carrier = FixedInteger::U8;
+        let i8_ty = builtin_type(
+            &mut fixture,
+            symbols::BuiltinTypeAtom::Integer(i8_carrier),
+            "i8",
+        );
+        let u8_ty = builtin_type(
+            &mut fixture,
+            symbols::BuiltinTypeAtom::Integer(u8_carrier),
+            "u8",
+        );
+
+        let a_i8 = fixture.symbol("N");
+        let b_i8 = fixture.symbol("V");
+        let c_i8 = fixture.symbol("LIMIT");
+        let a_u8 = fixture.symbol("WIDTH");
+        let b_u8 = fixture.symbol("left");
+        let c_u8 = fixture.symbol("right");
+        for (sym, name, ty) in [
+            (a_i8, "N", i8_ty),
+            (b_i8, "V", i8_ty),
+            (c_i8, "LIMIT", i8_ty),
+            (a_u8, "WIDTH", u8_ty),
+            (b_u8, "left", u8_ty),
+            (c_u8, "right", u8_ty),
+        ] {
+            bind_const_param(&mut fixture, sym, name, ty);
+        }
+        let binders = [
+            (a_i8, "const:0".to_owned()),
+            (b_i8, "const:1".to_owned()),
+            (c_i8, "const:2".to_owned()),
+            (a_u8, "const:3".to_owned()),
+            (b_u8, "const:4".to_owned()),
+            (c_u8, "const:5".to_owned()),
+        ];
+
+        let ai = name_expr(&mut fixture, a_i8, "N");
+        let bi = name_expr(&mut fixture, b_i8, "V");
+        let ci = name_expr(&mut fixture, c_i8, "LIMIT");
+        let au = name_expr(&mut fixture, a_u8, "WIDTH");
+        let bu = name_expr(&mut fixture, b_u8, "left");
+        let cu = name_expr(&mut fixture, c_u8, "right");
+        let i8_0 = int_expr(&mut fixture, 0, Some(i8_carrier));
+        let u8_0 = int_expr(&mut fixture, 0, Some(u8_carrier));
+        let u8_255 = int_expr(&mut fixture, 255, Some(u8_carrier));
+        let u8_1 = int_expr(&mut fixture, 1, Some(u8_carrier));
+
+        // Signed Saturating +| is commutative with neutral 0, NOT associative.
+        let s_ab = policy_bin(
+            &mut fixture,
+            ai,
+            BinaryOperator::Add,
+            ArithmeticDomain::Saturating,
+            i8_carrier,
+            bi,
+        );
+        let s_ba = policy_bin(
+            &mut fixture,
+            bi,
+            BinaryOperator::Add,
+            ArithmeticDomain::Saturating,
+            i8_carrier,
+            ai,
+        );
+        assert_eq!(
+            render_index(&mut fixture, owner, &binders, &[], s_ab),
+            render_index(&mut fixture, owner, &binders, &[], s_ba)
+        );
+        let s_ab_c = policy_bin(
+            &mut fixture,
+            s_ab,
+            BinaryOperator::Add,
+            ArithmeticDomain::Saturating,
+            i8_carrier,
+            ci,
+        );
+        let s_bc = policy_bin(
+            &mut fixture,
+            bi,
+            BinaryOperator::Add,
+            ArithmeticDomain::Saturating,
+            i8_carrier,
+            ci,
+        );
+        let s_a_bc = policy_bin(
+            &mut fixture,
+            ai,
+            BinaryOperator::Add,
+            ArithmeticDomain::Saturating,
+            i8_carrier,
+            s_bc,
+        );
+        assert_ne!(
+            render_index(&mut fixture, owner, &binders, &[], s_ab_c),
+            render_index(&mut fixture, owner, &binders, &[], s_a_bc),
+            "signed saturating addition is not associative"
+        );
+        let s_a_0 = policy_bin(
+            &mut fixture,
+            ai,
+            BinaryOperator::Add,
+            ArithmeticDomain::Saturating,
+            i8_carrier,
+            i8_0,
+        );
+        assert_eq!(
+            render_index(&mut fixture, owner, &binders, &[], s_a_0),
+            render_index(&mut fixture, owner, &binders, &[], ai)
+        );
+
+        // Unsigned Saturating +| IS associative and commutative.
+        let us_ab = policy_bin(
+            &mut fixture,
+            au,
+            BinaryOperator::Add,
+            ArithmeticDomain::Saturating,
+            u8_carrier,
+            bu,
+        );
+        let us_ab_c = policy_bin(
+            &mut fixture,
+            us_ab,
+            BinaryOperator::Add,
+            ArithmeticDomain::Saturating,
+            u8_carrier,
+            cu,
+        );
+        let us_bc = policy_bin(
+            &mut fixture,
+            bu,
+            BinaryOperator::Add,
+            ArithmeticDomain::Saturating,
+            u8_carrier,
+            cu,
+        );
+        let us_a_bc = policy_bin(
+            &mut fixture,
+            au,
+            BinaryOperator::Add,
+            ArithmeticDomain::Saturating,
+            u8_carrier,
+            us_bc,
+        );
+        assert_eq!(
+            render_index(&mut fixture, owner, &binders, &[], us_ab_c),
+            render_index(&mut fixture, owner, &binders, &[], us_a_bc)
+        );
+
+        // Wrapping +% is associative, commutative, and folds mod 2^w so AU +% (255u8 +% 1u8) == AU.
+        let w_ab = policy_bin(
+            &mut fixture,
+            au,
+            BinaryOperator::Add,
+            ArithmeticDomain::Wrapping,
+            u8_carrier,
+            bu,
+        );
+        let w_ab_c = policy_bin(
+            &mut fixture,
+            w_ab,
+            BinaryOperator::Add,
+            ArithmeticDomain::Wrapping,
+            u8_carrier,
+            cu,
+        );
+        let w_bc = policy_bin(
+            &mut fixture,
+            bu,
+            BinaryOperator::Add,
+            ArithmeticDomain::Wrapping,
+            u8_carrier,
+            cu,
+        );
+        let w_a_bc = policy_bin(
+            &mut fixture,
+            au,
+            BinaryOperator::Add,
+            ArithmeticDomain::Wrapping,
+            u8_carrier,
+            w_bc,
+        );
+        assert_eq!(
+            render_index(&mut fixture, owner, &binders, &[], w_ab_c),
+            render_index(&mut fixture, owner, &binders, &[], w_a_bc)
+        );
+        let wrap_zero = policy_bin(
+            &mut fixture,
+            u8_255,
+            BinaryOperator::Add,
+            ArithmeticDomain::Wrapping,
+            u8_carrier,
+            u8_1,
+        );
+        let au_plus_wrap_zero = policy_bin(
+            &mut fixture,
+            au,
+            BinaryOperator::Add,
+            ArithmeticDomain::Wrapping,
+            u8_carrier,
+            wrap_zero,
+        );
+        assert_eq!(
+            render_index(&mut fixture, owner, &binders, &[], au_plus_wrap_zero),
+            render_index(&mut fixture, owner, &binders, &[], au)
+        );
+
+        // Trapping +! never reorders, reassociates, removes 0, or folds.
+        let t_ab = policy_bin(
+            &mut fixture,
+            au,
+            BinaryOperator::Add,
+            ArithmeticDomain::Trapping,
+            u8_carrier,
+            bu,
+        );
+        let t_ba = policy_bin(
+            &mut fixture,
+            bu,
+            BinaryOperator::Add,
+            ArithmeticDomain::Trapping,
+            u8_carrier,
+            au,
+        );
+        assert_ne!(
+            render_index(&mut fixture, owner, &binders, &[], t_ab),
+            render_index(&mut fixture, owner, &binders, &[], t_ba)
+        );
+        let t_a_0 = policy_bin(
+            &mut fixture,
+            au,
+            BinaryOperator::Add,
+            ArithmeticDomain::Trapping,
+            u8_carrier,
+            u8_0,
+        );
+        assert_ne!(
+            render_index(&mut fixture, owner, &binders, &[], t_a_0),
+            render_index(&mut fixture, owner, &binders, &[], au)
+        );
+
+        // Cross-policy operations never flatten or collide.
+        assert_ne!(
+            render_index(&mut fixture, owner, &binders, &[], w_ab),
+            render_index(&mut fixture, owner, &binders, &[], us_ab)
+        );
+    }
+
+    #[test]
+    fn non_core_calls_floats_and_unknown_carriers_never_simplify() {
+        let mut fixture = Fixture::new();
+        let owner = fixture.symbol("size");
+        let f64_ty = builtin_type(&mut fixture, symbols::BuiltinTypeAtom::F64, "f64");
+        let bool_ty = builtin_type(&mut fixture, symbols::BuiltinTypeAtom::Bool, "bool");
+        let generic_t = fixture.symbol("T");
+        let t_ty = fixture
+            .program
+            .type_reference_table
+            .insert(TypeReferenceNode::Named {
+                symbol: generic_t,
+                name: Identifier::generated("T"),
+            });
+
+        let fx = fixture.symbol("N");
+        let fy = fixture.symbol("V");
+        let bp = fixture.symbol("LIMIT");
+        let bq = fixture.symbol("WIDTH");
+        let tx = fixture.symbol("left");
+        let ty = fixture.symbol("right");
+        let add_fn = fixture.symbol("Selected");
+        for (sym, name, ty) in [
+            (fx, "N", f64_ty),
+            (fy, "V", f64_ty),
+            (bp, "LIMIT", bool_ty),
+            (bq, "WIDTH", bool_ty),
+            (tx, "left", t_ty),
+            (ty, "right", t_ty),
+        ] {
+            bind_const_param(&mut fixture, sym, name, ty);
+        }
+        let binders = [
+            (fx, "const:0".to_owned()),
+            (fy, "const:1".to_owned()),
+            (bp, "const:2".to_owned()),
+            (bq, "const:3".to_owned()),
+            (tx, "const:4".to_owned()),
+            (ty, "const:5".to_owned()),
+        ];
+
+        // Floats never commute.
+        let fx_e = name_expr(&mut fixture, fx, "N");
+        let fy_e = name_expr(&mut fixture, fy, "V");
+        let f_xy = bin(&mut fixture, fx_e, BinaryOperator::Add, fy_e);
+        let f_yx = bin(&mut fixture, fy_e, BinaryOperator::Add, fx_e);
+        assert_ne!(
+            render_index(&mut fixture, owner, &binders, &[], f_xy),
+            render_index(&mut fixture, owner, &binders, &[], f_yx)
+        );
+
+        // Unknown/generic carrier T never commutes or removes 0.
+        let tx_e = name_expr(&mut fixture, tx, "left");
+        let ty_e = name_expr(&mut fixture, ty, "right");
+        let t_xy = bin(&mut fixture, tx_e, BinaryOperator::Add, ty_e);
+        let t_yx = bin(&mut fixture, ty_e, BinaryOperator::Add, tx_e);
+        assert_ne!(
+            render_index(&mut fixture, owner, &binders, &[], t_xy),
+            render_index(&mut fixture, owner, &binders, &[], t_yx)
+        );
+
+        // User-defined calls never commute.
+        let args_xy = fixture
+            .program
+            .expression_table
+            .insert_expression_handles([tx_e, ty_e]);
+        let args_yx = fixture
+            .program
+            .expression_table
+            .insert_expression_handles([ty_e, tx_e]);
+        let call_xy = fixture.expression(ExpressionNode::Call(TableCallExpression {
+            target_symbol: add_fn,
+            target: Identifier::generated("Selected"),
+            arguments: args_xy,
+            ..Default::default()
+        }));
+        let call_yx = fixture.expression(ExpressionNode::Call(TableCallExpression {
+            target_symbol: add_fn,
+            target: Identifier::generated("Selected"),
+            arguments: args_yx,
+            ..Default::default()
+        }));
+        assert_ne!(
+            render_index(&mut fixture, owner, &binders, &[], call_xy),
+            render_index(&mut fixture, owner, &binders, &[], call_yx)
+        );
+
+        // Booleans canonicalize &&/|| with neutrals true/false and !true == false, without annihilation.
+        let bp_e = name_expr(&mut fixture, bp, "LIMIT");
+        let bq_e = name_expr(&mut fixture, bq, "WIDTH");
+        let b_true = fixture.expression(ExpressionNode::Boolean(true));
+        let b_false = fixture.expression(ExpressionNode::Boolean(false));
+        let not_true = fixture.expression(ExpressionNode::Unary(TableUnaryExpression {
+            operator: UnaryOperator::LogicalNot,
+            operand: b_true,
+        }));
+        let p_and_q = bin(&mut fixture, bp_e, BinaryOperator::And, bq_e);
+        let q_and_p = bin(&mut fixture, bq_e, BinaryOperator::And, bp_e);
+        let p_and_true = bin(&mut fixture, bp_e, BinaryOperator::And, b_true);
+        let p_and_false = bin(&mut fixture, bp_e, BinaryOperator::And, b_false);
+        assert_eq!(
+            render_index(&mut fixture, owner, &binders, &[], p_and_q),
+            render_index(&mut fixture, owner, &binders, &[], q_and_p)
+        );
+        assert_eq!(
+            render_index(&mut fixture, owner, &binders, &[], p_and_true),
+            render_index(&mut fixture, owner, &binders, &[], bp_e)
+        );
+        assert_eq!(
+            render_index(&mut fixture, owner, &binders, &[], not_true),
+            render_index(&mut fixture, owner, &binders, &[], b_false)
+        );
+        assert_ne!(
+            render_index(&mut fixture, owner, &binders, &[], p_and_false),
+            render_index(&mut fixture, owner, &binders, &[], b_false),
+            "boolean conjunction does not annihilate open operands"
+        );
+
+        // Substituted array length folding produces canonical literal(5).
+        let u64_ty = fixture.u64_type;
+        let n_sym = fixture.symbol("spare");
+        bind_const_param(&mut fixture, n_sym, "spare", u64_ty);
+        let n_e = name_expr(&mut fixture, n_sym, "spare");
+        let two = int_expr(&mut fixture, 2, Some(FixedInteger::U64));
+        let three = int_expr(&mut fixture, 3, Some(FixedInteger::U64));
+        let n_plus_2 = bin(&mut fixture, n_e, BinaryOperator::Add, two);
+        let n_idx = fixture.index(n_plus_2);
+        let arr_expr = fixture.array(FixedArrayLength::Expression(n_idx));
+        let arr_lit = fixture.array(FixedArrayLength::Literal(5));
+        let three_ref = fixture.index(three);
+        assert_eq!(
+            fixture.render_in_lifetime_scope(arr_expr, owner, &[], &[], &[(n_sym, three_ref)]),
+            fixture.render_in_lifetime_scope(arr_lit, owner, &[], &[], &[])
+        );
+    }
+}

@@ -6,7 +6,9 @@ use crate::source_state::type_system::type_identity::constraint_identity::{
     NormalizedConstraint, atom, bare, byte_atom, compound, normalize_array_length,
     normalize_constrained_base, normalized_constraints,
 };
-use crate::source_state::type_system::type_identity::open_index_identity::index_binary_operator_name;
+use crate::source_state::type_system::type_identity::open_index_identity::{
+    self, CanonicalIndex, CoreOperandCarrier,
+};
 use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
 use crate::source_symbols::JoinedPath;
 use application_identity::type_identity::vocabulary::IndexForm;
@@ -1446,8 +1448,16 @@ pub(crate) fn normalize_index_expression(
     expression: ExpressionHandle,
     context: &TypeIdentityContext<'_>,
 ) -> String {
+    normalize_canonical_index(program, expression, context).identity
+}
+
+pub(crate) fn normalize_canonical_index(
+    program: &TypedTrees,
+    expression: ExpressionHandle,
+    context: &TypeIdentityContext<'_>,
+) -> CanonicalIndex {
     let Some(expression) = context.index_source(program, expression) else {
-        return substitution::rejected(context);
+        return CanonicalIndex::rejected(context);
     };
     match program.expression_table.expression(expression) {
         ExpressionNode::Name(path) => {
@@ -1462,7 +1472,7 @@ pub(crate) fn normalize_index_expression(
                         .nodes()
                         .is_valid(path.reserved_result_of)
                 {
-                    return substitution::rejected(context);
+                    return CanonicalIndex::rejected(context);
                 }
                 // A signature's reserved result uses its active frame
                 // coordinate. Authenticate its owner and shape before
@@ -1472,21 +1482,27 @@ pub(crate) fn normalize_index_expression(
                     .iter()
                     .rposition(|signature| signature.symbol == path.reserved_result_of)
                 else {
-                    return substitution::rejected(context);
+                    return CanonicalIndex::rejected(context);
                 };
-                return atom(IndexForm::ConstName, &format!("$C{depth}R"));
+                return CanonicalIndex::opaque(
+                    atom(IndexForm::ConstName, &format!("$C{depth}R")),
+                    CoreOperandCarrier::Other,
+                );
             }
             if let Some((machine, entry)) = context.signature_owners {
                 if path.reserved_result_of.is_valid() {
                     return if path.reserved_result_of == machine || path.reserved_result_of == entry
                     {
-                        atom(IndexForm::ConstName, "$result")
+                        CanonicalIndex::opaque(
+                            atom(IndexForm::ConstName, "$result"),
+                            CoreOperandCarrier::Other,
+                        )
                     } else {
-                        substitution::rejected(context)
+                        CanonicalIndex::rejected(context)
                     };
                 }
                 if program.expression_table.names_reserved_result(expression) {
-                    return substitution::rejected(context);
+                    return CanonicalIndex::rejected(context);
                 }
             }
             if path.static_application.is_valid() {
@@ -1494,14 +1510,14 @@ pub(crate) fn normalize_index_expression(
                     .expression_table
                     .static_member(path.static_application)
                 {
-                    Some(argument) => substitution::index_argument(
+                    Some(argument) => substitution::index_argument_canonical(
                         program,
                         crate::source_state::type_identity::IndexIdentityArgument::StaticArgument(
                             argument,
                         ),
                         context,
                     ),
-                    None => substitution::rejected(context),
+                    None => CanonicalIndex::rejected(context),
                 };
             }
             let members = program.expression_table.name_path_members(path.members);
@@ -1516,85 +1532,68 @@ pub(crate) fn normalize_index_expression(
             if (context.structural_callable_identity || context.signature_owners.is_some())
                 && !symbol.is_valid()
             {
-                return substitution::rejected(context);
+                return CanonicalIndex::rejected(context);
             }
-            let identity =
-                substitution::index(program, symbol, &fallback, context).unwrap_or_else(|| {
-                    substitution::index_name(program, symbol, fallback.as_str(), context)
+            let canonical = substitution::index_canonical(program, symbol, &fallback, context)
+                .unwrap_or_else(|| {
+                    substitution::index_name_canonical(program, symbol, fallback.as_str(), context)
                 });
             if program.pattern_component(expression) == Some(language_core::PatternComponent::Case)
             {
-                compound(IndexForm::CaseComponent, [identity])
+                CanonicalIndex::opaque(
+                    compound(IndexForm::CaseComponent, [canonical.identity]),
+                    CoreOperandCarrier::Other,
+                )
             } else {
-                identity
+                canonical
             }
         }
         ExpressionNode::Binary(binary) => {
-            let operator = index_binary_operator_name(binary.operator);
-            let operands = [binary.left, binary.right]
-                .map(|operand| normalize_index_expression(program, operand, context));
-            if binary.policy == numerics::arithmetic::ArithmeticDomain::Exact {
-                return compound(operator, operands);
-            }
-            let Some(carriers) = binary.policy_operands else {
-                return substitution::rejected(context);
-            };
-            let is_shift = matches!(
-                binary.operator,
-                crate::source_state::expression::BinaryOperator::ShiftLeft
-                    | crate::source_state::expression::BinaryOperator::ShiftRight
-            );
-            let supports_policy = is_shift
-                || matches!(
-                    binary.operator,
-                    crate::source_state::expression::BinaryOperator::Add
-                        | crate::source_state::expression::BinaryOperator::Subtract
-                        | crate::source_state::expression::BinaryOperator::Multiply
-                        | crate::source_state::expression::BinaryOperator::Divide
-                        | crate::source_state::expression::BinaryOperator::Modulo
-                );
-            if !supports_policy || (!is_shift && carriers[0] != carriers[1]) {
-                return substitution::rejected(context);
-            }
-            let policy = atom(Label::Domain, binary.policy.name());
-            compound(
-                operator,
-                std::iter::once(policy)
-                    .chain(carriers.map(|carrier| atom(Label::Type, &carrier.to_string())))
-                    .chain(operands),
+            let left = normalize_canonical_index(program, binary.left, context);
+            let right = normalize_canonical_index(program, binary.right, context);
+            open_index_identity::normalize_binary(
+                program, expression, *binary, left, right, context,
             )
         }
-        ExpressionNode::Integer(value) => substitution::index_integer(value, context),
-        ExpressionNode::Unary(unary) => compound(
-            match unary.operator {
-                crate::source_state::expression::UnaryOperator::Dereference => {
-                    IndexForm::Dereference
-                }
-                crate::source_state::expression::UnaryOperator::BitwiseNot => IndexForm::BitwiseNot,
-                crate::source_state::expression::UnaryOperator::LogicalNot => IndexForm::LogicalNot,
-            },
-            [normalize_index_expression(program, unary.operand, context)],
+        ExpressionNode::Integer(value) => CanonicalIndex::from_integer_literal(value, context),
+        ExpressionNode::Unary(unary) => {
+            let operand = normalize_canonical_index(program, unary.operand, context);
+            open_index_identity::normalize_unary(unary.operator, operand)
+        }
+        ExpressionNode::Boolean(value) => CanonicalIndex::from_closed_boolean(*value),
+        ExpressionNode::Float(value) => CanonicalIndex::opaque(
+            atom(IndexForm::Float, &value.to_string()),
+            CoreOperandCarrier::Other,
         ),
-        ExpressionNode::Boolean(value) => atom(IndexForm::Boolean, &value.to_string()),
-        ExpressionNode::Float(value) => atom(IndexForm::Float, &value.to_string()),
-        ExpressionNode::UndeterminedNaN(format) => atom(IndexForm::UndeterminedNan, format.name()),
-        ExpressionNode::String(value) => byte_atom(IndexForm::String, value),
-        ExpressionNode::ArrayLiteral(elements) => compound(
-            IndexForm::ArrayLiteral,
-            program
-                .expression_table
-                .expression_handles(*elements)
-                .iter()
-                .map(|element| normalize_index_expression(program, *element, context)),
+        ExpressionNode::UndeterminedNaN(format) => CanonicalIndex::opaque(
+            atom(IndexForm::UndeterminedNan, format.name()),
+            CoreOperandCarrier::Other,
+        ),
+        ExpressionNode::String(value) => CanonicalIndex::opaque(
+            byte_atom(IndexForm::String, value),
+            CoreOperandCarrier::Other,
+        ),
+        ExpressionNode::ArrayLiteral(elements) => CanonicalIndex::opaque(
+            compound(
+                IndexForm::ArrayLiteral,
+                program
+                    .expression_table
+                    .expression_handles(*elements)
+                    .iter()
+                    .map(|element| normalize_index_expression(program, *element, context)),
+            ),
+            CoreOperandCarrier::Other,
         ),
         // A block value is no index term.
-        ExpressionNode::Block(_) => substitution::rejected(context),
-        ExpressionNode::Match(dispatch) => {
-            match_dispatch::normalize_match(program, expression, dispatch, context)
-        }
-        ExpressionNode::SavedSubject(saved) => {
-            match_dispatch::normalize_saved_subject(program, saved, context)
-        }
+        ExpressionNode::Block(_) => CanonicalIndex::rejected(context),
+        ExpressionNode::Match(dispatch) => CanonicalIndex::opaque(
+            match_dispatch::normalize_match(program, expression, dispatch, context),
+            CoreOperandCarrier::Other,
+        ),
+        ExpressionNode::SavedSubject(saved) => CanonicalIndex::opaque(
+            match_dispatch::normalize_saved_subject(program, saved, context),
+            CoreOperandCarrier::Other,
+        ),
         ExpressionNode::Atomic(atomic) => {
             let mut parts = atomic
                 .inputs()
@@ -1606,26 +1605,32 @@ pub(crate) fn normalize_index_expression(
                 Label::ResultCustody,
                 &format!("{:?}", atomic.result_custody),
             ));
-            compound(IndexForm::Atomic, parts)
+            CanonicalIndex::opaque(
+                compound(IndexForm::Atomic, parts),
+                CoreOperandCarrier::Other,
+            )
         }
-        ExpressionNode::Cast(cast) => compound(
-            IndexForm::Cast,
-            [
-                normalize_index_expression(program, cast.value, context),
-                normalize_type_reference(program, cast.target_type, context),
-                atom(Label::Domain, cast.domain.name()),
-            ],
+        ExpressionNode::Cast(cast) => CanonicalIndex::opaque(
+            compound(
+                IndexForm::Cast,
+                [
+                    normalize_index_expression(program, cast.value, context),
+                    normalize_type_reference(program, cast.target_type, context),
+                    atom(Label::Domain, cast.domain.name()),
+                ],
+            ),
+            open_index_identity::carrier_for_type_reference(program, cast.target_type),
         ),
         ExpressionNode::Call(call) if call.runtime_call.is_some() => {
             let Some(binding) = call.runtime_call else {
-                return substitution::rejected(context);
+                return CanonicalIndex::rejected(context);
             };
             if !program.expression_table.expression_is_valid(binding.callee)
                 || context
                     .active_runtime_call_expressions
                     .contains(&expression)
             {
-                return substitution::rejected(context);
+                return CanonicalIndex::rejected(context);
             }
             let mut active = context.active_runtime_call_expressions.to_vec();
             active.push(expression);
@@ -1639,191 +1644,235 @@ pub(crate) fn normalize_index_expression(
                 binding.contract,
                 &nested,
             ) else {
-                return substitution::rejected(context);
+                return CanonicalIndex::rejected(context);
             };
             let arguments =
                 crate::source_state::references::StaticArgumentCall::Expression(expression, call)
                     .arguments(program);
-            compound(
-                IndexForm::RuntimeCall,
-                [
-                    normalize_index_expression(program, binding.callee, &nested),
-                    contract,
-                ]
-                .into_iter()
-                .chain((!arguments.is_empty()).then(|| {
-                    compound(
-                        Label::StaticArguments,
-                        arguments.iter().map(|argument| {
-                            substitution::index_argument(
-                                program,
-                                super::IndexIdentityArgument::StaticArgument(argument),
-                                &nested,
+            CanonicalIndex::opaque(
+                compound(
+                    IndexForm::RuntimeCall,
+                    [
+                        normalize_index_expression(program, binding.callee, &nested),
+                        contract,
+                    ]
+                    .into_iter()
+                    .chain((!arguments.is_empty()).then(|| {
+                        compound(
+                            Label::StaticArguments,
+                            arguments.iter().map(|argument| {
+                                substitution::index_argument(
+                                    program,
+                                    super::IndexIdentityArgument::StaticArgument(argument),
+                                    &nested,
+                                )
+                            }),
+                        )
+                    }))
+                    .chain(
+                        program
+                            .expression_table
+                            .expression_handles(call.arguments)
+                            .iter()
+                            .map(|argument| {
+                                normalize_index_expression(program, *argument, &nested)
+                            }),
+                    ),
+                ),
+                CoreOperandCarrier::Other,
+            )
+        }
+        ExpressionNode::Call(call) => {
+            let constructed_type = program
+                .expression_table
+                .constructed_value_type_reference(expression);
+            let carrier = if constructed_type.is_valid() {
+                open_index_identity::carrier_for_type_reference(program, constructed_type)
+            } else {
+                CoreOperandCarrier::Other
+            };
+            CanonicalIndex::opaque(
+                compound(
+                    IndexForm::Call,
+                    std::iter::once(atom(
+                        Label::Target,
+                        &context.name(
+                            program,
+                            if context.formation_source {
+                                formation_call_target(program, call)
+                            } else {
+                                call.target_symbol
+                            },
+                            call.target.as_str(),
+                        ),
+                    ))
+                    .chain({
+                        let arguments =
+                            crate::source_state::references::StaticArgumentCall::Expression(
+                                expression, call,
                             )
-                        }),
+                            .arguments(program);
+                        (!arguments.is_empty()).then(|| {
+                            compound(
+                                Label::StaticArguments,
+                                arguments.iter().map(|argument| {
+                                    substitution::index_argument(
+                                        program,
+                                        super::IndexIdentityArgument::StaticArgument(argument),
+                                        context,
+                                    )
+                                }),
+                            )
+                        })
+                    })
+                    .chain(
+                        call.receiver
+                            .is_valid()
+                            .then(|| normalize_index_expression(program, call.receiver, context)),
                     )
-                }))
+                    .chain(
+                        program
+                            .expression_table
+                            .expression_handles(call.arguments)
+                            .iter()
+                            .map(|argument| {
+                                normalize_index_expression(program, *argument, context)
+                            }),
+                    ),
+                ),
+                carrier,
+            )
+        }
+        ExpressionNode::Indexed(indexed) => CanonicalIndex::opaque(
+            compound(
+                IndexForm::Indexed,
+                [
+                    normalize_index_expression(program, indexed.collection, context),
+                    normalize_index_expression(program, indexed.index, context),
+                ],
+            ),
+            CoreOperandCarrier::Other,
+        ),
+        ExpressionNode::Member(member) => CanonicalIndex::opaque(
+            compound(
+                IndexForm::Member,
+                std::iter::once(normalize_index_expression(
+                    program,
+                    member.receiver,
+                    context,
+                ))
+                .chain(std::iter::once(
+                    if context.structural_callable_identity || context.signature_owners.is_some() {
+                        // A schema identifies the typed selection, including the
+                        // distinction between a record field and a measurement.
+                        use crate::source_state::expression::MemberSelection;
+                        match member.selection {
+                            MemberSelection::Field(symbol) if symbol.is_valid() => atom(
+                                Label::Member,
+                                &context.name(program, symbol, member.member.as_str()),
+                            ),
+                            MemberSelection::CollectionMeasure(measure) => {
+                                atom(Label::Member, &format!("collection-measure:{measure:?}"))
+                            }
+                            MemberSelection::Field(_) | MemberSelection::Unresolved => {
+                                substitution::rejected(context)
+                            }
+                        }
+                    } else {
+                        atom(Label::Member, member.member.as_str())
+                    },
+                ))
+                .chain(
+                    member
+                        .case_variant
+                        .iter()
+                        .map(|variant| atom(Label::Case, variant.as_str())),
+                ),
+            ),
+            CoreOperandCarrier::Other,
+        ),
+        ExpressionNode::Borrow(borrow) => CanonicalIndex::opaque(
+            compound(
+                match borrow.access {
+                    language_core::ReferenceAccess::Shared => IndexForm::Borrow,
+                    language_core::ReferenceAccess::Mutable => IndexForm::MutableBorrow,
+                    language_core::ReferenceAccess::WriteOnly => IndexForm::WriteOnlyBorrow,
+                },
+                [normalize_index_expression(program, borrow.target, context)],
+            ),
+            CoreOperandCarrier::Other,
+        ),
+        ExpressionNode::Range(range) => CanonicalIndex::opaque(
+            compound(
+                if range.end_inclusive {
+                    IndexForm::InclusiveRange
+                } else {
+                    IndexForm::ExclusiveRange
+                },
+                [
+                    normalize_index_expression(program, range.start, context),
+                    normalize_index_expression(program, range.end, context),
+                ],
+            ),
+            CoreOperandCarrier::Other,
+        ),
+        ExpressionNode::StructLiteral(literal) => CanonicalIndex::opaque(
+            compound(
+                IndexForm::StructLiteral,
+                std::iter::once(atom(
+                    Label::Type,
+                    &context.name(program, literal.type_symbol, literal.type_name.as_str()),
+                ))
+                .chain(
+                    literal
+                        .zero_omitted_fields
+                        .then(|| atom(Label::Kind, "zero-omitted-fields")),
+                )
+                .chain(
+                    literal
+                        .case_name
+                        .as_ref()
+                        .map(|case| atom(Label::Case, case.as_str())),
+                )
                 .chain(
                     program
                         .expression_table
-                        .expression_handles(call.arguments)
+                        .struct_fields(literal.fields)
                         .iter()
-                        .map(|argument| normalize_index_expression(program, *argument, &nested)),
-                ),
-            )
-        }
-        ExpressionNode::Call(call) => compound(
-            IndexForm::Call,
-            std::iter::once(atom(
-                Label::Target,
-                &context.name(
-                    program,
-                    if context.formation_source {
-                        formation_call_target(program, call)
-                    } else {
-                        call.target_symbol
-                    },
-                    call.target.as_str(),
-                ),
-            ))
-            .chain({
-                let arguments = crate::source_state::references::StaticArgumentCall::Expression(
-                    expression, call,
-                )
-                .arguments(program);
-                (!arguments.is_empty()).then(|| {
-                    compound(
-                        Label::StaticArguments,
-                        arguments.iter().map(|argument| {
-                            substitution::index_argument(
-                                program,
-                                super::IndexIdentityArgument::StaticArgument(argument),
-                                context,
+                        .map(|field| {
+                            compound(
+                                Label::Field,
+                                [
+                                    atom(Label::Name, field.name.as_str()),
+                                    normalize_index_expression(program, field.value, context),
+                                ],
                             )
                         }),
-                    )
-                })
-            })
-            .chain(
-                call.receiver
-                    .is_valid()
-                    .then(|| normalize_index_expression(program, call.receiver, context)),
-            )
-            .chain(
-                program
-                    .expression_table
-                    .expression_handles(call.arguments)
-                    .iter()
-                    .map(|argument| normalize_index_expression(program, *argument, context)),
+                ),
             ),
+            CoreOperandCarrier::Other,
         ),
-        ExpressionNode::Indexed(indexed) => compound(
-            IndexForm::Indexed,
-            [
-                normalize_index_expression(program, indexed.collection, context),
-                normalize_index_expression(program, indexed.index, context),
-            ],
-        ),
-        ExpressionNode::Member(member) => compound(
-            IndexForm::Member,
-            std::iter::once(normalize_index_expression(
-                program,
-                member.receiver,
-                context,
-            ))
-            .chain(std::iter::once(
-                if context.structural_callable_identity || context.signature_owners.is_some() {
-                    // A schema identifies the typed selection, including the
-                    // distinction between a record field and a measurement.
-                    use crate::source_state::expression::MemberSelection;
-                    match member.selection {
-                        MemberSelection::Field(symbol) if symbol.is_valid() => atom(
-                            Label::Member,
-                            &context.name(program, symbol, member.member.as_str()),
-                        ),
-                        MemberSelection::CollectionMeasure(measure) => {
-                            atom(Label::Member, &format!("collection-measure:{measure:?}"))
-                        }
-                        MemberSelection::Field(_) | MemberSelection::Unresolved => {
-                            substitution::rejected(context)
-                        }
-                    }
-                } else {
-                    atom(Label::Member, member.member.as_str())
-                },
-            ))
-            .chain(
-                member
-                    .case_variant
-                    .iter()
-                    .map(|variant| atom(Label::Case, variant.as_str())),
+        ExpressionNode::TypeExpression(type_reference) => CanonicalIndex::opaque(
+            compound(
+                IndexForm::TypeExpression,
+                [normalize_type_reference(program, *type_reference, context)],
             ),
+            CoreOperandCarrier::Other,
         ),
-        ExpressionNode::Borrow(borrow) => compound(
-            match borrow.access {
-                language_core::ReferenceAccess::Shared => IndexForm::Borrow,
-                language_core::ReferenceAccess::Mutable => IndexForm::MutableBorrow,
-                language_core::ReferenceAccess::WriteOnly => IndexForm::WriteOnlyBorrow,
-            },
-            [normalize_index_expression(program, borrow.target, context)],
-        ),
-        ExpressionNode::Range(range) => compound(
-            if range.end_inclusive {
-                IndexForm::InclusiveRange
-            } else {
-                IndexForm::ExclusiveRange
-            },
-            [
-                normalize_index_expression(program, range.start, context),
-                normalize_index_expression(program, range.end, context),
-            ],
-        ),
-        ExpressionNode::StructLiteral(literal) => compound(
-            IndexForm::StructLiteral,
-            std::iter::once(atom(
-                Label::Type,
-                &context.name(program, literal.type_symbol, literal.type_name.as_str()),
-            ))
-            .chain(
-                literal
-                    .zero_omitted_fields
-                    .then(|| atom(Label::Kind, "zero-omitted-fields")),
-            )
-            .chain(
-                literal
-                    .case_name
-                    .as_ref()
-                    .map(|case| atom(Label::Case, case.as_str())),
-            )
-            .chain(
-                program
-                    .expression_table
-                    .struct_fields(literal.fields)
-                    .iter()
-                    .map(|field| {
-                        compound(
-                            Label::Field,
-                            [
-                                atom(Label::Name, field.name.as_str()),
-                                normalize_index_expression(program, field.value, context),
-                            ],
-                        )
-                    }),
+        ExpressionNode::ZeroValue(type_reference) => CanonicalIndex::opaque(
+            compound(
+                IndexForm::ZeroValue,
+                [normalize_type_reference(program, *type_reference, context)],
             ),
-        ),
-        ExpressionNode::TypeExpression(type_reference) => compound(
-            IndexForm::TypeExpression,
-            [normalize_type_reference(program, *type_reference, context)],
-        ),
-        ExpressionNode::ZeroValue(type_reference) => compound(
-            IndexForm::ZeroValue,
-            [normalize_type_reference(program, *type_reference, context)],
+            open_index_identity::carrier_for_type_reference(program, *type_reference),
         ),
         ExpressionNode::MachineValue(value) => {
-            crate::source_state::runtime_callable_identity::normalize_machine_value(
+            match crate::source_state::runtime_callable_identity::normalize_machine_value(
                 program, value, context,
-            )
-            .unwrap_or_else(|_| substitution::rejected(context))
+            ) {
+                Ok(identity) => CanonicalIndex::opaque(identity, CoreOperandCarrier::Other),
+                Err(_) => CanonicalIndex::rejected(context),
+            }
         }
     }
 }

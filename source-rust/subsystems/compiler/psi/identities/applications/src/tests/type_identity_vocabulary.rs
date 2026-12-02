@@ -98,7 +98,7 @@ fn every_spelling_of_the_vocabulary_is_unique_and_lexes_whole() {
 }
 
 #[test]
-fn selected_algebra_reads_the_provider_operand_and_visits_every_owner() {
+fn retired_open_index_algebra_keys_are_refused() {
     let operation = compound(
         "open-index-operation",
         &[
@@ -114,43 +114,27 @@ fn selected_algebra_reads_the_provider_operand_and_visits_every_owner() {
             &atom("requirement", "add"),
         ],
     );
-    let licensed = |algebra: &str| {
-        index(&compound(
-            "add",
-            &[
-                &atom("operation", &operation),
-                &atom("algebra", algebra),
-                &atom("const-name", "$parameter0"),
-                "integer(1)",
-            ],
-        ))
-    };
-    reads_owners(&licensed(&algebra), &[3, 4, 5]);
-
-    let stale = compound(
-        "open-index-algebra",
+    let licensed = index(&compound(
+        "add",
         &[
-            &atom("provider", &constant(4, "Provider")),
-            &atom("trait", &nominal(5, "Algebra")),
-            &atom("requirement", "add"),
-            &atom("alias", "<default>"),
+            &atom("operation", &operation),
+            &atom("algebra", &algebra),
+            &atom("const-name", "$parameter0"),
+            "integer(1)",
         ],
-    );
-    refuses(&licensed(&stale), TypeIdentityVisitError::MalformedIdentity);
+    ));
+    refuses(&licensed, TypeIdentityVisitError::MalformedIdentity);
 
-    let applied = compound(
-        "static-application",
-        &[&constant(6, "Provider"), "integer(2)"],
-    );
-    let static_provider = compound(
-        "open-index-algebra",
+    // Variadic core binary expressions without binary nesting are also refused.
+    let variadic = index(&compound(
+        "add",
         &[
-            &atom("provider", &applied),
-            &atom("trait", &nominal(5, "Algebra")),
-            &atom("requirement", "add"),
+            &atom("const-name", "$parameter0"),
+            "integer(1)",
+            "integer(2)",
         ],
-    );
-    reads_owners(&licensed(&static_provider), &[3, 6, 5]);
+    ));
+    refuses(&variadic, TypeIdentityVisitError::MalformedIdentity);
 }
 
 #[test]

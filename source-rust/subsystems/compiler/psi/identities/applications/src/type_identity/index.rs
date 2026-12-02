@@ -91,23 +91,9 @@ pub(super) fn expression(
                 reader.expect(b',')?;
                 return expression(reader, visitor);
             }
-            let licensed = reader.peek::<Label>() == Some(Label::Operation);
-            if licensed {
-                embedded_operation(reader, visitor)?;
-                reader.expect(b',')?;
-                embedded_algebra(reader, visitor)?;
-                reader.expect(b',')?;
-            }
             expression(reader, visitor)?;
             reader.expect(b',')?;
-            expression(reader, visitor)?;
-            if licensed {
-                while reader.next(b',') {
-                    reader.expect(b',')?;
-                    expression(reader, visitor)?;
-                }
-            }
-            Ok(())
+            expression(reader, visitor)
         }),
         IndexForm::RuntimeCall => compound(reader, visitor, |reader, visitor| {
             let previous = reader.callable_regions;
@@ -414,39 +400,4 @@ pub(super) fn static_argument(
     } else {
         expression(reader, visitor)
     }
-}
-
-fn embedded_operation(
-    reader: &mut Reader<'_>,
-    visitor: &mut dyn TypeIdentityPackageOwnerVisitor,
-) -> Result {
-    let value = reader.atom(Label::Operation, visitor)?;
-    let mut nested = Reader::new(&value);
-    nested.expect_tag(Label::OpenIndexOperation)?;
-    compound(&mut nested, visitor, |nested, visitor| {
-        grammar::name_atom(nested, Label::Symbol, visitor)?;
-        nested.expect(b',')?;
-        nested.opaque(Label::Contract, visitor)
-    })?;
-    nested.finish()
-}
-
-fn embedded_algebra(
-    reader: &mut Reader<'_>,
-    visitor: &mut dyn TypeIdentityPackageOwnerVisitor,
-) -> Result {
-    let value = reader.atom(Label::Algebra, visitor)?;
-    let mut nested = Reader::new(&value);
-    nested.expect_tag(Label::OpenIndexAlgebra)?;
-    compound(&mut nested, visitor, |nested, visitor| {
-        let provider = nested.atom(Label::Provider, visitor)?;
-        let mut operand = Reader::new(&provider);
-        static_argument(&mut operand, visitor)?;
-        operand.finish()?;
-        nested.expect(b',')?;
-        grammar::name_atom(nested, Label::Trait, visitor)?;
-        nested.expect(b',')?;
-        nested.opaque(Label::Requirement, visitor)
-    })?;
-    nested.finish()
 }
