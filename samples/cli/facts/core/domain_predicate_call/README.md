@@ -3,7 +3,7 @@
 A call inside a domain predicate is the declaration's body under the subject.
 The predicate records that result, and the caller reads the record.
 
-Owning task: **OPERATOR-MACHINE-SUPPLY**. The requirement is declaration-owned
+The requirement is declaration-owned
 call formation in domain and default predicates. `domain bool::Held requires
 premise(self)` selects `premise`, whose body returns `kept`. Qualifying
 `bool in Held` records that result. `hold(direct)` requires `direct == true`

@@ -218,7 +218,8 @@ machine main() {
 "#;
     let (output, report) = program::invoke(crash_violation, &["--check"]);
     assert!(
-        !output.status.success() && report.contains("uncovered Trap crash route"),
+        !output.status.success()
+            && report.contains("cannot prove the crash guarantee of `trapping_id`"),
         "a trapping polymorphic callback must not satisfy a crashes-none generic callable binder:\n{report}"
     );
 }

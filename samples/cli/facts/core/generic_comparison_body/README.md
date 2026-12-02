@@ -3,15 +3,12 @@
 A generic comparison body returns false. The call records that boolean, and the
 caller reads the record.
 
-Owning task: **OPERATOR-MACHINE-SUPPLY** (`TASKS.md`). The exact requirement this
-row establishes is that item's `call_binding.rs` / body-result bullet — "A
-generic comparison body that returns false is recorded on the call" — together
-with the item's own sentence for this row:
-"`samples/cli/facts/generic_comparison_body/local` exits 0 on both engines, and
+The exact requirement this
+row establishes is body-result recording for a generic comparison body: a
+generic comparison body that returns false is recorded on the call.
+`samples/cli/facts/generic_comparison_body/local` exits 0 on both engines, and
 the caller reads `direct == false`. Its twin changes only that body to `true`
-and rejects. The other eight places of that sentence remain open." This folder
-closes those eight places; it does not close the rest of
-OPERATOR-MACHINE-SUPPLY.
+and rejects. This folder covers all nine places.
 
 Every place copies that sentence and the same operation. The generic body
 `same<T>(left: T, right: T) -> bool { false }` returns a constant boolean; the
@@ -136,12 +133,6 @@ twin, only `same`'s body changes from `false` to `true` (one line; verified by
 
 ## What remains open
 
-- The rest of **OPERATOR-MACHINE-SUPPLY** is untouched: the static
-  callable/evidence argument and generic-dispatch formation checks, calls in
-  abstract signatures beyond `abstract_signature_call`, domain and default
-  predicates, citation/induction guarantees, the
-  `OpenIndexOperationSelection` frontier, and the `operator` introducer
-  retirement.
 - Native execution on the four authored hosted targets is measured through the
   host the run executes (macOS arm64 here); `macos_arm64::ProgramEntry` is one
   of the four bindings, and the other three remain realized-by-binding, not

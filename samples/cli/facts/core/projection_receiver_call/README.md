@@ -4,7 +4,7 @@ A field of a namespace-qualified call inside a domain predicate is that field
 of the declaration's body under the subject. The predicate records that result,
 and the caller reads the record.
 
-Owning task: **OPERATOR-MACHINE-SUPPLY**. The requirement is declaration-owned
+The requirement is declaration-owned
 call formation for receiver and projection terms. `marks::project(self).kept`
 selects `project`. The body builds `Flag { kept: kept, other: true }`. The
 predicate reads `kept` and leaves `other` unread. Qualifying `bool in Held`

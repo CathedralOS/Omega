@@ -1787,10 +1787,11 @@ fn served_trait_parameters(
             } => {}
             TypeParameterKind::Const { type_reference }
             | TypeParameterKind::Value { type_reference }
-                if crate::source_state::canonical_const_carrier_is_supported(
-                    typed,
-                    type_reference,
-                ) || {
+                if crate::source_state::canonical_const_carrier_is_supported(typed, type_reference)
+                    || crate::read::typing::type_parameters::is_reflection_callable_info_carrier(
+                        typed,
+                        type_reference,
+                    ) || {
                     use crate::source_state::types::TypeReferenceNode;
                     let base = typed
                         .type_reference_table

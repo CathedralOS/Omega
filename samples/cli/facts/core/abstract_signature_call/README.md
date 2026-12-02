@@ -3,18 +3,17 @@
 A call inside an abstract signature is the premise. The signature records that
 call's result, and the caller reads the record.
 
-Owning task: **OPERATOR-MACHINE-SUPPLY** (`TASKS.md`). The exact requirement this
-row establishes is that item's formation-checks bullet — the checks in
+The exact requirement this
+row establishes is the formation checks in
 `omega-rust/psi/compilation/validation/src/proof_contracts/contract_entailment/specification_calls.rs`
 and
 `omega-rust/psi/compilation/pipeline/05_typed-trees-to-checked-trees/src/checks_contracts.rs`
-extended to **calls in abstract signatures** — together with the item's own
-sentence for this row: "A call inside an abstract signature is the premise, and
-the signature records that call's result: `samples/cli/facts/abstract_signature_call/local`
-exits 0 on both engines, and the caller reads `direct == true`. Its twin changes
-only that call's result from `true` to `false` and rejects `premise(kept)`. The
-other eight places of that sentence remain open." This folder closes those eight
-places; it does not close the rest of OPERATOR-MACHINE-SUPPLY.
+extended to **calls in abstract signatures**: a call inside an abstract
+signature is the premise, and the signature records that call's result.
+`samples/cli/facts/abstract_signature_call/local` exits 0 on both engines, and
+the caller reads `direct == true`. Its twin changes only that call's result
+from `true` to `false` and rejects `premise(kept)`. This folder covers all nine
+places.
 
 Every place copies that sentence and the same operation. The abstract signature
 `apply<machine Observe>(kept: bool) -> bool` carries the premise call
@@ -199,7 +198,7 @@ repaired under [Forwarded applied provider](#forwarded-applied-provider).
 
 ## Applied generic callback production
 
-The next production under **OPERATOR-MACHINE-SUPPLY** keeps the same premise,
+The next production keeps the same premise,
 selected body and `hold` operation, and supplies the callback's explicit static
 tuple: `const DIRECT: bool = apply<witness<1>>(true)`, with
 `witness<const Marker: u64>`. The unused parameter still owes its declared kind,
@@ -603,11 +602,6 @@ nine twins reject the premise. Windows, macOS, and QEMU were not run.
 
 ## What remains open
 
-- The rest of **OPERATOR-MACHINE-SUPPLY** is untouched: the static
-  callable/evidence argument and generic-dispatch formation checks, domain and
-  default predicates, citation/induction guarantees, the
-  `OpenIndexOperationSelection` frontier, and the `operator` introducer
-  retirement.
 - The current constant-production runtime evidence is from the Intel
   `macos_x86_64` host, in addition to the historical Apple Silicon observations
   above. All four required hosted bindings remain authored; their execution is

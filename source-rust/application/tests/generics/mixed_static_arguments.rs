@@ -28,13 +28,14 @@ fn a_const_argument_still_owes_its_declared_requirement() {
 #[test]
 fn a_static_record_is_indexed_by_the_exact_selected_requirement() {
     let source = r#"
+        use {omega}/language/core/reflect/reflect.omg;
         boundary trait Timer {
             machine tick() reaches none;
             machine tock() reaches none;
         }
         trait Slot<const Requirement: |reflect|::CallableInfo> { machine read() -> u8; }
-        TimerSlot satisfies Slot<Timer::tick> { machine read() -> u8 { 5u8 } }
-        machine take<const C: Slot<Timer::tick>>() -> u8 { C::read() }
+        TimerSlot satisfies Slot<|reflect|::callable(Timer::tick)> { machine read() -> u8 { 5u8 } }
+        machine take<const C: Slot<|reflect|::callable(Timer::tick)>>() -> u8 { C::read() }
         machine main() crashes? Trap {
             transition take::<TimerSlot>() == 5u8 {
                 true -> done(), false -> bad()
@@ -49,7 +50,10 @@ fn a_static_record_is_indexed_by_the_exact_selected_requirement() {
     let (output, report) = program::invoke(&concrete, &["--check"]);
     assert!(output.status.success(), "{report}");
 
-    let wrong = source.replace("const C: Slot<Timer::tick>", "const C: Slot<Timer::tock>");
+    let wrong = source.replace(
+        "const C: Slot<|reflect|::callable(Timer::tick)>",
+        "const C: Slot<|reflect|::callable(Timer::tock)>",
+    );
     let (output, report) = program::invoke(&wrong, &["--check"]);
     assert!(!output.status.success(), "{report}");
     assert!(report.contains("another declared schema"), "{report}");
@@ -636,10 +640,15 @@ use {omega}/language/core/task.omg;
 machine worker(input: u32) -> u32 reaches none { input +% 1u32 }
 
 public machine main()
-reaches |task|::TaskRuntime reaches |task|::TaskLifecycle
+reaches |task|::TaskRuntimeAuthorityIssuer + |task|::TaskRuntime + |task|::TaskLifecycle
 blocks? suspends? crashes? Trap crashes? Abort {
-    let t: |task|::Task<u32> in |task|::Live<u32> = |task|::TaskRuntime::start::<u32, u32, worker, |task|::ActivationStorage::Split>(1u32);
-    match suspends? blocks? |task|::TaskLifecycle::finish::<u32>(move t) {
+    let auth: |task|::TaskRuntimeAuthority in |task|::TaskRuntimeAuthority::Authorized =
+        |task|::TaskRuntimeAuthorityIssuer::authorize(1u64, 1u64);
+    let t: |task|::Task<u32> in |task|::Task::Live<u32> =
+        blocks? |task|::TaskRuntime::start::<u32, u32, worker, |task|::ActivationStorage::Split>(auth, 1u32);
+    let outcome: |task|::TaskOutcome<u32> =
+        suspends? blocks? |task|::TaskLifecycle::finish::<u32>(move t);
+    match outcome {
         |task|::TaskOutcome::Returned { value } -> done(),
         |task|::TaskOutcome::Cancelled -> done(),
         |task|::TaskOutcome::Failed { receipt } -> done()
@@ -649,20 +658,37 @@ blocks? suspends? crashes? Trap crashes? Abort {
 "#;
     let build = r#"
 use main.omg as app;
+use {omega}/language/core/task.omg;
+use {omega}/language/core/task_scheduler.omg as task_scheduler;
 machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Application { name: "split_task_rejected" };
+    Build::select_provider::<|task|::TaskRuntimeAuthorityIssuer, |task_scheduler|::CheckedTaskRuntimeAuthorityIssuer>(plan, linux_x86_64);
+    Build::select_provider::<|task|::TaskRuntime, |task_scheduler|::FixedTaskRuntime>(plan, linux_x86_64);
+    Build::select_provider::<|task|::TaskLifecycle, |task_scheduler|::FixedTaskLifecycle>(plan, linux_x86_64);
     Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
 }
 "#;
-    let (built, diagnostic) = program::project::check(
+    let (ran, diagnostic) = program::project::check(
         "split-activation-storage-rejected",
         &[("build.omg", build), ("main.omg", source)],
-        &["build", "--target", "linux_x86_64", "build.omg"],
+        &[
+            "run",
+            "--target",
+            "linux_x86_64",
+            "--build-input",
+            "build.omg",
+            "--build-input",
+            "main.omg",
+            "build.omg",
+        ],
     );
-    assert!(!built, "{diagnostic}");
     assert!(
-        diagnostic.contains("storage plan") || diagnostic.contains("Split"),
-        "{diagnostic}"
+        !ran,
+        "FixedTaskRuntime must reject Split without falling back to Fixed:\n{diagnostic}"
+    );
+    assert!(
+        diagnostic.contains("Trap") || diagnostic.contains("trap"),
+        "expected Trap when FixedTaskRuntime receives ActivationStorage::Split:\n{diagnostic}"
     );
 }
 

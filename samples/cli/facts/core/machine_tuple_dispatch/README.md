@@ -4,7 +4,7 @@ A complete machine-valued static tuple supplied through generic dispatch is
 those selected declarations. The call records that result, and the caller
 reads the record.
 
-Owning task: **OPERATOR-MACHINE-SUPPLY**. The requirement is admission of a
+The requirement is admission of a
 complete machine-valued static callable tuple through generic dispatch.
 `pair<left, right>` supplies both machine arguments. `apply` selects that
 tuple as `Observe` and calls it. `left` returns `kept` and `right` returns

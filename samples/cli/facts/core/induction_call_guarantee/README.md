@@ -3,7 +3,7 @@
 An inductive call records its postcondition under the dispatch subject's
 comparison. The caller reads that record.
 
-Owning task: **OPERATOR-MACHINE-SUPPLY**. The requirement is citation and
+The requirement is citation and
 induction call guarantees with their transitive assumptions. `gauss` terminates
 by `n` and ensures `result * 2 == acc * 2 + n * (n + 1)`. The transition
 subject `n > 0` is evaluated once; each arm assumes that comparison. The
