@@ -1080,8 +1080,8 @@ public machine opt_pass_inline_leaf_call(caller: @mutable |fir|::FlatIR, callee:
     requires idx < 512, inlined < 16 terminates? {
         let ins: |fir|::Inst = caller.insts[idx];
         let is_hit: bool = ins.op == |fir|::OP_CALL && ins.arg0 == callee.decl_id
-            && caller.inst_count + callee.inst_count < 500
-            && caller.val_count + callee.val_count < 500;
+            && caller.inst_count < 500 && callee.inst_count < 500 - caller.inst_count
+            && caller.val_count < 500 && callee.val_count < 500 - caller.val_count;
         transition is_hit {
             true -> do_inline(caller, callee, stats, idx, ins, inlined),
             _ -> scan_calls(caller, callee, stats, idx + 1, inlined)
@@ -1119,8 +1119,8 @@ public machine opt_pass_inline_leaf_call(caller: @mutable |fir|::FlatIR, callee:
         let first_a: u64 = call_ins.arg1;
         let argc: u64 = call_ins.imm & 255;
         let a0: u64 = match first_a > 0 && first_a < 128 && argc >= 1 { true -> caller.call_args[first_a], _ -> 0 };
-        let a1: u64 = match first_a > 0 && first_a + 1 < 128 && argc >= 2 { true -> caller.call_args[first_a + 1], _ -> 0 };
-        let a2: u64 = match first_a > 0 && first_a + 2 < 128 && argc >= 3 { true -> caller.call_args[first_a + 2], _ -> 0 };
+        let a1: u64 = match first_a > 0 && first_a < 127 && argc >= 2 { true -> caller.call_args[first_a + 1], _ -> 0 };
+        let a2: u64 = match first_a > 0 && first_a < 126 && argc >= 3 { true -> caller.call_args[first_a + 2], _ -> 0 };
         let ok: bool = a0 > 0 && ((shape == 1 || shape == 3) || a1 > 0) && (shape != 4 || a2 > 0);
         match ok {
             true -> {

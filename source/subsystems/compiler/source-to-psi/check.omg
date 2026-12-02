@@ -4230,8 +4230,9 @@ machine check_divmod_inst(prog: @|arena|::ProgramArena, ins: |fir|::Inst, idx: u
             min_div_neg1 && !is_ws -> reject(cs, CHK_ADD_OVERFLOW, idx, ins.src_tok),
             min_div_neg1 && is_ws -> set_val_bounds(dst, cmin, cmax, cs),
             is_sig && !is_mod && lo1.mag > 0 && hi1.mag > 0 -> record_sig_div(dst, lo0, hi0, lo1, hi1, cs),
+            is_sig && is_mod && lo1.mag > 0 && hi1.mag > 0 -> record_sig_mod(dst, lo0, hi0, lo1, hi1, cs),
             is_sig -> set_val_bounds(dst, cmin, cmax, cs),
-            is_mod && hi1.mag > 0 -> set_val_bounds(dst, SmInt { neg: 0, mag: 0 }, SmInt { neg: 0, mag: hi1.mag - 1 }, cs),
+            is_mod && lo1.mag > 0 && hi1.mag > 0 -> record_unsig_mod(dst, lo0, hi0, lo1, hi1, cs),
             !is_mod && lo1.mag > 0 && hi1.mag > 0 -> set_val_bounds(dst, SmInt { neg: 0, mag: lo0.mag / hi1.mag }, SmInt { neg: 0, mag: hi0.mag / lo1.mag }, cs),
             _ -> reject(cs, CHK_DIV_ZERO, idx, ins.src_tok)
         }
@@ -4253,6 +4254,42 @@ machine check_divmod_inst(prog: @|arena|::ProgramArena, ins: |fir|::Inst, idx: u
         let rlo: SmInt = sm_min(sm_min(q00, q01), sm_min(q10, q11));
         let rhi: SmInt = sm_max(sm_max(q00, q01), sm_max(q10, q11));
         set_val_bounds(dst, rlo, rhi, cs)
+    }
+    machine record_sig_mod(dst: u64, lo0: SmInt, hi0: SmInt, lo1: SmInt, hi1: SmInt, cs: @mutable CheckState) -> bool
+    requires dst < 512, lo1.mag > 0, hi1.mag > 0 terminates? {
+        let max_abs_b: u64 = match lo1.mag >= hi1.mag { true -> lo1.mag, _ -> hi1.mag };
+        let min_abs_b: u64 = match lo1.mag <= hi1.mag { true -> lo1.mag, _ -> hi1.mag };
+        let max_rem: u64 = max_abs_b - 1;
+        let a_const: bool = sm_eq(lo0, hi0);
+        let b_const: bool = sm_eq(lo1, hi1);
+        let a_nonneg: bool = lo0.neg == 0;
+        let a_nonpos: bool = hi0.neg == 1 || (hi0.neg == 0 && hi0.mag == 0);
+        let hi_pos: u64 = match hi0.mag <= max_rem { true -> hi0.mag, _ -> max_rem };
+        let lo_neg: u64 = match lo0.mag <= max_rem { true -> lo0.mag, _ -> max_rem };
+        transition {
+            a_const && b_const -> set_exact_rem(dst, lo0, lo1, cs),
+            a_nonneg && hi0.mag < min_abs_b -> set_val_bounds(dst, lo0, hi0, cs),
+            a_nonneg -> set_val_bounds(dst, SmInt { neg: 0, mag: 0 }, SmInt { neg: 0, mag: hi_pos }, cs),
+            a_nonpos && lo0.mag < min_abs_b -> set_val_bounds(dst, lo0, hi0, cs),
+            a_nonpos -> set_val_bounds(dst, sm_make(1, lo_neg), SmInt { neg: 0, mag: 0 }, cs),
+            lo0.mag < min_abs_b && hi0.mag < min_abs_b -> set_val_bounds(dst, lo0, hi0, cs),
+            _ -> set_val_bounds(dst, sm_make(1, lo_neg), SmInt { neg: 0, mag: hi_pos }, cs)
+        }
+    }
+    machine set_exact_rem(dst: u64, a: SmInt, b: SmInt, cs: @mutable CheckState) -> bool
+    requires dst < 512, b.mag > 0 terminates? {
+        let r: SmInt = sm_make(a.neg, a.mag % b.mag);
+        set_val_bounds(dst, r, r, cs)
+    }
+    machine record_unsig_mod(dst: u64, lo0: SmInt, hi0: SmInt, lo1: SmInt, hi1: SmInt, cs: @mutable CheckState) -> bool
+    requires dst < 512, lo1.mag > 0, hi1.mag > 0 terminates? {
+        let max_rem: u64 = hi1.mag - 1;
+        let hi_b: u64 = match hi0.mag <= max_rem { true -> hi0.mag, _ -> max_rem };
+        transition {
+            lo0.mag == hi0.mag && lo1.mag == hi1.mag -> set_val_bounds(dst, SmInt { neg: 0, mag: lo0.mag % lo1.mag }, SmInt { neg: 0, mag: lo0.mag % lo1.mag }, cs),
+            hi0.mag < lo1.mag -> set_val_bounds(dst, lo0, hi0, cs),
+            _ -> set_val_bounds(dst, SmInt { neg: 0, mag: 0 }, SmInt { neg: 0, mag: hi_b }, cs)
+        }
     }
 }
 
