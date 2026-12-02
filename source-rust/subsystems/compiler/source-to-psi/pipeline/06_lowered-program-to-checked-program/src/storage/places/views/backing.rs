@@ -65,7 +65,10 @@ impl Backing {
     pub(in crate::storage::places) fn competing_indices(
         &self,
         other: &Self,
-    ) -> Option<(ValueId, ValueId)> {
+    ) -> Option<(
+        terminal_semantics::plain_affine::IndexSelector,
+        terminal_semantics::plain_affine::IndexSelector,
+    )> {
         let ([a], [b]) = (self.regions.as_slice(), other.regions.as_slice()) else {
             return None;
         };
@@ -99,13 +102,10 @@ impl Backing {
         {
             return None;
         }
-        match (a.place.segments[i], b.place.segments[i]) {
-            (
-                Segment::RuntimeIndex { selector: left },
-                Segment::RuntimeIndex { selector: right },
-            ) => Some((left, right)),
-            _ => None,
-        }
+        Some((
+            backing_index_selector(&a.place.segments[i])?,
+            backing_index_selector(&b.place.segments[i])?,
+        ))
     }
 
     pub(in crate::storage::places) fn has_runtime_index(&self) -> bool {

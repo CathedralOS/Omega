@@ -806,3 +806,48 @@ pub(super) fn decide_storage_predicate(
         },
     )
 }
+
+/// An index names the same captured value at another use only if its
+/// definition cannot execute again. Invocation parameters and fixed indices
+/// retain their values across every block of the machine.
+pub(super) fn captured_index_term(
+    tables: &MachineTables,
+    graph: &Graph,
+    selector: terminal_semantics::plain_affine::IndexSelector,
+) -> Checked<Option<ScalarTerm>> {
+    use terminal_check_tables::values::ValueOrigin;
+    use terminal_semantics::plain_affine::IndexSelector;
+    let value = match selector {
+        IndexSelector::Fixed(index) => {
+            let ty = semantic_vocabulary::IntegerType::new(
+                semantic_vocabulary::IntegerSign::Unsigned,
+                64,
+            )
+            .expect("u64 is a supported carrier");
+            return Ok(ScalarTerm::integer(
+                ty,
+                semantic_vocabulary::IntegerValue::Unsigned(u128::from(index)),
+            )
+            .ok());
+        }
+        IndexSelector::Runtime(value) => value,
+    };
+    let Some(row) = tables.values.get(value) else {
+        return Ok(None);
+    };
+    if row.rigid.is_some() || !matches!(row.scalar_type, ScalarType::Integer(_)) {
+        return Ok(None);
+    }
+    let definition = match row.origin {
+        ValueOrigin::MachineParameter { .. } => None,
+        ValueOrigin::BlockParameter { block, .. } => Some(block),
+        ValueOrigin::Operation(op) => Some(graph.locate(ProgramPoint::AfterOperation(op))?.0),
+        _ => return Ok(None),
+    };
+    if let Some(block) = definition
+        && graph.in_cycle(block)?
+    {
+        return Ok(None);
+    }
+    Ok(Some(ScalarTerm::value(value, row.scalar_type)))
+}

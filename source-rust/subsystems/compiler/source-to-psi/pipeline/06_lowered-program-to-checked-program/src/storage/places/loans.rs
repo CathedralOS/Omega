@@ -65,7 +65,7 @@ mod site_effects;
 mod sources;
 use super::overlap;
 use language_core::ReferenceAccess;
-use semantic_vocabulary::{EdgeId, MachineId, ObligationId, PlaceId, ValueId};
+use semantic_vocabulary::{EdgeId, MachineId, ObligationId, PlaceId};
 use site_effects::{ActiveLoanIndex, PostRetentionLoanIndex, PreparedSiteEffects, holds};
 use std::collections::BTreeMap;
 use terminal_check_tables::edges::Fate;
@@ -474,7 +474,9 @@ fn graph_refusal(
     )
 }
 
-type IndexProof<'p> = dyn FnMut(ProgramPoint, ValueId, ValueId) -> Checked<bool> + 'p;
+use terminal_semantics::plain_affine::IndexSelector;
+
+type IndexProof<'p> = dyn FnMut(ProgramPoint, IndexSelector, IndexSelector) -> Checked<bool> + 'p;
 
 impl<'a> super::Storage<'a> {
     fn proved_distinct_elements(
@@ -735,7 +737,12 @@ impl<'a> super::Storage<'a> {
                         )? {
                             continue;
                         }
-                        earlier_loan = Some(earlier.obligation);
+                        if earlier.invocation.is_none()
+                            && earlier.lifetime.is_some()
+                            && post_loans.holding_at(loan.at).contains(&earlier_idx)
+                        {
+                            earlier_loan = Some(earlier.obligation);
+                        }
                         found = Some((Some(earlier.position), conflict));
                         break;
                     }

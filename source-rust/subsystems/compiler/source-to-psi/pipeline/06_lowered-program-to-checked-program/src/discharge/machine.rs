@@ -108,72 +108,6 @@ fn check_prepared_machine(
     for (index, verdict) in membership_tests::judge(analyses, id, prepared.graph, tables)? {
         decided[index] = Some(verdict);
     }
-    // Loans are judged by structure, not proved (`places::loans`).
-    let mut loan_knowledge = KnowledgeIndex::new(prepared.graph, tables)?;
-    let (lent, conflicts) = prepared.storage.loans_with_index_proof(
-        prepared.references,
-        analyses,
-        tables,
-        borrow_ends,
-        &mut |point, left, right| {
-            let term = |value| -> Checked<Option<ScalarTerm>> {
-                use terminal_check_tables::values::ValueOrigin;
-                let Some(row) = tables.values.get(value) else {
-                    return Ok(None);
-                };
-                if row.rigid.is_some() || !matches!(row.scalar_type, ScalarType::Integer(_)) {
-                    return Ok(None);
-                }
-                // Re-evaluating a selector in a loop may give an earlier
-                // capture and the current SSA evaluation different values.
-                let definition = match row.origin {
-                    ValueOrigin::MachineParameter { .. } => None,
-                    ValueOrigin::BlockParameter { block, .. } => Some(block),
-                    ValueOrigin::Operation(op) => {
-                        Some(prepared.graph.locate(ProgramPoint::AfterOperation(op))?.0)
-                    }
-                    _ => return Ok(None),
-                };
-                if let Some(block) = definition
-                    && prepared.graph.in_cycle(block)?
-                {
-                    return Ok(None);
-                }
-                Ok(Some(ScalarTerm::value(value, row.scalar_type)))
-            };
-            let (Some(a), Some(b)) = (term(left)?, term(right)?) else {
-                return Ok(false);
-            };
-            let apart = Proposition::Disjunction(vec![
-                Proposition::LessThan(a.clone(), b.clone()),
-                Proposition::LessThan(b, a),
-            ]);
-            super::goals::decide_storage_predicate(
-                prepared.context,
-                prepared.graph,
-                tables,
-                &mut loan_knowledge,
-                id,
-                Construct::Machine,
-                point,
-                &apart,
-                activity,
-            )
-        },
-    )?;
-    for (obligation, verdict) in lent {
-        let slot = decided
-            .get_mut(usize::try_from(obligation.get() - 1).unwrap_or(usize::MAX))
-            .ok_or_else(|| {
-                refusal(
-                    RefusalReason::ForeignIdentity,
-                    id,
-                    Construct::Obligation(obligation),
-                    "a loan row past the end of this machine",
-                )
-            })?;
-        *slot = Some(verdict.map(|()| Discharged::Lent));
-    }
     // Declared block invariants (a loop head's, the `requires` of the
     // machine lowered beneath it) and inferred join predicates are one kind
     // of row: each is known from its block's entry on and is proved on every
@@ -241,6 +175,50 @@ fn check_prepared_machine(
             ),
         })?;
     let mut knowledge = KnowledgeIndex::new(graph, tables)?;
+    // Compatibility may use the same checked index facts as other
+    // obligations. Lifetime, access and backing remain structural checks.
+    let (lent, conflicts) = storage.loans_with_index_proof(
+        references,
+        analyses,
+        tables,
+        borrow_ends,
+        &mut |point, left, right| {
+            let Some(a) = super::goals::captured_index_term(tables, graph, left)? else {
+                return Ok(false);
+            };
+            let Some(b) = super::goals::captured_index_term(tables, graph, right)? else {
+                return Ok(false);
+            };
+            let apart = Proposition::Disjunction(vec![
+                Proposition::LessThan(a.clone(), b.clone()),
+                Proposition::LessThan(b, a),
+            ]);
+            super::goals::decide_storage_predicate(
+                context,
+                graph,
+                tables,
+                &mut knowledge,
+                id,
+                Construct::Machine,
+                point,
+                &apart,
+                activity,
+            )
+        },
+    )?;
+    for (obligation, verdict) in lent {
+        let slot = decided
+            .get_mut(usize::try_from(obligation.get() - 1).unwrap_or(usize::MAX))
+            .ok_or_else(|| {
+                refusal(
+                    RefusalReason::ForeignIdentity,
+                    id,
+                    Construct::Obligation(obligation),
+                    "a loan row past the end of this machine",
+                )
+            })?;
+        *slot = Some(verdict.map(|()| Discharged::Lent));
+    }
     let has_call_congruence = tables
         .knowledge
         .iter()
