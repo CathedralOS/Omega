@@ -132,6 +132,13 @@ impl<'a> Prover<'a> {
     /// an offset. The kernel must prove that offset for all permitted values
     /// and check the equality that connects it to the original goal.
     pub(crate) fn proves_modular_offset(&mut self, goal: &Proposition) -> bool {
+        let (goal, condition) = match goal {
+            Proposition::Implication {
+                premise,
+                conclusion,
+            } => (conclusion.as_ref(), Some(premise)),
+            goal => (goal, None),
+        };
         let Some((left, right)) = wrapping_equality_terms(goal) else {
             return false;
         };
@@ -207,7 +214,20 @@ impl<'a> Prover<'a> {
                 )
                 .is_ok()
             }) {
-                return true;
+                // A false conclusion refutes an implication only on a path
+                // where its premise holds, including argument formation.
+                return condition.is_none_or(|condition| {
+                    self.prove_direct_subgoal(condition).is_ok_and(|proof| {
+                        proof_admission::accept_certificate(
+                            self.context,
+                            condition,
+                            self.assumptions.original,
+                            self.axioms,
+                            &proof,
+                        )
+                        .is_ok()
+                    })
+                });
             }
         }
         false
