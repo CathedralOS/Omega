@@ -1,0 +1,275 @@
+//! End-to-end compilation and native loading of `BuildProduct::SharedLibrary`
+//! with `Build::export_native` across PE (`.dll`), ELF (`.so`), and Mach-O (`.dylib`).
+
+use target::TargetProfile;
+
+fn write_shared_library_project(dir: &std::path::Path, main_source: &str, build_source: &str) {
+    std::fs::write(dir.join("main.omg"), main_source).expect("write main.omg");
+    std::fs::write(dir.join("build.omg"), build_source).expect("write build.omg");
+}
+
+fn compile_shared_library(
+    project_dir: &std::path::Path,
+    profile: TargetProfile,
+    output_dir: &std::path::Path,
+) -> Result<std::path::PathBuf, Vec<diagnostics::Diagnostic>> {
+    let planned = package_manager::project::open_product(
+        &project_dir.join("build.omg"),
+        profile,
+        false,
+        output_dir,
+        None,
+    )?;
+    let stage = planned.product_stage(&[profile])?;
+    let program = stage.program(profile, Vec::new())?;
+    let report = match compiler::compile(
+        compiler::CompileRequest::Native {
+            program,
+            entry_memory: &[],
+        },
+        Default::default(),
+    )
+    .map_err(|error| error.into_diagnostics())?
+    .artifact
+    {
+        compiler::Artifact::Native(report) => report,
+        _ => panic!("expected native artifact for shared library"),
+    };
+    let published = report
+        .publish(&project_dir.join("build.omg"), output_dir)
+        .expect("publish shared library");
+    let path = published
+        .checked_native_executable_path()
+        .expect("published shared library path")
+        .to_path_buf();
+    Ok(path)
+}
+
+#[test]
+fn shared_library_emits_pe_elf_and_macho_and_loads_on_windows() {
+    let project_dir = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "foreign-shared-library-e2e-src",
+        false,
+    )
+    .expect("create source temp dir");
+    let main_source = r#"
+machine get_magic() -> i32 reaches none {
+    42i32
+}
+
+machine add_pair(a: i32, b: i32) -> i32
+    reaches none
+    requires a >= 0i32 && a <= 1000i32 && b >= 0i32 && b <= 1000i32
+{
+    a + b
+}
+"#;
+    let build_source = r#"
+use {omega}/language/core/external_binding.omg as native;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::SharedLibrary { name: "audio_plugin" };
+    Build::export_native::<get_magic>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignExport::PeByName {
+            export: "get_magic",
+            section: "",
+        },
+    );
+    Build::export_native::<add_pair>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignExport::PeByOrdinal {
+            ordinal: 7u16,
+            export: "add_pair",
+            section: "",
+        },
+    );
+    Build::export_native::<get_magic>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignExport::ElfVersioned {
+            symbol: "get_magic",
+            version: "",
+            section: "",
+        },
+    );
+    Build::export_native::<get_magic>(
+        builder,
+        macos_arm64,
+        |native|::ForeignExport::MachOSymbol {
+            symbol: "_get_magic",
+            section: "",
+        },
+    );
+}
+"#;
+    write_shared_library_project(project_dir.path(), main_source, build_source);
+
+    // 1. Windows x86-64 PE DLL
+    let win_out = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "foreign-shared-library-e2e-win",
+        false,
+    )
+    .expect("create windows out dir");
+    let dll_path = compile_shared_library(
+        project_dir.path(),
+        TargetProfile::WindowsX64,
+        win_out.path(),
+    )
+    .expect("compile windows_x86_64 shared library");
+    assert_eq!(
+        dll_path.file_name().and_then(|name| name.to_str()),
+        Some("audio_plugin.dll")
+    );
+    let dll_bytes = std::fs::read(&dll_path).expect("read audio_plugin.dll");
+    assert_eq!(&dll_bytes[0..2], b"MZ");
+
+    // 2. Linux x86-64 ELF .so
+    let linux_out = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "foreign-shared-library-e2e-linux",
+        false,
+    )
+    .expect("create linux out dir");
+    let so_path = compile_shared_library(
+        project_dir.path(),
+        TargetProfile::LinuxX64,
+        linux_out.path(),
+    )
+    .expect("compile linux_x86_64 shared library");
+    assert_eq!(
+        so_path.file_name().and_then(|name| name.to_str()),
+        Some("libaudio_plugin.so")
+    );
+    let so_bytes = std::fs::read(&so_path).expect("read libaudio_plugin.so");
+    assert_eq!(&so_bytes[0..4], b"\x7fELF");
+    assert_eq!(u16::from_le_bytes([so_bytes[16], so_bytes[17]]), 3); // ET_DYN
+
+    // 3. macOS ARM64 Mach-O .dylib
+    let mac_out = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "foreign-shared-library-e2e-mac",
+        false,
+    )
+    .expect("create mac out dir");
+    let dylib_path = compile_shared_library(
+        project_dir.path(),
+        TargetProfile::MacosArm64,
+        mac_out.path(),
+    )
+    .expect("compile macos_arm64 shared library");
+    assert_eq!(
+        dylib_path.file_name().and_then(|name| name.to_str()),
+        Some("libaudio_plugin.dylib")
+    );
+    let dylib_bytes = std::fs::read(&dylib_path).expect("read libaudio_plugin.dylib");
+    assert_eq!(
+        u32::from_le_bytes([
+            dylib_bytes[0],
+            dylib_bytes[1],
+            dylib_bytes[2],
+            dylib_bytes[3]
+        ]),
+        0xfeed_facf
+    );
+    assert_eq!(
+        u32::from_le_bytes([
+            dylib_bytes[12],
+            dylib_bytes[13],
+            dylib_bytes[14],
+            dylib_bytes[15]
+        ]),
+        6
+    ); // MH_DYLIB
+
+    // 4. Live Windows loader verification: LoadLibraryA + GetProcAddress + call!
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    {
+        use std::ffi::{CString, c_void};
+
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn LoadLibraryA(lp_lib_file_name: *const i8) -> *mut c_void;
+            fn GetProcAddress(h_module: *mut c_void, lp_proc_name: *const i8) -> *const c_void;
+            fn FreeLibrary(h_lib_module: *mut c_void) -> i32;
+        }
+
+        let dll_c = CString::new(dll_path.to_str().expect("utf-8 dll path")).expect("cstr");
+        let get_magic_c = CString::new("get_magic").expect("cstr");
+        let add_pair_c = CString::new("add_pair").expect("cstr");
+        unsafe {
+            let module = LoadLibraryA(dll_c.as_ptr());
+            assert!(
+                !module.is_null(),
+                "LoadLibraryA failed for {}",
+                dll_path.display()
+            );
+
+            let get_magic_ptr = GetProcAddress(module, get_magic_c.as_ptr());
+            assert!(!get_magic_ptr.is_null(), "GetProcAddress(get_magic) failed");
+            let get_magic: extern "C" fn() -> i32 = std::mem::transmute(get_magic_ptr);
+            assert_eq!(get_magic(), 42);
+
+            let add_pair_by_name = GetProcAddress(module, add_pair_c.as_ptr());
+            let add_pair_by_ordinal = GetProcAddress(module, 7usize as *const i8);
+            assert!(
+                !add_pair_by_name.is_null(),
+                "GetProcAddress(add_pair) failed"
+            );
+            assert_eq!(
+                add_pair_by_name, add_pair_by_ordinal,
+                "PE ordinal 7 must resolve to the exact same entry as `add_pair`"
+            );
+            let add_pair: extern "C" fn(i32, i32) -> i32 = std::mem::transmute(add_pair_by_name);
+            assert_eq!(add_pair(19, 23), 42);
+
+            assert_ne!(FreeLibrary(module), 0, "FreeLibrary failed");
+        }
+    }
+}
+
+#[test]
+fn shared_library_refuses_unknown_export_declaration() {
+    let project_dir = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "foreign-shared-library-e2e-neg",
+        false,
+    )
+    .expect("create source temp dir");
+    let main_source = r#"
+machine present() -> i32 reaches none {
+    1i32
+}
+"#;
+    let build_source = r#"
+use {omega}/language/core/external_binding.omg as native;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::SharedLibrary { name: "audio_plugin" };
+    Build::export_native::<missing_fn>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignExport::PeByName {
+            export: "missing_fn",
+            section: "",
+        },
+    );
+}
+"#;
+    write_shared_library_project(project_dir.path(), main_source, build_source);
+    let out_dir = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "foreign-shared-library-e2e-neg-out",
+        false,
+    )
+    .expect("create out dir");
+    let err = compile_shared_library(
+        project_dir.path(),
+        TargetProfile::WindowsX64,
+        out_dir.path(),
+    )
+    .expect_err("unknown export declaration must be refused");
+    assert!(
+        err.iter()
+            .any(|diagnostic| diagnostic.message.contains("missing_fn")),
+        "expected diagnostic naming `missing_fn`, got: {err:?}"
+    );
+}

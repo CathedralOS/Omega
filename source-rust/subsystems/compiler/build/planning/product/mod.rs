@@ -128,7 +128,16 @@ impl PlannedProduct {
                 .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
             ]
         })?;
-        let entries = match self.source().default_product_entry.as_ref() {
+        let is_shared_library = matches!(
+            self.evaluated().configuration.project_declaration,
+            Some(BuildDeclaration::SharedLibrary(_))
+        );
+        let entries = match self
+            .source()
+            .default_product_entry
+            .as_ref()
+            .filter(|_| !is_shared_library)
+        {
             Some(main) => Cow::Owned(
                 deployments
                     .iter()
@@ -185,6 +194,13 @@ impl PlannedProduct {
         for binding in &configuration.native_binding_requests {
             if let Ok(profile) =
                 TargetProfile::from_canonical_target_name(binding.target.canonical_name())
+            {
+                include_profile(profile);
+            }
+        }
+        for export in &configuration.native_export_requests {
+            if let Ok(profile) =
+                TargetProfile::from_canonical_target_name(export.target.canonical_name())
             {
                 include_profile(profile);
             }
@@ -331,6 +347,7 @@ impl<'a> ProductStage<'a> {
                     declared: &build.declared_product_selections,
                     executed: &build.product_selection_requests,
                     native_bindings: &build.native_binding_requests,
+                    native_exports: &build.native_export_requests,
                     exclusions: &build.behavior_exclusion_requests,
                 },
                 default_provider_selections: &self.defaults,
@@ -412,6 +429,74 @@ impl<'a> ProductStage<'a> {
             }
             _ => None,
         };
+        let foreign_shared_library = match build.project_declaration.as_ref() {
+            Some(BuildDeclaration::SharedLibrary(library)) => {
+                let target_name = profile.target_name();
+                let (file_name, library_name) = match profile.native_target().object_format {
+                    target::ObjectFormat::Coff => {
+                        let file = format!("{}.dll", library.name.as_str());
+                        let bytes = file.as_bytes().to_vec();
+                        (file, bytes)
+                    }
+                    target::ObjectFormat::Elf => {
+                        let file = format!("lib{}.so", library.name.as_str());
+                        let bytes = file.as_bytes().to_vec();
+                        (file, bytes)
+                    }
+                    target::ObjectFormat::MachO => {
+                        let file = format!("lib{}.dylib", library.name.as_str());
+                        let install_name = format!("@rpath/{file}").into_bytes();
+                        (file, install_name)
+                    }
+                };
+                let exports = build
+                    .native_export_requests
+                    .iter()
+                    .filter(|export| export.target.canonical_name() == target_name)
+                    .map(|export| {
+                        let declaration_path = export
+                            .request
+                            .operands
+                            .first()
+                            .map(|operand| operand.path.clone())
+                            .unwrap_or_default();
+                        let (export_name, ordinal, section) = match &export.locator {
+                            semantic_vocabulary::ForeignExportCandidate::PeByName {
+                                export,
+                                section,
+                            } => (export.clone(), None, section.clone()),
+                            semantic_vocabulary::ForeignExportCandidate::PeByOrdinal {
+                                ordinal,
+                                export,
+                                section,
+                            } => (export.clone(), Some(*ordinal), section.clone()),
+                            semantic_vocabulary::ForeignExportCandidate::ElfVersioned {
+                                symbol,
+                                section,
+                                ..
+                            } => (symbol.clone(), None, section.clone()),
+                            semantic_vocabulary::ForeignExportCandidate::MachOSymbol {
+                                symbol,
+                                section,
+                            } => (symbol.clone(), None, section.clone()),
+                        };
+                        target::ForeignSharedLibraryExportRequest {
+                            declaration_path,
+                            machine_id: None,
+                            export_name,
+                            ordinal,
+                            section,
+                        }
+                    })
+                    .collect();
+                Some(target::ForeignSharedLibraryRequest {
+                    library_name,
+                    file_name,
+                    exports,
+                })
+            }
+            _ => None,
+        };
         Ok(SourceNativeTarget {
             profile,
             settings: NativeApplicationSettings {
@@ -421,6 +506,7 @@ impl<'a> ProductStage<'a> {
                     identifier: settings.application_identifier.clone(),
                     subsystem: settings.subsystem,
                     elf_interpreter: settings.elf_interpreters.effective(profile),
+                    foreign_shared_library,
                 },
                 optimizations: self
                     .rollback

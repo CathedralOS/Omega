@@ -79,6 +79,11 @@ pub(super) fn prepare_roster(
             .flat_map(|supply| [supply.selection.subject, supply.selection.requirement])
     };
     selected.extend(claimed_declarations());
+    for &symbol in &pass.native_export_machines {
+        if !selected.contains(&symbol) {
+            selected.push(symbol);
+        }
+    }
     for exclusion in &pass.exclusions {
         if let build_model::behavior_exclusions::AuthoredBehaviorExclusionKind::Service {
             service_symbol,

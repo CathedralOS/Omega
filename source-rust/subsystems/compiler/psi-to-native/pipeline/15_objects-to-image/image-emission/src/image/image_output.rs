@@ -163,6 +163,11 @@ pub fn emit_executable_image(
         )
         .map(RequestedExecutableImage::Direct)
         .map_err(|diagnostic| Box::new(RequestedExecutableImageError::Direct(diagnostic))),
+        (_, ExecutableImageEmissionRequest::ForeignSharedLibrary(shared)) => {
+            emit_foreign_shared_library_image(artifact, shared)
+                .map(RequestedExecutableImage::Direct)
+                .map_err(|diagnostic| Box::new(RequestedExecutableImageError::Direct(diagnostic)))
+        }
     }
 }
 
@@ -223,6 +228,132 @@ pub(crate) fn emit_direct_executable_image_signed(
         boundary_settlements: artifact.boundary_settlements.clone(),
         foreign_calls: artifact.foreign_calls.clone(),
         final_image_symbol_digest,
+        foreign_shared_library: None,
+        output,
+    })
+}
+
+fn emit_foreign_shared_library_image(
+    artifact: &ObjectArtifact,
+    shared: target::ForeignSharedLibraryRequest,
+) -> Result<ExecutableImage, Diagnostic> {
+    if !can_emit_executable_image(artifact.target) {
+        return Err(Diagnostic::error(format!(
+            "cannot emit foreign shared library for {:?}",
+            artifact.target
+        ))
+        .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
+    }
+    super::require_ordinary_image_root(artifact)?;
+    let image = image::build_final_image(image::FinalImageInput {
+        target: artifact.target(),
+        import_program: &artifact.imports,
+        object: artifact.object(),
+        relocations: artifact.relocations(),
+        text_bytes: artifact.text_bytes(),
+        data_bytes: artifact.data_bytes(),
+    });
+    let final_image_symbol_digest = image::final_image_symbol_digest(&image);
+    let mut exports = Vec::with_capacity(shared.exports.len());
+    for export in &shared.exports {
+        let machine_id = export.machine_id.ok_or_else(|| {
+            Diagnostic::error(format!(
+                "foreign shared library export `{}` lost its resolved machine identity",
+                export.declaration_path
+            ))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed)
+        })?;
+        let function = artifact
+            .functions
+            .iter()
+            .find(|function| function.machine.get() == machine_id)
+            .ok_or_else(|| {
+                Diagnostic::error(format!(
+                    "foreign shared library export `{}` (machine {machine_id}) was not emitted into the object",
+                    export.declaration_path
+                ))
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed)
+            })?;
+        let expected_name = native_object::object_symbol_name(artifact.object(), function.symbol);
+        let (handle, _) = image
+            .symbol_table
+            .symbols
+            .iter()
+            .find(|(_, symbol)| {
+                symbol.name == expected_name
+                    && symbol.section == image::FinalImageSection::Text
+                    && symbol.offset == function.text_offset
+                    && symbol.size == function.byte_count
+            })
+            .ok_or_else(|| {
+                Diagnostic::error(format!(
+                    "foreign shared library export `{}` has no final image symbol",
+                    export.declaration_path
+                ))
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed)
+            })?;
+        exports.push(image::SharedLibraryExport {
+            symbol: handle,
+            name: export.export_name.clone(),
+            ordinal: export.ordinal,
+        });
+    }
+    let container =
+        crate::emit_foreign_shared_library_container(image, shared.library_name.clone(), exports)
+            .map_err(|(_, diagnostic)| diagnostic)?;
+    let format = match artifact.target.object_format {
+        ObjectFormat::Coff => "pe-dll",
+        ObjectFormat::Elf => "elf-so",
+        ObjectFormat::MachO => "macho-dylib",
+    };
+    let final_image = container.image();
+    let final_text_bytes = container.final_text_bytes().to_vec();
+    let final_data_bytes = final_image.memory.data.clone();
+    let executable_regions = image::place_executable_extent(
+        &final_text_bytes,
+        final_image.executable_regions.clone(),
+        0,
+    )?;
+    let data_regions = image::place_data_extent(
+        &final_data_bytes,
+        final_image.data_regions.clone(),
+        0,
+        "initialized data",
+    )?;
+    let output = EmittedImageOutput {
+        bytes: container.contents().to_vec(),
+        final_image_layout: image::FinalImageLayout::default(),
+        text_bytes: final_text_bytes.len(),
+        data_bytes: final_data_bytes.len(),
+        bss_bytes: final_image.memory.bss_size,
+        symbols: final_image.symbol_table.symbols.len(),
+        relocations: final_image.relocation_table.relocations.len(),
+        final_image_symbols: final_image.symbol_table.symbols.len(),
+        final_image_imports: final_image.symbol_table.imports.len(),
+        final_image_relocations: final_image.relocation_table.relocations.len(),
+        final_text_bytes,
+        final_data_bytes,
+        final_import_data_bytes: Vec::new(),
+        callback_placement_identity_report_fingerprint: 0,
+        file_name: shared.file_name.clone(),
+        format: format.to_owned(),
+        executable_regions,
+        data_regions,
+        import_data_regions: image::PlacedDataRegionInventory::empty(),
+    };
+    Ok(ExecutableImage {
+        companions: crate::companion_images::emit(artifact),
+        psi: artifact.psi,
+        target: artifact.target,
+        subsystem: None,
+        functions: artifact.functions.clone(),
+        private_functions: artifact.private_functions.clone(),
+        semantic_code_attribution: artifact.semantic_code_attribution.clone(),
+        port_effects: artifact.port_effects.clone(),
+        boundary_settlements: artifact.boundary_settlements.clone(),
+        foreign_calls: artifact.foreign_calls.clone(),
+        final_image_symbol_digest,
+        foreign_shared_library: Some(shared),
         output,
     })
 }
@@ -280,6 +411,18 @@ pub fn validate_direct_executable_image_output(
         )
         .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
     }
+    if let Some(shared) = image.foreign_shared_library.as_ref() {
+        let replayed = emit_foreign_shared_library_image(artifact, shared.clone())?;
+        if replayed.final_image_symbol_digest != image.final_image_symbol_digest
+            || replayed.output.bytes != output.bytes
+        {
+            return Err(Diagnostic::error(
+                "foreign shared library image does not match its exact replayed emission",
+            )
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
+        }
+        return Ok(());
+    }
     let prepared_entry = crate::entries::hosted_unit_entry::prepare(artifact)?;
     let prepared =
         crate::entries::hosted_unit_entry::prepared_parts(artifact, prepared_entry.as_ref());
@@ -305,6 +448,7 @@ pub struct ExecutableImage {
     boundary_settlements: Vec<ObjectBoundarySettlement>,
     foreign_calls: Vec<crate::ObjectForeignCall>,
     final_image_symbol_digest: image::FinalImageSymbolDigest,
+    foreign_shared_library: Option<target::ForeignSharedLibraryRequest>,
     output: EmittedImageOutput,
 }
 

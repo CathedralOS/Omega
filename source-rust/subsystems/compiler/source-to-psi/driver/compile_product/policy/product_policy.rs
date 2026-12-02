@@ -19,6 +19,7 @@ pub(crate) struct AdmittedProductPolicy {
     pub exports: Vec<ProviderSelection>,
     pub representations: Vec<OpaqueRepresentationSelection>,
     pub native_bindings: Vec<NativeBindingSelection>,
+    pub native_export_machines: Vec<SymbolHandle>,
     pub grants: Vec<AuthoredRootGrant>,
     pub declarations: AdmittedProductDeclarations,
     pub exclusions: Vec<AuthoredBehaviorExclusion>,
@@ -167,6 +168,7 @@ pub(in super::super) fn admit_product_policy(
         request.native_bindings,
         &formations,
     )?;
+    let native_export_machines = resolve_native_export_machines(typed, request.native_exports)?;
     let grants = super::declaration_lookup::collect_product_root_grants(
         typed,
         activation,
@@ -185,9 +187,76 @@ pub(in super::super) fn admit_product_policy(
         exports,
         representations,
         native_bindings,
+        native_export_machines,
         grants,
         declarations,
         exclusions,
         accounting,
     })
+}
+
+fn resolve_native_export_machines(
+    typed: &TypedTrees,
+    exports: &[crate::declaration_selection::ExecutedNativeExport],
+) -> Result<Vec<SymbolHandle>, Vec<Diagnostic>> {
+    let mut resolved = Vec::new();
+    let mut diagnostics = Vec::new();
+    for export in exports {
+        let [operand] = export.request.operands.as_ref() else {
+            diagnostics.push(
+                Diagnostic::error("native export lost its exact declaration operand")
+                    .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)
+                    .with_source_span(export.request.source_span),
+            );
+            continue;
+        };
+        let path = operand.path.as_str();
+        let leaf = path.rsplit("::").next().unwrap_or(path);
+        let mut exact = Vec::new();
+        let mut by_leaf = Vec::new();
+        for machine in typed.machines() {
+            let symbol = machine.symbol;
+            if !typed.symbols.symbol_source_is_selected(symbol)
+                || typed.symbols.authored_origin(symbol) != symbol
+            {
+                continue;
+            }
+            let display = typed.symbols.display_path(symbol, "::");
+            if display == path {
+                exact.push(symbol);
+            } else if typed.symbols.name(symbol) == leaf && !path.contains("::") {
+                by_leaf.push(symbol);
+            }
+        }
+        let candidates = if !exact.is_empty() { exact } else { by_leaf };
+        match candidates.as_slice() {
+            [symbol] => {
+                if !resolved.contains(symbol) {
+                    resolved.push(*symbol);
+                }
+            }
+            [] => {
+                diagnostics.push(
+                    Diagnostic::error(format!(
+                        "native export operand `{path}` does not resolve to a visible Product machine"
+                    ))
+                    .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)
+                    .with_source_span(operand.source_span),
+                );
+            }
+            _ => {
+                diagnostics.push(
+                    Diagnostic::error(format!(
+                        "native export operand `{path}` is ambiguous within this Product"
+                    ))
+                    .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)
+                    .with_source_span(operand.source_span),
+                );
+            }
+        }
+    }
+    if !diagnostics.is_empty() {
+        return Err(diagnostics);
+    }
+    Ok(resolved)
 }

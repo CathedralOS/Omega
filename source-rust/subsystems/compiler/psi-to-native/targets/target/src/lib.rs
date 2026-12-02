@@ -35,7 +35,10 @@ mod elf_loader;
 pub mod entry_contract;
 mod image_request;
 mod linux_filesystem;
-pub use image_request::{ExecutableImageEmissionRequest, ImageApplicationMetadataError};
+pub use image_request::{
+    ExecutableImageEmissionRequest, ForeignSharedLibraryExportRequest, ForeignSharedLibraryRequest,
+    ImageApplicationMetadataError,
+};
 pub use linux_filesystem::LinuxFilesystemOperation;
 mod explicit_target_set;
 mod float_realization;
@@ -90,6 +93,7 @@ pub struct NativeApplicationMetadata {
     pub identifier: Option<ApplicationIdentifier>, // Identity bound into signing and application-package publication.
     pub subsystem: u16,
     pub elf_interpreter: Option<crate::NormalizedElfInterpreterPlan>, // Effective ELF loader of the realized target, or `None` for targets without `PT_INTERP`.
+    pub foreign_shared_library: Option<ForeignSharedLibraryRequest>, // Target-scoped foreign shared-library export plan for `BuildProduct::SharedLibrary`.
 }
 
 impl TargetProfile {

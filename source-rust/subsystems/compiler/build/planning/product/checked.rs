@@ -161,7 +161,7 @@ impl ProductStage<'_> {
         }
         let application = matches!(
             self.product.evaluated().configuration.project_declaration,
-            Some(BuildDeclaration::Application(_))
+            Some(BuildDeclaration::Application(_) | BuildDeclaration::SharedLibrary(_))
         );
         // Calling contracts for unrequested, bound entries are available only when
         // the target installs a physical contract. Source judges every authored entry.

@@ -16,13 +16,18 @@ pub enum NativeRoot {
         target: target::TargetProfile,
         export: psi_provider_selections::AdmittedComponentProvider,
     },
+    SharedLibrary {
+        target: target::TargetProfile,
+        entry: MachineId,
+        extra_roots: Vec<MachineId>,
+    },
 }
 
 impl NativeRoot {
     pub fn target(&self) -> target::TargetProfile {
         match self {
             Self::Program(entry) => entry.source().target_slot().owner,
-            Self::Component { target, .. } => *target,
+            Self::Component { target, .. } | Self::SharedLibrary { target, .. } => *target,
         }
     }
 
@@ -32,6 +37,9 @@ impl NativeRoot {
             Self::Component { export, .. } => {
                 terminal_psi::TargetMachineCallable::Machine(export.candidate())
             }
+            Self::SharedLibrary { entry, .. } => {
+                terminal_psi::TargetMachineCallable::Machine(*entry)
+            }
         }
     }
 
@@ -39,13 +47,21 @@ impl NativeRoot {
         match self {
             Self::Program(entry) => entry.checked_entry().terminal_entry(),
             Self::Component { export, .. } => export.candidate(),
+            Self::SharedLibrary { entry, .. } => *entry,
+        }
+    }
+
+    pub fn extra_roots(&self) -> &[MachineId] {
+        match self {
+            Self::SharedLibrary { extra_roots, .. } => extra_roots,
+            Self::Program(_) | Self::Component { .. } => &[],
         }
     }
 
     pub fn program(&self) -> Option<&ValidatedNativeProgramEntrySettlement> {
         match self {
             Self::Program(entry) => Some(entry),
-            Self::Component { .. } => None,
+            Self::Component { .. } | Self::SharedLibrary { .. } => None,
         }
     }
 }
@@ -122,6 +138,7 @@ impl NativeScopeSource {
                 }
                 None
             }
+            NativeRoot::SharedLibrary { .. } => None,
         };
         Ok(Self {
             artifact: authorization.identity(),
@@ -213,6 +230,14 @@ impl<'a> NativeScopeBinding<'a> {
 
     pub const fn entry(&self) -> MachineId {
         self.entry
+    }
+
+    pub fn extra_roots(&self) -> &[MachineId] {
+        if self.parent.is_some() {
+            &[]
+        } else {
+            self.source.root.extra_roots()
+        }
     }
 
     pub fn entry_call(&self) -> Option<&crate::SelectedProgramEntryCall> {

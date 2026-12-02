@@ -4,6 +4,22 @@ use crate::{
     ObjectFormat,
 };
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForeignSharedLibraryExportRequest {
+    pub declaration_path: String,
+    pub machine_id: Option<u64>,
+    pub export_name: Vec<u8>,
+    pub ordinal: Option<u16>,
+    pub section: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForeignSharedLibraryRequest {
+    pub library_name: Vec<u8>,
+    pub file_name: String,
+    pub exports: Vec<ForeignSharedLibraryExportRequest>,
+}
+
 #[derive(Debug, Clone)]
 pub enum ExecutableImageEmissionRequest {
     Direct {
@@ -13,6 +29,7 @@ pub enum ExecutableImageEmissionRequest {
     DynamicElf {
         interpreter: NormalizedElfInterpreterPlan,
     },
+    ForeignSharedLibrary(ForeignSharedLibraryRequest),
 }
 
 impl ExecutableImageEmissionRequest {
@@ -23,13 +40,17 @@ impl ExecutableImageEmissionRequest {
         }
     }
 
+    pub const fn foreign_shared_library(request: ForeignSharedLibraryRequest) -> Self {
+        Self::ForeignSharedLibrary(request)
+    }
+
     pub fn code_signature_identifier(&self) -> Option<&str> {
         match self {
             Self::Direct {
                 code_signature_identifier,
                 ..
             } => code_signature_identifier.as_deref(),
-            Self::DynamicElf { .. } => None,
+            Self::DynamicElf { .. } | Self::ForeignSharedLibrary(_) => None,
         }
     }
 

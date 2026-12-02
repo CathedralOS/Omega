@@ -22,7 +22,8 @@ pub fn prepare_program(
         target_bound_program::NativeRoot::Program(_) => {
             psi_provider_selections::ProgressScope::Executable
         }
-        target_bound_program::NativeRoot::Component { .. } => {
+        target_bound_program::NativeRoot::Component { .. }
+        | target_bound_program::NativeRoot::SharedLibrary { .. } => {
             psi_provider_selections::ProgressScope::OpenInterface
         }
     };

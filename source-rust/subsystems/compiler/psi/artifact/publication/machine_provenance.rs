@@ -87,6 +87,10 @@ impl TerminalMachineProvenance {
         None
     }
 
+    pub fn exact_name(&self, machine: MachineId) -> Option<&str> {
+        self.machines.get(&machine).map(|(name, _)| name.as_str())
+    }
+
     pub fn label(&self, machine: MachineId) -> String {
         match self.named_ancestor(machine) {
             Some((named, (name, _))) if named == machine => {
