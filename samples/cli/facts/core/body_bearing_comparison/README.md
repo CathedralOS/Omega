@@ -2,7 +2,6 @@
 
 Equal f64-in-Marked carriers. The selected body returns false, the direct comparison is false, and the match arm misses with result 11.
 
-Owning task: **OPERATOR-MACHINE-SUPPLY** in [TASKS.md](../../../../../TASKS.md).
 This row establishes declaration-owned binary and match equality, preservation
 of the compared scalars' recorded domain memberships through checked-to-Terminal
 lowering, and canonical Terminal artifact re-ingestion. The selected `==` body
@@ -104,8 +103,6 @@ Windows x86_64; native execution on Linux/macOS ARM64 remains unmeasured here.
 The [returned Boolean rung](returned_boolean/main.omg) and its
 [twin](returned_boolean/invalid/main.omg) retain the independent requirement
 that a body-wide constant joins all normal returns, states and target bodies.
-This repair does not close OPERATOR-MACHINE-SUPPLY: supplied-callable result
-constants and the task's other formation/operator acceptance remain on the board.
 
 ### Unit-body call arrival
 

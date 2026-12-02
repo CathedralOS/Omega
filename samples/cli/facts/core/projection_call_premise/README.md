@@ -92,10 +92,10 @@ drift apart.
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `OPERATOR-MACHINE-SUPPLY` (`TASKS.md`), call preconditions
+- **Owning requirement:** call preconditions
   under [declaration-owned executable supply](../../../../../wiki/spec/language/expressions.md#executable-supply)
   and [call preconditions](../../../../../wiki/spec/language/machines.md#call-preconditions).
-  The exact requirement this row establishes, quoted from the item's frontier:
+  The exact requirement this row establishes:
   "A call precondition that is a parameter projection is recorded on the call:
   `samples/cli/facts/projection_call_premise` exits 0 on both engines through
   all nine places, and the caller reads `direct == true`."

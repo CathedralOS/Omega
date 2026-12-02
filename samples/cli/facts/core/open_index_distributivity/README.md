@@ -5,7 +5,6 @@ using the selected algebra's checked distributivity law. The ratified
 [identity/compatibility split](../../../../../wiki/spec/proofs/contracts.md#licensed-normalization)
 keeps those open canonical keys distinct and carries a compatibility proof.
 
-Owning task: **OPERATOR-MACHINE-SUPPLY** in [TASKS.md](../../../../../TASKS.md).
 The implementation, control classifications and execution records below describe
 the earlier law-sensitive canonical normalizer at their named source versions.
 They are historical evidence, not validation of the 2026-11-06 design.

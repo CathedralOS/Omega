@@ -1,7 +1,5 @@
 # Static evidence premise
 
-Owning task: OPERATOR-MACHINE-SUPPLY.
-
 A call premise is a static evidence argument. The call records that evidence, and the caller reads the record. A supplied witness does not discharge a Boolean premise by itself.
 
 The mechanism under test: `project<Proof satisfies Kept>(kept: bool)` requires `kept == true` and `Proof::holds(kept)`. The static evidence argument `YesKept` (the `Yes` realization of the `Kept` trait) records `Yes::holds(true) == true` at the selected realization of the call; the caller `main` then reads that record as `direct == true` and satisfies `hold(direct)`'s `requires direct == true`. `kept == true` stays a separate premise — the witness argument alone does not discharge the Boolean premise.
@@ -51,7 +49,7 @@ The sample and the fixtures cannot drift apart.
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `OPERATOR-MACHINE-SUPPLY` (`TASKS.md`), whose remaining acceptance names this row: "A call premise that is a static evidence argument is recorded on the selected realization: `samples/cli/facts/static_evidence_premise` exits 0 on both engines through all nine places, and the caller reads `direct == true`. `kept == true` stays a separate premise. Each twin supplies `NoKept` instead of `YesKept` and rejects `Proof.holds(kept)`."
+- **Acceptance:** "A call premise that is a static evidence argument is recorded on the selected realization: `samples/cli/facts/static_evidence_premise` exits 0 on both engines through all nine places, and the caller reads `direct == true`. `kept == true` stays a separate premise. Each twin supplies `NoKept` instead of `YesKept` and rejects `Proof.holds(kept)`."
 - **Owning requirement:** [call preconditions](wiki/spec/language/machines.md#call-preconditions) with [declaration-owned executable supply](wiki/spec/language/expressions.md#executable-supply) and [licensed normalization](wiki/spec/proofs/contracts.md#licensed-normalization); formation checks sit in `omega-rust/psi/compilation/pipeline/05_typed-trees-to-checked-trees/src/checks_contracts.rs` and `.../../proof_contracts/contract_entailment/specification_calls.rs`.
 
 ### Full 8-Layer Specification and Lowering Evidence
