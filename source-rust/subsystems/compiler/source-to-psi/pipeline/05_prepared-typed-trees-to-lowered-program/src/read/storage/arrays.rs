@@ -1452,6 +1452,16 @@ impl Program<'_> {
     ) -> Checked<(StructuralTypeId, Qualification)> {
         match value {
             ValueType::Record(element, qualification, _) => Ok((element, qualification)),
+            ValueType::Scalar(scalar, qualification) if qualification.policy.is_none() => {
+                let element = self.storage_type(
+                    machine,
+                    self.typed
+                        .type_reference_table
+                        .unconstrained_type_reference(reference),
+                    ValueType::plain(scalar),
+                )?;
+                Ok((element, qualification))
+            }
             _ => Ok((
                 self.storage_type(machine, reference, value)?,
                 Qualification::NONE,

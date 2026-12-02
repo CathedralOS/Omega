@@ -2,6 +2,6 @@
   "role": "intended-invalid",
   "entry": "main.omg",
   "rejection_contains": [
-    "but the caller lends only immutable access"
+    "the caller lends only immutable access to this argument and its parameter writes through it"
   ]
 }

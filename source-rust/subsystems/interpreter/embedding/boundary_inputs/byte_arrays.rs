@@ -213,12 +213,13 @@ impl TerminalExecution<'_> {
             let root = match local_array_roots.get(&place) {
                 Some(root) => root.clone(),
                 None => {
-                    let root = TerminalStructuralValue::minted(
+                    let mut root = TerminalStructuralValue::minted(
                         self.local_structural_identities
                             .allocate_staged(identity_cursor)?,
                         array.structural_type,
                         array.qualifications.clone(),
                     );
+                    root.projected_qualifications = array.projected_qualifications.clone();
                     local_array_roots.insert(place, root.clone())?;
                     root
                 }

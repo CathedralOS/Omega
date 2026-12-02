@@ -1,7 +1,7 @@
 // A computed nested leaf loan captures each selector once before the later argument and preserves caller storage through a state transfer.
 // Expected exit: 0
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
-data Row { tag: i32 in |numeric_policy|::Wrapping; data: [i32 in |numeric_policy|::Wrapping; 2]; }
+data Row { tag: i32 in |numeric_policy|::Wrapping; cells: [i32 in |numeric_policy|::Wrapping; 2]; }
 data Cursor { calls: u32 in |numeric_policy|::Wrapping; }
 machine choose_row(cursor: @mutable Cursor) -> u64
 ensures result == 2 { cursor.calls = cursor.calls + 1; 2 }
@@ -9,22 +9,22 @@ machine choose_column(cursor: @mutable Cursor) -> u64
 ensures result == 1 { cursor.calls = cursor.calls + 1; 1 }
 machine replacement(cursor: @mutable Cursor) -> i32 in |numeric_policy|::Wrapping {
     cursor.calls = cursor.calls + 1;
-    42
+    42 as + |numeric_policy|::Wrapping
 }
 machine store(value: @mutable i32 in |numeric_policy|::Wrapping, incoming: i32 in |numeric_policy|::Wrapping) { $value = incoming; }
 machine visit(rows: @mutable [Row; 3], cursor: @mutable Cursor) {
-    transition { _ -> apply(@mutable rows[choose_row(cursor)].data[choose_column(cursor)], replacement(cursor)) }
+    transition { _ -> apply(@mutable rows[choose_row(cursor)].cells[choose_column(cursor)], replacement(cursor)) }
     machine apply(value: @mutable i32 in |numeric_policy|::Wrapping, incoming: i32 in |numeric_policy|::Wrapping) { store(value, incoming); }
 }
 machine main() crashes? Trap {
     let mutable rows: [Row; 3];
     let mutable cursor: Cursor;
-    rows[2].tag = 7;
+    rows[2].tag = 7 as + |numeric_policy|::Wrapping;
     visit(@mutable rows, @mutable cursor);
-    transition rows[2].data[1] == 42 && rows[2].data[0] == 0 && rows[2].tag == 7 && cursor.calls == 3 {
+    transition rows[2].cells[1] == 42 && rows[2].cells[0] == 0 && rows[2].tag == 7 && cursor.calls == 3 {
         true -> done(),
         _ -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }

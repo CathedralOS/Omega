@@ -2,7 +2,7 @@
 // Place: target_body
 // Expected exit: 0
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
-data Row { tag: i32 in |numeric_policy|::Wrapping; data: [i32 in |numeric_policy|::Wrapping; 2]; }
+data Row { tag: i32 in |numeric_policy|::Wrapping; cells: [i32 in |numeric_policy|::Wrapping; 2]; }
 data Cursor { calls: u32 in |numeric_policy|::Wrapping; trace: u32 in |numeric_policy|::Wrapping; }
 data Selection requires row == 2 && column == 1 { row: u64; column: u64; }
 machine choose_row(cursor: @mutable Cursor, row: u64) -> u64
@@ -22,7 +22,7 @@ ensures result == 1 {
 machine replacement(cursor: @mutable Cursor) -> i32 in |numeric_policy|::Wrapping {
     cursor.calls = cursor.calls + 1;
     cursor.trace = cursor.trace * 10 + 3;
-    42
+    42 as + |numeric_policy|::Wrapping
 }
 machine store(value: @mutable i32 in |numeric_policy|::Wrapping, incoming: i32 in |numeric_policy|::Wrapping) { $value = incoming; }
 boundary trait SelectedBodyCheck {
@@ -33,7 +33,7 @@ X86BodyCheck satisfies SelectedBodyCheck {
     machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
-        machine wrong() { crash Trap; }
+        machine wrong() crashes? Trap { crash Trap; }
     }
 }
 
@@ -41,7 +41,7 @@ ArmBodyCheck satisfies SelectedBodyCheck {
     machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
-        machine wrong() { crash Trap; }
+        machine wrong() crashes? Trap { crash Trap; }
     }
 }
 
@@ -55,7 +55,7 @@ X86Visit satisfies SelectedVisit {
         reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires row == 2, column == 1
     {
         SelectedBodyCheck::require_tag(17u64);
-        transition { _ -> apply(@rows[choose_row(cursor, row)].data[choose_column(cursor, column)], replacement(cursor)) }
+        transition { _ -> apply(@rows[choose_row(cursor, row)].cells[choose_column(cursor, column)], replacement(cursor)) }
         machine apply(value: @mutable i32 in |numeric_policy|::Wrapping, incoming: i32 in |numeric_policy|::Wrapping) { store(value, incoming); }
     }
 }
@@ -65,7 +65,7 @@ ArmVisit satisfies SelectedVisit {
         reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires row == 2, column == 1
     {
         SelectedBodyCheck::require_tag(29u64);
-        transition { _ -> apply(@rows[choose_row(cursor, row)].data[choose_column(cursor, column)], replacement(cursor)) }
+        transition { _ -> apply(@rows[choose_row(cursor, row)].cells[choose_column(cursor, column)], replacement(cursor)) }
         machine apply(value: @mutable i32 in |numeric_policy|::Wrapping, incoming: i32 in |numeric_policy|::Wrapping) { store(value, incoming); }
     }
 }
@@ -74,17 +74,17 @@ ArmVisit satisfies SelectedVisit {
 machine main() crashes? Trap {
     let mutable rows: [Row; 3];
     let mutable cursor: Cursor;
-    rows[2].tag = 7;
-    rows[1].data[1] = 5;
+    rows[2].tag = 7 as + |numeric_policy|::Wrapping;
+    rows[1].cells[1] = 5 as + |numeric_policy|::Wrapping;
     SelectedVisit::visit(@mutable rows, @mutable cursor, 2, 1);
-    transition rows[2].data[1] == 42 && rows[2].data[0] == 0
-        && rows[0].data[0] == 0 && rows[1].data[1] == 5
+    transition rows[2].cells[1] == 42 && rows[2].cells[0] == 0
+        && rows[0].cells[0] == 0 && rows[1].cells[1] == 5
         && rows[2].tag == 7 && cursor.calls == 3 && cursor.trace == 123 {
         true -> done(),
         _ -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }
 machine x86_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);

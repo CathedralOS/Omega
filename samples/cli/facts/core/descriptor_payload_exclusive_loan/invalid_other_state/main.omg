@@ -15,7 +15,9 @@ machine main() crashes? Trap {
     let mutable other: Slot = Slot::Present { value: [0, 0] };
     let mutable visits: u64 = 0;
     transition { _ -> pick(@mutable chosen, @mutable other, @mutable visits) }
-    machine pick(chosen: @mutable Slot, other: @mutable Slot, visits: @mutable u64) {
+    machine pick(chosen: @mutable Slot, other: @mutable Slot, visits: @mutable u64)
+    requires $visits == 0
+    crashes? Trap {
         let selected: @mutable [i64] = match choose(visits) {
             true -> @mutable chosen.value[..],
             false -> @mutable other.value[..]
@@ -29,5 +31,5 @@ machine main() crashes? Trap {
         }
     }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }

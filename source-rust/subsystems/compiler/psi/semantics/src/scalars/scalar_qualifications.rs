@@ -401,7 +401,7 @@ fn validate_machine_transfers(
                             "packed integer result has no scalar lanes",
                         ),
                     )?;
-                    if primitive_qualifications(module, leaf.id) != ScalarQualificationSetId::ZERO {
+                    if !scalar_array_leaf_domains(module, result, leaf)?.is_empty() {
                         return malformed(
                             "packed integer arithmetic cannot establish scalar membership",
                         );
@@ -429,9 +429,11 @@ fn validate_machine_transfers(
                     } else {
                         return malformed("scalar array has no exact primitive leaf declaration");
                     };
-                    let expected = primitive_qualifications(module, leaf.id);
+                    let expected = scalar_array_leaf_domains(module, result, leaf)?;
                     for element in elements {
-                        if declared.get(*element)?.qualifications != expected {
+                        if qualification_domains(module, declared.get(*element)?.qualifications)
+                            != Some(expected.as_slice())
+                        {
                             return malformed(
                                 "scalar array element does not preserve its declared membership",
                             );
@@ -511,16 +513,53 @@ fn validate_machine_transfers(
                             return malformed("scalar element view has no declared element type");
                         }
                     };
-                    Some(
-                        qualification_domains(
-                            module,
-                            storage_type_qualifications(module, element, path)?,
+                    let set = storage_type_qualifications(module, element, path)?;
+                    if !set.is_empty() {
+                        Some(
+                            qualification_domains(module, set)
+                                .ok_or(ScalarQualificationError::MalformedStructuralFoundation(
+                                    "scalar element view names an absent qualification set",
+                                ))?
+                                .to_vec(),
                         )
-                        .ok_or(ScalarQualificationError::MalformedStructuralFoundation(
-                            "scalar element view names an absent qualification set",
-                        ))?
-                        .to_vec(),
-                    )
+                    } else {
+                        let (_, whole, projected) =
+                            declared_place_memberships(machine, source.place).ok_or(
+                                ScalarQualificationError::MalformedStructuralFoundation(
+                                    "scalar element view has no declared root",
+                                ),
+                            )?;
+                        let mut full_path = source.path.clone();
+                        full_path.push(terminal_psi::StructuralPathSegment::AllElements);
+                        full_path.extend(path.iter().cloned());
+                        let (selected, _) = terminal_psi::StructuralPathQualification::select(
+                            whole, projected, &full_path,
+                        );
+                        if selected.is_empty() {
+                            Some(Vec::new())
+                        } else {
+                            let tip = crate::runtime_structural_path_tip(
+                                module.types.structural_types.iter(),
+                                element,
+                                path,
+                            )
+                            .ok_or(
+                                ScalarQualificationError::MalformedStructuralFoundation(
+                                    "scalar element view path has no declared carrier",
+                                ),
+                            )?;
+                            let terminal_psi::StructuralTypeShape::PrimitiveScalar(carrier) =
+                                tip.shape
+                            else {
+                                return malformed(
+                                    "scalar element view path does not select a primitive carrier",
+                                );
+                            };
+                            Some(map_structural_to_scalar_domains(
+                                module, tip.id, carrier, &selected,
+                            )?)
+                        }
+                    }
                 }
                 _ => None,
             };
@@ -973,6 +1012,50 @@ fn primitive_result_domains(
         *carrier,
         &result.qualifications,
     )
+}
+
+fn scalar_array_leaf_domains(
+    module: &TerminalModule,
+    result: &terminal_psi::StructuralOperationResult,
+    leaf: &terminal_psi::StructuralTypeDeclaration,
+) -> Result<Vec<ScalarDomainId>, ScalarQualificationError> {
+    let mut depth = 0usize;
+    let mut current = result.structural_type;
+    while let Some(declaration) = module.structural_type(current) {
+        match declaration.shape {
+            terminal_psi::StructuralTypeShape::FixedArray { element, .. } => {
+                depth += 1;
+                current = element;
+            }
+            _ => break,
+        }
+    }
+    let path = vec![terminal_psi::StructuralPathSegment::AllElements; depth];
+    let (selected, _) = terminal_psi::StructuralPathQualification::select(
+        &result.qualifications,
+        &result.projected_qualifications,
+        &path,
+    );
+    let set = primitive_qualifications(module, leaf.id);
+    if !set.is_empty() {
+        if !selected.is_empty() {
+            return malformed(
+                "scalar array mixes catalog and structural qualification declarations",
+            );
+        }
+        return Ok(qualification_domains(module, set)
+            .ok_or(ScalarQualificationError::MalformedStructuralFoundation(
+                "primitive storage names an absent qualification set",
+            ))?
+            .to_vec());
+    }
+    if selected.is_empty() {
+        return Ok(Vec::new());
+    }
+    let terminal_psi::StructuralTypeShape::PrimitiveScalar(carrier) = leaf.shape else {
+        return malformed("scalar array leaf does not select a primitive carrier");
+    };
+    map_structural_to_scalar_domains(module, leaf.id, carrier, &selected)
 }
 
 fn declared_place_memberships(

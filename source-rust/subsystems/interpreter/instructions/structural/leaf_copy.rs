@@ -342,7 +342,6 @@ impl TerminalExecution<'_> {
         result: &terminal_psi::StructuralOperationResult,
     ) -> Result<OperationFlow, TerminalInterpretError> {
         if result.multiplicity != StructuralMultiplicity::Unrestricted
-            || !result.projected_qualifications.is_empty()
             || !result.claims.is_empty()
             || !result.qualification_establishments.is_empty()
             || self.scalar_array_values.contains_key(&result.place)
@@ -353,6 +352,7 @@ impl TerminalExecution<'_> {
         let mut copied = self.scalar_array_snapshot(source, result.structural_type)?;
         self.validate_scalar_array_qualifications(&copied, &result.qualifications)?;
         copied.qualifications = result.qualifications.clone();
+        copied.projected_qualifications = result.projected_qualifications.clone();
         self.scalar_array_values.publish(result.place, copied)?;
         Ok(OperationFlow::Advance)
     }
