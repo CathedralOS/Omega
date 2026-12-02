@@ -552,7 +552,7 @@ fn a_generator_writes_an_ordinary_file_in_its_own_private_staging() {
     prepare_stock_filesystem(root, &library.join("system"));
     fs::write(root.join("configure.omg"), r#"use {system}/filesystem.omg as files;
 use {system}/filesystem_host.omg as paths;
-machine build(plan: @mutable BuildPlan) blocks? {
+machine build(plan: @mutable BuildPlan) blocks? terminates? {
     let written: |files|::UnitResult = blocks? |files|::Filesystem::write_all(
         "generated.omg" as + |paths|::Path, "public machine answer() -> u32 { 17u32 }");
     let protected: |files|::UnitResult = blocks? |files|::Filesystem::write_all(
@@ -665,7 +665,7 @@ machine build(plan: @mutable BuildPlan) blocks? {
 }"#;
     let generator = r#"use {system}/filesystem.omg as files;
 use {system}/filesystem_host.omg as paths;
-machine build(plan: @mutable BuildPlan) blocks? {
+machine build(plan: @mutable BuildPlan) blocks? terminates? {
     _ = blocks? |files|::Filesystem::create_dir("generated" as + |paths|::Path);
     _ = blocks? |files|::Filesystem::write_all("sibling.omg" as + |paths|::Path,
         "public machine valid(value: u8) -> bool { true }");
@@ -798,7 +798,7 @@ machine expect_missing_kind(kind: |files|::ErrorKind) crashes? Trap {
     let next_template = preparing
         .replace(
             "machine build(plan: @mutable BuildPlan) {",
-            "machine build(plan: @mutable BuildPlan) blocks? crashes? Trap {",
+            "machine build(plan: @mutable BuildPlan) blocks? crashes? Trap terminates? {",
         )
         .replace(
             "    plan.product",
@@ -813,35 +813,35 @@ machine expect_missing_kind(kind: |files|::ErrorKind) crashes? Trap {
         ),
     )
     .unwrap();
-    fs::write(package.join("last.omg"), format!("{imports}{}", r#"machine build(plan: @mutable BuildPlan) blocks? crashes? Trap {
+    fs::write(package.join("last.omg"), format!("{imports}{}", r#"machine build(plan: @mutable BuildPlan) blocks? crashes? Trap terminates? {
     let mutable bytes: [u8; 1] = [0u8];
     let sdk_missing: |files|::IoResult = blocks? |files|::Filesystem::read_all("/sdk/input" as + |paths|::Path, @mutable bytes[..], 1u64);
     transition sdk_missing { |files|::IoResult::Error { kind } -> blocks? check_sdk_denied(plan, kind), _ -> failed() }
 }
-machine check_sdk_denied(plan: @mutable BuildPlan, kind: |files|::ErrorKind) blocks? crashes? Trap {
+machine check_sdk_denied(plan: @mutable BuildPlan, kind: |files|::ErrorKind) blocks? crashes? Trap terminates? {
     transition kind { |files|::ErrorKind::PermissionDenied -> blocks? check_out(plan), _ -> failed() }
 }
-machine check_out(plan: @mutable BuildPlan) blocks? crashes? Trap {
+machine check_out(plan: @mutable BuildPlan) blocks? crashes? Trap terminates? {
     let mutable bytes: [u8; 1] = [0u8];
     let missing: |files|::IoResult = blocks? |files|::Filesystem::read_all("/out/test" as + |paths|::Path, @mutable bytes[..], 1u64);
     transition missing { |files|::IoResult::Error { kind } -> blocks? check_out_denied(plan, kind), _ -> failed() }
 }
-machine check_out_denied(plan: @mutable BuildPlan, kind: |files|::ErrorKind) blocks? crashes? Trap {
+machine check_out_denied(plan: @mutable BuildPlan, kind: |files|::ErrorKind) blocks? crashes? Trap terminates? {
     transition kind { |files|::ErrorKind::PermissionDenied -> blocks? check_prior_scratch(plan), _ -> failed() }
 }
-machine check_prior_scratch(plan: @mutable BuildPlan) blocks? crashes? Trap {
+machine check_prior_scratch(plan: @mutable BuildPlan) blocks? crashes? Trap terminates? {
     let mutable bytes: [u8; 1] = [0u8];
     let prior: |files|::IoResult = blocks? |files|::Filesystem::read_all("stage2_scratch.txt" as + |paths|::Path, @mutable bytes[..], 1u64);
     transition prior { |files|::IoResult::Error { kind } -> blocks? check_prior_missing(plan, kind), _ -> failed() }
 }
-machine check_prior_missing(plan: @mutable BuildPlan, kind: |files|::ErrorKind) blocks? crashes? Trap {
+machine check_prior_missing(plan: @mutable BuildPlan, kind: |files|::ErrorKind) blocks? crashes? Trap terminates? {
     transition kind { |files|::ErrorKind::NotFound -> blocks? check_fresh_scratch(plan), _ -> failed() }
 }
-machine check_fresh_scratch(plan: @mutable BuildPlan) blocks? crashes? Trap {
+machine check_fresh_scratch(plan: @mutable BuildPlan) blocks? crashes? Trap terminates? {
     let written: |files|::UnitResult = blocks? |files|::Filesystem::write_all("stage3_scratch.txt" as + |paths|::Path, "F");
     transition written { |files|::UnitResult::Ok -> blocks? read_fresh_scratch(plan), _ -> failed() }
 }
-machine read_fresh_scratch(plan: @mutable BuildPlan) blocks? crashes? Trap {
+machine read_fresh_scratch(plan: @mutable BuildPlan) blocks? crashes? Trap terminates? {
     let mutable bytes: [u8; 1] = [0u8];
     let read: |files|::IoResult = blocks? |files|::Filesystem::read_all("stage3_scratch.txt" as + |paths|::Path, @mutable bytes[..], 1u64);
     transition read { |files|::IoResult::Ok { count } -> check_fresh_byte(plan, count, bytes[0]), _ -> failed() }
@@ -948,22 +948,22 @@ fn explicitly_forwarding_a_runtime_subtree_keeps_its_shadowing_readonly_mount() 
     };
     fs::write(project.join("configure.omg"), r#"use {system}/filesystem.omg as files;
 use {system}/filesystem_host.omg as paths;
-machine build(plan: @mutable BuildPlan) blocks? crashes? Trap {
+machine build(plan: @mutable BuildPlan) blocks? crashes? Trap terminates? {
     let mutable byte: [u8; 1] = [0u8];
     let read: |files|::IoResult = blocks? |files|::Filesystem::read_all("/team/private/key" as + |paths|::Path, @mutable byte[..], 1u64);
     transition read { |files|::IoResult::Ok { count } -> blocks? check_value(plan, count, byte[0]), _ -> failed() }
 }
-machine check_value(plan: @mutable BuildPlan, count: u64, value: u8) blocks? crashes? Trap {
+machine check_value(plan: @mutable BuildPlan, count: u64, value: u8) blocks? crashes? Trap terminates? {
     transition count == 1u64 && value == 82u8 { true -> blocks? try_shadow(plan), false -> failed() }
 }
-machine try_shadow(plan: @mutable BuildPlan) blocks? crashes? Trap {
+machine try_shadow(plan: @mutable BuildPlan) blocks? crashes? Trap terminates? {
     let result: |files|::UnitResult = blocks? |files|::Filesystem::write_all("/team/private/key" as + |paths|::Path, "X");
     transition result { |files|::UnitResult::Error { kind } -> blocks? check_denied(plan, kind), _ -> failed() }
 }
-machine check_denied(plan: @mutable BuildPlan, kind: |files|::ErrorKind) blocks? crashes? Trap {
+machine check_denied(plan: @mutable BuildPlan, kind: |files|::ErrorKind) blocks? crashes? Trap terminates? {
     transition kind { |files|::ErrorKind::PermissionDenied -> blocks? try_writable(plan), _ -> failed() }
 }
-machine try_writable(plan: @mutable BuildPlan) blocks? crashes? Trap {
+machine try_writable(plan: @mutable BuildPlan) blocks? crashes? Trap terminates? {
     let result: |files|::UnitResult = blocks? |files|::Filesystem::write_all("/team/result" as + |paths|::Path, "W");
     transition result { |files|::UnitResult::Ok -> { plan.product = BuildProduct::Package { name: "forwarded" }; }, _ -> failed() }
 }
@@ -1046,7 +1046,7 @@ fn concurrent_children_read_same_path_from_different_views() {
         child.join("configure.omg"),
         r#"use {system}/filesystem.omg as files;
 use {system}/filesystem_host.omg as paths;
-machine build(plan: @mutable BuildPlan) blocks? {
+machine build(plan: @mutable BuildPlan) blocks? terminates? {
     let mutable byte: [u8; 1] = [0u8];
     let loaded: |files|::IoResult = blocks? |files|::Filesystem::read_all(
         "/view/tag.txt" as + |paths|::Path, @mutable byte[..], 1u64);
@@ -1258,7 +1258,7 @@ fn missing_host_binding_rejects_before_first_observable_write() {
     let sandbox_source = r#"use {system}/filesystem.omg as files;
 use {system}/filesystem_host.omg as paths;
 use {omega}/language/core/sandbox/streams.omg as sandbox;
-machine build(plan: @mutable BuildPlan) blocks? {
+machine build(plan: @mutable BuildPlan) blocks? terminates? {
     _ = blocks? |files|::Filesystem::write_all("/out/probe.txt" as + |paths|::Path, "W");
     |sandbox|::SandboxOutput::write("hello");
     plan.product = BuildProduct::Package { name: "probe" };
@@ -1295,7 +1295,7 @@ machine build(plan: @mutable BuildPlan) blocks? {
     let unbound_source = r#"use {system}/filesystem.omg as files;
 use {system}/filesystem_host.omg as paths;
 use {unbound}/api.omg as api;
-machine build(plan: @mutable BuildPlan) blocks? {
+machine build(plan: @mutable BuildPlan) blocks? terminates? {
     _ = blocks? |files|::Filesystem::write_all("/out/probe.txt" as + |paths|::Path, "W");
     |api|::Unbound::ping();
     plan.product = BuildProduct::Package { name: "probe" };
@@ -1322,7 +1322,7 @@ machine build(plan: @mutable BuildPlan) blocks? {
     let program_source = r#"use {system}/filesystem.omg as files;
 use {system}/filesystem_host.omg as paths;
 use {omega}/build/program.omg as program;
-machine build(plan: @mutable BuildPlan) blocks? {
+machine build(plan: @mutable BuildPlan) blocks? terminates? {
     _ = blocks? |files|::Filesystem::write_all("/out/probe.txt" as + |paths|::Path, "W");
     let args: [@[u8]; 0] = [];
     _ = blocks? |program|::launch_program("/bin/tool", @args[..]);

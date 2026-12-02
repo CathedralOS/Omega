@@ -157,9 +157,9 @@ fn synchronization_floor_passes_and_deadlocks_reject_under_default_and_floor_onl
     let base = r#"
 data Lock { word: AtomicU32; }
 data Guard<'s> dropped by unlock { lock: @'s Lock; }
-data LockOp = machine(lock: @Lock) reaches none;
+data LockOp = machine(lock: @Lock) reaches none terminates?;
 
-machine acquire(lock: @Lock) reaches none {
+machine acquire(lock: @Lock) reaches none terminates? {
     let previous: u32 = lock.word.swap(1, ReceivePublish);
     transition previous == 1u32 {
         true -> acquire(lock),
@@ -177,23 +177,23 @@ machine unlock<'s>(guard: Guard<'s>) reaches none {
     lock.word.store(0, Publish);
 }
 
-machine lock_guard<'s>(lock: @'s Lock) -> Guard<'s> reaches none {
+machine lock_guard<'s>(lock: @'s Lock) -> Guard<'s> reaches none terminates? {
     acquire(lock);
     Guard { lock: lock }
 }
 
-machine nested<'s>(first: @'s Lock, second: @'s Lock) reaches none {
+machine nested<'s>(first: @'s Lock, second: @'s Lock) reaches none terminates? {
     let outer: Guard<'s> = lock_guard(first);
     let inner: Guard<'s> = lock_guard(second);
     let _keep: Guard<'s> = move outer;
 }
 
-machine sequential<'s>(lock: @'s Lock) reaches none {
+machine sequential<'s>(lock: @'s Lock) reaches none terminates? {
     let _g1: Guard<'s> = lock_guard(lock);
     let _g2: Guard<'s> = lock_guard(lock);
 }
 
-public machine main() {
+public machine main() terminates? {
     let mutable a: Lock;
     let mutable b: Lock;
     a.word.store(0, Publish);
