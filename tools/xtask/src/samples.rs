@@ -774,14 +774,14 @@ pub fn judge_rejection(
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum GateMode {
+pub(super) enum GateMode {
     Full,
     CheckOnly,
     SourceOnly,
 }
 
 impl GateMode {
-    fn name(self) -> &'static str {
+    pub(super) fn name(self) -> &'static str {
         match self {
             Self::Full => "full gate",
             Self::CheckOnly => "check-only",
@@ -969,6 +969,7 @@ fn write_results(
     projects: &[SampleProject],
     results: &[Result<String, String>],
     mode: GateMode,
+    filtered: bool,
 ) -> Result<(), String> {
     let commit = source["revision"]
         .as_str()
@@ -998,6 +999,7 @@ fn write_results(
         "target": target,
         "samples": rows,
         "check_only": mode != GateMode::Full,
+        "filtered": filtered,
         "mode": mode.name(),
     }))
     .map_err(|error| error.to_string())?;
@@ -1240,7 +1242,17 @@ pub fn run(args: &[String]) -> Result<(), u8> {
             4u8
         })?;
     if let Some(out) = &out {
-        write_results(out, &producer.source, &target, &projects, &results, mode).map_err(|e| {
+        let filtered = !filters.is_empty() || facts_only || facts_core_only || programs_only;
+        write_results(
+            out,
+            &producer.source,
+            &target,
+            &projects,
+            &results,
+            mode,
+            filtered,
+        )
+        .map_err(|e| {
             eprintln!("sample-gate: {e}");
             4u8
         })?;
@@ -2057,6 +2069,7 @@ mod result_file_tests {
             &projects,
             &results,
             GateMode::Full,
+            true,
         )
         .unwrap();
         let written: serde_json::Value =
@@ -2064,6 +2077,8 @@ mod result_file_tests {
         let rows = written["samples"].as_array().unwrap();
         let row = |index: usize, key: &str| rows[index][key].as_str().unwrap().to_owned();
         assert_eq!(written["target"], "windows_x86_64");
+        assert_eq!(written["filtered"], true);
+        assert_eq!(written["mode"], GateMode::Full.name());
         assert_eq!(written["commit"], "initial-revision");
         assert_eq!(written["dirty_inputs_sha256"], "fixture-digest");
         assert_eq!(row(0, "result"), "pass");
