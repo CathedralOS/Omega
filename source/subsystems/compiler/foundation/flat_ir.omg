@@ -1133,12 +1133,18 @@ public const SIMD_PK_VINTERLEAVE4_U8X8: u64           = 50; // 32B SoA (4ch x 8)
 public const SIMD_PK_BSL: u64                         = 53; // (mask & a) | (~mask & b): arg0=mask, arg1=a, aux=b
 public const SIMD_PK_MLA_I32: u64                     = 54; // acc + a * b: arg0=a, arg1=b, aux=acc
 public const SIMD_PK_SQRSHRN_PAIR: u64                = 55; // pack(srshr(lo,c), srshr(hi,c)): arg0=lo, arg1=hi, aux=c (1..=16)
+// Packed u8x16 byte-compare, bitwise AND, and movemask sub-ops:
+public const SIMD_PK_VPCMPEQB: u64                    = 56; // 0xFF where left[i] == right[i], else 0x00
+public const SIMD_PK_VPCMPGTB: u64                    = 57; // 0xFF where (left[i] as i8) > (right[i] as i8), else 0x00
+public const SIMD_PK_VPAND_U8X16: u64                 = 58; // bitwise AND across 16 packed byte lanes
+public const SIMD_PK_VPMOVMSKB: u64                   = 59; // extract bit 7 of each of 16 bytes into u32 bits 0..15
 
 // Packed SIMD operand shape: 1 = unary, 2 = binary, 3 = shift-imm, 4 = ternary, 5 = binary+shift, 0 = invalid.
 public machine simd_pk_shape(pk: u64) -> u64 terminates? {
     transition pk {
         8 -> 1, 16 -> 1, 17 -> 1, 28 -> 1, 29 -> 1, 30 -> 1, 31 -> 1, 32 -> 1, 42 -> 1, 44 -> 1, 45 -> 1,
-        46 -> 1, 47 -> 1, 48 -> 1, 49 -> 1, 50 -> 1,
+        46 -> 1, 47 -> 1, 48 -> 1, 49 -> 1, 50 -> 1, 59 -> 1,
+        56 -> 2, 57 -> 2, 58 -> 2,
         15 -> 3, 21 -> 3, 43 -> 3,
         40 -> 4, 53 -> 4, 54 -> 4,
         55 -> 5,
