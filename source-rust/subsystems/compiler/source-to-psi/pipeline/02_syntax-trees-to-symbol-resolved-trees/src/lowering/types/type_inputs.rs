@@ -96,7 +96,6 @@ pub(crate) fn bind(
             type_aliases,
             domain_definitions,
             machines,
-            operators,
             measures,
             propositions,
             mathematical_definitions,

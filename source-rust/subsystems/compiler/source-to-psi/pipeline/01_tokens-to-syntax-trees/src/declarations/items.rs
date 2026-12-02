@@ -8,7 +8,6 @@ use crate::declarations::imports::parse_use_item;
 use crate::declarations::machines::{BodyLanguage, parse_machine};
 use crate::declarations::mathematical_bindings::parse_let_definition;
 use crate::declarations::measures::parse_measure_definition;
-use crate::declarations::operators::parse_operator_definition;
 use crate::declarations::propositions::parse_proposition_definition;
 use crate::declarations::traits::parse_trait_definition;
 use crate::expressions::parse::parse_proof_fact_expression_handle;
@@ -52,7 +51,7 @@ pub(crate) fn starts_following_item(syntax_trees: &mut SyntaxTrees, input: Input
     {
         return true;
     }
-    if input.at_contextual("operator") || input.at_contextual("domain") {
+    if input.at_contextual("domain") {
         let checkpoint = syntax_trees.append_checkpoint();
         let complete_fact = parse_proof_fact_expression_handle(syntax_trees, input)
             .is_ok_and(|(_, rest)| rest.at_punctuation(PunctuationKind::Semicolon));
@@ -72,7 +71,6 @@ pub(crate) fn starts_boundary_item(input: Input<'_, '_>) -> bool {
         || after.at_keyword(KeywordKind::Data)
         || after.at_keyword(KeywordKind::Let)
         || after.at_contextual("requirement")
-        || after.at_contextual("operator")
         || after.at_contextual("trait")
 }
 
@@ -166,7 +164,6 @@ pub(crate) fn parse_item<'tokens, 'source>(
                 Item::TypeAlias(alias) => alias.is_public = true,
                 Item::Domain(domain) => domain.is_public = true,
                 Item::Machine(machine) => machine.is_public = true,
-                Item::Operator(operator) => operator.is_public = true,
                 Item::Proposition(proposition) => proposition.is_public = true,
                 Item::Trait(trait_definition) => trait_definition.is_public = true,
                 _ => {
@@ -240,9 +237,10 @@ fn parse_boundary_item<'tokens, 'source>(
         return Ok((ParsedDeclaration::Item(Item::Machine(item)), rest));
     }
     if input.at_contextual("operator") {
-        let input = input.take_contextual("operator")?;
-        let (item, rest) = parse_operator_definition(syntax_trees, input, true)?;
-        return Ok((ParsedDeclaration::Item(Item::Operator(item)), rest));
+        return Err(input.error_here_with_kind(
+            diagnostics::ParseRefusalKind::RetiredSyntax,
+            "standalone `boundary operator` declarations are retired; bind fixed operator tokens on a `boundary machine <token> Name(...)` declaration",
+        ));
     }
     let (item, rest) = parse_trait_definition(syntax_trees, input, true)?;
     Ok((ParsedDeclaration::Item(Item::Trait(item)), rest))
@@ -349,9 +347,10 @@ fn parse_declared_item<'tokens, 'source>(
     }
 
     if input.at_contextual("operator") {
-        let input = input.take_contextual("operator")?;
-        let (item, rest) = parse_operator_definition(syntax_trees, input, false)?;
-        return Ok((Item::Operator(item), rest));
+        return Err(input.error_here_with_kind(
+            diagnostics::ParseRefusalKind::RetiredSyntax,
+            "standalone `operator` declarations are retired; bind fixed operator tokens on a `machine <token> Name(...)` declaration",
+        ));
     }
 
     if input.at_keyword(KeywordKind::Host) {
@@ -434,13 +433,11 @@ fn parse_declared_item<'tokens, 'source>(
         "`library`",
         "`measure`",
         "`host`",
-        "`operator`",
         "`package`",
         "`platform`",
         "`public`",
         "`trait`",
         "`boundary let`",
-        "`boundary operator`",
         "`boundary requirement`",
         "`boundary data`",
         "`boundary trait`",

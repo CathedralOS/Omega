@@ -11,7 +11,6 @@ use crate::source_resolved::data::{DataField, DataMember};
 use crate::source_resolved::expression::{ExpressionSource, ExpressionTable};
 use crate::source_resolved::machine::{Machine, OwnedData};
 use crate::source_resolved::name::DiagnosticName;
-use crate::source_resolved::operator::OperatorDefinition;
 use crate::source_resolved::signature::{StateParameter, StateSignature};
 use crate::source_resolved::state::State;
 use crate::source_resolved::statement::{Statement, StatementNode, StatementTable};
@@ -53,7 +52,6 @@ pub struct TableAppendFrontier {
     pub propositions: usize,
     pub traits: usize,
     pub machines: usize,
-    pub operators: usize,
     pub measures: usize,
     pub assembly_blocks: usize,
     pub expressions: usize,
@@ -67,7 +65,6 @@ impl TableAppendFrontier {
             propositions: program.roots.propositions.len(),
             traits: program.roots.traits.len(),
             machines: program.roots.machines.len(),
-            operators: program.roots.operators.len(),
             measures: program.roots.measures.len(),
             assembly_blocks: program.declarations().assembly_blocks.storage_slice().len(),
             expressions: program.tables.bodies.expressions.expression_slot_count(),
@@ -128,7 +125,6 @@ impl SymbolResolvedTreeTables {
             machine_state_handles,
             machine_states,
             trait_machine_signatures,
-            operator_definitions,
             proposition_binders,
             state_parameters,
             statement_path_members,
@@ -204,9 +200,6 @@ impl SymbolResolvedTreeTables {
             .skip(frontier.domain_definitions)
         {
             tables.insert_type_reference(&transplant, &domain_definition.target_type);
-            for operator in operator_definitions.span_or_empty(domain_definition.operators) {
-                tables.insert_operator(&transplant, operator);
-            }
         }
 
         for proposition in roots.propositions.iter().skip(frontier.propositions) {
@@ -261,10 +254,6 @@ impl SymbolResolvedTreeTables {
             );
         }
 
-        for operator in roots.operators.iter().skip(frontier.operators) {
-            tables.insert_operator(&transplant, operator);
-        }
-
         for measure in roots.measures.iter().skip(frontier.measures) {
             if let Some(parameter) = &measure.parameter {
                 tables.insert_type_reference(&transplant, &parameter.type_reference);
@@ -313,17 +302,6 @@ impl SymbolResolvedTreeTables {
         if let Some(return_type) = return_type {
             self.insert_type_reference(transplant, return_type);
         }
-    }
-
-    fn insert_operator(&mut self, transplant: &Transplant<'_>, operator: &OperatorDefinition) {
-        self.insert_parameter_and_return_types(
-            transplant,
-            transplant
-                .state_parameters
-                .span_or_empty(operator.parameters)
-                .iter(),
-            &operator.return_type,
-        );
     }
 
     fn insert_data_definition(&mut self, transplant: &Transplant<'_>, members: &[DataMember]) {

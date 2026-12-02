@@ -1,5 +1,4 @@
 use crate::contracts::proof_facts::lower_proof_facts;
-use crate::declarations::items::operator::lower_operator_definition;
 use crate::lowerer::Lowerer;
 use crate::lowerer::name::lower_name;
 use crate::source_resolved as resolved;
@@ -100,20 +99,6 @@ pub(crate) fn lower_domain_definition(
 
     typed_domain.type_parameters =
         crate::signatures::type_parameters::lower_type_parameters(lowerer, domain.type_parameters)?;
-
-    for operator in lowerer.source_trees.operator_definitions(domain.operators) {
-        let operator = lowerer.with_type_reference_exposure(
-        if operator.is_public {
-            crate::declaration_selection::AuthoredDeclarationSelectionExposure::PublicInterface
-        } else {
-            crate::declaration_selection::AuthoredDeclarationSelectionExposure::PrivateImplementation
-        },
-        |lowerer| lower_operator_definition(lowerer, operator),
-    )?;
-        lowerer
-            .typed_trees
-            .push_domain_operator(&mut typed_domain, operator);
-    }
 
     Ok(typed_domain)
 }

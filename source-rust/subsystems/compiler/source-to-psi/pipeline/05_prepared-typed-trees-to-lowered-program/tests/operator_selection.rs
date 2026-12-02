@@ -795,3 +795,133 @@ machine compute() -> i32 {
     };
     assert_eq!(value, 48);
 }
+
+/// `f64 in D` and `i32 in D` both lower through their declared machine
+/// operators, execute through portable `.psi` publication, and reject missing
+/// operator declarations as negative twins.
+#[test]
+fn f64_in_domain_and_i32_in_domain_lower_through_declared_operators_and_execute() {
+    use semantic_vocabulary::{IntegerValue, PackageKeyIdentity};
+    use source_compiler::test_support::{TerminalSourceCompilation, judge_terminal_source};
+    use source_provenance::DependencyScope;
+    use terminal_interpreter::{
+        TerminalExecutionResult, TerminalExecutionStatus, TerminalProgram, TerminalScalarValue,
+    };
+
+    let source = "domain f64::Seconds;
+domain i32::Delta;
+machine + Seconds::add(left: f64 in Seconds, right: f64 in Seconds) -> f64 in Seconds {
+    right
+}
+machine + Delta::add(left: i32 in Delta, right: i32 in Delta) -> i32 in Delta {
+    ((left as -Delta) +% (right as -Delta)) as +Delta
+}
+machine sum_f64(a: f64 in Seconds, b: f64 in Seconds) -> f64 in Seconds { a + b }
+machine sum_i32(a: i32 in Delta, b: i32 in Delta) -> i32 in Delta { a + b }
+machine run_both() -> i32 {
+    let t: f64 in Seconds = sum_f64(1.5f64 as +Seconds, 2.25f64 as +Seconds);
+    let _raw_t: f64 = t as -Seconds;
+    let d: i32 in Delta = sum_i32(17i32 as +Delta, 25i32 as +Delta);
+    d as -Delta
+}";
+
+    let program = Program::of(source);
+    let lowered = program.lower();
+    assert_eq!(
+        only_call(&program, "sum_f64"),
+        (
+            lowered.machine_id("Seconds::add"),
+            formals(lowered.machine("sum_f64")),
+        )
+    );
+    assert_eq!(
+        only_call(&program, "sum_i32"),
+        (
+            lowered.machine_id("Delta::add"),
+            formals(lowered.machine("sum_i32")),
+        )
+    );
+    program.judged(|_| {}).accepted();
+
+    let entry = program
+        .prepared
+        .trees()
+        .machines()
+        .iter()
+        .find(|machine| machine.name.as_str() == "run_both")
+        .expect("run_both entry")
+        .symbol;
+    let package = PackageKeyIdentity::from_digest(program::PACKAGE).expect("package key");
+    let accepted = judge_terminal_source(
+        program.prepared.clone(),
+        TerminalSourceCompilation {
+            declaration_metadata: &[],
+            supplies: &[],
+            entries: &[entry],
+            subjects: &[Some(package)],
+            purpose: DependencyScope::Product,
+            selected: &[],
+            calling: None,
+            providers: None,
+            bindings: &[],
+        },
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .unwrap_or_else(|refused| panic!("portable publication must accept: {refused:?}"));
+
+    let artifact = accepted
+        .produce(Default::default(), &mut Default::default())
+        .expect("accepted source publishes")
+        .into_portable_publication()
+        .expect("portable publication");
+    let wire_bytes = artifact.to_bytes();
+    let reloaded = terminal_codec::CanonicalTerminalArtifact::from_bytes(&wire_bytes)
+        .expect("saved portable .psi artifact must decode cleanly");
+    let host = psi_authorization::HostProducerTrust::accept("operator selection test host");
+    let authorized =
+        psi_authorization::authorize_terminal_artifact(std::sync::Arc::new(reloaded), Some(&host))
+            .expect("host-authorized reloaded Psi artifact");
+    let terminal = TerminalProgram::admit(&authorized);
+    let mut instance = terminal
+        .instantiate(Default::default())
+        .expect("instantiate reloaded Psi program");
+    let status = instance
+        .invoke(&mut build_model::work::unsponsored_meter(Some(10_000)))
+        .expect("execute reloaded Psi program");
+    let TerminalExecutionStatus::Complete(TerminalExecutionResult::Scalar(
+        TerminalScalarValue::Integer {
+            value: IntegerValue::Signed(value),
+            ..
+        },
+    )) = status
+    else {
+        panic!("expected signed integer result from run_both(): {status:?}");
+    };
+    assert_eq!(value, 42);
+
+    // Negative twin 1: `f64 in Seconds` without a declared `+` rejects.
+    let missing_f64 = Program::try_of(&[(
+        "product/main.omg",
+        "domain f64::Seconds;
+machine sum_f64(a: f64 in Seconds, b: f64 in Seconds) -> f64 in Seconds { a + b }",
+    )])
+    .err()
+    .expect("f64 in Seconds without declared + must reject");
+    assert!(
+        missing_f64.message.contains("no operator `+` is declared"),
+        "{missing_f64:?}"
+    );
+
+    // Negative twin 2: `i32 in Delta` without a declared `+` rejects.
+    let missing_i32 = Program::try_of(&[(
+        "product/main.omg",
+        "domain i32::Delta;
+machine sum_i32(a: i32 in Delta, b: i32 in Delta) -> i32 in Delta { a + b }",
+    )])
+    .err()
+    .expect("i32 in Delta without declared + must reject");
+    assert!(
+        missing_i32.message.contains("no operator `+` is declared"),
+        "{missing_i32:?}"
+    );
+}

@@ -193,7 +193,6 @@ pub(crate) fn index_declarations(
     lowerer.defer_machine_bodies = true;
     lowering::lower_items(lowerer, syntax)?;
     lower_mathematical_definitions(lowerer, syntax)?;
-    selections::select_operator_homes(lowerer)?;
     crate::names::assign_declarations(lowerer, syntax)
 }
 
