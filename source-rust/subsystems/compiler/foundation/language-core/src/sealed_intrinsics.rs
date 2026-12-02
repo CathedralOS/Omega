@@ -198,10 +198,15 @@ pub enum PackedIntegerPrimitive {
     BitAndNotU32x4,
     BitXorU32x4,
     BitOrU32x4,
+    LoadLeU32x4,
+    UnpackLowDoublewordsU32x4,
+    UnpackHighDoublewordsU32x4,
+    UnpackLowQuadwordsU32x4,
+    UnpackHighQuadwordsU32x4,
 }
 
 impl PackedIntegerPrimitive {
-    pub const ALL: [Self; 60] = [
+    pub const ALL: [Self; 65] = [
         Self::WrappingAddI16x8,
         Self::WrappingSubI16x8,
         Self::UnpackLowWords,
@@ -262,6 +267,11 @@ impl PackedIntegerPrimitive {
         Self::BitAndNotU32x4,
         Self::BitXorU32x4,
         Self::BitOrU32x4,
+        Self::LoadLeU32x4,
+        Self::UnpackLowDoublewordsU32x4,
+        Self::UnpackHighDoublewordsU32x4,
+        Self::UnpackLowQuadwordsU32x4,
+        Self::UnpackHighQuadwordsU32x4,
     ];
 
     /// The x86-64 mnemonic that spells this instruction in `asm`; it is also
@@ -331,6 +341,11 @@ impl PackedIntegerPrimitive {
             Self::BitAndNotU32x4 => "vpandn_u32x4",
             Self::BitXorU32x4 => "vpxor_u32x4",
             Self::BitOrU32x4 => "vpor_u32x4",
+            Self::LoadLeU32x4 => "vload_le_u32x4",
+            Self::UnpackLowDoublewordsU32x4 => "vpunpckldq_u32x4",
+            Self::UnpackHighDoublewordsU32x4 => "vpunpckhdq_u32x4",
+            Self::UnpackLowQuadwordsU32x4 => "vpunpcklqdq_u32x4",
+            Self::UnpackHighQuadwordsU32x4 => "vpunpckhqdq_u32x4",
         }
     }
 
@@ -378,7 +393,11 @@ impl PackedIntegerPrimitive {
             | Self::BitAndU32x4
             | Self::BitAndNotU32x4
             | Self::BitXorU32x4
-            | Self::BitOrU32x4 => 2,
+            | Self::BitOrU32x4
+            | Self::UnpackLowDoublewordsU32x4
+            | Self::UnpackHighDoublewordsU32x4
+            | Self::UnpackLowQuadwordsU32x4
+            | Self::UnpackHighQuadwordsU32x4 => 2,
             Self::FmaF32x4 => 3,
             Self::ShiftRightI16x8
             | Self::WidenU8x8ToI16x8
@@ -401,7 +420,8 @@ impl PackedIntegerPrimitive {
             | Self::WidenHighI16x8ToI32x4
             | Self::MovemaskU8x16
             | Self::ShiftLeftU32x4
-            | Self::ShiftRightLogicalU32x4 => 1,
+            | Self::ShiftRightLogicalU32x4
+            | Self::LoadLeU32x4 => 1,
         }
     }
 
@@ -1198,6 +1218,46 @@ const ROWS: &[SealedIntrinsicRow] = &[
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
             PackedIntegerPrimitive::BitOrU32x4,
+        )),
+    ),
+    row(
+        "assembly_packed_integer.omg",
+        "vload_le_u32x4",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::LoadLeU32x4,
+        )),
+    ),
+    row(
+        "assembly_packed_integer.omg",
+        "vpunpckldq_u32x4",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::UnpackLowDoublewordsU32x4,
+        )),
+    ),
+    row(
+        "assembly_packed_integer.omg",
+        "vpunpckhdq_u32x4",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::UnpackHighDoublewordsU32x4,
+        )),
+    ),
+    row(
+        "assembly_packed_integer.omg",
+        "vpunpcklqdq_u32x4",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::UnpackLowQuadwordsU32x4,
+        )),
+    ),
+    row(
+        "assembly_packed_integer.omg",
+        "vpunpckhqdq_u32x4",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::UnpackHighQuadwordsU32x4,
         )),
     ),
     row(

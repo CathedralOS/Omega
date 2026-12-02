@@ -987,3 +987,139 @@ public machine main() crashes? Trap {
     source.push_str(&format!("    transition {} {{ true -> done(), false -> wrong() }}\n    machine done() {{}}\n    machine wrong() crashes Trap {{ crash Trap; }}\n}}\n", checks.join(" && ")));
     assert_silent_return_under_each_selection(&source);
 }
+
+#[test]
+fn u32x4_load_le_and_unpack_transpose_match_psi_and_native() {
+    let row0: [u8; 16] = [
+        0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0xfe, 0xdc, 0xba, 0x98, 0x76, 0x54, 0x32,
+        0x10,
+    ];
+    let row1: [u8; 16] = [
+        0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff,
+        0x00,
+    ];
+    let row2: [u8; 16] = [
+        0xde, 0xad, 0xbe, 0xef, 0xca, 0xfe, 0xba, 0xbe, 0x0b, 0xad, 0xf0, 0x0d, 0x12, 0x34, 0x56,
+        0x78,
+    ];
+    let row3: [u8; 16] = [
+        0xa0, 0xb1, 0xc2, 0xd3, 0xe4, 0xf5, 0x06, 0x17, 0x28, 0x39, 0x4a, 0x5b, 0x6c, 0x7d, 0x8e,
+        0x9f,
+    ];
+    let rows = [row0, row1, row2, row3];
+    let be_word = |r: &[u8; 16], j: usize| -> u32 {
+        u32::from_be_bytes([r[j * 4], r[j * 4 + 1], r[j * 4 + 2], r[j * 4 + 3]])
+    };
+    let w0: [u32; 4] = std::array::from_fn(|lane| be_word(&rows[lane], 0));
+    let w1: [u32; 4] = std::array::from_fn(|lane| be_word(&rows[lane], 1));
+    let w2: [u32; 4] = std::array::from_fn(|lane| be_word(&rows[lane], 2));
+    let w3: [u32; 4] = std::array::from_fn(|lane| be_word(&rows[lane], 3));
+
+    let fmt_u8x16 = |v: [u8; 16]| {
+        format!(
+            "[{}]",
+            v.iter()
+                .map(|b| format!("{b}u8"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    };
+    let fmt_eq = |name: &str, v: [u32; 4]| {
+        format!(
+            "{name}[0] == {}u32 && {name}[1] == {}u32 && {name}[2] == {}u32 && {name}[3] == {}u32",
+            v[0], v[1], v[2], v[3]
+        )
+    };
+
+    let source = format!(
+        r#"
+use {{system}}/simd/simd.omg as simd;
+use {{system}}/simd/u32x4.omg as u32x4;
+
+machine bswap_u32x4(x: @|simd|::Lanes<u32, 4>, mask: @|simd|::Lanes<u32, 4>) -> |simd|::Lanes<u32, 4> {{
+    let hi16: |simd|::Lanes<u32, 4> = |u32x4|::shift_right::<16u64>(x);
+    let lo16: |simd|::Lanes<u32, 4> = |u32x4|::shift_left::<16u64>(x);
+    let s16: |simd|::Lanes<u32, 4> = |u32x4|::bit_or(@hi16, @lo16);
+    let m_lo: |simd|::Lanes<u32, 4> = |u32x4|::bit_and(@s16, mask);
+    let p_hi: |simd|::Lanes<u32, 4> = |u32x4|::shift_left::<8u64>(@m_lo);
+    let s8: |simd|::Lanes<u32, 4> = |u32x4|::shift_right::<8u64>(@s16);
+    let p_lo: |simd|::Lanes<u32, 4> = |u32x4|::bit_and(@s8, mask);
+    |u32x4|::bit_or(@p_hi, @p_lo)
+}}
+
+public machine main() crashes? Trap {{
+    let b0: [u8; 16] = {r0_lit};
+    let b1: [u8; 16] = {r1_lit};
+    let b2: [u8; 16] = {r2_lit};
+    let b3: [u8; 16] = {r3_lit};
+    let m_arr: [u32; 4] = [16711935u32, 16711935u32, 16711935u32, 16711935u32];
+    let mask: |simd|::Lanes<u32, 4> = |u32x4|::load(@m_arr);
+
+    let r0: |simd|::Lanes<u32, 4> = |u32x4|::from_le_bytes(@b0);
+    let r1: |simd|::Lanes<u32, 4> = |u32x4|::from_le_bytes(@b1);
+    let r2: |simd|::Lanes<u32, 4> = |u32x4|::from_le_bytes(@b2);
+    let r3: |simd|::Lanes<u32, 4> = |u32x4|::from_le_bytes(@b3);
+
+    let t0: |simd|::Lanes<u32, 4> = |u32x4|::unpack_low_u32(@r0, @r1);
+    let t1: |simd|::Lanes<u32, 4> = |u32x4|::unpack_high_u32(@r0, @r1);
+    let t2: |simd|::Lanes<u32, 4> = |u32x4|::unpack_low_u32(@r2, @r3);
+    let t3: |simd|::Lanes<u32, 4> = |u32x4|::unpack_high_u32(@r2, @r3);
+
+    let c0_le: |simd|::Lanes<u32, 4> = |u32x4|::unpack_low_u64(@t0, @t2);
+    let c1_le: |simd|::Lanes<u32, 4> = |u32x4|::unpack_high_u64(@t0, @t2);
+    let c2_le: |simd|::Lanes<u32, 4> = |u32x4|::unpack_low_u64(@t1, @t3);
+    let c3_le: |simd|::Lanes<u32, 4> = |u32x4|::unpack_high_u64(@t1, @t3);
+
+    let c0: |simd|::Lanes<u32, 4> = bswap_u32x4(@c0_le, @mask);
+    let c1: |simd|::Lanes<u32, 4> = bswap_u32x4(@c1_le, @mask);
+    let c2: |simd|::Lanes<u32, 4> = bswap_u32x4(@c2_le, @mask);
+    let c3: |simd|::Lanes<u32, 4> = bswap_u32x4(@c3_le, @mask);
+
+    let mutable out0: [u32; 4];
+    let mutable out1: [u32; 4];
+    let mutable out2: [u32; 4];
+    let mutable out3: [u32; 4];
+    |u32x4|::store(@mutable out0, @c0);
+    |u32x4|::store(@mutable out1, @c1);
+    |u32x4|::store(@mutable out2, @c2);
+    |u32x4|::store(@mutable out3, @c3);
+
+    transition {eq0} && {eq1} && {eq2} && {eq3} {{
+        true -> done(),
+        false -> wrong()
+    }}
+    machine done() {{}}
+    machine wrong() crashes Trap {{ crash Trap; }}
+}}
+"#,
+        r0_lit = fmt_u8x16(row0),
+        r1_lit = fmt_u8x16(row1),
+        r2_lit = fmt_u8x16(row2),
+        r3_lit = fmt_u8x16(row3),
+        eq0 = fmt_eq("out0", w0),
+        eq1 = fmt_eq("out1", w1),
+        eq2 = fmt_eq("out2", w2),
+        eq3 = fmt_eq("out3", w3),
+    );
+    assert_silent_return_under_each_selection(&source);
+
+    for selected in SELECTIONS {
+        let scratch = selected_project_source(&source, selected);
+        let build = scratch.path().join("build.omg");
+        let base = fs::read_to_string(&build).unwrap();
+        for target in ["linux_x86_64", "linux_arm64"] {
+            let build_source = base
+                .lines()
+                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
+                .collect::<Vec<_>>()
+                .join("\n");
+            fs::write(&build, build_source).unwrap();
+            let (output, report) =
+                observations::run(&scratch, &["--target", target], &["build.omg"]);
+            assert!(
+                output.status.success(),
+                "{target} build ({selected:?}): {report}"
+            );
+        }
+    }
+}

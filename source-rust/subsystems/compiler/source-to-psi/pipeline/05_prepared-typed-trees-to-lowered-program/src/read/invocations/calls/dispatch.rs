@@ -357,6 +357,29 @@ impl<'t> Program<'t> {
             PackedIntegerPrimitive::MovemaskU8x16 => crate::body::PackedIntegerOperation::Unary(
                 PackedIntegerUnaryOperation::MovemaskU8x16,
             ),
+            PackedIntegerPrimitive::LoadLeU32x4 => {
+                crate::body::PackedIntegerOperation::Unary(PackedIntegerUnaryOperation::LoadLeU32x4)
+            }
+            PackedIntegerPrimitive::UnpackLowDoublewordsU32x4 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::UnpackLowDoublewordsU32x4,
+                )
+            }
+            PackedIntegerPrimitive::UnpackHighDoublewordsU32x4 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::UnpackHighDoublewordsU32x4,
+                )
+            }
+            PackedIntegerPrimitive::UnpackLowQuadwordsU32x4 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::UnpackLowQuadwordsU32x4,
+                )
+            }
+            PackedIntegerPrimitive::UnpackHighQuadwordsU32x4 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::UnpackHighQuadwordsU32x4,
+                )
+            }
             PackedIntegerPrimitive::ShiftLeftU32x4 => {
                 let [count] = indices.as_slice() else {
                     return Err(refuse_at(

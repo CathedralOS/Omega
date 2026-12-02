@@ -775,7 +775,8 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::CmpEqU8x16
             | PackedIntegerPrimitive::CmpGtI8x16
             | PackedIntegerPrimitive::BitAndU8x16
-            | PackedIntegerPrimitive::MovemaskU8x16 => (u8_atom, 16),
+            | PackedIntegerPrimitive::MovemaskU8x16
+            | PackedIntegerPrimitive::LoadLeU32x4 => (u8_atom, 16),
             PackedIntegerPrimitive::ConcatU8x8 => (u8_atom, 8),
             PackedIntegerPrimitive::Deinterleave3U8x16
             | PackedIntegerPrimitive::Interleave3U8x16 => (u8_atom, 48),
@@ -788,7 +789,11 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::BitAndU32x4
             | PackedIntegerPrimitive::BitAndNotU32x4
             | PackedIntegerPrimitive::BitXorU32x4
-            | PackedIntegerPrimitive::BitOrU32x4 => (u32_atom, 4),
+            | PackedIntegerPrimitive::BitOrU32x4
+            | PackedIntegerPrimitive::UnpackLowDoublewordsU32x4
+            | PackedIntegerPrimitive::UnpackHighDoublewordsU32x4
+            | PackedIntegerPrimitive::UnpackLowQuadwordsU32x4
+            | PackedIntegerPrimitive::UnpackHighQuadwordsU32x4 => (u32_atom, 4),
             PackedIntegerPrimitive::AddF32x4
             | PackedIntegerPrimitive::SubF32x4
             | PackedIntegerPrimitive::MulF32x4
@@ -827,12 +832,17 @@ fn packed_integer_header(
             PackedIntegerPrimitive::Interleave4U8x8 => (u8_atom, 32),
             PackedIntegerPrimitive::WrappingAddU32x4
             | PackedIntegerPrimitive::UdotU8x16ToU32x4
+            | PackedIntegerPrimitive::LoadLeU32x4
             | PackedIntegerPrimitive::ShiftLeftU32x4
             | PackedIntegerPrimitive::ShiftRightLogicalU32x4
             | PackedIntegerPrimitive::BitAndU32x4
             | PackedIntegerPrimitive::BitAndNotU32x4
             | PackedIntegerPrimitive::BitXorU32x4
-            | PackedIntegerPrimitive::BitOrU32x4 => (u32_atom, 4),
+            | PackedIntegerPrimitive::BitOrU32x4
+            | PackedIntegerPrimitive::UnpackLowDoublewordsU32x4
+            | PackedIntegerPrimitive::UnpackHighDoublewordsU32x4
+            | PackedIntegerPrimitive::UnpackLowQuadwordsU32x4
+            | PackedIntegerPrimitive::UnpackHighQuadwordsU32x4 => (u32_atom, 4),
             PackedIntegerPrimitive::AddF32x4
             | PackedIntegerPrimitive::SubF32x4
             | PackedIntegerPrimitive::MulF32x4
