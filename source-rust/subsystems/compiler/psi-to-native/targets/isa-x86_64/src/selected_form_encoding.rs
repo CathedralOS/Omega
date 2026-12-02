@@ -193,6 +193,7 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedPackI32x4PairToI16x8Saturating
             | SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16Saturating
             | SelectedInstructionKind::PackedRoundingShiftRightArithmeticI32x4 { .. }
+            | SelectedInstructionKind::PackedUdotU8x16ToU32x4
             | SelectedInstructionKind::PackedTblU8x16
             | SelectedInstructionKind::PackedCmpEqU8x16
             | SelectedInstructionKind::PackedCmpGtI8x16
@@ -225,6 +226,7 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedPackI32x4PairToI16x8SaturatingReg
             | SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16SaturatingReg
             | SelectedInstructionKind::PackedRoundingShiftRightArithmeticI32x4Reg { .. }
+            | SelectedInstructionKind::PackedUdotU8x16ToU32x4Reg
             | SelectedInstructionKind::PackedTblU8x16Reg
             | SelectedInstructionKind::PackedCmpEqU8x16Reg
             | SelectedInstructionKind::PackedCmpGtI8x16Reg
