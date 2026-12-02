@@ -62,6 +62,12 @@ pub(super) fn verify_spill_constraints<'source>(
         })?;
     if packed {
         packed_rows_fit(environment, victim, address, load, store, carrier_class)?;
+    } else if matches!(
+        victim.origin,
+        selected_instructions::VirtualRegisterOrigin::InstructionScratch { .. }
+    ) && victim.class != carrier_class
+    {
+        return Err(RuntimeSpillError::UnsupportedValue);
     }
     for (row, accesses) in [
         (address, &[RegisterOperandAccess::Def][..]),
