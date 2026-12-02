@@ -41,14 +41,13 @@ terminates by length {
 
 machine rank_fits(sets: @DisjointSet, index: u64) -> bool
 requires index < 64 {
-    let components: u64 = sets.components as - |numeric_policy|::Wrapping;
-    transition components <= 64 {
-        true -> within(sets, index, components),
+    transition sets.components <= 64 {
+        true -> within(sets, index),
         false -> (false)
     }
-    machine within(sets: @DisjointSet, index: u64, components: u64) -> bool
-    requires index < 64 && components <= 64 {
-        transition (sets.rank[index] as - |numeric_policy|::Wrapping) <= 64 - components {
+    machine within(sets: @DisjointSet, index: u64) -> bool
+    requires index < 64 && sets.components <= 64 {
+        transition (sets.rank[index] as - |numeric_policy|::Wrapping) <= 64u64 - (sets.components as - |numeric_policy|::Wrapping) {
             true -> (true),
             false -> (false)
         }
