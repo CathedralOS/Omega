@@ -1,22 +1,7 @@
-// square_tone build manifest.
-
-use main.omg as app;
 use {omega}/build/dependency.omg;
 
 machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Application { name: "square_tone" };
-    let system_registration: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Bundled {
-        name: "system"
-    }));
-    let wav_output_registration: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path {
-        location: "../wav_output"
-    }));
-    let audio_playback_registration: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path {
-        location: "../audio_playback"
-    }));
-    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::entry_start);
-    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry_start);
-    Build::bind(builder, linux_arm64::ProgramEntry, |app|::entry_start);
-    Build::bind(builder, macos_arm64::ProgramEntry, |app|::entry_start);
-    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::entry_start);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../wav_output" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../audio_playback" }));
+    builder.product = BuildProduct::InterpretedBuild { entry: "configure.omg" };
 }
