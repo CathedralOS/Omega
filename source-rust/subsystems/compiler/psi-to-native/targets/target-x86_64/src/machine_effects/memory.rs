@@ -173,7 +173,13 @@ pub(super) fn declaration(
                 right_pointer_operand: 1,
                 destination_pointer_operand: 2,
             },
-            crate::encoder_resolved(15, Some(22)),
+            // The byte lookup normalizes indices before the shuffle. Each of
+            // its three memory operands can also need a longer VEX or address.
+            if semantic == Semantic::PackedTblU8x16 {
+                crate::encoder_resolved(42, Some(48))
+            } else {
+                crate::encoder_resolved(15, Some(22))
+            },
         ),
         Semantic::PackedFmaF32x4 => (
             MachineMemoryEffect::PackedTernary16BytesV1,
