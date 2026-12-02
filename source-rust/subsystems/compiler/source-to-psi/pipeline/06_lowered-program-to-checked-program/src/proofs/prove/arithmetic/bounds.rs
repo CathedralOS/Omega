@@ -912,6 +912,25 @@ impl<'a> Prover<'a> {
             }
         };
         let mut best = self.definition(axiom, subject, integer, expression, direction);
+        if !is_bare_scalar(expression) {
+            let landed = (|| {
+                let expr_bound = self.landed_expression_bound(expression, integer, direction)?;
+                let eq_proof = self.facts[index].proof(&self.facts);
+                let relation = match direction {
+                    Direction::Upper => weaken(eq_proof).ok()?,
+                    Direction::Lower => flip(eq_proof).and_then(weaken).ok()?,
+                };
+                let chained = match direction {
+                    Direction::Upper => chain(relation, expr_bound.proof).ok()?,
+                    Direction::Lower => chain(expr_bound.proof, relation).ok()?,
+                };
+                Some(Bound {
+                    literal: expr_bound.literal,
+                    proof: chained,
+                })
+            })();
+            merge(&mut best, landed);
+        }
         // Bitwise AND bounds from `ClosedIntegerRelation`, covering
         // runtime masks and tightening against either operand's bound.
         if matches!(expression, ScalarTerm::IntegerBitwiseAnd { .. }) {
@@ -1202,8 +1221,12 @@ impl<'a> Prover<'a> {
                 return None;
             }
             let bound = prover
-                .bound_from_arithmetic_image(limit_side, direction)
-                .ok()
+                .landed_expression_bound(limit_side, integer, direction)
+                .or_else(|| {
+                    prover
+                        .bound_from_arithmetic_image(limit_side, direction)
+                        .ok()
+                })
                 .or_else(|| prover.bitwise_and_bound(limit_side, integer, direction))?;
             if !improves_direct(bound.literal, order.strict()) {
                 return None;
@@ -1316,5 +1339,63 @@ impl<'a> Prover<'a> {
                     .or_else(|| direct_image(self))
             }
         }
+    }
+
+    /// Evaluates a compound integer `expression` to its exact literal bound
+    /// when every value `expression` names already has matching lower and upper
+    /// literal bounds (`lower == upper`).
+    fn landed_expression_bound(
+        &mut self,
+        expression: &ScalarTerm,
+        integer: IntegerType,
+        direction: Direction,
+    ) -> Option<Bound> {
+        let mut landed_values = Vec::new();
+        let mut all_landed = true;
+        expression.visit_value_ids(|id| {
+            if !all_landed {
+                return false;
+            }
+            if landed_values.iter().any(|&(seen, _, _)| seen == id) {
+                return true;
+            }
+            let Some(ScalarType::Integer(ty)) = self.values.scalar_type(id) else {
+                all_landed = false;
+                return false;
+            };
+            let Some(lower) = self.bound_literal(id, Direction::Lower) else {
+                all_landed = false;
+                return false;
+            };
+            let Some(upper) = self.bound_literal(id, Direction::Upper) else {
+                all_landed = false;
+                return false;
+            };
+            if ty.compare(lower, upper) != Some(Ordering::Equal) {
+                all_landed = false;
+                return false;
+            }
+            landed_values.push((id, ScalarType::Integer(ty), lower));
+            true
+        });
+        if !all_landed {
+            return None;
+        }
+        let (_, evaluated) =
+            terminal_semantics::inhabitation::known_scalar_value_with(expression, |id| {
+                landed_values
+                    .iter()
+                    .find(|&&(seen, _, _)| seen == id)
+                    .map(|&(_, ty, value)| (ty, value))
+            })?;
+        let literal = ScalarTerm::integer(integer, evaluated).ok()?;
+        let goal = Self::oriented(expression, literal, direction);
+        let proof = self
+            .closed(goal.clone())
+            .or_else(|| self.landed_transport(&goal, true))?;
+        Some(Bound {
+            literal: evaluated,
+            proof,
+        })
     }
 }

@@ -201,3 +201,151 @@ fn an_unreached_actual_is_unreached_in_the_helper_that_infers_its_input() {
     );
     no_derivation(private(vec![forward, helper()], &[2], &[]));
 }
+
+#[test]
+fn a_private_helper_returning_a_landed_non_contiguous_mask_reaches_its_verdict() {
+    let helper = || Machine {
+        requires: vec![at_least(1, 466), at_most(1, 466)],
+        ..machine(
+            vec![u32_type()],
+            vec![returns(strict(
+                Strict::BitwiseAnd,
+                slot(0, u32_type()),
+                unsigned(256),
+            ))],
+        )
+    };
+    let caller = |limit: u128| {
+        machine(
+            vec![],
+            vec![returns(strict(
+                Strict::Subtract,
+                unsigned(limit),
+                call(2, vec![unsigned(466)]),
+            ))],
+        )
+    };
+    // 466 & 256 == 256: 256 - 256 is safe; 255 - 256 underflows with NoDerivation.
+    assert!(matches!(
+        judge(Ok(private(vec![caller(256), helper()], &[2], &[2]))).unwrap(),
+        RouteVerdict::Accepted(_)
+    ));
+    let unproved = no_derivation(private(vec![caller(255), helper()], &[2], &[2]));
+    assert!(unproved.iter().all(|row| safety(&row.kind)));
+}
+
+#[test]
+fn a_private_helper_returning_a_landed_remainder_by_value_reaches_its_verdict() {
+    let helper = || Machine {
+        requires: vec![
+            at_least(1, 499),
+            at_most(1, 499),
+            at_least(2, 200),
+            at_most(2, 200),
+        ],
+        ..machine(
+            vec![u32_type(), u32_type()],
+            vec![returns(strict(
+                Strict::Remainder,
+                slot(0, u32_type()),
+                slot(1, u32_type()),
+            ))],
+        )
+    };
+    let caller = |subtrahend: u128| {
+        machine(
+            vec![],
+            vec![returns(strict(
+                Strict::Subtract,
+                call(2, vec![unsigned(499), unsigned(200)]),
+                unsigned(subtrahend),
+            ))],
+        )
+    };
+    // 499 % 200 == 99: 99 - 99 is safe; 99 - 100 underflows with NoDerivation.
+    assert!(matches!(
+        judge(Ok(private(vec![caller(99), helper()], &[2], &[2]))).unwrap(),
+        RouteVerdict::Accepted(_)
+    ));
+    let unproved = no_derivation(private(vec![caller(100), helper()], &[2], &[2]));
+    assert!(unproved.iter().all(|row| safety(&row.kind)));
+}
+
+#[test]
+fn a_private_helper_returning_a_landed_xor_reaches_its_verdict() {
+    let helper = || Machine {
+        requires: vec![at_least(1, 59), at_most(1, 59)],
+        ..machine(
+            vec![u32_type()],
+            vec![returns(strict(
+                Strict::BitwiseXor,
+                slot(0, u32_type()),
+                unsigned(15),
+            ))],
+        )
+    };
+    let caller = |limit: u128| {
+        machine(
+            vec![],
+            vec![returns(strict(
+                Strict::Subtract,
+                unsigned(limit),
+                call(2, vec![unsigned(59)]),
+            ))],
+        )
+    };
+    // 59 ^ 15 == 52: 52 - 52 is safe; 51 - 52 underflows with NoDerivation.
+    assert!(matches!(
+        judge(Ok(private(vec![caller(52), helper()], &[2], &[2]))).unwrap(),
+        RouteVerdict::Accepted(_)
+    ));
+    let unproved = no_derivation(private(vec![caller(51), helper()], &[2], &[2]));
+    assert!(unproved.iter().all(|row| safety(&row.kind)));
+}
+
+#[test]
+fn a_match_join_helper_landed_by_entry_inputs_clears_pass_one_unreached() {
+    use crate::tests::build_purpose::judge_build;
+
+    let program = |limit: u64| {
+        format!(
+            r#"
+machine choose(val: u64, flag: bool) -> u64
+ensures result <= 256u64
+{{
+    match flag {{
+        true -> val & 256u64,
+        false -> val & 127u64,
+    }}
+}}
+
+machine exercise(val: u64, flag: bool) -> u64 {{
+    let masked: u64 = choose(val, flag);
+    let diff: u64 = {limit}u64 - masked;
+    diff
+}}
+
+machine build_entry() {{
+    let _diff: u64 = exercise(466u64, true);
+}}
+"#
+        )
+    };
+    // 466 & 256 == 256: 256 - masked is safe; 255 - masked must reject with
+    // NoDerivation rather than staying Incomplete from pass 1 before entry_inputs.
+    assert!(matches!(
+        judge_build(&program(256)).unwrap(),
+        RouteVerdict::Accepted(_)
+    ));
+    match judge_build(&program(255)).unwrap() {
+        RouteVerdict::Rejected { unproved, .. } => {
+            assert!(
+                unproved
+                    .iter()
+                    .any(|row| row.cause == UnprovedCause::NoDerivation && safety(&row.kind)),
+                "{unproved:?}"
+            );
+        }
+        verdict => panic!("expected rejection with NoDerivation, got {verdict:?}"),
+    }
+}

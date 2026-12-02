@@ -1007,10 +1007,10 @@ impl Unreached {
         }
     }
 
-    pub(crate) fn mark_result(&mut self, machine: MachineId) -> bool {
+    pub(crate) fn set_result(&mut self, machine: MachineId, unreached: bool) -> bool {
         self.results
             .get_mut(machine)
-            .is_some_and(|result| !std::mem::replace(result, true))
+            .is_some_and(|result| std::mem::replace(result, unreached) != unreached)
     }
 }
 
