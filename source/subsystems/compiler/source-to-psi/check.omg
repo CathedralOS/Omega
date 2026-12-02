@@ -1532,19 +1532,19 @@ machine seed_places(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @mutab
     machine walk_reqs(prog: @|arena|::ProgramArena, did: u64, cs: @mutable CheckState)
     requires did < 512 terminates? {
         let d: |arena|::Decl = prog.decls[did];
-        transition d.first_req <= 256 && d.req_count <= 256 && d.first_req + d.req_count <= 256 {
+        transition d.first_req <= 512 && d.req_count <= 512 && d.first_req + d.req_count <= 512 {
             true -> req_loop(prog, d.first_req, d.first_req + d.req_count, cs),
             _ -> {}
         }
     }
     machine req_loop(prog: @|arena|::ProgramArena, idx: u64, end_idx: u64, cs: @mutable CheckState) terminates? {
-        transition idx < end_idx && idx < 256 {
+        transition idx < end_idx && idx < 512 {
             true -> apply_req(prog, idx, end_idx, cs),
             _ -> {}
         }
     }
     machine apply_req(prog: @|arena|::ProgramArena, idx: u64, end_idx: u64, cs: @mutable CheckState)
-    requires idx < 256 terminates? {
+    requires idx < 512 terminates? {
         let rc: |arena|::ReqClause = prog.reqs[idx];
         transition rc.param_index > 0 && rc.param_index < 128 {
             true -> tighten_param(prog, rc, idx, end_idx, cs),
@@ -1552,7 +1552,7 @@ machine seed_places(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @mutab
         }
     }
     machine tighten_param(prog: @|arena|::ProgramArena, rc: |arena|::ReqClause, idx: u64, end_idx: u64, cs: @mutable CheckState)
-    requires rc.param_index < 128, idx < 256 terminates? {
+    requires rc.param_index < 128, idx < 512 terminates? {
         let p: u64 = rc.param_index;
         let cur_lo: SmInt = SmInt { neg: cs.place_lo_neg[p], mag: cs.place_lo[p] };
         let cur_hi: SmInt = SmInt { neg: cs.place_hi_neg[p], mag: cs.place_hi[p] };
@@ -1566,13 +1566,13 @@ machine seed_places(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @mutab
         }
     }
     machine set_hi(prog: @|arena|::ProgramArena, p: u64, hi: SmInt, idx: u64, end_idx: u64, cs: @mutable CheckState)
-    requires p < 128, idx < 256 terminates? {
+    requires p < 128, idx < 512 terminates? {
         cs.place_hi_neg[p] = hi.neg;
         cs.place_hi[p] = hi.mag;
         transition { _ -> req_loop(prog, idx + 1, end_idx, cs) }
     }
     machine set_lo(prog: @|arena|::ProgramArena, p: u64, lo: SmInt, idx: u64, end_idx: u64, cs: @mutable CheckState)
-    requires p < 128, idx < 256 terminates? {
+    requires p < 128, idx < 512 terminates? {
         cs.place_lo_neg[p] = lo.neg;
         cs.place_lo[p] = lo.mag;
         transition { _ -> req_loop(prog, idx + 1, end_idx, cs) }
@@ -3362,12 +3362,12 @@ machine call_arg_is_known(ir: @|fir|::FlatIR, slot: u64, cs: @CheckState) -> boo
 }
 
 machine verify_one_call_req(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, first_a: u64, argc: u64, r_idx: u64, cs: @CheckState) -> u8 terminates? {
-    transition r_idx < 256 && first_a < 128 && argc < 128 {
+    transition r_idx < 512 && first_a < 128 && argc < 128 {
         true -> load_rc(prog, ir, first_a, argc, r_idx, cs),
         _ -> CHK_BAD_IR
     }
     machine load_rc(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, first_a: u64, argc: u64, r_idx: u64, cs: @CheckState) -> u8
-    requires r_idx < 256, first_a < 128, argc < 128 terminates? {
+    requires r_idx < 512, first_a < 128, argc < 128 terminates? {
         let rc: |arena|::ReqClause = prog.reqs[r_idx];
         transition rc.param_index > 0 && rc.param_index <= argc {
             true -> check_slot(ir, first_a + (rc.param_index - 1), rc, cs),
@@ -3636,7 +3636,7 @@ machine check_call_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |
             && ir.call_arg_count < 128
             && (argc == 0 || (first_a > 0 && first_a + argc <= ir.call_arg_count + 1))
             && check_call_args_loop(ir, first_a, argc, cs);
-        transition args_ok && fr <= 256 && rc <= 256 && fr + rc <= 256 {
+        transition args_ok && fr <= 512 && rc <= 512 && fr + rc <= 512 {
             true -> record_and_check(prog, ir, callee_id, eff_cid, first_a, argc, fr, fr + rc, ins, idx, cs),
             _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
         }

@@ -58,6 +58,7 @@ public data ProjectPool {
     total_source_bytes: u64;
     streaming_mode: bool;
     stream_indexed_files: u64;
+    stream_indexed_decls: u64;
     ledger: |slab|::ExtentLedger;
     slab_ext: |slab|::SlabExtent;
 
@@ -151,6 +152,7 @@ public machine project_pool_init(pool: @mutable ProjectPool) terminates? {
     pool.total_source_bytes = 0;
     pool.streaming_mode = false;
     pool.stream_indexed_files = 0;
+    pool.stream_indexed_decls = 0;
     pool.ledger = |slab|::extent_ledger_init();
     pool.slab_ext = |slab|::extent_grant(@mutable pool.ledger, POOL_CAP);
     pool.lib_prefix_start = 0;
@@ -2005,8 +2007,9 @@ reaches |fsauth|::FilesystemContentRead
         }
     }
 
-    // Streaming Phase 2: re-read each non-bundled file into `pool.buf[META_CAP..POOL_CAP]`
-    // and run Pass 1 (`scan_file_in_pkg`) into a fresh `ProgramArena` slice.
+    // Streaming Phase 2: stream any non-bundled file of arbitrary size through the
+    // 224 KiB window `pool.buf[META_CAP..POOL_CAP]` top-level item by top-level item,
+    // flushing `ProgramArena` batches whenever the window refills or approaches capacity.
     machine scan_one_stream(
         pool: @mutable ProjectPool,
         rounds: u64,
@@ -2024,14 +2027,13 @@ reaches |fsauth|::FilesystemContentRead
         let pkg_id: u16 = pool.file_pkg[fidx];
         let rel_s: u64 = pool.file_path_start[fidx];
         let rel_l: u64 = pool.file_path_len[fidx];
-        let flen: u64 = pool.file_src_len[fidx];
         let mutable dpath: [u8; 512];
         let dlen: u64 = resolve_file_disk_path(pool, pkg_id, rel_s, rel_l, @mutable dpath);
-        let ok: bool = match dlen > 0 && dlen <= 512 && flen <= 229376 {
+        let ok: bool = match dlen > 0 && dlen <= 512 {
             true -> blocks? do_stream_scan(pool, fidx, @dpath[0..dlen], ts, prog),
             _ -> {
                 pool.err_file_idx = fidx;
-                pool_fail(pool, LOAD_ERR_INDEX)
+                pool_fail(pool, LOAD_ERR_INVALID_PATH)
             }
         };
         transition ok {
@@ -2054,12 +2056,12 @@ reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         transition |bytes|::no_nul(dpath) {
-            true -> blocks? rd_and_scan(pool, fidx, dpath, ts, prog),
+            true -> blocks? open_and_stream(pool, fidx, dpath, ts, prog),
             _ -> { pool.err_file_idx = fidx; pool_fail(pool, LOAD_ERR_INVALID_PATH) }
         }
     }
 
-    machine rd_and_scan(
+    machine open_and_stream(
         pool: @mutable ProjectPool,
         fidx: u64,
         dpath: @[u8],
@@ -2072,55 +2074,358 @@ reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
-        let io_res: |fs|::IoResult = blocks? |cli|::cli_host_read_file(dpath as + |fshost|::Path, @mutable pool.buf[META_CAP..POOL_CAP], 229376);
-        transition io_res {
-            |fs|::IoResult::Ok { count } -> run_scan_win(pool, fidx, count, ts, prog),
+        let ores: |fs|::OpenResult = blocks? |fs|::Filesystem::open(dpath as + |fshost|::Path);
+        transition ores {
+            |fs|::OpenResult::Ok { file } -> {
+                let ok: bool = blocks? stream_opened_file(pool, fidx, file, ts, prog);
+                let _cl: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
+                ok
+            },
             _ -> { pool.err_file_idx = fidx; pool_fail(pool, LOAD_ERR_IO_READ) }
         }
     }
 
-    machine run_scan_win(
+    machine fill_win(
+        pool: @mutable ProjectPool,
+        file: |fs|::File,
+        cur_len: u64,
+        out_len: @mutable u64,
+        out_eof: @mutable bool
+    ) -> bool
+    requires cur_len <= 229376
+    blocks?
+    reaches |fsauth|::FilesystemContentRead terminates? {
+        transition cur_len < 229376 {
+            true -> blocks? step_fill(pool, file, cur_len, out_len, out_eof),
+            _ -> {
+                out_len = cur_len;
+                out_eof = false;
+                true
+            }
+        }
+    }
+
+    machine step_fill(
+        pool: @mutable ProjectPool,
+        file: |fs|::File,
+        cur_len: u64,
+        out_len: @mutable u64,
+        out_eof: @mutable bool
+    ) -> bool
+    requires cur_len < 229376
+    blocks?
+    reaches |fsauth|::FilesystemContentRead terminates? {
+        let rem: u64 = 229376 - cur_len;
+        let want: u64 = match rem <= 65536 { true -> rem, _ -> 65536 };
+        let pos: u64 = META_CAP + cur_len;
+        let end_p: u64 = pos + want;
+        transition pos <= end_p && end_p <= POOL_CAP {
+            true -> blocks? do_fill_rd(pool, file, cur_len, rem, want, pos, end_p, out_len, out_eof),
+            _ -> false
+        }
+    }
+
+    machine do_fill_rd(
+        pool: @mutable ProjectPool,
+        file: |fs|::File,
+        cur_len: u64,
+        rem: u64,
+        want: u64,
+        pos: u64,
+        end_p: u64,
+        out_len: @mutable u64,
+        out_eof: @mutable bool
+    ) -> bool
+    requires cur_len < 229376, rem <= 229376 - cur_len, pos <= end_p, end_p <= POOL_CAP
+    blocks?
+    reaches |fsauth|::FilesystemContentRead terminates? {
+        let rres: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable pool.buf[pos .. end_p], want);
+        transition rres {
+            |fs|::IoResult::Ok { count } -> match count == 0 {
+                true -> {
+                    out_len = cur_len;
+                    out_eof = true;
+                    true
+                },
+                _ -> match count <= rem {
+                    true -> blocks? fill_win(pool, file, cur_len + count, out_len, out_eof),
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine shift_win_down(pool: @mutable ProjectPool, src_s: u64, n: u64, i: u64)
+    requires src_s >= META_CAP, src_s <= POOL_CAP, n <= 229376, n <= POOL_CAP - src_s terminates? {
+        transition i < n && src_s != META_CAP {
+            true -> step_sh(pool, src_s, n, i),
+            _ -> {}
+        }
+    }
+
+    machine step_sh(pool: @mutable ProjectPool, src_s: u64, n: u64, i: u64)
+    requires src_s >= META_CAP, src_s <= POOL_CAP, n <= 229376, n <= POOL_CAP - src_s, i < n terminates? {
+        pool.buf[META_CAP + i] = pool.buf[src_s + i];
+        transition { _ -> shift_win_down(pool, src_s, n, i + 1) }
+    }
+
+    machine flush_stream_batch(
         pool: @mutable ProjectPool,
         fidx: u64,
-        count: u64,
+        win_len: u64,
+        fid: u64,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena
     ) -> bool
-    requires fidx < MAX_LOADED_FILES terminates? {
-        transition count <= 229376 {
-            true -> do_scan(pool, fidx, count, ts, prog),
+    requires fidx < MAX_LOADED_FILES, win_len <= 229376 terminates? {
+        let ok: bool = |index|::finish_stream_file_batch(@pool.buf[0 .. META_CAP + win_len], fid, ts, prog);
+        transition ok {
+            true -> {
+                match pool.stream_indexed_decls <= 1000000000 && prog.decl_count <= 1000000 {
+                    true -> { pool.stream_indexed_decls = pool.stream_indexed_decls + prog.decl_count; },
+                    _ -> {}
+                };
+                true
+            },
             _ -> { pool.err_file_idx = fidx; pool_fail(pool, LOAD_ERR_INDEX) }
         }
     }
 
-    machine do_scan(
+    machine stream_opened_file(
         pool: @mutable ProjectPool,
         fidx: u64,
-        count: u64,
+        file: |fs|::File,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena
     ) -> bool
-    requires fidx < MAX_LOADED_FILES, count <= 229376 terminates? {
-        |arena|::reset_program(prog);
-        let ok: bool = |index|::scan_file_in_pkg(
-            @pool.buf[0 .. META_CAP + count],
+    requires fidx < MAX_LOADED_FILES
+    blocks?
+    reaches |fsauth|::FilesystemContentRead terminates? {
+        let mutable win_len: u64 = 0;
+        let mutable eof: bool = false;
+        let rd_ok: bool = blocks? fill_win(pool, file, 0, @mutable win_len, @mutable eof);
+        transition rd_ok && win_len <= 229376 {
+            true -> blocks? start_batch(pool, fidx, file, win_len, eof, ts, prog),
+            _ -> { pool.err_file_idx = fidx; pool_fail(pool, LOAD_ERR_IO_READ) }
+        }
+    }
+
+    machine start_batch(
+        pool: @mutable ProjectPool,
+        fidx: u64,
+        file: |fs|::File,
+        win_len: u64,
+        eof: bool,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |arena|::ProgramArena
+    ) -> bool
+    requires fidx < MAX_LOADED_FILES, win_len <= 229376
+    blocks?
+    reaches |fsauth|::FilesystemContentRead terminates? {
+        let fid: u64 = |index|::begin_stream_file_batch(
+            @pool.buf[0 .. META_CAP + win_len],
             pool.file_pkg[fidx],
             0,
             pool.file_path_start[fidx],
             pool.file_path_len[fidx],
             META_CAP,
-            count,
-            ts,
+            win_len,
             prog
         );
+        transition fid > 0 {
+            true -> blocks? item_loop(pool, fidx, file, META_CAP, win_len, eof, fid, false, ts, prog),
+            _ -> { pool.err_file_idx = fidx; pool_fail(pool, LOAD_ERR_INDEX) }
+        }
+    }
+
+    machine item_loop(
+        pool: @mutable ProjectPool,
+        fidx: u64,
+        file: |fs|::File,
+        cur: u64,
+        win_len: u64,
+        eof: bool,
+        fid: u64,
+        has_items: bool,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |arena|::ProgramArena
+    ) -> bool
+    requires fidx < MAX_LOADED_FILES, win_len <= 229376, cur >= META_CAP, cur <= META_CAP + win_len
+    blocks?
+    reaches |fsauth|::FilesystemContentRead terminates? {
+        let win_end: u64 = META_CAP + win_len;
+        let item_s: u64 = |index|::skip_ws_and_comments(@pool.buf[0 .. win_end], cur, win_end);
+        transition {
+            item_s >= win_end && eof -> finish_file(pool, fidx, win_len, fid, has_items, ts, prog),
+            item_s >= win_end -> blocks? refill_after_flush(pool, fidx, file, win_end, win_len, fid, has_items, ts, prog),
+            item_s >= META_CAP && item_s < win_end -> blocks? scan_next_item(pool, fidx, file, item_s, win_len, eof, fid, has_items, ts, prog),
+            _ -> false
+        }
+    }
+
+    machine finish_file(
+        pool: @mutable ProjectPool,
+        fidx: u64,
+        win_len: u64,
+        fid: u64,
+        has_items: bool,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |arena|::ProgramArena
+    ) -> bool
+    requires fidx < MAX_LOADED_FILES, win_len <= 229376 terminates? {
+        let ok: bool = match has_items {
+            true -> flush_stream_batch(pool, fidx, win_len, fid, ts, prog),
+            _ -> true
+        };
         transition ok {
             true -> {
+                pool.len = META_CAP + win_len;
                 match pool.stream_indexed_files < MAX_LOADED_FILES {
                     true -> { pool.stream_indexed_files = pool.stream_indexed_files + 1; },
                     _ -> {}
                 };
                 true
             },
+            _ -> false
+        }
+    }
+
+    machine refill_after_flush(
+        pool: @mutable ProjectPool,
+        fidx: u64,
+        file: |fs|::File,
+        tail_s: u64,
+        win_len: u64,
+        fid: u64,
+        has_items: bool,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |arena|::ProgramArena
+    ) -> bool
+    requires fidx < MAX_LOADED_FILES, win_len <= 229376, tail_s >= META_CAP, tail_s <= META_CAP + win_len
+    blocks?
+    reaches |fsauth|::FilesystemContentRead terminates? {
+        let fl_ok: bool = match has_items {
+            true -> flush_stream_batch(pool, fidx, win_len, fid, ts, prog),
+            _ -> true
+        };
+        transition fl_ok {
+            true -> blocks? do_shift_and_refill(pool, fidx, file, tail_s, win_len, ts, prog),
+            _ -> false
+        }
+    }
+
+    machine do_shift_and_refill(
+        pool: @mutable ProjectPool,
+        fidx: u64,
+        file: |fs|::File,
+        tail_s: u64,
+        win_len: u64,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |arena|::ProgramArena
+    ) -> bool
+    requires fidx < MAX_LOADED_FILES, win_len <= 229376, tail_s >= META_CAP, tail_s <= META_CAP + win_len
+    blocks?
+    reaches |fsauth|::FilesystemContentRead terminates? {
+        let win_end: u64 = META_CAP + win_len;
+        let rem: u64 = win_end - tail_s;
+        transition tail_s <= POOL_CAP && rem <= 229376 && rem <= POOL_CAP - tail_s {
+            true -> blocks? do_shift_exec(pool, fidx, file, tail_s, rem, ts, prog),
+            _ -> { pool.err_file_idx = fidx; pool_fail(pool, LOAD_ERR_IO_READ) }
+        }
+    }
+
+    machine do_shift_exec(
+        pool: @mutable ProjectPool,
+        fidx: u64,
+        file: |fs|::File,
+        tail_s: u64,
+        rem: u64,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |arena|::ProgramArena
+    ) -> bool
+    requires fidx < MAX_LOADED_FILES, tail_s >= META_CAP, tail_s <= POOL_CAP, rem <= 229376, rem <= POOL_CAP - tail_s
+    blocks?
+    reaches |fsauth|::FilesystemContentRead terminates? {
+        shift_win_down(pool, tail_s, rem, 0);
+        let mutable new_len: u64 = rem;
+        let mutable new_eof: bool = false;
+        let rd_ok: bool = blocks? fill_win(pool, file, rem, @mutable new_len, @mutable new_eof);
+        transition rd_ok && new_len <= 229376 {
+            true -> blocks? start_batch(pool, fidx, file, new_len, new_eof, ts, prog),
+            _ -> { pool.err_file_idx = fidx; pool_fail(pool, LOAD_ERR_IO_READ) }
+        }
+    }
+
+    machine scan_next_item(
+        pool: @mutable ProjectPool,
+        fidx: u64,
+        file: |fs|::File,
+        item_s: u64,
+        win_len: u64,
+        eof: bool,
+        fid: u64,
+        has_items: bool,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |arena|::ProgramArena
+    ) -> bool
+    requires fidx < MAX_LOADED_FILES, win_len <= 229376, item_s >= META_CAP, item_s < META_CAP + win_len
+    blocks?
+    reaches |fsauth|::FilesystemContentRead terminates? {
+        let win_end: u64 = META_CAP + win_len;
+        let item_e_ex: u64 = |index|::find_top_item_end_exact(@pool.buf[0 .. win_end], item_s, win_end);
+        transition {
+            item_e_ex == 0 && !eof && item_s > META_CAP ->
+                blocks? refill_after_flush(pool, fidx, file, item_s, win_len, fid, has_items, ts, prog),
+            item_e_ex == 0 && !eof -> {
+                pool.err_file_idx = fidx;
+                pool_fail(pool, LOAD_ERR_INDEX)
+            },
+            item_e_ex > item_s && item_e_ex <= win_end ->
+                blocks? run_one_item(pool, fidx, file, item_s, item_e_ex, win_len, eof, fid, has_items, ts, prog),
+            _ ->
+                blocks? run_one_item(pool, fidx, file, item_s, win_end, win_len, eof, fid, has_items, ts, prog)
+        }
+    }
+
+    machine run_one_item(
+        pool: @mutable ProjectPool,
+        fidx: u64,
+        file: |fs|::File,
+        item_s: u64,
+        item_e: u64,
+        win_len: u64,
+        eof: bool,
+        fid: u64,
+        has_items: bool,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |arena|::ProgramArena
+    ) -> bool
+    requires fidx < MAX_LOADED_FILES, win_len <= 229376, item_s >= META_CAP, item_s < item_e, item_e <= META_CAP + win_len
+    blocks?
+    reaches |fsauth|::FilesystemContentRead terminates? {
+        let need_flush: bool = has_items && |index|::prog_near_capacity(prog);
+        let fl_ok: bool = match need_flush {
+            true -> flush_stream_batch(pool, fidx, win_len, fid, ts, prog),
+            _ -> true
+        };
+        let cur_fid: u64 = match fl_ok && need_flush {
+            true -> |index|::begin_stream_file_batch(
+                @pool.buf[0 .. META_CAP + win_len],
+                pool.file_pkg[fidx],
+                0,
+                pool.file_path_start[fidx],
+                pool.file_path_len[fidx],
+                META_CAP,
+                win_len,
+                prog
+            ),
+            _ -> fid
+        };
+        let scan_ok: bool = fl_ok && cur_fid > 0
+            && |index|::scan_stream_item(@pool.buf[0 .. META_CAP + win_len], item_s, item_e, ts, prog);
+        transition scan_ok {
+            true -> blocks? item_loop(pool, fidx, file, item_e, win_len, eof, cur_fid, true, ts, prog),
             _ -> { pool.err_file_idx = fidx; pool_fail(pool, LOAD_ERR_INDEX) }
         }
     }
@@ -2692,7 +2997,7 @@ reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         transition path_is_build_omg(root_path) {
             true -> blocks? start_build_chain(root_path, dir_s, dir_l, pool, ts, prog),
-            _ -> blocks? load_standalone(root_path, dlen, pool, ts, prog)
+            _ -> blocks? load_standalone(root_path, dlen, dir_s, dir_l, pool, ts, prog)
         }
     }
 
@@ -2719,6 +3024,8 @@ reaches |fsauth|::FilesystemContentRead
     machine load_standalone(
         root_path: @[u8],
         dlen: u64,
+        dir_s: u64,
+        dir_l: u64,
         pool: @mutable ProjectPool,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena
@@ -2732,9 +3039,12 @@ reaches |fsauth|::FilesystemContentRead
         pool.is_build = false;
         let rel: @[u8] = @root_path[dlen..root_path.length];
         let rel_s: u64 = pool_append(pool, rel);
-        // For standalone `.omg` files that import `{system}/...` without a `build.omg`,
+        // If a sibling `build.omg` exists in the standalone file's directory, register its
+        // package dependencies so standalone `--check` resolves `{pkg}/...` imports cleanly.
+        let sibling_ok: bool = blocks? try_register_sibling_build_deps(dir_s, dir_l, pool, ts, prog);
+        // For standalone `.omg` files without a sibling `build.omg` that import `{system}/...`,
         // pre-register `{system}` if `source/library/` was found.
-        match pool.has_lib_root && pool.lib_prefix_start <= POOL_CAP && pool.lib_prefix_len <= POOL_CAP - pool.lib_prefix_start {
+        match !sibling_ok && pool.has_lib_root && pool.lib_prefix_start <= POOL_CAP && pool.lib_prefix_len <= POOL_CAP - pool.lib_prefix_start {
             true -> prereg_system_standalone(pool, prog),
             _ -> {}
         };
@@ -2749,6 +3059,65 @@ reaches |fsauth|::FilesystemContentRead
                 pool.ok = true;
                 true
             },
+            _ -> false
+        }
+    }
+
+    machine try_register_sibling_build_deps(
+        dir_s: u64,
+        dir_l: u64,
+        pool: @mutable ProjectPool,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |arena|::ProgramArena
+    ) -> bool
+    blocks?
+    reaches |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        transition dir_s <= POOL_CAP && dir_l <= POOL_CAP - dir_s {
+            true -> blocks? do_try_sib(dir_s, dir_l, pool, ts, prog),
+            _ -> false
+        }
+    }
+
+    machine do_try_sib(
+        dir_s: u64,
+        dir_l: u64,
+        pool: @mutable ProjectPool,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |arena|::ProgramArena
+    ) -> bool
+    requires dir_s <= POOL_CAP, dir_l <= POOL_CAP - dir_s
+    blocks?
+    reaches |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        let mutable bpath: [u8; 512];
+        let blen: u64 = join_paths(@pool.buf[dir_s .. dir_s + dir_l], "build.omg", @mutable bpath);
+        let mutable bsrc_s: u64 = 0;
+        let mutable bsrc_l: u64 = 0;
+        let has_b: bool = blen > 0 && blen <= 512 && blocks? pool_read_build_scratch(pool, @bpath[0..blen], 0, @mutable bsrc_s, @mutable bsrc_l);
+        let mutable deps: |cli|::BuildDepList;
+        deps.count = 0;
+        match has_b && bsrc_s <= POOL_CAP && bsrc_l <= POOL_CAP - bsrc_s {
+            true -> {
+                let lx_ok: bool = |lex|::lex_slice(@pool.buf[bsrc_s .. bsrc_s + bsrc_l], ts);
+                match lx_ok {
+                    true -> {
+                        shift_toks(ts, bsrc_s);
+                        _ = |cli|::parse_build_dependencies(@pool.buf[..], ts, @mutable deps);
+                    },
+                    _ -> {}
+                };
+                |lex|::reset_tokens(ts);
+            },
+            _ -> {}
+        };
+        transition has_b && deps.count > 0 {
+            true -> blocks? register_build_deps(pool, |arena|::PKG_ROOT, dir_s, dir_l, @deps, 0, ts, prog)
+                && blocks? register_transitive_pkg_deps(pool, 1, ts, prog),
             _ -> false
         }
     }

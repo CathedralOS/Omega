@@ -1618,9 +1618,16 @@ machine decode_psi_module_core(buf: @mutable PsiBuffer, max_input_bytes: u64, ou
     machine check_magic(buf: @mutable PsiBuffer, out: @mutable PsiModule) -> bool
     requires buf.len >= 12, buf.len <= 65536 terminates? {
         let m0: bool = buf.bytes[0] == 80 && buf.bytes[1] == 83 && buf.bytes[2] == 73 && buf.bytes[3] == 84;
+        transition m0 {
+            true -> check_magic_hi(buf, out),
+            _ -> fail_d(buf, out, PSI_ERR_MAGIC)
+        }
+    }
+    machine check_magic_hi(buf: @mutable PsiBuffer, out: @mutable PsiModule) -> bool
+    requires buf.len >= 12, buf.len <= 65536 terminates? {
         let m1: bool = buf.bytes[4] == 69 && buf.bytes[5] == 82 && buf.bytes[6] == 77 && buf.bytes[7] == 0;
         buf.pos = 8;
-        transition m0 && m1 {
+        transition m1 {
             true -> check_markers(buf, out),
             _ -> fail_d(buf, out, PSI_ERR_MAGIC)
         }

@@ -1001,8 +1001,8 @@ public const MAX_DECLS: u64 = 512;
 public const MAX_PARAMS: u64 = 1024;
 public const MAX_MEMBERS: u64 = 512;
 public const MAX_VARIANTS: u64 = 128;
-public const MAX_REQS: u64 = 256;
-public const MAX_CONTRACTS: u64 = 128;
+public const MAX_REQS: u64 = 512;
+public const MAX_CONTRACTS: u64 = 512;
 public const MAX_GPARAMS: u64 = 256;
 public const MAX_TYPES: u64 = 256;
 public const MAX_TRAIT_OPS: u64 = 256;
@@ -1059,10 +1059,10 @@ public data ProgramArena {
     member_count: u64;         // Always <= 511.
     variants: [Variant; 128];  // :ProgramSentinelZero — live entries 1..=variant_count.
     variant_count: u64;        // Always <= 127.
-    reqs: [ReqClause; 256];    // :ProgramSentinelZero — live entries 1..=req_count.
-    req_count: u64;            // Always <= 255.
-    contracts: [ContractSpan; 128]; // :ProgramSentinelZero — live entries 1..=contract_count.
-    contract_count: u64;       // Always <= 127.
+    reqs: [ReqClause; 512];    // :ProgramSentinelZero — live entries 1..=req_count.
+    req_count: u64;            // Always <= 511.
+    contracts: [ContractSpan; 512]; // :ProgramSentinelZero — live entries 1..=contract_count.
+    contract_count: u64;       // Always <= 511.
     lifetimes: [LifetimeParam; 128]; // :ProgramSentinelZero — live entries 1..=lifetime_count.
     lifetime_count: u64;       // Always <= 127.
     gparams: [GenericParam; 256]; // :ProgramSentinelZero — live entries 1..=gparam_count.
@@ -3228,12 +3228,12 @@ public machine push_decl(prog: @mutable ProgramArena, d: Decl, err_pos: u64) -> 
 }
 
 public machine push_req(prog: @mutable ProgramArena, r: ReqClause, err_pos: u64) -> bool terminates? {
-    transition prog.req_count < 255 {
+    transition prog.req_count < 511 {
         true -> write_req(prog, r),
         _ -> fail_program(prog, err_pos)
     }
     machine write_req(prog: @mutable ProgramArena, r: ReqClause) -> bool
-    requires prog.req_count < 255 terminates? {
+    requires prog.req_count < 511 terminates? {
         let next: u64 = prog.req_count + 1;
         prog.reqs[next] = r;
         prog.req_count = next;
@@ -3256,12 +3256,12 @@ public machine push_variant(prog: @mutable ProgramArena, v: Variant, err_pos: u6
 }
 
 public machine push_contract(prog: @mutable ProgramArena, c: ContractSpan, err_pos: u64) -> bool terminates? {
-    transition prog.contract_count < 127 {
+    transition prog.contract_count < 511 {
         true -> write_c(prog, c),
         _ -> fail_program(prog, err_pos)
     }
     machine write_c(prog: @mutable ProgramArena, c: ContractSpan) -> bool
-    requires prog.contract_count < 127 terminates? {
+    requires prog.contract_count < 511 terminates? {
         let next: u64 = prog.contract_count + 1;
         prog.contracts[next] = c;
         prog.contract_count = next;

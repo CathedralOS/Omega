@@ -2448,13 +2448,13 @@ requires template_id < 512 terminates? {
     let fr: u64 = prog.decls[template_id].first_req;
     let rc: u64 = prog.decls[template_id].req_count;
     let pos: u64 = prog.decls[template_id].name_start;
-    transition rc > 0 && fr <= 256 && rc <= 256 && fr + rc <= 256 {
+    transition rc > 0 && fr <= 512 && rc <= 512 && fr + rc <= 512 {
         true -> walk_groups(src, prog, mono, fr, rc, subst, depth, 0, pos),
         _ -> true
     }
 
     machine walk_groups(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable MonoTable, fr: u64, rc: u64, subst: @TypeSubst, depth: u64, grp: u64, pos: u64) -> bool
-    requires fr <= 256, rc <= 256, fr + rc <= 256 terminates? {
+    requires fr <= 512, rc <= 512, fr + rc <= 512 terminates? {
         transition grp < 8 {
             true -> check_one_group(src, prog, mono, fr, rc, subst, depth, grp, pos),
             _ -> true
@@ -2462,7 +2462,7 @@ requires template_id < 512 terminates? {
     }
 
     machine check_one_group(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable MonoTable, fr: u64, rc: u64, subst: @TypeSubst, depth: u64, grp: u64, pos: u64) -> bool
-    requires fr <= 256, rc <= 256, fr + rc <= 256, grp < 8 terminates? {
+    requires fr <= 512, rc <= 512, fr + rc <= 512, grp < 8 terminates? {
         let res: u8 = scan_group(src, prog, mono, fr, rc, subst, depth, grp, 0, 0, 0);
         transition {
             res == 1 -> fail_mono(mono, |arena|::CHK_TYPE_EQ_FAILED, pos),
@@ -2471,15 +2471,15 @@ requires template_id < 512 terminates? {
     }
 
     machine scan_group(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable MonoTable, fr: u64, rc: u64, subst: @TypeSubst, depth: u64, grp: u64, k: u64, seen: u8, matched: u8) -> u8
-    requires fr <= 256, rc <= 256, fr + rc <= 256 terminates? {
-        transition k < rc && fr + k < 256 {
+    requires fr <= 512, rc <= 512, fr + rc <= 512 terminates? {
+        transition k < rc && fr + k < 512 {
             true -> step_clause(src, prog, mono, fr, rc, subst, depth, grp, k, fr + k, seen, matched),
             _ -> match seen == 0 { true -> 0, _ -> match matched != 0 { true -> 2, _ -> 1 } }
         }
     }
 
     machine step_clause(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable MonoTable, fr: u64, rc: u64, subst: @TypeSubst, depth: u64, grp: u64, k: u64, slot: u64, seen: u8, matched: u8) -> u8
-    requires fr <= 256, rc <= 256, fr + rc <= 256, k < 256, slot < 256 terminates? {
+    requires fr <= 512, rc <= 512, fr + rc <= 512, k < 512, slot < 512 terminates? {
         let r: |arena|::ReqClause = prog.reqs[slot];
         let r_grp: u64 = r.param_index >> 4;
         let r_gp: u64 = r.param_index & 15;
@@ -2491,7 +2491,7 @@ requires template_id < 512 terminates? {
     }
 
     machine eval_disj(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable MonoTable, fr: u64, rc: u64, subst: @TypeSubst, depth: u64, grp: u64, k: u64, gp_k: u64, imm: u64, matched: u8) -> u8
-    requires fr <= 256, rc <= 256, fr + rc <= 256, k < 256, gp_k < 4 terminates? {
+    requires fr <= 512, rc <= 512, fr + rc <= 512, k < 512, gp_k < 4 terminates? {
         let ty_s: u64 = imm >> 32;
         let ty_l: u64 = imm & 4294967295;
         let empty_s: TypeSubst = empty_subst();
@@ -2517,7 +2517,7 @@ requires template_id < 512, new_did < 512 terminates? {
     let td: |arena|::Decl = prog.decls[template_id];
     let nfp: u64 = match prog.param_count < 1023 { true -> prog.param_count + 1, _ -> 0 };
     let ok_p: bool = nfp > 0 && clone_params(src, prog, mono, td.first_param, td.param_count, 0, subst, depth);
-    let nfr: u64 = match prog.req_count < 255 { true -> prog.req_count + 1, _ -> 0 };
+    let nfr: u64 = match prog.req_count < 511 { true -> prog.req_count + 1, _ -> 0 };
     let nrc: u64 = match ok_p && nfr > 0 { true -> clone_reqs(prog, td.first_req, td.req_count, 0, 0), _ -> 0 };
     transition ok_p {
         true -> write_pr(prog, new_did, nfp, td.param_count, nfr, nrc),
@@ -2547,14 +2547,14 @@ requires template_id < 512, new_did < 512 terminates? {
     }
 
     machine clone_reqs(prog: @mutable |arena|::ProgramArena, fr: u64, rc: u64, k: u64, copied: u64) -> u64 terminates? {
-        transition k < rc && fr <= 256 && k < 256 && fr + k < 256 && copied < 256 {
+        transition k < rc && fr <= 512 && k < 512 && fr + k < 512 && copied < 512 {
             true -> step_r(prog, fr, rc, k, fr + k, copied),
             _ -> copied
         }
     }
 
     machine step_r(prog: @mutable |arena|::ProgramArena, fr: u64, rc: u64, k: u64, slot: u64, copied: u64) -> u64
-    requires k < 256, slot < 256, copied < 256 terminates? {
+    requires k < 512, slot < 512, copied < 512 terminates? {
         let r: |arena|::ReqClause = prog.reqs[slot];
         let push_ok: bool = r.op != |arena|::REQ_TYPE_EQ && |arena|::push_req(prog, r, 0);
         let inc: u64 = match push_ok { true -> 1, _ -> 0 };

@@ -2076,7 +2076,7 @@ machine emit_decl_contracts(
             true -> |fir|::OP_PROOF_ASSERT,
             _ -> emit_op
         };
-        transition d.contract_count > 0 && d.first_contract < 128 && d.contract_count <= 32 {
+        transition d.contract_count > 0 && d.first_contract < 512 && d.contract_count <= 32 {
             true -> walk(src, prog, d.first_contract, d.contract_count, 0, want_kind, eff_op, subst_did, subst_ca, res_vid, err_pos, ir),
             _ -> true
         }
@@ -2085,8 +2085,8 @@ machine emit_decl_contracts(
         src: @[u8], prog: @|arena|::ProgramArena, fc: u64, cc: u64, k: u64, want_kind: u8, emit_op: u8,
         subst_did: u64, subst_ca: u64, res_vid: u64, err_pos: u64, ir: @mutable |fir|::FlatIR
     ) -> bool
-    requires fc < 128, cc <= 32 terminates? {
-        transition k < cc && fc + k < 128 {
+    requires fc < 512, cc <= 32 terminates? {
+        transition k < cc && fc + k < 512 {
             true -> step(src, prog, fc, cc, k, fc + k, want_kind, emit_op, subst_did, subst_ca, res_vid, err_pos, ir),
             _ -> true
         }
@@ -2095,7 +2095,7 @@ machine emit_decl_contracts(
         src: @[u8], prog: @|arena|::ProgramArena, fc: u64, cc: u64, k: u64, slot: u64, want_kind: u8, emit_op: u8,
         subst_did: u64, subst_ca: u64, res_vid: u64, err_pos: u64, ir: @mutable |fir|::FlatIR
     ) -> bool
-    requires fc < 128, cc <= 32, k < 32, slot < 128 terminates? {
+    requires fc < 512, cc <= 32, k < 32, slot < 512 terminates? {
         let c: |arena|::ContractSpan = prog.contracts[slot];
         let ok: bool = match c.kind == want_kind {
             true -> emit_one_contract(src, prog, c, emit_op, subst_did, subst_ca, res_vid, err_pos, ir),
