@@ -312,48 +312,12 @@ impl AcceptedTerminalSource {
     pub(crate) fn dependency_calls(
         &self,
     ) -> semantic_vocabulary::dependency_reach::DependencyCallOrigins {
-        use crate::source_state::{
-            SourceNode,
-            expression::ExpressionNode,
-            statement::{StatementNode, TransitionTargetNode},
-        };
         use semantic_vocabulary::{CallableInvocationSite, dependency_reach::DependencyCallOrigin};
         let typed = self.source();
         let mut origins = semantic_vocabulary::dependency_reach::DependencyCallOrigins::new();
         for call in self.emitted_source_calls() {
-            let (path, span) = match call.source {
-                SourceNode::Expression(expression) => {
-                    let ExpressionNode::Call(node) = typed.expression_table.expression(expression)
-                    else {
-                        continue;
-                    };
-                    (
-                        node.target.as_str(),
-                        typed.expression_table.source_span(expression),
-                    )
-                }
-                SourceNode::Statement(statement) => {
-                    match typed.statement_table.statement(statement) {
-                        StatementNode::Call(node) => (node.target.as_str(), node.source_span),
-                        StatementNode::Transition(transition) => {
-                            let TransitionTargetNode::Named {
-                                path, source_span, ..
-                            } = typed.statement_table.transition_target(transition.target)
-                            else {
-                                continue;
-                            };
-                            let Some(first) = typed
-                                .statement_table
-                                .name_path_members(path.members)
-                                .first()
-                            else {
-                                continue;
-                            };
-                            (first.as_str(), *source_span)
-                        }
-                        _ => continue,
-                    }
-                }
+            let Some((path, span)) = dependency_call_path(typed, call.source) else {
+                continue;
             };
             if let Some((alias, package)) = typed.symbols.dependency_file_use(span.source_id, path)
             {
@@ -1043,6 +1007,68 @@ pub fn boundary_requirements_declared_for(
     Ok(declared)
 }
 
+fn dependency_call_path(
+    typed: &FrozenTypedTrees,
+    source: crate::source_state::SourceNode,
+) -> Option<(&str, source_text::SourceSpan)> {
+    use crate::source_state::{
+        SourceNode,
+        expression::ExpressionNode,
+        statement::{StatementNode, TransitionTargetNode},
+    };
+    match source {
+        SourceNode::Expression(expression) => {
+            let ExpressionNode::Call(node) = typed.expression_table.expression(expression) else {
+                return None;
+            };
+            let path = if node.target.as_str().starts_with('|') {
+                node.target.as_str()
+            } else if node.receiver.is_valid()
+                && let Some(receiver) = typed.expression_table.name_path_node(node.receiver)
+                && let Some(first) = typed
+                    .expression_table
+                    .name_path_members(receiver.members)
+                    .first()
+            {
+                first.as_str()
+            } else {
+                node.target.as_str()
+            };
+            Some((path, typed.expression_table.source_span(expression)))
+        }
+        SourceNode::Statement(statement) => match typed.statement_table.statement(statement) {
+            StatementNode::Call(node) => {
+                let path = if node.target.as_str().starts_with('|') {
+                    node.target.as_str()
+                } else if let Some(first) = typed
+                    .statement_table
+                    .name_path_members(node.receiver)
+                    .first()
+                {
+                    first.as_str()
+                } else {
+                    node.target.as_str()
+                };
+                Some((path, node.source_span))
+            }
+            StatementNode::Transition(transition) => {
+                let TransitionTargetNode::Named {
+                    path, source_span, ..
+                } = typed.statement_table.transition_target(transition.target)
+                else {
+                    return None;
+                };
+                let first = typed
+                    .statement_table
+                    .name_path_members(path.members)
+                    .first()?;
+                Some((first.as_str(), *source_span))
+            }
+            _ => None,
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1106,5 +1132,54 @@ mod tests {
             publication,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn dependency_calls_record_file_qualified_boundary_receivers() {
+        let root_pkg = semantic_vocabulary::PackageKeyIdentity::from_digest([0xb1; 32]).unwrap();
+        let dep_pkg = semantic_vocabulary::PackageKeyIdentity::from_digest([0xb2; 32]).unwrap();
+        let dep_file = crate::FixtureFile {
+            path: "dep/port.omg",
+            text: "public boundary trait Port { machine write(v: i32) reaches none; machine read() -> i32 reaches none; }\n",
+            root: "dep",
+            package: Some(dep_pkg),
+            origin: source_admission::SourceOrigin::User,
+            scope: source_provenance::DependencyScope::Product,
+        };
+        let main_file = crate::FixtureFile {
+            path: "app/main.omg",
+            text: "machine main() -> i32 { |port|::Port::write(1); let v: i32 = |port|::Port::read(); v }\n",
+            root: "app",
+            package: Some(root_pkg),
+            origin: source_admission::SourceOrigin::User,
+            scope: source_provenance::DependencyScope::Product,
+        };
+        let (typed, _) = crate::fixture_trees(&[dep_file, main_file], |sources| {
+            vec![
+                crate::source_symbols::SourceScopedTopLevelBinding::file_import(
+                    sources[1], sources[0], "port",
+                )
+                .from_dependency(Some(("dep", dep_pkg))),
+            ]
+        });
+        let accepted = crate::judge_entry(
+            crate::preparation::prepare_typed_trees(typed, &[], &[]).unwrap(),
+            "main",
+            &[Some(root_pkg)],
+            source_provenance::DependencyScope::Product,
+            terminal_codec::TerminalPublication::Portable,
+        )
+        .unwrap();
+        let origins = accepted.dependency_calls();
+        let expected = semantic_vocabulary::dependency_reach::DependencyCallOrigin {
+            alias: "dep".to_owned(),
+            package: dep_pkg,
+        };
+        assert_eq!(origins.len(), 2);
+        assert!(
+            origins
+                .values()
+                .all(|choices| choices.len() == 1 && choices.contains(&expected))
+        );
     }
 }

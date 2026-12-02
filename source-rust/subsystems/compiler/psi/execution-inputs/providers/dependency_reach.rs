@@ -308,6 +308,21 @@ pub fn check_provider_reach(
                     if headers[&callee].package != Some(edge.package) {
                         continue;
                     }
+                    // A toolchain-owned boundary (such as ProcessExit) has no package owner of
+                    // its own; only attribute its selected provider in `edge.package` to this
+                    // edge when `edge.requester` (or another unowned caller) actually invokes it.
+                    if owner.is_none()
+                        && matches!(requester, Callable::Boundary(_))
+                        && edge.requester.is_some()
+                        && !toolchain_boundary_invoked_by_requester(
+                            &calls,
+                            &headers,
+                            requester,
+                            edge.requester,
+                        )
+                    {
+                        continue;
+                    }
                     // A forwarded descriptor can enter here through another requester even
                     // if the current machine happens to import the very same package itself.
                     if let Some(aliases) = registered.get(&(owner, edge.package)) {
@@ -485,4 +500,87 @@ pub fn check_provider_reach(
         }
     }
     Ok(admitted_paths)
+}
+
+fn toolchain_boundary_invoked_by_requester(
+    calls: &CallGraph<'_>,
+    headers: &BTreeMap<Callable, &ProofCallableHeader>,
+    boundary: Callable,
+    edge_requester: Option<semantic_vocabulary::PackageKeyIdentity>,
+) -> bool {
+    let mut has_caller = false;
+    for (&caller, targets) in calls {
+        if targets.contains_key(&boundary) {
+            has_caller = true;
+            let caller_owner = headers[&caller].package;
+            if caller_owner == edge_requester || caller_owner.is_none() {
+                return true;
+            }
+        }
+    }
+    !has_caller
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{BoundaryMachineId, MachineId, PackageKeyIdentity};
+    use terminal_psi::{ProofDeclarationId, TerminalIdentityIndex};
+
+    fn header(declaration: u32, package: Option<PackageKeyIdentity>) -> ProofCallableHeader {
+        ProofCallableHeader {
+            declaration: ProofDeclarationId(declaration),
+            callable: Ok(TerminalIdentityIndex(declaration)),
+            package,
+            product_eligible: true,
+            supplies_checked_body: true,
+            type_parameter_count: 0,
+            compiler_evaluation: Err(String::new()),
+            synchronous_invocations: Ok(Vec::new()),
+        }
+    }
+
+    #[test]
+    fn toolchain_boundary_provider_is_attributed_only_to_calling_package_edge() {
+        let root_pkg = PackageKeyIdentity::from_digest([1; 32]).unwrap();
+        let child_pkg = PackageKeyIdentity::from_digest([2; 32]).unwrap();
+        let root_machine = Callable::Machine(MachineId::new(1).unwrap());
+        let child_machine = Callable::Machine(MachineId::new(2).unwrap());
+        let process_exit = Callable::Boundary(BoundaryMachineId::new(1).unwrap());
+
+        let root_header = header(1, Some(root_pkg));
+        let child_header = header(2, Some(child_pkg));
+        let boundary_header = header(3, None);
+        let headers = BTreeMap::from([
+            (root_machine, &root_header),
+            (child_machine, &child_header),
+            (process_exit, &boundary_header),
+        ]);
+
+        let mut calls: CallGraph<'_> = BTreeMap::new();
+        record_call(&mut calls, root_machine, process_exit, None);
+
+        assert!(toolchain_boundary_invoked_by_requester(
+            &calls,
+            &headers,
+            process_exit,
+            Some(root_pkg),
+        ));
+        assert!(!toolchain_boundary_invoked_by_requester(
+            &calls,
+            &headers,
+            process_exit,
+            Some(child_pkg),
+        ));
+
+        // Negative twin: once the child package also invokes the toolchain boundary,
+        // the child's edge must check it against the child's reach ceiling.
+        record_call(&mut calls, child_machine, process_exit, None);
+        assert!(toolchain_boundary_invoked_by_requester(
+            &calls,
+            &headers,
+            process_exit,
+            Some(child_pkg),
+        ));
+    }
 }
