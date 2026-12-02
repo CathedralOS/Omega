@@ -1,4 +1,4 @@
-use nat.omg;
+use {omega}/language/core/nat.omg;
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 // Rank-two strided layouts over caller-owned slices. A layout never owns,
@@ -9,9 +9,9 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // backing slice. Empty layouts admit no coordinates; origin may equal
 // backing_length. Read-only layouts may alias; mutable layouts require distinct
 // offsets: for positive strides the smallest colliding step is
-// (column_stride/gcd, -row_stride/gcd), so a mutable layout fits iff rows
-// exceeds the first magnitude and columns the second, and a zero stride
-// rejects when repeated.
+// (column_stride/gcd, -row_stride/gcd), so the layout aliases when rows
+// exceed the first magnitude and columns exceed the second. A repeated
+// zero stride also aliases.
 //
 // try_offset checks one coordinate. try_read and try_write admit the whole
 // layout before selecting a coordinate and report invalid runtime data;
