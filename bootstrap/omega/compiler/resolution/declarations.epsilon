@@ -8,6 +8,7 @@ machine OmegaScalarCompiler::declaration_count(@mutable self, kind: OmegaDeclara
         OmegaDeclarationKind::Service -> return self.parser.boundary_trait_count
         OmegaDeclarationKind::BoundaryMachine -> return self.parser.boundary_machine_count
         OmegaDeclarationKind::Implementation -> return self.parser.implementation_count
+        OmegaDeclarationKind::Const -> return self.parser.const_count
     }
 }
 
@@ -20,6 +21,7 @@ machine OmegaScalarCompiler::declaration_name(
         OmegaDeclarationKind::BoundaryMachine -> return self.parser.members[self.parser.owned_machines[self.parser.boundary_machines[index]].first_path_member]
         OmegaDeclarationKind::Implementation -> return self.parser.implementations[index].name
         OmegaDeclarationKind::Machine -> machine_name()
+        OmegaDeclarationKind::Const -> const_name()
     }
     machine record_name() {
         transition self.construction.active {
@@ -39,6 +41,12 @@ machine OmegaScalarCompiler::declaration_name(
             _ -> return self.parser.members[self.parser.machine_items[index].first_path_member]
         }
     }
+    machine const_name() {
+        transition self.construction.active {
+            1 -> return self.construction.consts[index].name
+            _ -> return self.parser.consts[index].name
+        }
+    }
 }
 
 machine OmegaScalarCompiler::declaration_public(
@@ -50,6 +58,7 @@ machine OmegaScalarCompiler::declaration_public(
         OmegaDeclarationKind::BoundaryMachine -> return self.parser.owned_machines[self.parser.boundary_machines[index]].is_public
         OmegaDeclarationKind::Implementation -> return self.parser.implementations[index].is_public
         OmegaDeclarationKind::Machine -> machine_visibility()
+        OmegaDeclarationKind::Const -> const_visibility()
     }
     machine record_visibility() {
         transition self.construction.active {
@@ -67,6 +76,12 @@ machine OmegaScalarCompiler::declaration_public(
         transition self.construction.active {
             1 -> return self.construction.machines[index].is_public
             _ -> return self.parser.machine_items[index].is_public
+        }
+    }
+    machine const_visibility() {
+        transition self.construction.active {
+            1 -> return self.construction.consts[index].is_public
+            _ -> return self.parser.consts[index].is_public
         }
     }
 }

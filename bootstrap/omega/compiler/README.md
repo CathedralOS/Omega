@@ -113,10 +113,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,267,451 bytes with SHA-256
-`f5ab318fda15fc9a2afedd068c7a5afdb317cf41bcd519941aaa415d598207c8`.
+The manifest materializes 1,332,545 bytes with SHA-256
+`db19436c31ac0bcab58ef01f736fcf3c2d51ddd4c056d410ccfab4cbb0745903`.
 The manifest itself is 3,249 bytes, SHA-256
-`5a4b71d4aa9a150918afb42bc2f68aedc7ce3940f1b11bb1ae3c715b56838837`;
+`c7a03f9a1354f3e21db3e32a4f95eeb1fca19dee8d2f1e2e2cc1408d174c19fc`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -1381,3 +1381,39 @@ multi-unit compilation of `boundary trait` / `reaches` / `blocks?` /
 `terminates?` / `blocks? |h|::w()` with positive and negative twins on a
 seed-built Alpha Epsilon evaluator.
 
+### Top-level scalar constants and `Console` / `ProcessExit` entry lowering
+
+The bootstrap Omega compiler now parses, validates, evaluates, and lowers
+top-level `[public] const NAME: Type = expr;` declarations across both
+single-unit and per-file multi-unit builds (`construction.active == 1`). It
+supports scalar carriers (`bool`, `u8`, `u32`, `i32` including `-2147483648`
+and `-0`, and full 64-bit `u64` literals), constant-to-constant references
+across module and package boundaries, checked arithmetic (`+`, `-`, `*` with
+overflow/underflow rejection) and boolean operators (`!`, `&&`, `||`), and
+uses evaluated constants in expressions, fixed-array lengths (`[T; CAP]` and
+`[T; |alias|::CAP]`), data field bounds, machine `requires` bounds, and
+`transition` guards while respecting local/parameter shadowing, visibility,
+collision, and cycle checks. Unsupported non-scalar or type-scoped constants
+(`const T::X`) report `Incomplete` rather than a false rejection.
+
+For standalone process entry lowering (`source/application/construction/main.omg::entry_start`),
+`resolution/services.epsilon`, `resolution/providers.epsilon`, `construction/build.epsilon`,
+`construction/units.epsilon`, and `scalar_compilation.epsilon` now:
+- accept `#7584` default `crashes none` / `terminates` omission on `ProcessExit`
+  declarations and providers and allow optional `terminates?` on trait/boundary
+  requirement headers, `"blocks"` after `requires` expressions, and proper
+  nested-state header dispatch (`resume_machine_header()`) after parameterized
+  nested machine headers;
+- recognize `StandardInput`, `StandardOutput`, `ProcessExit`, and `Console`
+  (`read_byte() -> ByteRead` validating exact `Eof`/`Byte(i32)`/`Error` layout,
+  `write_byte(byte: i32)`, and sibling members) in both pooled and per-file
+  modes (including uninhabited `Never` records and `expose_signatures`
+  `root_count` synchronization);
+- lower `Console::read_byte()` to Alpha opcode 17 (`read`) constructing
+  `ByteRead` in an allocated expression cell and `Console::write_byte(byte)` to
+  Alpha opcode 18 (`write`), enforcing `blocks?` acknowledgement, blocking
+  propagation, transitive `reaches StandardInput` / `reaches StandardOutput` /
+  `reaches ProcessExit`, and Build-owned provider selection (refusing ambient
+  I/O or exit power when uninstalled);
+- accept all seven hosted and bootstrap targets (including `windows_arm64`) in
+  `Build::bind` and `Build::select_provider::<Console, Provider>(builder, alpha_bootstrap)`.

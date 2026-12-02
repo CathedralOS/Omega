@@ -39,13 +39,12 @@ machine OmegaScalarCompiler::unique_supplier_name(@mutable self, source: @[u8], 
         (self.supplier_name_count(source, name, OmegaDeclarationKind::Machine) == 0) &&
         (self.supplier_name_count(source, name, OmegaDeclarationKind::Data) == 0) &&
         (self.supplier_name_count(source, name, OmegaDeclarationKind::Service) == 0) &&
+        (self.supplier_name_count(source, name, OmegaDeclarationKind::Const) == 0) &&
         (self.supplier_name_count(source, name, OmegaDeclarationKind::BoundaryMachine) +
             self.supplier_name_count(source, name, OmegaDeclarationKind::Implementation) == 1);
 }
 
 machine OmegaScalarCompiler::check_terminal_suppliers(@mutable self, source: @[u8]) -> i32 {
-    self.exit_service = -1;
-    self.exit_result = -1;
     self.exit_primitive = -1;
     transition self.parser.boundary_machine_count + self.parser.implementation_count > 0 {
         true -> service(0)
@@ -115,10 +114,23 @@ machine OmegaScalarCompiler::check_terminal_suppliers(@mutable self, source: @[u
         }
     }
     machine provider(index: i32, row: OmegaImplementationSyntax) {
-        transition (self.exit_primitive >= 0) && (self.resolve_declaration(source, row.trait_name.start,
-            row.trait_name.end, OmegaDeclarationKind::Service) == self.exit_service) {
+        let trait_id: i32 = self.resolve_declaration(source, row.trait_name.start,
+            row.trait_name.end, OmegaDeclarationKind::Service);
+        transition (self.exit_primitive >= 0) && (trait_id == self.exit_service) {
             true -> member_count(index, row)
+            _ -> console_provider(index, row, trait_id)
+        }
+    }
+    machine console_provider(index: i32, row: OmegaImplementationSyntax, trait_id: i32) {
+        transition (self.console_service >= 0) && (trait_id == self.console_service) {
+            true -> console_provider_name(index, row)
             _ -> unsupported(row.name.start)
+        }
+    }
+    machine console_provider_name(index: i32, row: OmegaImplementationSyntax) {
+        transition self.unique_supplier_name(source, row.name) {
+            1 -> implementation(index + 1)
+            _ -> rejected(row.name.start)
         }
     }
     machine member_count(index: i32, row: OmegaImplementationSyntax) {
