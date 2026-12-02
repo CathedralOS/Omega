@@ -39,11 +39,15 @@ machine build(builder: @mutable BuildPlan) {
     _ = |dependency|::add(builder, system, @allowed[..]);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::entry_start);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::entry_start);
     Build::select_provider::<|app|::Gui, |providers|::MacosCalcGuiProvider>(builder, macos_arm64);
+    Build::select_provider::<|app|::Gui, |providers|::MacosCalcGuiProvider>(builder, macos_x86_64);
     Build::select_provider::<|app|::Gui, |providers|::WindowsCalcGuiProvider>(builder, windows_x86_64);
     Build::select_provider::<|app|::Input, |providers|::MacosCalcInputProvider>(builder, macos_arm64);
+    Build::select_provider::<|app|::Input, |providers|::MacosCalcInputProvider>(builder, macos_x86_64);
     Build::select_provider::<|app|::Input, |providers|::WindowsCalcInputProvider>(builder, windows_x86_64);
     Build::select_provider::<|app|::Clock, |providers|::MacosCalcClockProvider>(builder, macos_arm64);
+    Build::select_provider::<|app|::Clock, |providers|::MacosCalcClockProvider>(builder, macos_x86_64);
     Build::bind_native::<|app|::Clock::sleep>(builder, windows_x86_64, |native|::ForeignBinding::DllImport {
         import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "Sleep" }
     });
