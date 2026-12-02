@@ -1044,9 +1044,20 @@ machine main() reaches none {
     program::assert_silent_return(source);
 
     let wrong_borrow = source.replace("F::ensures(x, result)", "F::ensures(y, result)");
+    // Check the public generic even when no concrete callback was selected.
+    for (example, accepted) in [(source, true), (wrong_borrow.as_str(), false)] {
+        let (declarations, _) = example.split_once("machine main()").unwrap();
+        let generic = format!("{declarations}machine main() reaches none {{}}");
+        let (output, report) = program::invoke(&generic, &["--check"]);
+        assert_eq!(output.status.success(), accepted, "{report}");
+        if !accepted {
+            assert!(report.contains("cannot prove ensures"), "{report}");
+        }
+    }
+
     let (output, report) = program::invoke(&wrong_borrow, &["--check"]);
     assert!(!output.status.success(), "{report}");
-    assert!(report.contains("postcondition"), "{report}");
+    assert!(report.contains("cannot prove ensures"), "{report}");
 
     // The caller can prove both borrows contain the same number. The abstract
     // callback still received only x, so its relation cannot be claimed for y.
@@ -1058,7 +1069,7 @@ machine main() reaches none {
         .replace("let nine: u64 = 9u64;", "let nine: u64 = 7u64;");
     let (output, report) = program::invoke(&same_contents, &["--check"]);
     assert!(!output.status.success(), "{report}");
-    assert!(report.contains("postcondition"), "{report}");
+    assert!(report.contains("cannot prove ensures"), "{report}");
 }
 
 #[test]
