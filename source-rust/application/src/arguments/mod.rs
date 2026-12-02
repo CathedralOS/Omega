@@ -865,4 +865,53 @@ mod tests {
             error.message
         );
     }
+
+    #[test]
+    fn package_audit_rejects_local_rev_and_empty_locator() {
+        for (invocation, expected) in [
+            (
+                &[
+                    "packages", "audit", "--kind", "local", "src", "--rev", "main",
+                ][..],
+                "--rev applies only to --kind git",
+            ),
+            (
+                &["packages", "audit", "--kind", "local", ""][..],
+                "source locator must not be empty",
+            ),
+            (
+                &["packages", "audit", "--kind", "git", "   "][..],
+                "source locator must not be empty",
+            ),
+        ] {
+            let error = parse(invocation.iter().map(OsString::from))
+                .err()
+                .expect("invalid package audit locator should fail");
+            assert_eq!(error.exit, super::USAGE_ERROR_EXIT, "{invocation:?}");
+            assert!(
+                error.message.contains(expected),
+                "{invocation:?}: {}",
+                error.message
+            );
+        }
+    }
+
+    #[test]
+    fn compile_rejects_single_dash_values_for_identifier_options() {
+        for invocation in [
+            &["--target", "-x", "main.omg"][..],
+            &["--validator", "-x", "main.omg"][..],
+            &["--disable-optimization", "-x", "main.omg"][..],
+        ] {
+            let error = parse(invocation.iter().map(OsString::from))
+                .err()
+                .expect("single-dash flag in option value position should fail");
+            assert_eq!(error.exit, super::USAGE_ERROR_EXIT, "{invocation:?}");
+            assert!(
+                error.message.contains("not an option"),
+                "{invocation:?}: {}",
+                error.message
+            );
+        }
+    }
 }

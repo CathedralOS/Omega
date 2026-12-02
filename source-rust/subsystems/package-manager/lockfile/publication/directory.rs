@@ -60,7 +60,7 @@ fn child(parent: &Dir, name: &str, display_parent: &Path) -> Result<Dir, Package
         .map_err(|error| io_error(&path, error))
 }
 
-fn same_directory(left: &Dir, right: &Dir) -> Result<(), PackagePublicationError> {
+pub(super) fn same_directory(left: &Dir, right: &Dir) -> Result<(), PackagePublicationError> {
     let left = left
         .dir_metadata()
         .map_err(|error| io_error(Path::new("project directory"), error))?;

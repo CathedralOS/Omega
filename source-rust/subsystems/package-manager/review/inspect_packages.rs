@@ -16,7 +16,7 @@ mod sources;
 
 use crate::build_session::{PackageBuildSession, PackageSourceBindings};
 use crate::lock::{PackageLock, PackageLockRecoveryLimits, PackageLockTarget};
-use crate::lockfile::publication::{PackageFileTransaction, PackagePublicationLimits};
+use crate::lockfile::publication::{PackagePublicationLimits, ProjectFileInspection};
 use crate::resolution::graph::{
     CanonicalRootSourceRequest, GitDependencyPins, GitResolutionOptions, PackageRootSourceRequest,
 };
@@ -58,17 +58,15 @@ fn failure(error: impl fmt::Display) -> PackageInspectionError {
 }
 
 pub struct PackageInspectionTransaction {
-    files: PackageFileTransaction,
+    files: ProjectFileInspection,
     options: PackageInspectionOptions,
 }
 
 impl PackageInspectionTransaction {
     pub fn open(options: PackageInspectionOptions) -> Result<Self, PackageInspectionError> {
-        let files = PackageFileTransaction::open(
-            &options.project_root,
-            PackagePublicationLimits::default(),
-        )
-        .map_err(failure)?;
+        let files =
+            ProjectFileInspection::open(&options.project_root, PackagePublicationLimits::default())
+                .map_err(failure)?;
         Ok(Self { files, options })
     }
 

@@ -39,8 +39,12 @@ pub(super) fn inspect_packages(
     let programs = options.programs.clone();
     let network = options.network;
     let transaction = PackageInspectionTransaction::open(options)?;
-    let mut session =
-        PackageBuildSession::create(&transaction.project_root().join("build/package-manager"))?;
+    let scratch =
+        platform_custody::temporary_directory::TemporaryDirectory::create("package-audit", false)
+            .map_err(|error| {
+            PackageInspectionError::from(format!("cannot prepare package audit workspace: {error}"))
+        })?;
+    let mut session = PackageBuildSession::create(scratch.path())?;
     let result = (|| {
         let mut inspection = transaction.prepare(None)?;
         let sources = (|| {

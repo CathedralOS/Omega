@@ -210,9 +210,7 @@ pub(super) fn parse_arguments(
         }
 
         if argument == "--target" {
-            let target_name = option_value(arguments)
-                .and_then(|target_name| target_name.into_string().ok())
-                .ok_or_else(|| "--target requires a UTF-8 target name".to_owned())?;
+            let target_name = super::take_text(arguments, "--target")?;
             if !target_names.contains(&target_name) {
                 target_names.push(target_name);
             }
@@ -234,10 +232,7 @@ pub(super) fn parse_arguments(
         }
 
         if argument == "--validator" {
-            let name = option_value(arguments)
-                .and_then(|name| name.into_string().ok())
-                .ok_or_else(|| "--validator requires one UTF-8 exact validator name".to_owned())?;
-            validator_names.push(name);
+            validator_names.push(super::take_text(arguments, "--validator")?);
             continue;
         }
 
@@ -247,13 +242,7 @@ pub(super) fn parse_arguments(
         }
 
         if argument == "--disable-optimization" {
-            let Some(name) = option_value(arguments) else {
-                return Err("--disable-optimization requires one exact optimization name".into());
-            };
-            let name = name.into_string().map_err(|_| {
-                "--disable-optimization requires a UTF-8 exact optimization name".to_owned()
-            })?;
-            disabled_optimizations.push(name);
+            disabled_optimizations.push(super::take_text(arguments, "--disable-optimization")?);
             continue;
         }
 

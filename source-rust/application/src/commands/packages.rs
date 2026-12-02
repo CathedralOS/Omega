@@ -133,6 +133,17 @@ pub(crate) fn run_source_audit(arguments: SourceArguments) {
             std::process::exit(i32::from(USAGE_ERROR_EXIT));
         }
     };
+    let request = match package_manager::operations::inspect_source::PackageSourceRequest::parse(
+        adapter,
+        arguments.locator,
+        arguments.rev,
+    ) {
+        Ok(request) => request,
+        Err(error) => {
+            eprintln!("invalid package source request: {error:?}");
+            std::process::exit(i32::from(USAGE_ERROR_EXIT));
+        }
+    };
     let storage =
         match source_acquisition::SourceResolver::for_current_user(PrimaryGitChoices::default()) {
             Ok(storage) => storage,
@@ -141,10 +152,8 @@ pub(crate) fn run_source_audit(arguments: SourceArguments) {
                 std::process::exit(1);
             }
         };
-    match package_manager::operations::inspect_package_source_locator(
-        adapter,
-        arguments.locator,
-        arguments.rev,
+    match package_manager::operations::inspect_source::inspect_package_source(
+        request,
         &storage,
         source_acquisition::LocalSourceLimits::default(),
     ) {

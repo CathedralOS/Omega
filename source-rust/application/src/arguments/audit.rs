@@ -81,11 +81,18 @@ pub(super) fn parse(arguments: &mut super::Arguments) -> Result<Option<ParsedAud
         );
     }
     if locator_arguments {
+        let source_kind = source_kind
+            .ok_or_else(|| "--kind <local|git> is required to audit a package source".to_owned())?;
+        if source_kind == "local" && rev.is_some() {
+            return Err("--rev applies only to --kind git".to_owned());
+        }
+        let locator = locator.ok_or_else(|| "missing source locator".to_owned())?;
+        if locator.trim().is_empty() {
+            return Err("source locator must not be empty".to_owned());
+        }
         return Ok(Some(ParsedAudit::Locator(SourceArguments {
-            source_kind: source_kind.ok_or_else(|| {
-                "--kind <local|git> is required to audit a package source".to_owned()
-            })?,
-            locator: locator.ok_or_else(|| "missing source locator".to_owned())?,
+            source_kind,
+            locator,
             rev,
         })));
     }
