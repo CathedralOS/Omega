@@ -20,6 +20,10 @@ pub(in crate::read) enum ValueArgument {
         case: usize,
         carrier: ValueType,
     },
+    StructuralExpression {
+        expression: crate::source_state::expression::ExpressionHandle,
+        carrier: ValueType,
+    },
 }
 
 #[derive(Debug)]
@@ -260,6 +264,17 @@ impl<'source> Program<'source> {
                 })
             {
                 return Ok(ValueArgument::StructuralCase { case, carrier });
+            }
+            if let Some(reference) = reference
+                && crate::source_state::canonical_const_carrier_is_supported(typed, type_reference)
+                && let crate::source_state::types::TypeReferenceNode::ConstExpression(expression) =
+                    typed.type_reference_table.type_reference(reference)
+                && expression.is_valid()
+            {
+                return Ok(ValueArgument::StructuralExpression {
+                    expression: *expression,
+                    carrier,
+                });
             }
             let formal = match reference {
                 None => parameter,
@@ -508,36 +523,46 @@ impl<'source> Program<'source> {
                                 scope.under_invocation(typed, target, caller, &const_sources, &[])
                             }
                         });
-                    let admitted = required_scope
-                        .zip(actual_scope)
-                        .and_then(|(required, actual)| {
-                            required
-                                .same_family_index_differences(typed, &actual)
-                                .map(|diffs| (required, actual, diffs))
-                        })
-                        .is_some_and(|(required, actual, diffs)| {
-                            let expected_scope =
-                                std::sync::Arc::new(crate::source_state::SourceTypeScope {
-                                    parent: Some(self.source_scope.clone()),
-                                    substitutions: required.substitutions.clone(),
-                                    rigid_parameters: Vec::new(),
-                                });
-                            let actual_scope =
-                                std::sync::Arc::new(crate::source_state::SourceTypeScope {
-                                    parent: Some(self.source_scope.clone()),
-                                    substitutions: actual.substitutions.clone(),
-                                    rigid_parameters: Vec::new(),
-                                });
-                            self.admit_same_family_trait_differences(
-                                id,
-                                &diffs,
-                                &expected_scope,
-                                &actual_scope,
-                                crate::SourceOrigin::of(
-                                    typed.symbols.symbol_source_span(caller).unwrap_or_default(),
-                                ),
-                            )
-                        });
+                    let admitted =
+                        required_scope
+                            .zip(actual_scope)
+                            .is_some_and(|(required, actual)| {
+                                let actual = actual
+                                    .declaring_scope(typed, required.declaration.symbol)
+                                    .unwrap_or(actual);
+                                if required.same_application(typed, &actual) {
+                                    return true;
+                                }
+                                let Some(diffs) =
+                                    required.same_family_index_differences(typed, &actual)
+                                else {
+                                    return false;
+                                };
+                                let expected_scope =
+                                    std::sync::Arc::new(crate::source_state::SourceTypeScope {
+                                        parent: Some(self.source_scope.clone()),
+                                        substitutions: required.substitutions.clone(),
+                                        rigid_parameters: Vec::new(),
+                                    });
+                                let actual_scope =
+                                    std::sync::Arc::new(crate::source_state::SourceTypeScope {
+                                        parent: Some(self.source_scope.clone()),
+                                        substitutions: actual.substitutions.clone(),
+                                        rigid_parameters: Vec::new(),
+                                    });
+                                self.admit_same_family_trait_differences(
+                                    id,
+                                    &diffs,
+                                    &expected_scope,
+                                    &actual_scope,
+                                    crate::SourceOrigin::of(
+                                        typed
+                                            .symbols
+                                            .symbol_source_span(caller)
+                                            .unwrap_or_default(),
+                                    ),
+                                )
+                            });
                     if !admitted {
                         return Err(unavailable(
                             "record actual has another exact schema application",

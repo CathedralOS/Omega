@@ -59,6 +59,10 @@ pub(in crate::read) enum RequirementHeaderOrigin {
 #[derive(Clone, Copy)]
 pub(in crate::read) enum RequirementValues<'a> {
     Bound(&'a [semantic_vocabulary::ScalarTerm]),
+    BoundWithEnclosing {
+        arguments: &'a [semantic_vocabulary::ScalarTerm],
+        enclosing: &'a [ValueBinder],
+    },
     Rigid,
 }
 
@@ -155,6 +159,7 @@ impl PreparedFormalValues {
 /// One value parameter of a generic check form: the binder's symbol, which
 /// is what a name in the body or a clause resolves to, its spelling for
 /// diagnostics, and its carrier.
+#[derive(Clone)]
 pub(in crate::read) struct ValueBinder {
     pub(in crate::read) symbol: SymbolHandle,
     pub(in crate::read) name: String,

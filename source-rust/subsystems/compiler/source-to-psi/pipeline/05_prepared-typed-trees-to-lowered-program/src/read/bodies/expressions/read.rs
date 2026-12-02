@@ -70,7 +70,7 @@ impl<'t> Program<'t> {
         }))
     }
 
-    pub(super) fn read_expression(
+    pub(in crate::read) fn read_expression(
         &mut self,
         id: MachineId,
         slots: &[Slot],

@@ -11,10 +11,28 @@ impl<'t> Program<'t> {
         requirement: &StateSignature,
         arguments: &[semantic_vocabulary::ScalarTerm],
     ) -> Checked<(Signature, MachineNames)> {
+        self.declared_record_requirement_signature(id, requirement, arguments, &[])
+    }
+
+    pub(in crate::read) fn declared_record_requirement_signature(
+        &mut self,
+        id: MachineId,
+        requirement: &StateSignature,
+        arguments: &[semantic_vocabulary::ScalarTerm],
+        enclosing: &[ValueBinder],
+    ) -> Checked<(Signature, MachineNames)> {
+        let values = if enclosing.is_empty() {
+            RequirementValues::Bound(arguments)
+        } else {
+            RequirementValues::BoundWithEnclosing {
+                arguments,
+                enclosing,
+            }
+        };
         self.callable_signature(
             id,
             requirement,
-            RequirementValues::Bound(arguments),
+            values,
             Declarer::Requirement {
                 declares_no_crash_route: requirement.contract_axes.declares_no_crash_route(),
             },
@@ -349,6 +367,28 @@ impl<'t> Program<'t> {
                 }
                 (
                     Vec::new(),
+                    binders
+                        .iter()
+                        .map(|(symbol, _)| *symbol)
+                        .zip(arguments.iter().cloned())
+                        .collect::<Vec<_>>(),
+                )
+            }
+            RequirementValues::BoundWithEnclosing {
+                arguments,
+                enclosing,
+            } => {
+                let binders = self.requirement_binders(id, requirement)?;
+                if binders.len() != arguments.len()
+                    || binders
+                        .iter()
+                        .zip(arguments)
+                        .any(|((_, scalar_type), value)| value.scalar_type() != *scalar_type)
+                {
+                    return unserved("value arguments that are not the requirement's parameters");
+                }
+                (
+                    enclosing.to_vec(),
                     binders
                         .iter()
                         .map(|(symbol, _)| *symbol)
