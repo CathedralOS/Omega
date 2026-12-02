@@ -67,11 +67,24 @@ call, or at the independent nested `step` boundary.
    x86-64, all 9 invalid twins reject at source checking, and root plus
    `target_body` emit native executables for all six hosted targets.
 
-Matching-host execution covers Linux x86-64 (19/19 pass) and earlier Windows
-x86-64 / macOS ARM64 runs; `linux_arm64`, `macos_x86_64`, and `windows_arm64`
-emit native images here and await matching-host execution.
+Matching-host execution covers Linux x86-64 (19/19 pass), macOS x86-64
+(19/19 pass), and earlier Windows x86-64 / macOS ARM64 runs; `linux_arm64` and
+`windows_arm64` emit native images here and await matching-host execution.
 
 ## Run record
+
+Fresh (`macos_x86_64`, `Darwin x86_64`): `mbx xtask sample-gate --filter
+samples/cli/facts/core/named_conformance_dispatch` completed 19/19 on
+`macos_x86_64`. The root and all nine positive places (`local`, `field`,
+`parameter`, `call_result`, `match_join`, `const_name`, `other_state`,
+`other_machine`, and `target_body`) pass with native wait status 0 and Psi unit
+return (native/Psi agreement), and all nine `invalid_*` twins reject. Direct
+Psi execution of `invalid_local/build.omg` refuses `cannot prove requires
+contract for call apply from probe: 0 <= right && right <= 50` (exit 200), and
+`invalid_other_state/build.omg` refuses `cannot prove requires contract for
+call step from probe: 0 <= b && b <= 50` (exit 200). `linux_x86_64`,
+`linux_arm64`, `macos_arm64`, `windows_x86_64`, and `windows_arm64` were not
+run here.
 
 The check-tier ensures regression stamped `@5f668826adf3` is repaired on main
 by reading the caller's public requirement contract in
