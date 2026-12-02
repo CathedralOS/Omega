@@ -202,8 +202,10 @@ fn exact_multiply_representability_proposition(
     integer_type: IntegerType,
     expression: &ScalarTerm,
 ) -> Result<Proposition, OperationSemanticError> {
-    let _known_integer_type = concrete_integer(integer_type)?;
-    if integer_type.carrier() != IntegerCarrier::Fixed {
+    if !matches!(
+        integer_type.carrier(),
+        IntegerCarrier::Fixed | IntegerCarrier::Unbounded
+    ) {
         return Err(OperationSemanticError::ExactArithmeticRequiresFixedInteger(
             integer_type,
         ));
@@ -223,6 +225,10 @@ fn exact_multiply_representability_proposition(
         right,
         |result, left, right| result == left && result == right,
     )?;
+    if integer_type.width().is_none() {
+        return Ok(Proposition::Truth);
+    }
+    let _known_integer_type = concrete_integer(integer_type)?;
     if let Some(proposition) =
         literal_pair_representability(left.as_ref(), right.as_ref(), |left, right| {
             integer_type.exact_mul(left, right)
@@ -532,14 +538,6 @@ fn exact_cast_representability_proposition(
     target_type: IntegerType,
     operand: &ScalarTerm,
 ) -> Result<Proposition, OperationSemanticError> {
-    let known_source_type = concrete_integer(source_type)?;
-    if matches!(
-        target_type.width(),
-        Some(semantic_vocabulary::IntegerWidth::Parameter(_))
-    ) {
-        return exact_cast_to_parameter_width(source_type, target_type, operand);
-    }
-    let known_target_type = concrete_integer(target_type)?;
     if !source_type.can_exact_cast_to(target_type) {
         return Err(OperationSemanticError::ExactCastUnsupportedCarriers {
             source: source_type,
@@ -573,6 +571,42 @@ fn exact_cast_representability_proposition(
         source_type,
         value: *id,
     };
+    if target_type.width().is_none() {
+        return Ok(match target_type.sign() {
+            IntegerSign::Signed => Proposition::Truth,
+            IntegerSign::Unsigned => match source_type.sign() {
+                IntegerSign::Unsigned => Proposition::Truth,
+                IntegerSign::Signed => Proposition::IntegerMathLessOrEqual(
+                    IntegerMathTerm::literal(IntegerValue::Signed(0)),
+                    value,
+                ),
+            },
+        });
+    }
+    if matches!(
+        target_type.width(),
+        Some(semantic_vocabulary::IntegerWidth::Parameter(_))
+    ) {
+        return exact_cast_to_parameter_width(source_type, target_type, operand);
+    }
+    let known_target_type = concrete_integer(target_type)?;
+    if source_type.width().is_none() {
+        let mut bounds = Vec::with_capacity(2);
+        if source_type.sign() == IntegerSign::Signed {
+            bounds.push(Proposition::IntegerMathLessOrEqual(
+                IntegerMathTerm::carrier_minimum(target_type)
+                    .ok_or(OperationSemanticError::UnresolvedIntegerWidth(target_type))?,
+                value.clone(),
+            ));
+        }
+        bounds.push(Proposition::IntegerMathLessOrEqual(
+            value,
+            IntegerMathTerm::carrier_maximum(target_type)
+                .ok_or(OperationSemanticError::UnresolvedIntegerWidth(target_type))?,
+        ));
+        return Ok(canonical_conjunction(bounds));
+    }
+    let known_source_type = concrete_integer(source_type)?;
     let source_minimum = known_source_type.minimum_big();
     let source_maximum = known_source_type.maximum_big();
     let target_minimum = known_target_type.minimum_big();
@@ -762,8 +796,10 @@ fn exact_division_defined_proposition(
     left: &ScalarTerm,
     right: &ScalarTerm,
 ) -> Result<Proposition, OperationSemanticError> {
-    let known_integer_type = concrete_integer(integer_type)?;
-    if integer_type.carrier() != IntegerCarrier::Fixed {
+    if !matches!(
+        integer_type.carrier(),
+        IntegerCarrier::Fixed | IntegerCarrier::Unbounded
+    ) {
         return Err(OperationSemanticError::ExactDivisionRequiresFixedInteger(
             integer_type,
         ));
@@ -783,6 +819,21 @@ fn exact_division_defined_proposition(
             right.clone(),
         ));
     }
+    if integer_type.width().is_none() {
+        return Ok(Proposition::Disjunction(vec![
+            Proposition::LessOrEqual(
+                right.clone(),
+                ScalarTerm::integer(integer_type, IntegerValue::Signed(-1))
+                    .map_err(OperationSemanticError::InvalidProposition)?,
+            ),
+            Proposition::LessOrEqual(
+                ScalarTerm::integer(integer_type, IntegerValue::Signed(1))
+                    .map_err(OperationSemanticError::InvalidProposition)?,
+                right.clone(),
+            ),
+        ]));
+    }
+    let known_integer_type = concrete_integer(integer_type)?;
 
     let minimum_plus_one = known_integer_type
         .minimum_big()

@@ -128,14 +128,6 @@ impl Lowering<'_> {
                 OperationKind::IntegerConstant { value: compact },
             );
         }
-        let negative = value.is_negative();
-        let positive = if negative {
-            // For signed i<N>, ~v = -(v + 1) lies in [0, 2^(N-1) - 1], even for i<N>::MIN.
-            value.negate().sub(&bignum::BigInt::from_u64(1))
-        } else {
-            value.clone()
-        };
-        let words = positive.magnitude_words();
         let make_chunk = |word: u64| match integer.sign() {
             semantic_vocabulary::IntegerSign::Unsigned => {
                 semantic_vocabulary::IntegerValue::Unsigned(u128::from(word))
@@ -144,6 +136,101 @@ impl Lowering<'_> {
                 semantic_vocabulary::IntegerValue::Signed(i128::from(word))
             }
         };
+        if integer.width().is_none() {
+            // Unbounded `i` and `u` have no word width, so synthesize wide
+            // literals with exact base-2^64 multiplication and addition (and
+            // exact negation for negative signed literals).
+            let negative = value.is_negative();
+            let magnitude = if negative {
+                value.negate()
+            } else {
+                value.clone()
+            };
+            let words = magnitude.magnitude_words();
+            let radix_value = match integer.sign() {
+                semantic_vocabulary::IntegerSign::Unsigned => {
+                    semantic_vocabulary::IntegerValue::Unsigned(1u128 << 64)
+                }
+                semantic_vocabulary::IntegerSign::Signed => {
+                    semantic_vocabulary::IntegerValue::Signed(1i128 << 64)
+                }
+            };
+            let emit_const = |this: &mut Self, val: semantic_vocabulary::IntegerValue| {
+                let operation = this.operation_identity(source);
+                match this.emit(
+                    operation,
+                    Some(scalar),
+                    OperationKind::IntegerConstant { value: val },
+                )? {
+                    Value::Scalar(id) => Ok(id),
+                    _ => Err(this.internal("wide integer chunk emitted no scalar")),
+                }
+            };
+            let top = *words.last().unwrap_or(&0);
+            let mut acc = emit_const(self, make_chunk(top))?;
+            if words.len() > 1 {
+                let radix = emit_const(self, radix_value)?;
+                for &word in words[..words.len() - 1].iter().rev() {
+                    let mul_op = self.operation_identity(source);
+                    let mul_ob = self.safety(mul_op, source)?;
+                    acc = match self.emit(
+                        mul_op,
+                        Some(scalar),
+                        OperationKind::ExactIntegerMultiply {
+                            left: acc,
+                            right: radix,
+                            obligation: mul_ob,
+                        },
+                    )? {
+                        Value::Scalar(id) => id,
+                        _ => return Err(self.internal("wide integer multiply emitted no scalar")),
+                    };
+                    if word != 0 {
+                        let chunk = emit_const(self, make_chunk(word))?;
+                        let add_op = self.operation_identity(source);
+                        let add_ob = self.safety(add_op, source)?;
+                        acc = match self.emit(
+                            add_op,
+                            Some(scalar),
+                            OperationKind::ExactIntegerAdd {
+                                left: acc,
+                                right: chunk,
+                                obligation: add_ob,
+                            },
+                        )? {
+                            Value::Scalar(id) => id,
+                            _ => return Err(self.internal("wide integer add emitted no scalar")),
+                        };
+                    }
+                }
+            }
+            if negative {
+                let zero = emit_const(self, integer.zero())?;
+                let sub_op = self.operation_identity(source);
+                let sub_ob = self.safety(sub_op, source)?;
+                acc = match self.emit(
+                    sub_op,
+                    Some(scalar),
+                    OperationKind::ExactIntegerSubtract {
+                        left: zero,
+                        right: acc,
+                        obligation: sub_ob,
+                    },
+                )? {
+                    Value::Scalar(id) => id,
+                    _ => return Err(self.internal("wide integer negate emitted no scalar")),
+                };
+            }
+            return Ok(Value::Scalar(acc));
+        }
+        let negative = value.is_negative();
+        let positive = if negative {
+            // For signed i<N>, ~v = -(v + 1) lies in [0, 2^(N-1) - 1], even for i<N>::MIN.
+            value.negate().sub(&bignum::BigInt::from_u64(1))
+        } else {
+            value.clone()
+        };
+        let words = positive.magnitude_words();
         let count_scalar = ScalarType::Integer(
             semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
                 .expect("u64"),
