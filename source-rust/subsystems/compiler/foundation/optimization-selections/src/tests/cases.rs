@@ -15,6 +15,7 @@ fn authoritative_vocabulary_has_contiguous_tags_and_unique_nonempty_names() {
         let tag = optimization as u8;
         assert_eq!(tag, u8::try_from(index + 1).unwrap());
         assert!(!optimization.build_case_name().is_empty());
+        assert!(!optimization.build_case_name().ends_with("V1"), "{optimization:?}");
         assert!(case_names.insert(optimization.build_case_name()));
         assert_eq!(
             Optimization::from_build_case_name(optimization.build_case_name()),
