@@ -30,6 +30,17 @@
 (def epsilon_emit_stored_effect_names ((coordinate Int)) Bytes
   (epsilon_emit_spaced (epsilon_emit_generated "store" coordinate) (epsilon_emit_generated "output" coordinate)))
 
+(def epsilon_emit_stored_stmt_names ((coordinate Int)) Bytes
+  (epsilon_emit_spaced (epsilon_emit_generated "stmt_store" coordinate) (epsilon_emit_generated "stmt_output" coordinate)))
+
+(def epsilon_emit_stored_stmt_alias_effects ((coordinate Int) (store Bytes)
+  (output Bytes) (continuation Bytes)) Bytes
+  (epsilon_emit_call "let" (epsilon_emit_spaced
+    (epsilon_emit_spaced (epsilon_emit_generated "stmt_store" coordinate) "EpsilonRuntimeStore")
+    (epsilon_emit_spaced store (epsilon_emit_call "let" (epsilon_emit_spaced
+      (epsilon_emit_spaced (epsilon_emit_generated "stmt_output" coordinate) "Bytes")
+      (epsilon_emit_spaced output continuation)))))))
+
 (def epsilon_emit_stored_value_then_named ((coordinate Int) (expression Bytes)
   (fields Bytes) (continuation Bytes)) Bytes
   (epsilon_emit_match (epsilon_emit_call "epsilon_compiled_value_step"
@@ -65,7 +76,7 @@
 (def epsilon_emit_stored_effect_then ((coordinate Int) (expression Bytes) (continuation Bytes)) Bytes
   (epsilon_emit_match (epsilon_emit_call "epsilon_compiled_effect_step" expression)
     (bytes_concat (epsilon_emit_case (epsilon_emit_call "EpsilonContinueEffect"
-      (epsilon_emit_stored_effect_names coordinate)) continuation)
+      (epsilon_emit_stored_stmt_names coordinate)) continuation)
       "((EpsilonStopEffect ep_terminal) ep_terminal)\n")))
 
 (def epsilon_emit_stored_place_then ((coordinate Int) (expression Bytes) (continuation Bytes)) Bytes

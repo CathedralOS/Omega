@@ -142,14 +142,12 @@
         ((EpsilonDataDeclaration ownerStart ownerEnd ownerName members)
           (match field
             ((EpsilonFieldMember start end name typeValue)
-              (let descriptor Bytes (epsilon_delta_type_descriptor source catalog typeValue)
-                (let identity Bytes (epsilon_emit_spaced (epsilon_delta_span ownerStart ownerEnd)
-                  (epsilon_delta_span start end))
-                  (let projection Bytes (epsilon_emit_call "EpsilonRuntimeField"
-                    (epsilon_emit_spaced identity descriptor))
-                    (EpsilonDeltaPlaceCompiled typeValue
-                      (epsilon_emit_call "epsilon_runtime_project_place"
-                        (epsilon_emit_spaced place (epsilon_emit_spaced projection descriptor))))))))
+              (let identity Bytes (epsilon_emit_spaced (epsilon_delta_span ownerStart ownerEnd)
+                (epsilon_delta_span start end))
+                (EpsilonDeltaPlaceCompiled typeValue
+                  (epsilon_emit_call "epsilon_compiled_place_field"
+                    (epsilon_emit_spaced place
+                      (epsilon_emit_spaced identity (epsilon_delta_type_descriptor source catalog typeValue)))))))
             ((EpsilonCaseMember start end name payload) (EpsilonDeltaPlaceInternal start))))
         ((EpsilonBoundaryDeclaration start end name members) (EpsilonDeltaPlaceInternal start))
         ((EpsilonMachineDeclaration start end name inputs returnType body) (EpsilonDeltaPlaceInternal start))))))

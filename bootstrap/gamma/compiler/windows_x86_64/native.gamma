@@ -126,6 +126,35 @@
 (def i_write ((s Int) (reg Int)) Int
   (i_field (i_field (i_field (n_load_a s reg) 2 47688) 8 5368730121) 2 54015)) ; 48 ba imm64; ff d2
 
+(def i_read_input ((s Int)) Int
+  (let (
+    (s6 Int (s_mark s 7))
+    (s7 Int (i_read s6 0))
+    (s8 Int (i_imm s7 1 -1))
+    (s9 Int (i_jeq s8 0 1 8))
+    (s10 Int (i_mov s9 10 249))
+    (s11 Int (e_add s10 10 1))
+    (s12 Int (e_bound s11 10 137363456 4))
+    (s13 Int (i_mov s12 10 249))
+    (s14 Int (e_add s13 10 268435456))
+    (s15 Int (i_storeb s14 10 0))
+    (s16 Int (e_add s15 249 1))
+    (s17 Int (i_jmp s16 7)))
+    (s_mark s17 8)))
+
+(def i_write_output ((s Int)) Int
+  (let (
+    (s0 Int (i_imm s 8 0))
+    (s1 Int (s_mark s0 12))
+    (s2 Int (i_jeq s1 8 250 13))
+    (s3 Int (i_mov s2 10 8))
+    (s4 Int (e_add s3 10 (e_output_base)))
+    (s5 Int (i_loadb s4 0 10))
+    (s6 Int (i_write s5 0))
+    (s7 Int (e_add s6 8 1))
+    (s8 Int (i_jmp s7 12)))
+    (s_mark s8 13)))
+
 (def i_halt ((s Int) (reg Int)) Int
   (i_field (i_field (i_field (n_load_a s reg) 4 3125330313) 8 5368729768) 2 58111)) ; 89 c1 48 ba imm64; ff e2
 

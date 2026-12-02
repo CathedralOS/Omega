@@ -71,16 +71,27 @@
   (epsilon_evaluator_project_value value place
     (EpsilonRuntimeField ownerStart ownerEnd fieldStart fieldEnd fieldType) fieldType store output))
 
+(def epsilon_compiled_place_field
+  ((place EpsilonRuntimePlace) (ownerStart Int) (ownerEnd Int)
+   (fieldStart Int) (fieldEnd Int) (fieldType EpsilonType)) EpsilonRuntimePlace
+  (epsilon_runtime_project_place place
+    (EpsilonRuntimeField ownerStart ownerEnd fieldStart fieldEnd fieldType) fieldType))
+
+(def epsilon_compiled_write_place ((target EpsilonRuntimePlace)
+  (value EpsilonRuntimeValue) (store EpsilonRuntimeStore) (output Bytes)
+  (offset Int)) EpsilonEvaluatorOutcome
+  (match (epsilon_runtime_write target value store)
+    ((EpsilonRuntimeStoreUpdated nextStore) (EpsilonEvaluatorResultless nextStore output))
+    ((EpsilonRuntimeStoreTrapped kind) (EpsilonEvaluatorTrap kind output))
+    (EpsilonRuntimeStoreInternal (EpsilonEvaluatorInternal offset))))
+
 (def epsilon_compiled_write ((place EpsilonRuntimeOptionalPlace)
   (value EpsilonRuntimeValue) (store EpsilonRuntimeStore) (output Bytes)
   (offset Int)) EpsilonEvaluatorOutcome
   (match place
     (NoEpsilonRuntimePlace (EpsilonEvaluatorInternal offset))
     ((SomeEpsilonRuntimePlace target)
-      (match (epsilon_runtime_write target value store)
-        ((EpsilonRuntimeStoreUpdated nextStore) (EpsilonEvaluatorResultless nextStore output))
-        ((EpsilonRuntimeStoreTrapped kind) (EpsilonEvaluatorTrap kind output))
-        (EpsilonRuntimeStoreInternal (EpsilonEvaluatorInternal offset))))))
+      (epsilon_compiled_write_place target value store output offset))))
 
 ; Byte output has the same range obligation as U8 storage. That shared check
 ; owns ByteRange; the intrinsic descriptor has no authored source coordinate.

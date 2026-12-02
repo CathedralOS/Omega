@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+"""Compile the full Omega bootstrap compiler (OCREQ V1) through Profile-2 Epsilon->Delta->native.
+
+Validates byte-exact agreement with the interpreted Epsilon evaluator on
+program.omg (emitting the 50-byte Alpha tape exiting 42) and positive/negative
+controls (return-43, malformed requests, syntax error, and type error).
+"""
+import argparse
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import struct
+import sys
+import time
+
+ROOT = Path(__file__).resolve().parents[4]
+FIXTURES = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT / "tests/bootstrap"))
+from conformance.vectors import epsilon_request, ocreq_request
+
+COMP_SPEC = importlib.util.spec_from_file_location("epsilon_composition", FIXTURES / "composition.py")
+composition = importlib.util.module_from_spec(COMP_SPEC)
+COMP_SPEC.loader.exec_module(composition)
+
+
+def identity(data):
+    return {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+
+
+def run(work, vm, producer, realize, seconds):
+    work = Path(work) / "compiled-omega"
+    work.mkdir(parents=True, exist_ok=True)
+    ext = vm.native_extension()
+    delta_exe = work.parent / ("delta" + ext)
+    support = (work.parent / "support.bin").read_bytes()
+
+    def observe(executable, payload=b""):
+        status, output = vm.execute(executable, payload, seconds)
+        assert status == 0, (str(executable), status, output[:80])
+        return output
+
+    def compile_delta_p2(source, name):
+        request = vm.delta_request(source, support, profile=2)
+        (work / f"{name}.delta").write_bytes(source)
+        (work / f"{name}.request").write_bytes(request)
+        t0 = time.monotonic()
+        receipt = observe(delta_exe, request)
+        dt_delta = time.monotonic() - t0
+        (work / f"{name}.gamma").write_bytes(receipt)
+        t1 = time.monotonic()
+        executable = vm.compile_program(work, receipt, name, compiler=producer, realize=realize)
+        dt_gamma = time.monotonic() - t1
+        return executable, receipt, dt_delta, dt_gamma
+
+    # Stage 1: Construct Profile-2 Epsilon-to-Delta compiler.
+    evaluator_delta = vm.pack("bootstrap/epsilon/interpreter/epsilon_compiler.delta.sources",
+                              work / "evaluator.delta")
+    compiler_src = composition.compiler_source(evaluator_delta)
+    ep_compiler, ep_gamma, dt_c_delta, dt_c_gamma = compile_delta_p2(compiler_src, "epsilon-compiler-p2")
+
+    # Stage 2: Compile full omega_compiler.epsilon + main_ocreq.epsilon.
+    closure = vm.pack("bootstrap/omega/compiler/omega_compiler.epsilon.sources",
+                      work / "bootstrap-compiler.epsilon")
+    gate = ROOT / "tests/bootstrap/conformance/omega"
+    source = closure + (gate / "main_ocreq.epsilon").read_bytes()
+    (work / "omega-ocreq.epsilon").write_bytes(source)
+
+    t0 = time.monotonic()
+    observation = observe(ep_compiler, source)
+    dt_ep = time.monotonic() - t0
+    (work / "omega-ocreq.observation").write_bytes(observation)
+    module, runtime = composition.decode_module(observation)
+    assert runtime == "storage", runtime
+
+    # Stage 3 & 4: Link storage runtime, compile through Delta(Profile 2) and native Gamma.
+    linked = composition.program_source(module, runtime=runtime)
+    def_count = len(re.findall(rb"\(def [^\s(]+", linked))
+    omega_exe, omega_gamma, dt_o_delta, dt_o_gamma = compile_delta_p2(linked, "omega-ocreq")
+    image_bytes = (work / ("omega-ocreq" + ext)).read_bytes()
+
+    # Stage 5: Execute compiled native Omega compiler on OCREQ V1 program.omg and controls.
+    valid_req = ocreq_request((gate / "program.omg").read_bytes(), b"program.omg")
+    t0 = time.monotonic()
+    actual_obs = observe(omega_exe, valid_req)
+    dt_run = time.monotonic() - t0
+    assert actual_obs[:5] == bytes(5) and len(actual_obs) > 5, actual_obs[:40].hex()
+    tape = actual_obs[5:]
+    (work / "omega-ocreq.tape").write_bytes(tape)
+    vm.stamp(work / "omega-ocreq.tape", work / "omega-program")
+    expected_exit = int((gate / "expected.txt").read_text())
+    assert vm.execute(work / "omega-program", timeout=seconds) == (expected_exit, b"")
+
+    # Compare byte-for-byte with the fresh interpreted native Epsilon evaluator on program.omg.
+    evaluator_exe = work.parent / ("epsilon" + ext)
+    ref_obs = observe(evaluator_exe, epsilon_request(evaluator_delta, source, valid_req))
+    assert actual_obs == ref_obs, ("program.omg mismatch", actual_obs.hex(), ref_obs.hex())
+
+    # Positive & negative controls (no partial publication on refusal).
+    controls = [
+        ("empty", b"", None),
+        ("truncated-header", valid_req[:4], None),
+        ("bad-magic", b"X" + valid_req[1:], None),
+        ("trailing-byte", valid_req + b"\x00", None),
+        ("bad-program-type", ocreq_request(b"machine main() -> u8 { true }\n", b"program.omg"), None),
+        ("syntax-error", ocreq_request(b"machine main( -> u8 { 42 }\n", b"program.omg"), None),
+        ("return-43", ocreq_request(b"machine main() -> u8 { 43 }\n", b"program.omg"), 43),
+    ]
+    control_reports = []
+    for label, payload, expected_guest_exit in controls:
+        t0 = time.monotonic()
+        obs = observe(omega_exe, payload)
+        dt_ctrl = time.monotonic() - t0
+        if expected_guest_exit is not None:
+            assert obs[:5] == bytes(5) and len(obs) > 5, (label, obs[:40].hex())
+            tape_path = work / f"control-{label}.tape"
+            prog_path = work / f"control-{label}"
+            tape_path.write_bytes(obs[5:])
+            vm.stamp(tape_path, prog_path)
+            assert vm.execute(prog_path, timeout=seconds) == (expected_guest_exit, b""), label
+        else:
+            assert obs[:5] != bytes(5), f"{label} unexpectedly succeeded"
+        control_reports.append({"name": label, "elapsed_seconds": round(dt_ctrl, 4),
+                                "output": identity(obs)})
+
+    report = {
+        "source": identity(source),
+        "epsilon_compiler_p2_image": identity((work / ("epsilon-compiler-p2" + ext)).read_bytes()),
+        "linked_delta": identity(linked),
+        "linked_delta_defs": def_count,
+        "omega_gamma": identity(omega_gamma),
+        "omega_native_image": identity(image_bytes),
+        "omega_tape": identity(tape),
+        "timings_seconds": {
+            "epsilon_compiler_delta": round(dt_c_delta, 3),
+            "epsilon_compiler_gamma": round(dt_c_gamma, 3),
+            "epsilon_to_delta": round(dt_ep, 3),
+            "delta_to_gamma": round(dt_o_delta, 3),
+            "gamma_to_native": round(dt_o_gamma, 3),
+            "program_omg_run": round(dt_run, 4),
+        },
+        "controls": control_reports,
+    }
+    (work / "report.json").write_text(json.dumps(report, indent=2) + "\n")
+    print(
+        f"Compiled Omega customer: {len(source)} Epsilon B -> {len(linked)} Delta B ({def_count} defs, {dt_ep:.3f}s)"
+        f" -> {len(omega_gamma)} Gamma B ({dt_o_delta:.3f}s) -> {len(image_bytes)} native B ({dt_o_gamma:.3f}s);"
+        f" program.omg {len(tape)} Alpha B -> exit {expected_exit} in {dt_run:.4f}s (byte-exact with evaluator);"
+        f" {len(controls)} controls passed",
+        flush=True,
+    )
+    return report

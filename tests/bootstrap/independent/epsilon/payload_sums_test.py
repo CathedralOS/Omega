@@ -141,7 +141,7 @@ def run_suite(host_dir, work_dir):
     pure_src = (
         console
         + b'data Main { console: Console; }\n'
-        + b'machine Main::main(&mut self) {}\n'
+        + b'machine Main::main(@mutable self) {}\n'
         + b'data Color { case Red(value: i32); case Blue; }\n'
         + b'machine nominal(value: Color) -> i32 { return 0; }\n'
     )

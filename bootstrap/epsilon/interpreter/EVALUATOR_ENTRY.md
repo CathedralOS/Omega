@@ -24,9 +24,9 @@ no observation can produce.
 | --- | ---: | --- |
 | Gamma evaluator tape `gamma_evaluator_bytecode.tape` | 8,447 | `b2d35f99f8886985306dba1c5bc5309fb2c389b1c80b1fe79b79ed69f7042a0a` |
 | packed Epsilon evaluator closure | 615,649 | `9db254181ea02c7428d18dc89e6feaf4be99f2384429851ab900165abb416f86` |
-| canonical entry `interpreter.delta` | 6,359 | `bb5cbcde90d66cf4e54057815d4953a1e8d2452f918cab122ebb116393b10869` |
+| canonical entry `interpreter.delta` | 6,359 | `0a0e4f17e957926f473d3f8e0f444a8a0e68e70ecdff598c5b48095517baa323` |
 | Delta support section | 4,301 | `439fef90e10007baec81920e84b89f50ad815a27af80499e4240e1dcd55f9243` |
-| canonical evaluator receipt | 700,335 | `b2e5836d46ba4d5c7c745803ed10a368d26cdca5834a376c47a5c37faccb9d5a` |
+| canonical evaluator receipt | 700,320 | `d0f0799edb17dc898ed7192ab68b1d4dd7a780be68bbe669a2dad90017992b9c` |
 
 The entry embeds the digest of the evaluator's ordered library sources. To build
 the executable Delta subject, concatenate the packed library and
