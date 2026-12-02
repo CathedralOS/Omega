@@ -10604,7 +10604,27 @@ machine compute_work_and_wcsu(prog: @mutable |arena|::ProgramArena, ir: @|fir|::
     }
 }
 
+// Product checking retains the locally checked bodies until it can substitute
+// the caller's private cells. A bare machine has no such caller evidence.
 public machine check_machine_prov(prog: @mutable |arena|::ProgramArena, prov: @|arena|::ProviderTable, ir: @|fir|::FlatIR, cs: @mutable CheckState) -> bool terminates? {
+    transition ir.has_atomic_receiver && !prog.private_progress_checked {
+        true -> refuse_progress(cs, 233, ir.err_pos),
+        _ -> check_machine_body(prog, prov, ir, cs)
+    }
+}
+
+public machine refuse_progress(cs: @mutable CheckState, reason: u8, pos: u64) -> bool terminates? {
+    reset_check_state(cs);
+    reject(cs, reason, 0, pos)
+}
+
+public machine check_for_progress_summary(prog: @mutable |arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @mutable CheckState) -> bool terminates? {
+    let mutable prov: |arena|::ProviderTable;
+    prov.ok = true;
+    check_machine_body(prog, @prov, ir, cs)
+}
+
+machine check_machine_body(prog: @mutable |arena|::ProgramArena, prov: @|arena|::ProviderTable, ir: @|fir|::FlatIR, cs: @mutable CheckState) -> bool terminates? {
     reset_check_state(cs);
     match ir.decl_id > 0 && ir.decl_id < 512 {
         true -> match prog.decls[ir.decl_id].parent_decl == 0 {

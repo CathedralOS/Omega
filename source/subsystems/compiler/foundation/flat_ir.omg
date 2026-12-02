@@ -1324,6 +1324,7 @@ public data FlatIR {
     has_m19_ops: u8;
     // M25 single-byte fast-path gate flag for static deadlock soundness (0 new arrays in FlatIR!):
     has_sync_ops: u8;
+    has_atomic_receiver: bool;
     // Compact 16-entry suspension crossing table (~320 B, O(1) reset):
     crossings: [SuspensionCrossing; 16];
     crossing_count: u8;
@@ -1604,6 +1605,7 @@ public machine reset_flat_ir(ir: @mutable FlatIR) terminates? {
     ir.has_m18_ops = 0;
     ir.has_m19_ops = 0;
     ir.has_sync_ops = 0;
+    ir.has_atomic_receiver = false;
     ir.crossing_count = 0;
     ir.block_count = 0;
     ir.cur_blk = 0;

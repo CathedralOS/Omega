@@ -483,6 +483,8 @@ public const TYK_REFLECT_DESC: u8 = 14;   // Reflection/layout descriptor (Field
 public const TYK_OPAQUE: u8 = 15;         // Foreign opaque representation carrier (M18)
 public const TYK_PTR: u8 = 16;            // Inert typed foreign pointer `Ptr<T>` (M18)
 
+public const TYK_ATOMIC: u8 = 17;         // elem_ty identifies the scalar exchanged by the cell.
+
 public const TYF_SIGNED: u8 = 1;
 public const TYF_WRAP: u8 = 2;
 public const TYF_MUT: u8 = 4;
@@ -1044,6 +1046,8 @@ public data EffectTable {
 }
 
 public data ProgramArena {
+    has_atomic_types: bool;
+    private_progress_checked: bool;
     // Populated by Pass 1, read-only afterward:
     files: [SourceFile; 64];   // :ProgramSentinelZero — live entries 1..=file_count.
     file_count: u64;           // Always <= 63.
@@ -3066,6 +3070,8 @@ public machine push_struct_pred(prog: @mutable ProgramArena, decl_id: u16, shape
 }
 
 public machine reset_program(prog: @mutable ProgramArena) terminates? {
+    prog.has_atomic_types = false;
+    prog.private_progress_checked = false;
     let dbc: u64 = prog.dirty_bucket_count;
     let prev_files: u64 = prog.file_count;
     let prev_imps: u64 = prog.import_count;

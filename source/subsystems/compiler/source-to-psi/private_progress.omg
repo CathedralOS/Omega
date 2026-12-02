@@ -1,0 +1,358 @@
+use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_foundation}/program.omg as arena;
+
+// A closed entry can discharge a retry on private storage when every observation
+// follows from its own initialization and writes. Keep direct calls and branch
+// targets until the caller and callee can be checked together.
+public const UNPROVED: u8 = 233;
+public const STUCK: u8 = 234;
+
+public data Bodies {
+    entry: [u64; 512];
+    end: [u64; 512];
+    params: [u64; 512];
+    code: [|fir|::Inst; 2048];
+    count: u64;
+    args: [u64; 1024];
+    arg_count: u64;
+    needed: bool;
+}
+
+public machine retain(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, bodies: @mutable Bodies) -> bool terminates? {
+    let did: u64 = ir.decl_id;
+    transition did > 0 && did < 512 && ir.block_count > 0 && ir.block_count < 128 && ir.inst_count > 0 && ir.inst_count < 1024
+        && bodies.count < 2048 && ir.inst_count < 2048 - bodies.count
+        && bodies.arg_count < 1024 && ir.call_arg_count < 1024 - bodies.arg_count {
+        true -> start(prog, ir, bodies, did), _ -> false
+    }
+    machine start(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, b: @mutable Bodies, did: u64) -> bool
+    requires did < 512, b.count < 2048, ir.inst_count < 2048 - b.count, b.arg_count < 1024, ir.call_arg_count < 1024 - b.arg_count terminates? {
+        let base: u64 = b.count;
+        let args: u64 = b.arg_count;
+        b.entry[did] = base + 1;
+        b.end[did] = base + ir.inst_count;
+        b.params[did] = prog.decls[did].param_count;
+        b.count = base + ir.inst_count;
+        b.arg_count = args + ir.call_arg_count;
+        b.needed = b.needed || ir.has_atomic_receiver;
+        parameters(ir, 1, b.params[did]) && copy_args(ir, b, args, 1) && instructions(prog, ir, b, base, args, 1)
+    }
+    machine parameters(ir: @|fir|::FlatIR, i: u64, n: u64) -> bool terminates? {
+        transition {
+            i > n -> true,
+            i < 128 && i <= ir.place_count && ir.places[i].kind == |fir|::PLACE_PARAM -> parameters(ir, i + 1, n),
+            _ -> false
+        }
+    }
+    machine copy_args(ir: @|fir|::FlatIR, b: @mutable Bodies, base: u64, i: u64) -> bool terminates? {
+        transition {
+            i > ir.call_arg_count -> true,
+            i < 512 && base < 1024 && i < 1024 - base -> copy_arg(ir, b, base, i),
+            _ -> false
+        }
+    }
+    machine copy_arg(ir: @|fir|::FlatIR, b: @mutable Bodies, base: u64, i: u64) -> bool
+    requires i < 512, base < 1024, i < 1024 - base terminates? {
+        b.args[base + i] = ir.call_args[i];
+        copy_args(ir, b, base, i + 1)
+    }
+    machine instructions(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, b: @mutable Bodies, base: u64, args: u64, i: u64) -> bool terminates? {
+        transition {
+            i > ir.inst_count -> true,
+            i < 1024 && base < 2048 && i < 2048 - base && args < 1024 -> instruction(prog, ir, b, base, args, i),
+            _ -> false
+        }
+    }
+    machine target(ir: @|fir|::FlatIR, blk: u64, base: u64) -> u64 terminates? {
+        transition blk > 0 && blk <= ir.block_count && blk < 128 && base < 2048 && ir.blocks[blk].first_inst > 0 && ir.blocks[blk].first_inst <= ir.inst_count && ir.blocks[blk].first_inst < 1024 {
+            true -> (base + ir.blocks[blk].first_inst), _ -> 0
+        }
+    }
+    machine instruction(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, b: @mutable Bodies, base: u64, args: u64, i: u64) -> bool
+    requires i < 1024, base < 2048, i < 2048 - base, args < 1024 terminates? {
+        let mutable op: |fir|::Inst = ir.insts[i];
+        match {
+            op.op == |fir|::OP_BRANCH -> { op.arg1 = target(ir, op.arg1, base); op.imm = target(ir, op.imm, base); },
+            op.op == |fir|::OP_JUMP -> { op.arg0 = target(ir, op.arg0, base); },
+            op.op == |fir|::OP_CALL -> { op.arg1 = match op.arg1 < 512 { true -> args + op.arg1, _ -> 1024 }; },
+            op.op == |fir|::OP_STORE -> {
+                let ty: u64 = op.type_id as u64;
+                match |fir|::is_data_type(op.type_id) && ty >= 100 && ty < 612 {
+                    true -> { let record: u64 = ty - 100; op.imm = match record < 512 { true -> prog.decls[record].byte_size, _ -> 0 }; }, _ -> {}
+                };
+            },
+            _ -> {}
+        };
+        b.code[base + i] = op;
+        instructions(prog, ir, b, base, args, i + 1)
+    }
+}
+
+// For a reference, root identifies a fresh allocation and word is its byte
+// offset. Only a checked aggregate zero-initializer creates such an allocation.
+data Value [copy] { kind: u8; observed: bool; root: u64; word: u64; extent: u64; }
+machine scalar(word: u64, observed: bool) -> Value {
+    Value { kind: 1, observed: observed, root: 0, word: word, extent: 0 }
+}
+machine location(kind: u8, root: u64, off: u64, extent: u64) -> Value {
+    Value { kind: kind, observed: false, root: root, word: off, extent: extent }
+}
+data Cell [copy] { root: u64; off: u64; width: u64; word: u64; }
+data Memory { cells: [Cell; 256]; count: u64; allocations: u64; steps: u64; changed: u64; err: u8; pos: u64; }
+data Frame { places: [Value; 128]; vals: [Value; 1024]; inputs: [Value; 128]; at_entry: u64; wait_branch: bool; }
+public data Result [copy] { error: u8; pos: u64; }
+
+machine find_cell(mem: @mutable Memory, addr: Value, width: u64, i: u64) -> u64 terminates? {
+    transition {
+        addr.kind != 2 || width == 0 || width > 8 || addr.word >= addr.extent || width > addr.extent - addr.word || addr.extent > 1048576 -> 0,
+        i > mem.count && i < 256 -> create(mem, addr, width, i),
+        i <= mem.count && i < 256 -> compare(mem, addr, width, i),
+        _ -> 0
+    }
+    machine create(mem: @mutable Memory, addr: Value, width: u64, i: u64) -> u64 requires i < 256 terminates? {
+        mem.cells[i] = Cell { root: addr.root, off: addr.word, width: width, word: 0 };
+        mem.count = i;
+        i
+    }
+    machine compare(mem: @mutable Memory, addr: Value, width: u64, i: u64) -> u64 requires i < 256 terminates? {
+        let cell: Cell = mem.cells[i];
+        transition {
+            addr.root == cell.root && addr.word == cell.off && width == cell.width -> i,
+            cell.off > 1048576 || cell.width > 8 || addr.word > 1048576 || width > 8 -> 0,
+            addr.root == cell.root && addr.word < cell.off + cell.width && cell.off < addr.word + width -> 0,
+            _ -> find_cell(mem, addr, width, i + 1)
+        }
+    }
+}
+
+machine fail(mem: @mutable Memory, code: u8, pos: u64) -> bool {
+    mem.err = code;
+    mem.pos = pos;
+    false
+}
+
+machine step_atom(op: |fir|::Inst, f: @mutable Frame, mem: @mutable Memory) -> bool terminates? {
+    transition op.arg0 < 128 && op.arg1 < 1024 && op.dst < 1024 {
+        true -> locate(op, f, mem),
+        _ -> false
+    }
+    machine locate(op: |fir|::Inst, f: @mutable Frame, mem: @mutable Memory) -> bool
+    requires op.arg0 < 128, op.arg1 < 1024, op.dst < 1024 terminates? {
+        let addr: Value = f.places[op.arg0];
+        let cell: u64 = find_cell(mem, addr, |fir|::scalar_byte_size(op.type_id), 1);
+        access(op, f, mem, cell)
+    }
+    machine access(op: |fir|::Inst, f: @mutable Frame, mem: @mutable Memory, i: u64) -> bool
+    requires op.arg1 < 1024, op.dst < 1024 terminates? {
+        transition i > 0 && i < 256 { true -> update(op, f, mem, i), _ -> false }
+    }
+    machine update(op: |fir|::Inst, f: @mutable Frame, mem: @mutable Memory, i: u64) -> bool
+    requires i < 256, op.arg1 < 1024, op.dst < 1024 terminates? {
+        let prior: u64 = mem.cells[i].word;
+        let replacement: Value = f.vals[op.arg1];
+        let write: bool = op.op != |fir|::OP_ATOMIC_LOAD;
+        match write && replacement.kind == 1 {
+            true -> {
+                match prior != replacement.word && mem.changed < 65536 { true -> { mem.changed = mem.changed + 1; }, _ -> {} };
+                mem.cells[i].word = replacement.word;
+            }, _ -> {}
+        };
+        match op.dst != 0 { true -> { f.vals[op.dst] = scalar(prior, true); }, _ -> {} };
+        !write || replacement.kind == 1
+    }
+}
+
+machine store(op: |fir|::Inst, f: @mutable Frame, mem: @mutable Memory) -> bool terminates? {
+    transition op.dst > 0 && op.dst < 128 && op.arg0 > 0 && op.arg0 < 1024 {
+        true -> write(op, f, mem), _ -> false
+    }
+    machine write(op: |fir|::Inst, f: @mutable Frame, mem: @mutable Memory) -> bool requires op.dst < 128, op.arg0 < 1024 terminates? {
+        let v: Value = f.vals[op.arg0];
+        transition {
+            |fir|::is_data_type(op.type_id) && v.kind == 1 && v.word == 0 && op.imm > 0 && op.imm <= 1048576 && mem.allocations < 65536 && f.places[op.dst].kind == 0 -> zeroed(op, f, mem),
+            !|fir|::is_data_type(op.type_id) && (v.kind == 1 || v.kind == 2) -> assign(op, f, v),
+            _ -> false
+        }
+    }
+    machine zeroed(op: |fir|::Inst, f: @mutable Frame, mem: @mutable Memory) -> bool requires op.dst < 128, mem.allocations < 65536 terminates? {
+        mem.allocations = mem.allocations + 1;
+        f.places[op.dst] = location(3, mem.allocations, 0, op.imm);
+        true
+    }
+    machine assign(op: |fir|::Inst, f: @mutable Frame, v: Value) -> bool requires op.dst < 128 terminates? {
+        f.places[op.dst] = v;
+        true
+    }
+}
+
+machine value_op(op: |fir|::Inst, f: @mutable Frame) -> bool terminates? {
+    transition op.dst > 0 && op.dst < 1024 && op.arg0 < 1024 {
+        true -> evaluate(op, f), _ -> false
+    }
+    machine evaluate(op: |fir|::Inst, f: @mutable Frame) -> bool requires op.dst < 1024, op.arg0 < 1024 terminates? {
+        let place: Value = match op.arg0 < 128 { true -> f.places[op.arg0], _ -> scalar(0, false) };
+        let left: Value = f.vals[op.arg0];
+        let right: Value = match op.arg1 < 1024 { true -> f.vals[op.arg1], _ -> scalar(0, false) };
+        transition {
+            op.op == |fir|::OP_CONST_INT -> write(f, op.dst, scalar(op.imm, false)),
+            op.op == |fir|::OP_READ && op.arg0 < 128 -> write(f, op.dst, place),
+            (op.op == |fir|::OP_BORROW || op.op == |fir|::OP_BORROW_FIELD || op.op == |fir|::OP_REBORROW) && op.arg0 < 128 -> project(op, f, place),
+            op.arg1 < 1024 && (op.op == |fir|::OP_CMP_EQ || op.op == |fir|::OP_CMP_NEQ) -> compare(op, f, left, right),
+            _ -> false
+        }
+    }
+    machine project(op: |fir|::Inst, f: @mutable Frame, p: Value) -> bool requires op.dst < 1024 terminates? {
+        let off: u64 = match op.op == |fir|::OP_BORROW { true -> 0, _ -> op.imm & 4294967295 };
+        let kind: u8 = match op.op == |fir|::OP_REBORROW { true -> 2, _ -> 3 };
+        transition p.kind == kind && p.extent <= 1048576 && p.word < p.extent && off < p.extent - p.word {
+            true -> write(f, op.dst, location(2, p.root, p.word + off, p.extent)), _ -> false
+        }
+    }
+    machine compare(op: |fir|::Inst, f: @mutable Frame, a: Value, b: Value) -> bool requires op.dst < 1024 terminates? {
+        let eq: bool = a.word == b.word;
+        transition a.kind == 1 && b.kind == 1 {
+            true -> write(f, op.dst, scalar((eq == (op.op == |fir|::OP_CMP_EQ)) as u64, a.observed || b.observed)), _ -> false
+        }
+    }
+    machine write(f: @mutable Frame, dst: u64, v: Value) -> bool requires dst < 1024 terminates? {
+        f.vals[dst] = v;
+        v.kind != 0
+    }
+}
+
+// An observed branch is a wait when its other outcome can return normally.
+// Unknown calls or effects on that path leave the cause unproved.
+machine returns_directly(b: @Bodies, did: u64, pc: u64, fuel: u64) -> bool terminates? {
+    transition fuel > 0 && did < 512 && pc > 0 && pc < 2048 && b.entry[did] > 0 && pc >= b.entry[did] && pc <= b.end[did] {
+        true -> next(b, did, pc, fuel, b.code[pc]), _ -> false
+    }
+    machine next(b: @Bodies, did: u64, pc: u64, fuel: u64, op: |fir|::Inst) -> bool
+    requires fuel > 0, pc < 2048 terminates? {
+        transition {
+            op.op == |fir|::OP_RETURN -> true,
+            op.op == |fir|::OP_NOP -> returns_directly(b, did, pc + 1, fuel - 1),
+            op.op == |fir|::OP_JUMP -> returns_directly(b, did, op.arg0, fuel - 1),
+            op.op == |fir|::OP_CALL && op.imm == 0 && op.arg0 < 512 && b.entry[op.arg0] > 0 && b.entry[op.arg0] < 2048 && b.code[b.entry[op.arg0]].op == |fir|::OP_RETURN -> returns_directly(b, did, pc + 1, fuel - 1),
+            _ -> false
+        }
+    }
+}
+
+machine bind_args(b: @Bodies, op: |fir|::Inst, caller: @Frame, callee: @mutable Frame, i: u64) -> bool terminates? {
+    transition {
+        i >= op.imm -> true,
+        i < 127 && op.arg1 < 1024 && i < 1024 - op.arg1 -> argument(b, op, caller, callee, i, b.args[op.arg1 + i]),
+        _ -> false
+    }
+    machine argument(b: @Bodies, op: |fir|::Inst, caller: @Frame, callee: @mutable Frame, i: u64, vid: u64) -> bool
+    requires i < 127 terminates? {
+        transition vid > 0 && vid < 1024 && caller.vals[vid].kind != 0 {
+            true -> save(b, op, caller, callee, i, caller.vals[vid]), _ -> false
+        }
+    }
+    machine save(b: @Bodies, op: |fir|::Inst, caller: @Frame, callee: @mutable Frame, i: u64, value: Value) -> bool
+    requires i < 127 terminates? {
+        callee.places[i + 1] = value;
+        callee.inputs[i + 1] = value;
+        bind_args(b, op, caller, callee, i + 1)
+    }
+}
+
+machine same_args(a: @Frame, b: @Frame, i: u64, n: u64) -> bool terminates? {
+    transition {
+        i > n -> true,
+        i < 128 -> compare(a, b, i, n, a.inputs[i], b.inputs[i]),
+        _ -> false
+    }
+    machine compare(a: @Frame, b: @Frame, i: u64, n: u64, x: Value, y: Value) -> bool requires i < 128 terminates? {
+        transition x.kind == y.kind && x.word == y.word && x.root == y.root && x.extent == y.extent { true -> same_args(a, b, i + 1, n), _ -> false }
+    }
+}
+
+data Frames {
+    rows: [Frame; 12];
+    caller: [u64; 12];
+    resume: [u64; 12];
+}
+
+machine path(b: @Bodies, did: u64, pc: u64, stack: @mutable Frames, mem: @mutable Memory, depth: u64) -> bool terminates? {
+    let pos: u64 = mem.pos;
+    transition did < 512 && pc > 0 && pc < 2048 && pc >= b.entry[did] && pc <= b.end[did] && mem.steps < 8192 && depth < 12 {
+        true -> step(b, did, pc, stack, mem, depth), _ -> fail(mem, UNPROVED, pos)
+    }
+    machine step(b: @Bodies, did: u64, pc: u64, stack: @mutable Frames, mem: @mutable Memory, depth: u64) -> bool
+    requires pc < 2048, depth < 12, mem.steps < 8192 terminates? {
+        let op: |fir|::Inst = b.code[pc];
+        mem.steps = mem.steps + 1;
+        mem.pos = op.src_tok;
+        transition {
+            op.op == |fir|::OP_RETURN && op.arg0 == 0 && depth == 0 -> true,
+            op.op == |fir|::OP_RETURN && op.arg0 == 0 && depth > 0 -> resume(b, stack, mem, depth),
+            op.op == |fir|::OP_JUMP -> path(b, did, op.arg0, stack, mem, depth),
+            op.op == |fir|::OP_BRANCH && op.arg0 < 1024 -> branch(b, did, op, stack, mem, depth),
+            op.op == |fir|::OP_CALL -> call(b, did, pc, op, stack, mem, depth),
+            _ -> ordinary(b, did, pc, op, stack, mem, depth)
+        }
+    }
+    machine resume(b: @Bodies, stack: @mutable Frames, mem: @mutable Memory, depth: u64) -> bool
+    requires depth > 0, depth < 12 terminates? {
+        let did: u64 = stack.caller[depth];
+        let pc: u64 = stack.resume[depth];
+        transition { _ -> path(b, did, pc, stack, mem, depth - 1) }
+    }
+    machine ordinary(b: @Bodies, did: u64, pc: u64, op: |fir|::Inst, stack: @mutable Frames, mem: @mutable Memory, depth: u64) -> bool
+    requires pc < 2048, depth < 12 terminates? {
+        let ok: bool = match {
+            op.op == |fir|::OP_NOP -> true,
+            op.op == |fir|::OP_STORE -> store(op, @mutable stack.rows[depth], mem),
+            op.op == |fir|::OP_ATOMIC_LOAD || op.op == |fir|::OP_ATOMIC_SWAP || op.op == |fir|::OP_ATOMIC_STORE -> step_atom(op, @mutable stack.rows[depth], mem),
+            _ -> value_op(op, @mutable stack.rows[depth])
+        };
+        transition ok { true -> path(b, did, pc + 1, stack, mem, depth), _ -> fail(mem, UNPROVED, op.src_tok) }
+    }
+    machine branch(b: @Bodies, did: u64, op: |fir|::Inst, stack: @mutable Frames, mem: @mutable Memory, depth: u64) -> bool
+    requires depth < 12, op.arg0 < 1024 terminates? {
+        let cond: Value = stack.rows[depth].vals[op.arg0];
+        let yes: bool = cond.word != 0;
+        let taken: u64 = match yes { true -> op.arg1, _ -> op.imm };
+        let other: u64 = match yes { true -> op.imm, _ -> op.arg1 };
+        match cond.observed && other != taken && returns_directly(b, did, other, 32) { true -> { stack.rows[depth].wait_branch = true; }, _ -> {} };
+        transition cond.kind == 1 { true -> path(b, did, taken, stack, mem, depth), _ -> fail(mem, UNPROVED, op.src_tok) }
+    }
+    machine call(b: @Bodies, did: u64, pc: u64, op: |fir|::Inst, stack: @mutable Frames, mem: @mutable Memory, depth: u64) -> bool
+    requires pc < 2048, depth < 12 terminates? {
+        transition op.arg0 > 0 && op.arg0 < 512 && b.entry[op.arg0] > 0 && op.imm == b.params[op.arg0] && op.imm < 128 && depth < 11 {
+            true -> invoke(b, did, pc, op, stack, mem, depth), _ -> fail(mem, UNPROVED, op.src_tok)
+        }
+    }
+    machine invoke(b: @Bodies, did: u64, pc: u64, op: |fir|::Inst, stack: @mutable Frames, mem: @mutable Memory, depth: u64) -> bool
+    requires pc < 2048, op.arg0 < 512, depth < 11 terminates? {
+        let mutable child: Frame;
+        child.at_entry = mem.changed;
+        let bound: bool = bind_args(b, op, @stack.rows[depth], @mutable child, 0);
+        let stuck: bool = bound && op.arg0 == did && stack.rows[depth].wait_branch && stack.rows[depth].at_entry == mem.changed
+            && same_args(@stack.rows[depth], @child, 1, op.imm);
+        stack.rows[depth + 1] = child;
+        stack.caller[depth + 1] = did;
+        stack.resume[depth + 1] = pc + 1;
+        transition {
+            !bound -> fail(mem, UNPROVED, op.src_tok),
+            stuck -> fail(mem, STUCK, op.src_tok),
+            _ -> path(b, op.arg0, b.entry[op.arg0], stack, mem, depth + 1)
+        }
+    }
+}
+
+public machine verify(b: @Bodies, entry: u64) -> Result terminates? {
+    transition {
+        !b.needed -> Result { error: 0, pos: 0 },
+        entry > 0 && entry < 512 && b.entry[entry] > 0 && b.params[entry] == 0 -> run(b, entry),
+        _ -> Result { error: UNPROVED, pos: 0 }
+    }
+    machine run(b: @Bodies, did: u64) -> Result requires did < 512 terminates? {
+        let mutable frames: Frames;
+        let mutable mem: Memory;
+        let ok: bool = path(b, did, b.entry[did], @mutable frames, @mutable mem, 0);
+        Result { error: match ok { true -> 0, _ -> match mem.err != 0 { true -> mem.err, _ -> UNPROVED } }, pos: mem.pos }
+    }
+}

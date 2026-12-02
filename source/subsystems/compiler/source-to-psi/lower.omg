@@ -5072,7 +5072,7 @@ machine lower_atomic_path_call(
     machine lower_fence(src: @[u8], ts: @|lex|::TokenStream, arg_i: u64, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
         let ord: OrdArgRes = parse_atomic_ord_arg(src, ts, arg_i, base);
         transition ord.next_tok < 4095 && tok_kind(ts, ord.next_tok) == |lex|::TOK_RPAREN {
-            true -> emit_unit(|fir|::OP_ATOMIC_FENCE, |fir|::TY_UNIT, 0, 0, ord.ord, ord.next_tok + 1, pos, ir),
+            true -> emit_atomic_unit(|fir|::OP_ATOMIC_FENCE, |fir|::TY_UNIT, 0, 0, ord.ord, ord.next_tok + 1, pos, ir),
             _ -> err_expr(ir, pos)
         }
     }
@@ -5082,7 +5082,7 @@ machine lower_atomic_path_call(
         let ord: OrdArgRes = match has_c { true -> parse_atomic_ord_arg(src, ts, ptr.next_tok + 1, base), _ -> OrdArgRes { ord: |fir|::ORD_INVALID, next_tok: 0 } };
         let ty: u16 = match ptr.elem_ty != |fir|::TY_NONE { true -> ptr.elem_ty, _ -> expected_ty };
         transition has_c && ord.next_tok < 4095 && tok_kind(ts, ord.next_tok) == |lex|::TOK_RPAREN {
-            true -> emit_res(|fir|::OP_ATOMIC_LOAD, ty, ptr.pid, 0, ord.ord, ord.next_tok + 1, pos, ir),
+            true -> emit_atomic_result(|fir|::OP_ATOMIC_LOAD, ty, ptr.pid, 0, ord.ord, ord.next_tok + 1, pos, ir),
             _ -> err_expr(ir, pos)
         }
     }
@@ -5094,7 +5094,7 @@ machine lower_atomic_path_call(
         let ord: OrdArgRes = match has_c2 { true -> parse_atomic_ord_arg(src, ts, val.next_tok + 1, base), _ -> OrdArgRes { ord: |fir|::ORD_INVALID, next_tok: 0 } };
         let ty: u16 = match ptr.elem_ty != |fir|::TY_NONE { true -> ptr.elem_ty, _ -> val.type_id };
         transition has_c2 && ord.next_tok < 4095 && tok_kind(ts, ord.next_tok) == |lex|::TOK_RPAREN {
-            true -> emit_unit(|fir|::OP_ATOMIC_STORE, ty, ptr.pid, val.val_id, ord.ord, ord.next_tok + 1, pos, ir),
+            true -> emit_atomic_unit(|fir|::OP_ATOMIC_STORE, ty, ptr.pid, val.val_id, ord.ord, ord.next_tok + 1, pos, ir),
             _ -> err_expr(ir, pos)
         }
     }
@@ -5107,7 +5107,7 @@ machine lower_atomic_path_call(
         let ty: u16 = match ptr.elem_ty != |fir|::TY_NONE { true -> ptr.elem_ty, _ -> match val.type_id != |fir|::TY_NONE { true -> val.type_id, _ -> expected_ty } };
         let imm: u64 = match op == |fir|::OP_ATOMIC_RMW { true -> ((rmw_op << 4) | (ord.ord & 255)), _ -> ord.ord };
         transition has_c2 && ord.next_tok < 4095 && tok_kind(ts, ord.next_tok) == |lex|::TOK_RPAREN {
-            true -> emit_res(op, ty, ptr.pid, val.val_id, imm, ord.next_tok + 1, pos, ir),
+            true -> emit_atomic_result(op, ty, ptr.pid, val.val_id, imm, ord.next_tok + 1, pos, ir),
             _ -> err_expr(ir, pos)
         }
     }
@@ -5133,28 +5133,30 @@ machine lower_atomic_path_call(
         let imm: u64 = (cas_kind << 8) | ((fail & 15) << 4) | (succ & 15);
         let imm_f: u64 = match succ > 4 || fail > 4 { true -> ((cas_kind << 8) | 255), _ -> imm };
         transition second_a > 0 {
-            true -> emit_res(|fir|::OP_ATOMIC_CAS, ty, pid, first_a, imm_f, next_i, pos, ir),
+            true -> emit_atomic_result(|fir|::OP_ATOMIC_CAS, ty, pid, first_a, imm_f, next_i, pos, ir),
             _ -> err_expr(ir, pos)
         }
     }
-    machine emit_res(op: u8, ty: u16, a0: u64, a1: u64, imm: u64, next_i: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
-        let res_ty: u16 = match op == |fir|::OP_ATOMIC_CAS { true -> |fir|::TY_U8, _ -> ty };
-        let vid: u64 = emit_val_inst_local(op, ty, a0, a1, imm, pos, ir);
-        transition vid > 0 {
-            true -> ExprResult { val_id: vid, type_id: res_ty, next_tok: next_i },
-            _ -> err_expr(ir, pos)
-        }
+
+}
+
+machine emit_atomic_result(op: u8, ty: u16, a0: u64, a1: u64, imm: u64, next_i: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
+    let res_ty: u16 = match op == |fir|::OP_ATOMIC_CAS { true -> |fir|::TY_U8, _ -> ty };
+    let vid: u64 = emit_val_inst_local(op, ty, a0, a1, imm, pos, ir);
+    transition vid > 0 {
+        true -> ExprResult { val_id: vid, type_id: res_ty, next_tok: next_i },
+        _ -> err_expr(ir, pos)
     }
-    machine emit_unit(op: u8, ty: u16, a0: u64, a1: u64, imm: u64, next_i: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
-        let iid: u64 = |fir|::push_inst(ir, |fir|::Inst { op: op, type_id: ty, dst: 0, arg0: a0, arg1: a1, imm: imm, src_tok: pos }, pos);
-        let dummy: u64 = match iid > 0 {
-            true -> |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_UNIT, def_inst: iid, src_tok: pos }, pos),
-            _ -> 0
-        };
-        transition dummy > 0 {
-            true -> ExprResult { val_id: dummy, type_id: |fir|::TY_UNIT, next_tok: next_i },
-            _ -> err_expr(ir, pos)
-        }
+}
+machine emit_atomic_unit(op: u8, ty: u16, a0: u64, a1: u64, imm: u64, next_i: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
+    let iid: u64 = |fir|::push_inst(ir, |fir|::Inst { op: op, type_id: ty, dst: 0, arg0: a0, arg1: a1, imm: imm, src_tok: pos }, pos);
+    let dummy: u64 = match iid > 0 {
+        true -> |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_UNIT, def_inst: iid, src_tok: pos }, pos),
+        _ -> 0
+    };
+    transition dummy > 0 {
+        true -> ExprResult { val_id: dummy, type_id: |fir|::TY_UNIT, next_tok: next_i },
+        _ -> err_expr(ir, pos)
     }
 }
 
@@ -6003,8 +6005,9 @@ machine resolve_field_path(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|:
         let f_pos: u64 = tok_abs_start(ts, cur + 1, base);
         let f_len: u64 = tok_len(ts, cur + 1);
         let fi: FieldInfo = find_data_field(src, prog, did, f_pos, f_len);
+        let cell_ty: u16 = atomic_member_carrier(prog, fi.member_slot);
         let next_leaf: u64 = match leaf_acc <= 255 && fi.leaf_slot <= 255 - leaf_acc { true -> leaf_acc + fi.leaf_slot, _ -> 255 };
-        transition fi.found && fi.type_id != |fir|::TY_NONE && leaf_acc <= 255 && fi.leaf_slot <= 255 && off_acc <= 10000000 && fi.byte_off <= 10000000 {
+        transition fi.found && (fi.type_id != |fir|::TY_NONE || cell_ty != 0) && leaf_acc <= 255 && fi.leaf_slot <= 255 && off_acc <= 10000000 && fi.byte_off <= 10000000 {
             true -> walk(src, prog, ts, start_i, cur + 2, fi.type_id, next_leaf, off_acc + fi.byte_off, did, fi.member_slot, base),
             _ -> FieldPathResult { ok: false, next_tok: 0, leaf_slot: 0, byte_off: 0, type_id: |fir|::TY_NONE, owner_did: 0, member_slot: 0 }
         }
@@ -6032,6 +6035,69 @@ machine resolve_field_path(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|:
         transition ok_b {
             true -> walk(src, prog, ts, start_i, cur + 3, resolved_ety, leaf_acc, off_acc + kval * stride, last_did, 0, base),
             _ -> FieldPathResult { ok: false, next_tok: 0, leaf_slot: 0, byte_off: 0, type_id: |fir|::TY_NONE, owner_did: 0, member_slot: 0 }
+        }
+    }
+}
+
+machine atomic_member_carrier(prog: @|arena|::ProgramArena, member_slot: u64) -> u16 terminates? {
+    transition member_slot > 0 && member_slot < 512 {
+        true -> resolve(prog, prog.members[member_slot].type_id as u64),
+        _ -> 0
+    }
+    machine resolve(prog: @|arena|::ProgramArena, tid: u64) -> u16 terminates? {
+        transition tid > 0 && tid < 256 && prog.types[tid].kind == |arena|::TYK_ATOMIC {
+            true -> prog.types[tid].elem_ty, _ -> 0
+        }
+    }
+}
+
+machine lower_atomic_member(src: @[u8], ts: @|lex|::TokenStream, base: u64, pid: u64, fp: FieldPathResult, deref: bool, carrier: u16, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
+    let dot: u64 = fp.next_tok;
+    let pos: u64 = tok_abs_start(ts, dot, base);
+    transition dot < 4091 && tok_kind(ts, dot) == |lex|::TOK_DOT && tok_kind(ts, dot + 1) == |lex|::TOK_IDENT && tok_kind(ts, dot + 2) == |lex|::TOK_LPAREN {
+        true -> method(src, ts, base, dot, pos, pid, fp, deref, carrier, ir),
+        _ -> err_expr(ir, pos)
+    }
+    machine method(src: @[u8], ts: @|lex|::TokenStream, base: u64, dot: u64, pos: u64, pid: u64, fp: FieldPathResult, deref: bool, carrier: u16, ir: @mutable |fir|::FlatIR) -> ExprResult
+    requires dot < 4091 terminates? {
+        let start: u64 = tok_abs_start(ts, dot + 1, base);
+        let len: u64 = tok_len(ts, dot + 1);
+        let op: u8 = match {
+            span_eq(src, start, len, "swap") -> |fir|::OP_ATOMIC_SWAP,
+            span_eq(src, start, len, "store") -> |fir|::OP_ATOMIC_STORE,
+            span_eq(src, start, len, "load") -> |fir|::OP_ATOMIC_LOAD,
+            _ -> 0
+        };
+        let borrow_op: u8 = match deref { true -> |fir|::OP_REBORROW, _ -> |fir|::OP_BORROW_FIELD };
+        transition op != 0 && fp.byte_off < 4294967296 {
+            true -> pointer(src, ts, base, dot + 3, pos, pid, fp, borrow_op, carrier, op, ir),
+            _ -> err_expr(ir, pos)
+        }
+    }
+    machine pointer(src: @[u8], ts: @|lex|::TokenStream, base: u64, arg: u64, pos: u64, pid: u64, fp: FieldPathResult, borrow_op: u8, carrier: u16, op: u8, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
+        ir.has_atomic_receiver = true;
+        let bv: u64 = emit_val_inst_local(borrow_op, |fir|::TY_BORROW, pid, fp.leaf_slot, (|fir|::ACCESS_SHARED << 32) | fp.byte_off, pos, ir);
+        let bp: u64 = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_LOCAL, mutable_flag: 0, copy_kind: |arena|::COPY_COPY, lifetime_origin: 0, type_id: |fir|::TY_BORROW, elem_type: carrier, name_start: 0, name_len: 0, byte_offset: 0, check_slot: 0, field_count: 1 }, pos);
+        let stored: bool = bp > 0 && bv > 0 && |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_BORROW, dst: bp, arg0: bv, arg1: 0, imm: 0, src_tok: pos }, pos) > 0;
+        transition {
+            !stored -> err_expr(ir, pos),
+            op == |fir|::OP_ATOMIC_LOAD -> ordered(src, ts, base, arg, pos, bp, 0, carrier, op, ir),
+            _ -> with_value(src, ts, base, arg, pos, bp, carrier, op, ir)
+        }
+    }
+    machine with_value(src: @[u8], ts: @|lex|::TokenStream, base: u64, arg: u64, pos: u64, bp: u64, carrier: u16, op: u8, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
+        let value: ExprResult = lower_arg_expr(src, ts, arg, base, carrier, ir);
+        transition value.type_id == carrier && value.val_id > 0 && value.next_tok < 4094 && tok_kind(ts, value.next_tok) == |lex|::TOK_COMMA {
+            true -> ordered(src, ts, base, value.next_tok + 1, pos, bp, value.val_id, carrier, op, ir),
+            _ -> err_expr(ir, pos)
+        }
+    }
+    machine ordered(src: @[u8], ts: @|lex|::TokenStream, base: u64, arg: u64, pos: u64, bp: u64, value: u64, carrier: u16, op: u8, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
+        let ord: OrdArgRes = parse_atomic_ord_arg(src, ts, arg, base);
+        transition {
+            ord.ord == |fir|::ORD_INVALID || ord.next_tok >= 4095 || tok_kind(ts, ord.next_tok) != |lex|::TOK_RPAREN -> err_expr(ir, pos),
+            op == |fir|::OP_ATOMIC_STORE -> emit_atomic_unit(op, carrier, bp, value, ord.ord, ord.next_tok + 1, pos, ir),
+            _ -> emit_atomic_result(op, carrier, bp, value, ord.ord, ord.next_tok + 1, pos, ir)
         }
     }
 }
@@ -6086,12 +6152,20 @@ requires i < 4093 terminates? {
             && fp.next_tok < 4092 && tok_kind(ts, fp.next_tok) == |lex|::TOK_LBRACKET;
         let do_move: bool = force_move || type_copy_kind(prog, fp.type_id) != |arena|::COPY_COPY;
         let cur_ic: u64 = ir.inst_count;
+        // An atomic field has a receiver and an element type even though reading
+        // the field by value has no scalar type.
+        let carrier: u16 = atomic_member_carrier(prog, fp.member_slot);
         transition {
+            carrier != 0 && !force_move -> member(src, ts, base, pid, fp, is_deref, carrier, expected_ty, pos, ir),
             is_dyn_arr -> lower_dyn_arr_read(src, prog, ts, fp.next_tok + 1, pos, pid, fp.byte_off, fp.member_slot, expected_ty, base, ir),
             fp.ok && (expected_ty == |fir|::TY_NONE || fp.type_id == expected_ty) && cur_ic < 1023
                 -> emit_fr(fp.next_tok, pos, cur_ic + 1, pid, fp.leaf_slot, fp.byte_off, fp.type_id, is_deref, do_move, ir),
             _ -> err_expr(ir, pos)
         }
+    }
+    machine member(src: @[u8], ts: @|lex|::TokenStream, base: u64, pid: u64, fp: FieldPathResult, deref: bool, carrier: u16, expected: u16, pos: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
+        let res: ExprResult = lower_atomic_member(src, ts, base, pid, fp, deref, carrier, ir);
+        transition expected == |fir|::TY_NONE || expected == res.type_id { true -> res, _ -> err_expr(ir, pos) }
     }
     machine lower_dyn_arr_read(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::TokenStream, idx_i: u64, pos: u64, pid: u64, arr_off: u64, mslot: u64, expected_ty: u16, base: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
     requires mslot < 512 terminates? {
@@ -11433,6 +11507,8 @@ public machine lower_machine_mono_prov(
                 -> do_field_assign(src, prog, mono, prov, ts, i, base, ir),
             k == |lex|::TOK_IDENT && i < 4090 && k1 == |lex|::TOK_LBRACKET && is_index_assign(ts, i)
                 -> do_index_assign(src, prog, mono, prov, ts, i, base, ir),
+            k == |lex|::TOK_IDENT && i < 4093 && k1 == |lex|::TOK_DOT && field_call_statement(ts, i + 1)
+                -> do_field_call(src, prog, mono, prov, ts, i, pos, base, ir),
             k == |lex|::TOK_CRASH && i < 4091
                 -> do_crash_stmt(src, ts, i, pos, base, ir),
             (k == |lex|::TOK_SUSPENDS || k == |lex|::TOK_BLOCKS || k == |lex|::TOK_SUSPEND || k == |lex|::TOK_BLOCK) && i < 4092
@@ -11504,6 +11580,23 @@ public machine lower_machine_mono_prov(
                 k == |lex|::TOK_RBRACKET -> walk_fa(ts, cur + 1),
                 _ -> skip_fa_br(ts, cur + 1, d)
             }
+        }
+    }
+
+    machine field_call_statement(ts: @|lex|::TokenStream, dot: u64) -> bool terminates? {
+        transition dot < 4092 && tok_kind(ts, dot) == |lex|::TOK_DOT && tok_kind(ts, dot + 1) == |lex|::TOK_IDENT {
+            true -> match tok_kind(ts, dot + 2) == |lex|::TOK_LPAREN {
+                true -> is_stmt_call(ts, dot + 1), _ -> field_call_statement(ts, dot + 2)
+            },
+            _ -> false
+        }
+    }
+    machine do_field_call(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, i: u64, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> bool
+    requires i < 4093 terminates? {
+        let res: ExprResult = lower_field_read(src, prog, ts, i, base, |fir|::TY_UNIT, ir);
+        transition res.val_id > 0 && res.next_tok < 4095 && tok_kind(ts, res.next_tok) == |lex|::TOK_SEMI {
+            true -> after_void(src, prog, mono, prov, ts, res.next_tok + 1, i, res.type_id, pos, base, ir),
+            _ -> fail_if_unset(ir, pos)
         }
     }
 
