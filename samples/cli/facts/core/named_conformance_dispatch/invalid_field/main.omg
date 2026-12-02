@@ -28,6 +28,7 @@ ensures result == left + right
 }
 
 // Place: field (invalid twin). Bounded record fields omit the right bound, violating the combine precondition.
+// `requires true` insists on every valid `Operands` (disabling private entry inference from `main`).
 // Expected exit: 0
 data Operands requires 0 <= left && left <= 50 {
     left: i32;
@@ -36,6 +37,7 @@ data Operands requires 0 <= left && left <= 50 {
 
 machine probe(operands: Operands) -> i32
 blocks?
+requires true
 {
     blocks? apply::<Selected>(operands.left, operands.right)
 }

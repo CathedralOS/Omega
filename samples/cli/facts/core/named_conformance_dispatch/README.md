@@ -16,8 +16,8 @@ the runtime oracle is `20 + 22 = 42`.
 ## Canonical transport row
 
 Every positive below, including the root, declares `Expected exit: 0` and binds
-`ProgramEntry` for `windows_x86_64`, `linux_x86_64`, `macos_arm64`, and
-`linux_arm64`.
+`ProgramEntry` for `linux_x86_64`, `linux_arm64`, `macos_arm64`, `macos_x86_64`,
+`windows_x86_64`, and `windows_arm64`.
 
 | Place | Positive | Reject twin |
 | --- | --- | --- |
@@ -57,19 +57,19 @@ call, or at the independent nested `step` boundary.
    lowers to the selected inline member. Proof obligations are checked and
    erased. The native/Psi comparison agrees on exit 0 for the root and all nine places.
 6. **Provider settlement, layout geometry, and ABI calling plans (Omega 00–02).**
-   Each positive binds `ProgramEntry` for all four hosted targets. The `i32`
+   Each positive binds `ProgramEntry` for all six hosted targets. The `i32`
    operands and result use the ordinary integer calling plan.
 7. **Instruction selection, register homes, and activation frame realization
    (Omega 03–06).** Native execution of the addition uses the host ISA integer
-   add and the ordinary frame for `main`. Windows x86-64 is the host that
-   executed this row.
+   add and the ordinary frame for `main`.
 8. **Form encoding, branch relaxation, relocations, and native image emission
-   (Omega 07–09 + emission).** the native/Psi comparison emits and runs the Windows
-   image. The other three targets are bound and checked; their native images
-   were not executed on this host.
+   (Omega 07–09 + emission).** All 10 positives pass native/Psi exit 0 on Linux
+   x86-64, all 9 invalid twins reject at source checking, and root plus
+   `target_body` emit native executables for all six hosted targets.
 
-Matching-host execution for this repair is Windows x86-64. Linux x86-64,
-macOS ARM64, and Linux ARM64 were not re-executed after the ensures regression.
+Matching-host execution covers Linux x86-64 (19/19 pass) and earlier Windows
+x86-64 / macOS ARM64 runs; `linux_arm64`, `macos_x86_64`, and `windows_arm64`
+emit native images here and await matching-host execution.
 
 ## Run record
 
