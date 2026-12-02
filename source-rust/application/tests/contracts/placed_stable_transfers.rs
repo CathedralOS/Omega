@@ -19,7 +19,7 @@ fn placed_stable_array_elements_keep_their_own_occupancy() {
 fn placed_stable_transfer_refuses_an_empty_field_or_missing_permission() {
     let refill = "|layout|::write::<|layout|::Accessor<Token>, Token>(@mutable view.number, Token { id: 29, guard: 202 });";
     let duplicate = format!(
-        "let duplicate: Token = |layout|::take::<|layout|::Accessor<Token>, Token>(@mutable view.number);\n    |drop|::drop(duplicate);\n    {refill}"
+        "let duplicate: Token = |layout|::take::<|layout|::Accessor<Token>, Token>(@mutable view.number);\n    drop_token(duplicate);\n    {refill}"
     );
     for (old, new, reason) in [
         (
@@ -53,7 +53,9 @@ fn placed_swap_and_take_are_independent_permissions() {
     let view: @mutable ValueStorage in Value::Placed = |access|::view_mut::<Value, ValueStorage in Value::Placed>(@mutable value);
     let displaced: Token = |layout|::swap::<|layout|::Accessor<Token>, Token>(@mutable view.number, Token { id: 29, guard: 202 });
     let correct: bool = displaced.guard == 101 && value.number.guard == 202;
-    |drop|::drop(displaced);
+    drop_token(displaced);
+    let Value { number as installed } = move value;
+    drop_token(installed);
     transition correct { true -> done(), false -> wrong() }
     machine done() {}
     machine wrong() crashes Trap { crash Trap; }
@@ -99,7 +101,7 @@ fn placed_take_must_restore_the_lender_before_handback() {
 machine main() {
     let mutable value: Value = Value { number: Token { id: 17, guard: 101 } };
     let removed: Token = remove_without_refill(@mutable value);
-    |drop|::drop(removed);
+    drop_token(removed);
 }"#;
     let (output, report) = program::invoke(&source, &["run"]);
     assert!(

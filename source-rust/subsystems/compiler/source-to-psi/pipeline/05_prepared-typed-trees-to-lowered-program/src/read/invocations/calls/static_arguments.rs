@@ -849,8 +849,10 @@ impl<'t> Program<'t> {
                 _ => None,
             };
             let mut receiver_type = bound_type(receiver.symbol).ok_or_else(invalid)?;
-            if let crate::source_state::types::TypeReferenceNode::Named { symbol, .. } =
-                self.typed.type_reference_node(receiver_type)
+            if let crate::source_state::types::TypeReferenceNode::Named { symbol, .. } = self
+                .typed
+                .type_reference_table
+                .type_reference(receiver_type)
             {
                 receiver_type = self
                     .typed
@@ -863,11 +865,18 @@ impl<'t> Program<'t> {
                 base_symbol,
                 arguments,
                 ..
-            } = self.typed.type_reference_node(receiver_type)
+            } = self
+                .typed
+                .type_reference_table
+                .type_reference(receiver_type)
             else {
                 return Err(invalid());
             };
-            let [element] = self.typed.type_reference_handles(*arguments) else {
+            let [element] = self
+                .typed
+                .type_reference_table
+                .type_reference_handles(*arguments)
+            else {
                 return Err(invalid());
             };
             if self.typed.symbols.sealed_intrinsic(*base_symbol)

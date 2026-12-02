@@ -1,7 +1,6 @@
 use {omega}/language/core/access/access.omg;
 use {omega}/language/core/layout.omg;
 use {omega}/language/core/reflect/reflect.omg;
-use {omega}/language/core/drop.omg;
 
 data Token [linear] dropped by drop_token { id: u64; guard: u64; }
 machine drop_token(token: Token) { let Token { id as _, guard as _ } = move token; }
@@ -37,8 +36,10 @@ machine main() crashes? Trap {
     let observed: bool = original.id == 17 && original.guard == 101
         && displaced.id == 29 && displaced.guard == 202
         && value.number.id == 43 && value.number.guard == 303;
-    |drop|::drop(original);
-    |drop|::drop(displaced);
+    drop_token(original);
+    drop_token(displaced);
+    let Value { number as installed } = move value;
+    drop_token(installed);
     transition observed { true -> done(), false -> wrong() }
     machine done() {}
     machine wrong() crashes Trap { crash Trap; }
