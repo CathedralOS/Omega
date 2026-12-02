@@ -7,6 +7,7 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // borrow the ring explicitly; popped values and console input are locals.
 // The scripted sequence leaves 50, 5, 15 in slots 3, 4, 5: sum 70.
 // Expected exit: 70.
+// Expected output contains: PASS: size=3, last pop 40, remaining sum 70 (exit 70)
 
 data Ring [copy] requires head < 8, tail < 8 {
     slots: [i32 in |numeric_policy|::Saturating; 8];
