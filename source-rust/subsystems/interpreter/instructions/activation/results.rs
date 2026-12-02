@@ -710,7 +710,7 @@ impl TerminalExecution<'_> {
                 )?;
                 StructuralPathQualification::append_under(
                     &returned.value.qualifications,
-                    &[],
+                    &returned.value.projected_qualifications,
                     &member.path,
                     &mut output.value.projected_qualifications,
                 );

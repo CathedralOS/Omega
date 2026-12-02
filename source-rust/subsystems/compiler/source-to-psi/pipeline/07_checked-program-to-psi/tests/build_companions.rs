@@ -1395,7 +1395,7 @@ machine build(builder: @mutable Build, slot: @[u8]) -> ProductEntryRef {
 #[test]
 fn boundary_declaration_facts_do_not_admit_pure_execution() {
     use semantic_vocabulary::{TargetMachineCallable, compiler_evaluation::DeclarationCustody};
-    let external = "use {omega}/language/core/never.omg;\nuse {omega}/language/core/process_exit.omg;\nmachine build() -> |never|::Never reaches |process_exit|::ProcessExit terminates { |process_exit|::ProcessExit::exit_process(0); }";
+    let external = "use {omega}/language/core/never.omg;\nuse {omega}/language/core/process_exit.omg;\nmachine build() -> |never|::Never reaches |process_exit|::ProcessExit { |process_exit|::ProcessExit::exit_process(0); }";
     let core = [
         (
             "never.omg",

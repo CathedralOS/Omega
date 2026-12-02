@@ -302,6 +302,8 @@ fn prepare_inner(
             source_span,
         );
     }
+    collect_cohort_const_destinations(program, cohort, &mut destinations)?;
+
     for call in calls {
         if !call.target.is_valid() && call.runtime_contract.is_none() {
             pending_destinations.extend(call.arguments);
@@ -327,7 +329,22 @@ fn prepare_inner(
                     Diagnostic::error(reason)
                         .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect)
                 })?;
+            land_const_binder_argument(
+                program,
+                call.target,
+                binder,
+                actual,
+                &substitutions,
+                &mut destinations,
+            )?;
             substitutions.push((binder.symbol, actual));
+        }
+        if !call
+            .arguments
+            .iter()
+            .any(|argument| needs_destination(program, *argument))
+        {
+            continue;
         }
         let parameters = if let Some(contract) = call.runtime_contract {
             Some(
@@ -565,6 +582,244 @@ fn assigned_place_type(
     }
 }
 
+fn type_argument_needs_destination(program: &TypedTrees, argument: TypeReferenceHandle) -> bool {
+    argument.is_valid()
+        && program
+            .type_reference_table
+            .contains_type_reference(argument)
+        && matches!(
+            program.type_reference_table.type_reference(argument),
+            TypeReferenceNode::ConstExpression(expr) if needs_destination(program, *expr)
+        )
+}
+
+fn land_const_binder_argument(
+    program: &mut TypedTrees,
+    owner: SymbolHandle,
+    binder: &crate::source_state::data::TypeParameter,
+    actual: TypeReferenceHandle,
+    substitutions: &[(SymbolHandle, TypeReferenceHandle)],
+    destinations: &mut Vec<(ExpressionHandle, TypeReferenceHandle, SymbolHandle)>,
+) -> Result<(), Diagnostic> {
+    if !actual.is_valid() || !program.type_reference_table.contains_type_reference(actual) {
+        return Ok(());
+    }
+    let TypeReferenceNode::ConstExpression(expr) =
+        *program.type_reference_table.type_reference(actual)
+    else {
+        return Ok(());
+    };
+    if !needs_destination(program, expr) {
+        return Ok(());
+    }
+    let (crate::source_state::data::TypeParameterKind::Const { type_reference }
+    | crate::source_state::data::TypeParameterKind::Value { type_reference }) = binder.kind
+    else {
+        return Ok(());
+    };
+    if !type_reference.is_valid() {
+        return Ok(());
+    }
+    let receiving = if !substitutions.is_empty() {
+        program
+            .apply_callable_type(type_reference, substitutions, &[], owner)
+            .map_err(|reason| {
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect)
+            })?
+    } else {
+        type_reference
+    };
+    destinations.push((expr, receiving, owner));
+    Ok(())
+}
+
+fn collect_cohort_const_destinations(
+    program: &mut TypedTrees,
+    cohort: &crate::lowerer::TypingCohort<'_>,
+    destinations: &mut Vec<(ExpressionHandle, TypeReferenceHandle, SymbolHandle)>,
+) -> Result<(), Diagnostic> {
+    let mut const_applications = Vec::<(SymbolHandle, Vec<TypeReferenceHandle>)>::new();
+    let mut domain_const_applications =
+        Vec::<(SymbolHandle, TypeReferenceHandle, Vec<TypeReferenceHandle>)>::new();
+    let mut push_if_needed = |owner: SymbolHandle, args: &[TypeReferenceHandle]| {
+        if args
+            .iter()
+            .any(|arg| type_argument_needs_destination(program, *arg))
+        {
+            const_applications.push((owner, args.to_vec()));
+        }
+    };
+
+    for (_, constant) in program
+        .const_declarations
+        .iter()
+        .skip(cohort.const_declarations)
+    {
+        if constant.declared_type.is_valid()
+            && needs_destination(program, constant.authored_initializer)
+        {
+            destinations.push((
+                constant.authored_initializer,
+                constant.declared_type,
+                constant.symbol,
+            ));
+        }
+    }
+    for (_, node) in program
+        .type_reference_table
+        .type_reference_rows_from(cohort.typed_type_references)
+    {
+        match node {
+            TypeReferenceNode::Generic {
+                base_symbol,
+                arguments,
+                ..
+            } => {
+                push_if_needed(
+                    *base_symbol,
+                    program
+                        .type_reference_table
+                        .type_reference_handles(*arguments),
+                );
+            }
+            TypeReferenceNode::Constrained {
+                base_type,
+                constraints,
+            } => {
+                for constraint in program.type_reference_table.constraints(*constraints) {
+                    if let crate::source_state::types::TypeConstraintNode::Domain(domain) =
+                        constraint
+                        && domain.symbol.is_valid()
+                        && domain
+                            .arguments
+                            .iter()
+                            .any(|arg| type_argument_needs_destination(program, *arg))
+                    {
+                        domain_const_applications.push((
+                            domain.symbol,
+                            *base_type,
+                            domain.arguments.clone(),
+                        ));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    for declaration in program.conformances().iter().skip(cohort.conformances) {
+        push_if_needed(
+            declaration.trait_symbol,
+            program
+                .type_reference_table
+                .type_reference_handles(declaration.arguments),
+        );
+    }
+    for machine in program.machines().iter().skip(cohort.typed_machines) {
+        for edge in program.machine_trait_conformances(machine) {
+            push_if_needed(
+                edge.symbol,
+                program
+                    .type_reference_table
+                    .type_reference_handles(edge.arguments),
+            );
+        }
+    }
+    for declaration in program.traits().iter().skip(cohort.traits) {
+        for parent in program.trait_requirements(declaration) {
+            push_if_needed(
+                parent.symbol,
+                program
+                    .type_reference_table
+                    .type_reference_handles(parent.arguments),
+            );
+        }
+        if let Some(base) = &declaration.refines {
+            push_if_needed(
+                base.symbol,
+                program
+                    .type_reference_table
+                    .type_reference_handles(base.arguments),
+            );
+        }
+    }
+    let bounds = program
+        .machines()
+        .iter()
+        .skip(cohort.typed_machines)
+        .flat_map(|item| &item.conformance_bounds)
+        .chain(
+            program
+                .traits()
+                .iter()
+                .skip(cohort.traits)
+                .flat_map(|item| &item.conformance_bounds),
+        )
+        .chain(
+            program
+                .data_definitions()
+                .iter()
+                .skip(cohort.data_definitions)
+                .flat_map(|item| &item.conformance_bounds),
+        )
+        .chain(
+            program
+                .type_aliases()
+                .iter()
+                .skip(cohort.type_aliases)
+                .flat_map(|item| &item.conformance_bounds),
+        );
+    for bound in bounds {
+        push_if_needed(bound.trait_symbol, &bound.arguments);
+    }
+
+    for (owner, carrier, domain_args) in domain_const_applications {
+        let mut arguments = Vec::new();
+        if let Some(domain) = program
+            .domain_definitions()
+            .iter()
+            .find(|definition| definition.symbol == owner)
+            .cloned()
+            && let Some(implicit) =
+                crate::source_state::domain::extract_carrier_argument(program, &domain, carrier)?
+        {
+            arguments.push(implicit);
+        }
+        arguments.extend(domain_args);
+        const_applications.push((owner, arguments));
+    }
+    for (owner, arguments) in const_applications {
+        let binders = program.declaration_type_parameters(owner).to_vec();
+        collect_const_argument_destinations(program, owner, &binders, &arguments, destinations)?;
+    }
+    Ok(())
+}
+
+fn collect_const_argument_destinations(
+    program: &mut TypedTrees,
+    owner: SymbolHandle,
+    binders: &[crate::source_state::data::TypeParameter],
+    arguments: &[TypeReferenceHandle],
+    destinations: &mut Vec<(ExpressionHandle, TypeReferenceHandle, SymbolHandle)>,
+) -> Result<(), Diagnostic> {
+    if binders.len() != arguments.len() {
+        return Ok(());
+    }
+    let mut substitutions = Vec::with_capacity(binders.len());
+    for (binder, &argument) in binders.iter().zip(arguments) {
+        land_const_binder_argument(
+            program,
+            owner,
+            binder,
+            argument,
+            &substitutions,
+            destinations,
+        )?;
+        substitutions.push((binder.symbol, argument));
+    }
+    Ok(())
+}
+
 fn collect_call_destinations(
     program: &TypedTrees,
     target_symbol: SymbolHandle,
@@ -584,10 +839,13 @@ fn collect_call_destinations(
     {
         return;
     }
-    if !arguments
+    let has_runtime_target = arguments
         .iter()
-        .any(|argument| needs_destination(program, *argument))
-    {
+        .any(|argument| needs_destination(program, *argument));
+    let has_static_const_target = static_arguments
+        .iter()
+        .any(|argument| type_argument_needs_destination(program, argument.type_reference));
+    if !has_runtime_target && !has_static_const_target {
         return;
     }
     calls.push(ConstructionCall {

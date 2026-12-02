@@ -87,7 +87,6 @@ impl TerminalExecution<'_> {
             if scalar_array_leaf_shape(self.structural_types().values(), parameter.structural_type)
                 .is_some()
                 && parameter.access == StructuralAccess::Owned
-                && parameter.projected_qualifications.is_empty()
             {
                 let value = self.prepare_scalar_array_argument(machine, parameter, argument)?;
                 scalar_arrays.publish(parameter.place, value)?;

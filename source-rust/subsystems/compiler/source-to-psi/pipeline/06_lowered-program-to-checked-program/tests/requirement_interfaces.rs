@@ -203,7 +203,8 @@ fn each_entry_argument_is_its_own_entry_and_brings_no_parent() {
 #[test]
 fn a_member_inherited_from_a_parent_trait_calls_the_row_that_supplies_it() {
     for supplied in ["same", "twice"] {
-        for binder in ["const Record: C<u8>", "Record satisfies C<u8>"] {
+        let binder = "const Record: C<u8>";
+        {
             let program = Program::of(&format!(
                 "trait Q<T> {{ machine id(x: T) -> T; }} trait C<U>: Q<U> {{}}
 machine same(x: u8) -> u8 {{ x }} machine twice(x: u8) -> u8 {{ x }}

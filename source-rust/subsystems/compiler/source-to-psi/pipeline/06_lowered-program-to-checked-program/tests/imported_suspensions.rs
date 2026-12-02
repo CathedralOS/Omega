@@ -17,8 +17,8 @@ mod program;
 use program::{Program, returned};
 use terminal_psi::{OperationKind, TerminalMachine};
 
-const BOUND: &str = "let v: bool = suspend |kit|::ready(x); transition v";
-const DIRECT: &str = "transition suspend |kit|::ready(x)";
+const BOUND: &str = "let v: bool = suspends? |kit|::ready(x); transition v";
+const DIRECT: &str = "transition suspends? |kit|::ready(x)";
 
 fn files<'a>(kit: &'a str, other: &'a str, main: &'a str) -> [(&'a str, &'a str); 3] {
     [
@@ -115,8 +115,8 @@ machine choose(x: i32) -> i32 suspends? {{
 #[test]
 fn a_value_read_from_another_file_keeps_that_files_type() {
     for subject in [
-        "let v: bool = suspend ready(x); transition v",
-        "transition suspend ready(x)",
+        "let v: bool = suspends? ready(x); transition v",
+        "transition suspends? ready(x)",
     ] {
         let main = choose(subject);
         for value in ["7", "8"] {

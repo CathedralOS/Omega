@@ -919,10 +919,15 @@ impl<'input> Arguments<'input> {
         let literal = program
             .materialize_canonical_const_value(base_carrier, &value)
             .ok_or("the evaluated argument does not have its declared carrier")?;
-        program
-            .expression_table
-            .set_constructed_value_type_reference(job.expression, base_carrier);
-        constant_arguments::settle_const_argument(program, job.argument, literal)
+        constant_arguments::settle_const_argument(program, job.argument, literal)?;
+        if let TypeReferenceNode::ConstExpression(settled) =
+            *program.type_reference_table.type_reference(job.argument)
+        {
+            program
+                .expression_table
+                .set_constructed_value_type_reference(settled, base_carrier);
+        }
+        Ok(())
     }
 }
 
