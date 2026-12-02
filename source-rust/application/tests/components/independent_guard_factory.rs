@@ -9,7 +9,7 @@ use terminal_semantics::synchronization::{ProgressFailure, ProgressScope};
 
 const FACTORY: &str = r#"public data Lock { held: AtomicU32; }
 
-machine acquire(lock: @Lock) {
+machine acquire(lock: @Lock) terminates? {
     let prior: u32 = lock.held.swap(1, ReceivePublish);
     transition prior == 1 {
         true -> acquire(lock),
@@ -26,11 +26,11 @@ machine unlock<'storage>(guard: Guard<'storage>) {
 }
 
 public boundary trait Protect {
-    machine hold_guard<'storage>(lock: @'storage Lock, home: @'storage Lock) -> Guard<'storage> reaches none;
+    machine hold_guard<'storage>(lock: @'storage Lock, home: @'storage Lock) -> Guard<'storage> terminates? reaches none;
 }
 
 public GuardedPair satisfies Protect {
-    machine hold_guard<'storage>(lock: @'storage Lock, home: @'storage Lock) -> Guard<'storage> {
+    machine hold_guard<'storage>(lock: @'storage Lock, home: @'storage Lock) -> Guard<'storage> terminates? {
         acquire(lock);
         Guard { lock: home }
     }
@@ -39,9 +39,9 @@ public GuardedPair satisfies Protect {
 
 const CALLER: &str = r#"use {signals}/main.omg as locks;
 
-machine main() reaches |locks|::Protect { work(); }
+machine main() reaches |locks|::Protect terminates? { work(); }
 
-machine work() reaches |locks|::Protect {
+machine work() reaches |locks|::Protect terminates? {
     let mutable first: |locks|::Lock;
     let mutable second: |locks|::Lock;
     let outer: |locks|::Guard = |locks|::Protect::hold_guard(@first, @first);

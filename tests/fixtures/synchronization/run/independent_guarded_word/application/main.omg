@@ -1,16 +1,16 @@
 use {signals}/main.omg as signals;
 
-machine wait(signal: @|signals|::Signal) {
+machine wait(signal: @|signals|::Signal) terminates? {
     let sampled: u32 = signal.word.load(Receive);
     transition sampled == 1 { true -> wait(signal), _ -> done() }
     machine done() {}
 }
 
-public machine work(input: u32) reaches |signals|::Clear {
+public machine work(input: u32) reaches |signals|::Clear terminates? {
     let mutable signal: |signals|::Signal;
     signal.word.store(input, Publish);
     |signals|::Clear::normalize(@signal, input);
     wait(@signal);
 }
 
-machine main() reaches |signals|::Clear { work(1); }
+machine main() reaches |signals|::Clear terminates? { work(1); }

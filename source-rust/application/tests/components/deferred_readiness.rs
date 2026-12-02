@@ -66,7 +66,7 @@ public boundary trait Gate {{
     machine ready({params}) reaches none suspends?;
     machine observe(s: @|signals|::Signal) reaches none;
 }}
-public machine work() reaches |signals|::Wait + Gate suspends? {{
+public machine work() reaches |signals|::Wait + Gate terminates? suspends? {{
     let mutable signal: |signals|::Signal;
     signal.word.store({value}, Publish);
     {lends_before}
@@ -79,13 +79,13 @@ machine main() {{}}"
     });
     // An entry replay still sees the held arm. Only the other arm can reach this park.
     let pruned = r"use {signals}/main.omg as signals;
-public boundary trait Gate { machine ready() reaches none suspends; }
-public machine work(choose: bool) reaches |signals|::Wait + Gate suspends {
+public boundary trait Gate { machine ready() reaches none suspends?; }
+public machine work(choose: bool) reaches |signals|::Wait + Gate terminates? suspends? {
     match choose {
         true -> {
             let mutable signal: |signals|::Signal;
             signal.word.store(0, Publish);
-            suspend Gate::ready();
+            suspends? Gate::ready();
             |signals|::Wait::until_clear(@signal);
         },
         false -> {

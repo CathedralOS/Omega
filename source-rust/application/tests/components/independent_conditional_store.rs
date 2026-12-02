@@ -61,7 +61,11 @@ fn the_callers_selector_and_actual_words_determine_progress() {
                 .replace("@right, choose", &format!("{actual}, choose"))
                 .replace("work(7)", &format!("work({entry_argument})"));
             if !requirement.is_empty() {
-                source = source.replacen("{", &format!("requires {requirement} {{"), 1);
+                source = source.replacen(
+                    "reaches |signals|::Clear terminates? {",
+                    &format!("reaches |signals|::Clear requires {requirement} terminates? {{"),
+                    1,
+                );
             }
             let app = scratch.path().join("application");
             project::write(&app, &[("main.omg", &source)]);
