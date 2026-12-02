@@ -270,7 +270,7 @@ machine rewrite_inst_uses(ir: @mutable |fir|::FlatIR, alias: @[u16; 512], start_
 public machine opt_pass_cfg_cleanup(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats) terminates? {
     let mutable is_const: [u8; 512];
     let mutable cval: [u64; 512];
-    let mutable reached: [u8; 32];
+    let mutable reached: [u8; 128];
     seed_consts(ir, @mutable is_const, @mutable cval, 1);
     fold_branches(ir, @is_const, @cval, stats, 1);
     reached[1] = 1;
@@ -342,35 +342,35 @@ public machine opt_pass_cfg_cleanup(ir: @mutable |fir|::FlatIR, stats: @mutable 
     requires v < 512 terminates? {
         cv[v]
     }
-    machine mark_reach_rounds(ir: @|fir|::FlatIR, reached: @mutable [u8; 32], round: u64) terminates? {
-        transition round < 32 {
+    machine mark_reach_rounds(ir: @|fir|::FlatIR, reached: @mutable [u8; 128], round: u64) terminates? {
+        transition round < 128 {
             true -> walk_blks_r(ir, reached, 1, false, round),
             _ -> {}
         }
     }
-    machine walk_blks_r(ir: @|fir|::FlatIR, reached: @mutable [u8; 32], b: u64, chg: bool, round: u64)
-    requires round < 32 terminates? {
+    machine walk_blks_r(ir: @|fir|::FlatIR, reached: @mutable [u8; 128], b: u64, chg: bool, round: u64)
+    requires round < 128 terminates? {
         transition {
-            b <= ir.block_count && b < 32 -> step_br(ir, reached, b, chg, round),
+            b <= ir.block_count && b < 64 -> step_br(ir, reached, b, chg, round),
             chg -> mark_reach_rounds(ir, reached, round + 1),
             _ -> {}
         }
     }
-    machine step_br(ir: @|fir|::FlatIR, reached: @mutable [u8; 32], b: u64, chg: bool, round: u64)
-    requires b < 32, round < 32 terminates? {
+    machine step_br(ir: @|fir|::FlatIR, reached: @mutable [u8; 128], b: u64, chg: bool, round: u64)
+    requires b < 64, round < 128 terminates? {
         let nchg: bool = match reached[b] != 0 {
             true -> prop_blk_succs(ir, reached, ir.blocks[b].term_inst),
             _ -> false
         };
         transition { _ -> walk_blks_r(ir, reached, b + 1, chg || nchg, round) }
     }
-    machine prop_blk_succs(ir: @|fir|::FlatIR, reached: @mutable [u8; 32], tidx: u64) -> bool terminates? {
+    machine prop_blk_succs(ir: @|fir|::FlatIR, reached: @mutable [u8; 128], tidx: u64) -> bool terminates? {
         transition tidx > 0 && tidx < 512 {
             true -> do_ps(ir, reached, tidx),
             _ -> false
         }
     }
-    machine do_ps(ir: @|fir|::FlatIR, reached: @mutable [u8; 32], tidx: u64) -> bool
+    machine do_ps(ir: @|fir|::FlatIR, reached: @mutable [u8; 128], tidx: u64) -> bool
     requires tidx < 512 terminates? {
         let t: |fir|::Inst = ir.insts[tidx];
         transition t.op {
@@ -379,31 +379,31 @@ public machine opt_pass_cfg_cleanup(ir: @mutable |fir|::FlatIR, stats: @mutable 
             _  -> false
         }
     }
-    machine mark_two(reached: @mutable [u8; 32], a: u64, b: u64) -> bool terminates? {
+    machine mark_two(reached: @mutable [u8; 128], a: u64, b: u64) -> bool terminates? {
         let c1: bool = mark_one(reached, a);
         let c2: bool = mark_one(reached, b);
         c1 || c2
     }
-    machine mark_one(reached: @mutable [u8; 32], b: u64) -> bool terminates? {
-        transition b > 0 && b < 32 {
+    machine mark_one(reached: @mutable [u8; 128], b: u64) -> bool terminates? {
+        transition b > 0 && b < 128 {
             true -> set_r(reached, b),
             _ -> false
         }
     }
-    machine set_r(reached: @mutable [u8; 32], b: u64) -> bool
-    requires b < 32 terminates? {
+    machine set_r(reached: @mutable [u8; 128], b: u64) -> bool
+    requires b < 128 terminates? {
         let prev: u8 = reached[b];
         reached[b] = 1;
         prev == 0
     }
-    machine clean_unreachable_blks(ir: @mutable |fir|::FlatIR, reached: @[u8; 32], stats: @mutable PsiOptStats, b: u64) terminates? {
-        transition b <= ir.block_count && b < 32 {
+    machine clean_unreachable_blks(ir: @mutable |fir|::FlatIR, reached: @[u8; 128], stats: @mutable PsiOptStats, b: u64) terminates? {
+        transition b <= ir.block_count && b < 64 {
             true -> step_cu(ir, reached, stats, b),
             _ -> {}
         }
     }
-    machine step_cu(ir: @mutable |fir|::FlatIR, reached: @[u8; 32], stats: @mutable PsiOptStats, b: u64)
-    requires b < 32 terminates? {
+    machine step_cu(ir: @mutable |fir|::FlatIR, reached: @[u8; 128], stats: @mutable PsiOptStats, b: u64)
+    requires b < 64 terminates? {
         let blk: |fir|::Block = ir.blocks[b];
         match reached[b] == 0 {
             true -> nop_blk(ir, blk, stats),
@@ -578,13 +578,13 @@ public machine opt_pass_copy_prop(ir: @mutable |fir|::FlatIR, stats: @mutable Ps
         transition { _ -> clear_pv(pv, i + 1) }
     }
     machine walk_blks(ir: @|fir|::FlatIR, alias: @mutable [u16; 512], pv: @mutable [u16; 128], any_a: @mutable bool, b: u64) terminates? {
-        transition b <= ir.block_count && b < 32 {
+        transition b <= ir.block_count && b < 64 {
             true -> step_b(ir, alias, pv, any_a, b),
             _ -> {}
         }
     }
     machine step_b(ir: @|fir|::FlatIR, alias: @mutable [u16; 512], pv: @mutable [u16; 128], any_a: @mutable bool, b: u64)
-    requires b < 32 terminates? {
+    requires b < 64 terminates? {
         clear_pv(pv, 0);
         let blk: |fir|::Block = ir.blocks[b];
         let ok_rng: bool = blk.first_inst <= 512 && blk.inst_count <= 512 && blk.first_inst + blk.inst_count <= 512;
@@ -667,13 +667,13 @@ public machine opt_pass_gvn(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptSt
     };
 
     machine walk_blks(ir: @mutable |fir|::FlatIR, alias: @mutable [u16; 512], tbl: @mutable GvnTable, any_e: @mutable bool, stats: @mutable PsiOptStats, b: u64) terminates? {
-        transition b <= ir.block_count && b < 32 {
+        transition b <= ir.block_count && b < 64 {
             true -> step_b(ir, alias, tbl, any_e, stats, b),
             _ -> {}
         }
     }
     machine step_b(ir: @mutable |fir|::FlatIR, alias: @mutable [u16; 512], tbl: @mutable GvnTable, any_e: @mutable bool, stats: @mutable PsiOptStats, b: u64)
-    requires b < 32 terminates? {
+    requires b < 64 terminates? {
         tbl.count = 0;
         let blk: |fir|::Block = ir.blocks[b];
         let ok_rng: bool = blk.first_inst <= 512 && blk.inst_count <= 512 && blk.first_inst + blk.inst_count <= 512;

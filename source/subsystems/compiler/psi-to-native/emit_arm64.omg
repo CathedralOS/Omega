@@ -1523,7 +1523,7 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
         }
     }
     machine emit_jmp(cur_blk: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
-        transition cur_blk < 32 && inst.arg0 == cur_blk + 1 {
+        transition cur_blk < 128 && inst.arg0 == cur_blk + 1 {
             true -> true, // 0-byte fallthrough!
             _ -> do_j(inst.arg0, out)
         }
@@ -1558,8 +1558,8 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
         }
         machine emit_bcond_targets(cur_blk: u64, cond: u32, t_blk: u64, f_blk: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
             transition {
-                cur_blk < 32 && f_blk == cur_blk + 1 -> emit_bcond_one(cond, t_blk, out),
-                cur_blk < 32 && t_blk == cur_blk + 1 -> emit_bcond_one(cond ^ 1, f_blk, out),
+                cur_blk < 128 && f_blk == cur_blk + 1 -> emit_bcond_one(cond, t_blk, out),
+                cur_blk < 128 && t_blk == cur_blk + 1 -> emit_bcond_one(cond ^ 1, f_blk, out),
                 _ -> (emit_bcond_one(cond, t_blk, out) && emit_b_one(f_blk, out))
             }
         }
@@ -1577,7 +1577,7 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             let ok0: bool = match cr != |ra|::REG_NONE { true -> true, _ -> a64_load_val_gpr(ir, plan, pc, cv, REG_X16, out) };
             let p_t: u64 = out.len;
             let ok1: bool = ok0 && push_a64_fixup(out, FIXUP_A64_B19, p_t, t_blk) && emit_word(out, enc_cbnz(r, 0));
-            ok1 && match cur_blk < 32 && f_blk == cur_blk + 1 { true -> true, _ -> emit_b_one(f_blk, out) }
+            ok1 && match cur_blk < 128 && f_blk == cur_blk + 1 { true -> true, _ -> emit_b_one(f_blk, out) }
         }
     }
     machine emit_call(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
@@ -2045,13 +2045,13 @@ requires fidx < 2048 terminates? {
         true
     }
     machine patch_b26_blk(out: @mutable |emit|::OutputBuffer, p: u64, tid: u64) -> bool terminates? {
-        transition tid > 0 && tid < 32 && p <= 65532 {
+        transition tid > 0 && tid < 128 && p <= 65532 {
             true -> do_b26_blk(out, p, tid),
             _ -> false
         }
     }
     machine do_b26_blk(out: @mutable |emit|::OutputBuffer, p: u64, tid: u64) -> bool
-    requires tid < 32, p <= 65532 terminates? {
+    requires tid < 128, p <= 65532 terminates? {
         let tgt: u64 = out.block_offsets[tid];
         do_b26(out, p, tgt)
     }
@@ -2074,13 +2074,13 @@ requires fidx < 2048 terminates? {
         do_b26(out, p, tgt)
     }
     machine patch_b19_blk(out: @mutable |emit|::OutputBuffer, p: u64, tid: u64) -> bool terminates? {
-        transition tid > 0 && tid < 32 && p <= 65532 {
+        transition tid > 0 && tid < 128 && p <= 65532 {
             true -> do_b19_blk(out, p, tid),
             _ -> false
         }
     }
     machine do_b19_blk(out: @mutable |emit|::OutputBuffer, p: u64, tid: u64) -> bool
-    requires tid < 32, p <= 65532 terminates? {
+    requires tid < 128, p <= 65532 terminates? {
         let tgt: u64 = out.block_offsets[tid];
         do_b19(out, p, tgt)
     }
@@ -2312,13 +2312,13 @@ public machine emit_arm64_append(
         }
     }
     machine walk_blocks(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, cs_base: u64, abi: u8, bi: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
-        transition bi <= ir.block_count && bi < 32 {
+        transition bi <= ir.block_count && bi < 64 {
             true -> step_blk(prog, ir, plan, cs_base, abi, bi, out),
             _ -> finish_fn(out)
         }
     }
     machine step_blk(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, cs_base: u64, abi: u8, bi: u64, out: @mutable |emit|::OutputBuffer) -> bool
-    requires bi < 32 terminates? {
+    requires bi < 64 terminates? {
         out.block_offsets[bi] = out.len;
         let b: |fir|::Block = ir.blocks[bi];
         let fi: u64 = match b.first_inst <= 512 { true -> b.first_inst, _ -> 512 };
@@ -2470,7 +2470,7 @@ public machine emit_arm64_append_debug(
         bi: u64,
         cur: |ud|::LineCursor
     ) -> bool terminates? {
-        transition bi <= ir.block_count && bi < 32 {
+        transition bi <= ir.block_count && bi < 64 {
             true -> step_blk(src, ts, prog, ir, file_id, out, lm, bi, cur),
             _ -> true
         }
@@ -2487,7 +2487,7 @@ public machine emit_arm64_append_debug(
         bi: u64,
         cur: |ud|::LineCursor
     ) -> bool
-    requires bi < 32 terminates? {
+    requires bi < 64 terminates? {
         let b: |fir|::Block = ir.blocks[bi];
         let byte_pos: u64 = find_bp(ts, prog, ir, b.first_inst, b.inst_count);
         let next_cur: |ud|::LineCursor = |ud|::line_cursor_advance(src, cur, byte_pos);
