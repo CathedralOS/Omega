@@ -56,6 +56,12 @@ impl<'t> Program<'t> {
             read,
             &self.captures,
             |place| place.result.is_some_and(|held| self.is_borrowed_view(held)),
+            |actual| {
+                matches!(actual.result, Some(ValueType::Record(record, _, regions))
+                if regions == crate::body::Regions::NONE
+                    && self.records.get(record).is_some_and(|record| record.is_copyable())
+                    && !actual.result.is_some_and(|ty| self.is_borrowed_view(ty)))
+            },
             |slot| {
                 slots
                     .get(slot)

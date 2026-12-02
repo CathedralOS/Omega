@@ -259,6 +259,7 @@ fn saved_subject_reads_keep_loan_provenance_without_replaying_selectors() {
         &captures,
         |_| false,
         |_| false,
+        |_| false,
         |_, _| None,
     )
     .unwrap_err();
@@ -274,6 +275,7 @@ fn saved_subject_reads_keep_loan_provenance_without_replaying_selectors() {
             &captures,
             |_| false,
             |_| false,
+            |_| false,
             |_, _| None
         )
         .is_ok()
@@ -285,6 +287,7 @@ fn saved_subject_reads_keep_loan_provenance_without_replaying_selectors() {
             &captures,
             |_| false,
             |_| false,
+            |_| false,
             |_, _| None
         )
         .is_ok()
@@ -293,6 +296,7 @@ fn saved_subject_reads_keep_loan_provenance_without_replaying_selectors() {
         id,
         &[borrow(slot(0)), payload(foreign)],
         &captures,
+        |_| false,
         |_| false,
         |_| false,
         |_, _| None,
@@ -306,6 +310,7 @@ fn saved_subject_reads_keep_loan_provenance_without_replaying_selectors() {
             &captures,
             |_| false,
             |_| false,
+            |_| false,
             |_, _| None
         )
         .is_err()
@@ -315,6 +320,7 @@ fn saved_subject_reads_keep_loan_provenance_without_replaying_selectors() {
             id,
             &[borrow(slot(2)), payload(capture)],
             &[(capture, saved(capture))],
+            |_| false,
             |_| false,
             |_| false,
             |_, _| None
@@ -368,6 +374,7 @@ fn lent_storage_is_judged_by_field_path_and_access() {
             id,
             arguments,
             &[],
+            |_| false,
             |_| false,
             |_| shared,
             |_, field| StructuralFieldId::new(u64::try_from(field).ok()? + 1),
