@@ -126,6 +126,40 @@ impl crate::Bindings for AtEntry<'_, '_> {
         if captured && !self.over_shared_inputs {
             return self.observation(actual, ty);
         }
+        // A computed selector can resolve to a fixed field even when the body
+        // never loads it. A shared input keeps that field's value throughout
+        // the invocation, the same observation as a literal field clause.
+        if !captured
+            && terminal_psi::StructuralParameterDeclaration::find_by_place(
+                &self.storage.lowered.structural_parameters,
+                root,
+            )
+            .is_some_and(|formal| formal.access == StructuralAccess::SharedBorrow)
+            && actual.root == input.root
+            && !actual.segments.contains(&Segment::Referent)
+            && let Some(fixed) = actual
+                .segments
+                .iter()
+                .map(super::call_observations::canonical_segment)
+                .collect::<Option<Vec<_>>>()
+            && matches!(self.storage.shape(&actual, Construct::Machine)
+                .map_err(crate::Unbound::Refused)?, Shape::Scalar(declared) if declared == ty)
+        {
+            return Ok(match ty {
+                ScalarType::Integer(integer) => {
+                    ScalarTerm::integer_field_path(root, fixed, integer)
+                }
+                ScalarType::Boolean => ScalarTerm::boolean_field_path(root, fixed),
+                ScalarType::IeeeFloat(format) => {
+                    ScalarTerm::ieee_float_field_path(root, fixed, format)
+                }
+                ScalarType::Callable(_) => {
+                    return Err(crate::Unbound::Unsupported(
+                        "a callable value has no scalar field observation",
+                    ));
+                }
+            });
+        }
         // A cell no operation captures still names the input's entry
         // contents, with its selectors stated over this machine's values,
         // the form a call gives the same cell (`AtCall::structural_read`).

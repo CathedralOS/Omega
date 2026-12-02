@@ -81,13 +81,15 @@ fn a_closed_selector_in_a_predicate_names_the_same_fixed_cell() {
     let clause = "machine bit(cells: @[i32; 4], i: u64) -> bool
 requires i < 4
 { cells[i] >= 0 && cells[i] <= 1 }";
-    let program = |selected| format!(
-        "{clause}
+    let program = |selected| {
+        format!(
+            "{clause}
 machine selected(cells: @[i32; 4])
 requires bit(cells, 4u64 - 1u64 - 1u64)
 ensures cells[{selected}] >= 0 && cells[{selected}] <= 1
 {{}}"
-    );
+        )
+    };
     accepted(&program(2));
     let wrong_cell = rejected(&program(3));
     assert!(unproved(&wrong_cell), "{wrong_cell}");
