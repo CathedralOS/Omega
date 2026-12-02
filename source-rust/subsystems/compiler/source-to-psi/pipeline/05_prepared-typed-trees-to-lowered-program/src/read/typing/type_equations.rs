@@ -95,6 +95,13 @@ impl Program<'_> {
                     TypeReferenceNode::Named { .. } | TypeReferenceNode::Generic { .. } => {
                         Some(source.type_identity(typed))
                     }
+                    TypeReferenceNode::Reference {
+                        lifetime: Some(_), ..
+                    } => source.scope.type_identity_in_region_scope(
+                        typed,
+                        source.reference,
+                        self.lifetime_owner,
+                    ),
                     // The type identity includes the elements, extents and
                     // qualifications. Borrowed types also need their lifetimes.
                     _ if source.scope.admits_argument(typed, source.reference) => source
@@ -114,7 +121,15 @@ impl Program<'_> {
                 self.source_scope = previous;
                 // Storage identities erase lifetimes. A formed occurrence
                 // that carries one needs a separate lifetime equation.
-                if formed?.regions() != crate::body::Regions::NONE {
+                if formed?.regions() != crate::body::Regions::NONE
+                    && !matches!(
+                        typed.type_reference_table.type_reference(source.reference),
+                        TypeReferenceNode::Reference {
+                            lifetime: Some(_),
+                            ..
+                        }
+                    )
+                {
                     return Ok(None);
                 }
             }

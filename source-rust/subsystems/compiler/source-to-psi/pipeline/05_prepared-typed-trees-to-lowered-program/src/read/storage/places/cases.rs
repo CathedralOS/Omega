@@ -71,6 +71,7 @@ impl Program<'_> {
         source: SourceOrigin,
     ) -> Checked<Expression> {
         let subject = self.expression(id, slots, subject, None)?;
+        let subject = self.observed(id, subject, None)?;
         let Some(record) = self.opened(id, subject.result, Access::Read)? else {
             return Err(refuse_at(
                 id,

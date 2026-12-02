@@ -545,26 +545,51 @@ fn saved_case_predicate_survives_separate_consumption() {
 
     let positive = publish("local", "product.psi");
     assert!(positive.status.success(), "{positive:?}");
-    let run = std::process::Command::new(env!("CARGO_BIN_EXE_omega"))
-        .current_dir(consumer.path())
-        .env("OMEGA_LIBRARY_ROOT", consumer.path().join("absent-library"))
-        .args(["run", "--target", "linux_x86_64", "product.psi"])
-        .stdin(std::process::Stdio::null())
-        .output()
+    let report = String::from_utf8(positive.stdout).unwrap();
+    let manifest = report
+        .lines()
+        .find_map(|line| line.strip_prefix("Psi manifest "))
         .unwrap();
-    assert!(run.status.success() && run.stdout.is_empty(), "{run:?}");
-    assert!(
-        String::from_utf8_lossy(&run.stderr)
-            .lines()
-            .any(|line| line == "Psi exit 0"),
-        "{run:?}"
-    );
+    for trust in [&[][..], &["--trusted-artifact", manifest][..]] {
+        let run = std::process::Command::new(env!("CARGO_BIN_EXE_omega"))
+            .current_dir(consumer.path())
+            .env("OMEGA_LIBRARY_ROOT", consumer.path().join("absent-library"))
+            .arg("run")
+            .args(trust)
+            .args(["--target", "linux_x86_64", "product.psi"])
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        assert!(run.status.success() && run.stdout.is_empty(), "{run:?}");
+        assert!(
+            String::from_utf8_lossy(&run.stderr)
+                .lines()
+                .any(|line| line == "Psi exit 0"),
+            "{run:?}"
+        );
+    }
 
     let negative = publish("invalid_local", "invalid.psi");
     let errors = String::from_utf8_lossy(&negative.stderr);
     assert!(!negative.status.success(), "{negative:?}");
     assert!(
         errors.contains("cannot prove selected case for payload access"),
+        "{errors}"
+    );
+    // The reported span must point at the payload read in the maintained twin.
+    let twin = fs::read_to_string(fixture.join("invalid_local/main.omg")).unwrap();
+    let (line, column) = twin
+        .lines()
+        .enumerate()
+        .find_map(|(line, text)| {
+            text.find("choice.amount")
+                .map(|start| (line + 1, start + "choice.".len() + 1))
+        })
+        .unwrap();
+    assert!(
+        errors
+            .lines()
+            .any(|message| message.ends_with(&format!("main.omg:{line}:{column}"))),
         "{errors}"
     );
     assert!(!consumer.path().join("invalid.psi").exists());
