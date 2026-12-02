@@ -92,10 +92,12 @@ public machine main() crashes? Trap {
     let sum: |simd|::Lanes<u8, 16> = |u8x16|::wrapping_add(@a, @b);
     let mutable out: [u8; 16];
     |u8x16|::store(@mutable out, @sum);
-    transition out[0] == 0u8 && out[1] == 44u8 && out[2] == 0u8 && out[3] == 128u8 &&
-               out[4] == 0u8 && out[5] == 255u8 && out[6] == 4u8 && out[7] == 0u8 &&
-               out[8] == 0u8 && out[9] == 1u8 && out[10] == 0u8 && out[11] == 0u8 &&
-               out[12] == 4u8 && out[13] == 255u8 && out[14] == 0u8 && out[15] == 0u8 {
+    let snapshot: [u8; 16] = out;
+    out[1] = 5u8;
+    transition out[1] == 5u8 && snapshot[0] == 0u8 && snapshot[1] == 44u8 && snapshot[2] == 0u8 && snapshot[3] == 128u8 &&
+               snapshot[4] == 0u8 && snapshot[5] == 255u8 && snapshot[6] == 4u8 && snapshot[7] == 0u8 &&
+               snapshot[8] == 0u8 && snapshot[9] == 1u8 && snapshot[10] == 0u8 && snapshot[11] == 0u8 &&
+               snapshot[12] == 4u8 && snapshot[13] == 255u8 && snapshot[14] == 0u8 && snapshot[15] == 0u8 {
         true -> done(),
         false -> wrong()
     }
