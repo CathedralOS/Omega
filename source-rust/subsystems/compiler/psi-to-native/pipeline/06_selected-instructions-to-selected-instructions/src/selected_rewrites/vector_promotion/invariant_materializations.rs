@@ -2,7 +2,8 @@ use super::*;
 
 /// Promotion can synthesize a packed mask as two integer literals and a register
 /// insert. Move the whole construction to a loop's unique entering edge. Keep
-/// instruction identities so allocation still sees the live range across calls.
+/// the construction inside loops containing calls, whose ABI may clobber every
+/// full-width vector register.
 pub(super) fn hoist(function: &mut SelectedFunction, cfg: &CfgInfo) {
     if !function.boundary_settlements.is_empty() {
         return;
@@ -21,7 +22,7 @@ pub(super) fn hoist(function: &mut SelectedFunction, cfg: &CfgInfo) {
         .max()
         .unwrap_or(0);
     for &header in cfg.rpo.iter().rev() {
-        if function.blocks[header].id == function.entry_block {
+        if function.blocks[header].id == function.entry_block || cfg.in_call_cycle[header] {
             continue;
         }
         let mut backedges = cfg.incoming_edges[header]
@@ -57,10 +58,34 @@ pub(super) fn hoist(function: &mut SelectedFunction, cfg: &CfgInfo) {
             );
         }
 
+        let mut packed_input = vec![false; register_count];
+        for &block in cfg.rpo.iter().filter(|&&b| member[b]) {
+            for inst in &function.blocks[block].instructions {
+                if matches!(
+                    inst.kind,
+                    SelectedInstructionKind::PackedFromGpr64ZeroExtend
+                        | SelectedInstructionKind::PackedFromGpr64Pair
+                ) {
+                    for operand in &inst.operands {
+                        if operand.access == RegisterOperandAccess::Use {
+                            packed_input[operand.virtual_register.0 as usize] = true;
+                        }
+                    }
+                }
+            }
+        }
         let mut available = vec![false; register_count];
         let mut moved = Vec::new();
         for &block in cfg.rpo.iter().filter(|&&b| member[b]) {
             function.blocks[block].instructions.retain(|inst| {
+                if matches!(inst.kind, SelectedInstructionKind::MaterializeI64 { .. })
+                    && !inst
+                        .operands
+                        .iter()
+                        .any(|op| packed_input[op.virtual_register.0 as usize])
+                {
+                    return true;
+                }
                 if !matches!(
                     inst.kind,
                     SelectedInstructionKind::MaterializeI64 { .. }

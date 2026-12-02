@@ -4300,3 +4300,169 @@ fn hoists_packed_literal_construction_but_keeps_loads_inside_the_loop() {
         assert_eq!(function.blocks[1].instructions, [load_inst], "{target:?}");
     }
 }
+
+#[test]
+fn repeated_address_join_forwards_only_an_unchanged_pointer() {
+    use selected_instruction_analyses::rewriting::instruction;
+    use selected_instructions::{
+        SelectedAddressBase, SelectedStructuralBinding, SelectedStructuralTransport,
+        SelectedSuccessor, SelectedSuccessorRole,
+    };
+    use semantic_vocabulary::PlaceId;
+
+    for target in [NativeTarget::linux_arm64(), NativeTarget::linux_x64()] {
+        let env = register_environment::baseline_target_register_environment(target).unwrap();
+        let keys = env.selected_keys();
+        let row = |key| env.constraint(key).unwrap();
+        let ptr_class = row(keys.copy_i64).operands[0].class;
+        let seed = VirtualRegisterId(0);
+        let changed = VirtualRegisterId(1);
+        let addr = VirtualRegisterId(2);
+        let value = VirtualRegisterId(3);
+        let place = PlaceId::new(1).unwrap();
+        let target_block = BlockId::new(2).unwrap();
+        let slot = LocalStorageSlotId::StructuralBlockParameter {
+            block: target_block,
+            place,
+        };
+        let store = |id, reg| {
+            instruction(
+                SelectedInstructionId(id),
+                SelectedInstructionKind::Store64 {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset: 0,
+                },
+                row(keys.store64.unwrap()),
+                &[reg],
+            )
+        };
+        let address = instruction(
+            SelectedInstructionId(4),
+            SelectedInstructionKind::FrameAddress {
+                slot: FrameStorageSlotId::Local(slot),
+                byte_offset: 0,
+            },
+            row(keys.frame_address.unwrap()),
+            &[addr],
+        );
+        let load = instruction(
+            SelectedInstructionId(5),
+            SelectedInstructionKind::Load64 { byte_offset: 0 },
+            row(keys.load64.unwrap()),
+            &[addr, value],
+        );
+        let jump = |id, target_idx, input: Option<VirtualRegisterId>| {
+            let bindings = input
+                .into_iter()
+                .map(|reg| SelectedStructuralBinding {
+                    semantic: operation_operands::values::AbstractStructuralBinding {
+                        parameter: place,
+                        argument: terminal_psi::StructuralArgument::whole(
+                            place,
+                            terminal_psi::StructuralAccess::SharedBorrow,
+                        ),
+                    },
+                    transport: SelectedStructuralTransport::Address {
+                        base: SelectedAddressBase::Register(reg),
+                        byte_offset: 0,
+                        byte_count: 8,
+                        destination: slot,
+                    },
+                    source_indices: Vec::new(),
+                })
+                .collect();
+            SelectedTerminator::Jump {
+                instruction: instruction(
+                    SelectedInstructionId(id),
+                    SelectedInstructionKind::Jump,
+                    row(keys.jump),
+                    &[],
+                ),
+                successor: SelectedSuccessor {
+                    role: if input.is_some() {
+                        SelectedSuccessorRole::EdgeTransferContinuation
+                    } else {
+                        SelectedSuccessorRole::Semantic
+                    },
+                    psi_edge: Some(EdgeId::new(u64::from(id)).unwrap()),
+                    block: SelectedBlockId(target_idx),
+                    source_target: target_block,
+                    bindings: Vec::new(),
+                    structural_bindings: bindings,
+                    structural_case: None,
+                    work: Vec::new(),
+                },
+            }
+        };
+        let regs = [seed, changed, addr, value]
+            .into_iter()
+            .map(|r| VirtualRegister {
+                id: r,
+                class: ptr_class,
+                scalar_type: i64_ty(),
+                origin: if r.0 < 2 {
+                    VirtualRegisterOrigin::EntryParameter {
+                        parameter_index: r.0 as usize,
+                        source_value: ValueId::new(u64::from(r.0) + 1).unwrap(),
+                    }
+                } else {
+                    VirtualRegisterOrigin::InstructionScratch {
+                        instruction: SelectedInstructionId(r.0 + 2),
+                        operand: u16::from(r == value),
+                    }
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            })
+            .collect::<Vec<_>>();
+        let bridge = |id, edge, instructions, terminator| SelectedBlock {
+            id: SelectedBlockId(id),
+            origin: SelectedBlockOrigin::EdgeTransfer {
+                edge: EdgeId::new(edge).unwrap(),
+                target: target_block,
+            },
+            instructions,
+            terminator,
+        };
+        for incoming in [value, changed] {
+            let mut f = base_function(
+                vec![SelectedLocalStorageSlot {
+                    id: slot,
+                    byte_size: 8,
+                    alignment: 8,
+                }],
+                regs.clone(),
+                Vec::new(),
+                SelectedInstructionId(9),
+                keys.return_unit,
+            );
+            f.blocks[0].terminator = jump(1, 1, None);
+            f.blocks.extend([
+                bridge(1, 1, vec![store(2, seed)], jump(3, 2, Some(seed))),
+                SelectedBlock {
+                    id: SelectedBlockId(2),
+                    origin: SelectedBlockOrigin::Source(target_block),
+                    instructions: vec![address.clone(), load.clone()],
+                    terminator: jump(6, 3, None),
+                },
+                bridge(3, 6, vec![store(7, incoming)], jump(8, 2, Some(incoming))),
+            ]);
+            let cfg = super::analyze_cfg(&f);
+            super::invariant_addresses::forward(&mut f, &cfg, row(keys.copy_i64));
+            if incoming == value {
+                assert_eq!(
+                    f.blocks[2].instructions[1].kind,
+                    SelectedInstructionKind::CopyI64
+                );
+                assert_eq!(
+                    f.blocks[2].instructions[1].operands[0].virtual_register,
+                    seed
+                );
+                assert!(f.blocks[1].instructions.is_empty() && f.blocks[3].instructions.is_empty());
+            } else {
+                assert_eq!(f.blocks[2].instructions[1], load);
+                assert_eq!(f.blocks[3].instructions, [store(7, changed)]);
+            }
+        }
+    }
+}

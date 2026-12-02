@@ -212,19 +212,21 @@ pub(super) fn forward(
         let mut pending = vec![i];
         let mut seed = None;
         let mut conflict = false;
+        let mut loop_carried = false;
         while let Some(current) = pending.pop() {
             if std::mem::replace(&mut visited[current], true) {
                 continue;
             }
             for &input in &homes[current].inputs {
                 if let Some(index) = homes.iter().position(|h| h.result == input) {
+                    loop_carried |= index == i;
                     pending.push(index);
                 } else if seed.replace(input).is_some_and(|prev| prev != input) {
                     conflict = true;
                 }
             }
         }
-        let Some(root) = seed.filter(|_| !conflict) else {
+        let Some(root) = seed.filter(|_| !conflict && loop_carried) else {
             continue;
         };
         // A root read in the cycle could itself change each time round. The
