@@ -2527,7 +2527,27 @@ impl Program<'_> {
         let ExpressionNode::Call(call) = table.expression(expression) else {
             return Err(unavailable("clause application lost its selected call"));
         };
-        let unfolded = self.unfold(id, scope, expression, call)?;
+        self.unfold_term(
+            id,
+            scope,
+            table.source_span(expression),
+            call,
+            table.expression_handles(call.arguments),
+            usage,
+        )
+    }
+
+    pub(in crate::read) fn unfold_term(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        source: source_text::SourceSpan,
+        call: &crate::source_state::expression::TableCallExpression,
+        arguments: &[ExpressionHandle],
+        usage: ClauseUse<'_>,
+    ) -> Checked<ClauseTerm> {
+        let unavailable = |what| refuse_at(id, Unserved::Contract(what));
+        let unfolded = self.unfold(id, scope, source, arguments, call)?;
         let actual_places = unfolded.actual_places;
         let remap_prop = |proposition: Proposition| -> Checked<Proposition> {
             if actual_places.is_empty() {
@@ -2610,6 +2630,13 @@ impl Program<'_> {
                 unfolded.qualifications,
             ),
             |program| {
+                if unfolded.body.is_none() {
+                    program
+                        .unfolding_calls
+                        .last_mut()
+                        .expect("active unfolding")
+                        .closed_arguments = Self::closed_unfolding_arguments(&unfolded.bound);
+                }
                 let callee = ClauseScope {
                     slots: &unfolded.callee_slots,
                     values: &[],
@@ -2635,7 +2662,7 @@ impl Program<'_> {
                             premises: program.enclosing_requires.clone(),
                             requirement: req_prop.clone(),
                             at_completion: program.clause_at_completion,
-                            source: table.try_source_span(expression),
+                            source: Some(source),
                         });
                     } else if !program.enclosing_requires.contains(&req_prop) {
                         return Err(refuse_at(
@@ -2661,9 +2688,11 @@ impl Program<'_> {
                     ClauseUse::Proposition
                         if unfolded.result.scalar() == Some(ScalarType::Boolean) =>
                     {
-                        program
-                            .clause(id, &callee, unfolded.body)
-                            .map(ClauseTerm::Proposition)
+                        match unfolded.body {
+                            Some(body) => program.clause(id, &callee, body),
+                            None => program.dispatch_proposition(id, &callee, unfolded.machine),
+                        }
+                        .map(ClauseTerm::Proposition)
                     }
                     ClauseUse::Proposition => {
                         Err(unavailable("called predicate whose result is not Boolean"))
@@ -2672,7 +2701,11 @@ impl Program<'_> {
                         let value = program.clause_term(
                             id,
                             &callee,
-                            unfolded.body,
+                            unfolded.body.ok_or_else(|| {
+                                unavailable(
+                                    "called value machine in a clause is not one expression",
+                                )
+                            })?,
                             ClauseUse::Value(Some(unfolded.result)),
                         )?;
                         // The fields or scalar expression describe the value.
@@ -2707,7 +2740,7 @@ impl Program<'_> {
         self.source_scope = saved_source_scope;
         self.scope = saved_scope;
         let (term, used) = unfolded_read?;
-        if admit_closed_callee_for_ensures {
+        if admit_closed_callee_for_ensures || unfolded.body.is_none() {
             self.machine(unfolded_machine)?;
         }
         // A scalar term still contains each used argument. Reading a
