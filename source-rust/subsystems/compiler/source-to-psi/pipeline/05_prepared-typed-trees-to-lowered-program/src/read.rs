@@ -361,6 +361,7 @@ pub(crate) struct Program<'t> {
     /// clauses are currently being read, so clause unfolding can verify
     /// called-machine preconditions.
     enclosing_requires: Vec<semantic_vocabulary::Proposition>,
+    reading_domain_memberships: Vec<crate::body::DomainInstance>,
     reading_clause_calls: Option<Vec<terminal_check_tables::program::ClauseCall>>,
     clause_at_completion: bool,
     pub(crate) clause_applications: Vec<(
@@ -774,6 +775,7 @@ impl<'t> Program<'t> {
             lifted_operations: Vec::new(),
             clause_arguments: Vec::new(),
             enclosing_requires: Vec::new(),
+            reading_domain_memberships: Vec::new(),
             reading_clause_calls: None,
             clause_at_completion: false,
             clause_applications: Vec::new(),

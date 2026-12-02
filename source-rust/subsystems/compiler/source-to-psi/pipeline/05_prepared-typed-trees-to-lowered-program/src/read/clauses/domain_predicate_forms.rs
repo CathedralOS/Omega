@@ -9,7 +9,7 @@ use crate::read::{PredicateDefinition, Program};
 use crate::source_state::data::TypeParameterKind;
 use crate::source_state::domain::{DomainDefinition, ProofFact};
 use crate::source_state::references::collect_expression_references;
-use semantic_vocabulary::{MachineId, ScalarQualificationSetId, ScalarTerm, ValueId};
+use semantic_vocabulary::{MachineId, Proposition, ScalarQualificationSetId, ScalarTerm, ValueId};
 use terminal_check_tables::Checked;
 use terminal_psi::{MathematicalPredicateBody, ValueDeclaration};
 
@@ -44,13 +44,15 @@ impl Program<'_> {
         !facts.is_empty()
             && facts
                 .iter()
-                .all(|fact| matches!(fact, ProofFact::Expression(_)))
+                .all(|fact| matches!(fact, ProofFact::Expression(_) | ProofFact::Membership(_)))
             && (width_carrier
                 || facts.iter().any(|fact| {
-                    let ProofFact::Expression(expression) = fact else {
-                        return false;
+                    let expression = match fact {
+                        ProofFact::Expression(expression) => *expression,
+                        ProofFact::Membership(membership) => membership.value,
+                        _ => return false,
                     };
-                    let reads = collect_expression_references(typed, *expression);
+                    let reads = collect_expression_references(typed, expression);
                     binders
                         .iter()
                         .any(|binder| reads.symbols.contains(&binder.symbol))
@@ -448,10 +450,20 @@ impl Program<'_> {
         let read = self.with_subject_clause_calls(id, subject_params, |program| {
             let mut clauses = Vec::new();
             for fact in typed.proof_facts.span_or_empty(domain.facts) {
-                let expression = program.fact(id, fact)?;
-                let clause = program.clause(id, &scope, expression).map_err(|refusal| {
-                    program.read_failure_at(refusal, domain.symbol, "the domain predicate")
-                })?;
+                let clause = match fact {
+                    crate::source_state::domain::ProofFact::Membership(membership) => program
+                        .runtime_membership_clause(id, &scope, membership)
+                        .map_err(|refusal| {
+                            program.read_failure_at(refusal, domain.symbol, "the domain predicate")
+                        })?
+                        .map_or(Proposition::Truth, |(clause, _)| clause),
+                    _ => {
+                        let expression = program.fact(id, fact)?;
+                        program.clause(id, &scope, expression).map_err(|refusal| {
+                            program.read_failure_at(refusal, domain.symbol, "the domain predicate")
+                        })?
+                    }
+                };
                 program.enclosing_requires.push(clause.clone());
                 clauses.push(clause);
             }

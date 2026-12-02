@@ -58,12 +58,20 @@ use crate::read::contracts::{ClauseScope, DataSubject, ResultTerm};
 use crate::read::{Program, Slot};
 use crate::{ClauseText, Unserved};
 
+/// One authored clause of a declared domain: either an ordinary Boolean
+/// expression or a membership test (`self.field in D`) over a subexpression.
+#[derive(Clone, Copy)]
+enum PredicateFact<'t> {
+    Expression(ExpressionHandle),
+    Membership(&'t crate::source_state::domain::ProofMembershipFact),
+}
+
 /// One predicate of a declared domain: the symbol its `self` resolved to
-/// and the clause's expression.
+/// and the clause's expression or membership fact.
 struct Predicate<'t> {
     instance: crate::body::DomainInstance,
     domain: &'t crate::source_state::domain::DomainDefinition,
-    expression: ExpressionHandle,
+    fact: PredicateFact<'t>,
 }
 
 impl<'t> Program<'t> {
@@ -389,19 +397,55 @@ impl<'t> Program<'t> {
         let parent = crate::source_state::domain::refinement_parent(self.typed, definition);
         visiting.push(domain);
         for fact in facts {
-            if let ProofFact::Membership(member) = fact
-                && crate::source_state::domain::domain_subject_reference(
+            if let ProofFact::Membership(member) = fact {
+                if crate::source_state::domain::domain_subject_reference(
                     self.typed,
                     definition,
                     member.value,
-                )
-            {
-                // A written refinement already carries its parent in the type.
-                // A predicate `self in D` must prove D's complete theory on the
-                // same value, including any parent of that tested domain.
-                if !nested && parent == Some(member) {
+                ) {
+                    // A written refinement already carries its parent in the type.
+                    // A predicate `self in D` must prove D's complete theory on the
+                    // same value, including any parent of that tested domain.
+                    if !nested && parent == Some(member) {
+                        continue;
+                    }
+                    let required = crate::body::DomainInstance {
+                        declaration: member.domain_symbol,
+                        identity: member.semantic_domain,
+                    };
+                    let theory = self.domain_theory(id, required)?;
+                    if theory.requires_result_membership()
+                        || !theory.has_complete_predicate_theory()
+                    {
+                        return Err(refuse_at(
+                            id,
+                            Unserved::Contract(
+                                "subject membership needs its published domain evidence",
+                            ),
+                        ));
+                    }
+                    let subject = self
+                        .typed
+                        .package_qualified_type_identity(definition.target_type);
+                    if self.typed.type_identity_text(subject).is_none()
+                        || subject
+                            != self
+                                .typed
+                                .package_qualified_type_identity(theory.target_type)
+                    {
+                        return Err(refuse_at(
+                            id,
+                            Unserved::Contract(
+                                "subject membership requires the same declared carrier",
+                            ),
+                        ));
+                    }
+                    self.collect_predicates(id, required, true, visiting, expanded, predicates)?;
                     continue;
                 }
+                self.typed
+                    .validate_runtime_membership_application(member, &[], &[])
+                    .map_err(|what| refuse_at(id, Unserved::Contract(what)))?;
                 let required = crate::body::DomainInstance {
                     declaration: member.domain_symbol,
                     identity: member.semantic_domain,
@@ -411,25 +455,15 @@ impl<'t> Program<'t> {
                     return Err(refuse_at(
                         id,
                         Unserved::Contract(
-                            "subject membership needs its published domain evidence",
+                            "membership in a domain predicate needs its published domain evidence",
                         ),
                     ));
                 }
-                let subject = self
-                    .typed
-                    .package_qualified_type_identity(definition.target_type);
-                if self.typed.type_identity_text(subject).is_none()
-                    || subject
-                        != self
-                            .typed
-                            .package_qualified_type_identity(theory.target_type)
-                {
-                    return Err(refuse_at(
-                        id,
-                        Unserved::Contract("subject membership requires the same declared carrier"),
-                    ));
-                }
-                self.collect_predicates(id, required, true, visiting, expanded, predicates)?;
+                predicates.push(Predicate {
+                    instance: domain,
+                    domain: definition,
+                    fact: PredicateFact::Membership(member),
+                });
                 continue;
             }
             let expression = self.fact(id, fact)?;
@@ -437,7 +471,7 @@ impl<'t> Program<'t> {
                 predicates.push(Predicate {
                     instance: domain,
                     domain: definition,
-                    expression,
+                    fact: PredicateFact::Expression(expression),
                 });
             }
         }
@@ -528,6 +562,88 @@ impl<'t> Program<'t> {
         })
     }
 
+    /// Read one domain predicate fact (expression or subexpression membership)
+    /// in `scope`, guarding against recursive domain membership cycles.
+    fn read_predicate_fact(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        predicate: &Predicate<'t>,
+    ) -> Checked<Option<Proposition>> {
+        match predicate.fact {
+            PredicateFact::Expression(expression) => self
+                .clause(id, scope, expression)
+                .map(Some)
+                .map_err(|refusal| {
+                    self.read_failure_at(refusal, predicate.domain.symbol, "the domain predicate")
+                }),
+            PredicateFact::Membership(membership) => {
+                let target = crate::body::DomainInstance {
+                    declaration: membership.domain_symbol,
+                    identity: membership.semantic_domain,
+                };
+                if predicate.instance == target
+                    || self
+                        .reading_domain_memberships
+                        .contains(&predicate.instance)
+                    || self.reading_domain_memberships.contains(&target)
+                {
+                    return Err(refuse_at(
+                        id,
+                        Unserved::Contract("recursive membership in a domain predicate"),
+                    ));
+                }
+                self.reading_domain_memberships.push(predicate.instance);
+                let result = self.runtime_membership_clause(id, scope, membership);
+                self.reading_domain_memberships.pop();
+                result
+                    .map(|clause| clause.map(|(clause, _)| clause))
+                    .map_err(|refusal| {
+                        self.read_failure_at(
+                            refusal,
+                            predicate.domain.symbol,
+                            "the domain predicate",
+                        )
+                    })
+            }
+        }
+    }
+
+    fn predicate_subject_text(
+        &self,
+        slots: &[Slot],
+        position: usize,
+        fact: PredicateFact<'t>,
+    ) -> ClauseText {
+        match fact {
+            PredicateFact::Expression(expression) => self.subject_text(slots, position, expression),
+            PredicateFact::Membership(membership) => {
+                let mut text = self.subject_text(slots, position, membership.value);
+                text.push_text(" in ");
+                text.push_text(&self.domain_named(crate::body::DomainInstance {
+                    declaration: membership.domain_symbol,
+                    identity: membership.semantic_domain,
+                }));
+                text
+            }
+        }
+    }
+
+    fn predicate_clause_text(&self, fact: PredicateFact<'t>) -> ClauseText {
+        match fact {
+            PredicateFact::Expression(expression) => self.clause_text(&[], expression),
+            PredicateFact::Membership(membership) => {
+                let mut text = self.clause_text(&[], membership.value);
+                text.push_text(" in ");
+                text.push_text(&self.domain_named(crate::body::DomainInstance {
+                    declaration: membership.domain_symbol,
+                    identity: membership.semantic_domain,
+                }));
+                text
+            }
+        }
+    }
+
     /// The predicates of `qualification` about one scalar value, `subject`,
     /// read in `scope` with each clause's `self` bound to that value.
     fn of_value(
@@ -536,7 +652,7 @@ impl<'t> Program<'t> {
         scope: &ClauseScope<'_>,
         qualification: Qualification,
         subject: &ScalarTerm,
-    ) -> Checked<Vec<(Proposition, ExpressionHandle)>> {
+    ) -> Checked<Vec<(Proposition, PredicateFact<'t>)>> {
         let ancestors = self.ancestor_domains(id, qualification)?;
         let ancestor_predicates = self.predicates(id, ancestors)?;
         let predicates = self.predicates(id, qualification)?;
@@ -556,16 +672,9 @@ impl<'t> Program<'t> {
                     owner: predicate.domain.symbol,
                     ..*scope
                 };
-                let clause = self
-                    .clause(id, &scope, predicate.expression)
-                    .map_err(|refusal| {
-                        self.read_failure_at(
-                            refusal,
-                            predicate.domain.symbol,
-                            "the domain predicate",
-                        )
-                    })?;
-                self.enclosing_requires.push(clause);
+                if let Some(clause) = self.read_predicate_fact(id, &scope, &predicate)? {
+                    self.enclosing_requires.push(clause);
+                }
             }
             let mut clauses = Vec::with_capacity(predicates.len());
             for predicate in predicates {
@@ -582,17 +691,10 @@ impl<'t> Program<'t> {
                     owner: predicate.domain.symbol,
                     ..*scope
                 };
-                let clause = self
-                    .clause(id, &scope, predicate.expression)
-                    .map_err(|refusal| {
-                        self.read_failure_at(
-                            refusal,
-                            predicate.domain.symbol,
-                            "the domain predicate",
-                        )
-                    })?;
-                self.enclosing_requires.push(clause.clone());
-                clauses.push((clause, predicate.expression));
+                if let Some(clause) = self.read_predicate_fact(id, &scope, &predicate)? {
+                    self.enclosing_requires.push(clause.clone());
+                    clauses.push((clause, predicate.fact));
+                }
             }
             Ok(clauses)
         })();
@@ -619,47 +721,48 @@ impl<'t> Program<'t> {
             if self.predicates(id, qualification)?.is_empty() {
                 continue;
             }
-            let clauses = if slot.borrowed.is_some()
-                || matches!(slot.value_type, ValueType::Record(..))
-            {
-                if slot.erased {
-                    return unserved("erased formal in a domain with predicates");
-                }
-                let root = crate::read::contracts::formal_place(id, entry.slots, position)?;
-                // A borrowed input must hand back storage satisfying its declared
-                // predicates. Its return clause observes completion contents,
-                // using the same binding as an authored postcondition.
-                if slot.borrowed.is_some() {
-                    for (clause, expression) in
-                        self.storage_predicates(id, exit, slot.value_type, root, &[])?
-                    {
-                        added
-                            .ensures
-                            .push((clause, self.subject_text(exit.slots, position, expression)));
+            let clauses =
+                if slot.borrowed.is_some() || matches!(slot.value_type, ValueType::Record(..)) {
+                    if slot.erased {
+                        return unserved("erased formal in a domain with predicates");
                     }
-                }
-                self.storage_predicates(id, entry, slot.value_type, root, &[])?
-            } else {
-                let ValueType::Scalar(scalar_type, _) = slot.value_type else {
-                    return unserved("formal of a rigid type in a domain with predicates");
+                    let root = crate::read::contracts::formal_place(id, entry.slots, position)?;
+                    // A borrowed input must hand back storage satisfying its declared
+                    // predicates. Its return clause observes completion contents,
+                    // using the same binding as an authored postcondition.
+                    if slot.borrowed.is_some() {
+                        for (clause, fact) in
+                            self.storage_predicates(id, exit, slot.value_type, root, &[])?
+                        {
+                            added.ensures.push((
+                                clause,
+                                self.predicate_subject_text(exit.slots, position, fact),
+                            ));
+                        }
+                    }
+                    self.storage_predicates(id, entry, slot.value_type, root, &[])?
+                } else {
+                    let ValueType::Scalar(scalar_type, _) = slot.value_type else {
+                        return unserved("formal of a rigid type in a domain with predicates");
+                    };
+                    let Some(value) = entry.values.get(position).copied().flatten() else {
+                        return unserved("erased formal in a domain with predicates");
+                    };
+                    self.of_value(
+                        id,
+                        entry,
+                        qualification,
+                        &ScalarTerm::Value {
+                            id: value,
+                            scalar_type,
+                        },
+                    )?
                 };
-                let Some(value) = entry.values.get(position).copied().flatten() else {
-                    return unserved("erased formal in a domain with predicates");
-                };
-                self.of_value(
-                    id,
-                    entry,
-                    qualification,
-                    &ScalarTerm::Value {
-                        id: value,
-                        scalar_type,
-                    },
-                )?
-            };
-            for (clause, expression) in clauses {
-                added
-                    .requires
-                    .push((clause, self.subject_text(entry.slots, position, expression)));
+            for (clause, fact) in clauses {
+                added.requires.push((
+                    clause,
+                    self.predicate_subject_text(entry.slots, position, fact),
+                ));
             }
         }
         if let Some((value_type, value)) = result {
@@ -690,10 +793,10 @@ impl<'t> Program<'t> {
                 }
                 ValueType::Rigid(_) => Vec::new(),
             };
-            for (clause, expression) in clauses {
+            for (clause, fact) in clauses {
                 added
                     .ensures
-                    .push((clause, self.clause_text(&[], expression)));
+                    .push((clause, self.predicate_clause_text(fact)));
             }
         }
         Ok(added)
@@ -970,12 +1073,20 @@ impl<'t> Program<'t> {
                     ),
                     None => name.to_owned(),
                 };
-                format!(
-                    "domain `{domain}` requires `{}`",
-                    self.typed
-                        .expression_table
-                        .display_name(predicate.expression)
-                )
+                let requirement = match predicate.fact {
+                    PredicateFact::Expression(expression) => {
+                        self.typed.expression_table.display_name(expression)
+                    }
+                    PredicateFact::Membership(membership) => format!(
+                        "{} in {}",
+                        self.typed.expression_table.display_name(membership.value),
+                        self.domain_named(crate::body::DomainInstance {
+                            declaration: membership.domain_symbol,
+                            identity: membership.semantic_domain,
+                        }),
+                    ),
+                };
+                format!("domain `{domain}` requires `{requirement}`")
             })
             .collect::<Vec<_>>()
             .join(" and "))
@@ -1128,7 +1239,7 @@ impl<'t> Program<'t> {
         value_type: ValueType,
         root: PlaceId,
         path: &[CanonicalStructuralPathSegment],
-    ) -> Checked<Vec<(Proposition, ExpressionHandle)>> {
+    ) -> Checked<Vec<(Proposition, PredicateFact<'t>)>> {
         let predicates = self.predicates(id, value_type.qualification())?;
         if predicates.is_empty() {
             return Ok(Vec::new());
@@ -1164,25 +1275,19 @@ impl<'t> Program<'t> {
                     }),
                     ..*scope
                 };
-                let clause = self
-                    .clause(id, &scope, predicate.expression)
-                    .map_err(|refusal| {
-                        self.read_failure_at(
-                            refusal,
-                            predicate.domain.symbol,
-                            "the domain predicate",
-                        )
-                    })?;
-                self.enclosing_requires.push(clause);
+                if let Some(clause) = self.read_predicate_fact(id, &scope, &predicate)? {
+                    self.enclosing_requires.push(clause);
+                }
             }
             let mut clauses = Vec::with_capacity(predicates.len());
             for predicate in predicates {
-                if let Some((expression, _)) =
-                    crate::source_state::byte_predicates::byte_slice_domain_predicate(
-                        self.typed,
-                        predicate.domain,
-                    )
-                    && expression == predicate.expression
+                if let PredicateFact::Expression(predicate_expression) = predicate.fact
+                    && let Some((expression, _)) =
+                        crate::source_state::byte_predicates::byte_slice_domain_predicate(
+                            self.typed,
+                            predicate.domain,
+                        )
+                    && expression == predicate_expression
                 {
                     let ValueType::Record(carrier, _, _) = plain else {
                         return Err(refuse_at(
@@ -1232,17 +1337,10 @@ impl<'t> Program<'t> {
                     }),
                     ..*scope
                 };
-                let clause = self
-                    .clause(id, &scope, predicate.expression)
-                    .map_err(|refusal| {
-                        self.read_failure_at(
-                            refusal,
-                            predicate.domain.symbol,
-                            "the domain predicate",
-                        )
-                    })?;
-                self.enclosing_requires.push(clause.clone());
-                clauses.push((clause, predicate.expression));
+                if let Some(clause) = self.read_predicate_fact(id, &scope, &predicate)? {
+                    self.enclosing_requires.push(clause.clone());
+                    clauses.push((clause, predicate.fact));
+                }
             }
             Ok(clauses)
         })();

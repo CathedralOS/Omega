@@ -546,3 +546,26 @@ fn a_negated_integer_order_supplies_the_reverse_bound() {
     }
     program.judged(|_| {}).accepted();
 }
+
+#[test]
+fn a_crash_route_guard_lowers_domain_membership() {
+    let declarations = "domain u8::Zero requires self == 0u8;
+machine guarded(x: u8) -> u8 crashes? Trap x in Zero { x }";
+
+    let safe = format!(
+        "{declarations}
+machine caller(v: u8) -> u8 requires v > 0u8 {{ guarded(v) }}"
+    );
+    Program::of(&safe).judged(|_| {}).accepted();
+
+    let uncovered = format!(
+        "{declarations}
+machine caller(v: u8) -> u8 {{ guarded(v) }}"
+    );
+    let rejection = Program::of(&uncovered).judged(|_| {}).rejected();
+    assert_eq!(
+        rejection.unproved,
+        ["CrashCoverage { site: Operation(OperationId(1)), cause: Trap }"],
+        "{rejection:?}"
+    );
+}
