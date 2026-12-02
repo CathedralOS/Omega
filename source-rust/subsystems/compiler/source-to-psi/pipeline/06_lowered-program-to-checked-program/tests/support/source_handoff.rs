@@ -139,6 +139,27 @@ impl Program {
                 }
             }
         }
+        if files
+            .iter()
+            .any(|(_, text)| text.contains("use {omega}/language/core/numeric_policy/"))
+        {
+            for (path, text) in [
+                (
+                    "core/integer/integer.omg",
+                    include_str!("../../../../../../../../source/library/core/integer/integer.omg"),
+                ),
+                (
+                    "core/numeric_policy/numeric_policy.omg",
+                    include_str!(
+                        "../../../../../../../../source/library/core/numeric_policy/numeric_policy.omg"
+                    ),
+                ),
+            ] {
+                if !seeded.iter().any(|(existing, _)| *existing == path) {
+                    seeded.push((path, text));
+                }
+            }
+        }
         Self::try_of_raw(&seeded)
     }
 
