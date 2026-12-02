@@ -48,6 +48,7 @@ pub fn selected_declaration_query(
         | ReflectionDeclaration::Fields
         | ReflectionDeclaration::Callable
         | ReflectionDeclaration::Field
+        | ReflectionDeclaration::CaseOf
         | ReflectionDeclaration::Parameter),
     ) = typed.core_vocabulary(declaration)?
     else {
@@ -273,10 +274,61 @@ fn field_description_in_scope(
     operand: &crate::source_state::expression::StaticMachineArgument,
     scope: DescriptionAuthor<'_>,
 ) -> Result<semantic_vocabulary::FieldInfoDescription, String> {
-    let author = scope.machine;
+    let (selected, supplier) =
+        selected_member_application(typed, operand, scope.machine, SymbolKind::Field)?;
+    selected_field_description(typed, selected, supplier, scope)
+}
+
+pub fn case_description_identity(
+    typed: &TypedTrees,
+    operand: &crate::source_state::expression::StaticMachineArgument,
+    author: SymbolHandle,
+) -> Result<semantic_vocabulary::CaseInfoDescription, String> {
+    let (selected, supplier) =
+        selected_member_application(typed, operand, author, SymbolKind::Variant)?;
+    selected_case_description(
+        typed,
+        selected,
+        supplier,
+        DescriptionAuthor {
+            machine: author,
+            product: None,
+        },
+    )
+}
+
+pub fn product_case_description_identity(
+    typed: &TypedTrees,
+    case: SymbolHandle,
+    author: SymbolHandle,
+    occurrence: source_text::SourceSpan,
+    path: &str,
+) -> Result<semantic_vocabulary::CaseInfoDescription, String> {
+    if !typed.symbols.symbols().nodes().is_valid(case)
+        || typed.symbols.get(case).kind != SymbolKind::Variant
+    {
+        return Err("a case query requires its exact resolved case declaration".into());
+    }
+    selected_case_description(
+        typed,
+        case,
+        None,
+        DescriptionAuthor {
+            machine: author,
+            product: Some((occurrence, path)),
+        },
+    )
+}
+
+fn selected_member_application(
+    typed: &TypedTrees,
+    operand: &crate::source_state::expression::StaticMachineArgument,
+    author: SymbolHandle,
+    member_kind: SymbolKind,
+) -> Result<(SymbolHandle, Option<(TypeReferenceHandle, SchemaQuery)>), String> {
     let symbols = typed.symbols.symbols().nodes();
     if !symbols.is_valid(author) {
-        return Err(String::from("a field query lost its lexical owner"));
+        return Err(String::from("a declaration query lost its lexical owner"));
     }
     let mut selected = operand;
     let mut declaring_type = None;
@@ -285,17 +337,21 @@ fn field_description_in_scope(
         && application.member.is_valid()
     {
         if members.contains(&application.member) {
-            return Err(String::from("a field query has a cyclic member selection"));
+            return Err(String::from(
+                "a declaration query has a cyclic member selection",
+            ));
         }
         members.push(application.member);
         if !symbols.is_valid(selected.symbol) {
-            return Err(String::from("a field query lost its supplying declaration"));
+            return Err(String::from(
+                "a declaration query lost its supplying declaration",
+            ));
         }
         match typed.symbols.get(selected.symbol).kind {
             SymbolKind::Data | SymbolKind::TypeAlias => {
                 if declaring_type.is_some() {
                     return Err(String::from(
-                        "a field query has an unjoined enclosing type application",
+                        "a declaration query has an unjoined enclosing type application",
                     ));
                 }
                 let mut head = selected.clone();
@@ -312,7 +368,7 @@ fn field_description_in_scope(
                         .is_valid()
                 {
                     return Err(String::from(
-                        "a field query lost its prepared supplying type and scope",
+                        "a declaration query lost its prepared supplying type and scope",
                     ));
                 }
                 typed.static_operand_region_supplier(&head, author)?;
@@ -321,38 +377,119 @@ fn field_description_in_scope(
             SymbolKind::Variant
                 if application.arguments.is_empty()
                     && application.lifetime_arguments.is_empty() => {}
-            _ => return Err(String::from("a field query has a non-type member supplier")),
+            _ => {
+                return Err(String::from(
+                    "a declaration query has a non-type member supplier",
+                ));
+            }
         }
         selected = typed
             .expression_table
             .static_member(application.member)
-            .ok_or_else(|| String::from("a field query lost its selected member"))?;
+            .ok_or_else(|| String::from("a declaration query lost its selected member"))?;
     }
     if !symbols.is_valid(selected.symbol) {
-        return Err(String::from("a field query lost its selected declaration"));
-    }
-    if typed.symbols.get(selected.symbol).kind != SymbolKind::Field {
         return Err(String::from(
-            "a field query requires its exact resolved field declaration",
+            "a declaration query lost its selected declaration",
         ));
+    }
+    if typed.symbols.get(selected.symbol).kind != member_kind {
+        return Err(String::from(match member_kind {
+            SymbolKind::Variant => "a case query requires its exact resolved case declaration",
+            _ => "a field query requires its exact resolved field declaration",
+        }));
     }
     if selected.const_literal.is_some() || selected.evidence_projection.is_some() {
         return Err(String::from(
-            "a field query cannot describe a value or evidence projection",
+            "a declaration query cannot describe a value or evidence projection",
         ));
     }
     if selected.application.is_some() {
         return Err(String::from(
-            "a field query needs its resolved owner application",
+            "a declaration query needs its resolved owner application",
         ));
     }
     if selected.type_reference.is_valid() {
         return Err(String::from(
-            "a field query has an unjoined supplying type reference",
+            "a declaration query has an unjoined supplying type reference",
         ));
     }
     let supplier = declaring_type.map(|reference| (reference, SchemaQuery::Authored(author)));
-    selected_field_description(typed, selected.symbol, supplier, scope)
+    Ok((selected.symbol, supplier))
+}
+
+fn selected_member_schema(
+    typed: &TypedTrees,
+    selected: SymbolHandle,
+    supplier: Option<(TypeReferenceHandle, SchemaQuery)>,
+    scope: DescriptionAuthor<'_>,
+) -> Result<SemanticSchemaGraph, String> {
+    let symbols = typed.symbols.symbols().nodes();
+    let parent = typed.symbols.get(selected).parent;
+    if !symbols.is_valid(parent) {
+        return Err(String::from("a member query lost its declaring owner"));
+    }
+    let owner = if typed.symbols.get(parent).kind == SymbolKind::Variant {
+        typed.symbols.get(parent).parent
+    } else {
+        parent
+    };
+    if !symbols.is_valid(owner) || typed.symbols.get(owner).kind != SymbolKind::Data {
+        return Err(String::from("a member query has no data declaration owner"));
+    }
+    let data = match &supplier {
+        Some((reference, _)) => typed
+            .data_constructor_definition(*reference, owner)
+            .ok_or("a member query does not belong to its selected owner application")?,
+        None => typed
+            .unique_data_definition_by_symbol(owner)
+            .ok_or_else(|| String::from("a member query has no unique declaring data"))?,
+    };
+    if data.generic_instance.is_none()
+        && (!typed.data_type_parameters(data).is_empty() || !data.lifetime_parameters.is_empty())
+    {
+        return Err(String::from(
+            "a member query requires its complete owner application",
+        ));
+    }
+    scope.authorize(typed, selected, data.is_public)?;
+    match supplier {
+        Some((reference, query)) => {
+            construct_semantic_schema_graph_for_type(typed, reference, query)
+        }
+        None => construct_semantic_schema_graph(typed, owner, scope.authority(typed, owner)?),
+    }
+}
+
+fn selected_case_description(
+    typed: &TypedTrees,
+    selected: SymbolHandle,
+    supplier: Option<(TypeReferenceHandle, SchemaQuery)>,
+    scope: DescriptionAuthor<'_>,
+) -> Result<semantic_vocabulary::CaseInfoDescription, String> {
+    let graph = selected_member_schema(typed, selected, supplier, scope)?;
+    let member = exact_symbol_identity(typed, selected)?.0;
+    let mut cases = graph
+        .cases()
+        .map(|(_, case)| case)
+        .filter(|case| case.member_identity == member);
+    let (Some(case), None) = (cases.next(), cases.next()) else {
+        return Err("a case query requires one matching case of its selected schema".into());
+    };
+    let owner = graph.declaration();
+    let application = owner
+        .application_identity
+        .as_ref()
+        .ok_or("a case query lost its complete owner type identity")?;
+    Ok(semantic_vocabulary::CaseInfoDescription {
+        member_identity: case.member_identity.as_bytes().to_vec(),
+        owner_identity: owner.owner_identity.as_bytes().to_vec(),
+        owner_application: application.as_bytes().to_vec(),
+        name: case.name.as_bytes().to_vec(),
+        declaration_position: u64::from(case.declaration_position),
+        has_stable_number: case.stable_number.is_some(),
+        stable_number: case.stable_number.unwrap_or(0),
+    })
 }
 
 fn selected_field_description(
@@ -361,41 +498,7 @@ fn selected_field_description(
     supplier: Option<(TypeReferenceHandle, SchemaQuery)>,
     scope: DescriptionAuthor<'_>,
 ) -> Result<semantic_vocabulary::FieldInfoDescription, String> {
-    let symbols = typed.symbols.symbols().nodes();
-    let parent = typed.symbols.get(selected).parent;
-    if !symbols.is_valid(parent) {
-        return Err(String::from("a field query lost its declaring owner"));
-    }
-    let owner = if typed.symbols.get(parent).kind == SymbolKind::Variant {
-        typed.symbols.get(parent).parent
-    } else {
-        parent
-    };
-    if !symbols.is_valid(owner) || typed.symbols.get(owner).kind != SymbolKind::Data {
-        return Err(String::from("a field query has no data declaration owner"));
-    }
-    let data = match &supplier {
-        Some((reference, _)) => typed
-            .data_constructor_definition(*reference, owner)
-            .ok_or("a field query does not belong to its selected owner application")?,
-        None => typed
-            .unique_data_definition_by_symbol(owner)
-            .ok_or_else(|| String::from("a field query has no unique declaring data"))?,
-    };
-    if data.generic_instance.is_none()
-        && (!typed.data_type_parameters(data).is_empty() || !data.lifetime_parameters.is_empty())
-    {
-        return Err(String::from(
-            "a field query requires its complete owner application",
-        ));
-    }
-    scope.authorize(typed, selected, data.is_public)?;
-    let graph = match supplier {
-        Some((reference, query)) => {
-            construct_semantic_schema_graph_for_type(typed, reference, query)
-        }
-        None => construct_semantic_schema_graph(typed, owner, scope.authority(typed, owner)?),
-    }?;
+    let graph = selected_member_schema(typed, selected, supplier, scope)?;
     let member = exact_symbol_identity(typed, selected)?.0;
     let mut described = graph
         .governed_fields()?

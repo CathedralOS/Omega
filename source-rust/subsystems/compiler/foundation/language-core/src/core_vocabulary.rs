@@ -235,6 +235,8 @@ pub enum ReflectionDeclaration {
     Callable,
     /// `field(declaration)`, an uninvoked field selector.
     Field,
+    /// `case_of(declaration)`, an uninvoked sum case selector.
+    CaseOf,
     /// `parameter(declaration)`, an uninvoked boundary-formal selector.
     Parameter,
     /// `CallableInfo`, the descriptive result of `callable`.
@@ -764,6 +766,12 @@ const ROWS: &[CoreVocabularyRow] = &[
         "reflect::callable",
         BundledFile::CoreReflect,
         CoreVocabulary::Reflection(ReflectionDeclaration::Callable),
+    ),
+    row(
+        "reflect/reflect.omg",
+        "reflect::case_of",
+        BundledFile::CoreReflect,
+        CoreVocabulary::Reflection(ReflectionDeclaration::CaseOf),
     ),
     row(
         "reflect/reflect.omg",
