@@ -587,6 +587,41 @@ impl<'a> BlockCtx<'a> {
                         }
                     }
                 }
+                SelectedInstructionKind::PackedLoad128 { byte_offset }
+                | SelectedInstructionKind::PackedStore128 { byte_offset } => {
+                    let writes =
+                        matches!(inst.kind, SelectedInstructionKind::PackedStore128 { .. });
+                    if let Some(PtrOrigin::Local { slot, offset }) =
+                        self.resolve_ptr(inst.operands[0].virtual_register)
+                    {
+                        let start = offset
+                            .checked_add(*byte_offset)
+                            .ok_or_else(StructuralRewriteError::custody)?;
+                        self.flush_pending_overlap(&mut out, slot, start, 16, writes)?;
+                        if writes {
+                            let source = inst.operands[1].virtual_register;
+                            let bytes = self
+                                .slot_bytes
+                                .get_mut(&slot)
+                                .and_then(|bytes| bytes.get_mut(start as usize..))
+                                .and_then(|bytes| bytes.get_mut(..16))
+                                .ok_or_else(StructuralRewriteError::custody)?;
+                            for (lane, byte) in bytes.iter_mut().enumerate() {
+                                *byte = if self.multi_def_vregs.contains(&source) {
+                                    SymByte::Unknown
+                                } else {
+                                    SymByte::VecLaneByte {
+                                        vreg: source,
+                                        byte_index: lane as u8,
+                                    }
+                                };
+                            }
+                        }
+                    } else if writes {
+                        self.invalidate_ext_loads();
+                    }
+                    out.push(inst.clone());
+                }
                 _ => {
                     if matches!(inst.kind, SelectedInstructionKind::PackedMaterializeZero)
                         && inst.operands.len() == 1
