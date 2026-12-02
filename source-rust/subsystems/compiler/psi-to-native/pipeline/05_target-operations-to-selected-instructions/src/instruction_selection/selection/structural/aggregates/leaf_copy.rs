@@ -115,7 +115,23 @@ pub(crate) fn copy(
     let indices = indices.get(leaf_index..).ok_or(invalid())?;
     let input = scale(builder, row, *source, *byte_offset, input, indices)?;
     let start = builder.instructions.len();
-    super::super::byte_copy::copy_to_fresh_home(
+    // Keep descriptor fields in scalar registers so pointer provenance survives the copy.
+    let copy = if let Ok(declaration) = function.geometry().declaration(result.structural_type)
+        && let terminal_psi::StructuralTypeShape::FixedArray { element, .. } = declaration.shape
+        && function
+            .geometry()
+            .declaration(element)
+            .is_ok_and(|declaration| {
+                matches!(
+                    declaration.shape,
+                    terminal_psi::StructuralTypeShape::PrimitiveScalar(_)
+                )
+            }) {
+        super::super::byte_copy::copy_to_fresh_home
+    } else {
+        super::super::byte_copy::copy
+    };
+    copy(
         builder,
         crate::instruction_selection::selection::construction::scalar_graph::call_arguments::invocation_memory_origin(row),
         provenance(row),
