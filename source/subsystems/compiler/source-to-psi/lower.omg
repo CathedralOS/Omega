@@ -431,13 +431,13 @@ machine count_data_leaves(src: @[u8], prog: @|arena|::ProgramArena, did: u64) ->
     }
     machine walk(src: @[u8], prog: @|arena|::ProgramArena, owner_fid: u64, fm: u64, mc: u64, is_mono: bool, k: u64, acc: u64) -> u64
     requires fm < 512, mc < 512 terminates? {
-        transition k < mc && k < 512 && fm + k < 512 && acc < 64 {
+        transition k < mc && k < 512 && fm + k < 512 && acc < 256 {
             true -> step(src, prog, owner_fid, fm, mc, is_mono, k, fm + k, acc),
             _ -> match acc == 0 { true -> 1, _ -> acc }
         }
     }
     machine step(src: @[u8], prog: @|arena|::ProgramArena, owner_fid: u64, fm: u64, mc: u64, is_mono: bool, k: u64, slot: u64, acc: u64) -> u64
-    requires fm < 512, mc < 512, k < 512, slot < 512, acc < 64 terminates? {
+    requires fm < 512, mc < 512, k < 512, slot < 512, acc < 256 terminates? {
         let m: |arena|::Member = prog.members[slot];
         let rty: u16 = match (is_mono || (m.type_len == 0 && m.type_start == 0)) && m.type_id != |fir|::TY_NONE {
             true -> m.type_id,
@@ -488,13 +488,13 @@ machine find_data_field(src: @[u8], prog: @|arena|::ProgramArena, data_decl_id: 
     }
     machine walk(src: @[u8], prog: @|arena|::ProgramArena, owner_fid: u64, fm: u64, mc: u64, is_mono: bool, k: u64, leaf_acc: u64, f_pos: u64, f_len: u64) -> FieldInfo
     requires fm < 512, mc < 512 terminates? {
-        transition k < mc && k < 512 && fm + k < 512 && leaf_acc < 64 {
+        transition k < mc && k < 512 && fm + k < 512 && leaf_acc < 256 {
             true -> inspect(src, prog, owner_fid, fm, mc, is_mono, k, fm + k, leaf_acc, f_pos, f_len),
             _ -> FieldInfo { found: false, field_idx: 0, leaf_slot: 0, byte_off: 0, type_id: |fir|::TY_NONE, member_slot: 0 }
         }
     }
     machine inspect(src: @[u8], prog: @|arena|::ProgramArena, owner_fid: u64, fm: u64, mc: u64, is_mono: bool, k: u64, slot: u64, leaf_acc: u64, f_pos: u64, f_len: u64) -> FieldInfo
-    requires fm < 512, mc < 512, k < 512, slot < 512, leaf_acc < 64 terminates? {
+    requires fm < 512, mc < 512, k < 512, slot < 512, leaf_acc < 256 terminates? {
         let m: |arena|::Member = prog.members[slot];
         let rty: u16 = match (is_mono || (m.type_len == 0 && m.type_start == 0)) && m.type_id != |fir|::TY_NONE {
             true -> m.type_id,
@@ -519,9 +519,10 @@ machine find_data_field(src: @[u8], prog: @|arena|::ProgramArena, data_decl_id: 
             true -> |arena|::fnv1a_span(src, f_pos, f_len) == m.name_start,
             _ -> spans_equal(src, m.name_start, m.name_len, f_pos, f_len)
         };
+        let next_leaf: u64 = match leaf_acc <= 255 - sub_leaves { true -> leaf_acc + sub_leaves, _ -> 255 };
         transition name_match {
             true -> FieldInfo { found: true, field_idx: k, leaf_slot: leaf_acc, byte_off: m.byte_offset, type_id: fty, member_slot: slot },
-            _ -> walk(src, prog, owner_fid, fm, mc, is_mono, k + 1, leaf_acc + sub_leaves, f_pos, f_len)
+            _ -> walk(src, prog, owner_fid, fm, mc, is_mono, k + 1, next_leaf, f_pos, f_len)
         }
     }
 }
@@ -6002,8 +6003,9 @@ machine resolve_field_path(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|:
         let f_pos: u64 = tok_abs_start(ts, cur + 1, base);
         let f_len: u64 = tok_len(ts, cur + 1);
         let fi: FieldInfo = find_data_field(src, prog, did, f_pos, f_len);
-        transition fi.found && fi.type_id != |fir|::TY_NONE && leaf_acc <= 64 && fi.leaf_slot <= 64 && off_acc <= 10000000 && fi.byte_off <= 10000000 {
-            true -> walk(src, prog, ts, start_i, cur + 2, fi.type_id, leaf_acc + fi.leaf_slot, off_acc + fi.byte_off, did, fi.member_slot, base),
+        let next_leaf: u64 = match leaf_acc <= 255 && fi.leaf_slot <= 255 - leaf_acc { true -> leaf_acc + fi.leaf_slot, _ -> 255 };
+        transition fi.found && fi.type_id != |fir|::TY_NONE && leaf_acc <= 255 && fi.leaf_slot <= 255 && off_acc <= 10000000 && fi.byte_off <= 10000000 {
+            true -> walk(src, prog, ts, start_i, cur + 2, fi.type_id, next_leaf, off_acc + fi.byte_off, did, fi.member_slot, base),
             _ -> FieldPathResult { ok: false, next_tok: 0, leaf_slot: 0, byte_off: 0, type_id: |fir|::TY_NONE, owner_did: 0, member_slot: 0 }
         }
     }
