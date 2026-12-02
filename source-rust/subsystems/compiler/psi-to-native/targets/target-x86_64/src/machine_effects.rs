@@ -453,7 +453,6 @@ fn encoded_effects(
         | Semantic::PackedAddU32x4Reg
         | Semantic::PackedUdotU8x16ToU32x4Reg
         | Semantic::PackedBitXorU64x2Reg
-        | Semantic::PackedClmulStepU64x2Reg
         | Semantic::PackedAddF32x4Reg
         | Semantic::PackedCmpEqU8x16Reg
         | Semantic::PackedCmpGtI8x16Reg
@@ -464,6 +463,11 @@ fn encoded_effects(
         | Semantic::PackedBitOrU32x4Reg
         | Semantic::PackedSubF32x4Reg
         | Semantic::PackedMulF32x4Reg => plain(vec![0, 1], vec![2]),
+        Semantic::PackedClmulStepU64x2Reg => {
+            let mut effects = plain(vec![0, 1], vec![2]);
+            effects.implicit_unit_clobbers = units_of(&["xmm0", "xmm1"]);
+            effects
+        }
         Semantic::PackedClmulXorU64x2Reg
         | Semantic::PackedFmaF32x4Reg
         | Semantic::PackedMulAddI32x4Reg
@@ -667,7 +671,6 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedAddU32x4Reg
         | Semantic::PackedUdotU8x16ToU32x4Reg
         | Semantic::PackedBitXorU64x2Reg
-        | Semantic::PackedClmulStepU64x2Reg
         | Semantic::PackedClmulXorU64x2Reg
         | Semantic::PackedAddF32x4Reg
         | Semantic::PackedCmpEqU8x16Reg
@@ -709,6 +712,7 @@ fn size(semantic: Semantic) -> Size {
         Semantic::PackedRoundingShiftRightArithmeticI32x4Reg => {
             crate::encoder_resolved(4, Some(23))
         }
+        Semantic::PackedClmulStepU64x2Reg => crate::encoder_resolved(16, Some(17)),
         Semantic::PackedTblU8x16Reg => crate::encoder_resolved(30, Some(36)),
         Semantic::PackedCopy128Reg => crate::encoder_resolved(0, Some(5)),
         Semantic::PackedShuffleI16x8Reg => crate::encoder_resolved(4, Some(10)),

@@ -79,6 +79,41 @@ fn dependent_additions_wrap_each_lane() {
 }
 
 #[test]
+fn byte_xor_and_carryless_fold_match_all_sixteen_bytes() {
+    let source = r#"
+use {system}/simd/simd.omg as simd;
+use {system}/simd/u8x16.omg as packed;
+
+public machine main() crashes? Trap {
+    let left: [u8; 16] = [129u8, 162u8, 54u8, 196u8, 2u8, 215u8, 165u8, 193u8, 243u8, 194u8, 153u8, 100u8, 192u8, 203u8, 105u8, 128u8];
+    let right: [u8; 16] = [113u8, 8u8, 52u8, 18u8, 73u8, 61u8, 176u8, 227u8, 69u8, 193u8, 35u8, 171u8, 119u8, 176u8, 21u8, 252u8];
+    let a: |simd|::Lanes<u8, 16> = |packed|::load(@left);
+    let b: |simd|::Lanes<u8, 16> = |packed|::load(@right);
+    let xor: |simd|::Lanes<u8, 16> = |packed|::bit_xor(@a, @b);
+    let fold: |simd|::Lanes<u8, 16> = |packed|::clmul_step(@a, @b);
+    let mutable x: [u8; 16];
+    let mutable product: [u8; 16];
+    |packed|::store(@mutable x, @xor);
+    |packed|::store(@mutable product, @fold);
+    transition x[0] == 240u8 && x[1] == 170u8 && x[2] == 2u8 && x[3] == 214u8
+               && x[4] == 75u8 && x[5] == 234u8 && x[6] == 21u8 && x[7] == 34u8
+               && x[8] == 182u8 && x[9] == 3u8 && x[10] == 186u8 && x[11] == 207u8
+               && x[12] == 183u8 && x[13] == 123u8 && x[14] == 124u8 && x[15] == 124u8
+               && product[0] == 14u8 && product[1] == 180u8 && product[2] == 252u8 && product[3] == 245u8
+               && product[4] == 92u8 && product[5] == 197u8 && product[6] == 135u8 && product[7] == 1u8
+               && product[8] == 49u8 && product[9] == 205u8 && product[10] == 157u8 && product[11] == 48u8
+               && product[12] == 245u8 && product[13] == 35u8 && product[14] == 148u8 && product[15] == 55u8 {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    assert_silent_return_under_each_selection(source);
+}
+
+#[test]
 fn u8x16_wrapping_addition_matches_psi_and_native() {
     let source = r#"
 use {system}/simd/simd.omg as simd;
