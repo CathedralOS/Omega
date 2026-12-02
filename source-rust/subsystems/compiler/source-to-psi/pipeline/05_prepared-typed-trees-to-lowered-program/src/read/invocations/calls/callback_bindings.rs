@@ -348,6 +348,187 @@ impl Program<'_> {
         Ok(bindings)
     }
 
+    /// Bind each supplied static record argument to its callee requirement
+    /// members so open-reach trait requirements substitute at the call site.
+    pub(super) fn record_application_arguments(
+        &mut self,
+        caller: MachineId,
+        callee: MachineId,
+        records: &[(
+            SymbolHandle,
+            SymbolHandle,
+            crate::source_state::types::TypeReferenceHandle,
+        )],
+    ) -> Checked<Vec<terminal_psi::static_reach::StaticReachArgument>> {
+        let mut bindings = Vec::new();
+        for &(parameter, operand, actual_ref) in records {
+            let Some(record) = self.record_parameter(parameter) else {
+                return Err(refuse_at(
+                    caller,
+                    Unserved::Call("record argument lost its receiving schema binding"),
+                ));
+            };
+            let members: Vec<_> = record
+                .account
+                .members
+                .iter()
+                .zip(record.signatures.iter())
+                .map(|(member, signature)| {
+                    (
+                        member.requirement,
+                        member.application.clone(),
+                        signature.clone(),
+                    )
+                })
+                .collect();
+            let row = self.machine_context(callee).ok_or_else(|| {
+                refuse_at(
+                    caller,
+                    Unserved::Call("record argument lost its receiving type scope"),
+                )
+            })?;
+            let callee_scope = row.scope.clone();
+            let callee_source_scope = row.source_scope.clone();
+            let callee_const_scope = row.const_scope.clone();
+            for (member_pos, (req_symbol, member_application, member_sig)) in
+                members.into_iter().enumerate()
+            {
+                let outer_scope = std::mem::replace(&mut self.scope, callee_scope.clone());
+                let outer_source =
+                    std::mem::replace(&mut self.source_scope, callee_source_scope.clone());
+                let outer_const =
+                    std::mem::replace(&mut self.const_scope, callee_const_scope.clone());
+                let read = self.record_requirement(parameter, member_pos, &member_sig, &[]);
+                self.const_scope = outer_const;
+                self.source_scope = outer_source;
+                self.scope = outer_scope;
+                let requirement = read?;
+                let signature = self.machine_signature(requirement)?.clone();
+                let (selected, implementation) = if let Some(caller_record) =
+                    self.record_parameter(operand)
+                {
+                    let caller_pos = caller_record
+                        .account
+                        .members
+                        .iter()
+                        .position(|member| member.requirement == req_symbol)
+                        .ok_or_else(|| {
+                            refuse_at(
+                                caller,
+                                Unserved::Call(
+                                    "forwarded record argument lost its matching requirement",
+                                ),
+                            )
+                        })?;
+                    let caller_sig = caller_record.signatures[caller_pos].clone();
+                    let caller_req =
+                        self.record_requirement(operand, caller_pos, &caller_sig, &[])?;
+                    let caller_position =
+                        self.static_reach_parameter(caller, operand, caller_req)?;
+                    (
+                        caller_req,
+                        crate::callables::static_contracts::SourceImplementation::Parameter(
+                            terminal_psi::static_reach::StaticReachParameter {
+                                owner: caller,
+                                parameter: caller_position,
+                                requirement: caller_req,
+                            },
+                        ),
+                    )
+                } else {
+                    let conformance =
+                        self.typed.conformance_by_symbol(operand).ok_or_else(|| {
+                            refuse_at(
+                                caller,
+                                Unserved::Call("record argument has no conformance declaration"),
+                            )
+                        })?;
+                    let realization = conformance
+                        .rows
+                        .iter()
+                        .find(|row| row.requirement == req_symbol)
+                        .map(|row| row.realization_machine)
+                        .ok_or_else(|| {
+                            refuse_at(
+                                caller,
+                                Unserved::Call(
+                                    "record conformance lost its requirement realization",
+                                ),
+                            )
+                        })?;
+                    let selected = if self
+                        .typed
+                        .conformance_type_parameters(conformance)
+                        .is_empty()
+                    {
+                        self.machine(realization)?
+                    } else {
+                        let crate::source_state::types::TypeReferenceNode::Generic {
+                            arguments,
+                            ..
+                        } = self.typed.type_reference_table.type_reference(actual_ref)
+                        else {
+                            return Err(refuse_at(
+                                caller,
+                                Unserved::Call(
+                                    "generic record conformance lost its applied arguments",
+                                ),
+                            ));
+                        };
+                        let arguments = self
+                            .typed
+                            .type_reference_table
+                            .type_reference_handles(*arguments);
+                        self.application(
+                            caller,
+                            realization,
+                            super::ApplicationTypes::SelectedMap(Some(arguments)),
+                        )?
+                    };
+                    self.fixed_contracts
+                        .push(crate::read::FixedContract::Interface(selected));
+                    (
+                        selected,
+                        crate::callables::static_contracts::SourceImplementation::Machine(selected),
+                    )
+                };
+                let is_boundary = self
+                    .typed
+                    .trait_machine_signature(req_symbol)
+                    .is_some_and(|(owner, _)| owner.is_boundary);
+                let envelope = self.static_envelope(caller, &member_sig, is_boundary)?;
+                let conformance =
+                    u32::try_from(self.static_contracts.conformances.len()).map_err(|_| {
+                        refuse_at(
+                            caller,
+                            Unserved::Call("too many record conformance questions"),
+                        )
+                    })?;
+                self.static_contracts.conformances.push(
+                    crate::callables::static_contracts::SourceConformance {
+                        declaration: member_sig.symbol,
+                        requirement: member_sig.symbol,
+                        application: member_application,
+                        implementation,
+                        captured_scalars: Vec::new(),
+                        signature,
+                        envelope,
+                        provider: None,
+                    },
+                );
+                let position = self.static_reach_parameter(callee, parameter, requirement)?;
+                bindings.push(terminal_psi::static_reach::StaticReachArgument {
+                    parameter: position,
+                    requirement,
+                    selected,
+                    arguments: Vec::new(),
+                    conformance,
+                });
+            }
+        }
+        Ok(bindings)
+    }
+
     /// Closing a generic application does not discharge its callback contracts.
     /// Read their full applied headers and ask the ordinary refinement checker.
     pub(in crate::read) fn closed_callback_requirements(

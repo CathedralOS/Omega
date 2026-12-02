@@ -226,6 +226,17 @@ impl Program<'_> {
         let owner = self
             .record_parameter(receiver)
             .map(|binding| binding.account.owner);
+        let enclosing_const_count = owner.map_or(0, |view_owner| {
+            let mut seen = Vec::new();
+            for binding in &self.const_scope {
+                if self.typed.symbols.get(binding.symbol).parent == view_owner
+                    && !seen.contains(&binding.symbol)
+                {
+                    seen.push(binding.symbol);
+                }
+            }
+            seen.len()
+        });
         let id = self.read_row(signature.symbol, |program, id| {
             let outer_view = std::mem::replace(&mut program.signature_view_owner, owner);
             let outer = program.clause_supplier.replace(receiver);
@@ -238,7 +249,7 @@ impl Program<'_> {
                 signature: lowered,
                 context: crate::read::machine::MachineContext {
                     names,
-                    value_parameters: 0,
+                    value_parameters: enclosing_const_count,
                     value_arguments: arguments.to_vec(),
                     scope: Vec::new(),
                     source_scope: program.source_scope.clone(),

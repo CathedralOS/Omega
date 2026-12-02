@@ -293,15 +293,61 @@ impl<'t> Program<'t> {
         } else {
             self.requirement(requirement, &value_arguments)?
         };
-        let mut parameter = receiver.unwrap_or(target);
-        while parameter.is_valid() && self.static_parameter_position(owner, parameter).is_none() {
-            parameter = self.typed.symbols.get(parameter).parent;
-        }
-        let position = parameter
-            .is_valid()
-            .then(|| self.static_reach_parameter(id, parameter, callee))
-            .transpose()?;
-        let mut call = self.call_of(id, slots, (callee.into(), None), arguments, source, None)?;
+        let position = {
+            let mut parameter = receiver.unwrap_or(target);
+            while parameter.is_valid() && self.static_parameter_position(owner, parameter).is_none()
+            {
+                parameter = self.typed.symbols.get(parameter).parent;
+            }
+            parameter
+                .is_valid()
+                .then(|| self.static_reach_parameter(id, parameter, callee))
+                .transpose()?
+        };
+        let enclosing_operands = if let Some((receiver, _, _)) = record.as_ref()
+            && let Some(view_owner) = self
+                .record_parameter(*receiver)
+                .map(|binding| binding.account.owner)
+        {
+            let mut seen = Vec::new();
+            let mut operands = Vec::new();
+            for binding in &self.const_scope {
+                if self.typed.symbols.get(binding.symbol).parent == view_owner
+                    && !seen.contains(&binding.symbol)
+                {
+                    seen.push(binding.symbol);
+                    let slot = slots
+                        .iter()
+                        .position(|slot| slot.symbol == binding.symbol)
+                        .ok_or_else(|| {
+                            unserved("const record call lost its enclosing const slot")
+                        })?;
+                    operands.push(Expression {
+                        call_context: None,
+                        kind: ExpressionKind::Slot(slot),
+                        result: Some(ValueType::plain(binding.scalar_type)),
+                        source,
+                    });
+                }
+            }
+            operands
+        } else {
+            Vec::new()
+        };
+        let mut call = if enclosing_operands.is_empty() {
+            self.call_of(id, slots, (callee.into(), None), arguments, source, None)?
+        } else {
+            self.call_of_values(
+                id,
+                slots,
+                (callee.into(), None),
+                arguments,
+                source,
+                None,
+                &enclosing_operands,
+                &[],
+            )?
+        };
         if let Some(position) = position {
             let ExpressionKind::Call {
                 static_reach_binding,
