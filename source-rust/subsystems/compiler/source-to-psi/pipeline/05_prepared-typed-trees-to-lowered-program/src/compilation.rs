@@ -1127,7 +1127,7 @@ fn prepare_generic_forms(
     let mut prepared = Vec::new();
     let mut next = 0;
     while next < templates.len() {
-        let wave_end = templates.len();
+        let mut wave_end = templates.len();
         let parallel_machines = worker_budget::current_workers() > 1 && wave_end - next < 2;
         let prepare_one = |&template: &SymbolHandle| {
             let elaborated = crate::prepare_generic_forms(
@@ -1144,16 +1144,64 @@ fn prepare_generic_forms(
                 elaborated,
             )
         };
-        let wave_results: Vec<_> = if worker_budget::current_workers() == 1 || wave_end - next < 2 {
-            templates[next..wave_end].iter().map(prepare_one).collect()
-        } else {
-            use rayon::prelude::*;
-            templates[next..wave_end]
-                .par_iter()
-                .with_max_len(1)
-                .map(prepare_one)
-                .collect()
-        };
+        let mut wave_results: Vec<_> =
+            if worker_budget::current_workers() == 1 || wave_end - next < 2 {
+                templates[next..wave_end].iter().map(prepare_one).collect()
+            } else {
+                use rayon::prelude::*;
+                templates[next..wave_end]
+                    .par_iter()
+                    .with_max_len(1)
+                    .map(prepare_one)
+                    .collect()
+            };
+        // An inherited helper is checked at its actual arrivals in the
+        // universal form of its lexical owner. Rooting it again with arbitrary
+        // runtime arguments would discard precisely the private entry facts
+        // proved there. Unreached helpers still owe their standalone check.
+        if next == 0 {
+            let mut covered = arena::HandleKeyMap::default();
+            for (owner, _, result) in &wave_results {
+                if typed
+                    .machine_by_symbol(typed.symbols.get(*owner).parent)
+                    .is_some()
+                {
+                    continue;
+                }
+                let Ok(forms) = result else { continue };
+                let Some(first) = forms.first() else { continue };
+                if matches!(typed.symbols.name(*owner),"exercise"|"take") {
+                    eprintln!("FORM {} {:?}",typed.symbols.name(*owner),first.program.machines.iter().map(|(id,s)| (typed.symbols.name(*s),*s,first.program.private_inputs.contains(&id))).collect::<Vec<_>>());
+                }
+                for id in &first.program.private_inputs {
+                    let Some(&helper) = first.program.machines.get(*id) else {
+                        continue;
+                    };
+                    if typed.symbols.get(helper).parent == *owner
+                        && typed.machine_by_symbol(helper).is_some_and(|machine| {
+                            !machine.type_parameters.is_empty()
+                                && machine.lifetime_parameters.is_empty()
+                                && machine.conformance_bounds.is_empty()
+                                && typed
+                                    .machine_type_parameters(machine)
+                                    .iter()
+                                    .all(|binder| typed.symbols.get(binder.symbol).parent == *owner)
+                        })
+                        && forms[1..].iter().all(|form| {
+                            form.program
+                                .private_inputs
+                                .iter()
+                                .any(|id| form.program.machines.get(*id) == Some(&helper))
+                        })
+                    {
+                        covered.insert(helper, ());
+                    }
+                }
+            }
+            templates.retain(|template| !covered.contains_key(template));
+            wave_results.retain(|(template, _, _)| !covered.contains_key(template));
+            wave_end = templates.len();
+        }
         for (template, name, mut elaborated) in wave_results {
             let mut applies = Some(Vec::new());
             for form in elaborated.iter_mut().flatten() {

@@ -25,7 +25,7 @@ pub(crate) struct DeclarationReferences {
     /// (referenced symbol, declaring symbol), sorted by `key` of the
     /// referenced symbol and deduplicated. The declaring symbol is `None` for
     /// a reference reached before the walk asked about any declaration.
-    rows: Vec<(SymbolHandle, Option<SymbolHandle>)>,
+    pub(crate) rows: Vec<(SymbolHandle, Option<SymbolHandle>)>,
 }
 
 /// A handle as a sort key; handles have no order of their own. Generation
