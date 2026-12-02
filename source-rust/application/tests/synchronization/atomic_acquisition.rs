@@ -25,8 +25,8 @@ fn reacquiring_a_private_flag_that_is_still_held_rejects_before_execution() {
 fn a_forwarding_machine_preserves_the_lock_across_both_calls() {
     let source = RELEASED
         .replace(
-            "machine main()",
-            "machine enter(flag: @Flag) { acquire(flag); }\nmachine main()",
+            "machine main() terminates?",
+            "machine enter(flag: @Flag) terminates? { acquire(flag); }\nmachine main() terminates?",
         )
         .replace("acquire(@flag);", "enter(@flag);")
         .replace("flag.held.store(0, Publish);", "");
@@ -106,7 +106,7 @@ fn a_mismatch_returns_the_observed_word_and_leaves_the_cell_unchanged() {
         use {omega}/language/core/layout.omg;
         data Flag { held: AtomicU32; }
 
-        machine main() crashes Trap {
+        machine main() crashes? Trap {
             let mutable flag: Flag;
             flag.held.store(17, Publish);
             let mutable attempt: |layout|::AtomicCompareExchangeOutcome<u32> =
@@ -117,7 +117,7 @@ fn a_mismatch_returns_the_observed_word_and_leaves_the_cell_unchanged() {
                 |layout|::AtomicCompareExchangeOutcome::Mismatched { observed } ->
                     check(@flag, observed)
             }
-            machine check(flag: @Flag, observed: u32) crashes Trap {
+            machine check(flag: @Flag, observed: u32) crashes? Trap {
                 let stored: u32 = flag.held.load(Receive);
                 transition observed == 17 && stored == 17 {
                     true -> done(),
@@ -135,7 +135,7 @@ fn a_mismatch_returns_the_observed_word_and_leaves_the_cell_unchanged() {
 fn an_exchange_in_the_entry_supplies_the_actual_bits_and_case_to_a_later_wait() {
     let (library, _) = DECISIVE.split_once("machine main()").unwrap();
     let entry = r#"
-        machine main() {
+        machine main() terminates? {
             let mutable flag: Flag;
             flag.held.store(1, Publish);
             let first: |layout|::AtomicCompareExchangeOutcome<u32> =
@@ -145,7 +145,7 @@ fn an_exchange_in_the_entry_supplies_the_actual_bits_and_case_to_a_later_wait() 
                 |layout|::AtomicCompareExchangeOutcome::Mismatched { observed } ->
                     retry(@flag, observed)
             }
-            machine retry(flag: @Flag, observed: u32) {
+            machine retry(flag: @Flag, observed: u32) terminates? {
                 transition observed == 1 {
                     true -> acquire(flag),
                     _ -> finished()
@@ -261,7 +261,7 @@ fn only_a_mismatch_forever_blocks_a_single_attempt_lock() {
             r#"
             use {{omega}}/language/core/layout.omg;
             data Flag {{ held: AtomicU32; }}
-            machine acquire(flag: @Flag, vacant: u32, held: u32) {{
+            machine acquire(flag: @Flag, vacant: u32, held: u32) terminates? {{
                 let result: |layout|::{outcome}<u32> = flag.held.{member}(vacant, held, ReceivePublish, Receive);
                 transition result {{
                     |layout|::{outcome}::Mismatched {{ {mismatch} }} -> acquire(flag, vacant, held),
@@ -270,7 +270,7 @@ fn only_a_mismatch_forever_blocks_a_single_attempt_lock() {
                 }}
                 machine done() {{}}
             }}
-            machine main() {{
+            machine main() terminates? {{
                 let mutable flag: Flag;
                 acquire(@flag, 0, 1);
                 flag.held.store(0, Publish);
@@ -377,12 +377,12 @@ fn an_exchange_through_a_reordered_borrow_updates_only_the_selected_flag() {
             observed
         }
         machine attempt(other: @Flag, target: @Flag) -> u32 { exchange(target, other, 1) }
-        machine acquire(pair: @Pair) {
+        machine acquire(pair: @Pair) terminates? {
             let prior: u32 = attempt(@pair.left, @pair.right);
             transition prior == 1 { true -> acquire(pair), _ -> done() }
             machine done() {}
         }
-        machine main() crashes Trap {
+        machine main() terminates? crashes? Trap {
             let mutable pair: Pair;
             pair.left.held.store(73, Publish);
             pair.right.held.store(0, Publish);
@@ -391,7 +391,7 @@ fn an_exchange_through_a_reordered_borrow_updates_only_the_selected_flag() {
             let right: u32 = pair.right.held.load(Receive);
             transition left == 73 && right == 1 { true -> done(), _ -> wrong() }
             machine done() {}
-            machine wrong() { crash Trap; }
+            machine wrong() crashes Trap { crash Trap; }
         }
     "#;
     program::assert_silent_return(source);

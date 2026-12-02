@@ -3,7 +3,7 @@ use {omega}/language/core/layout.omg;
 
 data Flag { held: AtomicU32; }
 
-machine acquire(flag: @Flag) {
+machine acquire(flag: @Flag) terminates? {
     let attempt: |layout|::AtomicCompareExchangeOutcome<u32> =
         flag.held.compare_exchange(0, 1, ReceivePublish, Receive);
     transition attempt {
@@ -13,7 +13,7 @@ machine acquire(flag: @Flag) {
     machine acquired() {}
 }
 
-machine main() {
+machine main() terminates? {
     let mutable flag: Flag;
     acquire(@flag);
     flag.held.store(0, Publish);

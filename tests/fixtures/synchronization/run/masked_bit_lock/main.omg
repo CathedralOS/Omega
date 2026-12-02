@@ -1,13 +1,13 @@
 // Bit 2 owns the lock. An independent bit remains set throughout both acquisitions.
 data Flags { word: AtomicU32; other: AtomicU32; }
 
-machine acquire(flags: @Flags) {
+machine acquire(flags: @Flags) terminates? {
     let prior: u32 = flags.word.fetch_or(4, ReceivePublish);
     transition (prior & 4) == 0 { true -> done(), _ -> acquire(flags) }
     machine done() {}
 }
 
-machine main() {
+machine main() terminates? {
     let mutable flags: Flags;
     flags.word.store(2, Publish);
     acquire(@flags);

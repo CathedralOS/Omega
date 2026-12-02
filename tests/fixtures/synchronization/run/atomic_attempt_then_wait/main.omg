@@ -3,7 +3,7 @@ use {omega}/language/core/layout.omg;
 
 data Flag { held: AtomicU32; }
 
-machine await_clear(flag: @Flag) {
+machine await_clear(flag: @Flag) terminates? {
     let observed: u32 = flag.held.load(Receive);
     transition observed == 1 {
         true -> await_clear(flag),
@@ -25,7 +25,7 @@ machine prepare(flag: @Flag) {
     machine uncommitted(flag: @Flag) { flag.held.store(0, Publish); }
 }
 
-machine main() {
+machine main() terminates? {
     let mutable flag: Flag;
     flag.held.store(1, Publish);
     prepare(@flag);

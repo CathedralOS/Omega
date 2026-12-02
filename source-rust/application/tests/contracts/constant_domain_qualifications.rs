@@ -47,7 +47,12 @@ fn a_meter_result_cannot_initialize_seconds() {
     );
     assert!(!output.status.success(), "{report}");
     assert!(
-        report.contains("Units::METER)") && report.contains("Units::SECOND)"),
+        report.contains("declared result-domain set does not equal its expected result-domain set")
+            && report.contains("Quantity")
+            && report
+                .contains("length_exponent15:integer3:i321:113:time_exponent15:integer3:i321:0")
+            && report
+                .contains("length_exponent15:integer3:i321:013:time_exponent15:integer3:i321:1"),
         "{report}"
     );
 }

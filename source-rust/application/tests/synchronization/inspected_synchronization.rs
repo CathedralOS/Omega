@@ -6,7 +6,7 @@ use super::program;
 const SOURCE: &str = r#"
 public data Flag { word: AtomicU32; }
 
-machine await_release(flag: @Flag) {
+machine await_release(flag: @Flag) terminates? {
     let word: u32 = flag.word.load(Receive);
     transition word == 1 {
         true -> await_release(flag),
@@ -15,8 +15,8 @@ machine await_release(flag: @Flag) {
     machine ready() {}
 }
 
-public machine supplied(flag: @Flag) { await_release(flag); }
-machine main() {
+public machine supplied(flag: @Flag) terminates? { await_release(flag); }
+machine main() terminates? {
     let mutable flag: Flag;
     supplied(@flag);
 }
@@ -52,9 +52,9 @@ fn inspecting_an_external_wait_keeps_checking_the_continuation() {
 fn an_open_supplier_must_still_discharge_its_private_alternative() {
     let source = SOURCE
         .replace(
-            "public machine supplied(flag: @Flag) { await_release(flag); }",
+            "public machine supplied(flag: @Flag) terminates? { await_release(flag); }",
             "data Choice<'s> { flag: @'s Flag; }
-         public machine supplied(flag: @Flag, first: bool) {
+         public machine supplied(flag: @Flag, first: bool) terminates? {
              let mutable local: Flag;
              local.word.store(0, Publish);
              let chosen: Choice = match first {
@@ -78,8 +78,8 @@ fn an_exclusive_input_can_defer_only_bytes_its_supplier_has_preserved() {
     let untouched = SOURCE
         .replace("word: AtomicU32;", "word: AtomicU32; sibling: AtomicU32;")
         .replace(
-            "supplied(flag: @Flag) { await_release(flag); }",
-            "supplied(flag: @mutable Flag, input: u32) {
+            "supplied(flag: @Flag) terminates? { await_release(flag); }",
+            "supplied(flag: @mutable Flag, input: u32) terminates? {
                 flag.sibling.store(input +% 1u32, Publish); await_release(flag);
             }",
         )
@@ -100,13 +100,13 @@ fn an_exclusive_input_can_defer_only_bytes_its_supplier_has_preserved() {
 fn inspecting_a_compound_wait_defers_only_the_supplied_part() {
     let source = r#"
         public data Flag { word: AtomicU32; }
-        machine await_pair(a: @Flag, b: @Flag) {
+        machine await_pair(a: @Flag, b: @Flag) terminates? {
             let left: u32 = a.word.load(Receive);
             let right: u32 = b.word.load(Receive);
             transition left == 1 || right == 1 { true -> await_pair(a, b), false -> done() }
             machine done() {}
         }
-        public machine supplied(external: @Flag, input: u32) {
+        public machine supplied(external: @Flag, input: u32) terminates? {
             let mutable local: Flag;
             local.word.store(0, Publish);
             await_pair(external, @local);

@@ -37,7 +37,7 @@ public data Lock { word: AtomicU32; }
 public data Signal { ready: AtomicU32; }
 public data Guard<'s> dropped by unlock { lock: @'s Lock; }
 
-public machine acquire(lock: @Lock) reaches none {
+public machine acquire(lock: @Lock) terminates? reaches none {
     let previous: u32 = lock.word.swap(1, ReceivePublish);
     transition previous == 1u32 {
         true -> acquire(lock),
@@ -55,12 +55,12 @@ public machine unlock<'s>(guard: Guard<'s>) reaches none {
     lock.word.store(0, Publish);
 }
 
-public machine lock_guard<'s>(lock: @'s Lock) -> Guard<'s> reaches none {
+public machine lock_guard<'s>(lock: @'s Lock) -> Guard<'s> terminates? reaches none {
     acquire(lock);
     Guard { lock: lock }
 }
 
-public machine await_signal(sig: @Signal) reaches none {
+public machine await_signal(sig: @Signal) terminates? reaches none {
     transition sig.ready.load(Receive) == 0u32 {
         true -> await_signal(sig),
         _ -> done()
@@ -105,9 +105,9 @@ data Shared {
 }
 data SharedRef<'s> { shared: @'s Shared; }
 
-machine fail() -> u8 crashes? Abort { crash Abort; }
+machine fail() -> u8 crashes Abort { crash Abort; }
 
-machine producer<'s>(r: SharedRef<'s>) -> u8 {
+machine producer<'s>(r: SharedRef<'s>) -> u8 terminates? {
     |sync|::acquire(@r.shared.lock);
     let _: u32 = r.shared.counter.fetch_add(10u32, ReceivePublish);
     |sync|::release(@r.shared.lock);
@@ -115,7 +115,7 @@ machine producer<'s>(r: SharedRef<'s>) -> u8 {
     1
 }
 
-machine consumer<'s>(r: SharedRef<'s>) -> u8 {
+machine consumer<'s>(r: SharedRef<'s>) -> u8 terminates? {
     |sync|::await_signal(@r.shared.req);
     |sync|::acquire(@r.shared.lock);
     let _: u32 = r.shared.counter.fetch_add(20u32, ReceivePublish);
@@ -125,7 +125,7 @@ machine consumer<'s>(r: SharedRef<'s>) -> u8 {
 }
 
 machine run_pair<'s>(sh: @'s Shared, s1: @'s mutable [u8], s2: @'s mutable [u8]) -> u8
-blocks? crashes? Abort crashes? Trap {
+terminates? blocks? crashes? Abort crashes? Trap {
     let i1: SharedRef<'s> = SharedRef { shared: sh };
     let r1: u8 = match |activation|::prepare::<SharedRef<'s>, u8, producer, |task|::ActivationStorage::Fixed>(move i1, s1) {
         |activation|::ActivationPreparation::Ready { owner } ->
@@ -147,7 +147,7 @@ blocks? crashes? Abort crashes? Trap {
     r1 +% r2
 }
 
-public machine main() blocks? crashes? Abort crashes? Trap {
+public machine main() terminates? blocks? crashes? Abort crashes? Trap {
     let mutable sh: Shared;
     sh.lock.word.store(0, Publish);
     sh.req.ready.store(0, Publish);
@@ -255,16 +255,16 @@ use {omega}/language/core/task.omg;
 data Pair { first: |sync|::Lock; second: |sync|::Lock; }
 data PairRef<'s> { pair: @'s Pair; }
 
-machine fail() -> u8 crashes? Abort { crash Abort; }
+machine fail() -> u8 crashes Abort { crash Abort; }
 
-machine worker_ab<'s>(r: PairRef<'s>) -> u8 {
+machine worker_ab<'s>(r: PairRef<'s>) -> u8 terminates? {
     |sync|::acquire(@r.pair.first);
     |sync|::acquire(@r.pair.second);
     |sync|::release(@r.pair.second);
     |sync|::release(@r.pair.first);
     1
 }
-machine worker_ba<'s>(r: PairRef<'s>) -> u8 {
+machine worker_ba<'s>(r: PairRef<'s>) -> u8 terminates? {
     |sync|::acquire(@r.pair.second);
     |sync|::acquire(@r.pair.first);
     |sync|::release(@r.pair.first);
@@ -273,7 +273,7 @@ machine worker_ba<'s>(r: PairRef<'s>) -> u8 {
 }
 
 machine run_pair<'s>(pair: @'s Pair, s1: @'s mutable [u8], s2: @'s mutable [u8]) -> u8
-blocks? crashes? Abort crashes? Trap {
+terminates? blocks? crashes? Abort crashes? Trap {
     let i1: PairRef<'s> = PairRef { pair: pair };
     let r1: u8 = match |activation|::prepare::<PairRef<'s>, u8, worker_ab, |task|::ActivationStorage::Fixed>(move i1, s1) {
         |activation|::ActivationPreparation::Ready { owner } ->
@@ -295,7 +295,7 @@ blocks? crashes? Abort crashes? Trap {
     r1 +% r2
 }
 
-public machine main() blocks? crashes? Abort crashes? Trap {
+public machine main() terminates? blocks? crashes? Abort crashes? Trap {
     let mutable pair: Pair;
     pair.first.word.store(0, Publish);
     pair.second.word.store(0, Publish);
@@ -334,7 +334,7 @@ data Lock { word: AtomicU32; }
 data Counter { word: AtomicU32; }
 data Guard<'s> dropped by unlock { lock: @'s Lock; }
 
-machine acquire(lock: @Lock) reaches none {
+machine acquire(lock: @Lock) terminates? reaches none {
     let prev: u32 = lock.word.swap(1, ReceivePublish);
     transition prev == 1u32 {
         true -> acquire(lock),
@@ -348,22 +348,22 @@ machine unlock<'s>(guard: Guard<'s>) reaches none {
     lock.word.store(0, Publish);
 }
 
-machine lock_guard<'s>(lock: @'s Lock) -> Guard<'s> reaches none {
+machine lock_guard<'s>(lock: @'s Lock) -> Guard<'s> terminates? reaches none {
     acquire(lock);
     Guard { lock: lock }
 }
 
-machine add_under_guard<'s>(lock: @'s Lock, counter: @'s Counter, delta: u32) {
+machine add_under_guard<'s>(lock: @'s Lock, counter: @'s Counter, delta: u32) terminates? {
     let _g: Guard<'s> = lock_guard(lock);
     let _: u32 = counter.word.fetch_add(delta, ReceivePublish);
 }
 
-machine sequential_reacquire<'s>(lock: @'s Lock, counter: @'s Counter) {
+machine sequential_reacquire<'s>(lock: @'s Lock, counter: @'s Counter) terminates? {
     add_under_guard(lock, counter, 7u32);
     add_under_guard(lock, counter, 35u32);
 }
 
-public machine main() crashes? Trap {
+public machine main() terminates? crashes? Trap {
     let mutable lock: Lock;
     let mutable counter: Counter;
     lock.word.store(0, Publish);

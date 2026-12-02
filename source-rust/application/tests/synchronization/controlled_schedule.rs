@@ -9,7 +9,7 @@ fn ordered_two_lock_acquire_release_and_reentry_agree_in_psi_and_native() {
         data Flag { held: AtomicU32; }
         data Pair { first: Flag; second: Flag; }
 
-        machine acquire(flag: @Flag) {
+        machine acquire(flag: @Flag) terminates? {
             let prior: u32 = flag.held.swap(1, ReceivePublish);
             transition prior == 1 {
                 true -> acquire(flag),
@@ -22,14 +22,14 @@ fn ordered_two_lock_acquire_release_and_reentry_agree_in_psi_and_native() {
             flag.held.store(0, Publish);
         }
 
-        machine enter_ordered(pair: @Pair) {
+        machine enter_ordered(pair: @Pair) terminates? {
             acquire(@pair.first);
             acquire(@pair.second);
             release(@pair.second);
             release(@pair.first);
         }
 
-        machine main() crashes Trap {
+        machine main() terminates? crashes? Trap {
             let mutable pair: Pair;
             enter_ordered(@pair);
             enter_ordered(@pair);
@@ -40,7 +40,7 @@ fn ordered_two_lock_acquire_release_and_reentry_agree_in_psi_and_native() {
                 _ -> wrong()
             }
             machine done() {}
-            machine wrong() { crash Trap; }
+            machine wrong() crashes Trap { crash Trap; }
         }
     "#;
     program::assert_silent_return(source);
@@ -73,7 +73,7 @@ fn atomic_wait_registration_wakeup_and_reacquisition_agree_in_psi_and_native() {
             machine busy(observed: u32) -> u32 { observed }
         }
 
-        machine acquire(cell: @WaitCell) {
+        machine acquire(cell: @WaitCell) terminates? {
             let attempt: |layout|::AtomicCompareExchangeOutcome<u32> =
                 cell.state.compare_exchange(0, 1, ReceivePublish, Receive);
             transition attempt {
@@ -83,7 +83,7 @@ fn atomic_wait_registration_wakeup_and_reacquisition_agree_in_psi_and_native() {
             machine done() {}
         }
 
-        machine main() crashes Trap {
+        machine main() terminates? crashes? Trap {
             let mutable cell: WaitCell;
             // Contended initial observation: cell is held (1), so try_claim observes 1.
             cell.state.store(1, Publish);
@@ -101,7 +101,7 @@ fn atomic_wait_registration_wakeup_and_reacquisition_agree_in_psi_and_native() {
                 _ -> wrong()
             }
             machine ok() {}
-            machine wrong() { crash Trap; }
+            machine wrong() crashes Trap { crash Trap; }
         }
     "#;
     program::assert_silent_return(source);
@@ -138,7 +138,7 @@ fn helper_mapped_compare_exchange_outcome_catches_missing_release_and_passes_wit
             machine busy(observed: u32) -> u32 { observed }
         }
 
-        machine acquire(cell: @WaitCell) {
+        machine acquire(cell: @WaitCell) terminates? {
             let prior: u32 = try_claim(cell);
             transition prior == 0 {
                 true -> done(),
@@ -147,7 +147,7 @@ fn helper_mapped_compare_exchange_outcome_catches_missing_release_and_passes_wit
             machine done() {}
         }
 
-        machine main() {
+        machine main() terminates? {
             let mutable cell: WaitCell;
             cell.state.store(1, Publish);
             cell.state.store(0, Publish);
@@ -182,7 +182,7 @@ fn helper_mapped_compare_exchange_outcome_catches_missing_release_and_passes_wit
             machine lost() -> bool { false }
         }
 
-        machine acquire(cell: @WaitCell) {
+        machine acquire(cell: @WaitCell) terminates? {
             let ok: bool = try_lock(cell);
             transition ok {
                 true -> done(),
@@ -191,7 +191,7 @@ fn helper_mapped_compare_exchange_outcome_catches_missing_release_and_passes_wit
             machine done() {}
         }
 
-        machine main() {
+        machine main() terminates? {
             let mutable cell: WaitCell;
             acquire(@cell);
             cell.state.store(0, Publish);

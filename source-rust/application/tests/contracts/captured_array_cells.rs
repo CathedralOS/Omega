@@ -8,7 +8,7 @@ requires values[0u64] == 47u32 { values[0u64] }
 machine byte(values: @[u8], i: u64) -> u8
 requires i < values.length
 requires values[i] == 47u8 { values[i] }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable words: [u32; 4] = [0u32, 13u32, 23u32, 19u32];
     words[2u64] = 47u32;
     let outer: @[u32] = @words[1u64..];
@@ -41,7 +41,7 @@ fn a_write_through_a_tail_updates_just_its_selected_cell() {
 machine take(values: @[u32], i: u64) -> u32
 requires i < values.length
 requires values[i] == 47u32 { values[i] }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable cells: [u32; 3] = [13u32, 47u32, 19u32];
     let mutable tail: @mutable [u32] = @mutable cells[1u64..];
     tail[1u64] = 47u32;
