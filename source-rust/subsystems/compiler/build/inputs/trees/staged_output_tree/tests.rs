@@ -122,6 +122,7 @@ fn selecting_a_directory_retains_data_and_compiles_only_its_regular_omega_files(
     assert!(source.select_directory(b"missing").is_err());
 }
 
+#[cfg(unix)]
 #[test]
 fn rebasing_a_source_directory_preserves_link_confinement() {
     let tree = from_entries(&[
@@ -146,4 +147,21 @@ fn rebasing_a_source_directory_preserves_link_confinement() {
         }
     ));
     assert!(selected.source_files().unwrap().is_empty());
+}
+
+#[cfg(not(unix))]
+#[test]
+fn rebasing_a_source_directory_preserves_link_confinement() {
+    let err = from_entries(&[
+        OutputTreeEntry::directory(b"generated"),
+        OutputTreeEntry::regular_file(b"outside.txt", b"external", false),
+        OutputTreeEntry::symbolic_link(b"generated/escape.omg", b"../outside.txt"),
+    ])
+    .unwrap_err();
+    assert!(
+        err.iter().any(|diag| diag
+            .message
+            .contains("cannot faithfully materialize retained symlink kind")),
+        "expected retained symlink refusal on non-Unix host, got: {err:?}"
+    );
 }

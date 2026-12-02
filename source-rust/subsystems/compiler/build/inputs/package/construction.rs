@@ -76,7 +76,9 @@ impl PackageCompilationInputs {
             };
             if let Some(preparing) = &package.preparing_source
                 && (package.captured_source.is_none()
-                    || !canonical_root.starts_with(preparing.canonical_live_root()))
+                    || !normalize_root_for_comparison(&canonical_root).starts_with(
+                        normalize_root_for_comparison(preparing.canonical_live_root()),
+                    ))
             {
                 errors.push(PackageCompilationInputError::InvalidSourceRoot {
                     identity: package.identity,
@@ -109,7 +111,10 @@ impl PackageCompilationInputs {
                     identity: package.identity,
                 });
             }
-            if let Some(first) = roots.insert(canonical_root.clone(), package.identity) {
+            if let Some(first) = roots.insert(
+                normalize_root_for_comparison(&canonical_root),
+                package.identity,
+            ) {
                 errors.push(PackageCompilationInputError::DuplicateSourceRoot {
                     first,
                     duplicate: package.identity,
@@ -123,7 +128,9 @@ impl PackageCompilationInputs {
         let mut acquired_roots = BTreeMap::new();
         for identity in roots.values() {
             let acquired = canonical_packages[identity].acquired_root();
-            if let Some(first) = acquired_roots.insert(acquired.to_owned(), *identity) {
+            if let Some(first) =
+                acquired_roots.insert(normalize_root_for_comparison(acquired), *identity)
+            {
                 errors.push(PackageCompilationInputError::DuplicateSourceRoot {
                     first,
                     duplicate: *identity,
@@ -356,6 +363,23 @@ impl PackageCompilationInputs {
             Err(diagnostics)
         }
     }
+}
+
+/// Strip Windows verbatim path prefixes (`\\?\C:\...`, `\\?\UNC\...`) so
+/// canonicalized and logical package roots compare on one physical namespace.
+fn normalize_root_for_comparison(path: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(text) = path.to_str() {
+            if let Some(unc) = text.strip_prefix(r"\\?\UNC\") {
+                return PathBuf::from(format!(r"\\{unc}"));
+            }
+            if let Some(stripped) = text.strip_prefix(r"\\?\") {
+                return PathBuf::from(stripped);
+            }
+        }
+    }
+    path.to_path_buf()
 }
 
 pub(super) fn append_overlapping_source_roots(

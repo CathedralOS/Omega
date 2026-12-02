@@ -222,8 +222,8 @@ fn original_build_bindings_retain_their_real_toolchain_requirement_calls() {
     occurrences.dedup();
     assert_eq!(
         occurrences.len(),
-        4,
-        "all four original target bindings survive"
+        5,
+        "all five original target bindings survive"
     );
 }
 

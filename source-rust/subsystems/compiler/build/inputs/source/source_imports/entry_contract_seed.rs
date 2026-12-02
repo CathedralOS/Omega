@@ -281,9 +281,20 @@ mod tests {
         }
     }
 
+    fn test_abs_path(relative: &str) -> PathBuf {
+        #[cfg(windows)]
+        {
+            PathBuf::from(format!("C:\\{}", relative.replace('/', "\\")))
+        }
+        #[cfg(not(windows))]
+        {
+            PathBuf::from(format!("/{relative}"))
+        }
+    }
+
     #[test]
     fn alternate_compatible_package_supplies_entry_contract_regardless_of_name_or_path() {
-        let alt_root = PathBuf::from("/workspace/vendor/custom-os-rev2");
+        let alt_root = test_abs_path("workspace/vendor/custom-os-rev2");
         let alt_id = semantic_vocabulary::PackageKeyIdentity::from_digest([41; 32]).unwrap();
         let inputs = PackageCompilationInputs::new(
             alt_id,
@@ -311,7 +322,7 @@ mod tests {
 
     #[test]
     fn modified_or_impostor_contract_closure_is_not_selected_and_competing_suppliers_refuse() {
-        let impostor_root = PathBuf::from("/workspace/impostor/system");
+        let impostor_root = test_abs_path("workspace/impostor/system");
         let impostor_id = semantic_vocabulary::PackageKeyIdentity::from_digest([42; 32]).unwrap();
         let impostor = PackageCompilationInputs::new(
             impostor_id,
@@ -339,10 +350,10 @@ mod tests {
             first_id,
             BuildDeclarationKind::Package,
             vec![
-                PackageSourceBinding::new(first_id, "os_a", PathBuf::from("/workspace/os-a"))
+                PackageSourceBinding::new(first_id, "os_a", test_abs_path("workspace/os-a"))
                     .with_captured_source(captured_closure(ContractPackage::LinuxX86_64, &[]))
                     .unwrap(),
-                PackageSourceBinding::new(second_id, "os_b", PathBuf::from("/workspace/os-b"))
+                PackageSourceBinding::new(second_id, "os_b", test_abs_path("workspace/os-b"))
                     .with_captured_source(captured_closure(ContractPackage::LinuxX86_64, &[]))
                     .unwrap(),
             ],
@@ -359,7 +370,7 @@ mod tests {
 
     #[test]
     fn repeated_embedded_entry_seeding_reuses_the_first_captured_namespace() {
-        let root = PathBuf::from("/virtual/omega/.target-entry-contracts");
+        let root = test_abs_path("virtual/omega/.target-entry-contracts");
         let tree = embedded_target_contract_tree().unwrap();
         let mut storage = SourceStorage::default();
         let first = storage
