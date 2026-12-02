@@ -321,6 +321,40 @@ pub(crate) fn typed_with_ranking_catalog(text: &str) -> crate::source_state::Typ
         .tokenize()
         .unwrap();
     crate::frontend_fixture::parse(&mut syntax, indexing, &indexing_tokens).unwrap();
+    if text.contains("numeric_policy") {
+        for (rel, core_text) in [
+            (
+                "integer/integer.omg",
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../../../../../source/library/core/integer/integer.omg"
+                )),
+            ),
+            (
+                "numeric_policy/numeric_policy.omg",
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../../../../../source/library/core/numeric_policy/numeric_policy.omg"
+                )),
+            ),
+        ] {
+            let core_source = sources
+                .add_checked_instance(
+                    core_root.join(rel),
+                    core_text,
+                    core_root.clone(),
+                    None,
+                    source_admission::SourceOrigin::Toolchain,
+                    source_admission::SourceResolutionStratum::Base,
+                    source_provenance::DependencyScope::Product,
+                )
+                .source_id;
+            let core_tokens = crate::frontend_fixture::Lexer::new(core_text)
+                .tokenize()
+                .unwrap();
+            crate::frontend_fixture::parse(&mut syntax, core_source, &core_tokens).unwrap();
+        }
+    }
     let bindings = crate::resolution::test_support::fixture_local_and_core_imports(
         &syntax, &sources, &core_root,
     );
@@ -390,7 +424,7 @@ fn borrowed_slice_iterations_keep_their_measure_and_backing() {
         env!("CARGO_MANIFEST_DIR"),
         "/../../../../../../source-rust/subsystems/compiler/source-to-psi/pipeline/06_lowered-program-to-checked-program/tests/fixtures/views/run/ranked_slice_iteration/main.omg"
     ));
-    let source = format!("{program}\nmachine entry() crashes Trap {{ main(); }}\n");
+    let source = format!("{program}\nmachine entry() crashes? Trap {{ main(); }}\n");
     let results =
         crate::tests::boundary_calls::compilation_results_of(&typed_with_ranking_catalog(&source));
     assert!(!results.is_empty(), "the kept program must be checked");
@@ -561,7 +595,7 @@ fn increasing_to_keeps_the_extent_of_a_mutated_buffer_field() {
         env!("CARGO_MANIFEST_DIR"),
         "/../../../../../../samples/cli/probes/recursive_buffer_fill/main.omg"
     ));
-    let program = format!("{program}\nmachine entry() crashes Trap {{ main(); }}");
+    let program = format!("{program}\nmachine entry() crashes? Trap {{ main(); }}");
     let results =
         crate::tests::boundary_calls::compilation_results_of(&typed_with_ranking_catalog(&program));
     assert!(
@@ -703,7 +737,7 @@ fn a_slice_loop_must_shrink_the_slice_it_actually_passes() {
     ));
     let source = original.replace("checksum(bytes[1..],", "checksum(bytes,");
     assert_ne!(source, original);
-    let source = format!("{source}\nmachine entry() crashes Trap {{ main(); }}\n");
+    let source = format!("{source}\nmachine entry() crashes? Trap {{ main(); }}\n");
     let results =
         crate::tests::boundary_calls::compilation_results_of(&typed_with_ranking_catalog(&source));
     assert!(results.iter().any(|result| matches!(result,
@@ -1332,6 +1366,7 @@ machine entry(active: bool, second: bool) -> u64 {
 #[test]
 fn boundary_provider_lexicographic_non_descent_rejects_without_foreign_identity() {
     let invalid_target_body = r#"
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Progress [copy] { outer: u64; inner: u64; canary: u64; }
 measure Progress::Steps lexicographic { outer, inner }
 machine count(counter: @mutable u64, progress: Progress) crashes? Trap
@@ -1346,7 +1381,7 @@ requires progress.outer <= 1 && progress.inner <= 2
     terminates by progress -> Progress::Steps
     requires progress.outer <= 1 && progress.inner > 0 && progress.inner <= 2
     {
-        $counter = (($counter as u64 +Wrapping) + 1) as u64;
+        $counter = (($counter as u64 + |numeric_policy|::Wrapping) + 1) as u64;
         let next: Progress = Progress { outer: progress.outer, inner: progress.inner - 0, canary: progress.canary };
         transition { _ -> count(counter, next) }
     }

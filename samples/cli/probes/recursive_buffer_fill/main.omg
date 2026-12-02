@@ -38,7 +38,7 @@ machine main() crashes? Trap {
         _ -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 machine fill_slice(bytes: @mutable [u8], position: u64) -> u64

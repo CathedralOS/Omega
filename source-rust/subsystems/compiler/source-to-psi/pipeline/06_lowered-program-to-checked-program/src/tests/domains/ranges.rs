@@ -704,7 +704,7 @@ fn an_exact_polynomial_multiple_has_zero_remainder_and_refuses_odd_twins() {
         ),
     ] {
         let accepted = judge_build(&format!(
-            "{positive}\nmachine build_entry() crashes Trap {{ main(); }}\n"
+            "{positive}\nmachine build_entry() crashes? Trap {{ main(); }}\n"
         ))
         .unwrap();
         assert!(
@@ -712,7 +712,7 @@ fn an_exact_polynomial_multiple_has_zero_remainder_and_refuses_odd_twins() {
             "{name} positive failed: {accepted:?}"
         );
         let rejected = judge_build(&format!(
-            "{negative}\nmachine build_entry() crashes Trap {{ main(); }}\n"
+            "{negative}\nmachine build_entry() crashes? Trap {{ main(); }}\n"
         ))
         .unwrap();
         assert!(

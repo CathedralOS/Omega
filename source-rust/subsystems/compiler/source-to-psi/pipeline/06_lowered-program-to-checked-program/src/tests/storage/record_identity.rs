@@ -758,12 +758,12 @@ fn selected_operations_return_their_value_at_the_actual_scalar_inputs() {
         let source = format!(
             "use {{omega}}/language/core/foundation.omg as proof;
 trait Choice<T> {{
-    machine pick(a: T, b: T) -> T reaches none terminates;
+    machine pick(a: T, b: T) -> T reaches none;
     machine law(a: @T, b: @T) ensures |proof|::Identity::<T>(pick($a, $b), $a);
 }}
 First satisfies Choice<{carrier}> {{
     machine pick(a: {carrier}, b: {carrier}) -> {carrier}
-    ensures |proof|::Identity::<{carrier}>(result, a) reaches none terminates {{ a }}
+    ensures |proof|::Identity::<{carrier}>(result, a) reaches none {{ a }}
     machine law(a: @{carrier}, b: @{carrier}) {{ let chosen: {carrier} = First::pick($a, $b); }}
 }}"
         );
@@ -790,12 +790,12 @@ fn selected_operations_use_the_value_of_a_literal_argument() {
         let source = format!(
             "use {{omega}}/language/core/foundation.omg as proof;
 trait Choice<T> {{
-    machine pick(a: T, b: {carrier}) -> {carrier} reaches none terminates;
+    machine pick(a: T, b: {carrier}) -> {carrier} reaches none;
     machine law(a: @T) ensures |proof|::Identity::<{carrier}>(pick($a, {literal}), {literal});
 }}
 Second satisfies Choice<{carrier}> {{
     machine pick(a: {carrier}, b: {carrier}) -> {carrier}
-    ensures |proof|::Identity::<{carrier}>(result, b) reaches none terminates {{ b }}
+    ensures |proof|::Identity::<{carrier}>(result, b) reaches none {{ b }}
     machine law(a: @{carrier}) {{ let chosen: {carrier} = Second::pick($a, {literal}); }}
 }}"
         );

@@ -59,7 +59,7 @@ machine entry() crashes? Trap {
         false -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 "#;
     let judge_source = |program: &str| {
@@ -134,7 +134,7 @@ machine entry() crashes? Trap {
         false -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 "#;
     assert_eq!(
@@ -329,7 +329,7 @@ machine entry() crashes? Trap {
     let value: u64 = read_word(@receiver);
     transition value == 42 { true -> done(), false -> fail() }
     machine done() {}
-    machine fail() { crash Trap; }
+    machine fail() crashes Trap { crash Trap; }
 }
 "#;
     let judge_source = |program: &str| {

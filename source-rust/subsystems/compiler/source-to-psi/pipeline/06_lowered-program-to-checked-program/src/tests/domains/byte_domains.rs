@@ -931,6 +931,7 @@ fn a_slice_uses_the_byte_predicate_of_the_current_loop_parameter() {
 domain [u8]::Text requires |byte_observation|::no_nul(@self[..]);
 machine length(text: @[u8] in Text) -> u64 { text.length }
 machine prefix_length(text: @[u8] in Text, end: u64, remaining: u32) -> u64
+terminates?
 requires end <= text.length {
     let prefix: @[u8] = @(text as -Text)[0..end];
     let measured: u64 = length(prefix as +Text);
@@ -939,7 +940,7 @@ requires end <= text.length {
         false -> measured
     }
 }
-machine build_entry() {
+machine build_entry() terminates? {
     let measured: u64 = prefix_length("plain" as +Text, 2, 3);
 }
 "#;
@@ -1192,7 +1193,7 @@ fn a_variable_byte_store_preserves_the_buffers_utf8_domain() {
         multibyte.replace("index: 13 as", "index: 1 as"),
         multibyte.replace(
             "    (@mutable packet.line",
-            "    packet.index = 1 as +Wrapping;\n    (@mutable packet.line",
+            "    packet.index = 1 as + |numeric_policy|::Wrapping;\n    (@mutable packet.line",
         ),
     ] {
         let verdict = judge_build(&invalid).unwrap();

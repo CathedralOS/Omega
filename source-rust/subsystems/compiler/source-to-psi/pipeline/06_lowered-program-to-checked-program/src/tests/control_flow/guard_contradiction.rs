@@ -205,7 +205,7 @@ fn a_contradiction_through_a_closed_term_reaches_the_kernel_at_literals() {
     const SOURCE: &str = include_str!(
         "../../../../../../../../../samples/cli/facts/core/wrapping_integer_arithmetic/local/main.omg"
     );
-    let source = format!("{SOURCE}\nmachine build_entry() crashes Trap {{ main(); }}\n");
+    let source = format!("{SOURCE}\nmachine build_entry() crashes? Trap {{ main(); }}\n");
     let verdict = crate::tests::build_purpose::judge_build(&source).unwrap();
     assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
 }

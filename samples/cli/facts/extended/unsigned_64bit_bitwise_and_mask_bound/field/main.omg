@@ -26,7 +26,7 @@ machine exercise(raw: u64) -> u64 crashes? Trap {
         let carrier: MaskCarrier = MaskCarrier { masked: m };
         verify_masked(carrier.masked)
     }
-    machine bad() -> u64 { crash Trap; }
+    machine bad() -> u64 crashes Trap { crash Trap; }
 }
 
 machine main() crashes? Trap {
@@ -36,5 +36,5 @@ machine main() crashes? Trap {
         _ -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

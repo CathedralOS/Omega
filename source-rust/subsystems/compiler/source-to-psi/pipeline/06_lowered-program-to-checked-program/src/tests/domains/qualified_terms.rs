@@ -176,6 +176,30 @@ ensures (result as -Classified) == value
 }
 "#;
 
+fn judged_invocation(text: &str) -> RouteVerdict {
+    let typed = boundary_calls::typed(text);
+    let entry = boundary_calls::entry(&typed);
+    let prepared = crate::prepare_fixture(typed);
+    let compilation = crate::lowering::prepare_compilation(
+        &prepared,
+        crate::lowering::Compilation {
+            calling: None,
+            providers: None,
+            declaration_metadata: &[],
+            entries: &[entry],
+            subjects: &[],
+            purpose: source_provenance::DependencyScope::Product,
+            selected: &[],
+            bindings: &[],
+            supplies: &[],
+        },
+        terminal_codec::TerminalPublication::Invocation,
+    )
+    .expect("fixture must lower");
+    crate::tests::entryless::whole_subject_result(crate::judge_compilation(compilation.program))
+        .unwrap()
+}
+
 fn invocation(text: &str) -> Checked<crate::lowering::Elaboration> {
     invocation_for(text, &[])
 }
@@ -186,9 +210,9 @@ fn invocation_for(
 ) -> Checked<crate::lowering::Elaboration> {
     let typed = boundary_calls::typed(text);
     let entry = boundary_calls::entry(&typed);
-    let frozen: crate::source_state::FrozenTypedTrees = typed.into();
+    let prepared = crate::prepare_fixture(typed);
     crate::lowering::elaborate_for(
-        &frozen,
+        prepared.trees(),
         crate::lowering::Compilation {
             calling: None,
             providers: None,
@@ -1219,19 +1243,20 @@ requires index < 16
 #[test]
 fn a_variable_byte_index_keeps_its_type_and_restoration_obligation() {
     let source = r#"
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 domain [u8; 8]::Terminated requires self[7] == 0;
-data Packet { before: u8; bytes: [u8; 8] in Terminated; index: i32 in Wrapping; after: u8; }
+data Packet { before: u8; bytes: [u8; 8] in Terminated; index: i32 in |numeric_policy|::Wrapping; after: u8; }
 machine entry(packet: @mutable Packet)
-requires packet.before == 11 && packet.after == 37 && (packet.index as -Wrapping) == 7i32
+requires packet.before == 11 && packet.after == 37 && (packet.index as - |numeric_policy|::Wrapping) == 7i32
 ensures packet.before == 11 && packet.after == 37
 {
-    (@mutable packet.bytes as -Terminated)[packet.index as -Wrapping] = 0;
+    (@mutable packet.bytes as -Terminated)[packet.index as - |numeric_policy|::Wrapping] = 0;
 }
 "#;
-    let verdict = judge(invocation(source)).unwrap();
+    let verdict = judged_invocation(source);
     assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
     let invalid = source.replace("] = 0", "] = 1");
-    let verdict = judge(invocation(&invalid)).unwrap();
+    let verdict = judged_invocation(&invalid);
     assert!(
         matches!(verdict, RouteVerdict::Rejected {
         ref formations, ref violations, ref unproved, ref unestablished,
@@ -1271,9 +1296,9 @@ fn fresh_buffer_views_end_before_the_next_loop_iteration() {
 domain [u8; 8]::Terminated requires self[7] == 0;
 data Packet { bytes: [u8; 8] in Terminated; }
 machine observe(bytes: @[u8]) requires bytes.length == 8u64 {}
-machine entry(packet: @mutable Packet, again: bool) {
+machine entry(packet: @mutable Packet, again: bool) terminates? {
     transition { _ -> blocks? cycle(packet, again) }
-    machine cycle(packet: @mutable Packet, again: bool) {
+    machine cycle(packet: @mutable Packet, again: bool) terminates? {
         (@mutable packet.bytes as -Terminated)[7] = 0;
         observe((@packet.bytes as -Terminated)[..]);
         transition again {
@@ -1289,19 +1314,20 @@ machine entry(packet: @mutable Packet, again: bool) {
 }
 
 const CYCLIC_BYTE_WRITE: &str = r#"
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 domain [u8; 8]::Terminated requires self[7] == 0;
-data Packet { bytes: [u8; 8] in Terminated; index: i32 in Wrapping; }
+data Packet { bytes: [u8; 8] in Terminated; index: i32 in |numeric_policy|::Wrapping; }
 machine observe(bytes: @[u8]) requires bytes.length == 8u64 {}
-machine entry(packet: @mutable Packet, again: bool) {
+machine entry(packet: @mutable Packet, again: bool) terminates? {
     transition { _ -> blocks? cycle(packet, again) }
-    machine cycle(packet: @mutable Packet, again: bool) {
-        transition (packet.index as -Wrapping) == 7i32 {
+    machine cycle(packet: @mutable Packet, again: bool) terminates? {
+        transition (packet.index as - |numeric_policy|::Wrapping) == 7i32 {
             true -> blocks? write(packet, again),
             _ -> blocks? done(packet)
         }
     }
-    machine write(packet: @mutable Packet, again: bool) {
-        (@mutable packet.bytes as -Terminated)[packet.index as -Wrapping] = 0;
+    machine write(packet: @mutable Packet, again: bool) terminates? {
+        (@mutable packet.bytes as -Terminated)[packet.index as - |numeric_policy|::Wrapping] = 0;
         observe((@packet.bytes as -Terminated)[..]);
         transition again {
             true -> blocks? cycle(packet, false),
@@ -1316,10 +1342,10 @@ machine entry(packet: @mutable Packet, again: bool) {
 fn a_view_used_after_a_cyclic_byte_write_keeps_its_loan() {
     let source = CYCLIC_BYTE_WRITE;
     let retained = source.replace(
-        "        (@mutable packet.bytes as -Terminated)[packet.index as -Wrapping] = 0;",
-        "        let held: @[u8] = (@packet.bytes as -Terminated)[..];\n        (@mutable packet.bytes as -Terminated)[packet.index as -Wrapping] = 0;",
+        "        (@mutable packet.bytes as -Terminated)[packet.index as - |numeric_policy|::Wrapping] = 0;",
+        "        let held: @[u8] = (@packet.bytes as -Terminated)[..];\n        (@mutable packet.bytes as -Terminated)[packet.index as - |numeric_policy|::Wrapping] = 0;",
     ).replace("observe((@packet.bytes as -Terminated)[..]);", "observe(held);");
-    let verdict = judge(invocation(&retained)).unwrap();
+    let verdict = judged_invocation(&retained);
     assert!(
         matches!(verdict, RouteVerdict::Rejected { ref conflicts, .. }
         if conflicts.iter().any(|row| row.conflict == crate::LoanConflict::ExclusiveAndShared)),

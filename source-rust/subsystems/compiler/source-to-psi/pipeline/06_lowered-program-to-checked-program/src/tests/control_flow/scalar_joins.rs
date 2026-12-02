@@ -11,13 +11,13 @@ const SOURCE: &str = include_str!(
 fn an_arithmetic_match_arm_reaches_the_join_after_the_other_arm_is_ruled_out() {
     // Keep the fixture bytes intact. The test entry only selects its existing
     // main as a source-level compilation; ordinary Build/native proof is separate.
-    let source = format!("{SOURCE}\nmachine build_entry() crashes Trap {{ main(); }}\n");
+    let source = format!("{SOURCE}\nmachine build_entry() crashes? Trap {{ main(); }}\n");
     let verdict = judge_build(&source).unwrap();
     assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
 }
 
 fn assert_join_subtraction_refused(source: &str) {
-    let source = format!("{source}\nmachine build_entry() crashes Trap {{ main(); }}\n");
+    let source = format!("{source}\nmachine build_entry() crashes? Trap {{ main(); }}\n");
     let verdict = judge_build(&source).unwrap();
     let RouteVerdict::Rejected { unproved, .. } = verdict else {
         panic!("{verdict:?}");
@@ -84,7 +84,7 @@ fn masked_choice(body: &str, bound: u64) -> RouteVerdict {
     let source = format!(
         "machine choose(x: u64, flag: bool) -> u64\nrequires true\n\
          ensures result <= {bound}u64\n{{\n{body}\n}}\n\
-         machine build_entry() crashes Trap {{ let chosen: u64 = choose(build_x(), true); }}\n\
+         machine build_entry() crashes? Trap {{ let chosen: u64 = choose(build_x(), true); }}\n\
          machine build_x() -> u64 {{ 466u64 }}\n"
     );
     judge_build(&source).unwrap()
@@ -121,7 +121,7 @@ machine main() {{
     machine done(d: u64) {{}}
     machine other() {{}}
 }}
-machine build_entry() crashes Trap {{ main(); }}
+machine build_entry() crashes? Trap {{ main(); }}
 "
     )
 }
@@ -581,7 +581,7 @@ machine build_entry() -> i64 { masked_join(-5i64, true) }
         ),
     ] {
         let positive = judge_build(&format!(
-            "{positive_sample}\nmachine build_entry() crashes Trap {{ main(); }}\n"
+            "{positive_sample}\nmachine build_entry() crashes? Trap {{ main(); }}\n"
         ))
         .unwrap();
         assert!(
@@ -617,7 +617,7 @@ machine build_entry() -> i64 { masked_join(-5i64, true) }
         ),
     ] {
         let invalid = judge_build(&format!(
-            "{invalid_sample}\nmachine build_entry() crashes Trap {{ main(); }}\n"
+            "{invalid_sample}\nmachine build_entry() crashes? Trap {{ main(); }}\n"
         ))
         .unwrap();
         assert!(

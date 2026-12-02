@@ -340,6 +340,7 @@ machine build_entry() blocks? crashes? Abort crashes? Trap terminates? {
     let core = [
         core!("access/access.omg"),
         core!("activation.omg"),
+        core!("reply.omg"),
         core!("algebra.omg"),
         core!("assembly.omg"),
         core!("content.omg"),
@@ -691,6 +692,7 @@ machine build_entry() blocks? crashes? Abort crashes? Trap terminates? {
     let core = [
         core!("access/access.omg"),
         core!("activation.omg"),
+        core!("reply.omg"),
         core!("algebra.omg"),
         core!("assembly.omg"),
         core!("content.omg"),
@@ -999,6 +1001,7 @@ machine build_entry() blocks? crashes? Abort crashes? Trap terminates? {
     let core = [
         core!("access/access.omg"),
         core!("activation.omg"),
+        core!("reply.omg"),
         core!("algebra.omg"),
         core!("assembly.omg"),
         core!("content.omg"),
@@ -1181,6 +1184,7 @@ fn redteam_round3_concurrent_and_guard_deadlocks() {
     let core = [
         core!("access/access.omg"),
         core!("activation.omg"),
+        core!("reply.omg"),
         core!("algebra.omg"),
         core!("assembly.omg"),
         core!("content.omg"),
@@ -1649,6 +1653,7 @@ fn redteam_round4_conditional_and_mutual_recursion_deadlocks() {
     let core = [
         core!("access/access.omg"),
         core!("activation.omg"),
+        core!("reply.omg"),
         core!("algebra.omg"),
         core!("assembly.omg"),
         core!("content.omg"),
@@ -1982,6 +1987,7 @@ fn redteam_round5_signal_reset_and_callback_deadlocks() {
     let core = [
         core!("access/access.omg"),
         core!("activation.omg"),
+        core!("reply.omg"),
         core!("algebra.omg"),
         core!("assembly.omg"),
         core!("content.omg"),
@@ -2315,6 +2321,7 @@ fn redteam_round6_structural_soundness_boundaries() {
     let core = [
         core!("access/access.omg"),
         core!("activation.omg"),
+        core!("reply.omg"),
         core!("algebra.omg"),
         core!("assembly.omg"),
         core!("content.omg"),
@@ -2533,6 +2540,7 @@ fn redteam_round7_final_verification_deadlocks() {
     let core = [
         core!("access/access.omg"),
         core!("activation.omg"),
+        core!("reply.omg"),
         core!("algebra.omg"),
         core!("assembly.omg"),
         core!("content.omg"),
