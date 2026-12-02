@@ -163,8 +163,10 @@ pub(super) fn collect_victim_uses<'source>(
     };
     // The spill width comes from the value's scalar type, never from its
     // register class: an `f64` in a vector register spills 8 bytes, a 128-bit
-    // packed vector spills all 16. Scratch is admitted only as a whole packed
-    // vector, the one scratch shape whose width the type states.
+    // packed vector spills all 16. Scratch is admitted either as a whole
+    // 128-bit packed vector or as a word-sized integer (which `constraints`
+    // further requires to inhabit the general-purpose carrier class so a
+    // vector register typed as a word can never spill half its width).
     let width = match victim.scalar_type {
         ScalarType::Callable(_) | ScalarType::Boolean | ScalarType::IeeeFloat(_) => {
             Some(SpillWidth::Word)
@@ -179,7 +181,8 @@ pub(super) fn collect_victim_uses<'source>(
         return Err(RuntimeSpillError::UnsupportedValue);
     };
     let packed = width == SpillWidth::Packed128;
-    if (lineage == VictimLineage::Scratch && !packed)
+    let integer_word_scratch = !packed && victim.scalar_type.as_integer().is_some();
+    if (lineage == VictimLineage::Scratch && !packed && !integer_word_scratch)
         || (victim.entry_fixed_view.is_some() && !entry_boundary)
         || !(matches!(
             victim.definition_site,

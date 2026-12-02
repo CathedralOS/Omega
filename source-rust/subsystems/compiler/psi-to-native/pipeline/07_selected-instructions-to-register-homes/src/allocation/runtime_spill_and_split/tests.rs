@@ -385,6 +385,50 @@ fn a_vector_register_typed_as_a_word_is_refused_instead_of_spilling_half() {
     );
 }
 
+#[test]
+fn general_purpose_integer_scratch_spills_as_a_word_while_vector_class_word_scratch_refuses() {
+    // Wide-width integer lowering produces 64-bit general-purpose scratch limbs
+    // that must spill through an 8-byte slot under register pressure.
+    let (environment, selected) = vector_through_bits(NativeTarget::linux_x64());
+    let gpr_scratch = VirtualRegisterId(0);
+    assert!(candidates(selected.plan(), 0).contains(&(0, gpr_scratch)));
+    let spilled = spill_selected_runtime_value(
+        &selected,
+        0,
+        gpr_scratch,
+        &environment,
+        budget(),
+        &dominance(&selected),
+    )
+    .expect("64-bit integer scratch in the general-purpose carrier class must spill");
+    let instructions = &spilled.selected_plan().functions[0].blocks[0].instructions;
+    assert!(
+        instructions
+            .iter()
+            .any(|row| matches!(row.kind, SelectedInstructionKind::Store64 { .. }))
+            && instructions
+                .iter()
+                .any(|row| matches!(row.kind, SelectedInstructionKind::Load64 { .. }))
+    );
+    assign(&environment, &spilled).unwrap();
+
+    // Negative twin: a vector-class scratch register typed as `u64` must still
+    // be refused so spilling never truncates a 128-bit vector to 8 bytes.
+    let (environment, vector_as_u64) = seventeen_live_vectors(unsigned(64));
+    assert_eq!(
+        spill_selected_runtime_value(
+            &vector_as_u64,
+            0,
+            VirtualRegisterId(0),
+            &environment,
+            budget(),
+            &dominance(&vector_as_u64),
+        )
+        .err(),
+        Some(RuntimeSpillError::UnsupportedValue)
+    );
+}
+
 /// One 128-bit value moves from a word into its vector class and back. Only
 /// the target differs between the twins.
 fn vector_through_bits(

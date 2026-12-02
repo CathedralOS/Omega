@@ -24,9 +24,11 @@ pub(crate) fn candidates(
 }
 
 /// Whether a spill, split or rematerialization might relieve pressure by
-/// rewriting `register`. Selection scratch qualifies in two shapes: a
-/// 128-bit packed vector, which spills to a 16-byte slot, and a
-/// `FrameAddress` result, which rematerializes before each use.
+/// rewriting `register`. Selection scratch qualifies in three shapes: a
+/// 128-bit packed vector (spills to a 16-byte slot), a fixed-width scalar
+/// integer in a general-purpose register (such as wide-width integer limb
+/// intermediates, spilling to an 8-byte slot), and a `FrameAddress` result
+/// (rematerializes before each use).
 pub(super) fn is_recovery_candidate(
     body: &selected_instructions::SelectedFunction,
     register: &selected_instructions::VirtualRegister,
@@ -47,7 +49,7 @@ pub(super) fn is_recovery_candidate(
             register
                 .scalar_type
                 .as_integer()
-                .is_some_and(|integer| integer.bits() == Some(128))
+                .is_some_and(|integer| matches!(integer.bits(), Some(8 | 16 | 32 | 64 | 128)))
                 || body
                     .blocks
                     .instruction_block(instruction)
