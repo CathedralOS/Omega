@@ -252,6 +252,8 @@ impl PreparedBuildExecution {
                 activation.kind(),
             )
             .map_err(|reason| self.refuse(reason))?;
+        validate_native_exports(declaration.as_ref(), &completed.native_exports)
+            .map_err(|reason| self.refuse(&reason))?;
         Ok(ComputedBuildConfig {
             dependency_preparations: preparations,
             accepted_builds: vec![self.produced.retain_code()],
@@ -314,4 +316,96 @@ fn failed(name: &str, reason: &str) -> Vec<Diagnostic> {
         Diagnostic::error(message)
             .with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid),
     ]
+}
+
+fn validate_native_exports(
+    declaration: Option<&build_declarations::BuildDeclaration>,
+    exports: &[source_compiler::representations::declaration_selection::ExecutedNativeExport],
+) -> Result<(), String> {
+    use semantic_vocabulary::ForeignExportCandidate;
+    use semantic_vocabulary::source_selections::ProductTarget;
+
+    if exports.is_empty() {
+        return Ok(());
+    }
+    if !matches!(
+        declaration,
+        Some(build_declarations::BuildDeclaration::SharedLibrary(_))
+    ) {
+        return Err(
+            "Build::export_native is only permitted on a `BuildProduct::SharedLibrary` product"
+                .into(),
+        );
+    }
+    for (index, export) in exports.iter().enumerate() {
+        let target_ok = matches!(
+            (&export.locator, export.target),
+            (
+                ForeignExportCandidate::PeByName { .. }
+                    | ForeignExportCandidate::PeByOrdinal { .. },
+                ProductTarget::WindowsX86_64 | ProductTarget::WindowsArm64,
+            ) | (
+                ForeignExportCandidate::ElfVersioned { .. },
+                ProductTarget::LinuxX86_64 | ProductTarget::LinuxArm64,
+            ) | (
+                ForeignExportCandidate::MachOSymbol { .. },
+                ProductTarget::MacosArm64 | ProductTarget::MacosX86_64,
+            )
+        );
+        if !target_ok {
+            return Err(format!(
+                "Build::export_native locator `{}` does not match target `{}`",
+                export.locator.case_name(),
+                export.target.canonical_name()
+            ));
+        }
+        let current_name = match &export.locator {
+            ForeignExportCandidate::PeByName { export, .. } => Some(export.as_slice()),
+            ForeignExportCandidate::PeByOrdinal { export, .. } if !export.is_empty() => {
+                Some(export.as_slice())
+            }
+            ForeignExportCandidate::PeByOrdinal { .. } => None,
+            ForeignExportCandidate::ElfVersioned { symbol, .. }
+            | ForeignExportCandidate::MachOSymbol { symbol, .. } => Some(symbol.as_slice()),
+        };
+        let current_ordinal = match &export.locator {
+            ForeignExportCandidate::PeByOrdinal { ordinal, .. } => Some(*ordinal),
+            _ => None,
+        };
+        for prior in &exports[..index] {
+            if prior.target != export.target {
+                continue;
+            }
+            let prior_name = match &prior.locator {
+                ForeignExportCandidate::PeByName { export, .. } => Some(export.as_slice()),
+                ForeignExportCandidate::PeByOrdinal { export, .. } if !export.is_empty() => {
+                    Some(export.as_slice())
+                }
+                ForeignExportCandidate::PeByOrdinal { .. } => None,
+                ForeignExportCandidate::ElfVersioned { symbol, .. }
+                | ForeignExportCandidate::MachOSymbol { symbol, .. } => Some(symbol.as_slice()),
+            };
+            if current_name.is_some() && current_name == prior_name {
+                return Err(format!(
+                    "Build::export_native repeats export symbol name on target `{}`",
+                    export.target.canonical_name()
+                ));
+            }
+            if let Some(ordinal) = current_ordinal
+                && matches!(
+                    prior.locator,
+                    ForeignExportCandidate::PeByOrdinal {
+                        ordinal: prior_ord,
+                        ..
+                    } if prior_ord == ordinal
+                )
+            {
+                return Err(format!(
+                    "Build::export_native repeats PE export ordinal {ordinal} on target `{}`",
+                    export.target.canonical_name()
+                ));
+            }
+        }
+    }
+    Ok(())
 }

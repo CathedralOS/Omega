@@ -111,7 +111,6 @@ pub use image::image_output::{
     validate_direct_executable_image_output,
 };
 
-pub use image_pe::register_plugin_machine_names;
 pub use object_artifact::installed_stack::require_installed_root_provision;
 
 mod object_input;

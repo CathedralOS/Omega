@@ -25,7 +25,7 @@ fn data_absolute_relocation_uses_data_rva() {
             kind: RelocationKind::Absolute64,
         });
 
-    let relocations = build_base_relocations(&image, 0x1000, 0x3000, &[]);
+    let relocations = build_base_relocations(&image, 0x1000, 0x3000);
 
     assert_eq!(&relocations.bytes[0..4], &0x3000_u32.to_le_bytes());
     assert_eq!(

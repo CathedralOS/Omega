@@ -27,24 +27,6 @@ pub(super) fn prepare_program_image(
         entry_settlement,
         runtime_provisions,
     } = realization;
-    if std::env::var("OMEGA_WINDOWS_DLL").is_ok_and(|v| !v.trim().is_empty()) {
-        let mut pairs = Vec::new();
-        for machine in &artifact.view().module().machines {
-            if let Some(decl) = &machine.declaration {
-                if let Some(name) = artifact
-                    .semantic_module()
-                    .identities
-                    .text(decl.machine.identity())
-                {
-                    pairs.push((
-                        format!("omega_terminal_machine_{}", machine.id.get()),
-                        name.to_owned(),
-                    ));
-                }
-            }
-        }
-        image_emission::register_plugin_machine_names(pairs);
-    }
     let self::plan_callables::PlannedNativeProgram {
         bodies,
         providers,

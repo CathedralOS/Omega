@@ -12,7 +12,6 @@ pub(crate) fn build_base_relocations(
     image: &FinalImage,
     text_rva: u32,
     data_rva: u32,
-    extra_rvas: &[u32],
 ) -> BaseRelocations {
     let mut rvas: Vec<u32> = image
         .relocation_table
@@ -28,7 +27,6 @@ pub(crate) fn build_base_relocations(
             Some(section_rva + relocation.offset as u32)
         })
         .collect();
-    rvas.extend_from_slice(extra_rvas);
     if rvas.is_empty() {
         return BaseRelocations { bytes: Vec::new() };
     }

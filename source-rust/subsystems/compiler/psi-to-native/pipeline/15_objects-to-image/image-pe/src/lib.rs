@@ -99,28 +99,6 @@ pub use shared_component::{
 };
 pub use unwind_records::{PeFunctionFrame, read_pe_function_frames};
 
-static PLUGIN_MACHINE_NAMES: std::sync::OnceLock<
-    std::sync::Mutex<std::collections::HashMap<String, String>>,
-> = std::sync::OnceLock::new();
-
-pub fn register_plugin_machine_names(pairs: Vec<(String, String)>) {
-    let lock = PLUGIN_MACHINE_NAMES
-        .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
-    if let Ok(mut map) = lock.lock() {
-        map.clear();
-        for (sym_name, source_name) in pairs {
-            map.insert(sym_name, source_name);
-        }
-    }
-}
-
-fn lookup_plugin_source_name(sym_name: &str) -> Option<String> {
-    PLUGIN_MACHINE_NAMES
-        .get()
-        .and_then(|lock| lock.lock().ok())
-        .and_then(|map| map.get(sym_name).cloned())
-}
-
 use constants::{IMAGE_BASE, TEXT_RVA};
 use headers::{PeHeaderInput, write_dos_header, write_pe_headers, write_section_header};
 use image::align_to;
@@ -141,11 +119,6 @@ pub(crate) enum PeImageKind {
         library_name: Vec<u8>,
         exports: Vec<image::SharedLibraryExport>,
     },
-    PluginDll {
-        mode: String,
-        dll_name: Vec<u8>,
-        export_names: Vec<String>,
-    },
 }
 
 /// `stack_reserve` is the initial thread's stack reserve, which hosted entry
@@ -155,29 +128,6 @@ pub fn emit_pe_executable(
     subsystem: u16,
     stack_reserve: u64,
 ) -> Result<ExecutableImageOutput, Diagnostic> {
-    if let Ok(mode) = std::env::var("OMEGA_WINDOWS_DLL") {
-        let mode = mode.trim().to_owned();
-        if !mode.is_empty() {
-            let dll_name = std::env::var("OMEGA_WINDOWS_DLL_NAME")
-                .unwrap_or_else(|_| "omega-plugin.dll".to_owned())
-                .into_bytes();
-            let export_names: Vec<String> = std::env::var("OMEGA_WINDOWS_DLL_EXPORTS")
-                .unwrap_or_default()
-                .split(',')
-                .map(|s| s.trim().to_owned())
-                .filter(|s| !s.is_empty())
-                .collect();
-            return emit_pe(
-                image,
-                subsystem,
-                PeImageKind::PluginDll {
-                    mode,
-                    dll_name,
-                    export_names,
-                },
-            );
-        }
-    }
     emit_pe(image, subsystem, PeImageKind::Executable { stack_reserve })
 }
 
@@ -191,9 +141,6 @@ pub(crate) fn emit_pe(
     let rdata_rva = rdata_rva_after_text(&image)?;
     let import_table = build_import_table(&import_thunks, rdata_rva);
     let mut rdata_bytes = import_table.bytes.clone();
-    let mut extra_reloc_rvas: Vec<u32> = Vec::new();
-    let mut has_omglob = false;
-    let mut omglob_rdata_patch: Option<usize> = None;
     let mut data_export_patches: Vec<(usize, u32)> = Vec::new();
     let (export_directory_rva, export_directory_size) = match &kind {
         PeImageKind::Executable { .. } => (0, 0),
@@ -226,110 +173,6 @@ pub(crate) fn emit_pe(
             rdata_bytes.extend_from_slice(&bytes);
             (directory_rva, size)
         }
-        PeImageKind::PluginDll {
-            mode,
-            dll_name,
-            export_names,
-        } => {
-            has_omglob = true;
-            let mut entries: Vec<(Vec<u8>, u32)> = Vec::new();
-            let mut clap_init_off: Option<u32> = None;
-            let mut clap_deinit_off: Option<u32> = None;
-            let mut clap_get_factory_off: Option<u32> = None;
-            for req in export_names {
-                let found = image.symbol_table.symbols.iter().find(|(_, sym)| {
-                    if sym.kind != native_object::SymbolKind::Function
-                        || sym.section != image::FinalImageSection::Text
-                        || sym.size == 0
-                    {
-                        return false;
-                    }
-                    let matched_direct = sym.name == *req
-                        || sym.name.ends_with(&format!("::{req}"))
-                        || sym.name.ends_with(&format!("/{req}"));
-                    if matched_direct {
-                        return true;
-                    }
-                    if let Some(src) = lookup_plugin_source_name(&sym.name) {
-                        return src == *req
-                            || src.ends_with(&format!("::{req}"))
-                            || src.ends_with(&format!("::{req}))"))
-                            || src.ends_with(&format!("/{req}"));
-                    }
-                    false
-                });
-                let Some((_, sym)) = found else {
-                    let avail: Vec<String> = image
-                        .symbol_table
-                        .symbols
-                        .iter()
-                        .filter(|(_, s)| s.kind == native_object::SymbolKind::Function)
-                        .map(|(_, s)| {
-                            lookup_plugin_source_name(&s.name).unwrap_or_else(|| s.name.clone())
-                        })
-                        .take(30)
-                        .collect();
-                    return Err(Diagnostic::error(format!(
-                        "OMEGA_WINDOWS_DLL_EXPORTS: symbol `{req}` not found in .text (sample: {:?})",
-                        avail
-                    )));
-                };
-                let off = u32::try_from(sym.offset)
-                    .map_err(|_| Diagnostic::error("plugin export offset overflows"))?;
-                let rva = TEXT_RVA
-                    .checked_add(off)
-                    .ok_or_else(|| Diagnostic::error("plugin export RVA overflows"))?;
-                if req == "clap_init" {
-                    clap_init_off = Some(off);
-                } else if req == "clap_deinit" {
-                    clap_deinit_off = Some(off);
-                } else if req == "clap_get_factory" {
-                    clap_get_factory_off = Some(off);
-                }
-                entries.push((req.as_bytes().to_vec(), rva));
-            }
-            entries.push((b"__omega_globals".to_vec(), 0));
-            if mode == "clap" {
-                let (Some(init_off), Some(deinit_off), Some(gf_off)) =
-                    (clap_init_off, clap_deinit_off, clap_get_factory_off)
-                else {
-                    return Err(Diagnostic::error(
-                        "OMEGA_WINDOWS_DLL=clap requires clap_init, clap_deinit, clap_get_factory in OMEGA_WINDOWS_DLL_EXPORTS",
-                    ));
-                };
-                let clap_aligned = align_to(rdata_bytes.len(), 8);
-                rdata_bytes.resize(clap_aligned, 0);
-                let clap_entry_rva = shared_component::directory_rva_of(rdata_rva, clap_aligned)?;
-                rdata_bytes.extend_from_slice(&1u32.to_le_bytes());
-                rdata_bytes.extend_from_slice(&2u32.to_le_bytes());
-                rdata_bytes.extend_from_slice(&2u32.to_le_bytes());
-                rdata_bytes.extend_from_slice(&0u32.to_le_bytes());
-                rdata_bytes.extend_from_slice(
-                    &(IMAGE_BASE + u64::from(TEXT_RVA) + u64::from(init_off)).to_le_bytes(),
-                );
-                rdata_bytes.extend_from_slice(
-                    &(IMAGE_BASE + u64::from(TEXT_RVA) + u64::from(deinit_off)).to_le_bytes(),
-                );
-                rdata_bytes.extend_from_slice(
-                    &(IMAGE_BASE + u64::from(TEXT_RVA) + u64::from(gf_off)).to_le_bytes(),
-                );
-                extra_reloc_rvas.push(clap_entry_rva + 16);
-                extra_reloc_rvas.push(clap_entry_rva + 24);
-                extra_reloc_rvas.push(clap_entry_rva + 32);
-                entries.push((b"clap_entry".to_vec(), clap_entry_rva));
-            }
-            let aligned = align_to(rdata_bytes.len(), 4);
-            rdata_bytes.resize(aligned, 0);
-            let directory_rva = shared_component::directory_rva_of(rdata_rva, aligned)?;
-            let (exp_bytes, omglob_off) =
-                shared_component::export_directory_bytes_raw(dll_name, &entries, directory_rva)?;
-            if let Some(off) = omglob_off {
-                omglob_rdata_patch = Some(aligned + off);
-            }
-            let size = exp_bytes.len();
-            rdata_bytes.extend_from_slice(&exp_bytes);
-            (directory_rva, size)
-        }
     };
     let unwind_offset = align_to(rdata_bytes.len(), 4);
     let unwind = unwind::build_unwind_tables(
@@ -347,10 +190,7 @@ pub(crate) fn emit_pe(
             unwind.directory_size,
         )
     };
-    let sections = plan_pe_sections(&image, rdata_bytes.len(), &extra_reloc_rvas, has_omglob)?;
-    if let Some(patch_off) = omglob_rdata_patch {
-        bytes::write_u32_at(&mut rdata_bytes, patch_off, sections.omglob_rva);
-    }
+    let sections = plan_pe_sections(&image, rdata_bytes.len())?;
     for (patch_off, sym_off) in data_export_patches {
         let rva = sections.data_rva.checked_add(sym_off).ok_or_else(|| {
             Diagnostic::error("PE data export RVA overflows")
@@ -391,15 +231,11 @@ pub(crate) fn emit_pe(
         PeImageKind::Executable { .. } => {
             TEXT_RVA + image::final_image_entry_symbol(&image, "PE")?.offset as u32
         }
-        PeImageKind::SharedComponent { .. }
-        | PeImageKind::ForeignSharedLibrary { .. }
-        | PeImageKind::PluginDll { .. } => 0,
+        PeImageKind::SharedComponent { .. } | PeImageKind::ForeignSharedLibrary { .. } => 0,
     };
     let file_characteristics = match &kind {
         PeImageKind::Executable { .. } => 0x0022,
-        PeImageKind::SharedComponent { .. }
-        | PeImageKind::ForeignSharedLibrary { .. }
-        | PeImageKind::PluginDll { .. } => 0x2022,
+        PeImageKind::SharedComponent { .. } | PeImageKind::ForeignSharedLibrary { .. } => 0x2022,
     };
 
     let (reloc_directory_rva, reloc_directory_size) = if sections.has_reloc {
@@ -431,9 +267,9 @@ pub(crate) fn emit_pe(
             file_characteristics,
             stack_reserve: match &kind {
                 PeImageKind::Executable { stack_reserve } => *stack_reserve,
-                PeImageKind::SharedComponent { .. }
-                | PeImageKind::ForeignSharedLibrary { .. }
-                | PeImageKind::PluginDll { .. } => target::WINDOWS_LOADER_STACK_RESERVE_BYTES,
+                PeImageKind::SharedComponent { .. } | PeImageKind::ForeignSharedLibrary { .. } => {
+                    target::WINDOWS_LOADER_STACK_RESERVE_BYTES
+                }
             },
             export_directory_rva,
             export_directory_size,
@@ -489,17 +325,6 @@ pub(crate) fn emit_pe(
             ".bss",
             image.memory.bss_size,
             sections.bss_rva,
-            0,
-            0,
-            0xc000_0080,
-        );
-    }
-    if sections.has_omglob {
-        write_section_header(
-            &mut bytes,
-            ".omglob",
-            4096,
-            sections.omglob_rva,
             0,
             0,
             0xc000_0080,
