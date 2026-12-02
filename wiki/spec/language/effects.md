@@ -191,38 +191,30 @@ its inherited constraints.
 
 ### Open callable contracts
 
-Named decision: `open-callable-contracts`, settled 2026-11-09. It subsumes
-`explicit-callable-reach`. A callable contract is the signature and clauses of
-a callable type, a trait member or a machine-shaped logical hypothesis. It has one
-meaning wherever it is written:
+The `open-callable-contracts` decision subsumes `explicit-callable-reach` and governs service reach. The later
+[`question-mark-operational-modality` decision](#declarations) sets the
+operational defaults for callable types, trait members and machine-shaped
+logical hypotheses.
 
 | Omitted clause | Meaning in a callable contract |
 | --- | --- |
-| `reaches` | Open. No service bound is authored; the selected operation's published reach is retained as a dependency. |
-| `crashes` | Open. No crash bound is authored; the selected operation's published guarded crash routes are retained. |
-| `suspends`, `blocks` | Does not suspend; does not block. |
+| `reaches` | Reach is open. A static selection supplies its published reach. |
+| `crashes` | No crash routes. Use `crashes? Cause` to permit a possible crash of that cause. |
+| `suspends`, `blocks` | The call can neither suspend nor block. |
 | `invokes` | Enters no callback or inbound [entry](#direct-synchronous-invocation). |
-| `terminates` | No termination promise. |
+| `terminates` | Termination is guaranteed. Use `terminates?` when the provider may fail to terminate. |
 
-A contract that omits `reaches` or `crashes` is open. An open contract admits
-only a selection made at compile time, where its dependency is resolved by
-substituting the selected operation's published contract. A closed position
-needs both clauses written, with `none` for empty:
+A static callback requirement may leave reach open. At each application,
+substitute the selected operation's published reach. Boundary requirements
+must state a reach ceiling that every provider satisfies. Runtime callable
+types must also state a finite reach ceiling, including when used as fields,
+parameters, results, locals or container elements. Write `reaches none` for
+an empty ceiling.
 
-- a runtime callable type, whether it is a field, parameter, result, local or
-  container element;
-- a boundary requirement, which publishes one stable interface across
-  providers.
-
-A transparent alias may name an open contract. Its declaration checks the
-signature and its clauses. Each use checks the expanded contract against its
-position. A closed position rejects an open contract and names the missing
-clause in its diagnostic. Openness belongs to the contract. No position reinterprets an
-omitted clause as empty, so a signature copied from a requirement into a field
-type cannot change from "whatever the selection does" to "nothing" without the
-author writing `reaches none` or `crashes none`. Checking a statically known
-selection against an explicitly closed destination is ordinary
-[contract refinement](machines.md#substitution).
+A transparent alias may name an open contract. Check the expanded contract
+at each use and report the missing `reaches` clause in a position requiring
+a closed contract. A statically known selection can supply a closed
+destination when it passes [contract refinement](machines.md#substitution).
 
 ```omega
 data ClearCounter = machine(counter: @mutable Counter) reaches none;
@@ -234,9 +226,8 @@ data CounterOps {
 }
 ```
 
-A checked machine definition is not a callable contract and keeps the rules
-below: its body infers reach, while `suspends`, `blocks`, `crashes`, and
-`terminates` use the uniform safe default everywhere.
+A checked machine body infers its reach and must satisfy the same operational
+defaults as a callable contract.
 
 ### Implementation boundaries and capability identities
 
