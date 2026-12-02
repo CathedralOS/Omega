@@ -469,3 +469,127 @@ fn runtime_value_generic_machines_check_bounds_data_indices_and_const_rejection(
         "expected StaticApplicationRejected when forwarding runtime binder to const binder, got: {forward_errors:?}"
     );
 }
+
+#[test]
+fn structural_generic_matching_domain_equations_and_result_inference() {
+    // 1. Domain-application data equation: `TinyBytes<u64 in u64::AtMost<4>>` recovers `Capacity = 4`.
+    let tiny_bytes_pos = r#"
+domain<const Capacity: u64> u64::AtMost<Capacity> requires self <= Capacity;
+data TinyBytes<Length, const Capacity: u64>
+requires
+    Length == u64 in u64::AtMost<Capacity>
+{
+    storage: [u8; Capacity];
+    length: Length;
+}
+machine main() -> u64 {
+    let len: u64 in u64::AtMost<4> = 3u64 as u64 +AtMost<4>;
+    let buf: TinyBytes<u64 in u64::AtMost<4>> = TinyBytes {
+        storage: [1u8, 2u8, 3u8, 0u8],
+        length: len,
+    };
+    buf.length as -AtMost<4>
+}
+"#;
+    assert_eq!(verdict(tiny_bytes_pos), "accepted");
+
+    // 1 (negative): omitting the domain structure in `TinyBytes<u64>` must reject.
+    let tiny_bytes_neg = r#"
+domain<const Capacity: u64> u64::AtMost<Capacity> requires self <= Capacity;
+data TinyBytes<Length, const Capacity: u64>
+requires
+    Length == u64 in u64::AtMost<Capacity>
+{
+    storage: [u8; Capacity];
+    length: Length;
+}
+machine main() -> u64 {
+    let buf: TinyBytes<u64> = TinyBytes {
+        storage: [1u8, 2u8, 3u8, 0u8],
+        length: 3u64,
+    };
+    buf.length
+}
+"#;
+    let typed_neg = std::panic::catch_unwind(|| {
+        crate::tests::build_purpose::frontier_of("machine main() {}", &build(tiny_bytes_neg))
+    });
+    assert!(
+        typed_neg.is_err(),
+        "TinyBytes<u64> without domain structure must reject"
+    );
+
+    // 2. Inferring `const N: u64` from a domain-qualified parameter (`upper_bound(v)`).
+    let upper_bound_pos = r#"
+domain<const Capacity: u64> u64::AtMost<Capacity> requires self <= Capacity;
+machine upper_bound<const N: u64>(value: u64 in u64::AtMost<N>) -> u64 {
+    N
+}
+machine main() -> u64 {
+    let v: u64 in u64::AtMost<256> = 12u64 as u64 +AtMost<256>;
+    upper_bound(v)
+}
+"#;
+    assert_eq!(verdict(upper_bound_pos), "accepted");
+
+    // 2 (negative): plain `u64` lacks `AtMost<N>` structure so `upper_bound(plain)` must reject.
+    let upper_bound_neg = r#"
+domain<const Capacity: u64> u64::AtMost<Capacity> requires self <= Capacity;
+machine upper_bound<const N: u64>(value: u64 in u64::AtMost<N>) -> u64 {
+    N
+}
+machine main() -> u64 {
+    let v: u64 = 12u64;
+    upper_bound(v)
+}
+"#;
+    assert_ne!(
+        verdict(upper_bound_neg),
+        "accepted",
+        "upper_bound(plain_u64) without AtMost<N> must reject"
+    );
+
+    // 3. Operand-type inference from a generic result (`let x: u8 in WireByte = identity(encode(10u8))`).
+    let result_infer_pos = r#"
+domain u8::WireByte;
+domain u8::OtherByte;
+machine encode(value: u8) -> u8 in WireByte {
+    value as u8 +WireByte
+}
+machine encode(value: u8) -> u8 in OtherByte {
+    value as u8 +OtherByte
+}
+machine identity<T>(value: T) -> T {
+    value
+}
+machine main() -> u8 {
+    let x: u8 in WireByte = identity(encode(10u8));
+    x as -WireByte
+}
+"#;
+    assert_eq!(verdict(result_infer_pos), "accepted");
+
+    // 3 (negative): `is_valid<T>(value: T) -> bool` leaves `T` open, so `encode(10u8)` stays ambiguous.
+    let result_infer_neg = r#"
+domain u8::WireByte;
+domain u8::OtherByte;
+machine encode(value: u8) -> u8 in WireByte {
+    value as u8 +WireByte
+}
+machine encode(value: u8) -> u8 in OtherByte {
+    value as u8 +OtherByte
+}
+machine is_valid<T>(value: T) -> bool {
+    true
+}
+machine main() -> bool {
+    let ok: bool = is_valid(encode(10u8));
+    ok
+}
+"#;
+    assert_ne!(
+        verdict(result_infer_neg),
+        "accepted",
+        "is_valid(encode(10u8)) must reject because T is open and encode is ambiguous"
+    );
+}

@@ -6,7 +6,7 @@ The declared two-element array determines the omitted argument to `capacity`.
 The program then observes the returned capacity as 2. Array element values do
 not choose a type or an index.
 
-The owning tasks are **STRUCTURAL-GENERIC-MATCHING** and
+The owning tasks are structural generic matching and
 Build-owned target selection in [TASKS.md](../../../../../TASKS.md). The
 canonical nine places below carry this fact.
 

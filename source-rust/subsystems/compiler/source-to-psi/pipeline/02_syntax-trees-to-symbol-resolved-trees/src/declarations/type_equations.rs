@@ -623,6 +623,7 @@ pub(crate) fn classify_type_equations(
 pub(super) fn normalize_applied_operands(syntax: &mut SyntaxTrees) -> Result<(), Diagnostic> {
     let mut items = syntax.root_item_handles().to_vec();
     let mut operands = Vec::new();
+    let mut memberships = Vec::new();
     while let Some(handle) = items.pop() {
         let item = syntax.items.item(handle);
         let (parameters, facts) = match item {
@@ -693,6 +694,14 @@ pub(super) fn normalize_applied_operands(syntax: &mut SyntaxTrees) -> Result<(),
                                     ..Default::default()
                                 },
                             ));
+                        } else if let ExpressionNode::Membership(membership) =
+                            syntax.expressions.expression(operand)
+                            && matches!(
+                                classify_side(syntax, parameters, opposite),
+                                Side::TypeBinder(_)
+                            )
+                        {
+                            memberships.push((operand, *membership));
                         }
                     }
                 }
@@ -702,6 +711,58 @@ pub(super) fn normalize_applied_operands(syntax: &mut SyntaxTrees) -> Result<(),
     }
     for (operand, path) in operands {
         let reference = super::static_type_arguments::argument_type(syntax, &path)?;
+        syntax
+            .expressions
+            .replace_expression(operand, ExpressionNode::TypeExpression(reference));
+    }
+    for (operand, membership) in memberships {
+        let base_type = match syntax.expressions.expression(membership.value) {
+            ExpressionNode::TypeExpression(reference) => *reference,
+            ExpressionNode::Name {
+                members,
+                application: None,
+            } => {
+                let parts = syntax.expressions.identifier_path_members(*members);
+                let Some(first) = parts.first() else {
+                    continue;
+                };
+                let mut span = first.source_span();
+                if let Some(last) = parts.last() {
+                    span.span.end = last.source_span().span.end;
+                }
+                let name = Identifier::new(parts.joined_path_in(syntax), span);
+                syntax
+                    .type_references
+                    .insert(TypeReferenceNode::Named(name))
+            }
+            _ => continue,
+        };
+        let domain_parts = syntax
+            .expressions
+            .identifier_path_members(membership.domain);
+        let Some(first) = domain_parts.first() else {
+            continue;
+        };
+        let mut domain_span = first.source_span();
+        if let Some(last) = domain_parts.last() {
+            domain_span.span.end = last.source_span().span.end;
+        }
+        let domain_name = Identifier::new(domain_parts.joined_path_in(syntax), domain_span);
+        let mut constraints = arena::HandleSpan::empty();
+        constraints.push_contiguous(syntax.type_references.append_constraint(
+            syntax_trees::types::TypeConstraintNode::Domain(
+                syntax_trees::types::DomainConstraint {
+                    name: domain_name,
+                    arguments: membership.domain_arguments,
+                },
+            ),
+        ));
+        let reference = syntax
+            .type_references
+            .insert(TypeReferenceNode::Constrained {
+                base_type,
+                constraints,
+            });
         syntax
             .expressions
             .replace_expression(operand, ExpressionNode::TypeExpression(reference));

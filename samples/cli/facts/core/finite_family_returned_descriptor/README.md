@@ -5,7 +5,7 @@ two cases. The caller checks the selected case, then reads the original first
 and last bytes. The programs keep the same input views as they pass through the
 nine places below.
 
-Owning task: **FINITE-GENERIC-DISPATCH** in [TASKS.md](../../../../../TASKS.md).
+Governing spec: [generics](../../../../../wiki/spec/language/generics.md#finite-specialization-boundary).
 The explicit target selections also contribute evidence for
 Build-owned target selection.
 

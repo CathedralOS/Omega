@@ -39,7 +39,7 @@ earlier construction. No caller guard repairs a missing fact.
 
 ## Requirements and Evidence
 
-- **Parent Outcome:** `RUNTIME-VALUE-GENERICS` (`TASKS.md`).
+- **Governing Spec:** [generics](../../../../../wiki/spec/language/generics.md#value-binders-and-const-requirements).
 - **Requirement Established:** Default-domain construction of fixed-representation data using a directly named runtime scalar index (`Index<limit>` with payload `8 < Limit` where `limit >= 9 && limit <= 10`), transported through all nine places and agreeing under Terminal Psi and native execution.
 
 ### Full 8-Layer Specification and Lowering Evidence
@@ -56,7 +56,7 @@ earlier construction. No caller guard repairs a missing fact.
 ### Verification Evidence
 
 - The oracle discriminates: mutating the payload or expectation breaks the `first == 8 && second == 8` guard, transitioning to `bad()` and trapping with `crash Trap`, proving the exit 0 oracle actively verifies the execution.
-- Remaining open: runtime argument forms, general parameter/result/field qualification forwarding through reassignment and guards, and linear custody coverage beyond fixed scalar constructors under `RUNTIME-VALUE-GENERICS`.
+- Remaining open: runtime argument forms, general parameter/result/field qualification forwarding through reassignment and guards, and linear custody coverage beyond fixed scalar constructors under runtime value generics.
 
 ### Canonical Contracts
 

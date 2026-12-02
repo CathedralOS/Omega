@@ -2,7 +2,7 @@
 
 A library Token retains its declaring owner when it reaches library::read.
 
-Owning requirement: **MODULE-NAMESPACE-RESOLUTION**, default builds and anonymous
+Owning requirement: generics, default builds and anonymous
 owners under [build declarations](../../../../../wiki/spec/build/declarations.md#default-builds-and-anonymous-owner-identity)
 and [module selection](../../../../../wiki/spec/language/modules.md).
 
@@ -65,7 +65,7 @@ An authored `build.omg` must declare a package, application or workspace role
 with its name, so its key is that name plus canonical source lineage, and two
 named lineages stay distinct even with equal content
 ([declarations](../../../../../wiki/spec/build/declarations.md#default-builds-and-anonymous-owner-identity)).
-Additional constant forms and the other remaining MODULE-NAMESPACE-RESOLUTION
+Additional constant forms and the other remaining generics
 requirements are not closed by this row.
 
 ## Build-owned target-body migration

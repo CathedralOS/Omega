@@ -1,7 +1,7 @@
 # Selected runtime Value application
 
 Owning tasks: Build-owned target selection and
-**RUNTIME-VALUE-GENERICS** in [TASKS.md](../../../../../TASKS.md).
+[generics](../../../../../wiki/spec/language/generics.md#value-binders-and-const-requirements).
 Requirement: an implementation's captured type telescope and its member's
 independent Value and explicit evidence telescopes compose without treating
 realized Value arguments as extra public formals, losing their exact subjects,

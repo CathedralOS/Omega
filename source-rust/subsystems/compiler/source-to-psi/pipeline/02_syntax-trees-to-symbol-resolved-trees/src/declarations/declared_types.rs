@@ -421,7 +421,7 @@ pub(super) fn normalize(
                 mark_header_references(syntax, alias.authored_expansion);
             }
         }
-        if let Err(error) = expansion.item(syntax, &item, &[]) {
+        if let Err(error) = expansion.item(syntax, *handle, &item, &[]) {
             return Err(vec![error]);
         }
         if let Item::TypeAlias(alias) = item {
@@ -451,7 +451,12 @@ fn needs_normalization(syntax: &SyntaxTrees, selection: &ConstantSelection<'_>) 
                 TypeReferenceNode::Named(name)
                 | TypeReferenceNode::Generic {
                     base_name: name, ..
-                } => name.as_str(syntax).contains("::"),
+                } => {
+                    name.as_str(syntax).contains("::")
+                        || selection
+                            .type_declaration_kind(syntax, name)
+                            .is_ok_and(|kind| kind == Some(SymbolKind::Trait))
+                }
                 _ => false,
             }
         })
@@ -747,7 +752,7 @@ impl Expansion<'_, '_> {
     ) -> Result<(), Diagnostic> {
         for child in children.handles() {
             let item = syntax.items.item(child).clone();
-            self.item(syntax, &item, bound)?;
+            self.item(syntax, child, &item, bound)?;
         }
         Ok(())
     }
@@ -755,6 +760,7 @@ impl Expansion<'_, '_> {
     fn item(
         &mut self,
         syntax: &mut SyntaxTrees,
+        handle: syntax_trees::item::ItemHandle,
         item: &Item,
         inherited: &[String],
     ) -> Result<(), Diagnostic> {
@@ -795,6 +801,68 @@ impl Expansion<'_, '_> {
             Item::Trait(definition) => {
                 let bound =
                     self.parameters(syntax, definition.type_parameters, inherited, false)?;
+                let mut definition = definition.clone();
+                let mut added_bounds = false;
+                let parameter_entries = syntax
+                    .items
+                    .type_parameters(definition.type_parameters)
+                    .to_vec();
+                for (index, parameter) in parameter_entries.into_iter().enumerate() {
+                    let TypeParameterKind::Const { type_reference } = parameter.kind else {
+                        continue;
+                    };
+                    let trait_bound = match syntax
+                        .type_references
+                        .type_reference(type_reference)
+                        .clone()
+                    {
+                        TypeReferenceNode::Named(name)
+                            if !bound.iter().any(|b| {
+                                b == name.as_str(syntax).split("::").next().unwrap_or_default()
+                            }) && self.selection.type_declaration_kind(syntax, &name)?
+                                == Some(SymbolKind::Trait) =>
+                        {
+                            Some(syntax_trees::item::GenericConformanceBound {
+                                binder: parameter.name,
+                                trait_name: name,
+                                lifetime_arguments: Vec::new(),
+                                arguments: HandleSpan::empty(),
+                            })
+                        }
+                        TypeReferenceNode::Generic {
+                            base_name,
+                            lifetime_arguments,
+                            arguments,
+                        } if !bound.iter().any(|b| {
+                            b == base_name
+                                .as_str(syntax)
+                                .split("::")
+                                .next()
+                                .unwrap_or_default()
+                        }) && self.selection.type_declaration_kind(syntax, &base_name)?
+                            == Some(SymbolKind::Trait) =>
+                        {
+                            Some(syntax_trees::item::GenericConformanceBound {
+                                binder: parameter.name,
+                                trait_name: base_name,
+                                lifetime_arguments,
+                                arguments,
+                            })
+                        }
+                        _ => None,
+                    };
+                    if let Some(trait_bound) = trait_bound {
+                        syntax.items.type_parameters_mut(definition.type_parameters)[index].kind =
+                            TypeParameterKind::Implementation;
+                        definition.conformance_bounds.push(trait_bound);
+                        added_bounds = true;
+                    }
+                }
+                if added_bounds {
+                    syntax
+                        .items
+                        .replace_item(handle, Item::Trait(definition.clone()));
+                }
                 let parents = syntax
                     .type_references
                     .type_reference_handles(definition.parents)

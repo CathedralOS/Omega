@@ -5,7 +5,7 @@ the caller's counter exclusively. Storing, forwarding and consuming that token
 must increment the same counter exactly once. The active case keeps the token's
 mandatory cleanup obligation through every transfer.
 
-Owning task: **FINITE-GENERIC-DISPATCH** in [TASKS.md](../../../../../TASKS.md).
+Governing spec: [generics](../../../../../wiki/spec/language/generics.md#finite-specialization-boundary).
 
 Fact: A finite-family result retains its exclusive input counter through storage and forwarding, and consuming that result increments the counter once.
 

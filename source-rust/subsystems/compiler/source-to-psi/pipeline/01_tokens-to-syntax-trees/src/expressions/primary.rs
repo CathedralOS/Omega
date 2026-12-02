@@ -158,10 +158,22 @@ pub(crate) fn try_generic_type_operand<'tokens, 'source>(
     let checkpoint = syntax.append_checkpoint();
     let accepted = (|| {
         let (reference, rest) = parse_type_reference_handle(syntax, input).ok()?;
-        if !matches!(
-            syntax.type_references.type_reference(reference),
-            syntax_trees::types::TypeReferenceNode::Generic { .. }
-        ) {
+        let is_applied_type = match syntax.type_references.type_reference(reference) {
+            syntax_trees::types::TypeReferenceNode::Generic { .. } => true,
+            syntax_trees::types::TypeReferenceNode::Constrained { constraints, .. } => syntax
+                .type_references
+                .constraints(*constraints)
+                .iter()
+                .any(|constraint| {
+                    matches!(
+                        constraint,
+                        syntax_trees::types::TypeConstraintNode::Domain(domain)
+                            if !domain.arguments.is_empty()
+                    )
+                }),
+            _ => false,
+        };
+        if !is_applied_type {
             return None;
         }
         let accepted = rest.tokens.is_empty()

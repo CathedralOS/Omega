@@ -286,8 +286,20 @@ impl<'source> ApplicationPreparation<'source> {
                     // An index can itself be qualified by a domain on this
                     // declaration's type parameter. Prepare its substituted
                     // carrier before interning the enclosing domain coordinate.
-                    for &argument in &applied.arguments {
-                        self.reference(argument)?;
+                    // Const and value indices are not type references.
+                    let index_parameters = self
+                        .source
+                        .domain_definition(applied.symbol)
+                        .map(|definition| {
+                            crate::domain::index_parameters(self.source, definition).to_vec()
+                        })
+                        .unwrap_or_default();
+                    for (argument, parameter) in
+                        applied.arguments.iter().copied().zip(&index_parameters)
+                    {
+                        if parameter.kind == TypeParameterKind::Type {
+                            self.reference(argument)?;
+                        }
                     }
                     self.source
                         .rebind_domain_constraint(base_type, &mut applied)?;

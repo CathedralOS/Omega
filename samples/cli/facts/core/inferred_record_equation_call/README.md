@@ -2,7 +2,7 @@
 
 Fact: an omitted Setting is inferred from the exact record-valued Token index and consumed as Setting.minimum.
 
-This row advances **STRUCTURAL-GENERIC-MATCHING**. The frozen [root](main.omg)
+This row advances structural generic matching. The frozen [root](main.omg)
 uses `read(item)` to infer `Setting` from `Token<SEVEN>` and `Item == Token<Setting>`.
 The consumer returns `Setting.minimum`, authored as `7`, independently of runtime
 marker contents. Every positive program traps unless that result is observed and

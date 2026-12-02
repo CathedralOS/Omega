@@ -1,6 +1,6 @@
 # Computed constant array extent completion
 
-MODULE-NAMESPACE-RESOLUTION: an array initializer and its alias use the exact
+Generics: an array initializer and its alias use the exact
 completed value of the selected computed extent. The unchanged root computes
 `SIZE=1+0`, `SOURCE=[3+0]`, then observes `ALIAS[0]==3` in native and Terminal
 execution. A wrong observation crashes, so exit zero asserts the value 3.
