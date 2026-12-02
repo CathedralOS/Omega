@@ -492,7 +492,14 @@ fn recurrence_input_invariant(
         }
     }
     for clause in &machine.ensures {
-        let Proposition::Equal(left, right) = &clause.proposition else {
+        // A contract call retains its argument-formation terms as the
+        // premise of an implication. Its conclusion can suggest an invariant:
+        // entry and every backedge must still establish the candidate.
+        let mut candidate = &clause.proposition;
+        while let Proposition::Implication { conclusion, .. } = candidate {
+            candidate = conclusion;
+        }
+        let Proposition::Equal(left, right) = candidate else {
             continue;
         };
         for side in [left, right] {

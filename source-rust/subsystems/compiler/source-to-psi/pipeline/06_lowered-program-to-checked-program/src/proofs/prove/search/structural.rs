@@ -62,9 +62,17 @@ impl<'a> Prover<'a> {
         // before asking the modular arithmetic kernel to compare the equations.
         for index in 0..self.facts.len() {
             let fact = self.facts[index].proposition();
+            let (fact, condition) = match fact {
+                Proposition::Implication {
+                    premise,
+                    conclusion,
+                } => (conclusion.as_ref(), Some(premise)),
+                fact => (fact, None),
+            };
             if wrapping_equality_terms(fact).is_none() {
                 continue;
             }
+            let condition = condition.cloned();
             let implication = Proposition::Implication {
                 premise: Box::new(fact.clone()),
                 conclusion: Box::new(goal.clone()),
@@ -92,11 +100,27 @@ impl<'a> Prover<'a> {
                     },
                 )
             };
+            let mut known = self.facts[index].proof(&self.facts);
+            if let Some(condition) = condition {
+                let Ok(premise) = self.prove_direct_subgoal(&condition) else {
+                    continue;
+                };
+                let Proposition::Implication { conclusion, .. } = &known.conclusion else {
+                    unreachable!()
+                };
+                known = node(
+                    *conclusion.clone(),
+                    ProofRule::ImplicationElimination {
+                        implication: Box::new(known),
+                        premise: Box::new(premise),
+                    },
+                );
+            }
             return Some(node(
                 goal.clone(),
                 ProofRule::ImplicationElimination {
                     implication: Box::new(proof),
-                    premise: Box::new(self.facts[index].proof(&self.facts)),
+                    premise: Box::new(known),
                 },
             ));
         }
