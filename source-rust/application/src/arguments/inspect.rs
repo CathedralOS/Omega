@@ -97,11 +97,22 @@ pub(super) fn parse_arguments(
         None if max_psi_input_bytes.is_some() => {
             Err("--max-psi-input-bytes requires --artifact for Psi inspection".into())
         }
-        None => Ok(Some(InspectTerminalArguments::Source {
-            machine: machine.ok_or_else(|| "missing --machine <qualified>".to_owned())?,
-            root_path: root_path.ok_or_else(|| "missing root Omega source path".to_owned())?,
-            target_name,
-            output,
-        })),
+        None => {
+            let root_path = root_path.ok_or_else(|| "missing root Omega source path".to_owned())?;
+            if root_path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("psi"))
+            {
+                return Err(
+                    "inspect a saved .psi artifact with omega psi inspect --artifact <file>".into(),
+                );
+            }
+            Ok(Some(InspectTerminalArguments::Source {
+                machine: machine.ok_or_else(|| "missing --machine <qualified>".to_owned())?,
+                root_path,
+                target_name,
+                output,
+            }))
+        }
     }
 }

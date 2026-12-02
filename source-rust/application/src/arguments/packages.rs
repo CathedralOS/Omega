@@ -127,6 +127,9 @@ pub(super) fn parse_arguments(
             }
         }
     }
+    if help {
+        return Ok(None);
+    }
     let (programs, network) = grants.finish()?;
     if discard_review && (programs.allow || network.is_granted()) {
         return Err("--discard-review cannot accept Build grants".into());
@@ -146,9 +149,6 @@ pub(super) fn parse_arguments(
             || !target_names.is_empty())
     {
         return Err("--resume and --discard-review reuse the pending package selection, targets and Build inputs".to_owned());
-    }
-    if help {
-        return Ok(None);
     }
     let targets = explicit_targets(&target_names)?;
     let build_inputs = if build_inputs.is_empty() {

@@ -166,15 +166,15 @@ pub(super) fn parse_arguments(
             })?,
         }
     }
+    if help {
+        return Ok(None);
+    }
     let cases = inputs.is_some() || !input_files.is_empty();
     if inputs.is_some() && !input_files.is_empty() {
         return Err("use either --inputs <dir> or --input <file>, not both".into());
     }
     if cases && outputs.is_none() {
         return Err("--inputs or --input is used together with --outputs".into());
-    }
-    if help {
-        return Ok(None);
     }
     let main_path = main_path.ok_or_else(|| "missing root Omega source path".to_owned())?;
     let build_inputs = if build_inputs.is_empty() {
