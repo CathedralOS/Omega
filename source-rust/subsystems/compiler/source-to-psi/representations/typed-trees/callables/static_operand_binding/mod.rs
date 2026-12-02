@@ -275,14 +275,19 @@ impl Operand {
                     ))?;
                     // Later stages recover the exact checked declaration from this
                     // binding. The canonical identity groups equal specializations.
-                    let name =
-                        crate::name::Identifier::generated(program.symbols.name(argument.symbol));
-                    let reference = program
-                        .type_reference_table
-                        .insert(TypeReferenceNode::Named {
-                            symbol: argument.symbol,
-                            name,
-                        });
+                    let reference = if argument.symbol.is_valid() {
+                        let name = crate::name::Identifier::generated(
+                            program.symbols.name(argument.symbol),
+                        );
+                        program
+                            .type_reference_table
+                            .insert(TypeReferenceNode::Named {
+                                symbol: argument.symbol,
+                                name,
+                            })
+                    } else {
+                        argument.type_reference
+                    };
                     closed_value = Some(Value::Aggregate {
                         carrier: resolved_type,
                         value,

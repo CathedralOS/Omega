@@ -125,6 +125,11 @@ path = "pipeline/04_typed-trees-to-prepared-typed-trees/tests/prepared_invocatio
 required-features = ["test-support"]
 
 [[test]]
+name = "preparation_applied_implementations"
+path = "pipeline/04_typed-trees-to-prepared-typed-trees/tests/applied_implementations.rs"
+required-features = ["test-support"]
+
+[[test]]
 name = "lowering_prepared_boolean_patterns"
 path = "pipeline/05_prepared-typed-trees-to-lowered-program/tests/prepared_boolean_patterns.rs"
 required-features = ["test-support"]

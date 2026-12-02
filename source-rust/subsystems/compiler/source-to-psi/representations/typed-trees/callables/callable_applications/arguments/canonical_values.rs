@@ -337,11 +337,127 @@ impl crate::source_state::TypedTrees {
         carrier: crate::source_state::types::TypeReferenceHandle,
         argument: &crate::source_state::expression::StaticMachineArgument,
     ) -> bool {
-        self.contains_type_reference(carrier)
-            && self.primitive_type_reference(carrier).is_none()
-            && argument.symbol.is_valid()
-            && (self.const_declaration_by_symbol(argument.symbol).is_some()
-                || self.variant_owner(argument.symbol).is_some())
+        if !self.contains_type_reference(carrier)
+            || self.primitive_type_reference(carrier).is_some()
+        {
+            return false;
+        }
+        if argument.symbol.is_valid() {
+            return self.const_declaration_by_symbol(argument.symbol).is_some()
+                || self.variant_owner(argument.symbol).is_some();
+        }
+        argument.application.is_none()
+            && argument.evidence_projection.is_none()
+            && argument.const_literal.is_none()
+            && argument.type_reference.is_valid()
+            && matches!(
+                self.type_reference_node(argument.type_reference),
+                crate::source_state::types::TypeReferenceNode::ConstExpression(expression)
+                    if self.canonical_struct_literal_value(carrier, *expression).is_ok()
+            )
+    }
+
+    /// Decode a closed struct literal expression (such as `Configuration { minimum: 7 }`)
+    /// into its canonical static aggregate value in `declared_type`.
+    fn canonical_struct_literal_value(
+        &self,
+        declared_type: crate::source_state::types::TypeReferenceHandle,
+        expression: crate::source_state::expression::ExpressionHandle,
+    ) -> Result<application_identity::const_value::CanonicalConstValue, &'static str> {
+        let decoded = self.decode_closed_const_aggregate_expression(declared_type, expression)?;
+        application_identity::const_value::CanonicalConstValue::from_decoded(&decoded, "")
+            .ok_or("a static aggregate exceeds the admitted static value profile")
+    }
+
+    fn decode_closed_const_aggregate_expression(
+        &self,
+        declared_type: crate::source_state::types::TypeReferenceHandle,
+        expression: crate::source_state::expression::ExpressionHandle,
+    ) -> Result<application_identity::const_value::DecodedCanonicalConstValue, &'static str> {
+        use crate::source_state::expression::ExpressionNode;
+        use crate::source_state::types::PrimitiveType;
+        use application_identity::const_value::DecodedCanonicalConstValue;
+
+        if !self.expression_table.expression_is_valid(expression) {
+            return Err("a static aggregate lost its expression");
+        }
+        if let Some(primitive) = self.primitive_type_reference(declared_type) {
+            return match self.expression_table.expression(expression) {
+                ExpressionNode::Integer(literal) => {
+                    let landed_type = primitive
+                        .computational_integer()
+                        .ok_or("an integer field requires an integer carrier")?;
+                    let value = literal
+                        .value_bignum()
+                        .filter(|value| landed_type.admits(value))
+                        .ok_or("a static integer field is outside its declared carrier")?;
+                    Ok(DecodedCanonicalConstValue::Integer {
+                        integer_type: landed_type,
+                        value,
+                    })
+                }
+                ExpressionNode::Boolean(value) if primitive == PrimitiveType::Bool => {
+                    Ok(DecodedCanonicalConstValue::Boolean(*value))
+                }
+                ExpressionNode::Name(path) if path.symbol.is_valid() => {
+                    let canonical =
+                        crate::source_state::canonical_const_declaration_value(self, path.symbol)
+                            .ok_or("a static aggregate field constant has no evaluated value")?;
+                    canonical
+                        .decode_encoding()
+                        .ok_or("a static aggregate field constant has a malformed encoding")
+                }
+                _ => Err("a static aggregate field requires a closed value"),
+            };
+        }
+        let ExpressionNode::StructLiteral(literal) = self.expression_table.expression(expression)
+        else {
+            return Err("a static aggregate requires a closed record literal");
+        };
+        if literal.case_symbol.is_some() {
+            return Err("variant struct literal is not supported as an anonymous static record");
+        }
+        let unwrapped = self
+            .unwrapped_type_reference(declared_type)
+            .ok_or("a static aggregate lost its declared carrier")?;
+        let definition = self
+            .closed_data_definition(unwrapped)
+            .or_else(|| {
+                self.type_reference_node(unwrapped)
+                    .as_named_symbol()
+                    .and_then(|symbol| self.data_definition_by_symbol(symbol))
+            })
+            .ok_or("a static aggregate carrier has no data definition")?;
+        if literal.type_symbol != definition.symbol {
+            return Err("a static aggregate literal has another declared carrier");
+        }
+        let declared_fields: Vec<_> = self
+            .data_members(definition)
+            .iter()
+            .map(|member| member.as_field().cloned())
+            .collect::<Option<Vec<_>>>()
+            .ok_or("a static aggregate carrier has non-field members")?;
+        let written_fields = self.expression_table.struct_fields(literal.fields);
+        if written_fields.len() != declared_fields.len() {
+            return Err("a static aggregate literal does not supply every declared field");
+        }
+        let mut fields = Vec::with_capacity(declared_fields.len());
+        for declared in &declared_fields {
+            let written = written_fields
+                .iter()
+                .find(|field| {
+                    (field.field_symbol.is_valid() && field.field_symbol == declared.symbol)
+                        || field.name.as_str() == declared.name.as_str()
+                })
+                .ok_or("a static aggregate literal is missing a declared field")?;
+            let value = self
+                .decode_closed_const_aggregate_expression(declared.type_reference, written.value)?;
+            fields.push((declared.name.as_str().to_owned(), value));
+        }
+        Ok(DecodedCanonicalConstValue::Record {
+            type_name: definition.name.as_str().to_owned(),
+            fields,
+        })
     }
 
     /// Retain every field of an already evaluated aggregate value. The source
@@ -359,6 +475,13 @@ impl crate::source_state::TypedTrees {
             || argument.const_literal.is_some()
         {
             return Err("a static aggregate needs its exact closed value operand");
+        }
+        if !argument.symbol.is_valid()
+            && argument.type_reference.is_valid()
+            && let crate::source_state::types::TypeReferenceNode::ConstExpression(expression) =
+                self.type_reference_node(argument.type_reference)
+        {
+            return self.canonical_struct_literal_value(declared_type, *expression);
         }
         if let Some((owner, case)) = self.variant_owner(argument.symbol) {
             return self.canonical_case_argument(declared_type, owner, case);
