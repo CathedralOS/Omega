@@ -309,7 +309,7 @@ impl Program<'_> {
             semantic,
             machine,
             scope,
-            false,
+            true,
             !self.mathematical,
         )?;
         let same = match &source.application {

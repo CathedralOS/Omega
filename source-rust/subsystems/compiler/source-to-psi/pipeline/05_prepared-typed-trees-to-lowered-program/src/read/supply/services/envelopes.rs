@@ -93,6 +93,22 @@ impl Program<'_> {
                 .static_machine_application_bindings(instance.binding_application())
                 .is_empty()
         });
+        let unranked = self.symbols.map(|_id, symbol| {
+            self.typed
+                .machine_by_symbol(*symbol)
+                .is_some_and(|machine| machine.termination_plan.implementation_witness.is_none())
+        });
+        let reaches_unranked_cycle = compute_reaches_unranked_cycle(&unranked, |id| {
+            calls
+                .get(id)
+                .into_iter()
+                .flat_map(|uses| uses.sites.iter())
+                .filter_map(|site| match *site.target {
+                    CallTarget::Machine(target) => Some(target),
+                    _ => None,
+                })
+                .collect()
+        });
         let authored_terminates = self.symbols.map(|id, symbol| {
             let direct = if let Some(machine) = self.typed.machine_by_symbol(*symbol) {
                 matches!(
@@ -116,49 +132,9 @@ impl Program<'_> {
                     .iter()
                     .any(|site| site.static_binding.is_some() || !site.forwarded_binders.is_empty())
             });
-            let in_call_cycle = {
-                let mut visited = Vec::new();
-                let mut stack: Vec<MachineId> = calls
-                    .get(id)
-                    .into_iter()
-                    .flat_map(|uses| uses.sites.iter())
-                    .filter_map(|site| match *site.target {
-                        CallTarget::Machine(target) => Some(target),
-                        _ => None,
-                    })
-                    .collect();
-                let mut reaches_self = false;
-                while let Some(current) = stack.pop() {
-                    if current == id {
-                        reaches_self = true;
-                        break;
-                    }
-                    if visited.contains(&current) {
-                        continue;
-                    }
-                    visited.push(current);
-                    if let Some(uses) = calls.get(current) {
-                        for site in &uses.sites {
-                            if let CallTarget::Machine(next) = *site.target
-                                && !visited.contains(&next)
-                            {
-                                stack.push(next);
-                            }
-                        }
-                    }
-                }
-                reaches_self
-            };
-            let cyclic_unranked = in_call_cycle
-                && self
-                    .typed
-                    .machine_by_symbol(*symbol)
-                    .is_some_and(|machine| {
-                        machine.termination_plan.implementation_witness.is_none()
-                    });
             let callback_only_opt_out = has_binder_instance.get(id) == Some(&true)
                 && calls_static_callback
-                && !cyclic_unranked;
+                && reaches_unranked_cycle.get(id) != Some(&true);
             direct
                 || callback_only_opt_out
                 || ((has_binder_instance.get(id) == Some(&true)
@@ -901,5 +877,107 @@ impl Program<'_> {
         }
         self.checking_envelopes = checking_envelopes;
         Ok(())
+    }
+}
+
+/// Return whether each machine can reach any unranked machine that lies on a
+/// call cycle. A callback-instantiated wrapper that enters an unranked loop
+/// helper must not be promoted to `terminates` via `callback_only_opt_out`.
+fn compute_reaches_unranked_cycle(
+    unranked: &IdTable<MachineId, bool>,
+    direct_callees: impl Fn(MachineId) -> Vec<MachineId>,
+) -> IdTable<MachineId, bool> {
+    let in_unranked_cycle = unranked.map(|id, is_unranked| {
+        if !*is_unranked {
+            return false;
+        }
+        let mut visited = Vec::new();
+        let mut stack = direct_callees(id);
+        while let Some(current) = stack.pop() {
+            if current == id {
+                return true;
+            }
+            if visited.contains(&current) {
+                continue;
+            }
+            visited.push(current);
+            for next in direct_callees(current) {
+                if !visited.contains(&next) {
+                    stack.push(next);
+                }
+            }
+        }
+        false
+    });
+    unranked.map(|id, _| {
+        let mut visited = Vec::new();
+        let mut stack = vec![id];
+        while let Some(current) = stack.pop() {
+            if in_unranked_cycle.get(current) == Some(&true) {
+                return true;
+            }
+            if visited.contains(&current) {
+                continue;
+            }
+            visited.push(current);
+            for next in direct_callees(current) {
+                if !visited.contains(&next) {
+                    stack.push(next);
+                }
+            }
+        }
+        false
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn machine(raw: u64) -> MachineId {
+        MachineId::new(raw).unwrap()
+    }
+
+    #[test]
+    fn outer_wrapper_reaching_unranked_cycle_is_marked_while_ranked_or_acyclic_are_not() {
+        let m1 = machine(1); // outer wrapper -> calls unranked cycle m2
+        let m2 = machine(2); // unranked cycle: m2 -> m3 -> m2
+        let m3 = machine(3);
+        let m4 = machine(4); // outer wrapper -> calls ranked cycle m5
+        let m5 = machine(5); // ranked self-cycle
+        let m6 = machine(6); // acyclic unranked wrapper -> m7
+        let m7 = machine(7); // acyclic leaf
+
+        let unranked = IdTable::from_rows([
+            (m1, true),
+            (m2, true),
+            (m3, true),
+            (m4, true),
+            (m5, false),
+            (m6, true),
+            (m7, true),
+        ])
+        .unwrap();
+        let edges = IdTable::from_rows([
+            (m1, vec![m2]),
+            (m2, vec![m3]),
+            (m3, vec![m2]),
+            (m4, vec![m5]),
+            (m5, vec![m5]),
+            (m6, vec![m7]),
+            (m7, vec![]),
+        ])
+        .unwrap();
+        let reaches = compute_reaches_unranked_cycle(&unranked, |id| {
+            edges.get(id).cloned().unwrap_or_default()
+        });
+
+        assert_eq!(reaches.get(m1), Some(&true));
+        assert_eq!(reaches.get(m2), Some(&true));
+        assert_eq!(reaches.get(m3), Some(&true));
+        assert_eq!(reaches.get(m4), Some(&false));
+        assert_eq!(reaches.get(m5), Some(&false));
+        assert_eq!(reaches.get(m6), Some(&false));
+        assert_eq!(reaches.get(m7), Some(&false));
     }
 }
