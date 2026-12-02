@@ -175,10 +175,12 @@ pub(crate) fn establish(
     for operand in operands {
         let (field_type, field_declaration, destination, value) = operand?;
         match value {
-            Input::Field(terminal_psi::RecordFieldValue::Scalar {
-                value,
-                range_obligation,
-            }) => {
+            Input::Field(terminal_psi::RecordFieldValue::Uninitialized) => continue,
+            Input::Field(
+                field @ (terminal_psi::RecordFieldValue::Scalar { value, .. }
+                | terminal_psi::RecordFieldValue::PendingScalar { value }),
+            ) => {
+                let range_obligation = field.range_obligation();
                 let source = super::scalar_sources::source(*value, function, live)?;
                 let scalar_matches = field_type.scalar_type() == Some(source.scalar_type())
                     || matches!(

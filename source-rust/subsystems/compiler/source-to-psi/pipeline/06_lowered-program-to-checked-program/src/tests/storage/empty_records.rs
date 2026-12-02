@@ -60,6 +60,7 @@ fn holder() -> ValueType {
 fn minted() -> Expression {
     of_type(
         ExpressionKind::Record {
+            mutable_omission: None,
             fields: Vec::new(),
             erased: Vec::new(),
             package_witnesses: Vec::new(),
@@ -166,6 +167,7 @@ fn an_empty_record_is_a_field_and_an_argument() {
                     0,
                     of_type(
                         ExpressionKind::Record {
+                            mutable_omission: None,
                             package_witnesses: Vec::new(),
                             erased: Vec::new(),
                             fields: vec![(0, minted())],

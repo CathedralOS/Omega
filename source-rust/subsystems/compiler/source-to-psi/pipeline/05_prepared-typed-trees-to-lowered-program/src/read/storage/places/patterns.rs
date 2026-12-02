@@ -467,6 +467,7 @@ impl Program<'_> {
         expression: ExpressionHandle,
         literal: &TableStructLiteral,
         source: SourceOrigin,
+        mutable_destination: bool,
     ) -> Checked<Expression> {
         let expected = self.expected.take();
         let unserved = |what| refuse_at(id, Unserved::Expression(what));
@@ -673,16 +674,30 @@ impl Program<'_> {
                 typing("record literal misses a field")
             });
         }
-        if seen.contains(&false) {
+        let has_omissions = seen.contains(&false);
+        let mutable_omission =
+            (mutable_destination && literal.zero_omitted_fields && has_omissions)
+                .then_some(fields.len());
+        if has_omissions {
             if !literal.zero_omitted_fields {
                 return Err(typing("record literal misses a field"));
             }
-            // Authored operands stay in their original evaluation order. Each
-            // missing operand is an ordinary zero value, and the final record
-            // or selected case still owes its complete default domain.
+            // Evaluate authored fields first. A mutable literal leaves a slot
+            // without an operand only when the declared type has no zero value.
             for (position, (present, field_type)) in seen.iter().zip(&declared).enumerate() {
                 if !present {
-                    let zero = self.zero_value(id, *field_type, Some(&names[position]), source)?;
+                    if mutable_omission.is_some()
+                        && !self.has_zero_representation(id, *field_type)?
+                    {
+                        continue;
+                    }
+                    let zero = self.field_zero(
+                        id,
+                        *field_type,
+                        Some(&names[position]),
+                        source,
+                        mutable_omission.is_some(),
+                    )?;
                     fields.push((position, zero));
                 }
             }
@@ -718,11 +733,13 @@ impl Program<'_> {
             call_context: None,
             kind: match case {
                 None => ExpressionKind::Record {
+                    mutable_omission,
                     package_witnesses,
                     fields,
                     erased: erased_terms,
                 },
                 Some(case) => ExpressionKind::Case {
+                    mutable_omission,
                     case,
                     fields,
                     erased: erased_terms,

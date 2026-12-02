@@ -157,6 +157,7 @@ impl Program<'_> {
                     arguments: vec![operand],
                 },
                 None => ExpressionKind::Record {
+                    mutable_omission: None,
                     package_witnesses: Vec::new(),
                     fields: vec![(0, operand)],
                     erased: Vec::new(),
@@ -976,6 +977,86 @@ impl Program<'_> {
         Ok(())
     }
 
+    pub(in crate::read) fn is_issuance_route(
+        &self,
+        id: MachineId,
+        routes: &[source_declarations::DomainEstablishmentRoute],
+    ) -> Checked<bool> {
+        use source_declarations::DomainEstablishmentRoute;
+        let machine = *terminal_check_tables::row(&self.symbols, id, id, Construct::Machine)?;
+        // authority.md, "Requirement and exact-machine routes":
+        //
+        // | Trait requirement | An exact invocation through that
+        //   requirement and a valid selected conformance. This
+        //   includes a call by name to a machine that declares that
+        //   edge ... |
+        // | Plain machine declaration | That exact machine's direct
+        //   invocation. |
+        //
+        // A machine that declares the edge (`machine issue(..)
+        // satisfies Issues::issue`, or an inline member of a
+        // `satisfies` block) "has no separately callable direct
+        // entry" (conformances.md, "A conformer's name is its routed
+        // entry"), so every invocation of its body is through the
+        // requirement and the cast in it is authorized. A plain
+        // machine bound by a selection row or binding expression
+        // declares no edge and gets none: "its body was checked
+        // without that authority, and a machine that relies on it
+        // rejects at its own declaration".
+        let template = self
+            .typed
+            .executable_application_template(machine)
+            .ok()
+            .flatten()
+            .unwrap_or(machine);
+        let edges = match self.typed.machine_by_symbol(template) {
+            Some(declared) => self.typed.machine_trait_conformances(declared),
+            None => arena::RootRows::from_slice(&[]),
+        };
+        Ok(routes.iter().any(|route| match route {
+            DomainEstablishmentRoute::ExactMachine { machine: origin } => {
+                *origin == machine || *origin == template
+            }
+            DomainEstablishmentRoute::CheckedRequirement {
+                trait_definition,
+                requirement,
+            } => {
+                edges.iter().any(|edge| {
+                    edge.symbol == *trait_definition && edge.requirement_symbol == *requirement
+                }) || self
+                    .typed
+                    .owned_conformance_realization(template)
+                    .is_some_and(|(_, row)| {
+                        row.declaring_trait == *trait_definition && row.requirement == *requirement
+                    })
+            }
+            DomainEstablishmentRoute::BoundaryRequirement {
+                boundary_trait: trait_definition,
+                requirement,
+            } => {
+                edges.iter().any(|edge| {
+                    edge.symbol == *trait_definition && edge.requirement_symbol == *requirement
+                }) || self.supplied.iter().any(|row| {
+                    row.machine == id
+                        && self
+                            .typed
+                            .closed_requirement_application(row.requirement)
+                            .map_or(row.requirement, |closed| closed.template)
+                            == *requirement
+                }) || self.witness_boundary_requirement.is_some_and(
+                    |(witness_machine, witness_req)| {
+                        witness_machine == id
+                            && self
+                                .typed
+                                .closed_requirement_application(witness_req)
+                                .map_or(witness_req, |closed| closed.template)
+                                == *requirement
+                    },
+                )
+            }
+        }))
+    }
+
     /// Fresh values and mutable borrow restoration need the author's permission
     /// to establish a domain. Forwarding existing membership is judged separately
     /// on the lowered value, after calls and storage writes are known.
@@ -992,82 +1073,7 @@ impl Program<'_> {
         match definition.issuance() {
             DomainIssuance::Unrestricted => {}
             DomainIssuance::Only(routes) => {
-                let machine =
-                    *terminal_check_tables::row(&self.symbols, id, id, Construct::Machine)?;
-                // authority.md, "Requirement and exact-machine routes":
-                //
-                // | Trait requirement | An exact invocation through that
-                //   requirement and a valid selected conformance. This
-                //   includes a call by name to a machine that declares that
-                //   edge ... |
-                // | Plain machine declaration | That exact machine's direct
-                //   invocation. |
-                //
-                // A machine that declares the edge (`machine issue(..)
-                // satisfies Issues::issue`, or an inline member of a
-                // `satisfies` block) "has no separately callable direct
-                // entry" (conformances.md, "A conformer's name is its routed
-                // entry"), so every invocation of its body is through the
-                // requirement and the cast in it is authorized. A plain
-                // machine bound by a selection row or binding expression
-                // declares no edge and gets none: "its body was checked
-                // without that authority, and a machine that relies on it
-                // rejects at its own declaration".
-                let template = self
-                    .typed
-                    .executable_application_template(machine)
-                    .ok()
-                    .flatten()
-                    .unwrap_or(machine);
-                let edges = match self.typed.machine_by_symbol(template) {
-                    Some(declared) => self.typed.machine_trait_conformances(declared),
-                    None => arena::RootRows::from_slice(&[]),
-                };
-                let routed = routes.iter().any(|route| match route {
-                    DomainEstablishmentRoute::ExactMachine { machine: origin } => {
-                        *origin == machine || *origin == template
-                    }
-                    DomainEstablishmentRoute::CheckedRequirement {
-                        trait_definition,
-                        requirement,
-                    } => {
-                        edges.iter().any(|edge| {
-                            edge.symbol == *trait_definition
-                                && edge.requirement_symbol == *requirement
-                        }) || self
-                            .typed
-                            .owned_conformance_realization(template)
-                            .is_some_and(|(_, row)| {
-                                row.declaring_trait == *trait_definition
-                                    && row.requirement == *requirement
-                            })
-                    }
-                    DomainEstablishmentRoute::BoundaryRequirement {
-                        boundary_trait: trait_definition,
-                        requirement,
-                    } => {
-                        edges.iter().any(|edge| {
-                            edge.symbol == *trait_definition
-                                && edge.requirement_symbol == *requirement
-                        }) || self.supplied.iter().any(|row| {
-                            row.machine == id
-                                && self
-                                    .typed
-                                    .closed_requirement_application(row.requirement)
-                                    .map_or(row.requirement, |closed| closed.template)
-                                    == *requirement
-                        }) || self.witness_boundary_requirement.is_some_and(
-                            |(witness_machine, witness_req)| {
-                                witness_machine == id
-                                    && self
-                                        .typed
-                                        .closed_requirement_application(witness_req)
-                                        .map_or(witness_req, |closed| closed.template)
-                                        == *requirement
-                            },
-                        )
-                    }
-                });
+                let routed = self.is_issuance_route(id, routes)?;
                 // "Naming a machine is neither trait sealing nor an implicit
                 // grant to other machines in its package." So when no route
                 // is a boundary requirement and none admits this machine,

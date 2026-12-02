@@ -986,7 +986,9 @@ impl FlowAdapter<'_> {
                 }
                 _ => self.location(result?.place, &[], Some(field.field))?,
             };
-            if let RecordFieldValue::Scalar { value, .. } = &field.value {
+            if let RecordFieldValue::Scalar { value, .. }
+            | RecordFieldValue::PendingScalar { value } = &field.value
+            {
                 step.scalar_value_stores.push((destination.clone(), *value));
                 if self.scalar_premises
                     && let Some(value) = self.scalar_expression(*value)

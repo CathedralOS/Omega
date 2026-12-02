@@ -32,7 +32,7 @@ invocation. A domain with no policy restricts neither axis ("Omitting a policy, 
 adds no restriction on that axis").
 */
 
-use semantic_vocabulary::{MachineId, StructuralTypeId};
+use semantic_vocabulary::{MachineId, ScalarType, StructuralTypeId};
 use terminal_check_tables::Checked;
 
 use crate::Unserved;
@@ -258,31 +258,71 @@ impl Program<'_> {
         omitted: Option<&str>,
         source: crate::SourceOrigin,
     ) -> Checked<()> {
-        let no_zero = |held: &str, unserved: &'static str| match omitted {
-            Some(field) => Err(crate::reject(
+        let Some((held, reason)) = self.missing_zero(id, value_type, Some(source))? else {
+            return Ok(());
+        };
+        Err(match omitted {
+            Some(field) => crate::reject(
                 id,
                 source,
                 format!(
-                    "`..` cannot supply the field `{field}`: its value holds {held}, and \
-                     zeroed storage supplies no borrowed reference; write the field's value"
+                    "`..` cannot supply the field `{field}`: its value holds {held}; write the field's value"
                 ),
-            )),
-            None => Err(refuse_at(id, Unserved::Statement(unserved))),
-        };
+            ),
+            None => refuse_at(id, Unserved::Statement(reason)),
+        })
+    }
+
+    /// A missing representation can become a hole. A missing declaration or
+    /// issuer permission still rejects at its original obligation.
+    pub(in crate::read) fn has_zero_representation(
+        &mut self,
+        id: MachineId,
+        value_type: ValueType,
+    ) -> Checked<bool> {
+        Ok(self.missing_zero(id, value_type, None)?.is_none())
+    }
+
+    fn missing_zero(
+        &mut self,
+        id: MachineId,
+        value_type: ValueType,
+        establishment: Option<crate::SourceOrigin>,
+    ) -> Checked<Option<(&'static str, &'static str)>> {
         let unserved = |what| Err(refuse_at(id, Unserved::Statement(what)));
         // Each type with whether it is a field of a record in the value.
         let mut pending = vec![(value_type, false)];
         while let Some((value_type, contained)) = pending.pop() {
             for domain in value_type.qualification().domains.members() {
-                // A field's predicates are clauses of the data type that
-                // declares it (`predicates`), so the checker judges whether
-                // zero satisfies them and keeps the window when it does not.
-                // A zeroed local that is itself the qualified scalar has no
-                // such owner.
-                if !contained && has_predicates(self.domain_theory(id, domain)?) {
-                    return unserved("zero-established value in a domain that must be established");
+                if let Some(source) = establishment {
+                    // A field's predicates are clauses of the data type that
+                    // declares it (`predicates`), so the checker judges whether
+                    // zero satisfies them and keeps the window when it does not.
+                    // A zeroed local that is itself the qualified scalar has no
+                    // such owner.
+                    if !contained && has_predicates(self.domain_theory(id, domain)?) {
+                        return unserved(
+                            "zero-established value in a domain that must be established",
+                        );
+                    }
+                    self.issue(id, domain, source)?;
+                } else {
+                    use crate::source_state::domain::DomainIssuance;
+                    let can_issue = match self.domain_theory(id, domain)?.issuance() {
+                        DomainIssuance::Unrestricted => true,
+                        DomainIssuance::Only(routes) => self.is_issuance_route(id, routes)?,
+                        DomainIssuance::Planned(_) => false,
+                    };
+                    if !can_issue {
+                        return Ok(Some((
+                            "issuer-controlled evidence",
+                            "zero cannot supply authority",
+                        )));
+                    }
                 }
-                self.issue(id, domain, source)?;
+            }
+            if matches!(value_type.scalar(), Some(ScalarType::Callable(_))) {
+                return Ok(Some(("a callable", "zero-initialized callable")));
             }
             let ValueType::Record(record, _, _) = value_type else {
                 continue;
@@ -295,6 +335,12 @@ impl Program<'_> {
             // would need one.
             let zero_case = (!data.cases().is_empty()).then_some(0);
             if data.erased.iter().any(|erased| erased.case == zero_case) {
+                if establishment.is_none() {
+                    return Ok(Some((
+                        "an erased witness",
+                        "zero supplies no erased witness",
+                    )));
+                }
                 return unserved("zero value of data with an erased field");
             }
             match &data.shape {
@@ -302,7 +348,10 @@ impl Program<'_> {
                     return unserved("zero initialization requires a specialized storage type");
                 }
                 StorageShape::Opaque | StorageShape::BorrowingOpaque { .. } => {
-                    return unserved("opaque initialization requires boundary-supplied contents");
+                    return Ok(Some((
+                        "boundary-supplied contents",
+                        "opaque initialization requires boundary-supplied contents",
+                    )));
                 }
                 StorageShape::Record(fields) => {
                     pending.extend(fields.iter().map(|field| (field.value_type, true)));
@@ -334,20 +383,35 @@ impl Program<'_> {
                     ..
                 } => {}
                 StorageShape::ElementView { .. } => {
-                    return no_zero("a mutable view", "zero-established mutable sequence");
+                    return Ok(Some((
+                        "a mutable view",
+                        "zero-established mutable sequence",
+                    )));
                 }
                 StorageShape::Reference { .. } => {
-                    return no_zero(
-                        "a borrowed reference",
+                    return Ok(Some((
+                        "a borrowed reference, and zeroed storage supplies no borrowed reference",
                         "zero-established reference without backing",
-                    );
+                    )));
+                }
+                StorageShape::PrimitiveScalar {
+                    scalar_type: ScalarType::Callable(_),
+                    ..
+                } => return Ok(Some(("a callable", "zero-initialized callable"))),
+                StorageShape::ByteSequence(carrier)
+                    if carrier.is_borrowed() && !carrier.is_shared_readable_view() =>
+                {
+                    return Ok(Some((
+                        "a borrowed byte view",
+                        "zero supplies no byte-view backing",
+                    )));
                 }
                 StorageShape::AtomicCell(_)
                 | StorageShape::ByteSequence(_)
                 | StorageShape::PrimitiveScalar { .. } => {}
             }
         }
-        Ok(())
+        Ok(None)
     }
 
     /// Whether zero-initializing `value_type` must construct fields/elements

@@ -373,6 +373,7 @@ pub(super) fn validate_machine(
         .collect();
     let mut used = vec![false; changes.len()];
     let mut byte_establishments = Vec::new();
+    let mut provisional = Vec::new();
     let find_block = |target| machine.blocks.iter().find(|block| block.id == target);
     for block in &machine.blocks {
         let edges = block.terminator.successor_edges();
@@ -609,6 +610,12 @@ pub(super) fn validate_machine(
                         else {
                             return malformed(id, "a structural literal names an absent field");
                         };
+                        // The result declares the domains that later stores must deliver.
+                        // Affine replay keeps a vacant member unavailable until its store.
+                        if initializer.value == terminal_psi::RecordFieldValue::Uninitialized {
+                            covered.push(segments);
+                            continue;
+                        }
                         let expected = produced.beneath(&segments);
                         let actual = match initializer.value.as_structural() {
                             Some(argument) => places.argument(argument),
@@ -962,31 +969,44 @@ pub(super) fn validate_machine(
                             machine: id,
                             detail,
                         })?;
-                    let byte_projected = active_projected.iter().copied().filter(|row| {
-                        domain(module, row.domain)
-                            .is_some_and(|domain| domain.byte_predicate.is_some())
-                    });
-                    let byte_defaults_hold =
-                        crate::structural::zeroed_structural::zeroed_byte_qualifications_hold(
-                            module.types.structural_types.iter(),
-                            module.types.structural_domains.iter(),
-                            carrier,
-                            produced
-                                .whole
+                    let rows = produced
+                        .whole
+                        .iter()
+                        .map(|domain| (&[][..], *domain))
+                        .chain(
+                            active_projected
                                 .iter()
-                                .map(|domain| (&[][..], *domain))
-                                .chain(byte_projected.map(|row| (row.path.as_slice(), row.domain))),
+                                .map(|row| (row.path.as_slice(), row.domain)),
                         );
-                    if !byte_defaults_hold
-                        || active_projected
-                            .iter()
-                            .copied()
-                            .filter(|row| {
-                                domain(module, row.domain)
-                                    .is_none_or(|domain| domain.byte_predicate.is_none())
-                            })
-                            .any(|row| !zero_admits(module, row))
-                    {
+                    let byte = |(_, id): &(_, _)| {
+                        domain(module, *id).is_some_and(|domain| domain.byte_predicate.is_some())
+                    };
+                    // A standalone zero can carry ordinary projected fields' defaults
+                    // and unrestricted marker domains at array elements. A new whole
+                    // domain, issuer, prerequisite, or predicated element is only a
+                    // provisional initializer for a record or selected case field.
+                    if rows.clone().filter(|row| !byte(row)).any(|(path, id)| {
+                        domain(module, id).is_some_and(|domain| {
+                            path.is_empty()
+                                || domain.establishment_routes.is_some()
+                                || !domain.has_no_required_memberships()
+                                || (path.last() == Some(&StructuralPathSegment::AllElements)
+                                    && !domain.predicate.as_ref().is_some_and(|predicate| {
+                                        predicate.proposition == Proposition::Truth
+                                    }))
+                        })
+                    }) {
+                        let result = result.expect("zero result carrier checked above");
+                        provisional.push((result.place, block.id, operation.id));
+                    }
+                    if !crate::structural::zeroed_structural::zeroed_byte_qualifications_hold(
+                        module.types.structural_types.iter(),
+                        module.types.structural_domains.iter(),
+                        carrier,
+                        rows.clone().filter(byte),
+                    ) || rows.filter(|row| !byte(row)).any(|(path, id)| {
+                        !zero_admits(module, machine, carrier, &produced, path, id)
+                    }) {
                         return malformed(
                             id,
                             "zero provisioning cannot establish a structural domain",
@@ -1016,7 +1036,67 @@ pub(super) fn validate_machine(
             "a structural qualification change names no successor argument",
         );
     }
+    validate_provisional_uses(machine, &mut provisional)?;
     Ok(byte_establishments)
+}
+
+/// The actual zero must go straight into one field of its aggregate. It
+/// cannot be read, returned, forwarded, projected or supplied twice.
+fn validate_provisional_uses(
+    machine: &TerminalMachine,
+    provisional: &mut [(PlaceId, BlockId, OperationId)],
+) -> Judged<()> {
+    if provisional.is_empty() {
+        return Ok(());
+    }
+    provisional.sort_unstable_by_key(|row| row.0);
+    let index = |root| provisional.binary_search_by_key(&root, |row| row.0).ok();
+    let mut delivered = vec![false; provisional.len()];
+    let error = "a provisional structural zero must initialize exactly one aggregate field";
+    for block in &machine.blocks {
+        for operation in &block.operations {
+            for (storage, _) in operation.kind.storage_uses() {
+                let Some((root, index)) = crate::storage::storage_use_root(storage)
+                    .and_then(|root| index(root).map(|index| (root, index)))
+                else {
+                    continue;
+                };
+                let supplied = match &operation.kind {
+                    OperationKind::EstablishRecord { fields }
+                    | OperationKind::EstablishStructuralCase { fields, .. } => {
+                        fields.iter().any(|field| {
+                            field.value.as_structural().is_some_and(|value| {
+                                value.place == root
+                                    && value.path.is_empty()
+                                    && value.access == terminal_psi::StructuralAccess::Owned
+                            })
+                        })
+                    }
+                    _ => false,
+                };
+                if !supplied
+                    || provisional[index].1 != block.id
+                    || provisional[index].2 >= operation.id
+                    || std::mem::replace(&mut delivered[index], true)
+                {
+                    return malformed(Some(machine.id), error);
+                }
+            }
+        }
+        if block
+            .terminator
+            .execution_storage_uses()
+            .iter()
+            .any(|usage| index(usage.root).is_some())
+        {
+            return malformed(Some(machine.id), error);
+        }
+    }
+    if delivered.into_iter().all(|used| used) {
+        Ok(())
+    } else {
+        malformed(Some(machine.id), error)
+    }
 }
 
 /// The path to `field` of the value at `path` beneath `root`.

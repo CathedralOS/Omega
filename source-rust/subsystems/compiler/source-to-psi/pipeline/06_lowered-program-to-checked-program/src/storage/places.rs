@@ -101,6 +101,7 @@ mod lifecycle;
 mod lineage;
 mod loans;
 mod log;
+mod omission;
 mod reaching;
 mod reads;
 mod structure;
@@ -255,9 +256,14 @@ impl PartialEq for Owner {
 }
 impl Eq for Owner {}
 
-pub(crate) struct CapturedOwner {
-    pub(crate) owner: Owner,
-    pub(crate) backing: Backing,
+/// A mutable literal must be complete when released. A temporary used to
+/// initialize a destination transfers this responsibility at the named store.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WindowOrigin {
+    Mutation,
+    RawStorage,
+    MutableLiteral,
+    InitializationOperand(OperationId),
 }
 
 /// One invariant window: a `DataDomain` clause that the store or zero
@@ -272,11 +278,7 @@ pub(crate) struct Window {
     pub(crate) opened_by: OperationId,
     pub(crate) owner: Owner,
     pub(crate) backing: Backing,
-    /// Opened by a zero establishment: the storage was zeroed and no valid
-    /// value exists yet (dependent_values.md: "initial target-establishment
-    /// debt before a valid target value exists"). Otherwise a store broke
-    /// the domain of a value that was established.
-    pub(crate) initial: bool,
+    pub(crate) origin: WindowOrigin,
     /// The stores that proved this clause of this place where they wrote.
     pub(crate) restored: Vec<OperationId>,
 }
@@ -297,6 +299,8 @@ pub(crate) struct Consumption {
 /// How an operation or terminator touches the storage it names.
 #[derive(Clone, Copy)]
 enum Touching<'a> {
+    /// The normal cleanup edge releases a root or its remaining fields.
+    Retirement,
     /// It passes a whole value on: a whole copy, a record operand, a record
     /// stored into a field, a call's record argument, a return, a transfer
     /// on an edge.

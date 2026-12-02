@@ -8,6 +8,14 @@ pub struct RecordFieldInitializer {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RecordFieldValue {
+    /// The slot has storage but owns no value until an establishing store.
+    Uninitialized,
+    /// A mutable literal stores this unqualified zero before its owner proves
+    /// the field predicate. Issuance and prerequisite membership are checked
+    /// on the constructor, independently of that predicate.
+    PendingScalar {
+        value: ValueId,
+    },
     Scalar {
         value: ValueId,
         range_obligation: Option<ObligationId>,
@@ -16,6 +24,15 @@ pub enum RecordFieldValue {
 }
 
 impl RecordFieldValue {
+    pub fn range_obligation(&self) -> Option<ObligationId> {
+        match self {
+            Self::Scalar {
+                range_obligation, ..
+            } => *range_obligation,
+            _ => None,
+        }
+    }
+
     pub fn as_structural(&self) -> Option<&crate::StructuralArgument> {
         let RecordFieldValue::Structural(structural) = self else {
             return None;

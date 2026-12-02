@@ -872,22 +872,6 @@ impl<'types> Flow<'types> {
         }
         Ok(())
     }
-    fn field_path(
-        types: &[StructuralTypeDeclaration],
-        root: StructuralTypeId,
-        path: &[Path],
-        field: Option<semantic_vocabulary::StructuralFieldId>,
-    ) -> Result<Vec<Path>, Error> {
-        let mut selected = path.to_vec();
-        if let Some(field) = field {
-            let member = crate::projected_field_declaration(types.iter(), root, path, field)
-                .ok_or_else(|| {
-                    Error::malformed("claim transport field is not declared on its exact carrier")
-                })?;
-            selected.push(Path::Field(member.identity));
-        }
-        Ok(selected)
-    }
     fn relocate(
         state: &mut ClaimsState,
         argument: &StructuralArgument,
@@ -1216,7 +1200,7 @@ impl<'types> Flow<'types> {
                         return self.record_result(operation, state);
                     }
                     let selected = if state.at(*source).next().is_some() {
-                        Self::field_path(types, root_type(*source)?, path, *field)?
+                        super::field_path(types, root_type(*source)?, path, *field)?
                     } else {
                         Vec::new()
                     };
@@ -1252,28 +1236,44 @@ impl<'types> Flow<'types> {
                     }
                     if state.at(value.place).next().is_some() {
                         let selected =
-                            Self::field_path(types, root_type(*destination)?, path, *field)?;
+                            super::field_path(types, root_type(*destination)?, path, *field)?;
                         Self::relocate(state, value, *destination, &selected)?;
                     }
                 }
                 Op::EstablishRecord { fields } | Op::EstablishStructuralCase { fields, .. } => {
                     if let Some(result) = operation.result.as_structural() {
+                        let owner =
+                            terminal_psi::find_structural_type(types, result.structural_type)
+                                .ok_or_else(|| {
+                                    Error::malformed("claim constructor has no declared carrier")
+                                })?;
+                        let (case, _) = operation
+                            .kind
+                            .constructor_fields()
+                            .expect("matched constructor");
+                        let mut members =
+                            terminal_psi::structural_initializer_declarations(&owner.shape, case)
+                                .ok_or_else(|| {
+                                Error::malformed("claim constructor has no field roster")
+                            })?;
                         for field in fields {
+                            let (namespace, member) = members.next().filter(|(_, member)| member.id == field.field)
+                                .ok_or_else(|| Error::malformed("claim constructor field does not belong to its declared carrier"))?;
                             let RecordFieldValue::Structural(argument) = &field.value else {
                                 continue;
                             };
-                            let mut prefix = Vec::new();
-                            if let Op::EstablishStructuralCase { result_case, .. } = &operation.kind
-                            {
-                                prefix.push(Path::Case(*result_case));
-                            }
-                            let member=crate::projected_field_declaration(types.iter(),result.structural_type,&prefix,field.field).ok_or_else(||Error::malformed("claim constructor field does not belong to its declared carrier"))?;
+                            let mut prefix =
+                                Vec::with_capacity(1 + usize::from(namespace.is_some()));
+                            prefix.extend(namespace.map(Path::Case));
                             prefix.push(Path::Field(member.identity));
                             Self::relocate(state, argument, result.place, &prefix)?;
                         }
-                        if terminal_psi::find_structural_type(types, result.structural_type)
-                            .is_some_and(|ty| ty.owns_linear_claim)
-                        {
+                        if members.next().is_some() {
+                            return Err(Error::malformed(
+                                "claim constructor field roster is incomplete",
+                            ));
+                        }
+                        if owner.owns_linear_claim {
                             let row = self
                                 .fresh_result(operation.id)
                                 .and_then(|rows| rows.iter().find(|row| row.path.is_empty()))

@@ -385,6 +385,7 @@ impl<'t> Program<'t> {
         slots: &[Slot],
         handle: ExpressionHandle,
         inferred: crate::source_state::types::TypeReferenceHandle,
+        mutable_destination: bool,
     ) -> Checked<Expression> {
         let source = SourceOrigin::of(self.typed.expression_table.source_span(handle));
         let node = self.node(id, handle)?;
@@ -433,7 +434,7 @@ impl<'t> Program<'t> {
         } else {
             None
         };
-        self.expression(id, slots, handle, expected)
+        self.initializer(id, slots, handle, expected, mutable_destination)
     }
 
     /// Reads one expression with its complete contextual type. A literal
@@ -446,13 +447,26 @@ impl<'t> Program<'t> {
         handle: ExpressionHandle,
         expected: Option<ValueType>,
     ) -> Checked<Expression> {
+        self.initializer(id, slots, handle, expected, false)
+    }
+
+    /// Only a literal at the destination itself can leave establishment to later writes.
+    /// Its authored operands re-enter the ordinary expression reader.
+    pub(in crate::read) fn initializer(
+        &mut self,
+        id: MachineId,
+        slots: &[Slot],
+        handle: ExpressionHandle,
+        expected: Option<ValueType>,
+        mutable_destination: bool,
+    ) -> Checked<Expression> {
         let mut questions = Vec::new();
         for test in self.typed.expression_table.executable_domain_tests(handle) {
             if let Some(question) = self.require_membership_carrier(id, slots, *test)? {
                 questions.push(question);
             }
         }
-        let value = self.read_expression(id, slots, handle, expected)?;
+        let value = self.read_expression(id, slots, handle, expected, mutable_destination)?;
         self.complete_formed_operator(id, handle, &value)?;
         Ok(value.with_membership_tests(questions.into_iter()))
     }

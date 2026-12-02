@@ -146,12 +146,16 @@ impl<'a> Analysis<'a> {
             .map(|(raw, _)| raw)
             .or_else(|| {
                 self.roots.iter().enumerate().find_map(|(raw, root)| {
-                    (root.as_ref().is_some_and(|root| {
-                        root.parameter && !root.owned && (root.affine || self.placed_transfers)
-                    }) && state.regions[raw]
-                        .as_ref()
-                        .is_some_and(|region| !region.available(&[])))
-                    .then_some(raw)
+                    state.regions[raw].as_ref().and_then(|region| {
+                        (region.initializing_at(&[])
+                            || root.as_ref().is_some_and(|root| {
+                                root.parameter
+                                    && !root.owned
+                                    && (root.affine || self.placed_transfers)
+                                    && !region.whole
+                            }))
+                        .then_some(raw)
+                    })
                 })
             });
         raw.map(|raw| {
@@ -197,7 +201,14 @@ impl<'a> Analysis<'a> {
         Ok(fence.map(|fence| Unavailable {
             site,
             place,
-            reason: UnavailableReason::FencedCall(fence),
+            reason: if state.regions[index(place.get()).expect("open window named a valid place")]
+                .as_ref()
+                .is_some_and(|region| region.initializing_at(&[]))
+            {
+                UnavailableReason::Uninitialized
+            } else {
+                UnavailableReason::FencedCall(fence)
+            },
         }))
     }
 
@@ -266,7 +277,7 @@ impl<'a> Analysis<'a> {
             let affine = static_path(&path);
             if !state.regions[index(argument.place.get())?]
                 .as_ref()
-                .is_some_and(|region| region.available(&path))
+                .is_some_and(|region| region.available(&path) && !region.initializing_at(&affine))
             {
                 continue;
             }
@@ -497,18 +508,28 @@ impl<'a> Analysis<'a> {
                         // Moving a payload field leaves its sum's tag intact. Each arm
                         // still needs the scalar fields it passes to its successor.
                         let block = self.position.map(|(block, _)| block);
-                        let tag_ok = {
+                        let (tag_ok, initializing) = {
                             let mut rel =
                                 Self::relation_fn(&mut self.index_relations, self.body, block);
                             state
                                 .regions
                                 .get(index(source.get())?)
                                 .and_then(Option::as_ref)
-                                .is_some_and(|region| {
-                                    region.tag_available_with(&selected, &mut rel)
+                                .map_or((false, false), |region| {
+                                    (
+                                        region.tag_available_with(&selected, &mut rel),
+                                        region.initializing_with(&selected, &mut rel),
+                                    )
                                 })
                         };
-                        self.read_available(&state, *source, site, |_| tag_ok)?;
+                        let unavailable = if initializing {
+                            Some(UnavailableReason::Uninitialized)
+                        } else if !tag_ok {
+                            Some(UnavailableReason::Use)
+                        } else {
+                            None
+                        };
+                        self.record_read_result(*source, site, unavailable)?;
                         for case in cases {
                             selected.push(AffineSegment::Static(Segment::Case(case.case)));
                             for field in &case.payload_fields {
@@ -650,7 +671,11 @@ impl<'a> Analysis<'a> {
                     let lent = root.as_ref().is_some_and(|root| {
                         root.parameter && !root.owned && (root.affine || self.placed_transfers)
                     });
-                    if lent
+                    let borrowed_initializer = root.as_ref().is_some_and(|root| !root.owned)
+                        && outgoing.regions[raw]
+                            .as_ref()
+                            .is_some_and(|region| region.initializing_at(&[]));
+                    if (lent || borrowed_initializer)
                         && outgoing.regions[raw]
                             .as_ref()
                             .is_some_and(|region| !region.available(&[]))
@@ -663,7 +688,11 @@ impl<'a> Analysis<'a> {
                         self.unavailable.push(Unavailable {
                             site: Site::Edge(edge),
                             place,
-                            reason: UnavailableReason::Unrestored,
+                            reason: if borrowed_initializer {
+                                UnavailableReason::Uninitialized
+                            } else {
+                                UnavailableReason::Unrestored
+                            },
                         });
                     }
                 }
@@ -779,20 +808,30 @@ impl<'a> Analysis<'a> {
                         .root(place)?
                         .ok_or(Error::malformed("allocated home has no ownership row"))?;
                     if !root.affine {
+                        let unrestricted =
+                            root.multiplicity == terminal_psi::StructuralMultiplicity::Unrestricted;
                         // A copied descriptor still keeps its own loan alive.
                         // Retire its dead home at its establishment position,
                         // before an older backing owner can be disposed.
                         let explicit = explicit_retirements.contains(place);
                         let retired_at_join = !bound_output
                             && owned_there.is_some_and(|there| there.regions[raw].is_none())
-                            && root.multiplicity
-                                == terminal_psi::StructuralMultiplicity::Unrestricted;
+                            && unrestricted;
+                        if pass.settled()
+                            && (explicit || retired_at_join || target.is_none())
+                            && region.initializing_at(&[])
+                        {
+                            self.unavailable.push(Unavailable {
+                                site: Site::Edge(edge),
+                                place,
+                                reason: UnavailableReason::Uninitialized,
+                            });
+                        }
                         if explicit || retired_at_join {
                             actions.push(TerminalAffineCleanupAction::RetireHome(place));
                             outgoing.regions[raw] = None;
                         } else {
-                            if root.multiplicity
-                                == terminal_psi::StructuralMultiplicity::Unrestricted
+                            if unrestricted
                                 && let Some(Some(there)) =
                                     owned_there.map(|there| there.regions[raw].as_ref())
                                 && there != region
@@ -848,6 +887,13 @@ impl<'a> Analysis<'a> {
                         outgoing.regions[raw] = None;
                         assembly_disposed.push(place);
                     } else {
+                        if pass.settled() && region.initializing_at(&[]) {
+                            self.unavailable.push(Unavailable {
+                                site: Site::Edge(edge),
+                                place,
+                                reason: UnavailableReason::Uninitialized,
+                            });
+                        }
                         let disposal = self
                             .dispose(place, region, residual_budget)
                             .map_err(|error| error.at(Site::Edge(edge)))?;
@@ -1021,30 +1067,8 @@ impl<'a> Analysis<'a> {
                 // Field operands retain a final selector outside their common
                 // source path. Reading the parent instead would require moved
                 // siblings to be live and would lose this exact observation.
-                let selected = projection
-                    .field
-                    .map(|field| {
-                        let root = self
-                            .root(projection.root)?
-                            .ok_or(Error::malformed("tracked projection lost its root"))?;
-                        let field = crate::projected_field_declaration(
-                            self.types.iter(),
-                            root.structural_type,
-                            projection.path,
-                            field,
-                        )
-                        .ok_or(Error::malformed(
-                            "storage projection lost its exact declared field",
-                        ))?;
-                        let mut path = projection.path.to_vec();
-                        path.push(StructuralPathSegment::Field(field.identity));
-                        Ok::<_, Error>(path)
-                    })
-                    .transpose()?;
-                let (path, _) = self.observed(
-                    projection.root,
-                    selected.as_deref().unwrap_or(projection.path),
-                )?;
+                let (path, _) =
+                    self.observed_field(projection.root, projection.path, projection.field)?;
                 self.read(state, projection.root, &path, site)
             }
             StructuralStorageUse::Canonical { root, path }

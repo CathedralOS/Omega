@@ -667,7 +667,9 @@ pub(crate) mod record {
                     .field_type(self.current_machine, operation, binding.field)
                     .unwrap_or(&declaration.field_type);
                 match &binding.value {
-                    terminal_psi::RecordFieldValue::Scalar { value: operand, .. } => {
+                    terminal_psi::RecordFieldValue::Uninitialized => continue,
+                    terminal_psi::RecordFieldValue::Scalar { value: operand, .. }
+                    | terminal_psi::RecordFieldValue::PendingScalar { value: operand } => {
                         let scalar = self.scalar_value(*operand)?;
                         let matches = field_type.scalar_type() == Some(scalar.scalar_type())
                             || matches!(
@@ -806,7 +808,14 @@ pub(crate) mod record {
             storage.validate_projected_memberships(
                 self,
                 &value,
-                &result.projected_qualifications,
+                result.projected_qualifications.iter().filter(|row| {
+                    !terminal_psi::uninitialized_constructor_member(
+                        &declaration.shape,
+                        None,
+                        fields,
+                        &row.path,
+                    )
+                }),
             )?;
             storage.publish_construction(
                 self,

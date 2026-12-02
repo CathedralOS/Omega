@@ -583,6 +583,11 @@ fn encode_record_initializer(
 ) {
     bytes.id(initializer.field);
     match &initializer.value {
+        terminal_psi::RecordFieldValue::Uninitialized => bytes.u8(2),
+        terminal_psi::RecordFieldValue::PendingScalar { value } => {
+            bytes.u8(3);
+            bytes.id(*value);
+        }
         terminal_psi::RecordFieldValue::Scalar {
             value,
             range_obligation,

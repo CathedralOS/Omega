@@ -196,7 +196,9 @@ impl<'a> Lowering<'a> {
             return Err(self.internal("a scalar initializer is used as a record"));
         };
         let value = continuing!(self.record(expression));
-        if self.record_type(record)?.is_copyable() {
+        // A mutable omission literal creates the local's fresh storage directly.
+        // Moving it through another affine home would consume its unfinished value.
+        if expression.mutable_omission() || self.record_type(record)?.is_copyable() {
             return Ok(Reached::Value(value));
         }
         self.retire_homes(&[], expression.source)?;

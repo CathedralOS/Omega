@@ -433,7 +433,9 @@ impl TerminalExecution<'_> {
                 return Err(malformed());
             }
             match &binding.value {
-                terminal_psi::RecordFieldValue::Scalar { value: operand, .. } => {
+                terminal_psi::RecordFieldValue::Uninitialized => continue,
+                terminal_psi::RecordFieldValue::Scalar { value: operand, .. }
+                | terminal_psi::RecordFieldValue::PendingScalar { value: operand } => {
                     let scalar = self.values.get(operand).cloned().ok_or(malformed())?;
                     if declaration.field_type.scalar_type() != Some(scalar.scalar_type())
                         || !terminal_scalar_belongs_to_type(&scalar)
@@ -500,7 +502,22 @@ impl TerminalExecution<'_> {
         storage.stage_case(member_root, result.structural_type, result_case)?;
         value.projected_qualifications.sort();
         value.projected_qualifications.dedup();
-        storage.validate_projected_memberships(self, &value, &result.projected_qualifications)?;
+        let shape = &self
+            .program
+            .structural_declaration(result.structural_type)?
+            .shape;
+        storage.validate_projected_memberships(
+            self,
+            &value,
+            result.projected_qualifications.iter().filter(|row| {
+                !terminal_psi::uninitialized_constructor_member(
+                    shape,
+                    Some(result_case),
+                    fields,
+                    &row.path,
+                )
+            }),
+        )?;
         storage.publish_construction(self, result, value, &claim_operands, frontier, &consumed)?;
         Ok(())
     }

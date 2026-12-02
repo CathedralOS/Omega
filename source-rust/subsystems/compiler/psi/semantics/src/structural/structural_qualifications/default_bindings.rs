@@ -346,23 +346,68 @@ pub(super) fn zero_active_path(
     Ok(true)
 }
 
-/// A domain a field of zero-provisioned storage may hold: no issuer
-/// restriction and no prerequisite. Its predicates, if any, are clauses of the
-/// owning type, which the proof kernel owes at the provisioning operation
-/// exactly as for a scalar field.
-pub(super) fn zero_admits(module: &TerminalModule, row: &StructuralPathQualification) -> bool {
-    domain(module, row.domain).is_some_and(|domain| {
-        domain.byte_predicate.is_none()
-            && domain.content_projection.is_none()
-            && domain.establishment_routes.is_none()
-            && domain.has_no_required_memberships()
-            // An array has no record field to discharge a domain predicate
-            // for each element. The empty theory is explicitly retained as Truth.
-            && (row.path.last() != Some(&StructuralPathSegment::AllElements)
-                || (domain.complete_predicate_theory
-                    && domain.predicate.as_ref().is_some_and(|predicate| {
-                        predicate.proposition == Proposition::Truth
-                    })))
+/// Provisioning a zero may open a window for a storage predicate. Every
+/// issuer and prerequisite still belongs to this machine and exact path.
+pub(super) fn zero_admits(
+    module: &TerminalModule,
+    machine: &TerminalMachine,
+    root: StructuralTypeId,
+    memberships: &Memberships,
+    path: &[StructuralPathSegment],
+    id: StructuralDomainId,
+) -> bool {
+    let Some(declared) = domain(module, id) else {
+        return false;
+    };
+    if !declared.complete_predicate_theory || declared.content_projection.is_some() {
+        return false;
+    }
+    if let Some(routes) = &declared.establishment_routes
+        && !machine.declaration.as_ref().is_some_and(|issuer| {
+            routes
+                .iter()
+                .any(|route| issuer_route_authorizes(module, machine, issuer, route))
+        })
+    {
+        return false;
+    }
+    let Some(required) = declared.required_memberships.as_deref() else {
+        return false;
+    };
+    if !required.is_empty() {
+        let displayed = memberships.beneath(path);
+        if !required.iter().all(|semantic| {
+            displayed.whole.iter().any(|shown| {
+                domain(module, *shown).is_some_and(|row| {
+                    row.semantic_domain == *semantic && row.carrier == declared.carrier
+                })
+            })
+        }) {
+            return false;
+        }
+    }
+    // A fixed extent has an obligation at each index. Symbolic extents have
+    // no index inventory and can carry only domains without a predicate.
+    path.iter().enumerate().all(|(depth, step)| {
+        *step != StructuralPathSegment::AllElements
+            || crate::qualification_path_carrier(
+                module.types.structural_types.iter(),
+                root,
+                &path[..depth],
+            )
+            .and_then(|carrier| module.structural_type(carrier))
+            .is_some_and(|ty| {
+                matches!(
+                    ty.shape,
+                    StructuralTypeShape::FixedArray {
+                        length: terminal_psi::ArrayExtent::Literal(_),
+                        ..
+                    }
+                ) || declared
+                    .predicate
+                    .as_ref()
+                    .is_some_and(|predicate| predicate.proposition == Proposition::Truth)
+            })
     })
 }
 

@@ -197,11 +197,11 @@ impl Analysis<'_> {
                 // A transfer has to supply the resident value's claims now.
                 // A reachable arrival without that value already refutes the
                 // transfer; meeting more arrivals can only shrink availability.
-                if !self.path_available(state, place, &selected)? {
+                if let Some(reason) = self.unavailable_at(state, place, &selected)? {
                     return Err(Error::Unavailable(Unavailable {
                         site,
                         place,
-                        reason: UnavailableReason::Use,
+                        reason,
                     }));
                 }
                 if accessor.kind == Kind::Take {
