@@ -32,7 +32,7 @@ public WordAccess satisfies |layout|::AccessPolicy {
     reaches none {
         let mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
         |access|::observe(@mutable plan, |reflect|::field(Word::prefix),
-            |layout|::FieldAccess::Stable { read: true, take: false, write: true, swap: false, exposure: |layout|::Exposure::Exported });
+            |layout|::FieldAccess::Stable { read: true, take: true, write: true, swap: false, exposure: |layout|::Exposure::Exported });
         |access|::observe(@mutable plan, |reflect|::field(Word::value),
             |layout|::FieldAccess::Stable { read: false, take: true, write: true, swap: true, exposure: |layout|::Exposure::Exported });
         |access|::observe(@mutable plan, |reflect|::field(Word::suffix),
@@ -133,8 +133,10 @@ crashes? Trap {
         let mutable retained: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<WordPlacement, Word> = storage;
         let view: @mutable WordStorage in Word::Placed =
             |access|::view_resident_mut::<WordPlacement, Word, WordStorage in Word::Placed>(@mutable retained);
+        let removed_prefix: u64 = |layout|::take::<|layout|::Accessor<u64>, u64>(@mutable view.prefix);
         let original: Token = |layout|::take::<|layout|::Accessor<Token>, Token>(@mutable view.value);
         |layout|::write::<|layout|::Accessor<Token>, Token>(@mutable view.value, Token { id: 29, guard: 202 });
+        view.prefix = removed_prefix ^ 64u64;
         let inspected_length: u64 = inspect_length(@retained);
         let reopened: @mutable WordStorage in Word::Placed =
             |access|::view_resident_mut::<WordPlacement, Word, WordStorage in Word::Placed>(@mutable retained);
@@ -152,7 +154,7 @@ crashes? Trap {
         let correct: bool = original.id == 17 && original.guard == 101
             && displaced.id == 29 && displaced.guard == 202
             && installed.id == 43 && installed.guard == 303
-            && prefix == 11 && suffix == 13 && inspected_length == CAPACITY;
+            && prefix == 75 && suffix == 13 && inspected_length == CAPACITY;
         retire_token(original);
         retire_token(displaced);
         retire_token(installed);

@@ -144,9 +144,9 @@ fn assert_transferred_claim(module: &terminal_psi::TerminalModule) {
             field
                 .operations
                 .iter()
-                .any(|operation| operation.kind == Take)
+                .any(|operation| operation.kind == TerminalAccessorKind::Swap)
         })
-        .expect("Word::value grants take");
+        .expect("Word::value is the swap-capable field");
     let field_operations: std::collections::BTreeMap<_, _> = token
         .operations
         .iter()
