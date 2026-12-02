@@ -59,6 +59,13 @@ pub(super) fn prepare_roster(
         scope
             .provider_declarations
             .extend(pass.exported_providers.iter().cloned());
+        for export in &pass.native_export_machines {
+            if scope.target == export.target.canonical_name()
+                && !scope.entry_declarations.contains(&export.symbol)
+            {
+                scope.entry_declarations.push(export.symbol);
+            }
+        }
         for export in &pass.native_export_constants {
             if scope.target == export.target.canonical_name() {
                 if !scope.entry_declarations.contains(&export.symbol) {
@@ -100,9 +107,9 @@ pub(super) fn prepare_roster(
             .flat_map(|supply| [supply.selection.subject, supply.selection.requirement])
     };
     selected.extend(claimed_declarations());
-    for &symbol in &pass.native_export_machines {
-        if !selected.contains(&symbol) {
-            selected.push(symbol);
+    for export in &pass.native_export_machines {
+        if !selected.contains(&export.symbol) {
+            selected.push(export.symbol);
         }
     }
     for exclusion in &pass.exclusions {

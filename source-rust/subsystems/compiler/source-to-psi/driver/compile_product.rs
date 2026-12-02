@@ -276,7 +276,12 @@ pub(crate) fn prepare_lower_and_check(
             .iter()
             .chain(admitted.exports.iter())
             .map(|choice| choice.provider_type.symbol)
-            .chain(admitted.native_export_machines.iter().copied())
+            .chain(
+                admitted
+                    .native_export_machines
+                    .iter()
+                    .map(|export| export.symbol),
+            )
             .chain(
                 admitted
                     .native_export_constants
@@ -689,7 +694,7 @@ struct ProductSourcePass<'a, 'f> {
     declarations: crate::compile_product::declarations::AdmittedProductDeclarations,
     exclusions: Vec<build_model::behavior_exclusions::AuthoredBehaviorExclusion>,
     native_supplies: Vec<provider_choice_inputs::NativeBuildSupply>,
-    native_export_machines: Vec<symbols::SymbolHandle>,
+    native_export_machines: Vec<policy::product_policy::AdmittedNativeExportMachine>,
     native_export_constants: Vec<bindings::native_export_data::AdmittedNativeExportConstant>,
     roots: ProductRoots,
     default_provider_selections: Vec<provider_choice_inputs::ProviderSelection>,
