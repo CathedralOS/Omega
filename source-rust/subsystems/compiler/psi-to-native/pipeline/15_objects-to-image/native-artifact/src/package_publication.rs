@@ -148,6 +148,9 @@ impl NativePackagePublicationReceipt {
     }
 
     pub fn has_consistent_package_evidence(&self) -> bool {
+        if !is_valid_application_name(&self.application_name) {
+            return false;
+        }
         let contract_members = [
             Path::new("Contents").join("Info.plist"),
             Path::new("Contents")
@@ -306,6 +309,13 @@ impl PublicationObservers<'_> {
     };
 }
 
+fn is_valid_application_name(application_name: &str) -> bool {
+    !application_name.is_empty()
+        && application_name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+}
+
 fn publish_package_with_observers(
     build_dir: &Path,
     application_name: &str,
@@ -319,11 +329,7 @@ fn publish_package_with_observers(
             "macOS package executable bytes do not match the container commitment".to_owned(),
         );
     }
-    if application_name.is_empty()
-        || !application_name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
-    {
+    if !is_valid_application_name(application_name) {
         return Err("macOS package publication requires a local ASCII application name".to_owned());
     }
     let encoded_identifier =

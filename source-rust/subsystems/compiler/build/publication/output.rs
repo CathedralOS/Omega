@@ -354,31 +354,46 @@ impl CompletedProduct {
         }
     }
 
+    fn package_is_consistent(
+        application: &NativeApplicationMetadata,
+        executable: &ExecutablePublicationReceipt,
+        package: &NativePackagePublicationReceipt,
+    ) -> bool {
+        let retained_identity_matches = application.name.as_deref()
+            == Some(package.application_name())
+            && application.identifier.as_ref() == Some(package.application_identifier());
+        retained_identity_matches && package.binds_executable(executable)
+    }
+
+    fn checked_package_receipt(&self) -> Option<&NativePackagePublicationReceipt> {
+        let CompileProduct::NativeExecutable(product) = &self.product else {
+            return None;
+        };
+        let package = product.package.as_ref()?;
+        Self::package_is_consistent(&product.application, &product.executable, package)
+            .then_some(package)
+    }
+
     pub fn checked_native_executable_path(&self) -> Option<&std::path::Path> {
         match &self.product {
-            CompileProduct::NativeExecutable(product) => Some(product.executable.output_path()),
+            CompileProduct::NativeExecutable(product) => {
+                if product.package.is_some() && self.checked_package_receipt().is_none() {
+                    return None;
+                }
+                Some(product.executable.output_path())
+            }
             CompileProduct::DynamicElfExecutable(product) => Some(product.executable.output_path()),
             _ => None,
         }
     }
 
     pub fn checked_native_package_path(&self) -> Option<&std::path::Path> {
-        let CompileProduct::NativeExecutable(product) = &self.product else {
-            return None;
-        };
-        let package = product.package.as_ref()?;
-        let retained_identity_matches = product.application.name.as_deref()
-            == Some(package.application_name())
-            && product.application.identifier.as_ref() == Some(package.application_identifier());
-        (retained_identity_matches && package.binds_executable(&product.executable))
-            .then(|| package.package_root())
+        self.checked_package_receipt()
+            .map(NativePackagePublicationReceipt::package_root)
     }
 
     pub fn package_publication(&self) -> Option<&NativePackagePublicationReceipt> {
-        match &self.product {
-            CompileProduct::NativeExecutable(product) => product.package.as_ref(),
-            _ => None,
-        }
+        self.checked_package_receipt()
     }
 
     fn record_native_publication(
@@ -392,6 +407,14 @@ impl CompletedProduct {
         };
         if self.wrote_output {
             return Err(REFUSAL.into());
+        }
+        if let Some(ref package) = package
+            && !Self::package_is_consistent(&product.application, &receipt, package)
+        {
+            return Err(
+                "macOS package publication receipt disagrees with the retained application identity or published executable"
+                    .into(),
+            );
         }
         self.product = CompileProduct::NativeExecutable(product.published(receipt, package));
         self.wrote_output = true;

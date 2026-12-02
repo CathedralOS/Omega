@@ -250,3 +250,52 @@ fn package_publication_rejects_an_extra_symlink_in_either_tree() {
         });
     }
 }
+
+#[test]
+fn receipt_evidence_rejects_invalid_application_names() {
+    let identifier = target::ApplicationIdentifier::new(b"org.omega.window-test").unwrap();
+    let executable = signed_executable(identifier.as_str());
+    let container_digest = executable_container_digest(&executable);
+    let plist_digest = package_component_digest(b"<plist/>");
+    let executable_digest = package_component_digest(&executable);
+
+    let receipt_for = |name: &str| {
+        let components = vec![
+            PackagePublicationComponent {
+                relative_path: Path::new("Contents").join("Info.plist"),
+                byte_count: 8,
+                digest: plist_digest,
+            },
+            PackagePublicationComponent {
+                relative_path: Path::new("Contents").join("MacOS").join(name),
+                byte_count: executable.len(),
+                digest: executable_digest,
+            },
+        ];
+        NativePackagePublicationReceipt::new(
+            Path::new("/tmp").join(format!("{name}.app")),
+            name.to_owned(),
+            identifier.clone(),
+            container_digest,
+            executable.len(),
+            components,
+        )
+    };
+
+    assert!(
+        receipt_for("window_test").has_consistent_package_evidence(),
+        "a receipt with a valid local ASCII application name must pass replay"
+    );
+    for invalid in [
+        "",
+        "../window_test",
+        "/window_test",
+        "bad&name",
+        "bad\\name",
+    ] {
+        assert!(
+            !receipt_for(invalid).has_consistent_package_evidence(),
+            "a receipt with invalid application name {invalid:?} must fail replay"
+        );
+    }
+}
