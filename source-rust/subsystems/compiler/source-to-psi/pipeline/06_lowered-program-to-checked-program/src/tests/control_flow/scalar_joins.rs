@@ -635,7 +635,7 @@ fn a_membership_guard_on_an_indexed_byte_reaches_only_its_selected_arm() {
 domain u8::Marker requires self == 65;
 data Input { bytes: [u8; 16]; position: u64; }
 machine consume(value: u8 in Marker) -> u8 { value as -Marker }
-machine guarded(input: @Input) -> u8 requires input.position < 16 {
+machine guarded(input: @mutable Input) -> u8 requires input.position < 16 {
     let byte: u8 = input.bytes[input.position];
     transition byte in Marker {
         true -> consume(byte as +Marker),
