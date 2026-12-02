@@ -465,12 +465,24 @@ pub(super) fn conflict_statement(
             return "reborrow exceeds the access of its actual source path".into();
         }
     };
-    match (callee, lender) {
+    let mut statement = match (callee, lender) {
         (Some(state), Some(lender)) => format!("state `{state}` receives `{lender}` {how}"),
         (Some(state), None) => format!("state `{state}` receives one place {how}"),
         (None, Some(lender)) => format!("a borrow uses `{lender}` {how}"),
         (None, None) => format!("a borrow uses one place {how}"),
+    };
+    if let Some(earlier) = conflict.earlier_loan
+        && let Some(span) = elaboration
+            .sources
+            .get(machine)
+            .and_then(|s| s.obligations.get(earlier))
+            .and_then(|s| s.span())
+        && let Some(terminal_check_tables::names::Binder::Local(name)) =
+            elaboration.names.get(machine).and_then(|n| n.binder(span))
+    {
+        statement.push_str(&format!(" while local borrow `{name}` is still active"));
     }
+    statement
 }
 
 /// The obligation kind as a diagnostic names it. Clause positions count from

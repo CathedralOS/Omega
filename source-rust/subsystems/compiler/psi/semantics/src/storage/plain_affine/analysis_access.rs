@@ -1,5 +1,13 @@
 use super::*;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Observation {
+    Exact,
+    ThroughDescriptor,
+    RepresentationView,
+    EnclosingArray,
+}
+
 impl<'a> Analysis<'a> {
     pub(super) fn root(&self, root: PlaceId) -> Result<Option<&Root>, Error> {
         self.roots
@@ -371,8 +379,17 @@ impl<'a> Analysis<'a> {
         root: PlaceId,
         path: &[StructuralPathSegment],
     ) -> Result<(Vec<AffineSegment>, bool), Error> {
+        let (region, observation) = self.observed_region(root, path)?;
+        Ok((region, observation == Observation::Exact))
+    }
+
+    pub(super) fn observed_region(
+        &self,
+        root: PlaceId,
+        path: &[StructuralPathSegment],
+    ) -> Result<(Vec<AffineSegment>, Observation), Error> {
         match self.affine_path(root, path) {
-            Ok(exact) => return Ok((exact, true)),
+            Ok(exact) => return Ok((exact, Observation::Exact)),
             Err(Error::Unsupported { .. }) => {}
             Err(malformed) => return Err(malformed),
         }
@@ -407,7 +424,7 @@ impl<'a> Analysis<'a> {
                 path,
             )
             .ok_or(outside)?;
-            return Ok((static_path(&descriptor), false));
+            return Ok((static_path(&descriptor), Observation::ThroughDescriptor));
         }
         // A representation view reinterprets an established inline region under
         // another total layout. The prefix before the view must stay available,
@@ -423,11 +440,11 @@ impl<'a> Analysis<'a> {
             )
             .ok_or(outside)?;
             let (prefix, _) = self.observed(root, &path[..position])?;
-            return Ok((prefix, false));
+            return Ok((prefix, Observation::RepresentationView));
         }
         let array =
             runtime_array_region(self.types, declaration.structural_type, path).ok_or(outside)?;
-        Ok((static_path(&array), false))
+        Ok((static_path(&array), Observation::EnclosingArray))
     }
 
     pub(super) fn path_available(

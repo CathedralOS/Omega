@@ -59,6 +59,55 @@ impl Backing {
         Some((&a.place, &b.place))
     }
 
+    /// Two exact addresses in the same storage can differ at a captured
+    /// element index. A later dereference could alias again, so compare
+    /// only the element itself and its inline fields.
+    pub(in crate::storage::places) fn competing_indices(
+        &self,
+        other: &Self,
+    ) -> Option<(
+        terminal_semantics::plain_affine::IndexSelector,
+        terminal_semantics::plain_affine::IndexSelector,
+    )> {
+        let ([a], [b]) = (self.regions.as_slice(), other.regions.as_slice()) else {
+            return None;
+        };
+        if !a.place_is_exact
+            || !b.place_is_exact
+            || a.native_storage
+            || b.native_storage
+            || a.index_can_change_on_reentry
+            || b.index_can_change_on_reentry
+            || a.place.root != b.place.root
+            || self.native_operand.is_some()
+            || other.native_operand.is_some()
+        {
+            return None;
+        }
+        let i = a
+            .place
+            .segments
+            .iter()
+            .zip(&b.place.segments)
+            .position(|(a, b)| a != b)?;
+        // A reference or a window before the indices may select different
+        // bases at the two captures. Inline fields of one root are stable.
+        if !a.place.segments[..i]
+            .iter()
+            .all(|s| matches!(s, Segment::Field(_) | Segment::FixedIndex(_)))
+            || !a.place.segments[i + 1..]
+                .iter()
+                .chain(&b.place.segments[i + 1..])
+                .all(|s| matches!(s, Segment::Field(_)))
+        {
+            return None;
+        }
+        Some((
+            backing_index_selector(&a.place.segments[i])?,
+            backing_index_selector(&b.place.segments[i])?,
+        ))
+    }
+
     pub(in crate::storage::places) fn has_runtime_index(&self) -> bool {
         self.regions.iter().any(|region| {
             region

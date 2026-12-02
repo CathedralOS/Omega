@@ -158,6 +158,7 @@ pub struct ConflictingLoan {
     pub invocation: Option<InvocationId>,
     pub position: usize,
     pub with: Option<usize>,
+    pub earlier_loan: Option<ObligationId>,
     pub conflict: LoanConflict,
     pub at: Construct,
 }
@@ -473,18 +474,52 @@ fn graph_refusal(
     )
 }
 
+use terminal_semantics::plain_affine::IndexSelector;
+
+type IndexProof<'p> = dyn FnMut(ProgramPoint, IndexSelector, IndexSelector) -> Checked<bool> + 'p;
+
 impl<'a> super::Storage<'a> {
+    fn proved_distinct_elements(
+        &self,
+        a: &LoanRegion,
+        b: &LoanRegion,
+        at: terminal_semantics::descriptor_lifetimes::DescriptorPosition,
+        prove: &mut IndexProof<'_>,
+    ) -> Checked<bool> {
+        let (LoanRegion::Storage(a), LoanRegion::Storage(b)) = (a, b) else {
+            return Ok(false);
+        };
+        let Some((left, right)) = a.competing_indices(b) else {
+            return Ok(false);
+        };
+        prove(self.block_point(at.0, at.1 as usize)?, left, right)
+    }
+
     /// The verdict on every `Loan` row, and each conflict found. A loan
     /// that may be formed is `Ok`; one that may not is a `Conflict`
     /// refusal, listed once in the conflicts with what it conflicts with.
     ///
     /// `analyses` are those of this machine's module.
+    #[cfg(test)]
     pub(crate) fn loans(
         &self,
         references: &mut super::DescriptorAnalysis<'a>,
         analyses: &terminal_semantics::ModuleAnalyses<'_>,
         tables: &MachineTables,
         borrow_ends: Option<&[(EdgeId, PlaceId)]>,
+    ) -> Checked<(Vec<(ObligationId, Checked<()>)>, Vec<ConflictingLoan>)> {
+        self.loans_with_index_proof(references, analyses, tables, borrow_ends, &mut |_, _, _| {
+            Ok(false)
+        })
+    }
+
+    pub(crate) fn loans_with_index_proof(
+        &self,
+        references: &mut super::DescriptorAnalysis<'a>,
+        analyses: &terminal_semantics::ModuleAnalyses<'_>,
+        tables: &MachineTables,
+        borrow_ends: Option<&[(EdgeId, PlaceId)]>,
+        prove_distinct: &mut IndexProof<'_>,
     ) -> Checked<(Vec<(ObligationId, Checked<()>)>, Vec<ConflictingLoan>)> {
         let module = analyses.module();
         self.reference_results(references, module)?;
@@ -642,15 +677,17 @@ impl<'a> super::Storage<'a> {
                     &cleanup_cohorts,
                     &mut prepared,
                     &mut events,
+                    prove_distinct,
                 )?
                 .or_else(|| {
                     escaped_callables
                         .get(&at)
                         .map(|&edge| (edge, LoanConflict::ReleaseBeforeChildren))
                 });
-            let site = used.map_or(Construct::Obligation(loan.obligation), |(at, _)| at);
+
             let exclusive = loan.access.is_exclusive();
-            let mut found = used.map(|(_, conflict)| (None, conflict));
+            let mut earlier_loan = None;
+            let mut found = None;
             if found.is_none()
                 && exclusive
                 && !loan.upgrades_shared
@@ -692,10 +729,31 @@ impl<'a> super::Storage<'a> {
                         {
                             continue;
                         }
+                        if self.proved_distinct_elements(
+                            &loan.lineage,
+                            &earlier.lineage,
+                            loan.at,
+                            prove_distinct,
+                        )? {
+                            continue;
+                        }
+                        if earlier.invocation.is_none()
+                            && earlier.lifetime.is_some()
+                            && post_loans.holding_at(loan.at).contains(&earlier_idx)
+                        {
+                            earlier_loan = Some(earlier.obligation);
+                        }
                         found = Some((Some(earlier.position), conflict));
                         break;
                     }
                 }
+            }
+            let mut site = Construct::Obligation(loan.obligation);
+            if found.is_none()
+                && let Some((at, conflict)) = used
+            {
+                site = at;
+                found = Some((None, conflict));
             }
             let verdict = match found {
                 None => Ok(()),
@@ -705,6 +763,7 @@ impl<'a> super::Storage<'a> {
                         invocation: loan.invocation,
                         position: loan.position,
                         with,
+                        earlier_loan,
                         conflict,
                         at: site,
                     });
