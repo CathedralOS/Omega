@@ -84,7 +84,7 @@ fn u8x16_wrapping_addition_matches_psi_and_native() {
 use {system}/simd/simd.omg as simd;
 use {system}/simd/u8x16.omg as u8x16;
 
-public machine main() crashes Trap {
+public machine main() crashes? Trap {
     let left: [u8; 16] = [255u8, 200u8, 0u8, 127u8, 128u8, 10u8, 250u8, 1u8, 99u8, 254u8, 42u8, 16u8, 240u8, 3u8, 120u8, 200u8];
     let right: [u8; 16] = [1u8, 100u8, 0u8, 1u8, 128u8, 245u8, 10u8, 255u8, 157u8, 3u8, 214u8, 240u8, 20u8, 252u8, 136u8, 56u8];
     let a: |simd|::Lanes<u8, 16> = |u8x16|::load(@left);
@@ -100,7 +100,7 @@ public machine main() crashes Trap {
         false -> wrong()
     }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }
 "#;
     assert_silent_return_under_each_selection(source);
@@ -126,13 +126,13 @@ machine sum() -> u64 {
     (out[0] as u64) + (out[15] as u64)
 }
 
-public machine main() crashes Trap {
+public machine main() crashes? Trap {
     transition sum() == 66u64 {
         true -> done(),
         false -> wrong()
     }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }
 "#;
     assert_silent_return_under_each_selection(source);
@@ -154,12 +154,12 @@ machine sum(row: @[u8]) -> u64 requires row.length >= 33 {
     let s: |simd|::Lanes<u8, 16> = |u8x16|::wrapping_add(@va, @vb);
     (s.values[0] as u64) + (s.values[15] as u64) + (a[2] as u64)
 }
-public machine main() crashes Trap {
+public machine main() crashes? Trap {
     let data: [u8; 40] = [0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8, 18u8, 19u8, 20u8, 21u8, 22u8, 23u8, 24u8, 25u8, 26u8, 27u8, 28u8, 29u8, 30u8, 31u8, 32u8, 33u8, 34u8, 35u8, 36u8, 37u8, 38u8, 39u8];
     let w: u64 = sum(@data as @[u8]);
     transition w == 69u64 { true -> done(), false -> wrong() }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }
 "#;
     assert_silent_return_under_each_selection(source);
@@ -183,7 +183,7 @@ machine up(out: @mutable [u8], raw: @[u8], prior: @[u8]) requires out.length >= 
     |u8x16|::store(lane, @s);
 }
 
-public machine main() crashes Trap {
+public machine main() crashes? Trap {
     let raw: [u8; 20] = [0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8, 18u8, 19u8];
     let prior: [u8; 20] = [250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8];
     let mutable out: [u8; 20] = [7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8];
@@ -193,7 +193,7 @@ public machine main() crashes Trap {
         false -> wrong()
     }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }
 "#;
     observations::assert_silent_return(|| project_source(source), &["build.omg"]);
@@ -205,7 +205,7 @@ fn i16x8_abs_min_cmpgt_and_bitops_match_psi_and_native() {
 use {system}/simd/simd.omg as simd;
 use {system}/simd/i16x8.omg as i16x8;
 
-public machine main() crashes Trap {
+public machine main() crashes? Trap {
     let a_arr: [i16; 8] = [-32768i16, -5i16, 0i16, 7i16, -1i16, 32767i16, -256i16, 255i16];
     let b_arr: [i16; 8] = [10i16, -10i16, 0i16, 12i16, 5i16, -1i16, -300i16, 255i16];
     let mask_arr: [i16; 8] = [-1i16, 0i16, 255i16, 15i16, -256i16, 255i16, -1i16, 0i16];
@@ -250,7 +250,7 @@ public machine main() crashes Trap {
         false -> wrong()
     }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }
 "#;
     assert_silent_return_under_each_selection(source);
@@ -410,7 +410,7 @@ use {{system}}/simd/simd.omg as simd;
 use {{system}}/simd/i16x8.omg as i16x8;
 use {{system}}/simd/transpose.omg as transpose;
 
-public machine main() crashes Trap {{
+public machine main() crashes? Trap {{
     let a_arr: [i16; 8] = {a};
     let b_arr: [i16; 8] = {b};
     let a: |simd|::Lanes<i16, 8> = |i16x8|::load(@a_arr);
@@ -446,7 +446,7 @@ public machine main() crashes Trap {{
         false -> wrong()
     }}
     machine done() {{}}
-    machine wrong() {{ crash Trap; }}
+    machine wrong() crashes Trap {{ crash Trap; }}
 }}
 "#,
             a = i16_array(&a),
@@ -510,7 +510,7 @@ fn f32x4_arithmetic_and_fma_match_psi_and_native() {
 use {system}/simd/simd.omg as simd;
 use {system}/simd/f32x4.omg as f32x4;
 
-public machine main() crashes Trap {
+public machine main() crashes? Trap {
     let va_arr: [f32; 4] = [1.5f32, -2.25f32, 3.0f32, 16777217.0f32];
     let vb_arr: [f32; 4] = [2.0f32, 4.0f32, -0.5f32, 1.0f32];
     let vc_arr: [f32; 4] = [0.25f32, 10.0f32, 1.5f32, -16777216.0f32];
@@ -564,7 +564,7 @@ public machine main() crashes Trap {
         false -> wrong()
     }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }
 "#;
     assert_silent_return_under_each_selection(source);
