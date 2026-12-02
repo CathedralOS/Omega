@@ -733,6 +733,8 @@ pub(crate) fn counterexample(
     elaboration: &Elaboration,
     machine: MachineId,
     tables: &MachineTables,
+    obligation: ObligationKind,
+    site: SourceOrigin,
     counterexample: &crate::prove::OrderCounterexample,
 ) -> String {
     let names = elaboration.names.get(machine);
@@ -765,6 +767,16 @@ pub(crate) fn counterexample(
             }
         }
         None
+    };
+    // The failed call names its evaluated arguments even when a nested
+    // expression has no local binder. Match their exact lowered value IDs.
+    let call_arguments = match obligation {
+        ObligationKind::CallRequirement { invocation, .. } => tables
+            .invocations
+            .get(invocation)
+            .zip(site.span().and_then(|span| names?.arguments(span)))
+            .filter(|(call, arguments)| call.actuals.len() == arguments.len()),
+        _ => None,
     };
     let format_subject = |subject: &crate::prove::CounterexampleSubject| -> String {
         match subject {
@@ -851,6 +863,13 @@ pub(crate) fn counterexample(
                         }
                         _ => {}
                     }
+                }
+                if let Some((call, arguments)) = call_arguments
+                    && let Some(position) = call.actuals.iter().position(|actual| {
+                        *actual == terminal_check_tables::edges::Actual::Value(*id)
+                    })
+                {
+                    return arguments[position].clone();
                 }
                 format!("v{}", id.get())
             }
