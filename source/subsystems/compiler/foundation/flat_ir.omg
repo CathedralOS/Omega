@@ -1121,29 +1121,33 @@ public const SIMD_PK_VFMADDPS: u64                  = 40;
 public const SIMD_PK_VPACKUSWB_U8X16: u64           = 41;
 public const SIMD_PK_VWIDEN_DUP_U8X4_I16X8: u64     = 42;
 public const SIMD_PK_VSRSHRD: u64                   = 43;
-public const SIMD_PK_VWIDEN_LOW_I16X8: u64          = 44;
-public const SIMD_PK_VWIDEN_HIGH_I16X8: u64         = 45;
-public const SIMD_PK_VRGB24_TO_RGBA16: u64          = 46;
-public const SIMD_PK_VRGBA_TO_RGB24_16: u64         = 47;
-public const SIMD_PK_VINTERLEAVE_RG_B_RGBA32: u64   = 48;
-public const SIMD_PK_VRGB24_TO_RGBA64: u64          = 49;
-public const SIMD_PK_VRGBA_TO_RGB24_64: u64         = 50;
-public const SIMD_PK_VYUV420_BT601_CHROMA32: u64    = 51;
-public const SIMD_PK_VYUV420_BT601_ROW64_TO_RGBA: u64 = 52;
+public const SIMD_PK_VWIDEN_LOW_I16X8: u64            = 44;
+public const SIMD_PK_VWIDEN_HIGH_I16X8: u64           = 45;
+// Generic AoS <-> SoA structure load/store primitives (OP_SIMD_PACKED_MEM, 46..=50):
+public const SIMD_PK_VDEINTERLEAVE3_U8X16: u64        = 46; // 48B AoS (3ch x 16) -> 48B SoA (ld3.16b + st1.16b)
+public const SIMD_PK_VINTERLEAVE3_U8X16: u64          = 47; // 48B SoA (3ch x 16) -> 48B AoS (ld1.16b + st3.16b)
+public const SIMD_PK_VDEINTERLEAVE4_U8X16: u64        = 48; // 64B AoS (4ch x 16) -> 64B SoA (ld4.16b + st1.16b)
+public const SIMD_PK_VINTERLEAVE4_U8X16: u64          = 49; // 64B SoA (4ch x 16) -> 64B AoS (ld1.16b + st4.16b)
+public const SIMD_PK_VINTERLEAVE4_U8X8: u64           = 50; // 32B SoA (4ch x 8)  -> 32B AoS (ld1.8b  + st4.8b)
+// Fused packed-NEON sub-ops produced by `opt_pass_simd_fusion`:
+public const SIMD_PK_BSL: u64                         = 53; // (mask & a) | (~mask & b): arg0=mask, arg1=a, aux=b
+public const SIMD_PK_MLA_I32: u64                     = 54; // acc + a * b: arg0=a, arg1=b, aux=acc
+public const SIMD_PK_SQRSHRN_PAIR: u64                = 55; // pack(srshr(lo,c), srshr(hi,c)): arg0=lo, arg1=hi, aux=c (1..=16)
 
-// Packed SIMD operand shape: 1 = unary, 2 = binary, 3 = shift-imm, 4 = ternary (vfmaddps), 0 = invalid.
+// Packed SIMD operand shape: 1 = unary, 2 = binary, 3 = shift-imm, 4 = ternary, 5 = binary+shift, 0 = invalid.
 public machine simd_pk_shape(pk: u64) -> u64 terminates? {
     transition pk {
         8 -> 1, 16 -> 1, 17 -> 1, 28 -> 1, 29 -> 1, 30 -> 1, 31 -> 1, 32 -> 1, 42 -> 1, 44 -> 1, 45 -> 1,
-        46 -> 1, 47 -> 1, 49 -> 1, 50 -> 1,
+        46 -> 1, 47 -> 1, 48 -> 1, 49 -> 1, 50 -> 1,
         15 -> 3, 21 -> 3, 43 -> 3,
-        40 -> 4,
-        _ -> match pk >= 1 && pk <= 52 { true -> 2, _ -> 0 }
+        40 -> 4, 53 -> 4, 54 -> 4,
+        55 -> 5,
+        _ -> match pk >= 1 && pk <= 45 { true -> 2, _ -> 0 }
     }
 }
 
 public machine simd_pk_is_mem(pk: u64) -> bool terminates? {
-    pk >= 46 && pk <= 52
+    pk >= 46 && pk <= 50
 }
 
 // OP_RECAST imm flags (imm >> 8):

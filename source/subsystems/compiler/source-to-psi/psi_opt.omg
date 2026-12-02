@@ -32,7 +32,6 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
 use check.omg as chk;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 // --- Canonical Psi Optimization Pass Bitmask ---
 
@@ -134,6 +133,7 @@ machine is_pure_dce_op(op: u8) -> bool terminates? {
         30 -> true, // OP_LOG_NOT
         33 -> true, // OP_ADD_WRAP
         34 -> true, // OP_SUB_WRAP
+        105 -> true, // OP_SIMD_PACKED
         40 -> true, // OP_BIT_NOT
         41 -> true, // OP_BIT_XOR
         _  -> false
@@ -155,6 +155,7 @@ machine is_gvn_pure_op(op: u8) -> bool terminates? {
         29 -> true, // OP_LOG_OR
         33 -> true, // OP_ADD_WRAP
         34 -> true, // OP_SUB_WRAP
+        105 -> true, // OP_SIMD_PACKED
         41 -> true, // OP_BIT_XOR
         _  -> false
     }
@@ -813,6 +814,10 @@ public machine opt_pass_dead_pure(ir: @mutable |fir|::FlatIR, stats: @mutable Ps
                     true -> inc_u(uses, ins.imm),
                     _ -> {}
                 };
+                match op == |fir|::OP_SIMD_PACKED && |fir|::simd_pk_shape(ins.imm & 255) == 4 {
+                    true -> inc_u(uses, ins.imm >> 8),
+                    _ -> {}
+                };
                 match op == |fir|::OP_MAKE_SUBSLICE {
                     true -> {
                         inc_u(uses, (ins.imm >> 16) & 65535);
@@ -871,6 +876,10 @@ public machine opt_pass_dead_pure(ir: @mutable |fir|::FlatIR, stats: @mutable Ps
                     true -> dec_u(uses, ins.imm),
                     _ -> {}
                 };
+                match ins.op == |fir|::OP_SIMD_PACKED && |fir|::simd_pk_shape(ins.imm & 255) == 4 {
+                    true -> dec_u(uses, ins.imm >> 8),
+                    _ -> {}
+                };
                 ir.insts[idx].op = |fir|::OP_NOP;
                 stats.dead_eliminated = match stats.dead_eliminated < 1000000 { true -> stats.dead_eliminated + 1, _ -> stats.dead_eliminated };
             },
@@ -925,6 +934,209 @@ public machine opt_pass_proof_elision(ir: @mutable |fir|::FlatIR, cs: @|chk|::Ch
             },
             _ -> {}
         };
+    }
+}
+
+// --- Packed NEON Peephole Fusion (`bsl.16b`, `mla.4s`, `sqrshrn.4h + sqrshrn2.8h`) ---
+
+public machine opt_pass_simd_fusion(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats) terminates? {
+    walk_f(ir, stats, 1)
+    machine walk_f(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, idx: u64) terminates? {
+        transition idx <= ir.inst_count && idx < 512 {
+            true -> step_f(ir, stats, idx),
+            _ -> {}
+        }
+    }
+    machine step_f(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, idx: u64)
+    requires idx < 512 terminates? {
+        let ins: |fir|::Inst = ir.insts[idx];
+        match ins.op == |fir|::OP_SIMD_PACKED {
+            true -> try_fuse(ir, stats, idx, ins),
+            _ -> {}
+        };
+        transition { _ -> walk_f(ir, stats, idx + 1) }
+    }
+    machine def_of(ir: @|fir|::FlatIR, v: u64) -> u64 terminates? {
+        transition v > 0 && v < 512 {
+            true -> ir.vals[v].def_inst,
+            _ -> 0
+        }
+    }
+    machine try_fuse(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
+    requires idx < 512 terminates? {
+        let pk: u64 = ins.imm & 255;
+        let d0: u64 = def_of(ir, ins.arg0);
+        let d1: u64 = def_of(ir, ins.arg1);
+        transition {
+            pk == |fir|::SIMD_PK_VPOR && d0 > 0 && d0 < 512 && d1 > 0 && d1 < 512 -> fuse_bsl(ir, stats, idx, d0, d1),
+            pk == |fir|::SIMD_PK_VPADDD_I32 -> fuse_mla(ir, stats, idx, ins.arg0, ins.arg1, d0, d1),
+            pk == |fir|::SIMD_PK_VPACKSSDW_I16X8 && d0 > 0 && d0 < 512 && d1 > 0 && d1 < 512 -> fuse_sqrshrn(ir, stats, idx, d0, d1),
+            _ -> {}
+        }
+    }
+    machine fuse_bsl(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, idx: u64, d0: u64, d1: u64)
+    requires idx < 512, d0 < 512, d1 < 512 terminates? {
+        let i0: |fir|::Inst = ir.insts[d0];
+        let i1: |fir|::Inst = ir.insts[d1];
+        let ok_lr: bool = i0.op == |fir|::OP_SIMD_PACKED && (i0.imm & 255) == |fir|::SIMD_PK_VPAND
+            && i1.op == |fir|::OP_SIMD_PACKED && (i1.imm & 255) == |fir|::SIMD_PK_VPANDN
+            && i0.arg0 == i1.arg0;
+        let ok_rl: bool = i1.op == |fir|::OP_SIMD_PACKED && (i1.imm & 255) == |fir|::SIMD_PK_VPAND
+            && i0.op == |fir|::OP_SIMD_PACKED && (i0.imm & 255) == |fir|::SIMD_PK_VPANDN
+            && i1.arg0 == i0.arg0;
+        match ok_lr {
+            true -> {
+                ir.insts[idx].arg0 = i0.arg0;
+                ir.insts[idx].arg1 = i0.arg1;
+                ir.insts[idx].imm = ((i1.arg1 & 65535) << 8) | |fir|::SIMD_PK_BSL;
+                stats.gvn_eliminated = match stats.gvn_eliminated < 1000000 { true -> stats.gvn_eliminated + 1, _ -> stats.gvn_eliminated };
+            },
+            _ -> match ok_rl {
+                true -> {
+                    ir.insts[idx].arg0 = i1.arg0;
+                    ir.insts[idx].arg1 = i1.arg1;
+                    ir.insts[idx].imm = ((i0.arg1 & 65535) << 8) | |fir|::SIMD_PK_BSL;
+                    stats.gvn_eliminated = match stats.gvn_eliminated < 1000000 { true -> stats.gvn_eliminated + 1, _ -> stats.gvn_eliminated };
+                },
+                _ -> {}
+            }
+        };
+    }
+    machine fuse_mla(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, idx: u64, a0: u64, a1: u64, d0: u64, d1: u64)
+    requires idx < 512 terminates? {
+        transition {
+            d1 > 0 && d1 < 512 -> try_mla_side(ir, stats, idx, a0, d1),
+            d0 > 0 && d0 < 512 -> try_mla_side(ir, stats, idx, a1, d0),
+            _ -> {}
+        }
+    }
+    machine try_mla_side(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, idx: u64, acc_v: u64, mul_di: u64)
+    requires idx < 512, mul_di < 512 terminates? {
+        let mi: |fir|::Inst = ir.insts[mul_di];
+        match mi.op == |fir|::OP_SIMD_PACKED && (mi.imm & 255) == |fir|::SIMD_PK_VPMULLD {
+            true -> {
+                ir.insts[idx].arg0 = mi.arg0;
+                ir.insts[idx].arg1 = mi.arg1;
+                ir.insts[idx].imm = ((acc_v & 65535) << 8) | |fir|::SIMD_PK_MLA_I32;
+                stats.gvn_eliminated = match stats.gvn_eliminated < 1000000 { true -> stats.gvn_eliminated + 1, _ -> stats.gvn_eliminated };
+            },
+            _ -> {}
+        };
+    }
+    machine fuse_sqrshrn(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, idx: u64, d0: u64, d1: u64)
+    requires idx < 512, d0 < 512, d1 < 512 terminates? {
+        let i0: |fir|::Inst = ir.insts[d0];
+        let i1: |fir|::Inst = ir.insts[d1];
+        let c0: u64 = i0.imm >> 8;
+        let c1: u64 = i1.imm >> 8;
+        let ok: bool = i0.op == |fir|::OP_SIMD_PACKED && (i0.imm & 255) == |fir|::SIMD_PK_VSRSHRD
+            && i1.op == |fir|::OP_SIMD_PACKED && (i1.imm & 255) == |fir|::SIMD_PK_VSRSHRD
+            && c0 == c1 && c0 >= 1 && c0 <= 16;
+        match ok {
+            true -> {
+                ir.insts[idx].arg0 = i0.arg0;
+                ir.insts[idx].arg1 = i1.arg0;
+                ir.insts[idx].imm = ((c0 & 31) << 8) | |fir|::SIMD_PK_SQRSHRN_PAIR;
+                stats.gvn_eliminated = match stats.gvn_eliminated < 1000000 { true -> stats.gvn_eliminated + 1, _ -> stats.gvn_eliminated };
+            },
+            _ -> {}
+        };
+    }
+}
+
+// --- Bounded Acyclic Leaf-Call Inlining (single-block leaf <= 24 insts, 0 calls) ---
+
+public machine opt_pass_inline_leaf_call(caller: @mutable |fir|::FlatIR, callee: @|fir|::FlatIR, stats: @mutable PsiOptStats) -> u64 terminates? {
+    let eligible: bool = callee.ok && callee.block_count == 1
+        && callee.inst_count >= 1 && callee.inst_count <= 24
+        && callee.decl_id > 0 && callee.decl_id != caller.decl_id
+        && is_acyclic_leaf(callee, 1);
+    transition eligible {
+        true -> scan_calls(caller, callee, stats, 1, 0),
+        _ -> 0
+    }
+    machine is_acyclic_leaf(c: @|fir|::FlatIR, idx: u64) -> bool terminates? {
+        transition idx <= c.inst_count && idx < 512 {
+            true -> chk_leaf_i(c, idx),
+            _ -> true
+        }
+    }
+    machine chk_leaf_i(c: @|fir|::FlatIR, idx: u64) -> bool
+    requires idx < 512 terminates? {
+        let op: u8 = c.insts[idx].op;
+        let bad: bool = op == |fir|::OP_CALL || op == |fir|::OP_CALL_INDIRECT || op == |fir|::OP_BRANCH || op == |fir|::OP_JUMP;
+        transition bad {
+            true -> false,
+            _ -> is_acyclic_leaf(c, idx + 1)
+        }
+    }
+    machine scan_calls(caller: @mutable |fir|::FlatIR, callee: @|fir|::FlatIR, stats: @mutable PsiOptStats, idx: u64, inlined: u64) -> u64 terminates? {
+        transition idx <= caller.inst_count && idx < 512 && inlined < 16 {
+            true -> step_call(caller, callee, stats, idx, inlined),
+            _ -> inlined
+        }
+    }
+    machine step_call(caller: @mutable |fir|::FlatIR, callee: @|fir|::FlatIR, stats: @mutable PsiOptStats, idx: u64, inlined: u64) -> u64
+    requires idx < 512, inlined < 16 terminates? {
+        let ins: |fir|::Inst = caller.insts[idx];
+        let is_hit: bool = ins.op == |fir|::OP_CALL && ins.arg0 == callee.decl_id
+            && caller.inst_count + callee.inst_count < 500
+            && caller.val_count + callee.val_count < 500;
+        transition is_hit {
+            true -> do_inline(caller, callee, stats, idx, ins, inlined),
+            _ -> scan_calls(caller, callee, stats, idx + 1, inlined)
+        }
+    }
+    machine do_inline(caller: @mutable |fir|::FlatIR, callee: @|fir|::FlatIR, stats: @mutable PsiOptStats, idx: u64, call_ins: |fir|::Inst, inlined: u64) -> u64
+    requires idx < 512, inlined < 16 terminates? {
+        // Inline single-instruction packed-SIMD / pure leaf callees directly in-place at `idx`:
+        let pk_idx: u64 = find_single_packed(callee, 1, 0);
+        transition pk_idx > 0 && pk_idx < 512 {
+            true -> rewrite_packed_call(caller, callee, stats, idx, call_ins, pk_idx, inlined),
+            _ -> scan_calls(caller, callee, stats, idx + 1, inlined)
+        }
+    }
+    machine find_single_packed(c: @|fir|::FlatIR, idx: u64, found: u64) -> u64 terminates? {
+        transition idx <= c.inst_count && idx < 512 {
+            true -> step_fp(c, idx, found),
+            _ -> found
+        }
+    }
+    machine step_fp(c: @|fir|::FlatIR, idx: u64, found: u64) -> u64
+    requires idx < 512 terminates? {
+        let op: u8 = c.insts[idx].op;
+        transition {
+            op == |fir|::OP_SIMD_PACKED && found == 0 -> find_single_packed(c, idx + 1, idx),
+            op == |fir|::OP_SIMD_PACKED -> 0,
+            _ -> find_single_packed(c, idx + 1, found)
+        }
+    }
+    machine rewrite_packed_call(caller: @mutable |fir|::FlatIR, callee: @|fir|::FlatIR, stats: @mutable PsiOptStats, idx: u64, call_ins: |fir|::Inst, pk_idx: u64, inlined: u64) -> u64
+    requires idx < 512, pk_idx < 512, inlined < 16 terminates? {
+        let pk_ins: |fir|::Inst = callee.insts[pk_idx];
+        let pk: u64 = pk_ins.imm & 255;
+        let shape: u64 = |fir|::simd_pk_shape(pk);
+        let first_a: u64 = call_ins.arg1;
+        let argc: u64 = call_ins.imm & 255;
+        let a0: u64 = match first_a > 0 && first_a < 128 && argc >= 1 { true -> caller.call_args[first_a], _ -> 0 };
+        let a1: u64 = match first_a > 0 && first_a + 1 < 128 && argc >= 2 { true -> caller.call_args[first_a + 1], _ -> 0 };
+        let a2: u64 = match first_a > 0 && first_a + 2 < 128 && argc >= 3 { true -> caller.call_args[first_a + 2], _ -> 0 };
+        let ok: bool = a0 > 0 && ((shape == 1 || shape == 3) || a1 > 0) && (shape != 4 || a2 > 0);
+        match ok {
+            true -> {
+                caller.insts[idx].op = |fir|::OP_SIMD_PACKED;
+                caller.insts[idx].arg0 = a0;
+                caller.insts[idx].arg1 = match shape == 2 || shape == 4 || shape == 5 { true -> a1, _ -> 0 };
+                caller.insts[idx].imm = match shape == 4 {
+                    true -> (((a2 & 65535) << 8) | (pk & 255)),
+                    _ -> pk_ins.imm
+                };
+                stats.copies_propagated = match stats.copies_propagated < 1000000 { true -> stats.copies_propagated + 1, _ -> stats.copies_propagated };
+            },
+            _ -> {}
+        };
+        let next_in: u64 = match ok { true -> (inlined + 1), _ -> inlined };
+        transition { _ -> scan_calls(caller, callee, stats, idx + 1, next_in) }
     }
 }
 
@@ -1009,6 +1221,7 @@ public machine run_psi_opt_pipeline(
             true -> { opt_pass_gvn(ir, st); st.passes_run = st.passes_run | OPT_GVN; },
             _ -> {}
         };
+        opt_pass_simd_fusion(ir, st);
         match (eff_mask & OPT_DEAD_PURE) != 0 {
             true -> { opt_pass_dead_pure(ir, st); st.passes_run = st.passes_run | OPT_DEAD_PURE; },
             _ -> {}
