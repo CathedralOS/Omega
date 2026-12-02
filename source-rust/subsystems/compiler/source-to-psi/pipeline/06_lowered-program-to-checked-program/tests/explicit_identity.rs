@@ -692,7 +692,9 @@ machine use_it(a: Other, b: Other) {
     let verdict = checked(&format!("{BOTH}{THROUGH_E}{caller}"));
     match verdict {
         Err(refusal) => assert!(
-            refusal.message.contains("match its binder's exact trait"),
+            refusal
+                .message
+                .contains("a static record operand has another declared schema"),
             "{refusal:?}"
         ),
         other => panic!("expected the call to be refused, got {other:?}"),
@@ -1158,8 +1160,8 @@ fn an_uninstantiated_template_owes_its_own_equality_law() {
     assert!(!unproved(&template(&missing)).is_empty());
     let other = THROUGH_E
         .replace(
-            "E satisfies EqualImpliesIdentity<T>>",
-            "E satisfies EqualImpliesIdentity<T>, const F: EqualImpliesIdentity<T>>",
+            "const E: EqualImpliesIdentity<T>>",
+            "const E: EqualImpliesIdentity<T>, const F: EqualImpliesIdentity<T>>",
         )
         .replace("    E::identity_of_equal", "    F::identity_of_equal");
     call_requirement_unproved(&template(&other));

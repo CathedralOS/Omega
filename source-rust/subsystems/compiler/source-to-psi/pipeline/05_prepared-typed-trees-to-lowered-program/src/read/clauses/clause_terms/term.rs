@@ -1892,18 +1892,30 @@ impl Program<'_> {
                             let owns_law = supplier.is_none()
                                 && symbols.sealed_intrinsic(symbols.get(declaring).parent)
                                     == Some(EqualityEvidence);
-                            let bound_supplies_law = evidence.is_some()
-                                && supplier
-                                    .and_then(|binder| {
-                                        typed.machine_by_symbol(symbols.get(binder).parent)
-                                    })
-                                    .is_some_and(|machine| {
-                                        machine.conformance_bounds.iter().any(|bound| {
-                                            Some(bound.binder) == supplier
-                                                && symbols.sealed_intrinsic(bound.trait_symbol)
-                                                    == Some(EqualityEvidence)
-                                        })
+                            let bound_supplies_law = supplier.is_some_and(|binder| {
+                                let from_conformance = evidence.is_some()
+                                    && typed
+                                        .machine_by_symbol(symbols.get(binder).parent)
+                                        .is_some_and(|machine| {
+                                            machine.conformance_bounds.iter().any(|bound| {
+                                                bound.binder == binder
+                                                    && symbols.sealed_intrinsic(bound.trait_symbol)
+                                                        == Some(EqualityEvidence)
+                                            })
+                                        });
+                                let from_static_record = typed
+                                    .static_record_parameter_schema(
+                                        symbols.get(binder).parent,
+                                        binder,
+                                    )
+                                    .ok()
+                                    .flatten()
+                                    .is_some_and(|schema| {
+                                        symbols.sealed_intrinsic(schema.declaration.symbol)
+                                            == Some(EqualityEvidence)
                                     });
+                                from_conformance || from_static_record
+                            });
                             (owns_law || bound_supplies_law)
                                 && symbols.sealed_intrinsic(symbols.get(member).parent)
                                     == Some(EqualityProtocol)
