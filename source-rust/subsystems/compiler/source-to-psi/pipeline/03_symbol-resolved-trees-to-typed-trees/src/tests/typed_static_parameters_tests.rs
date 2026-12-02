@@ -97,7 +97,10 @@ fn calling_vocabulary_and_named_implementation_argument_accept_const_policy() {
     let selected = calling_scope
         .named_implementation_argument(&typed, policy_param.symbol)
         .expect("const Policy: CallingPolicy must resolve StandardC");
-    assert_eq!(selected.alias.as_ref().unwrap().as_str(), "StandardC");
+    assert_eq!(
+        selected.conformance.alias.as_ref().unwrap().as_str(),
+        "StandardC"
+    );
 }
 
 #[test]
