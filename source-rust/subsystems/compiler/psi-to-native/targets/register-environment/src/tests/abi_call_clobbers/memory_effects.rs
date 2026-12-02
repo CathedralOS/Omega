@@ -153,7 +153,8 @@ fn floating_control_storage_binds_exact_architectural_state_on_every_target() {
             let row = environment.constraint(key).unwrap();
             let declaration = catalog.catalog().declaration(key).unwrap();
             let mut uses = stack.units.clone();
-            if !restore {
+            // AArch64 compares the current FPCR with the saved value before writing it.
+            if !restore || case.target.architecture == Architecture::Aarch64 {
                 uses.extend(&controls.units);
             }
             uses.sort_unstable();
@@ -164,9 +165,7 @@ fn floating_control_storage_binds_exact_architectural_state_on_every_target() {
             };
             let clobbers = if case.target.architecture == Architecture::Aarch64 {
                 let mut units = model.view_named("x9").unwrap().units.clone();
-                if !restore {
-                    units.extend(&model.view_named("x16").unwrap().units);
-                }
+                units.extend(&model.view_named("x16").unwrap().units);
                 units.sort_unstable();
                 units
             } else {
@@ -443,8 +442,8 @@ fn expected_size(
             other => panic!("{other:?} is not a selected memory rule"),
         },
         Architecture::Aarch64 => match semantic {
-            CopyBytes => MachineSizeKnowledge::ExactBytes(28),
-            ZeroBytes => MachineSizeKnowledge::ExactBytes(24),
+            CopyBytes => MachineSizeKnowledge::ExactBytes(68),
+            ZeroBytes => MachineSizeKnowledge::ExactBytes(60),
             LoadPacked3 | LoadPacked5 | LoadPacked6 | LoadPacked7 => {
                 MachineSizeKnowledge::ExactBytes((2 * packed_load_width(semantic) - 1) * 4)
             }
@@ -452,9 +451,8 @@ fn expected_size(
             AddressOffset => resolved(4, 1_032),
             FrameAddress => resolved(4, 2_068),
             Store64 => resolved(8, 2_072),
-            Store | Load8Indexed | Load8 | Load16 | Load32 | Load64 => {
-                MachineSizeKnowledge::ExactBytes(4)
-            }
+            Store | Load8Indexed | Load16Indexed | Load32Indexed | Load64Indexed | Load8
+            | Load16 | Load32 | Load64 => MachineSizeKnowledge::ExactBytes(4),
             other => panic!("{other:?} is not a selected memory rule"),
         },
     }
@@ -466,14 +464,10 @@ fn every_selected_memory_rule_binds_the_declared_abi_memory_contract() {
         let environment = baseline_target_register_environment(case.target).unwrap();
         let (model, convention, catalog, keys) = abi_case_context(&environment, case);
         let memory_rules = selected_memory_rules(&environment);
-        // Only x86-64 selects the scaled indexed loads, one rule for three widths.
-        let scaled_indexed_loads = match case.target.architecture {
-            Architecture::X86_64 => 3,
-            Architecture::Aarch64 => 0,
-        };
+        // Both targets select the three scaled-index widths.
         assert_eq!(
             memory_rules.len(),
-            16 + scaled_indexed_loads,
+            19,
             "{} selects an unexpected memory roster",
             case.convention
         );

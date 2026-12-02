@@ -484,6 +484,26 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg => {
                 return self.rows.packed_pack_i32x4_pair_to_i16x8_saturating_reg;
             }
+            MachineSemanticKind::PackedCopy128Reg => return self.rows.packed_copy_128_reg,
+            MachineSemanticKind::PackedConcatU8x8Reg => return self.rows.packed_concat_u8x8_reg,
+            MachineSemanticKind::PackedShuffleGeneralI16x8Reg => {
+                return self.rows.packed_shuffle_general_i16x8_reg;
+            }
+            MachineSemanticKind::PackedDeinterleave3U8x16MemToRegs => {
+                return self.rows.packed_deinterleave3_u8x16_mem_to_regs;
+            }
+            MachineSemanticKind::PackedInterleave3U8x16RegsToMem => {
+                return self.rows.packed_interleave3_u8x16_regs_to_mem;
+            }
+            MachineSemanticKind::PackedDeinterleave4U8x16MemToRegs => {
+                return self.rows.packed_deinterleave4_u8x16_mem_to_regs;
+            }
+            MachineSemanticKind::PackedInterleave4U8x16RegsToMem => {
+                return self.rows.packed_interleave4_u8x16_regs_to_mem;
+            }
+            MachineSemanticKind::PackedInterleave4U8x8RegsToMem => {
+                return self.rows.packed_interleave4_u8x8_regs_to_mem;
+            }
             MachineSemanticKind::CopyBytes => return self.rows.copy_bytes,
             MachineSemanticKind::ZeroBytes => return self.rows.zero_bytes,
             MachineSemanticKind::ScanByteSequence => return self.rows.scan_byte_sequence,

@@ -108,17 +108,25 @@ pub(crate) fn derive_early_clobbers(
             || multiple_definitions && operands.iter().any(|operand| operand.tied_to.is_some())
             || !source_is_valid
             || tied_source.is_some() && !operands.iter().any(&is_unrelated)
-            || operands.iter().enumerate().any(|(idx, operand)| {
-                (operand.operand != definition.operand
+            || !crate::dataflow::early_clobber_operands_compatible(
+                operands,
+                definition.tied_to,
+                |operand| {
+                    (
+                        operand.operand,
+                        operand.virtual_register,
+                        operand.access,
+                        operand.class,
+                    )
+                },
+            )
+            || operands.iter().any(|operand| {
+                operand.operand != definition.operand
                     && ((operand.access != RegisterOperandAccess::Use
                         && !(multiple_definitions
                             && operand.access == RegisterOperandAccess::Def
                             && operand.early_clobber))
-                        || operand.tied_to.is_some()))
-                    || operands[..idx].iter().any(|prior| {
-                        prior.virtual_register == operand.virtual_register
-                            || prior.operand == operand.operand
-                    })
+                        || operand.tied_to.is_some())
             })
             || !valid_definition
             || operands

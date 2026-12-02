@@ -343,6 +343,16 @@ pub enum SelectedInstructionKind {
     PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg {
         count: u8,
     },
+    PackedCopy128Reg,
+    PackedConcatU8x8Reg,
+    PackedShuffleGeneralI16x8Reg {
+        lanes: [u8; 8],
+    },
+    PackedDeinterleave3U8x16MemToRegs,
+    PackedInterleave3U8x16RegsToMem,
+    PackedDeinterleave4U8x16MemToRegs,
+    PackedInterleave4U8x16RegsToMem,
+    PackedInterleave4U8x8RegsToMem,
     CopyBytes,
     ZeroBytes,
     LoadEncodedScalar,
@@ -756,6 +766,14 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg {
                 ..
             }
+            | $crate::SelectedInstructionKind::PackedCopy128Reg
+            | $crate::SelectedInstructionKind::PackedConcatU8x8Reg
+            | $crate::SelectedInstructionKind::PackedShuffleGeneralI16x8Reg { .. }
+            | $crate::SelectedInstructionKind::PackedDeinterleave3U8x16MemToRegs
+            | $crate::SelectedInstructionKind::PackedInterleave3U8x16RegsToMem
+            | $crate::SelectedInstructionKind::PackedDeinterleave4U8x16MemToRegs
+            | $crate::SelectedInstructionKind::PackedInterleave4U8x16RegsToMem
+            | $crate::SelectedInstructionKind::PackedInterleave4U8x8RegsToMem
             | $crate::SelectedInstructionKind::CopyBytes
             | $crate::SelectedInstructionKind::ZeroBytes
             | $crate::SelectedInstructionKind::ScanByteSequence { .. }

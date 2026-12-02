@@ -1177,6 +1177,25 @@ fn spec(
             };
             Ok(pure_spec(vec![insn], operands, 1))
         }
+        Kind::PackedCopy128Reg => {
+            check_alt(physical, alternative, Family::PackedCopy128Reg)?;
+            let &[src_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let (s, d) = (
+                resolve_xmm(physical, src_id)?,
+                resolve_xmm(physical, dst_id)?,
+            );
+            let insns = if d == s {
+                Vec::new()
+            } else {
+                vec![Insn::VmovapsReg {
+                    destination_xmm: d,
+                    source_xmm: s,
+                }]
+            };
+            Ok(pure_spec(insns, operands, 1))
+        }
         _ => Err(Error::EncodedFormMismatch),
     }
 }

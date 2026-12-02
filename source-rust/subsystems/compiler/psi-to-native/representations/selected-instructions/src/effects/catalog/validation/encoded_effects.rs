@@ -362,31 +362,73 @@ pub(super) fn validate_encoded_effects(
             crate::MachineMemoryEffect::PackedVectorLoadBytesV1,
             true,
             16_u16,
+            true,
         )),
-        MachineSemanticKind::PackedLoad64ZeroExtend => {
-            Some((crate::MachineMemoryEffect::PackedVectorLoadBytesV1, true, 8))
-        }
-        MachineSemanticKind::PackedLoad32ZeroExtend => {
-            Some((crate::MachineMemoryEffect::PackedVectorLoadBytesV1, true, 4))
-        }
+        MachineSemanticKind::PackedLoad64ZeroExtend => Some((
+            crate::MachineMemoryEffect::PackedVectorLoadBytesV1,
+            true,
+            8,
+            true,
+        )),
+        MachineSemanticKind::PackedLoad32ZeroExtend => Some((
+            crate::MachineMemoryEffect::PackedVectorLoadBytesV1,
+            true,
+            4,
+            true,
+        )),
         MachineSemanticKind::PackedStore128 => Some((
             crate::MachineMemoryEffect::PackedVectorStoreBytesV1,
             false,
             16,
+            true,
         )),
         MachineSemanticKind::PackedStore64 => Some((
             crate::MachineMemoryEffect::PackedVectorStoreBytesV1,
             false,
             8,
+            true,
         )),
         MachineSemanticKind::PackedStore32 => Some((
             crate::MachineMemoryEffect::PackedVectorStoreBytesV1,
             false,
             4,
+            true,
+        )),
+        MachineSemanticKind::PackedDeinterleave3U8x16MemToRegs => Some((
+            crate::MachineMemoryEffect::PackedVectorLoadBytesV1,
+            true,
+            48,
+            false,
+        )),
+        MachineSemanticKind::PackedDeinterleave4U8x16MemToRegs => Some((
+            crate::MachineMemoryEffect::PackedVectorLoadBytesV1,
+            true,
+            64,
+            false,
+        )),
+        MachineSemanticKind::PackedInterleave3U8x16RegsToMem => Some((
+            crate::MachineMemoryEffect::PackedVectorStoreBytesV1,
+            false,
+            48,
+            false,
+        )),
+        MachineSemanticKind::PackedInterleave4U8x16RegsToMem => Some((
+            crate::MachineMemoryEffect::PackedVectorStoreBytesV1,
+            false,
+            64,
+            false,
+        )),
+        MachineSemanticKind::PackedInterleave4U8x8RegsToMem => Some((
+            crate::MachineMemoryEffect::PackedVectorStoreBytesV1,
+            false,
+            32,
+            false,
         )),
         _ => None,
     };
-    if let Some((expected_memory, is_load, expected_bytes)) = expected_vec_mem {
+    if let Some((expected_memory, is_load, expected_bytes, require_empty_clobbers)) =
+        expected_vec_mem
+    {
         let encoded_matches = if is_load {
             matches!(
                 encoded.memory,
@@ -405,7 +447,7 @@ pub(super) fn validate_encoded_effects(
             || declaration.call != crate::MachineCallEffect::NoneV1
             || !constraint.implicit_uses.is_empty()
             || !constraint.implicit_defs.is_empty()
-            || !constraint.clobbers.is_empty()
+            || (require_empty_clobbers && !constraint.clobbers.is_empty())
         {
             return Err(());
         }

@@ -472,12 +472,41 @@ fn vector_through_bits(
 
 #[test]
 fn a_target_without_sixteen_byte_packed_moves_refuses_to_spill_a_vector() {
-    // x86-64 spills the vector through a 16-byte slot. aarch64 has no
-    // `PackedLoad128`/`PackedStore128` rows and never promotes vectors; should a
-    // 128-bit value reach its vector class anyway, the spill refuses it instead
-    // of falling back to an 8-byte word.
-    let spill = |target| {
-        let (environment, selected) = vector_through_bits(target);
+    // Targets with 16-byte packed moves spill the 128-bit vector through a
+    // 16-byte slot; a synthetic environment without `packed_load_128`/
+    // `packed_store_128` refuses the spill instead of falling back to 8 bytes.
+    let spill_with = |environment: ValidatedTargetRegisterEnvironment| {
+        let keys = environment.selected_keys();
+        let to_vector = keys.bits_to_float64.unwrap();
+        let to_word = keys.float64_to_bits.unwrap();
+        let word_class = environment.constraint(to_vector).unwrap().operands[0].class;
+        let vector_class = environment.constraint(to_vector).unwrap().operands[1].class;
+        let mut body = Body {
+            environment: &environment,
+            instructions: Vec::new(),
+        };
+        body.push(
+            SelectedInstructionKind::MaterializeI64 {
+                value: IntegerValue::Unsigned(7),
+            },
+            keys.materialize_i64,
+            &[0],
+        );
+        body.push(SelectedInstructionKind::BitsToFloat64, to_vector, &[0, 1]);
+        body.push(SelectedInstructionKind::Float64ToBits, to_word, &[1, 2]);
+        let defined_as_result = |register: VirtualRegister| VirtualRegister {
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(register.id.0),
+                operand: 1,
+            },
+            ..register
+        };
+        let registers = vec![
+            scratch(0, word_class, unsigned(64)),
+            defined_as_result(scratch(1, vector_class, unsigned(128))),
+            defined_as_result(scratch(2, word_class, unsigned(64))),
+        ];
+        let selected = program(&environment, Vec::new(), registers, body, Vec::new());
         spill_selected_runtime_value(
             &selected,
             0,
@@ -487,18 +516,20 @@ fn a_target_without_sixteen_byte_packed_moves_refuses_to_spill_a_vector() {
             &dominance(&selected),
         )
     };
-    let spilled = spill(NativeTarget::linux_x64()).unwrap();
+    let x64_env = environment();
+    let x64_spilled = spill_with(x64_env.clone()).unwrap();
     assert!(
-        spilled.selected_plan().functions[0]
+        x64_spilled.selected_plan().functions[0]
             .local_storage_slots
             .iter()
             .any(|slot| slot.byte_size == 16)
     );
-    let arm = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
-    let keys = arm.selected_keys();
-    assert!(keys.packed_load_128.is_none() && keys.packed_store_128.is_none());
+    let mut keys_without_packed = x64_env.selected_keys();
+    keys_without_packed.packed_load_128 = None;
+    keys_without_packed.packed_store_128 = None;
+    let without_packed = x64_env.with_selected_keys_for_test(keys_without_packed);
     assert_eq!(
-        spill(NativeTarget::linux_arm64()).err(),
+        spill_with(without_packed).err(),
         Some(RuntimeSpillError::UnsupportedValue)
     );
 }

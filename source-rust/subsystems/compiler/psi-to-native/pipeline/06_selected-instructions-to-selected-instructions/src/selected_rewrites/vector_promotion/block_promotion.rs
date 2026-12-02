@@ -1,13 +1,87 @@
 use super::*;
 
+pub(super) fn is_call_like_inst(kind: &SelectedInstructionKind) -> bool {
+    matches!(
+        kind,
+        SelectedInstructionKind::CallUnit { .. }
+            | SelectedInstructionKind::CallScalar { .. }
+            | SelectedInstructionKind::CallAggregate { .. }
+            | SelectedInstructionKind::InvokeNoNormal { .. }
+            | SelectedInstructionKind::HostedReadByte { .. }
+            | SelectedInstructionKind::HostedWriteByteI32 { .. }
+            | SelectedInstructionKind::SaveFloatingControl { .. }
+            | SelectedInstructionKind::RestoreFloatingControl { .. }
+    )
+}
+
+fn slot_read_raw_later(
+    later: &[SelectedInstruction],
+    block_local_ptrs: &HashMap<VirtualRegisterId, PtrOrigin>,
+    slot: LocalStorageSlotId,
+) -> bool {
+    later.iter().any(|inst| {
+        if let Some(spec) = packed_op_spec(&inst.kind) {
+            // Promoted Packed* ops read symbolic `slot_bytes` rather than raw stack memory.
+            // Only unpromoted direction/target fallback could read raw stack memory; check
+            // output or unknown operands conservatively while ignoring promoted input reads.
+            return inst.operands.iter().enumerate().any(|(pos, op)| {
+                if matches!(op.access, RegisterOperandAccess::Def) {
+                    return false;
+                }
+                let Some(&PtrOrigin::Local { slot: s, .. }) =
+                    block_local_ptrs.get(&op.virtual_register)
+                else {
+                    return false;
+                };
+                if s != slot {
+                    return false;
+                }
+                if pos == spec.in_count {
+                    return false;
+                }
+                matches!(
+                    inst.kind,
+                    SelectedInstructionKind::PackedDeinterleave3U8x16
+                        | SelectedInstructionKind::PackedDeinterleave4U8x16
+                )
+            });
+        }
+        inst.operands.iter().enumerate().any(|(pos, op)| {
+            if matches!(op.access, RegisterOperandAccess::Def) {
+                return false;
+            }
+            let Some(&PtrOrigin::Local { slot: s, .. }) =
+                block_local_ptrs.get(&op.virtual_register)
+            else {
+                return false;
+            };
+            if s != slot {
+                return false;
+            }
+            let writes_through =
+                pos == 0 && pointer_access(&inst.kind).is_some_and(|(writes, ..)| writes);
+            let derives = pos == 0
+                && matches!(
+                    inst.kind,
+                    SelectedInstructionKind::CopyI64
+                        | SelectedInstructionKind::AddressOffset { .. }
+                );
+            !(writes_through || derives)
+        })
+    })
+}
+
 impl<'a> BlockCtx<'a> {
-    pub(super) fn promote_block(
+    pub(super) fn promote_block_body(
         &mut self,
-        block: &mut SelectedBlock,
-    ) -> Result<(), StructuralRewriteError> {
-        let orig_insts = std::mem::take(&mut block.instructions);
-        let block_local_ptrs =
-            collect_block_local_ptrs(&orig_insts, self.local_slots, self.multi_def_vregs);
+        block: &SelectedBlock,
+    ) -> Result<Vec<SelectedInstruction>, StructuralRewriteError> {
+        let orig_insts = &block.instructions;
+        let mut block_local_ptrs =
+            collect_block_local_ptrs(orig_insts, self.local_slots, self.multi_def_vregs);
+        for (&vreg, &orig) in &self.ptr_origin {
+            block_local_ptrs.entry(vreg).or_insert(orig);
+        }
         let mut out: Vec<SelectedInstruction> = Vec::with_capacity(orig_insts.len());
 
         for idx in 0..orig_insts.len() {
@@ -407,6 +481,7 @@ impl<'a> BlockCtx<'a> {
                     let target = self.slot_bytes.get_mut(slot).unwrap();
                     target[(*byte_offset as usize)..(*byte_offset as usize + 8)]
                         .copy_from_slice(&bytes);
+                    self.maybe_complete_local_vec_chunk(*slot, *byte_offset, 8);
                     out.push(inst.clone());
                 }
                 SelectedInstructionKind::Store {
@@ -424,6 +499,7 @@ impl<'a> BlockCtx<'a> {
                             let target = self.slot_bytes.get_mut(&slot).unwrap();
                             target[(off as usize)..(off as usize + sz as usize)]
                                 .copy_from_slice(&src_bytes[..(sz as usize)]);
+                            self.maybe_complete_local_vec_chunk(slot, off, sz);
                             out.push(inst.clone());
                         }
                         Some(PtrOrigin::External { base, offset })
@@ -512,8 +588,53 @@ impl<'a> BlockCtx<'a> {
                     }
                 }
                 _ => {
-                    if let Some(spec) = packed_op_spec(&inst.kind) {
-                        self.promote_packed_inst(&mut out, inst, spec)?;
+                    if matches!(inst.kind, SelectedInstructionKind::PackedMaterializeZero)
+                        && inst.operands.len() == 1
+                    {
+                        self.vec_high8_zero
+                            .insert(inst.operands[0].virtual_register, true);
+                        out.push(inst.clone());
+                    } else if is_call_like_inst(&inst.kind) {
+                        self.flush_all_pending(&mut out)?;
+                        self.clear_call_clobbered_state();
+                        out.push(inst.clone());
+                    } else if let Some(spec) = packed_op_spec(&inst.kind) {
+                        if self.can_promote_packed_op(inst, spec) {
+                            self.promote_packed_inst(&mut out, inst, spec)?;
+                        } else {
+                            for i in 0..spec.in_count {
+                                if let Some(PtrOrigin::Local { slot, offset }) =
+                                    self.resolve_ptr(inst.operands[i].virtual_register)
+                                {
+                                    self.flush_pending_overlap(
+                                        &mut out,
+                                        slot,
+                                        offset,
+                                        spec.in_widths[i],
+                                        false,
+                                    )?;
+                                }
+                            }
+                            if let Some(PtrOrigin::Local { slot, offset }) =
+                                self.resolve_ptr(inst.operands[spec.in_count].virtual_register)
+                            {
+                                self.flush_pending_overlap(
+                                    &mut out,
+                                    slot,
+                                    offset,
+                                    spec.out_bytes,
+                                    true,
+                                )?;
+                                if let Some(bytes) = self.slot_bytes.get_mut(&slot) {
+                                    bytes[(offset as usize)
+                                        ..(offset as usize + spec.out_bytes as usize)]
+                                        .fill(SymByte::Unknown);
+                                }
+                            } else {
+                                self.invalidate_ext_loads();
+                            }
+                            out.push(inst.clone());
+                        }
                     } else {
                         self.invalidate_ext_loads();
                         out.push(inst.clone());
@@ -522,10 +643,7 @@ impl<'a> BlockCtx<'a> {
             }
         }
 
-        // Remaining deferred Local writes are never read inside the block (and non-escaping).
-        self.pending_vec_writes.clear();
-        block.instructions = out;
-        Ok(())
+        Ok(out)
     }
 
     pub(super) fn load_overlaps_pending(
@@ -639,7 +757,7 @@ impl<'a> BlockCtx<'a> {
                     ..
                 } if self.local_slots.contains(s) => {
                     if tracked.contains(&inst.operands[0].virtual_register)
-                        && slot_read_later(&rest[(at + 1)..], block_local_ptrs, *s)
+                        && slot_read_raw_later(&rest[(at + 1)..], block_local_ptrs, *s)
                     {
                         return false;
                     }
@@ -658,7 +776,7 @@ impl<'a> BlockCtx<'a> {
                             .or_else(|| self.resolve_ptr(ptr))
                         {
                             Some(PtrOrigin::Local { slot, .. }) => {
-                                if slot_read_later(&rest[(at + 1)..], block_local_ptrs, slot) {
+                                if slot_read_raw_later(&rest[(at + 1)..], block_local_ptrs, slot) {
                                     return false;
                                 }
                             }
@@ -733,7 +851,7 @@ impl<'a> BlockCtx<'a> {
                         slot: FrameStorageSlotId::Local(s),
                         ..
                     } if self.local_slots.contains(s) && pos == 0 => {
-                        if slot_read_later(&rest[(at + 1)..], block_local_ptrs, *s) {
+                        if slot_read_raw_later(&rest[(at + 1)..], block_local_ptrs, *s) {
                             return false;
                         }
                     }
@@ -745,7 +863,7 @@ impl<'a> BlockCtx<'a> {
                             .or_else(|| self.resolve_ptr(ptr))
                         {
                             Some(PtrOrigin::Local { slot, .. }) => {
-                                if slot_read_later(&rest[(at + 1)..], block_local_ptrs, slot) {
+                                if slot_read_raw_later(&rest[(at + 1)..], block_local_ptrs, slot) {
                                     return false;
                                 }
                             }
@@ -766,12 +884,235 @@ impl<'a> BlockCtx<'a> {
         true
     }
 
+    pub(super) fn can_promote_packed_op(
+        &self,
+        inst: &SelectedInstruction,
+        spec: PackedOpSpec,
+    ) -> bool {
+        let addr_ok = |ptr: VirtualRegisterId| -> bool {
+            match self.resolve_ptr(ptr) {
+                Some(PtrOrigin::Local { offset, .. } | PtrOrigin::External { offset, .. }) => {
+                    offset == 0 || self.keys.address_offset.is_some()
+                }
+                None => false,
+            }
+        };
+        match &inst.kind {
+            SelectedInstructionKind::PackedConcatU8x8 => self.packed_keys.concat_u8x8_reg.is_some(),
+            SelectedInstructionKind::PackedShuffleGeneralI16x8 { .. } => {
+                self.packed_keys.shuffle_general_i16x8_reg.is_some()
+            }
+            SelectedInstructionKind::PackedDeinterleave3U8x16 => {
+                self.packed_keys.deinterleave3_u8x16_mem_to_regs.is_some()
+                    && addr_ok(inst.operands[0].virtual_register)
+                    && matches!(
+                        self.resolve_ptr(inst.operands[spec.in_count].virtual_register),
+                        Some(PtrOrigin::Local { .. })
+                    )
+            }
+            SelectedInstructionKind::PackedDeinterleave4U8x16 => {
+                self.packed_keys.deinterleave4_u8x16_mem_to_regs.is_some()
+                    && addr_ok(inst.operands[0].virtual_register)
+                    && matches!(
+                        self.resolve_ptr(inst.operands[spec.in_count].virtual_register),
+                        Some(PtrOrigin::Local { .. })
+                    )
+            }
+            SelectedInstructionKind::PackedInterleave3U8x16 => {
+                self.packed_keys.interleave3_u8x16_regs_to_mem.is_some()
+                    && matches!(
+                        self.resolve_ptr(inst.operands[0].virtual_register),
+                        Some(PtrOrigin::Local { .. })
+                    )
+                    && addr_ok(inst.operands[spec.in_count].virtual_register)
+            }
+            SelectedInstructionKind::PackedInterleave4U8x16 => {
+                self.packed_keys.interleave4_u8x16_regs_to_mem.is_some()
+                    && matches!(
+                        self.resolve_ptr(inst.operands[0].virtual_register),
+                        Some(PtrOrigin::Local { .. })
+                    )
+                    && addr_ok(inst.operands[spec.in_count].virtual_register)
+            }
+            SelectedInstructionKind::PackedInterleave4U8x8 => {
+                self.packed_keys.interleave4_u8x8_regs_to_mem.is_some()
+                    && matches!(
+                        self.resolve_ptr(inst.operands[0].virtual_register),
+                        Some(PtrOrigin::Local { .. })
+                    )
+                    && addr_ok(inst.operands[spec.in_count].virtual_register)
+            }
+            _ => true,
+        }
+    }
+
     pub(super) fn promote_packed_inst(
         &mut self,
         out: &mut Vec<SelectedInstruction>,
         inst: &SelectedInstruction,
         spec: PackedOpSpec,
     ) -> Result<(), StructuralRewriteError> {
+        // AoS <-> SoA multi-register NEON forms (`ld3`/`ld4`/`st3`/`st4`) map directly between
+        // contiguous memory and 3 or 4 `VECTOR128` registers.
+        match inst.kind {
+            SelectedInstructionKind::PackedDeinterleave3U8x16
+            | SelectedInstructionKind::PackedDeinterleave4U8x16 => {
+                let (count, reg_kind, reg_key) = match inst.kind {
+                    SelectedInstructionKind::PackedDeinterleave3U8x16 => (
+                        3usize,
+                        SelectedInstructionKind::PackedDeinterleave3U8x16MemToRegs,
+                        self.packed_keys
+                            .deinterleave3_u8x16_mem_to_regs
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    _ => (
+                        4usize,
+                        SelectedInstructionKind::PackedDeinterleave4U8x16MemToRegs,
+                        self.packed_keys
+                            .deinterleave4_u8x16_mem_to_regs
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                };
+                let (src_addr, is_ext_read) = match self
+                    .resolve_ptr(inst.operands[0].virtual_register)
+                {
+                    Some(PtrOrigin::External { base, offset }) => {
+                        (self.ext_addr_at_offset(out, base, offset)?, true)
+                    }
+                    Some(PtrOrigin::Local { slot, offset }) => {
+                        self.flush_pending_overlap(out, slot, offset, (count * 16) as u32, false)?;
+                        (self.local_addr_at_offset(out, slot, offset)?, false)
+                    }
+                    None => return Err(StructuralRewriteError::custody()),
+                };
+                let Some(PtrOrigin::Local {
+                    slot: dst_slot,
+                    offset: dst_off,
+                }) = self.resolve_ptr(inst.operands[1].virtual_register)
+                else {
+                    return Err(StructuralRewriteError::custody());
+                };
+                let (ld_id, defs) = self.emit_multi_def_inst(
+                    out,
+                    reg_kind,
+                    reg_key,
+                    &[src_addr],
+                    count,
+                    inst.provenance.clone(),
+                )?;
+                for (i, &d_vreg) in defs.iter().enumerate() {
+                    self.vec_high8_zero.insert(d_vreg, false);
+                    self.record_local_vec_write(
+                        out,
+                        dst_slot,
+                        dst_off + (i as u32) * 16,
+                        16,
+                        d_vreg,
+                    )?;
+                }
+                if is_ext_read {
+                    self.mem_remap
+                        .entry(inst.id)
+                        .or_default()
+                        .push((true, ld_id));
+                } else {
+                    self.mem_delete.insert(inst.id);
+                }
+                return Ok(());
+            }
+            SelectedInstructionKind::PackedInterleave3U8x16
+            | SelectedInstructionKind::PackedInterleave4U8x16
+            | SelectedInstructionKind::PackedInterleave4U8x8 => {
+                let (count, chunk_bytes, reg_kind, reg_key) = match inst.kind {
+                    SelectedInstructionKind::PackedInterleave3U8x16 => (
+                        3usize,
+                        16u32,
+                        SelectedInstructionKind::PackedInterleave3U8x16RegsToMem,
+                        self.packed_keys
+                            .interleave3_u8x16_regs_to_mem
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedInterleave4U8x16 => (
+                        4usize,
+                        16u32,
+                        SelectedInstructionKind::PackedInterleave4U8x16RegsToMem,
+                        self.packed_keys
+                            .interleave4_u8x16_regs_to_mem
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    _ => (
+                        4usize,
+                        8u32,
+                        SelectedInstructionKind::PackedInterleave4U8x8RegsToMem,
+                        self.packed_keys
+                            .interleave4_u8x8_regs_to_mem
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                };
+                let Some(PtrOrigin::Local {
+                    slot: src_slot,
+                    offset: src_off,
+                }) = self.resolve_ptr(inst.operands[0].virtual_register)
+                else {
+                    return Err(StructuralRewriteError::custody());
+                };
+                let mut remapped_reads = Vec::new();
+                let mut vec_inputs = Vec::with_capacity(count);
+                for i in 0..count {
+                    let (read_id, v) = self.resolve_packed_local_slice(
+                        out,
+                        src_slot,
+                        src_off + (i as u32) * chunk_bytes,
+                        chunk_bytes,
+                        false,
+                        None,
+                    )?;
+                    if let Some(id) = read_id {
+                        remapped_reads.push(id);
+                    }
+                    vec_inputs.push(v);
+                }
+                let (dst_addr, is_ext_write) =
+                    match self.resolve_ptr(inst.operands[1].virtual_register) {
+                        Some(PtrOrigin::External { base, offset }) => {
+                            (self.ext_addr_at_offset(out, base, offset)?, true)
+                        }
+                        Some(PtrOrigin::Local { slot, offset }) => {
+                            let total = (count as u32) * chunk_bytes;
+                            self.flush_pending_overlap(out, slot, offset, total, true)?;
+                            if let Some(bytes) = self.slot_bytes.get_mut(&slot) {
+                                bytes[(offset as usize)..(offset as usize + total as usize)]
+                                    .fill(SymByte::Unknown);
+                            }
+                            (self.local_addr_at_offset(out, slot, offset)?, false)
+                        }
+                        None => return Err(StructuralRewriteError::custody()),
+                    };
+                let mut ops = Vec::with_capacity(1 + count);
+                ops.push(dst_addr);
+                ops.extend_from_slice(&vec_inputs);
+                let s_inst = self.make_inst(reg_kind, reg_key, &ops, inst.provenance.clone())?;
+                let s_id = s_inst.id;
+                out.push(s_inst);
+                if is_ext_write {
+                    self.invalidate_ext_loads();
+                }
+                if remapped_reads.is_empty() && !is_ext_write {
+                    self.mem_delete.insert(inst.id);
+                } else {
+                    let entry = self.mem_remap.entry(inst.id).or_default();
+                    for r in remapped_reads {
+                        entry.push((true, r));
+                    }
+                    if is_ext_write {
+                        entry.push((false, s_id));
+                    }
+                }
+                return Ok(());
+            }
+            _ => {}
+        }
+
         let mut remapped_reads: Vec<SelectedInstructionId> = Vec::new();
         let mut inputs = Vec::with_capacity(spec.in_count);
 
@@ -862,6 +1203,38 @@ impl<'a> BlockCtx<'a> {
                     out,
                     SelectedInstructionKind::PackedShuffleI16x8Reg { lanes: *lanes },
                     self.packed_keys.shuffle_reg,
+                    &[inputs[0], inputs[1]],
+                    true,
+                    inst.provenance.clone(),
+                )?;
+                self.vec_high8_zero.insert(v, false);
+                (Some(id), v)
+            }
+            SelectedInstructionKind::PackedShuffleGeneralI16x8 { lanes } => {
+                let key = self
+                    .packed_keys
+                    .shuffle_general_i16x8_reg
+                    .ok_or_else(StructuralRewriteError::custody)?;
+                let (id, v) = self.emit_def_inst(
+                    out,
+                    SelectedInstructionKind::PackedShuffleGeneralI16x8Reg { lanes: *lanes },
+                    key,
+                    &[inputs[0], inputs[1]],
+                    true,
+                    inst.provenance.clone(),
+                )?;
+                self.vec_high8_zero.insert(v, false);
+                (Some(id), v)
+            }
+            SelectedInstructionKind::PackedConcatU8x8 => {
+                let key = self
+                    .packed_keys
+                    .concat_u8x8_reg
+                    .ok_or_else(StructuralRewriteError::custody)?;
+                let (id, v) = self.emit_def_inst(
+                    out,
+                    SelectedInstructionKind::PackedConcatU8x8Reg,
+                    key,
                     &[inputs[0], inputs[1]],
                     true,
                     inst.provenance.clone(),

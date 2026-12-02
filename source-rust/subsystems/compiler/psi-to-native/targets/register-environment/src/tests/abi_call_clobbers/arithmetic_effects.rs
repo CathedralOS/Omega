@@ -317,6 +317,7 @@ fn expected_size(
             other => panic!("{other:?} is not a selected arithmetic rule"),
         },
         Architecture::Aarch64 => match semantic {
+            CopyI64 => resolved(0, 4),
             MaterializeI64 => resolved(4, 16),
             WrappingRemainderI64 => MachineSizeKnowledge::ExactBytes(8),
             SaturatingAdd(SaturatingCarrier::U64) => MachineSizeKnowledge::ExactBytes(8),

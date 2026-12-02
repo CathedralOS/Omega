@@ -231,6 +231,25 @@ impl ValidatedTargetRegisterEnvironment {
         self.parts.selected_keys.clone()
     }
 
+    #[doc(hidden)]
+    pub fn with_selected_keys_for_test(&self, selected_keys: SelectedConstraintKeys) -> Self {
+        let identity = target_register_environment_identity(
+            self.parts.target,
+            self.parts.physical,
+            &self.parts.constraints,
+            &self.parts.reservations,
+            &selected_keys.rows,
+        );
+        Self::new(
+            self.parts.target,
+            self.parts.physical,
+            self.parts.constraints.clone(),
+            self.parts.reservations.clone(),
+            selected_keys,
+            identity,
+        )
+    }
+
     pub fn allocation_constraint_keys(&self) -> TargetRegisterEnvironmentConstraintKeys {
         self.parts.selected_keys.rows.clone()
     }

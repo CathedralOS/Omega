@@ -197,6 +197,14 @@ fn keys() -> SelectedConstraintKeys {
             packed_bit_andnot_u32x4_reg: Some(instruction(1028)),
             packed_bit_xor_u32x4_reg: Some(instruction(1029)),
             packed_bit_or_u32x4_reg: Some(instruction(1030)),
+            packed_copy_128_reg: Some(instruction(1031)),
+            packed_concat_u8x8_reg: Some(instruction(1032)),
+            packed_shuffle_general_i16x8_reg: Some(instruction(1033)),
+            packed_deinterleave3_u8x16_mem_to_regs: Some(instruction(1034)),
+            packed_interleave3_u8x16_regs_to_mem: Some(instruction(1035)),
+            packed_deinterleave4_u8x16_mem_to_regs: Some(instruction(1036)),
+            packed_interleave4_u8x16_regs_to_mem: Some(instruction(1037)),
+            packed_interleave4_u8x8_regs_to_mem: Some(instruction(1038)),
             copy_bytes: Some(instruction(40)),
             zero_bytes: Some(instruction(60)),
             scan_byte_sequence: Some(instruction(41)),
@@ -874,7 +882,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 268] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 276] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::InvokeNoNormal, 258),
@@ -1074,6 +1082,29 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 268] = [
     (MachineAlternativeFamily::PackedBitAndNotU32x4Reg, 389),
     (MachineAlternativeFamily::PackedBitXorU32x4Reg, 390),
     (MachineAlternativeFamily::PackedBitOrU32x4Reg, 391),
+    (MachineAlternativeFamily::PackedCopy128Reg, 392),
+    (MachineAlternativeFamily::PackedConcatU8x8Reg, 393),
+    (MachineAlternativeFamily::PackedShuffleGeneralI16x8Reg, 394),
+    (
+        MachineAlternativeFamily::PackedDeinterleave3U8x16MemToRegs,
+        395,
+    ),
+    (
+        MachineAlternativeFamily::PackedInterleave3U8x16RegsToMem,
+        396,
+    ),
+    (
+        MachineAlternativeFamily::PackedDeinterleave4U8x16MemToRegs,
+        397,
+    ),
+    (
+        MachineAlternativeFamily::PackedInterleave4U8x16RegsToMem,
+        398,
+    ),
+    (
+        MachineAlternativeFamily::PackedInterleave4U8x8RegsToMem,
+        399,
+    ),
     (MachineAlternativeFamily::CopyBytes, 59),
     (MachineAlternativeFamily::BitwiseAndI64, 51),
     (MachineAlternativeFamily::BitwiseXorI64, 52),

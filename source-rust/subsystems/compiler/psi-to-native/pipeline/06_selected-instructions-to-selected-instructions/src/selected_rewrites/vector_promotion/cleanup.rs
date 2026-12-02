@@ -896,24 +896,6 @@ pub(super) fn fold_boolean_branches(
     // Pass 2: Fuse `[Compare, MaterializeBoolean, CompareZero] + ConditionalBranch`
     // directly into `[Compare] + ConditionalBranch*`.
     let use_counts = collect_vreg_use_counts(function);
-    let entry_block = function.entry_block;
-    let mut fallthrough_target: HashMap<SelectedBlockId, SelectedBlockId> = HashMap::new();
-    let mut fallthrough_preds: HashMap<SelectedBlockId, usize> = HashMap::new();
-    for block in &function.blocks {
-        let ft = match &block.terminator {
-            SelectedTerminator::ConditionalBranch { when_zero, .. } => Some(when_zero.block),
-            SelectedTerminator::ConditionalBranchU64LessThan { when_not_less, .. }
-            | SelectedTerminator::ConditionalBranchI64LessThan { when_not_less, .. } => {
-                Some(when_not_less.block)
-            }
-            _ => None,
-        };
-        if let Some(ft_block) = ft {
-            fallthrough_target.insert(block.id, ft_block);
-            *fallthrough_preds.entry(ft_block).or_insert(0) += 1;
-        }
-    }
-
     for block in &mut function.blocks {
         while matches!(
             block.terminator,
@@ -947,89 +929,19 @@ pub(super) fn fold_boolean_branches(
                 break;
             }
 
-            let can_swap_le = matches!(
-                cset_kind,
-                SelectedInstructionKind::MaterializeBooleanU64LessOrEqual
-                    | SelectedInstructionKind::MaterializeBooleanI64LessOrEqual
-            ) && matches!(
-                block.instructions[n - 3].kind,
-                SelectedInstructionKind::CompareI64
-            ) && block.instructions[n - 3].operands.len() == 2
-                && block.instructions[n - 3]
-                    .operands
-                    .iter()
-                    .all(|o| o.fixed_view.is_none() && o.tied_to.is_none());
-
-            let supported = matches!(
-                cset_kind,
-                SelectedInstructionKind::MaterializeBooleanEqual
-                    | SelectedInstructionKind::MaterializeBooleanU64LessThan
-                    | SelectedInstructionKind::MaterializeBooleanI64LessThan
-            ) || can_swap_le;
-            if !supported {
-                break;
-            }
-
-            // Stage 12 (`ordinary::derive_order`) requires every conditional-branch
-            // fallthrough target to be unique, non-entry, non-self, and acyclic.
-            // When folding inverts the branch (moving `when_nonzero` into the
-            // fallthrough slot), verify the new fallthrough preserves that invariant.
-            let swaps_targets = matches!(
-                cset_kind,
-                SelectedInstructionKind::MaterializeBooleanEqual
-                    | SelectedInstructionKind::MaterializeBooleanU64LessOrEqual
-                    | SelectedInstructionKind::MaterializeBooleanI64LessOrEqual
-            );
-            if swaps_targets {
-                let SelectedTerminator::ConditionalBranch {
-                    when_nonzero,
-                    when_zero,
-                    ..
-                } = &block.terminator
-                else {
-                    unreachable!()
-                };
-                let new_ft = when_nonzero.block;
-                let old_ft = when_zero.block;
-                if new_ft != old_ft {
-                    if new_ft == block.id
-                        || new_ft == entry_block
-                        || fallthrough_preds.get(&new_ft).copied().unwrap_or(0) != 0
-                    {
-                        break;
-                    }
-                    let mut creates_cycle = false;
-                    let mut cur = Some(new_ft);
-                    while let Some(next) = cur {
-                        if next == block.id {
-                            creates_cycle = true;
-                            break;
-                        }
-                        cur = fallthrough_target.get(&next).copied();
-                    }
-                    if creates_cycle {
-                        break;
-                    }
-                    if let Some(count) = fallthrough_preds.get_mut(&old_ft) {
-                        *count = count.saturating_sub(1);
-                    }
-                    *fallthrough_preds.entry(new_ft).or_insert(0) += 1;
-                    fallthrough_target.insert(block.id, new_ft);
-                }
-            }
+            // Equality and less-or-equal need reversed successors. Replay requires
+            // each edge to retain its position, so keep their materialized flag.
+            let signed = match cset_kind {
+                SelectedInstructionKind::MaterializeBooleanU64LessThan => false,
+                SelectedInstructionKind::MaterializeBooleanI64LessThan => true,
+                _ => break,
+            };
 
             let cmpz_inst = block.instructions.pop().unwrap();
             let cset_inst = block.instructions.pop().unwrap();
             let cmp_inst = block.instructions.last_mut().unwrap();
             merge_provenance_into(&mut cmp_inst.provenance, cset_inst.provenance);
             merge_provenance_into(&mut cmp_inst.provenance, cmpz_inst.provenance);
-
-            if can_swap_le {
-                let a = cmp_inst.operands[0].virtual_register;
-                let b = cmp_inst.operands[1].virtual_register;
-                cmp_inst.operands[0].virtual_register = b;
-                cmp_inst.operands[1].virtual_register = a;
-            }
 
             let SelectedTerminator::ConditionalBranch {
                 mut instruction,
@@ -1039,47 +951,20 @@ pub(super) fn fold_boolean_branches(
             else {
                 unreachable!()
             };
-            block.terminator = match cset_kind {
-                SelectedInstructionKind::MaterializeBooleanEqual => {
-                    SelectedTerminator::ConditionalBranch {
-                        instruction,
-                        when_nonzero: when_zero,
-                        when_zero: when_nonzero,
-                    }
+            block.terminator = if signed {
+                instruction.kind = SelectedInstructionKind::ConditionalBranchI64LessThan;
+                SelectedTerminator::ConditionalBranchI64LessThan {
+                    instruction,
+                    when_less: when_nonzero,
+                    when_not_less: when_zero,
                 }
-                SelectedInstructionKind::MaterializeBooleanU64LessThan => {
-                    instruction.kind = SelectedInstructionKind::ConditionalBranchU64LessThan;
-                    SelectedTerminator::ConditionalBranchU64LessThan {
-                        instruction,
-                        when_less: when_nonzero,
-                        when_not_less: when_zero,
-                    }
+            } else {
+                instruction.kind = SelectedInstructionKind::ConditionalBranchU64LessThan;
+                SelectedTerminator::ConditionalBranchU64LessThan {
+                    instruction,
+                    when_less: when_nonzero,
+                    when_not_less: when_zero,
                 }
-                SelectedInstructionKind::MaterializeBooleanI64LessThan => {
-                    instruction.kind = SelectedInstructionKind::ConditionalBranchI64LessThan;
-                    SelectedTerminator::ConditionalBranchI64LessThan {
-                        instruction,
-                        when_less: when_nonzero,
-                        when_not_less: when_zero,
-                    }
-                }
-                SelectedInstructionKind::MaterializeBooleanU64LessOrEqual => {
-                    instruction.kind = SelectedInstructionKind::ConditionalBranchU64LessThan;
-                    SelectedTerminator::ConditionalBranchU64LessThan {
-                        instruction,
-                        when_less: when_zero,
-                        when_not_less: when_nonzero,
-                    }
-                }
-                SelectedInstructionKind::MaterializeBooleanI64LessOrEqual => {
-                    instruction.kind = SelectedInstructionKind::ConditionalBranchI64LessThan;
-                    SelectedTerminator::ConditionalBranchI64LessThan {
-                        instruction,
-                        when_less: when_zero,
-                        when_not_less: when_nonzero,
-                    }
-                }
-                _ => unreachable!(),
             };
             changed = true;
         }
@@ -1088,142 +973,222 @@ pub(super) fn fold_boolean_branches(
     changed
 }
 
-/// Redirect branch/jump successors that target an empty jump-only block (no
-/// instructions, no bindings, no work/edges) directly to that block's target.
-pub(super) fn thread_empty_jump_blocks(function: &mut SelectedFunction) {
-    let mut forward: HashMap<SelectedBlockId, SelectedBlockId> = HashMap::new();
-    for block in &function.blocks {
-        if !block.instructions.is_empty() {
-            continue;
-        }
-        let SelectedTerminator::Jump {
-            instruction,
-            successor,
-        } = &block.terminator
-        else {
-            continue;
-        };
-        if instruction.provenance.work.is_empty()
-            && instruction.provenance.edges.is_empty()
-            && instruction.provenance.obligations.is_empty()
-            && successor.bindings.is_empty()
-            && successor.structural_bindings.is_empty()
-            && successor.structural_case.is_none()
-            && successor.work.is_empty()
-            && successor.psi_edge.is_none()
-            && successor.block != block.id
-        {
-            forward.insert(block.id, successor.block);
-        }
-    }
-    if forward.is_empty() {
-        return;
-    }
-    let resolve = |mut target: SelectedBlockId| -> SelectedBlockId {
-        for _ in 0..8 {
-            if let Some(&next) = forward.get(&target) {
-                target = next;
-            } else {
-                break;
-            }
-        }
-        target
-    };
-    let mut redirected = false;
-    for block in &mut function.blocks {
-        match &mut block.terminator {
-            SelectedTerminator::Jump { successor, .. } => {
-                let next = resolve(successor.block);
-                if next != successor.block {
-                    successor.block = next;
-                    redirected = true;
-                }
-            }
-            SelectedTerminator::ConditionalBranch { when_nonzero, .. } => {
-                // Only thread the taken branch (`when_nonzero`). Stage 12 layout
-                // requires every conditional-branch fallthrough (`when_zero`) to
-                // have a unique, non-entry, non-self target without fallthrough
-                // cycles (`ordinary::derive_order`).
-                let n1 = resolve(when_nonzero.block);
-                if n1 != when_nonzero.block {
-                    when_nonzero.block = n1;
-                    redirected = true;
-                }
-            }
-            SelectedTerminator::ConditionalBranchU64LessThan { when_less, .. }
-            | SelectedTerminator::ConditionalBranchI64LessThan { when_less, .. } => {
-                // Only thread the taken branch (`when_less`); keep fallthrough
-                // (`when_not_less`) intact for Stage 12 layout uniqueness.
-                let n1 = resolve(when_less.block);
-                if n1 != when_less.block {
-                    when_less.block = n1;
-                    redirected = true;
-                }
-            }
-            _ => {}
-        }
-    }
-    let _ = redirected;
-}
-
-pub(super) fn eliminate_dead_local_stores(
-    insts: &mut Vec<SelectedInstruction>,
+pub(super) fn eliminate_dead_local_stores_cfg(
+    function: &mut SelectedFunction,
     slot_sizes: &HashMap<LocalStorageSlotId, usize>,
     local_slots: &HashSet<LocalStorageSlotId>,
-    multi_def_vregs: &HashSet<VirtualRegisterId>,
+    frame_slot_ptr: &HashMap<VirtualRegisterId, (FrameStorageSlotId, u32)>,
+    structural_edge_read_slots: &HashMap<usize, HashSet<LocalStorageSlotId>>,
     protected_origin_insts: &HashSet<SelectedInstructionId>,
 ) -> bool {
-    if local_slots.is_empty() {
+    if local_slots.is_empty() || function.blocks.is_empty() {
         return false;
     }
-    let ptr_origin = collect_block_local_ptrs(insts, local_slots, multi_def_vregs);
-
-    let mut live_bytes: HashMap<LocalStorageSlotId, Vec<bool>> = local_slots
+    let mut slots: Vec<LocalStorageSlotId> = local_slots
         .iter()
-        .map(|&s| (s, vec![false; slot_sizes[&s]]))
+        .copied()
+        .filter(|s| slot_sizes.get(s).copied().unwrap_or(0) > 0)
         .collect();
-    let mut removed = vec![false; insts.len()];
+    slots.sort();
+    if slots.is_empty() {
+        return false;
+    }
 
-    for (idx, inst) in insts.iter().enumerate().rev() {
-        let (writes, off, width) = match inst.kind {
-            SelectedInstructionKind::Store64 {
-                slot: FrameStorageSlotId::Local(slot),
-                byte_offset,
-            } if local_slots.contains(&slot) => (true, (slot, byte_offset as usize), 8),
-            _ => {
-                let Some((writes, byte_offset, width)) = pointer_access(&inst.kind) else {
-                    continue;
-                };
-                let Some(&PtrOrigin::Local { slot, offset }) =
-                    ptr_origin.get(&inst.operands[0].virtual_register)
-                else {
-                    continue;
-                };
-                (writes, (slot, (offset + byte_offset) as usize), width)
-            }
-        };
-        let (slot, off) = off;
-        let live = &mut live_bytes.get_mut(&slot).unwrap()[off..(off + width)];
-        if !writes {
-            live.fill(true);
-        } else if !live.iter().any(|&b| b)
-            && is_pure_provenance(&inst.provenance)
-            && !protected_origin_insts.contains(&inst.id)
+    let mut slot_base: HashMap<LocalStorageSlotId, (usize, usize)> = HashMap::new();
+    let mut total_bytes = 0usize;
+    for s in slots {
+        let sz = slot_sizes[&s];
+        slot_base.insert(s, (total_bytes, sz));
+        total_bytes += sz;
+    }
+    if total_bytes == 0 {
+        return false;
+    }
+
+    let n = function.blocks.len();
+    let id_to_idx: HashMap<SelectedBlockId, usize> = function
+        .blocks
+        .iter()
+        .enumerate()
+        .map(|(i, b)| (b.id, i))
+        .collect();
+    let succs: Vec<Vec<usize>> = function
+        .blocks
+        .iter()
+        .map(|b| {
+            terminator_successors(&b.terminator)
+                .into_iter()
+                .filter_map(|e| id_to_idx.get(&e.block).copied())
+                .collect()
+        })
+        .collect();
+
+    let mut live_in = vec![vec![false; total_bytes]; n];
+    let mut live_out = vec![vec![false; total_bytes]; n];
+
+    let apply_inst_backward = |inst: &SelectedInstruction, live: &mut [bool]| {
+        if let SelectedInstructionKind::Store64 {
+            slot: FrameStorageSlotId::Local(s),
+            byte_offset,
+        } = inst.kind
+            && let Some(&(base, sz)) = slot_base.get(&s)
         {
-            removed[idx] = true;
-        } else {
-            live.fill(false);
+            let off = byte_offset as usize;
+            if off + 8 <= sz {
+                live[base + off..base + off + 8].fill(false);
+            }
+            return;
+        }
+        if let Some((writes, byte_offset, width)) = pointer_access(&inst.kind) {
+            if let Some(&(FrameStorageSlotId::Local(s), off)) = inst
+                .operands
+                .first()
+                .and_then(|o| frame_slot_ptr.get(&o.virtual_register))
+                && let Some(&(base, sz)) = slot_base.get(&s)
+            {
+                let total_off = (off as usize) + (byte_offset as usize);
+                if total_off + width <= sz {
+                    if writes {
+                        live[base + total_off..base + total_off + width].fill(false);
+                    } else {
+                        live[base + total_off..base + total_off + width].fill(true);
+                    }
+                } else {
+                    live[base..base + sz].fill(true);
+                }
+            }
+            return;
+        }
+        if let Some(spec) = packed_op_spec(&inst.kind) {
+            if let Some(&(FrameStorageSlotId::Local(s), off)) = inst
+                .operands
+                .get(spec.in_count)
+                .and_then(|o| frame_slot_ptr.get(&o.virtual_register))
+                && let Some(&(base, sz)) = slot_base.get(&s)
+            {
+                let total_off = off as usize;
+                let w = spec.out_bytes as usize;
+                if total_off + w <= sz {
+                    live[base + total_off..base + total_off + w].fill(false);
+                }
+            }
+            for (i, &width) in spec.in_widths.iter().take(spec.in_count).enumerate() {
+                if let Some(&(FrameStorageSlotId::Local(s), off)) = inst
+                    .operands
+                    .get(i)
+                    .and_then(|o| frame_slot_ptr.get(&o.virtual_register))
+                    && let Some(&(base, sz)) = slot_base.get(&s)
+                {
+                    let total_off = off as usize;
+                    let w = width as usize;
+                    if total_off + w <= sz {
+                        live[base + total_off..base + total_off + w].fill(true);
+                    } else {
+                        live[base..base + sz].fill(true);
+                    }
+                }
+            }
+            return;
+        }
+        if !matches!(
+            inst.kind,
+            SelectedInstructionKind::CopyI64
+                | SelectedInstructionKind::AddressOffset { .. }
+                | SelectedInstructionKind::FrameAddress { .. }
+        ) {
+            for op in &inst.operands {
+                if !matches!(op.access, RegisterOperandAccess::Def)
+                    && let Some(&(FrameStorageSlotId::Local(s), _)) =
+                        frame_slot_ptr.get(&op.virtual_register)
+                    && let Some(&(base, sz)) = slot_base.get(&s)
+                {
+                    live[base..base + sz].fill(true);
+                }
+            }
+        }
+    };
+
+    loop {
+        let mut changed = false;
+        for b_idx in (0..n).rev() {
+            let mut cur = vec![false; total_bytes];
+            for &succ in &succs[b_idx] {
+                for (dst, &src) in cur.iter_mut().zip(live_in[succ].iter()) {
+                    *dst |= src;
+                }
+            }
+            if let Some(read_slots) = structural_edge_read_slots.get(&b_idx) {
+                for s in read_slots {
+                    if let Some(&(base, sz)) = slot_base.get(s) {
+                        cur[base..base + sz].fill(true);
+                    }
+                }
+            }
+            live_out[b_idx].copy_from_slice(&cur);
+            for inst in function.blocks[b_idx].instructions.iter().rev() {
+                apply_inst_backward(inst, &mut cur);
+            }
+            if cur != live_in[b_idx] {
+                live_in[b_idx] = cur;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
         }
     }
 
-    let any_removed = removed.iter().any(|&r| r);
-    if any_removed {
-        let mut idx = 0usize;
-        insts.retain(|_| {
-            let keep = !removed[idx];
-            idx += 1;
-            keep
-        });
+    let mut any_removed = false;
+    for b_idx in 0..n {
+        let insts = &mut function.blocks[b_idx].instructions;
+        let mut live = live_out[b_idx].clone();
+        let mut removed = vec![false; insts.len()];
+
+        for (idx, inst) in insts.iter().enumerate().rev() {
+            let write_loc = match inst.kind {
+                SelectedInstructionKind::Store64 {
+                    slot: FrameStorageSlotId::Local(s),
+                    byte_offset,
+                } if slot_base.contains_key(&s) => Some((s, byte_offset as usize, 8usize)),
+                _ => {
+                    if let Some((true, byte_offset, width)) = pointer_access(&inst.kind)
+                        && let Some(&(FrameStorageSlotId::Local(s), off)) = inst
+                            .operands
+                            .first()
+                            .and_then(|o| frame_slot_ptr.get(&o.virtual_register))
+                        && slot_base.contains_key(&s)
+                    {
+                        Some((s, (off as usize) + (byte_offset as usize), width))
+                    } else {
+                        None
+                    }
+                }
+            };
+            if let Some((s, off, width)) = write_loc {
+                let (base, sz) = slot_base[&s];
+                if off + width <= sz {
+                    let slice = &mut live[base + off..base + off + width];
+                    if !slice.iter().any(|&b| b)
+                        && is_pure_provenance(&inst.provenance)
+                        && !protected_origin_insts.contains(&inst.id)
+                    {
+                        removed[idx] = true;
+                        continue;
+                    }
+                }
+            }
+            apply_inst_backward(inst, &mut live);
+        }
+
+        if removed.iter().any(|&r| r) {
+            any_removed = true;
+            let mut idx = 0usize;
+            insts.retain(|_| {
+                let keep = !removed[idx];
+                idx += 1;
+                keep
+            });
+        }
     }
     any_removed
 }
@@ -1231,7 +1196,8 @@ pub(super) fn eliminate_dead_local_stores(
 pub(super) fn dce_and_copy_prop(
     function: &mut SelectedFunction,
     slot_sizes: &HashMap<LocalStorageSlotId, usize>,
-    non_escaping_by_block: &HashMap<usize, HashSet<LocalStorageSlotId>>,
+    non_escaping_slots: &HashSet<LocalStorageSlotId>,
+    structural_edge_read_slots: &HashMap<usize, HashSet<LocalStorageSlotId>>,
     multi_def_vregs: &HashSet<VirtualRegisterId>,
     folded_ext_loads: &HashSet<SelectedInstructionId>,
 ) {
@@ -1552,7 +1518,7 @@ pub(super) fn dce_and_copy_prop(
             })
             .collect();
 
-        for (b_idx, block) in function.blocks.iter_mut().enumerate() {
+        for block in &mut function.blocks {
             let orig_len = block.instructions.len();
             block.instructions.retain(|inst| {
                 if protected_origin_insts.contains(&inst.id) {
@@ -1583,17 +1549,16 @@ pub(super) fn dce_and_copy_prop(
             if block.instructions.len() != orig_len {
                 changed = true;
             }
-            if let Some(local_slots) = non_escaping_by_block.get(&b_idx)
-                && eliminate_dead_local_stores(
-                    &mut block.instructions,
-                    slot_sizes,
-                    local_slots,
-                    multi_def_vregs,
-                    &protected_origin_insts,
-                )
-            {
-                changed = true;
-            }
+        }
+        if eliminate_dead_local_stores_cfg(
+            function,
+            slot_sizes,
+            non_escaping_slots,
+            &frame_slot_ptr,
+            structural_edge_read_slots,
+            &protected_origin_insts,
+        ) {
+            changed = true;
         }
 
         if !changed {

@@ -224,6 +224,24 @@ pub fn aarch64_selected_constraint_keys(target: NativeTarget) -> Option<Selected
             packed_bit_andnot_u32x4_reg: Some(crate::AARCH64_PACKED_BIT_ANDNOT_U32X4_REG),
             packed_bit_xor_u32x4_reg: Some(crate::AARCH64_PACKED_BIT_XOR_U32X4_REG),
             packed_bit_or_u32x4_reg: Some(crate::AARCH64_PACKED_BIT_OR_U32X4_REG),
+            packed_copy_128_reg: Some(crate::AARCH64_PACKED_COPY_128_REG),
+            packed_concat_u8x8_reg: Some(crate::AARCH64_PACKED_CONCAT_U8X8_REG),
+            packed_shuffle_general_i16x8_reg: Some(crate::AARCH64_PACKED_SHUFFLE_GENERAL_I16X8_REG),
+            packed_deinterleave3_u8x16_mem_to_regs: Some(
+                crate::AARCH64_PACKED_DEINTERLEAVE3_U8X16_MEM_TO_REGS,
+            ),
+            packed_interleave3_u8x16_regs_to_mem: Some(
+                crate::AARCH64_PACKED_INTERLEAVE3_U8X16_REGS_TO_MEM,
+            ),
+            packed_deinterleave4_u8x16_mem_to_regs: Some(
+                crate::AARCH64_PACKED_DEINTERLEAVE4_U8X16_MEM_TO_REGS,
+            ),
+            packed_interleave4_u8x16_regs_to_mem: Some(
+                crate::AARCH64_PACKED_INTERLEAVE4_U8X16_REGS_TO_MEM,
+            ),
+            packed_interleave4_u8x8_regs_to_mem: Some(
+                crate::AARCH64_PACKED_INTERLEAVE4_U8X8_REGS_TO_MEM,
+            ),
             copy_bytes: Some(crate::AARCH64_COPY_BYTES),
             zero_bytes: Some(crate::AARCH64_ZERO_BYTES),
             scan_byte_sequence: Some(crate::AARCH64_SCAN_BYTE_SEQUENCE),

@@ -318,6 +318,47 @@ pub(super) fn matches_hosted_packed_or_byte_memory(
             true
         }
         (
+            MachineEncodedMemoryEffect::PackedVectorLoadBytesV1 {
+                pointer_operand: 0,
+                byte_count,
+            },
+            MachineEncodedStackEffect::UnchangedV1,
+            MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
+        ) if matches!(
+            (declaration.semantic, byte_count),
+            (MachineSemanticKind::PackedDeinterleave3U8x16MemToRegs, 48)
+                | (MachineSemanticKind::PackedDeinterleave4U8x16MemToRegs, 64)
+        ) && declaration.memory == crate::MachineMemoryEffect::PackedVectorLoadBytesV1
+            && declaration.trap == MayArchitecturalFaultV1
+            && encoded.control == MachineEncodedControlEffect::FallThroughV1
+            && encoded.external_operand_reads == [0]
+            && {
+                let outs = if byte_count == 48 { 3usize } else { 4usize };
+                encoded.external_operand_writes.len() == outs
+                    && encoded
+                        .external_operand_writes
+                        .iter()
+                        .enumerate()
+                        .all(|(i, &op)| op == (i + 1) as u16)
+                    && constraint.operands.len() == 1 + outs
+                    && constraint.operands[0].operand == 0
+                    && constraint.operands[0].access == register_model::RegisterOperandAccess::Use
+                    && constraint.operands[0].fixed_view.is_none()
+                    && constraint.operands[0].tied_to.is_none()
+                    && !constraint.operands[0].early_clobber
+                    && constraint.operands[1..].iter().enumerate().all(|(i, op)| {
+                        op.operand == (i + 1) as u16
+                            && op.access == register_model::RegisterOperandAccess::Def
+                            && op.fixed_view.is_none()
+                            && op.tied_to.is_none()
+                            && op.early_clobber
+                    })
+                    && implicit_roster_matches(encoded, constraint)
+            } =>
+        {
+            true
+        }
+        (
             MachineEncodedMemoryEffect::PackedVectorStoreBytesV1 {
                 pointer_operand: 0,
                 byte_count,
@@ -336,6 +377,36 @@ pub(super) fn matches_hosted_packed_or_byte_memory(
             && encoded.external_operand_writes.is_empty()
             && positional_roster(constraint, 2, 2)
             && implicit_roster_matches(encoded, constraint) =>
+        {
+            true
+        }
+        (
+            MachineEncodedMemoryEffect::PackedVectorStoreBytesV1 {
+                pointer_operand: 0,
+                byte_count,
+            },
+            MachineEncodedStackEffect::UnchangedV1,
+            MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
+        ) if matches!(
+            (declaration.semantic, byte_count),
+            (MachineSemanticKind::PackedInterleave3U8x16RegsToMem, 48)
+                | (MachineSemanticKind::PackedInterleave4U8x16RegsToMem, 64)
+                | (MachineSemanticKind::PackedInterleave4U8x8RegsToMem, 32)
+        ) && declaration.memory == crate::MachineMemoryEffect::PackedVectorStoreBytesV1
+            && declaration.trap == MayArchitecturalFaultV1
+            && encoded.control == MachineEncodedControlEffect::FallThroughV1
+            && {
+                let total = if byte_count == 48 { 4usize } else { 5usize };
+                encoded.external_operand_reads.len() == total
+                    && encoded
+                        .external_operand_reads
+                        .iter()
+                        .enumerate()
+                        .all(|(i, &op)| op == i as u16)
+                    && encoded.external_operand_writes.is_empty()
+                    && positional_roster(constraint, total, total)
+                    && implicit_roster_matches(encoded, constraint)
+            } =>
         {
             true
         }

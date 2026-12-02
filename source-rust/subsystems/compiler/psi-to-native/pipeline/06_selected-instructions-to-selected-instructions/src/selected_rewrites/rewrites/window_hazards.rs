@@ -128,7 +128,12 @@ pub(crate) fn unrostered_reach(instruction: &SelectedInstruction) -> UnrosteredR
         | PackedNarrowPairI16x8ToU8x16SaturatingReg
         | PackedWidenDupU8x4ToI16x8Reg
         | PackedMulAddI32x4Reg
-        | PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { .. } => UnrosteredReach::Private,
+        | PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { .. }
+        | PackedCopy128Reg
+        | PackedConcatU8x8Reg
+        | PackedShuffleGeneralI16x8Reg { .. }
+        | PackedDeinterleave3U8x16MemToRegs
+        | PackedDeinterleave4U8x16MemToRegs => UnrosteredReach::Private,
         Store { .. }
         | StorePacked { .. }
         | Store64 { .. }
@@ -191,7 +196,10 @@ pub(crate) fn unrostered_reach(instruction: &SelectedInstruction) -> UnrosteredR
         | PackedFmaF32x4
         | PackedStore128 { .. }
         | PackedStore64 { .. }
-        | PackedStore32 { .. } => UnrosteredReach::Store,
+        | PackedStore32 { .. }
+        | PackedInterleave3U8x16RegsToMem
+        | PackedInterleave4U8x16RegsToMem
+        | PackedInterleave4U8x8RegsToMem => UnrosteredReach::Store,
         _ => UnrosteredReach::Unaccounted,
     }
 }

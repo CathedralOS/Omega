@@ -165,8 +165,8 @@ the register's `u128` type selects a 16-byte private slot written by
 spill reads the width from the value's type, never from its class, so an
 `f64` in a vector register still spills 8 bytes and scratch that does not
 state 128 bits is refused rather than spilled by halves. Every allocatable
-view of the class must be exactly 128 bits, and a target without 16-byte
-packed moves (aarch64 today, which never promotes vectors) refuses the spill.
+view of the class must be exactly 128 bits, and any target without 16-byte
+packed moves (`packed_load_128`/`packed_store_128`) refuses the spill.
 Runtime rematerialization regenerates a `MaterializeI64` constant, or a
 `FrameAddress` of a non-spill local slot, right before each use. A frame
 address is the frame base plus a constant, which encoding admission resolves to

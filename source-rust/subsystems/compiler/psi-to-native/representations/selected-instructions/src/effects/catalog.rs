@@ -232,6 +232,14 @@ machine_semantic_kinds! {
     { fixed PackedBitOrU32x4Reg },
     { fixed PackedMulAddI32x4Reg },
     { fixed PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg },
+    { fixed PackedCopy128Reg },
+    { fixed PackedConcatU8x8Reg },
+    { fixed PackedShuffleGeneralI16x8Reg },
+    { fixed PackedDeinterleave3U8x16MemToRegs },
+    { fixed PackedInterleave3U8x16RegsToMem },
+    { fixed PackedDeinterleave4U8x16MemToRegs },
+    { fixed PackedInterleave4U8x16RegsToMem },
+    { fixed PackedInterleave4U8x8RegsToMem },
     { fixed CopyBytes },
     { fixed BitwiseAndI64 },
     { fixed BitwiseXorI64 },
@@ -574,6 +582,14 @@ pub enum MachineAlternativeFamily {
     PackedWidenHighI16x8ToI32x4Reg,
     PackedMulAddI32x4Reg,
     PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg,
+    PackedCopy128Reg,
+    PackedConcatU8x8Reg,
+    PackedShuffleGeneralI16x8Reg,
+    PackedDeinterleave3U8x16MemToRegs,
+    PackedInterleave3U8x16RegsToMem,
+    PackedDeinterleave4U8x16MemToRegs,
+    PackedInterleave4U8x16RegsToMem,
+    PackedInterleave4U8x8RegsToMem,
     CopyBytes,
     BitwiseAndI64,
     BitwiseXorI64,
@@ -853,6 +869,24 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::PackedMulAddI32x4Reg => Self::PackedMulAddI32x4Reg,
             MachineSemanticKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg => {
                 Self::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg
+            }
+            MachineSemanticKind::PackedCopy128Reg => Self::PackedCopy128Reg,
+            MachineSemanticKind::PackedConcatU8x8Reg => Self::PackedConcatU8x8Reg,
+            MachineSemanticKind::PackedShuffleGeneralI16x8Reg => Self::PackedShuffleGeneralI16x8Reg,
+            MachineSemanticKind::PackedDeinterleave3U8x16MemToRegs => {
+                Self::PackedDeinterleave3U8x16MemToRegs
+            }
+            MachineSemanticKind::PackedInterleave3U8x16RegsToMem => {
+                Self::PackedInterleave3U8x16RegsToMem
+            }
+            MachineSemanticKind::PackedDeinterleave4U8x16MemToRegs => {
+                Self::PackedDeinterleave4U8x16MemToRegs
+            }
+            MachineSemanticKind::PackedInterleave4U8x16RegsToMem => {
+                Self::PackedInterleave4U8x16RegsToMem
+            }
+            MachineSemanticKind::PackedInterleave4U8x8RegsToMem => {
+                Self::PackedInterleave4U8x8RegsToMem
             }
             MachineSemanticKind::CopyBytes => Self::CopyBytes,
             MachineSemanticKind::BitwiseAndI64 => Self::BitwiseAndI64,

@@ -122,10 +122,10 @@ literal folds, without starting those folds when no pair rule is selected
 Their replay validator, `SelectedInstructionRewriteReplay`, re-executes each
 step and checks each rewrite's postconditions. No part of either rewrite is
 legalization. Every hosted target compiled the test fixtures and the
-dependency-free samples with both turned off, and x86-64 runs every packed
-operation in its memory form. Promotion needs 128-bit packed register forms,
-which only x86-64 has, so a build that selects it for an AArch64 target is
-refused by name.
+dependency-free samples with both turned off, and x86-64 lowers packed
+operations cleanly without promotion. Promotion uses 128-bit packed register
+forms, which both x86-64 and AArch64 supply, so either target can run
+`SelectedPackedVectorPromotionV1` when selected.
 
 ## Plan identities
 
