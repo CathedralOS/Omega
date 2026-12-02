@@ -601,7 +601,10 @@ public machine img_view_copy_slice(view: @mutable ImageView, bytes: @mutable [u8
     requires src_len <= 67108864, dst_pos <= 67108864, src_len >= 8, i <= src_len - 8, src_len <= src.length, dst_pos <= bytes.length, src_len <= bytes.length - dst_pos, bytes.length >= 8, d <= bytes.length - 8, d <= 134217728 terminates? {
         bytes[d]     = src[i];     bytes[d + 1] = src[i + 1]; bytes[d + 2] = src[i + 2]; bytes[d + 3] = src[i + 3];
         bytes[d + 4] = src[i + 4]; bytes[d + 5] = src[i + 5]; bytes[d + 6] = src[i + 6]; bytes[d + 7] = src[i + 7];
-        transition { _ -> walk(bytes, dst_pos, src, src_len, i + 8) }
+        transition i + 8 <= src_len - 8 && d + 8 <= bytes.length - 8 && d + 8 <= 134217728 {
+            true -> step8(bytes, dst_pos, src, src_len, i + 8, d + 8),
+            _ -> walk(bytes, dst_pos, src, src_len, i + 8)
+        }
     }
     machine step(bytes: @mutable [u8], dst_pos: u64, src: @[u8], src_len: u64, i: u64) -> bool
     requires src_len <= 67108864, dst_pos <= 67108864, i < src_len, src_len <= src.length, dst_pos <= bytes.length, src_len <= bytes.length - dst_pos terminates? {

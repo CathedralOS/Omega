@@ -7370,6 +7370,65 @@ requires i < 4094 terminates? {
     }
 }
 
+// Reuse already-lexed whole-file TokenStream `ts` (base = 0) via O(log N) binary search, avoiding redundant body re-lexing.
+machine scan_machine_body_calls_from_ts(src: @[u8], bts: @|lex|::TokenStream, prog: @mutable |arena|::ProgramArena, caller: u64) -> bool
+requires caller > 0, caller < 512 terminates? {
+    let d: |arena|::Decl = prog.decls[caller];
+    transition d.kind == |arena|::DECL_MACHINE && d.body_len > 0 && d.body_start <= src.length && d.body_len <= src.length - d.body_start && bts.count > 0 && bts.count < 4096 {
+        true -> run_from_ts(src, bts, prog, caller, d.body_start, d.body_start + d.body_len),
+        _ -> true
+    }
+    machine run_from_ts(src: @[u8], bts: @|lex|::TokenStream, prog: @mutable |arena|::ProgramArena, caller: u64, body_start: u64, body_end: u64) -> bool
+    requires caller < 512, bts.count > 0, bts.count < 4096 terminates? {
+        let start_i: u64 = bsearch_after(bts, body_start, 1, bts.count + 1);
+        walk_t(src, bts, start_i, body_end, caller, prog)
+    }
+    // Lower bound for first token with tokens[i].start > body_start (skips opening '{').
+    machine bsearch_after(bts: @|lex|::TokenStream, body_start: u64, lo: u64, hi: u64) -> u64
+    requires lo <= 4096, hi <= 4096 terminates? {
+        transition lo < hi {
+            true -> step_bs(bts, body_start, lo, hi),
+            _ -> lo
+        }
+    }
+    machine step_bs(bts: @|lex|::TokenStream, body_start: u64, lo: u64, hi: u64) -> u64
+    requires lo < hi, hi <= 4096 terminates? {
+        let mid: u64 = (lo + hi) >> 1;
+        transition mid < 4096 {
+            true -> chk_bs(bts, body_start, lo, hi, mid),
+            _ -> lo
+        }
+    }
+    machine chk_bs(bts: @|lex|::TokenStream, body_start: u64, lo: u64, hi: u64, mid: u64) -> u64
+    requires lo <= 4096, hi <= 4096, mid < 4096 terminates? {
+        transition bts.tokens[mid].start <= body_start {
+            true -> bsearch_after(bts, body_start, mid + 1, hi),
+            _ -> bsearch_after(bts, body_start, lo, mid)
+        }
+    }
+    machine walk_t(src: @[u8], bts: @|lex|::TokenStream, i: u64, body_end: u64, caller: u64, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
+        transition i <= bts.count && i < 4094 {
+            true -> chk_end(src, bts, i, body_end, caller, prog),
+            _ -> true
+        }
+    }
+    machine chk_end(src: @[u8], bts: @|lex|::TokenStream, i: u64, body_end: u64, caller: u64, prog: @mutable |arena|::ProgramArena) -> bool
+    requires i < 4094 terminates? {
+        transition bts.tokens[i].start < body_end {
+            true -> step_t(src, bts, i, body_end, caller, prog),
+            _ -> true
+        }
+    }
+    machine step_t(src: @[u8], bts: @|lex|::TokenStream, i: u64, body_end: u64, caller: u64, prog: @mutable |arena|::ProgramArena) -> bool
+    requires i < 4094 terminates? {
+        let ni: u64 = step_body_call_token(src, bts, i, 0, caller, prog);
+        transition ni > i {
+            true -> walk_t(src, bts, ni, body_end, caller, prog),
+            _ -> false
+        }
+    }
+}
+
 machine scan_machine_body_calls(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, caller: u64) -> bool
 requires caller > 0, caller < 512 terminates? {
     let d: |arena|::Decl = prog.decls[caller];
@@ -7646,20 +7705,38 @@ data SccTermMeta {
     arity: [u8; 512];
 }
 
-machine resolve_termination(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
+machine resolve_termination(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, has_whole_ts: bool) -> bool terminates? {
     // PR #7584: termination is the uniform default, so scan call edges even when no `terminates` clause was written.
     transition prog.decl_count == 0 {
         true -> true,
-        _ -> run_all(src, ts, prog)
+        _ -> run_all(src, ts, prog, has_whole_ts)
     }
 
-    machine run_all(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
-        let ok_cg: bool = walk_cg(src, ts, prog, 1);
+    machine run_all(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, has_whole_ts: bool) -> bool terminates? {
+        let ok_cg: bool = match has_whole_ts {
+            true -> walk_cg_ts(src, ts, prog, 1),
+            _ -> walk_cg(src, ts, prog, 1)
+        };
         transition ok_cg {
             true -> match prog.term.edge_count > 0 || prog.term.dirty != 0 {
                 true -> run_scc(prog),
                 _ -> true
             },
+            _ -> false
+        }
+    }
+
+    machine walk_cg_ts(src: @[u8], bts: @|lex|::TokenStream, prog: @mutable |arena|::ProgramArena, d: u64) -> bool terminates? {
+        transition d > 0 && d <= prog.decl_count && d < 512 {
+            true -> step_cg_ts(src, bts, prog, d),
+            _ -> true
+        }
+    }
+
+    machine step_cg_ts(src: @[u8], bts: @|lex|::TokenStream, prog: @mutable |arena|::ProgramArena, d: u64) -> bool
+    requires d > 0, d < 512 terminates? {
+        transition scan_machine_body_calls_from_ts(src, bts, prog, d) {
+            true -> walk_cg_ts(src, bts, prog, d + 1),
             _ -> false
         }
     }
@@ -9105,7 +9182,7 @@ requires item_s < item_e, item_e <= src.length terminates? {
     }
 }
 
-machine mark_ok_range(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, fid: u64, old_imp: u64, old_decl: u64) -> bool
+machine mark_ok_range(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, fid: u64, old_imp: u64, old_decl: u64, has_whole_ts: bool) -> bool
 requires old_imp < 128, old_decl < 512 terminates? {
     tag_file_entries(prog, fid, old_imp, old_decl);
     transition check_dup_file_imports(src, prog, old_imp)
@@ -9116,7 +9193,7 @@ requires old_imp < 128, old_decl < 512 terminates? {
         && resolve_proof_decls(src, prog)
         && resolve_domains(src, prog)
         && validate_conformances(src, prog)
-        && resolve_termination(src, ts, prog)
+        && resolve_termination(src, ts, prog, has_whole_ts)
         && resolve_m16_decls(src, prog)
     {
         true -> { prog.ok = true; true },
@@ -9192,7 +9269,7 @@ public machine finish_stream_file_batch(
     transition check_dup_file_imports(src, prog, 0)
         && index_batch_decls(src, prog, 1)
         && resolve_proof_decls(src, prog)
-        && resolve_termination(src, ts, prog)
+        && resolve_termination(src, ts, prog, false)
         && resolve_m16_decls(src, prog)
     {
         true -> { prog.ok = true; true },
@@ -9261,17 +9338,18 @@ public machine scan_file_in_pkg(src: @[u8], pkg_id: u16, is_gen: u8, path_start:
             _ -> {}
         };
         let ok: bool = check_no_carry_tokens(src, ts, prog) && check_m18_retired_tokens(src, ts, prog) && loop_items_stream(src, ts, 1, prog);
-        |lex|::reset_tokens(ts);
-        transition ok {
-            true -> mark_ok_range(src, ts, prog, fid, old_imp, old_decl),
+        let res: bool = match ok {
+            true -> mark_ok_range(src, ts, prog, fid, old_imp, old_decl, old_decl == 0),
             _ -> false
-        }
+        };
+        |lex|::reset_tokens(ts);
+        res
     }
 
     machine run_chunked(src: @[u8], fid: u64, start: u64, end: u64, old_imp: u64, old_decl: u64, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool
     requires end <= src.length, old_imp < 128, old_decl < 512 terminates? {
         transition chunk_loop(src, start, end, ts, prog) {
-            true -> mark_ok_range(src, ts, prog, fid, old_imp, old_decl),
+            true -> mark_ok_range(src, ts, prog, fid, old_imp, old_decl, false),
             _ -> false
         }
     }

@@ -79,7 +79,10 @@ public machine reset_macho64_arm64(img: @mutable MachO64Arm64Image) terminates? 
         img.bytes[i + 52] = 0; img.bytes[i + 53] = 0; img.bytes[i + 54] = 0; img.bytes[i + 55] = 0;
         img.bytes[i + 56] = 0; img.bytes[i + 57] = 0; img.bytes[i + 58] = 0; img.bytes[i + 59] = 0;
         img.bytes[i + 60] = 0; img.bytes[i + 61] = 0; img.bytes[i + 62] = 0; img.bytes[i + 63] = 0;
-        transition { _ -> zero(img, i + 64, lim) }
+        transition i + 64 < lim && i + 64 <= 81856 {
+            true -> step64(img, i + 64, lim),
+            _ -> {}
+        }
     }
 }
 

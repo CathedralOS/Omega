@@ -58,7 +58,10 @@ public machine reset_elf64_arm64(img: @mutable Elf64Arm64Image) terminates? {
         img.bytes[i + 20] = 0; img.bytes[i + 21] = 0; img.bytes[i + 22] = 0; img.bytes[i + 23] = 0;
         img.bytes[i + 24] = 0; img.bytes[i + 25] = 0; img.bytes[i + 26] = 0; img.bytes[i + 27] = 0;
         img.bytes[i + 28] = 0; img.bytes[i + 29] = 0; img.bytes[i + 30] = 0; img.bytes[i + 31] = 0;
-        transition { _ -> zero(img, i + 32, lim) }
+        transition i + 32 < lim && i + 32 <= 65760 {
+            true -> step32(img, i + 32, lim),
+            _ -> {}
+        }
     }
 }
 
