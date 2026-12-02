@@ -314,7 +314,6 @@ impl<'t> Program<'t> {
         };
         // What the formula writes was written in the proposition.
         self.applied_propositions.push(AppliedProposition {
-            argument_owner: scope.owner,
             declaration: Some(relation.symbol),
             arguments: Vec::new(),
         });

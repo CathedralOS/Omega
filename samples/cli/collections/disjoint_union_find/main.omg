@@ -1,4 +1,3 @@
-use {omega}/language/core/foundation.omg as proof;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
@@ -15,26 +14,58 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Expected exit: 0
 
 
-domain u64::Element requires self < 64;
-
 data DisjointSet {
-    parent: [u64 in Element; 64];
+    parent: [u64; 64];
     rank: [u64 in |numeric_policy|::Wrapping; 64];
     components: u64 in |numeric_policy|::Wrapping;
 }
 
-data Node { index: u64 in Element; }
+// Check the initialized prefix without observing any later slot.
+machine singleton_prefix(sets: @DisjointSet, length: u64) -> bool
+requires length <= 64
+terminates by length {
+    transition length > 0 {
+        true -> inspect(sets, length),
+        _ -> (true)
+    }
+    machine inspect(sets: @DisjointSet, length: u64) -> bool
+    requires length > 0 && length <= 64
+    terminates by length {
+        let index: u64 = length - 1;
+        transition sets.parent[index] == index && sets.rank[index] == 0 {
+            true -> singleton_prefix(sets, index),
+            _ -> (false)
+        }
+    }
+}
 
-let singleton_prefix(sets: @DisjointSet, length: u64): |proof|::Type<0> =
-    (node: Node) -> (node.index as -Element) >= length ||
-        ((sets.parent[node.index as -Element] as -Element) == (node.index as -Element) &&
-         (sets.rank[node.index as -Element] as - |numeric_policy|::Wrapping) == 0u64);
-
-let ranked_prefix(sets: @DisjointSet, length: u64): |proof|::Type<0> =
-    (node: Node) -> (node.index as -Element) >= length ||
-        (sets.parent[node.index as -Element] as -Element) == (node.index as -Element) ||
-        (sets.rank[node.index as -Element] as - |numeric_policy|::Wrapping) <
-            (sets.rank[sets.parent[node.index as -Element] as -Element] as - |numeric_policy|::Wrapping);
+// Each parent is in range. Following a non-root edge strictly increases rank.
+machine ranked_prefix(sets: @DisjointSet, length: u64) -> bool
+requires length <= 64
+terminates by length {
+    transition length > 0 {
+        true -> inspect(sets, length),
+        _ -> (true)
+    }
+    machine inspect(sets: @DisjointSet, length: u64) -> bool
+    requires length > 0 && length <= 64
+    terminates by length {
+        let index: u64 = length - 1;
+        let parent: u64 = sets.parent[index];
+        transition parent < 64 {
+            true -> edge(sets, index, parent),
+            _ -> (false)
+        }
+    }
+    machine edge(sets: @DisjointSet, index: u64, parent: u64) -> bool
+    requires index < 64 && parent < 64
+    terminates by index {
+        transition parent == index || sets.rank[index] < sets.rank[parent] {
+            true -> ranked_prefix(sets, index),
+            _ -> (false)
+        }
+    }
+}
 
 data Main {
     sets: DisjointSet;
@@ -60,7 +91,7 @@ ensures ranked_prefix(sets, 64u64) {
     ensures ranked_prefix(sets, 64u64)
     terminates by (index, 64) -> Nat::BoundedDistance
     requires index < 64 {
-        sets.parent[index] = index as +Element;
+        sets.parent[index] = index;
         sets.rank[index] = 0 as + |numeric_policy|::Wrapping;
         transition { _ -> loop_init(sets, index + 1) }
     }
@@ -73,7 +104,7 @@ requires element < 64
 requires ranked_prefix(sets, 64u64)
 ensures ranked_prefix(sets, 64u64)
 ensures result < 64
-ensures (sets.parent[result] as -Element) == result
+ensures sets.parent[result] == result
 {
     transition { _ -> chase(sets, element, element) }
 
@@ -83,7 +114,7 @@ ensures (sets.parent[result] as -Element) == result
     requires ranked_prefix(sets, 64u64)
     ensures ranked_prefix(sets, 64u64)
     ensures result < 64 {
-        let next: u64 = sets.parent[cursor] as -Element;
+        let next: u64 = sets.parent[cursor];
         transition next == cursor {
             true -> compress(sets, element, cursor),
             _ -> step(sets, element, cursor, next)
@@ -94,7 +125,7 @@ ensures (sets.parent[result] as -Element) == result
     requires element < 64 && cursor < 64
     terminates by (sets.rank[cursor] as - |numeric_policy|::Wrapping, 18446744073709551615u64) -> Nat::BoundedDistance
     requires ranked_prefix(sets, 64u64)
-    requires next == (sets.parent[cursor] as -Element) && next != cursor
+    requires next == sets.parent[cursor] && next != cursor
     ensures ranked_prefix(sets, 64u64)
     ensures result < 64 {
         transition next < 64 {
@@ -121,8 +152,8 @@ ensures (sets.parent[result] as -Element) == result
     requires ranked_prefix(sets, 64u64)
     ensures ranked_prefix(sets, 64u64)
     ensures result < 64 {
-        let next: u64 = sets.parent[cursor] as -Element;
-        sets.parent[cursor] = root as +Element;
+        let next: u64 = sets.parent[cursor];
+        sets.parent[cursor] = root;
         transition next < 64 {
             true -> compress(sets, next, root),
             _ -> done(root)
@@ -166,7 +197,7 @@ requires left < 64 && right < 64
     machine attach_left(sets: @mutable DisjointSet, root_left: u64, root_right: u64) -> bool
     requires root_left < 64 && root_right < 64
     {
-        sets.parent[root_left] = root_right as +Element;
+        sets.parent[root_left] = root_right;
         true
     }
 
@@ -179,7 +210,7 @@ requires left < 64 && right < 64
     ) -> bool
     requires root_left < 64 && root_right < 64
     {
-        sets.parent[root_right] = root_left as +Element;
+        sets.parent[root_right] = root_left;
         transition rank_left == rank_right {
             true -> bump_rank(sets, root_left, rank_left),
             _ -> merged()

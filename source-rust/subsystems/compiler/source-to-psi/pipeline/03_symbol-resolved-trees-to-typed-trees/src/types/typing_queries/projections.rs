@@ -150,35 +150,6 @@ pub(crate) fn declared_callable_value_type(
             .then_some(constant.declared_type)
             .ok_or_else(|| crate::unavailable_judgment("constant's declared type"));
     }
-    if program.symbols.get(owner).kind == SymbolKind::MathematicalDefinition {
-        use crate::source_state::mathematical::{MathematicalBody, MathematicalType};
-
-        let definition = program
-            .mathematical_definitions()
-            .iter()
-            .find(|definition| definition.symbol == owner)
-            .ok_or_else(|| crate::unavailable_judgment("mathematical definition"))?;
-        let arrow_binders = match definition.body {
-            MathematicalBody::DependentArrow { binders, .. } => binders,
-            _ => Default::default(),
-        };
-        return declared_projection_type(program, target, |path| {
-            let binder = path.resolved_symbol();
-            let parameter = program
-                .mathematical_parameters(definition.parameters)
-                .iter()
-                .chain(program.mathematical_parameters(arrow_binders))
-                .find(|parameter| Some(parameter.symbol) == binder)
-                .ok_or_else(|| crate::unavailable_judgment("mathematical value binder"))?;
-            let MathematicalType::Ordinary(reference) = program.mathematical_type(parameter.ty)
-            else {
-                return Err(crate::unavailable_judgment(
-                    "ordinary mathematical value type",
-                ));
-            };
-            Ok(*reference)
-        });
-    }
     let states = program
         .machine_by_symbol(owner)
         .map(|machine| program.machine_states(machine));

@@ -589,7 +589,6 @@ impl<'t> Program<'t> {
         // Each `let` stands for its value from here on, the way a named
         // proposition's parameter stands for its argument.
         self.applied_propositions.push(AppliedProposition {
-            argument_owner: scope.owner,
             declaration: None,
             arguments: Vec::new(),
         });

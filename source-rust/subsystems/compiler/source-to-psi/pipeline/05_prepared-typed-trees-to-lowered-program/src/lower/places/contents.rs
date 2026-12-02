@@ -72,13 +72,11 @@ impl Observation {
     /// needs neither substitutions nor evidence about the current owner.
     fn in_clause(clause: &Proposition) -> Vec<Self> {
         let mut leaves = Vec::new();
-        clause.visit_scoped_scalar_terms(|term, bound| match term {
+        clause.visit_scalar_terms(|term| match term {
             ScalarTerm::BooleanField { root, path, .. }
             | ScalarTerm::IntegerField { root, path, .. }
             | ScalarTerm::IeeeFloatField { root, path, .. }
-            | ScalarTerm::ViewExtent { root, path, .. }
-                if !bound.contains(root) =>
-            {
+            | ScalarTerm::ViewExtent { root, path, .. } => {
                 leaves.push(Self {
                     root: *root,
                     path: path.clone(),
@@ -90,7 +88,7 @@ impl Observation {
                 root,
                 path,
                 scalar_type,
-            } if !bound.contains(root) => {
+            } => {
                 use semantic_vocabulary::{IntegerValue, ScalarReadProjection as Read};
                 let mut canonical = Vec::with_capacity(path.len());
                 let mut extent = false;
@@ -1575,29 +1573,6 @@ mod tests {
             found,
             roots.map(|root| (root, false, ScalarType::IeeeFloat(format)))
         );
-    }
-
-    #[test]
-    fn only_free_observations_name_input_storage() {
-        let binder = PlaceId::new(2).unwrap();
-        let input = PlaceId::new(1).unwrap();
-        let fields = Proposition::Equal(
-            ScalarTerm::boolean_field_path(binder, vec![]),
-            ScalarTerm::boolean_field_path(input, vec![]),
-        );
-        let clause = Proposition::Conjunction(vec![
-            Proposition::Universal {
-                carrier: StructuralTypeId::new(1).unwrap(),
-                binder,
-                body: Box::new(fields.clone()),
-            },
-            fields,
-        ]);
-        let roots: Vec<_> = Observation::in_clause(&clause)
-            .into_iter()
-            .map(|observation| observation.root)
-            .collect();
-        assert_eq!(roots, [input, binder, input]);
     }
 
     #[test]

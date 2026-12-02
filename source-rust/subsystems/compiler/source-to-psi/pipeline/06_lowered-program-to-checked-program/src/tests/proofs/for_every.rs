@@ -196,28 +196,3 @@ ensures doubles_fixed(m)
     };
     assert_eq!(law.machine, "concludes_every");
 }
-
-#[test]
-fn a_quantified_index_reads_the_callers_table_and_limit() {
-    const SOURCE: &str = r"
-use {omega}/language/core/foundation.omg as proof;
-data Table { cells: [u64; 2]; }
-data Node requires value < 2 { value: u64; }
-let bounded(table: @Table, limit: u64): |proof|::Type<0> =
-    (node: Node) -> table.cells[node.value] < limit;
-
-machine preserve(table: @Table, limit: u64)
-requires bounded(table, limit)
-ensures bounded(table, limit)
-{}
-";
-    let verdicts = judged(SOURCE);
-    assert!(!verdicts.is_empty());
-    judged_laws(&verdicts);
-
-    let unbounded = judged(&SOURCE.replace("requires value < 2", ""));
-    assert!(unbounded.iter().any(|verdict| {
-        matches!(verdict, RouteVerdict::Rejected { violations, .. }
-            if violations.iter().any(|row| row.statement.contains("index is not proved within its collection extent")))
-    }), "{unbounded:?}");
-}

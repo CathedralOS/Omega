@@ -80,16 +80,6 @@ pub fn bind_fixed_read<B: ClauseBindings + ?Sized>(
 /// the value a data type's `requires` is about.
 pub trait ClauseBindings {
     type Error: From<&'static str>;
-    /// Enter and leave a logical place while substituting the quantified body.
-    fn enter_binder(
-        &mut self,
-        _binder: PlaceId,
-        _carrier: semantic_vocabulary::StructuralTypeId,
-    ) -> Result<(), Self::Error> {
-        Ok(())
-    }
-    fn leave_binder(&mut self) {}
-
     /// The immutable input that supplied this whole value at the call.
     fn whole_input(&mut self, _root: PlaceId) -> Result<PlaceId, Self::Error> {
         Err(Self::Error::from("no whole-value input correspondence"))
@@ -447,16 +437,15 @@ pub fn substitute_clause_with_computation_names<Error: From<&'static str>>(
             carrier,
             binder,
             body,
-        } => {
-            bindings.enter_binder(*binder, *carrier)?;
-            let body = substitute_clause_with_computation_names(body, bindings, computation_names);
-            bindings.leave_binder();
-            Proposition::Universal {
-                carrier: *carrier,
-                binder: *binder,
-                body: Box::new(body?),
-            }
-        }
+        } => Proposition::Universal {
+            carrier: *carrier,
+            binder: *binder,
+            body: Box::new(substitute_clause_with_computation_names(
+                body,
+                bindings,
+                computation_names,
+            )?),
+        },
         Proposition::PortWritten { port, byte } => Proposition::PortWritten {
             port: bound_term(port, bindings, computation_names)?,
             byte: bound_term(byte, bindings, computation_names)?,

@@ -497,7 +497,6 @@ impl Program<'_> {
             ));
         }
         self.applied_propositions.push(AppliedProposition {
-            argument_owner: scope.owner,
             declaration: Some(definition.symbol),
             arguments: parameters
                 .iter()
