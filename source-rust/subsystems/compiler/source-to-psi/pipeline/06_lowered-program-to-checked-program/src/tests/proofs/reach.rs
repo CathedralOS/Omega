@@ -86,17 +86,25 @@ fn an_exclusive_or_of_an_operand_fixed_by_its_bounds_is_evaluated() {
 }
 
 #[test]
-fn a_goal_on_a_quotient_by_a_value_is_incomplete_and_by_a_literal_rejects() {
-    // 29 - 59 / d with d in 2..=3 is safe, and the rules know only that the
-    // quotient is at most its dividend: they do not use what is known of `d`.
-    let mut by_value = headroom_of(29, Strict::Divide, slot(1, u32_type()));
-    by_value.requires = vec![
-        at_most(1, 59),
-        at_most(2, 3),
-        at_least(1, 59),
-        at_least(2, 2),
-    ];
-    incomplete(lower(vec![by_value]).unwrap());
+fn a_goal_on_a_quotient_by_a_ranged_positive_divisor_is_decided_and_by_a_literal_rejects() {
+    // 59 / d with d in 2..=3 has four-corner interval [19, 29]:
+    // 29 - 59 / d is proved safe; 28 - 59 / d underflows at d = 2 and rejects.
+    let ranged = |limit: u128| {
+        let mut machine = headroom_of(limit, Strict::Divide, slot(1, u32_type()));
+        machine.requires = vec![
+            at_most(1, 59),
+            at_most(2, 3),
+            at_least(1, 59),
+            at_least(2, 2),
+        ];
+        machine
+    };
+    assert!(matches!(
+        judge(Ok(lower(vec![ranged(29)]).unwrap())).unwrap(),
+        RouteVerdict::Accepted(_)
+    ));
+    let unproved = no_derivation(lower(vec![ranged(28)]).unwrap());
+    assert!(unproved.iter().all(|row| safety(&row.kind)));
     // 2 - 59 / 2 underflows, and the rules bound a quotient by a literal
     // exactly: the failure is the program's.
     let underflow = Machine {
@@ -347,5 +355,165 @@ machine build_entry() {{
             );
         }
         verdict => panic!("expected rejection with NoDerivation, got {verdict:?}"),
+    }
+}
+
+#[test]
+fn signed_nonnegative_remainder_by_ranged_positive_divisor_reaches_its_verdict() {
+    use crate::tests::build_purpose::judge_build;
+
+    let program = |limit: i8| {
+        format!(
+            r#"
+machine rem_helper(d: i8, s: i8) -> i8
+requires d >= 0i8 && d <= 100i8 && s >= 16i8 && s <= 17i8
+ensures result >= 0i8 && result <= 16i8
+{{
+    d % s
+}}
+
+machine verify_rem(rem: i8) -> i8
+requires rem >= 0i8 && rem <= {limit}i8
+{{
+    rem
+}}
+
+machine exercise(d: i8, s: i8) -> i8
+requires d >= 0i8 && d <= 100i8 && s >= 16i8 && s <= 17i8
+{{
+    let rem: i8 = rem_helper(d, s);
+    verify_rem(rem)
+}}
+
+machine build_entry() {{
+    let _diff: i8 = exercise(43i8, 16i8);
+}}
+"#
+        )
+    };
+    // 0 <= d <= 100, 16 <= s <= 17 => 0 <= d % s <= 16: 16 - rem is safe;
+    // 15 - rem can underflow for d = 16, s = 17 and must reject with NoDerivation.
+    assert!(matches!(
+        judge_build(&program(16)).unwrap(),
+        RouteVerdict::Accepted(_)
+    ));
+    match judge_build(&program(15)).unwrap() {
+        RouteVerdict::Rejected { unproved, .. } => {
+            assert!(
+                unproved
+                    .iter()
+                    .any(|row| row.cause == UnprovedCause::NoDerivation),
+                "{unproved:?}"
+            );
+        }
+        verdict => panic!("expected rejection with NoDerivation, got {verdict:?}"),
+    }
+}
+
+#[test]
+fn unsigned_remainder_by_ranged_positive_divisor_reaches_its_verdict() {
+    use crate::tests::build_purpose::judge_build;
+
+    let program = |limit: u32| {
+        format!(
+            r#"
+machine compute_rem(d: u32, s: u32) -> u32
+requires s >= 16u32 && s <= 17u32
+ensures result <= 16u32
+{{
+    d % s
+}}
+
+machine exercise(d: u32, s: u32) -> u32
+requires s >= 16u32 && s <= 17u32
+{{
+    let rem: u32 = compute_rem(d, s);
+    {limit}u32 - rem
+}}
+
+machine build_entry() {{
+    let _diff: u32 = exercise(43u32, 16u32);
+}}
+"#
+        )
+    };
+    assert!(matches!(
+        judge_build(&program(16)).unwrap(),
+        RouteVerdict::Accepted(_)
+    ));
+    match judge_build(&program(15)).unwrap() {
+        RouteVerdict::Rejected { unproved, .. } => {
+            assert!(
+                unproved
+                    .iter()
+                    .any(|row| row.cause == UnprovedCause::NoDerivation && safety(&row.kind)),
+                "{unproved:?}"
+            );
+        }
+        verdict => panic!("expected rejection with NoDerivation, got {verdict:?}"),
+    }
+}
+
+#[test]
+fn two_variable_policy_arithmetic_through_requalification_reaches_its_verdict() {
+    use crate::tests::build_purpose::judge_build;
+
+    let program = |policy: &str, op: &str, lhs_hi: u64, rhs_lo: u64, rhs_hi: u64, max: u64| {
+        format!(
+            r#"
+use {{omega}}/language/core/numeric_policy/numeric_policy.omg;
+
+machine compute(lhs: u64, rhs: u64) -> u64
+requires lhs >= 80u64 && lhs <= {lhs_hi}u64 && rhs >= {rhs_lo}u64 && rhs <= {rhs_hi}u64
+ensures result <= {max}u64
+{{
+    let a: u64 in |numeric_policy|::{policy} = lhs as + |numeric_policy|::{policy};
+    let b: u64 in |numeric_policy|::{policy} = rhs as + |numeric_policy|::{policy};
+    let out: u64 in |numeric_policy|::{policy} = a {op} b;
+    out as - |numeric_policy|::{policy}
+}}
+
+machine build_entry() {{
+    let _v: u64 = compute(80u64, {rhs_lo}u64);
+}}
+"#
+        )
+    };
+    // Wrapping and saturating subtraction: [80..=120] - [20..=40] = [40..=100];
+    // widening lhs_hi to 121 violates `result <= 100` at the mixed corner (121, 20).
+    for policy in ["Wrapping", "Saturating"] {
+        let verdict = judge_build(&program(policy, "-", 120, 20, 40, 100)).unwrap();
+        assert!(
+            matches!(verdict, RouteVerdict::Accepted(_)),
+            "{policy} sub positive should accept, got {verdict:?}"
+        );
+        match judge_build(&program(policy, "-", 121, 20, 40, 100)).unwrap() {
+            RouteVerdict::Rejected { unproved, .. } => {
+                assert!(
+                    unproved
+                        .iter()
+                        .any(|row| row.cause == UnprovedCause::NoDerivation),
+                    "{policy} sub negative: {unproved:?}"
+                );
+            }
+            verdict => panic!("{policy} sub negative expected Rejected, got {verdict:?}"),
+        }
+    }
+    // Saturating addition: [80..=100] + [10..=20] = [90..=120];
+    // widening lhs_hi to 101 violates `result <= 120`.
+    assert!(matches!(
+        judge_build(&program("Saturating", "+", 100, 10, 20, 120)).unwrap(),
+        RouteVerdict::Accepted(_)
+    ));
+    match judge_build(&program("Saturating", "+", 101, 10, 20, 120)).unwrap() {
+        RouteVerdict::Rejected { unproved, .. } => {
+            assert!(
+                unproved
+                    .iter()
+                    .any(|row| row.cause == UnprovedCause::NoDerivation),
+                "{unproved:?}"
+            );
+        }
+        verdict => panic!("Saturating add negative expected Rejected, got {verdict:?}"),
     }
 }

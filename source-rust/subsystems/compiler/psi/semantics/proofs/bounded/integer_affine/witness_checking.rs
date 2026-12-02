@@ -49,6 +49,11 @@ pub(crate) enum CheckedIntegerEndpointStep {
     CorrelatedSubtractUpper,
     CorrelatedUnsignedSubtract,
     CorrelatedUnsignedRemainder,
+    /// A signed exact remainder rooted at its positive divisor, requiring
+    /// `0 <= dividend && 0 < divisor` to conclude `result < divisor`.
+    CorrelatedSignedRemainder {
+        dividend: ScalarTerm,
+    },
     /// An exact remainder by `divisor`, a value no literal fixes, rooted
     /// at its dividend (`remainder::check_dividend_witness`).
     RemainderWithinDividend {
@@ -153,6 +158,11 @@ fn identity_ring_target(target: &ScalarTerm, root: &ScalarTerm) -> Option<Intege
             scalar_type,
             left,
             right,
+        }
+        | ScalarTerm::SaturatingIntegerMultiply {
+            scalar_type,
+            left,
+            right,
         } if left.as_ref() == root || right.as_ref() == root => (*scalar_type, left, right),
         ScalarTerm::ExactIntegerAdd {
             scalar_type,
@@ -164,6 +174,39 @@ fn identity_ring_target(target: &ScalarTerm, root: &ScalarTerm) -> Option<Intege
             left,
             right,
         } if left.as_ref() == root => (*scalar_type, left, right),
+        // Two-variable policy add/subtract and exact division use the direct
+        // multi-bound routes; a literal second operand stays on the single-step
+        // endpoint chain.
+        ScalarTerm::WrappingIntegerAdd {
+            scalar_type,
+            left,
+            right,
+        }
+        | ScalarTerm::SaturatingIntegerAdd {
+            scalar_type,
+            left,
+            right,
+        }
+        | ScalarTerm::WrappingIntegerSubtract {
+            scalar_type,
+            left,
+            right,
+        }
+        | ScalarTerm::SaturatingIntegerSubtract {
+            scalar_type,
+            left,
+            right,
+        }
+        | ScalarTerm::ExactIntegerDivide {
+            scalar_type,
+            left,
+            right,
+        } if left.as_ref() == root
+            && matches!(left.as_ref(), ScalarTerm::Value { .. })
+            && matches!(right.as_ref(), ScalarTerm::Value { .. }) =>
+        {
+            (*scalar_type, left, right)
+        }
         _ => return None,
     };
     (integer_type.is_computational()

@@ -136,6 +136,7 @@ pub fn integer_affine_truth_bounds(
             | CheckedIntegerEndpointStep::CorrelatedSubtractUpper
             | CheckedIntegerEndpointStep::CorrelatedUnsignedSubtract
             | CheckedIntegerEndpointStep::CorrelatedUnsignedRemainder
+            | CheckedIntegerEndpointStep::CorrelatedSignedRemainder { .. }
             | CheckedIntegerEndpointStep::RemainderWithinDividend { .. }
             | CheckedIntegerEndpointStep::QuotientAtMostDividend { .. }
             | CheckedIntegerEndpointStep::CorrelatedMultiplyMinimum
