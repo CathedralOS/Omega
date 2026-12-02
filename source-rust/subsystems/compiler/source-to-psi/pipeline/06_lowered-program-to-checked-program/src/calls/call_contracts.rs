@@ -546,7 +546,16 @@ fn provider_forwards_result_memberships(
                 .declaration
                 .as_ref()
                 .map(|callable| &callable.source.state),
-        );
+        ) || boundary
+            .declaration
+            .as_ref()
+            .and_then(|callable| callable.source.specialization.as_ref())
+            .is_some_and(|spec| {
+                domain.authorizes_boundary_requirement(
+                    spec.template_callable,
+                    Some(&spec.template),
+                )
+            });
         let prerequisites = domain.missing_membership_requirements(
             &module.types.structural_domains,
             &result.qualifications,

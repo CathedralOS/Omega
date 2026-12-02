@@ -156,7 +156,10 @@ pub(crate) fn prepare_witness<'source>(
         parallel_machines,
         scope,
     )?;
-    if let Some((owner, signature)) = typed.trait_machine_signature(requirement)
+    let requirement_template = typed
+        .closed_requirement_application(requirement)
+        .map_or(requirement, |closed| closed.template);
+    if let Some((owner, signature)) = typed.trait_machine_signature(requirement_template)
         && owner.is_boundary
     {
         if signature.service_reach_is_installation_bound {
@@ -171,7 +174,7 @@ pub(crate) fn prepare_witness<'source>(
             let mut identities =
                 std::mem::take(&mut prepared.program.module.identities).into_builder();
             if let Ok(declaration) =
-                crate::declare::nominal(typed, &sources, requirement, &mut identities)
+                crate::declare::nominal(typed, &sources, requirement_template, &mut identities)
             {
                 let requirement_identity = identities.intern(&callable);
                 prepared.program.witnessed_boundary_requirement = Some((
