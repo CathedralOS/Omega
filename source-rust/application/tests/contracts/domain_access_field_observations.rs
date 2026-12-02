@@ -553,6 +553,27 @@ fn resident_access_lifecycle_and_extent_views_agree_natively_and_in_psi() {
     assert_resident_lifecycle(RESIDENT_LIFECYCLE_MAIN);
 }
 
+fn resident_scalar_transfer() -> String {
+    RESIDENT_LIFECYCLE_MAIN
+        .replace(
+            "field(Word::value),\n            |layout|::FieldAccess::Stable { read: true, take: false, write: true, swap: false",
+            "field(Word::value),\n            |layout|::FieldAccess::Stable { read: true, take: true, write: true, swap: true",
+        )
+        .replace(
+            "let before: u64 = view.value;\n        view.value = 29u64;",
+            r#"let before: u64 = |layout|::take::<|layout|::Accessor<u64>, u64>(@mutable view.value);
+        view.value = 29u64;
+        let displaced: u64 = |layout|::swap::<|layout|::Accessor<u64>, u64>(@mutable view.value, 43u64);
+        view.prefix = displaced;"#,
+        )
+        .replace("value.value == 29 && value.prefix == 101", "value.value == 43 && value.prefix == 29")
+}
+
+#[test]
+fn resident_scalar_take_refill_and_swap_return_the_installed_content() {
+    assert_resident_lifecycle(&resident_scalar_transfer());
+}
+
 #[test]
 fn placed_stable_transfers_preserve_independent_resident_scalar_access() {
     let source = RESIDENT_LIFECYCLE_MAIN
