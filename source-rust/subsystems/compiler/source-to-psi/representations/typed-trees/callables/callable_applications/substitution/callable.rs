@@ -282,8 +282,18 @@ impl CallableApplication {
                 } else {
                     (region, false)
                 };
-            if !substituted {
-                region.declaration = self.symbol(region.declaration);
+            // Execution copies in `declaration_symbols` keep their template as
+            // their lifetime declaration owner; only explicit symbol rebindings
+            // in `self.symbols` (such as a fresh runtime callable contract)
+            // mint a new lifetime declaration owner.
+            if !substituted
+                && let Some((_, replacement)) = self
+                    .symbols
+                    .iter()
+                    .rev()
+                    .find(|(symbol, _)| *symbol == region.declaration)
+            {
+                region.declaration = *replacement;
             }
             if let Some(name) =
                 crate::source_state::type_identity::lifetime_parameter_name(program, region)
