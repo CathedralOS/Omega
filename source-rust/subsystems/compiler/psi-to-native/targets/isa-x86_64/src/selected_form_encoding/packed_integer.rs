@@ -8,6 +8,8 @@ use super::{
 use selected_instructions::PackedShuffleFastPattern as Fast;
 use x86_64_encoding::packed_integer::Instruction as Insn;
 
+mod width_changes;
+
 struct PackedSpec {
     instructions: Vec<Insn>,
     reads: Vec<RegisterViewId>,
@@ -85,6 +87,40 @@ fn mem_spec(
         memory,
         trap: Trap::MayArchitecturalFaultV1,
     }
+}
+
+// PSHUFB clears selectors with bit 7 set. Broadcast the threshold 15 and
+// set that bit for signed selectors 16..127 to match the portable lookup.
+fn table_selectors(dst: u8, indices: u8) -> [Insn; 6] {
+    let pack = Insn::Vpackuswb {
+        destination_xmm: dst,
+        left_xmm: dst,
+        right_xmm: dst,
+    };
+    [
+        Insn::Vpcmpeqb {
+            destination_xmm: dst,
+            left_xmm: indices,
+            right_xmm: indices,
+        },
+        Insn::VpsrldImm {
+            destination_xmm: dst,
+            source_xmm: dst,
+            count: 28,
+        },
+        pack,
+        pack,
+        Insn::Vpcmpgtb {
+            destination_xmm: dst,
+            left_xmm: indices,
+            right_xmm: dst,
+        },
+        Insn::Vpor {
+            destination_xmm: dst,
+            left_xmm: indices,
+            right_xmm: dst,
+        },
+    ]
 }
 
 fn fast_shuffle_mem(pattern: Fast) -> Vec<Insn> {
@@ -430,6 +466,75 @@ fn spec(
                 XMM01,
                 BINARY_MEM,
             ))
+        }
+        Kind::PackedWidenI16x4ToI32x4
+        | Kind::PackedWidenLowI16x8ToI32x4
+        | Kind::PackedWidenHighI16x8ToI32x4
+        | Kind::PackedWidenDupU8x4ToI16x8
+        | Kind::PackedNarrowI32x4ToI16x4Saturating
+        | Kind::PackedPackI32x4PairToI16x8Saturating
+        | Kind::PackedNarrowPairI16x8ToU8x16Saturating
+        | Kind::PackedRoundingShiftRightArithmeticI32x4 { .. } => {
+            width_changes::memory(physical, kind, alternative, operands)
+        }
+        Kind::PackedWidenI16x4ToI32x4Reg
+        | Kind::PackedWidenLowI16x8ToI32x4Reg
+        | Kind::PackedWidenHighI16x8ToI32x4Reg
+        | Kind::PackedWidenDupU8x4ToI16x8Reg
+        | Kind::PackedNarrowI32x4ToI16x4SaturatingReg
+        | Kind::PackedPackI32x4PairToI16x8SaturatingReg
+        | Kind::PackedNarrowPairI16x8ToU8x16SaturatingReg
+        | Kind::PackedRoundingShiftRightArithmeticI32x4Reg { .. } => {
+            width_changes::register(physical, kind, alternative, operands)
+        }
+        Kind::PackedTblU8x16 => {
+            let [table, indices, dst] =
+                loop_regs::<3>(physical, alternative, Family::PackedTblU8x16, operands, 3)?;
+            let mut instructions = vec![Insn::VmovdquLoad {
+                destination_xmm: 1,
+                base: indices,
+                disp: 0,
+            }];
+            instructions.extend(table_selectors(0, 1));
+            instructions.extend([
+                Insn::VmovdquLoad {
+                    destination_xmm: 1,
+                    base: table,
+                    disp: 0,
+                },
+                Insn::Vpshufb {
+                    destination_xmm: 0,
+                    left_xmm: 1,
+                    right_xmm: 0,
+                },
+                Insn::VmovdquStore {
+                    base: dst,
+                    disp: 0,
+                    source_xmm: 0,
+                },
+            ]);
+            Ok(mem_spec(instructions, operands, XMM01, BINARY_MEM))
+        }
+        Kind::PackedTblU8x16Reg => {
+            check_alt(physical, alternative, Family::PackedTblU8x16Reg)?;
+            let &[table, indices, result] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let (table, indices, result) = (
+                resolve_xmm(physical, table)?,
+                resolve_xmm(physical, indices)?,
+                resolve_xmm(physical, result)?,
+            );
+            if result == table || result == indices {
+                return Err(Error::EncodedFormMismatch);
+            }
+            let mut instructions = Vec::from(table_selectors(result, indices));
+            instructions.push(Insn::Vpshufb {
+                destination_xmm: result,
+                left_xmm: table,
+                right_xmm: result,
+            });
+            Ok(pure_spec(instructions, operands, 2))
         }
         Kind::PackedMovemaskU8x16 => {
             let [src, dst, scratch] = loop_regs::<3>(

@@ -185,6 +185,15 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedSubF32x4
             | SelectedInstructionKind::PackedMulF32x4
             | SelectedInstructionKind::PackedFmaF32x4
+            | SelectedInstructionKind::PackedWidenI16x4ToI32x4
+            | SelectedInstructionKind::PackedWidenLowI16x8ToI32x4
+            | SelectedInstructionKind::PackedWidenHighI16x8ToI32x4
+            | SelectedInstructionKind::PackedWidenDupU8x4ToI16x8
+            | SelectedInstructionKind::PackedNarrowI32x4ToI16x4Saturating
+            | SelectedInstructionKind::PackedPackI32x4PairToI16x8Saturating
+            | SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16Saturating
+            | SelectedInstructionKind::PackedRoundingShiftRightArithmeticI32x4 { .. }
+            | SelectedInstructionKind::PackedTblU8x16
             | SelectedInstructionKind::PackedCmpEqU8x16
             | SelectedInstructionKind::PackedCmpGtI8x16
             | SelectedInstructionKind::PackedBitAndU8x16
@@ -206,6 +215,15 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedSubF32x4Reg
             | SelectedInstructionKind::PackedMulF32x4Reg
             | SelectedInstructionKind::PackedFmaF32x4Reg
+            | SelectedInstructionKind::PackedWidenI16x4ToI32x4Reg
+            | SelectedInstructionKind::PackedWidenLowI16x8ToI32x4Reg
+            | SelectedInstructionKind::PackedWidenHighI16x8ToI32x4Reg
+            | SelectedInstructionKind::PackedWidenDupU8x4ToI16x8Reg
+            | SelectedInstructionKind::PackedNarrowI32x4ToI16x4SaturatingReg
+            | SelectedInstructionKind::PackedPackI32x4PairToI16x8SaturatingReg
+            | SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16SaturatingReg
+            | SelectedInstructionKind::PackedRoundingShiftRightArithmeticI32x4Reg { .. }
+            | SelectedInstructionKind::PackedTblU8x16Reg
             | SelectedInstructionKind::PackedCmpEqU8x16Reg
             | SelectedInstructionKind::PackedCmpGtI8x16Reg
             | SelectedInstructionKind::PackedBitAndU8x16Reg

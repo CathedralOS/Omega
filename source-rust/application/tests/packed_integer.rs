@@ -895,3 +895,95 @@ public machine main() crashes? Trap {{
         }
     }
 }
+
+#[test]
+fn byte_table_lookup_clears_every_out_of_range_class() {
+    assert_silent_return_under_each_selection(
+        r#"
+use {system}/simd/simd.omg as simd;
+use {system}/simd/u8x16.omg as u8x16;
+
+public machine main() crashes? Trap {
+    let table: [u8; 16] = [3u8, 20u8, 37u8, 54u8, 71u8, 88u8, 105u8, 122u8, 139u8, 156u8, 173u8, 190u8, 207u8, 224u8, 241u8, 2u8];
+    let indices: [u8; 16] = [0u8, 15u8, 16u8, 17u8, 31u8, 32u8, 63u8, 64u8, 127u8, 128u8, 129u8, 239u8, 240u8, 255u8, 9u8, 1u8];
+    let values: |simd|::Lanes<u8, 16> = |u8x16|::load(@table);
+    let selectors: |simd|::Lanes<u8, 16> = |u8x16|::load(@indices);
+    let result: |simd|::Lanes<u8, 16> = |u8x16|::shuffle_bytes(@values, @selectors);
+    let mutable out: [u8; 16];
+    |u8x16|::store(@mutable out, @result);
+    transition out[0] == 3u8 && out[1] == 2u8 && out[2] == 0u8 && out[3] == 0u8 &&
+               out[4] == 0u8 && out[5] == 0u8 && out[6] == 0u8 && out[7] == 0u8 &&
+               out[8] == 0u8 && out[9] == 0u8 && out[10] == 0u8 && out[11] == 0u8 &&
+               out[12] == 0u8 && out[13] == 0u8 && out[14] == 156u8 && out[15] == 20u8 {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#,
+    );
+}
+
+#[test]
+fn signed_width_changes_match_scalar_lanes() {
+    let mut source = String::from(
+        r#"
+use {system}/simd/simd.omg as simd;
+use {system}/simd/i16x8.omg as words;
+use {system}/simd/u32x4.omg as dwords;
+
+public machine main() crashes? Trap {
+    let short: [i16; 4] = [-32768i16, -1i16, 0i16, 32767i16];
+    let octets: [u8; 4] = [0u8, 127u8, 128u8, 255u8];
+    let a: |simd|::Lanes<i32, 4> = |simd|::Lanes { values: [-2147483648i32, -3i32, 3i32, 2147483647i32] };
+    let b: |simd|::Lanes<i32, 4> = |simd|::Lanes { values: [-32769i32, -32768i32, 32767i32, 32768i32] };
+    let wide: |simd|::Lanes<i32, 4> = |dwords|::widen_i16x4(@short);
+    let dup: |simd|::Lanes<i16, 8> = |words|::widen_dup_u8x4(@octets);
+    let pair: |simd|::Lanes<i16, 8> = |dwords|::pack_i32x4_pair_to_i16x8(@a, @b);
+    let low: |simd|::Lanes<i32, 4> = |dwords|::widen_low_i16x8(@pair);
+    let high: |simd|::Lanes<i32, 4> = |dwords|::widen_high_i16x8(@pair);
+    let narrow: [i16; 4] = |dwords|::saturating_narrow_i16x4(@b);
+    let bytes: |simd|::Lanes<u8, 16> = |words|::saturating_narrow_pair_u8x16(@pair, @dup);
+"#,
+    );
+    let a = [i32::MIN, -3, 3, i32::MAX];
+    let b = [-32769i32, -32768, 32767, 32768];
+    let signed = |x: i32| x.clamp(i16::MIN.into(), i16::MAX.into());
+    let pair: Vec<_> = a.into_iter().chain(b).map(signed).collect();
+    let dup = [0, 127, 128, 255]
+        .into_iter()
+        .flat_map(|x| [x, x])
+        .collect::<Vec<_>>();
+    let mut checks = Vec::new();
+    let mut check = |name: &str, ty: &str, lanes: &[i32]| {
+        for (i, value) in lanes.iter().enumerate() {
+            checks.push(format!("{name}[{i}] == {value}{ty}"));
+        }
+    };
+    check("wide.values", "i32", &[-32768, -1, 0, 32767]);
+    check("dup.values", "i16", &dup);
+    check("pair.values", "i16", &pair);
+    check("low.values", "i32", &pair[..4]);
+    check("high.values", "i32", &pair[4..]);
+    check("narrow", "i16", &b.map(signed));
+    let bytes: Vec<_> = pair.iter().chain(&dup).map(|&x| x.clamp(0, 255)).collect();
+    check("bytes.values", "u8", &bytes);
+    for shift in [0, 1, 15, 31] {
+        source.push_str(&format!("    let r{shift}: |simd|::Lanes<i32, 4> = |dwords|::rounding_shift_right_arithmetic_i32x4::<{shift}u64>(@a);\n"));
+        let rounded = a.map(|x| {
+            if shift == 0 {
+                x
+            } else {
+                ((i64::from(x) + (1i64 << (shift - 1))) >> shift) as i32
+            }
+        });
+        check(&format!("r{shift}.values"), "i32", &rounded);
+        source.push_str(&format!(
+            "    let n{shift}: [i16; 4] = |dwords|::saturating_narrow_i16x4(@r{shift});\n"
+        ));
+        check(&format!("n{shift}"), "i16", &rounded.map(signed));
+    }
+    source.push_str(&format!("    transition {} {{ true -> done(), false -> wrong() }}\n    machine done() {{}}\n    machine wrong() crashes Trap {{ crash Trap; }}\n}}\n", checks.join(" && ")));
+    assert_silent_return_under_each_selection(&source);
+}
