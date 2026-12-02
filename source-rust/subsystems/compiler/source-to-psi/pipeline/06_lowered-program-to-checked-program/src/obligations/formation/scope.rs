@@ -12,7 +12,7 @@ use terminal_check_tables::{Checked, Construct, Refusal, RefusalReason};
 use terminal_psi::{StructuralAccess, TerminalModule, ValueDeclaration};
 use terminal_semantics::substitution::clauses::{ClauseBindings, substitute_clause};
 
-use super::checking::{owes, roots};
+use super::checking::{add_contract_root_defaults, owes, roots};
 
 #[derive(Clone, Copy)]
 pub(super) struct Root {
@@ -349,6 +349,72 @@ impl Scope<'_, '_> {
         }
     }
 
+    fn form_premise(&mut self, clause: &Proposition, owner: &str) -> Checked<()> {
+        if let Proposition::Universal {
+            carrier,
+            binder,
+            body,
+        } = clause
+            && owes([clause])
+        {
+            // Check totality at an arbitrary inhabitant of the declared carrier.
+            // The binder's observations may justify reads inside this body only.
+            // The operational obligation retains the original quantified clause.
+            if self.roots.iter().any(|root| root.place == *binder) {
+                return Err(self.error(
+                    "quantified place collides with an enclosing root".into(),
+                    owner,
+                ));
+            }
+            if self
+                .module
+                .types
+                .structural_types
+                .iter()
+                .filter(|row| row.id == *carrier)
+                .count()
+                != 1
+            {
+                return Err(self.error(
+                    "quantified place has no unique declared carrier".into(),
+                    owner,
+                ));
+            }
+            let mut inner = Scope {
+                module: self.module,
+                diagnostic: self.diagnostic,
+                inputs: self.inputs.clone(),
+                result: self.result,
+                roots: self.roots.clone(),
+                subject_root: self.subject_root,
+                subject_prefix: self.subject_prefix.clone(),
+                completion: self.completion,
+                facts: self.facts.clone(),
+                activity: self.activity,
+            };
+            let index = inner.roots.len();
+            inner.roots.push(Root {
+                place: *binder,
+                ty: *carrier,
+                access: StructuralAccess::Owned,
+                result: false,
+                has_entry: false,
+            });
+            add_contract_root_defaults(
+                &mut inner,
+                &Default::default(),
+                index,
+                std::slice::from_ref(body),
+            )?;
+            inner.subject_root = self.subject_root;
+            inner.subject_prefix.clone_from(&self.subject_prefix);
+            return inner.form_premise(body, owner);
+        }
+        let formed = substitute_clause(clause, self).map_err(|error| self.error(error, owner))?;
+        self.facts.premises.push(formed);
+        Ok(())
+    }
+
     /// A clause joins the premises only after all its terms form. Retrying
     /// pending clauses permits independent bounds in either authored order;
     /// a mutually pending cycle supplies no facts and cannot make progress.
@@ -367,8 +433,8 @@ impl Scope<'_, '_> {
             let previous = pending.len();
             for clause in pending {
                 let checkpoint = self.facts.clone();
-                match substitute_clause(clause, self) {
-                    Ok(formed) => self.facts.premises.push(formed),
+                match self.form_premise(clause, owner) {
+                    Ok(()) => {}
                     Err(error) => {
                         self.facts = checkpoint;
                         // Other total clauses this scalar binding does not
@@ -376,7 +442,7 @@ impl Scope<'_, '_> {
                         // observations must bind completely in this phase;
                         // byte carrier/path errors cannot be skipped.
                         if owes([clause]) {
-                            failure = Some(self.error(error, owner));
+                            failure = Some(error);
                             rest.push(clause);
                         }
                     }

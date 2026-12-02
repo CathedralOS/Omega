@@ -371,7 +371,7 @@ pub(crate) fn module(
 /// Seed the declared default-domain invariants of a machine contract's
 /// structural root (and any nested inline carriers observed in the contract or
 /// its invariants) before checking `requires`/`ensures` totality.
-fn add_contract_root_defaults<'types>(
+pub(super) fn add_contract_root_defaults<'types>(
     scope: &mut Scope<'types, '_>,
     ordered: &OnceCell<Vec<&'types StructuralTypeDeclaration>>,
     root_index: usize,
