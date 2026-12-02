@@ -214,6 +214,15 @@ pub(in crate::read) fn binary_selection(
         }
         for operand in [left, right] {
             match operand {
+                Some(ValueType::Scalar(ScalarType::Integer(integer), Qualification::NONE))
+                    if integer.is_unbounded() =>
+                {
+                    return Err(reject(
+                        id,
+                        source,
+                        "policy operators do not apply to unbounded integers `i` and `u`",
+                    ));
+                }
                 Some(ValueType::Scalar(ScalarType::Integer(_), Qualification::NONE)) => {}
                 Some(ValueType::Scalar(..) | ValueType::Record(..)) => {
                     return Err(reject(id, source, crate::policy::QUALIFIED_OPERAND));
@@ -317,11 +326,38 @@ pub(in crate::read) fn binary_selection(
         ValueType::Scalar(carrier, qualifications)
     };
     let policy = suffix.or(operand_policy);
+    let unbounded = |scalar_type: ScalarType| {
+        scalar_type
+            .as_integer()
+            .is_some_and(semantic_vocabulary::IntegerType::is_unbounded)
+    };
+    if matches!(operands, Operands::Bitwise | Operands::Shift)
+        && (unbounded(left_type) || unbounded(right_type))
+    {
+        return Err(reject(
+            id,
+            source,
+            "bitwise and shift operators do not apply to unbounded integers `i` and `u`",
+        ));
+    }
     let result = match operands {
         Operands::Arithmetic | Operands::Bitwise
             if integer(left_type) && left_type == right_type =>
         {
             computed(left_type)
+        }
+        Operands::Arithmetic
+            if integer(left_type) && integer(right_type) && left_type != right_type =>
+        {
+            return Err(reject(
+                id,
+                right_source,
+                format!(
+                    "integer arithmetic operand types differ: `{}` and `{}`; convert one operand explicitly so both share one carrier",
+                    crate::read::rejections::scalar_named(left_type),
+                    crate::read::rejections::scalar_named(right_type),
+                ),
+            ));
         }
         Operands::Shift if integer(left_type) && integer(right_type) => computed(left_type),
         // A comparison compares the stored values, whatever policy either

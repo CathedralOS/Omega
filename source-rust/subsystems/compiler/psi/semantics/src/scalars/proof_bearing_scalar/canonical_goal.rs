@@ -202,10 +202,7 @@ fn exact_multiply_representability_proposition(
     integer_type: IntegerType,
     expression: &ScalarTerm,
 ) -> Result<Proposition, OperationSemanticError> {
-    if !matches!(
-        integer_type.carrier(),
-        IntegerCarrier::Fixed | IntegerCarrier::Unbounded
-    ) {
+    if !integer_type.is_computational() {
         return Err(OperationSemanticError::ExactArithmeticRequiresFixedInteger(
             integer_type,
         ));
@@ -225,13 +222,13 @@ fn exact_multiply_representability_proposition(
         right,
         |result, left, right| result == left && result == right,
     )?;
-    if integer_type.width().is_none() {
+    if integer_type.is_unbounded() {
         return Ok(Proposition::Truth);
     }
     let _known_integer_type = concrete_integer(integer_type)?;
     if let Some(proposition) =
-        literal_pair_representability(left.as_ref(), right.as_ref(), |left, right| {
-            integer_type.exact_mul(left, right)
+        literal_pair_representability_big(left.as_ref(), right.as_ref(), |left, right| {
+            integer_type.exact_mul_big(left, right)
         })
     {
         return Ok(proposition);
@@ -295,8 +292,8 @@ fn exact_subtract_representability_proposition(
         IntegerType::admits_exact_subtract_operands,
     )?;
     if let Some(proposition) =
-        literal_pair_representability(left.as_ref(), right.as_ref(), |left, right| {
-            integer_type.exact_subtract_values(left_type, left, right_type, right)
+        literal_pair_representability_big(left.as_ref(), right.as_ref(), |left, right| {
+            integer_type.exact_sub_big(left_type, left, right_type, right)
         })
     {
         return Ok(proposition);
@@ -347,9 +344,12 @@ fn exact_add_representability_proposition(
         right,
         IntegerType::admits_exact_add_operands,
     )?;
+    if integer_type.is_unbounded() {
+        return Ok(Proposition::Truth);
+    }
     if let Some(proposition) =
-        literal_pair_representability(left.as_ref(), right.as_ref(), |left, right| {
-            integer_type.exact_add_values(left_type, left, right_type, right)
+        literal_pair_representability_big(left.as_ref(), right.as_ref(), |left, right| {
+            integer_type.exact_add_big(left_type, left, right_type, right)
         })
     {
         return Ok(proposition);
@@ -475,6 +475,19 @@ fn literal_pair_representability(
     Some(representability(exact(*left_value, *right_value)))
 }
 
+fn literal_pair_representability_big(
+    left: &ScalarTerm,
+    right: &ScalarTerm,
+    exact: impl FnOnce(&bignum::BigInt, &bignum::BigInt) -> Option<bignum::BigInt>,
+) -> Option<Proposition> {
+    let ((_, left_value), (_, right_value)) = (left.integer_big()?, right.integer_big()?);
+    Some(if exact(&left_value, &right_value).is_some() {
+        Proposition::Truth
+    } else {
+        Proposition::Falsehood
+    })
+}
+
 fn exact_shift_left_representability_proposition(
     value_type: IntegerType,
     count_type: IntegerType,
@@ -538,6 +551,18 @@ fn exact_cast_representability_proposition(
     target_type: IntegerType,
     operand: &ScalarTerm,
 ) -> Result<Proposition, OperationSemanticError> {
+    if matches!(
+        source_type.width(),
+        Some(semantic_vocabulary::IntegerWidth::Parameter(_))
+    ) {
+        return Err(OperationSemanticError::UnresolvedIntegerWidth(source_type));
+    }
+    if matches!(
+        target_type.width(),
+        Some(semantic_vocabulary::IntegerWidth::Parameter(_))
+    ) {
+        return exact_cast_to_parameter_width(source_type, target_type, operand);
+    }
     if !source_type.can_exact_cast_to(target_type) {
         return Err(OperationSemanticError::ExactCastUnsupportedCarriers {
             source: source_type,
@@ -550,14 +575,9 @@ fn exact_cast_representability_proposition(
             actual: operand.scalar_type(),
         });
     }
-    if let ScalarTerm::Integer { value, .. } = operand {
-        return Ok(representability(
-            source_type.exact_cast_value_to(target_type, *value),
-        ));
-    }
-    if let ScalarTerm::WideInteger { value, .. } = operand {
+    if let Some((_, value)) = operand.integer_big() {
         return Ok(
-            if source_type.exact_cast_big_to(target_type, value).is_some() {
+            if source_type.exact_cast_big_to(target_type, &value).is_some() {
                 Proposition::Truth
             } else {
                 Proposition::Falsehood
@@ -571,55 +591,27 @@ fn exact_cast_representability_proposition(
         source_type,
         value: *id,
     };
-    if target_type.width().is_none() {
-        return Ok(match target_type.sign() {
-            IntegerSign::Signed => Proposition::Truth,
-            IntegerSign::Unsigned => match source_type.sign() {
-                IntegerSign::Unsigned => Proposition::Truth,
-                IntegerSign::Signed => Proposition::IntegerMathLessOrEqual(
-                    IntegerMathTerm::literal(IntegerValue::Signed(0)),
-                    value,
-                ),
-            },
-        });
-    }
-    if matches!(
-        target_type.width(),
-        Some(semantic_vocabulary::IntegerWidth::Parameter(_))
-    ) {
-        return exact_cast_to_parameter_width(source_type, target_type, operand);
-    }
-    let known_target_type = concrete_integer(target_type)?;
-    if source_type.width().is_none() {
-        let mut bounds = Vec::with_capacity(2);
-        if source_type.sign() == IntegerSign::Signed {
-            bounds.push(Proposition::IntegerMathLessOrEqual(
-                IntegerMathTerm::carrier_minimum(target_type)
-                    .ok_or(OperationSemanticError::UnresolvedIntegerWidth(target_type))?,
-                value.clone(),
-            ));
-        }
-        bounds.push(Proposition::IntegerMathLessOrEqual(
-            value,
-            IntegerMathTerm::carrier_maximum(target_type)
-                .ok_or(OperationSemanticError::UnresolvedIntegerWidth(target_type))?,
-        ));
-        return Ok(canonical_conjunction(bounds));
-    }
-    let known_source_type = concrete_integer(source_type)?;
-    let source_minimum = known_source_type.minimum_big();
-    let source_maximum = known_source_type.maximum_big();
-    let target_minimum = known_target_type.minimum_big();
-    let target_maximum = known_target_type.maximum_big();
+    let source_minimum = source_type.minimum_big();
+    let source_maximum = source_type.maximum_big();
+    let target_minimum = target_type.minimum_big();
+    let target_maximum = target_type.maximum_big();
     let mut bounds = Vec::with_capacity(2);
-    if target_minimum > source_minimum {
+    if let Some(target_min) = target_minimum
+        && source_minimum
+            .as_ref()
+            .is_none_or(|source_min| target_min > *source_min)
+    {
         bounds.push(Proposition::IntegerMathLessOrEqual(
             IntegerMathTerm::carrier_minimum(target_type)
                 .ok_or(OperationSemanticError::UnresolvedIntegerWidth(target_type))?,
             value.clone(),
         ));
     }
-    if target_maximum < source_maximum {
+    if let Some(target_max) = target_maximum
+        && source_maximum
+            .as_ref()
+            .is_none_or(|source_max| target_max < *source_max)
+    {
         bounds.push(Proposition::IntegerMathLessOrEqual(
             value,
             IntegerMathTerm::carrier_maximum(target_type)
@@ -796,10 +788,7 @@ fn exact_division_defined_proposition(
     left: &ScalarTerm,
     right: &ScalarTerm,
 ) -> Result<Proposition, OperationSemanticError> {
-    if !matches!(
-        integer_type.carrier(),
-        IntegerCarrier::Fixed | IntegerCarrier::Unbounded
-    ) {
+    if !integer_type.is_computational() {
         return Err(OperationSemanticError::ExactDivisionRequiresFixedInteger(
             integer_type,
         ));
@@ -819,7 +808,7 @@ fn exact_division_defined_proposition(
             right.clone(),
         ));
     }
-    if integer_type.width().is_none() {
+    if integer_type.is_unbounded() {
         return Ok(Proposition::Disjunction(vec![
             Proposition::LessOrEqual(
                 right.clone(),

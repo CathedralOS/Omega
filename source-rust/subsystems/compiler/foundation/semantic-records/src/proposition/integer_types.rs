@@ -364,20 +364,33 @@ impl IntegerType {
         )
     }
 
-    /// Whether every value of this type is one of `target`'s, decided
-    /// only between two closed widths.
+    /// Whether every value of this type is one of `target`'s: strictly wider
+    /// fixed carriers, any fixed carrier widening into a sign-compatible
+    /// unbounded carrier, or unbounded `u` widening into unbounded `i`.
     pub fn can_widen_to(self, target: Self) -> bool {
-        let (Some(bits), Some(target_bits)) = (self.bits(), target.bits()) else {
+        if self == target || self.is_address() || target.is_address() {
             return false;
-        };
-        self.carrier() == IntegerCarrier::Fixed
-            && target.carrier() == IntegerCarrier::Fixed
-            && bits < target_bits
-            && (self.sign == target.sign
-                || matches!(
-                    (self.sign, target.sign),
-                    (IntegerSign::Unsigned, IntegerSign::Signed)
-                ))
+        }
+        match (self.carrier(), target.carrier()) {
+            (IntegerCarrier::Fixed, IntegerCarrier::Fixed) => {
+                let (Some(bits), Some(target_bits)) = (self.bits(), target.bits()) else {
+                    return false;
+                };
+                bits < target_bits
+                    && (self.sign == target.sign
+                        || matches!(
+                            (self.sign, target.sign),
+                            (IntegerSign::Unsigned, IntegerSign::Signed)
+                        ))
+            }
+            (IntegerCarrier::Fixed, IntegerCarrier::Unbounded) => {
+                target.sign == IntegerSign::Signed || self.sign == IntegerSign::Unsigned
+            }
+            (IntegerCarrier::Unbounded, IntegerCarrier::Unbounded) => {
+                self.sign == IntegerSign::Unsigned && target.sign == IntegerSign::Signed
+            }
+            _ => false,
+        }
     }
 
     pub fn widen_value_to(self, target: Self, value: IntegerValue) -> Option<IntegerValue> {
@@ -469,6 +482,15 @@ impl IntegerType {
 
     pub const fn is_address(self) -> bool {
         matches!(self.kind, IntegerKind::Address(_))
+    }
+
+    pub const fn is_unbounded(self) -> bool {
+        matches!(self.kind, IntegerKind::Unbounded)
+    }
+
+    /// Fixed-width or unbounded computational integer (excludes address).
+    pub const fn is_computational(self) -> bool {
+        matches!(self.kind, IntegerKind::Fixed(_) | IntegerKind::Unbounded)
     }
 
     pub const fn sign(self) -> IntegerSign {

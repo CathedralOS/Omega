@@ -171,9 +171,11 @@ impl Program<'_> {
         }
         let target = match (target_type, named) {
             (
-                ValueType::Scalar(carrier @ ScalarType::Integer(_), Qualification::NONE),
+                ValueType::Scalar(carrier @ ScalarType::Integer(integer), Qualification::NONE),
                 Some(policy),
-            ) => ValueType::Scalar(carrier, Qualification::of_policy(policy)),
+            ) if !integer.is_unbounded() => {
+                ValueType::Scalar(carrier, Qualification::of_policy(policy))
+            }
             (target @ ValueType::Scalar(..), None) => target,
             (ValueType::Scalar(..), Some(_)) => {
                 return unserved("cast that names a policy for a type that cannot carry one");

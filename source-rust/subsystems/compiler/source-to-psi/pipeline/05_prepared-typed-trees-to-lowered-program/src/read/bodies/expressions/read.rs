@@ -328,6 +328,15 @@ impl<'t> Program<'t> {
                         {
                             return unserved("arithmetic on an address");
                         }
+                        if matches!(value_type.scalar(), Some(ScalarType::Integer(integer))
+                            if integer.is_unbounded())
+                        {
+                            return Err(reject(
+                                id,
+                                source,
+                                "bitwise complement does not apply to unbounded integers `i` and `u`",
+                            ));
+                        }
                         let result = crate::policy::bitwise_not_type(value_type)
                             .ok_or_else(|| refuse_at(id, Unserved::Typing("unary operand type")))?;
                         return Ok(Expression {
@@ -455,11 +464,22 @@ impl<'t> Program<'t> {
                 let operand = |quoted: bool, hint: Option<ScalarType>| {
                     hint.filter(|_| !quoted).map(ValueType::plain)
                 };
-                // A shift's count has its own carrier. Neither an expected
-                // result nor the value operand can reland a typed count literal.
+                // A shift's count and a comparison's right operand each keep
+                // their own carrier when already typed; only a wholly
+                // anonymous operand lands in its partner's carrier
+                // (`numeric_values.md`, "Integer equality and order").
                 let shift = matches!(
                     binary.operator,
                     BinaryOperator::ShiftLeft | BinaryOperator::ShiftRight
+                );
+                let comparison = matches!(
+                    binary.operator,
+                    BinaryOperator::Equal
+                        | BinaryOperator::NotEqual
+                        | BinaryOperator::Less
+                        | BinaryOperator::LessOrEqual
+                        | BinaryOperator::Greater
+                        | BinaryOperator::GreaterOrEqual
                 );
                 let (left, right) = if !shift && self.wholly_anonymous(binary.left) {
                     let right =
@@ -477,16 +497,7 @@ impl<'t> Program<'t> {
                     // operand must already be integer-typed and the other
                     // lands to that carrier"). The count obligation is still
                     // judged on the landed value; a typed count keeps its type.
-                    let independent_right = shift
-                        || matches!(
-                            binary.operator,
-                            BinaryOperator::Equal
-                                | BinaryOperator::NotEqual
-                                | BinaryOperator::Less
-                                | BinaryOperator::LessOrEqual
-                                | BinaryOperator::Greater
-                                | BinaryOperator::GreaterOrEqual
-                        );
+                    let independent_right = shift || comparison;
                     let right_hint = if self.wholly_anonymous(binary.right) {
                         partner
                     } else {

@@ -24,7 +24,6 @@ use semantic_vocabulary::{
     ScalarTerm, ScalarType, ValueId,
 };
 
-use crate::integer_rules::fixed_integer::fixed_native_interval;
 use crate::kernel::{KernelError, decide_primitive};
 use crate::proof::integer_math_normalization::{
     lift_fixed_integer_relation, propositions_match_under_integer_math_normalization,

@@ -1,4 +1,4 @@
-use semantic_vocabulary::{IntegerCarrier, IntegerSign, Proposition, ScalarTerm, ScalarType};
+use semantic_vocabulary::{IntegerSign, Proposition, ScalarTerm, ScalarType};
 
 use super::ProofError;
 
@@ -19,10 +19,7 @@ pub fn unsigned_difference(premise: &Proposition) -> Option<UnsignedDifference<'
     let ScalarType::Integer(integer) = result.scalar_type() else {
         return None;
     };
-    if integer.carrier() != IntegerCarrier::Fixed
-        || integer.is_address()
-        || integer.sign() != IntegerSign::Unsigned
-    {
+    if !integer.is_computational() || integer.sign() != IntegerSign::Unsigned {
         return None;
     }
     let (minuend, subtrahend, saturated) = match definition {
@@ -134,8 +131,7 @@ pub(crate) fn check(
             "integer subtraction antitonicity",
         ));
     };
-    if scalar_type.carrier() != IntegerCarrier::Fixed
-        || scalar_type.is_address()
+    if !scalar_type.is_computational()
         || larger_type != scalar_type
         || larger_minuend != minuend
         || smaller_result.scalar_type() != ScalarType::Integer(scalar_type)

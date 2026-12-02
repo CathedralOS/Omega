@@ -408,7 +408,7 @@ impl<'a> Prover<'a> {
         else {
             return None;
         };
-        if scalar_type.carrier() != IntegerCarrier::Fixed || scalar_type.is_address() {
+        if !scalar_type.is_computational() {
             return None;
         }
         let Proposition::IntegerMathLessThan(sum, upper) = mathematical else {

@@ -57,9 +57,7 @@ impl Form {
     }
 
     fn of_scalar(scalar: &ScalarTerm) -> Option<Self> {
-        let exact_ring = |integer: &IntegerType| {
-            integer.carrier() == IntegerCarrier::Fixed && !integer.is_address()
-        };
+        let exact_ring = |integer: &IntegerType| integer.is_computational();
         match scalar {
             ScalarTerm::IntegerWiden {
                 source_type,
@@ -881,9 +879,10 @@ impl Prover<'_> {
             let (left, right) = match &transported {
                 Proposition::Equal(left, right)
                     if left.scalar_type() == right.scalar_type()
-                        && left.scalar_type().as_integer().is_some_and(|integer| {
-                            integer.carrier() == IntegerCarrier::Fixed && !integer.is_address()
-                        }) =>
+                        && left
+                            .scalar_type()
+                            .as_integer()
+                            .is_some_and(IntegerType::is_computational) =>
                 {
                     (
                         IntegerMathTerm::embed(left.clone())?,
@@ -986,9 +985,10 @@ impl Prover<'_> {
             let (left, right) = match &transported {
                 Proposition::LessOrEqual(left, right) | Proposition::LessThan(left, right)
                     if left.scalar_type() == right.scalar_type()
-                        && left.scalar_type().as_integer().is_some_and(|integer| {
-                            integer.carrier() == IntegerCarrier::Fixed && !integer.is_address()
-                        }) =>
+                        && left
+                            .scalar_type()
+                            .as_integer()
+                            .is_some_and(IntegerType::is_computational) =>
                 {
                     (
                         IntegerMathTerm::embed(left.clone())?,

@@ -6,8 +6,8 @@ use crate::integer_rules::closed_integer::big_integer_literal;
 use crate::integer_rules::fixed_integer::{fixed_integer_as_i128, fixed_integer_term};
 use bignum::BigInt;
 use semantic_vocabulary::{
-    IntegerCarrier, IntegerMathLiteral, IntegerMathTerm, IntegerSign, IntegerType, IntegerValue,
-    Proposition, PropositionContext, ScalarTerm, ScalarType,
+    IntegerMathLiteral, IntegerMathTerm, IntegerSign, IntegerType, IntegerValue, Proposition,
+    PropositionContext, ScalarTerm, ScalarType,
 };
 use terminal_psi::IntegerAffineWitness;
 
@@ -33,9 +33,7 @@ pub(super) fn check_witness(
     if divisor != &witness.root {
         return Ok(None);
     }
-    if integer_type.carrier() != IntegerCarrier::Fixed
-        || integer_type.sign() != IntegerSign::Unsigned
-    {
+    if !integer_type.is_computational() || integer_type.sign() != IntegerSign::Unsigned {
         return Ok(None);
     }
     if !matches!(witness.root, ScalarTerm::Value { .. }) {
@@ -162,7 +160,7 @@ pub(super) fn check_dividend_witness(
         || !is_value(result)
         || !is_value(dividend)
         || !is_value(divisor)
-        || scalar_type.carrier() != IntegerCarrier::Fixed
+        || !scalar_type.is_computational()
     {
         return Ok(None);
     }
@@ -463,7 +461,7 @@ pub(super) fn check_multiple_witness(
         }
         _ => return Ok(None),
     };
-    if scalar_type.carrier() != IntegerCarrier::Fixed || scalar_type.is_address() {
+    if !scalar_type.is_computational() {
         return Ok(None);
     }
     if witness.literal_axioms.len() != witness.definition_axioms.len() {
@@ -572,7 +570,7 @@ pub(super) fn check_multiple_witness(
 
     impl Walk<'_> {
         fn fixed_non_address(carrier: IntegerType) -> bool {
-            carrier.carrier() == IntegerCarrier::Fixed && !carrier.is_address()
+            carrier.is_computational()
         }
 
         fn expand(

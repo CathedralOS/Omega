@@ -181,7 +181,7 @@ impl Denotation {
         let Some((ty, l, r)) = (spec.target)(&w.target) else {
             return Ok(None);
         };
-        if ty.carrier() != IntegerCarrier::Fixed
+        if !ty.is_computational()
             || w.root != *l
             || !w.definition_axioms.is_empty()
             || !w.literal_axioms.is_empty()
@@ -259,10 +259,7 @@ impl Denotation {
         let Some((ty, l, r)) = (spec.target)(expr) else {
             return Ok(None);
         };
-        if ty.carrier() != IntegerCarrier::Fixed
-            || dout != out
-            || out.scalar_type() != ScalarType::Integer(*ty)
-        {
+        if !ty.is_computational() || dout != out || out.scalar_type() != ScalarType::Integer(*ty) {
             return Ok(None);
         }
         let Some(c) = self.binary_bound_chain(spec, (l, lb, lev), (r, rb, rev), lower, ty)? else {
@@ -345,7 +342,7 @@ impl Denotation {
         }) else {
             return Ok(None);
         };
-        if ty.carrier() != IntegerCarrier::Fixed {
+        if !ty.is_computational() {
             return Ok(None);
         }
         let Some((lower, bd, em)) = math_less_or_equal_sides(
@@ -515,7 +512,7 @@ impl Denotation {
         else {
             return Ok(None);
         };
-        if ty.carrier() != IntegerCarrier::Fixed {
+        if !ty.is_computational() {
             return Ok(None);
         }
         let Some((lower, bd, prod)) = math_less_or_equal_sides(concl, is_math_multiply) else {
@@ -658,7 +655,7 @@ impl Denotation {
         };
         let direct =
             |t: &ScalarTerm| matches!(t, ScalarTerm::Value { .. } | ScalarTerm::Integer { .. });
-        if ty.carrier() != IntegerCarrier::Fixed
+        if !ty.is_computational()
             || ty.sign() != IntegerSign::Unsigned
             || !w.definition_axioms.is_empty()
             || !w.literal_axioms.is_empty()
@@ -974,10 +971,17 @@ impl Denotation {
             }
             let mut sel: Option<(usize, i128)> = None;
             for (i, c) in chain.carriers().iter().enumerate() {
-                let Some((min, max)) = fixed_native_interval(*c) else {
-                    return Ok(None);
+                let endpoint = if lower {
+                    c.minimum_value()
+                } else {
+                    c.maximum_value()
                 };
-                let cand = if lower { min } else { max };
+                let Some(cand) = endpoint.and_then(|value| match value {
+                    IntegerValue::Signed(v) => Some(v),
+                    IntegerValue::Unsigned(v) => i128::try_from(v).ok(),
+                }) else {
+                    continue;
+                };
                 if sel.is_none_or(|(_, cur)| if lower { cand > cur } else { cand < cur }) {
                     sel = Some((i, cand));
                 }

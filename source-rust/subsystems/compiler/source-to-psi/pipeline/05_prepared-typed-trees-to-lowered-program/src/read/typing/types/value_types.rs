@@ -566,8 +566,11 @@ impl Program<'_> {
                     if qualification.policy.is_some() {
                         return unserved("constrained by more than one arithmetic policy");
                     }
-                    if !matches!(carrier, ValueType::Scalar(ScalarType::Integer(_), _)) {
+                    let ValueType::Scalar(ScalarType::Integer(integer), _) = carrier else {
                         return unserved("arithmetic policy on a type that is not an integer");
+                    };
+                    if integer.is_unbounded() {
+                        return unserved("arithmetic policy on an unbounded integer");
                     }
                     qualification.policy = Policy::of_domain(*policy);
                 }

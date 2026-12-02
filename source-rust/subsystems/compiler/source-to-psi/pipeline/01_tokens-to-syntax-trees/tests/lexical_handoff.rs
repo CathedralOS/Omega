@@ -494,22 +494,48 @@ fn a_carrier_suffix_stays_inside_its_literal() {
 }
 
 /// `wiki/spec/language/numeric_values.md`, "Unbounded computational
-/// integers", admits the bare suffixes `7i` and `7u`. The lexer hands each
-/// to the parser as one literal, and the parser refuses it today (`TASKS.md`,
-/// **INTEGER-CARRIER-FAMILY-CONSTRAINTS**). This pins that verdict at the
-/// literal, so the suffix is at least never read as a separate name.
+/// integers", admits the bare suffixes `7i` and `7u`, including magnitudes
+/// beyond 128 bits. The lexer hands each to the parser as one literal and
+/// the parser lands it in the matching unbounded carrier without reading the
+/// suffix as a separate name.
 #[test]
-fn a_bare_sign_suffix_reaches_the_parser_as_one_literal_and_is_refused_today() {
-    for (source, start, end) in [
-        ("const n: u64 = 3i;", 15, 17),
-        ("const n: u64 = 9u + 1;", 15, 17),
-    ] {
-        assert_eq!(
-            refusal(source),
-            ("unknown integer literal suffix".to_owned(), start, end),
-            "{source}"
-        );
-    }
+fn a_bare_sign_suffix_lands_in_its_unbounded_integer_carrier() {
+    use numeric_literals::LandedIntegerType::Unbounded;
+    use numerics::integer_carrier::IntegerSign::{Signed, Unsigned};
+    let source = "const a: i = 3i;\n\
+                  const b: u = 9u + 1;\n\
+                  const big: i = 340282366920938463463374607431768211456i;";
+    let parsed = trees(source);
+    let integers: Vec<_> = parsed
+        .expressions
+        .iter_expressions()
+        .filter_map(|(_, expression)| match expression {
+            ExpressionNode::Integer(literal) => Some((
+                literal.canonical_spelling().as_str().to_owned(),
+                literal.landing().map(|landing| landing.landed_type),
+            )),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        integers,
+        [
+            ("3".to_owned(), Some(Unbounded(Signed))),
+            ("9".to_owned(), Some(Unbounded(Unsigned))),
+            ("1".to_owned(), None),
+            (
+                "340282366920938463463374607431768211456".to_owned(),
+                Some(Unbounded(Signed)),
+            ),
+        ]
+    );
+    assert!(
+        !parsed
+            .expressions
+            .iter_expressions()
+            .any(|(_, expression)| matches!(expression, ExpressionNode::Name { .. })),
+        "an unbounded suffix became a name"
+    );
 }
 
 /// An escaped quote does not end a quoted literal, so the `;` after it is

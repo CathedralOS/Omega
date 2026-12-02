@@ -1,4 +1,4 @@
-use semantic_vocabulary::{IntegerCarrier, IntegerMathTerm, IntegerValue, Proposition, ScalarTerm};
+use semantic_vocabulary::{IntegerMathTerm, IntegerValue, Proposition, ScalarTerm};
 
 use super::ProofError;
 
@@ -61,7 +61,7 @@ fn same_carrier(left: &ScalarTerm, right: &ScalarTerm) -> Result<(), ProofError>
 
 fn adjacent(literal: &ScalarTerm, increasing: bool) -> Option<ScalarTerm> {
     let (integer_type, value) = literal.integer_value()?;
-    if integer_type.carrier() != IntegerCarrier::Fixed || integer_type.is_address() {
+    if !integer_type.is_computational() {
         return None;
     }
     let adjacent = match (value, increasing) {

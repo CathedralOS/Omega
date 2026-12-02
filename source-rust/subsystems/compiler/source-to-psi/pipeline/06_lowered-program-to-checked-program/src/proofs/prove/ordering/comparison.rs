@@ -711,7 +711,7 @@ impl<'a> Prover<'a> {
         smaller: &ScalarTerm,
         larger: &ScalarTerm,
     ) -> Option<ProofNode> {
-        if integer.carrier() != IntegerCarrier::Fixed || integer.is_address() {
+        if !integer.is_computational() {
             return None;
         }
         let Proposition::LessOrEqual(zero, offset) = &nonnegative.conclusion else {
@@ -778,7 +778,7 @@ impl<'a> Prover<'a> {
         sum: &ScalarTerm,
         on_left: bool,
     ) -> Option<ProofNode> {
-        if integer.carrier() != IntegerCarrier::Fixed || integer.is_address() {
+        if !integer.is_computational() {
             return None;
         }
         if let Some(positive) = self.positive(integer, other) {
@@ -835,7 +835,7 @@ impl<'a> Prover<'a> {
         else {
             return None;
         };
-        if scalar_type.carrier() != IntegerCarrier::Fixed || scalar_type.is_address() {
+        if !scalar_type.is_computational() {
             return None;
         }
         let mut best = None;
@@ -881,7 +881,7 @@ impl<'a> Prover<'a> {
             scalar_type, left, ..
         } = term
         {
-            if scalar_type.carrier() != IntegerCarrier::Fixed || scalar_type.is_address() {
+            if !scalar_type.is_computational() {
                 return false;
             }
             if wanted(left) {
@@ -906,7 +906,7 @@ impl<'a> Prover<'a> {
         else {
             return None;
         };
-        if scalar_type.carrier() != IntegerCarrier::Fixed || scalar_type.is_address() {
+        if !scalar_type.is_computational() {
             return None;
         }
         let step_up = if let Some(positive) = self.positive(*scalar_type, right) {

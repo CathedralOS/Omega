@@ -1,4 +1,4 @@
-use semantic_vocabulary::{IntegerCarrier, IntegerValue, Proposition, ScalarTerm, ScalarType};
+use semantic_vocabulary::{IntegerValue, Proposition, ScalarTerm, ScalarType};
 
 use super::ProofError;
 
@@ -23,8 +23,7 @@ pub(crate) fn check(
             "integer subtraction positivity",
         ));
     };
-    if scalar_type.carrier() != IntegerCarrier::Fixed
-        || scalar_type.is_address()
+    if !scalar_type.is_computational()
         || result.scalar_type() != ScalarType::Integer(*scalar_type)
         || zero.scalar_type() != ScalarType::Integer(*scalar_type)
         || decrement != right.as_ref()

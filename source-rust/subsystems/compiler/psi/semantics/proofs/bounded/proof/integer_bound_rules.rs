@@ -166,7 +166,7 @@ pub(crate) fn exact_definition_bound_relation(
     let (scalar_type, left) = operation
         .operands(expression)
         .expect("matched the exact-operation definition");
-    if scalar_type.carrier() != semantic_vocabulary::IntegerCarrier::Fixed
+    if !scalar_type.is_computational()
         || output.scalar_type() != semantic_vocabulary::ScalarType::Integer(scalar_type)
     {
         return Err(ProofError::RulePremiseMismatch(operation.type_label()));

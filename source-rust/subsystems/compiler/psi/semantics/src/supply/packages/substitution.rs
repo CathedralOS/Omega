@@ -355,6 +355,10 @@ fn primitive_domain_argument(shape: &StructuralTypeShape, storage: &str, argumen
             };
             fixed.to_string()
         }
+        ScalarType::Integer(integer) if integer.is_unbounded() => match integer.sign() {
+            semantic_vocabulary::IntegerSign::Signed => "i".to_owned(),
+            semantic_vocabulary::IntegerSign::Unsigned => "u".to_owned(),
+        },
         _ => return false,
     };
     let named = |value: &str| compound(TypeForm::Named, [atom(Label::Name, value)]);

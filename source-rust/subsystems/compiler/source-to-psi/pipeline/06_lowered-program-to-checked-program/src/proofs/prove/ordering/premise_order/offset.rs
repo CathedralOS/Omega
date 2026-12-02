@@ -2,9 +2,7 @@
 //! coefficients. Keep the carrier with the value for certificate replay.
 use super::{IntegerMathTerm as Term, Proposition};
 use bignum::BigInt;
-use semantic_vocabulary::{
-    IntegerCarrier, IntegerMathLiteral, IntegerType, IntegerValue, ScalarTerm, ValueId,
-};
+use semantic_vocabulary::{IntegerMathLiteral, IntegerType, IntegerValue, ScalarTerm, ValueId};
 
 #[derive(Clone)]
 pub(super) struct Subject {
@@ -14,7 +12,7 @@ pub(super) struct Subject {
 
 impl Subject {
     fn new(id: ValueId, ty: IntegerType) -> Option<Self> {
-        (ty.carrier() == IntegerCarrier::Fixed && !ty.is_address()).then_some(Self { id, ty })
+        ty.is_computational().then_some(Self { id, ty })
     }
 
     pub fn shifted(&self, offset: &BigInt) -> Term {

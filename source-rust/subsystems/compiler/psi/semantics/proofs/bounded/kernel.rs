@@ -219,13 +219,13 @@ fn mathematical_integer_carrier_bound(left: &IntegerMathTerm, right: &IntegerMat
     // `carrier_minimum`/`carrier_maximum` width-power terms.
     match (left, right) {
         (IntegerMathTerm::MathValue { source_type, .. }, endpoint)
-            if source_type.carrier() == semantic_vocabulary::IntegerCarrier::Fixed
+            if source_type.is_computational()
                 && Some(endpoint) == IntegerMathTerm::carrier_maximum(*source_type).as_ref() =>
         {
             return true;
         }
         (endpoint, IntegerMathTerm::MathValue { source_type, .. })
-            if source_type.carrier() == semantic_vocabulary::IntegerCarrier::Fixed
+            if source_type.is_computational()
                 && Some(endpoint) == IntegerMathTerm::carrier_minimum(*source_type).as_ref() =>
         {
             return true;
@@ -279,9 +279,6 @@ fn mathematical_integer_carrier_bound_exclusive(
 }
 
 pub(crate) fn compare_integer_literals(left: &ScalarTerm, right: &ScalarTerm) -> Option<Ordering> {
-    if left.scalar_type() != right.scalar_type() {
-        return None;
-    }
     if matches!(left, ScalarTerm::WideInteger { .. }) {
         left.validate_after_operands().ok()?;
     }
@@ -290,10 +287,7 @@ pub(crate) fn compare_integer_literals(left: &ScalarTerm, right: &ScalarTerm) ->
     }
     let (carrier, left) = left.integer_big()?;
     let (right_carrier, right) = right.integer_big()?;
-    if carrier != right_carrier || !carrier.admits_big(&left) || !carrier.admits_big(&right) {
-        return None;
-    }
-    Some(left.cmp(&right))
+    carrier.compare_big_with(&left, right_carrier, &right)
 }
 
 fn compare_fixed_integer_relation(
