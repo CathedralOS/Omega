@@ -5,6 +5,7 @@ use super::*;
 mod contained_guest;
 mod guest_discard;
 mod owned_activation;
+mod suspension_loans;
 
 const BLOCKING: &str = r#"
 public machine may_wait() -> u32 blocks? { 7 }
@@ -1496,8 +1497,8 @@ machine main() -> bool suspends? {
         "the later call has not borrowed held at the first wait"
     );
     assert!(
-        !has_local_loan(second),
-        "a prior possible delegation needs separate child-lifetime evidence"
+        has_local_loan(second),
+        "the completed view-free call observe(held) ended its duration loan before the second wait"
     );
 }
 

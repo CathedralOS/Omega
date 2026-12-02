@@ -263,6 +263,27 @@ pub fn descriptor_successor_lifetime_indexed(
     ))
 }
 
+pub(crate) fn descriptor_entry_lifetime_indexed(
+    steps: &BTreeMap<DescriptorPosition, DescriptorFlowStep>,
+    predecessors: &FlowPredecessors<'_>,
+    cutoff: Option<&DeadTailCutoff>,
+    entry: DescriptorPosition,
+    descriptor: &DescriptorLocation,
+) -> DescriptorLifetime {
+    descriptor_lifetime_with_predecessors(
+        steps,
+        Some(predecessors),
+        cutoff,
+        entry,
+        descriptor,
+        DescriptorStart::AtEntry,
+        true,
+        false,
+        true,
+        |_, _| false,
+    )
+}
+
 pub(crate) fn descriptor_entry_lifetime_with_contents_indexed(
     steps: &BTreeMap<DescriptorPosition, DescriptorFlowStep>,
     predecessors: &FlowPredecessors<'_>,
