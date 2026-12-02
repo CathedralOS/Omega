@@ -138,30 +138,28 @@ public OwnedActivationRuntime satisfies |task|::TaskRuntime {
     ) -> |task|::StartOutcome<T, Arguments>
     ensures true reaches none
     blocks? crashes? Trap crashes? Abort {
-        transition authority.provider == 7u64 && authority.instance > 0u64 {
-            false -> reject(move arguments),
-            true -> blocks? accept(authority, move arguments)
-        }
-        machine reject(arguments: Arguments) -> |task|::StartOutcome<T, Arguments> reaches none {
-            |task|::StartOutcome::Rejected {
-                arguments: move arguments,
-                reason: |task|::StartRejection { code: 1i32 }
+        match authority.provider == 7u64 && authority.instance > 0u64 {
+            false -> {
+                let out: |task|::StartOutcome<T, Arguments> = |task|::StartOutcome::Rejected {
+                    arguments: move arguments,
+                    reason: |task|::StartRejection { code: 1i32 }
+                };
+                move out
+            },
+            true -> {
+                let value: T = blocks? run_planned_activation::<T, Arguments, Target, Plan>(move arguments);
+                let task: |task|::Task<T> = |task|::Task {
+                    provider: authority.provider,
+                    activation: authority.instance,
+                    settlement: |task|::TaskSettlement::Completed {
+                        outcome: |task|::TaskOutcome::Returned { value: move value }
+                    }
+                };
+                let out: |task|::StartOutcome<T, Arguments> = |task|::StartOutcome::Started {
+                    task: move task as +Live<T>
+                };
+                move out
             }
-        }
-        machine accept(
-            authority: @|task|::TaskRuntimeAuthority in |task|::TaskRuntimeAuthority::Authorized,
-            arguments: Arguments
-        ) -> |task|::StartOutcome<T, Arguments>
-        reaches none blocks? crashes? Trap crashes? Abort {
-            let value: T = blocks? run_planned_activation::<T, Arguments, Target, Plan>(move arguments);
-            let task: |task|::Task<T> = |task|::Task {
-                provider: authority.provider,
-                activation: authority.instance,
-                settlement: |task|::TaskSettlement::Completed {
-                    outcome: |task|::TaskOutcome::Returned { value: move value }
-                }
-            };
-            |task|::StartOutcome::Started { task: move task as +Live<T> }
         }
     }
 }

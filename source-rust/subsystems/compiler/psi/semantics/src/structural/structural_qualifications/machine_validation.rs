@@ -8,7 +8,7 @@ pub(super) fn validate_change(
     destination: &Memberships,
     target: BlockId,
     facts: &crate::membership_facts::MembershipFacts,
-    pending_providers: &[(semantic_vocabulary::BoundaryMachineId, MachineId)],
+    pending_providers: &[PendingBoundaryProvider],
 ) -> Judged<()> {
     let machine = places.machine();
     if !source.path.is_empty() || change.source != source.place {
@@ -352,7 +352,7 @@ pub(super) fn validate_machine(
     machine: &TerminalMachine,
     facts: &crate::membership_facts::MembershipFacts,
     mut incoming: Option<&mut crate::descriptor_results::DescriptorAnalysis<'_>>,
-    pending_providers: &[(semantic_vocabulary::BoundaryMachineId, MachineId)],
+    pending_providers: &[PendingBoundaryProvider],
 ) -> Judged<Vec<(EdgeId, bool)>> {
     let module = rows.module();
     let field_keeps_domains = |operation: &terminal_psi::Operation,

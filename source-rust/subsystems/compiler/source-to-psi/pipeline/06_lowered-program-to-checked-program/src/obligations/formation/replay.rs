@@ -145,21 +145,40 @@ pub fn prepare_replay<'source>(
     })?;
     // A record formal, result or field in a domain is a contract of the
     // lowered form, judged here before anything is inferred from it.
+    use terminal_semantics::structural_qualifications::{
+        PendingBoundaryProvider, validate_generic_shape_with_memberships_and_providers,
+    };
     let pending_providers: Vec<_> = elaboration
         .provider_candidate_intents
         .iter()
-        .map(|candidate| (candidate.boundary, candidate.candidate))
+        .map(|candidate| PendingBoundaryProvider::Candidate {
+            boundary: candidate.boundary,
+            machine: candidate.candidate,
+        })
         .chain(elaboration.static_conformances.iter().filter_map(|question| {
             let stated = question.provider.as_ref()?;
             match question.implementation {
-                terminal_check_tables::contracts::StaticImplementation::Machine(id) => {
-                    Some((stated.boundary, id))
+                terminal_check_tables::contracts::StaticImplementation::Machine(machine) => {
+                    Some(PendingBoundaryProvider::Candidate {
+                        boundary: stated.boundary,
+                        machine,
+                    })
                 }
                 _ => None,
             }
         }))
+        .chain(
+            elaboration.witnessed_boundary_requirement.as_ref().map(
+                |(machine, declaration, requirement_identity)| {
+                    PendingBoundaryProvider::WitnessedRequirement {
+                        machine: *machine,
+                        declaration: declaration.clone(),
+                        requirement_identity: *requirement_identity,
+                    }
+                },
+            ),
+        )
         .collect();
-    use terminal_semantics::structural_qualifications::validate_generic_shape_with_memberships_and_providers;
     validate_generic_shape_with_memberships_and_providers(
         &memberships,
         &elaboration.static_reach_parameters,

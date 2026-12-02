@@ -156,13 +156,32 @@ pub(crate) fn prepare_witness<'source>(
         parallel_machines,
         scope,
     )?;
-    if typed
-        .trait_machine_signature(requirement)
-        .is_some_and(|(owner, signature)| {
-            owner.is_boundary && signature.service_reach_is_installation_bound
-        })
+    if let Some((owner, signature)) = typed.trait_machine_signature(requirement)
+        && owner.is_boundary
     {
-        prepared.program.installation_bound_refinement = Some(entry);
+        if signature.service_reach_is_installation_bound {
+            prepared.program.installation_bound_refinement = Some(entry);
+        }
+        let callable = typed.trait_requirement_callable_identity_text(owner, signature);
+        if !callable.is_empty()
+            && let Ok(sources) = source_admission::source_identity::toolchain_source_identities(
+                typed.symbols.source_files(),
+            )
+        {
+            let mut identities =
+                std::mem::take(&mut prepared.program.module.identities).into_builder();
+            if let Ok(declaration) =
+                crate::declare::nominal(typed, &sources, requirement, &mut identities)
+            {
+                let requirement_identity = identities.intern(&callable);
+                prepared.program.witnessed_boundary_requirement = Some((
+                    callee,
+                    terminal_psi::NominalDeclarationIdentity::new(declaration),
+                    requirement_identity,
+                ));
+            }
+            prepared.program.module.identities = identities.build();
+        }
     }
     Ok(prepared)
 }

@@ -1037,6 +1037,7 @@ pub(super) fn lower_program_with_parallel<'source>(
         pending_publication: None,
         program: Elaboration {
             installation_bound_refinement: None,
+            witnessed_boundary_requirement: None,
             module,
             tables,
             sources,

@@ -49,6 +49,7 @@ use crate::domain_issuance::{
     DeniedEstablishment, excludes_machine_with_providers, issuer_route_authorizes,
     issuer_route_authorizes_with_providers,
 };
+pub use crate::domain_issuance::PendingBoundaryProvider;
 
 /// The one rule a lowered structural value breaks, and in which machine.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -494,7 +495,7 @@ pub fn validate_generic_shape_with_memberships(
 pub fn validate_generic_shape_with_memberships_and_providers(
     memberships: &crate::membership_facts::BodyMemberships<'_>,
     static_parameters: &[terminal_psi::static_reach::StaticReachParameter],
-    pending_providers: &[(semantic_vocabulary::BoundaryMachineId, MachineId)],
+    pending_providers: &[PendingBoundaryProvider],
 ) -> Judged<()> {
     let module = memberships.module();
     validate_access_policies(module)?;
@@ -510,7 +511,7 @@ fn validate_shape_from_facts(
     rows: &DescriptorRowSource<'_, '_>,
     facts: &crate::membership_facts::MembershipFacts,
     static_parameters: &[terminal_psi::static_reach::StaticReachParameter],
-    pending_providers: &[(semantic_vocabulary::BoundaryMachineId, MachineId)],
+    pending_providers: &[PendingBoundaryProvider],
 ) -> Judged<()> {
     let module = rows.module();
     for machine in &module.machines {

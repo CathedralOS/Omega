@@ -12,6 +12,21 @@ pub struct DeniedEstablishment {
     pub domain: DomainSemanticId,
 }
 
+/// A boundary-trait provider authorization pending `static_contracts::publish`,
+/// or a standalone conformance witness proving a single boundary requirement.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PendingBoundaryProvider {
+    Candidate {
+        boundary: BoundaryMachineId,
+        machine: MachineId,
+    },
+    WitnessedRequirement {
+        machine: MachineId,
+        declaration: terminal_psi::NominalDeclarationIdentity,
+        requirement_identity: terminal_psi::TerminalIdentityIndex,
+    },
+}
+
 /// Boundary requirements establish membership on the exact completed call.
 /// Only guest routes authorize a cast in the body of this machine.
 pub(crate) fn excludes_machine(
@@ -26,7 +41,7 @@ pub(crate) fn excludes_machine_with_providers(
     module: &TerminalModule,
     machine: &TerminalMachine,
     routes: &[StructuralEstablishmentRoute],
-    pending_providers: &[(BoundaryMachineId, MachineId)],
+    pending_providers: &[PendingBoundaryProvider],
 ) -> bool {
     machine.declaration.as_ref().is_some_and(|declaration| {
         routes.iter().all(|route| {
@@ -58,7 +73,7 @@ pub(crate) fn issuer_route_authorizes_with_providers(
     machine: &TerminalMachine,
     declaration: &terminal_psi::CheckedMachineDeclaration,
     route: &StructuralEstablishmentRoute,
-    pending_providers: &[(BoundaryMachineId, MachineId)],
+    pending_providers: &[PendingBoundaryProvider],
 ) -> bool {
     match route {
         StructuralEstablishmentRoute::ExactMachine {
@@ -147,8 +162,20 @@ pub(crate) fn issuer_route_authorizes_with_providers(
                             Some(candidate.source_requirement_identity),
                         )
                 })
-                || pending_providers.iter().any(|&(boundary, candidate)| {
-                    candidate == machine.id && boundary_matches(boundary, None)
+                || pending_providers.iter().any(|pending| match pending {
+                    PendingBoundaryProvider::Candidate {
+                        boundary,
+                        machine: candidate,
+                    } => *candidate == machine.id && boundary_matches(*boundary, None),
+                    PendingBoundaryProvider::WitnessedRequirement {
+                        machine: candidate,
+                        declaration: witnessed_decl,
+                        requirement_identity: witnessed_req,
+                    } => {
+                        *candidate == machine.id
+                            && witnessed_decl == issuer
+                            && witnessed_req == requirement_identity
+                    }
                 })
         }
     }

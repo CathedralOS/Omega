@@ -233,6 +233,13 @@ pub struct Elaboration {
     /// Known reach must fit now; abstract child rows are checked against the
     /// exact selected provider at installation. Never an executable export.
     pub installation_bound_refinement: Option<MachineId>,
+    /// Standalone conformance witness authorizing `machine` to establish
+    /// protected domains issued by this exact boundary requirement.
+    pub witnessed_boundary_requirement: Option<(
+        MachineId,
+        terminal_psi::NominalDeclarationIdentity,
+        terminal_psi::TerminalIdentityIndex,
+    )>,
     /// Unsealed: no proof fields and no evidence. Its only type declarations
     /// are the record types its machines name and the subject declares. In a
     /// compilation's module (`elaborate`) each machine also states the
