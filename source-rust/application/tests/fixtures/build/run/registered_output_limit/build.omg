@@ -1,11 +1,19 @@
 use main.omg as app;
+use {omega}/build/dependency.omg;
 use {omega}/language/core/external_binding.omg as native;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "test_output_allowance" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let allowed: [BoundaryServiceReference; 0] = [];
+    _ = |dependency|::add(builder, system, @allowed[..]);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
-    Build::bind_native::<|app|::Output::write>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 1 });
+    Build::select_provider::<|app|::Output, |app|::LinuxX86OutputProvider>(builder, linux_x86_64);
+    Build::bind_native::<|app|::LinuxX86Output::write>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 1 });
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
-    Build::bind_native::<|app|::Output::write>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 64 });
-    _ = builder.tests.group::<|app|::Tests::capture>();
+    Build::select_provider::<|app|::Output, |app|::LinuxArm64OutputProvider>(builder, linux_arm64);
+    Build::bind_native::<|app|::LinuxArm64Output::write>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 64 });
+    let group: TestGroup = builder.tests.group::<|app|::Tests::capture>();
+    Build::select_provider::<|app|::Output, |app|::LinuxX86OutputProvider>(builder, linux_x86_64, group);
+    Build::select_provider::<|app|::Output, |app|::LinuxArm64OutputProvider>(builder, linux_arm64, group);
 }

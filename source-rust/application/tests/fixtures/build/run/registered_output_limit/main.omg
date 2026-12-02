@@ -1,9 +1,39 @@
 use {omega}/language/core/process_authority.omg;
+use {system}/calling.omg as abi;
+use {system}/posix_byte_view_calling.omg as byte_views;
 
 boundary trait Output {
     machine write(descriptor: i32, bytes: @[u8; 4096], count: u64) -> i64
     requires descriptor == 1 && count <= 4096
     reaches |process_authority|::StandardOutput;
+}
+
+boundary trait LinuxX86Output: |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling> {
+    machine write(descriptor: i32, bytes: @[u8; 4096], count: u64) -> i64
+    requires descriptor == 1 && count <= 4096
+    reaches |process_authority|::StandardOutput;
+}
+
+boundary trait LinuxArm64Output: |abi|::Calling<|byte_views|::LinuxArm64ByteViewCalling> {
+    machine write(descriptor: i32, bytes: @[u8; 4096], count: u64) -> i64
+    requires descriptor == 1 && count <= 4096
+    reaches |process_authority|::StandardOutput;
+}
+
+LinuxX86OutputProvider satisfies Output {
+    machine write(descriptor: i32, bytes: @[u8; 4096], count: u64) -> i64
+    requires descriptor == 1 && count <= 4096
+    reaches |process_authority|::StandardOutput {
+        LinuxX86Output::write(descriptor, bytes, count)
+    }
+}
+
+LinuxArm64OutputProvider satisfies Output {
+    machine write(descriptor: i32, bytes: @[u8; 4096], count: u64) -> i64
+    requires descriptor == 1 && count <= 4096
+    reaches |process_authority|::StandardOutput {
+        LinuxArm64Output::write(descriptor, bytes, count)
+    }
 }
 
 trait Tests { machine capture() reaches |process_authority|::StandardOutput terminates?; }

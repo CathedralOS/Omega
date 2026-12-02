@@ -1,4 +1,6 @@
 use {omega}/language/core/filesystem_authority.omg;
+use {system}/calling.omg as abi;
+use {system}/posix_byte_view_calling.omg as byte_views;
 
 boundary trait FileCalls {
     machine open(directory: i32, path: @[u8; 9], flags: i32, mode: i32) -> i32
@@ -6,6 +8,54 @@ boundary trait FileCalls {
     machine write(file: i32, byte: @u8, count: u64) -> i64 reaches |filesystem_authority|::FilesystemContentWrite;
     machine read(file: i32, byte: @mutable u8, count: u64) -> i64 reaches |filesystem_authority|::FilesystemContentRead;
     machine close(file: i32) -> i32 reaches none;
+}
+
+boundary trait LinuxX86FileCalls: |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling> {
+    machine open(directory: i32, path: @[u8; 9], flags: i32, mode: i32) -> i32
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation;
+    machine write(file: i32, byte: @u8, count: u64) -> i64 reaches |filesystem_authority|::FilesystemContentWrite;
+    machine read(file: i32, byte: @mutable u8, count: u64) -> i64 reaches |filesystem_authority|::FilesystemContentRead;
+    machine close(file: i32) -> i32 reaches none;
+}
+
+boundary trait LinuxArm64FileCalls: |abi|::Calling<|byte_views|::LinuxArm64ByteViewCalling> {
+    machine open(directory: i32, path: @[u8; 9], flags: i32, mode: i32) -> i32
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation;
+    machine write(file: i32, byte: @u8, count: u64) -> i64 reaches |filesystem_authority|::FilesystemContentWrite;
+    machine read(file: i32, byte: @mutable u8, count: u64) -> i64 reaches |filesystem_authority|::FilesystemContentRead;
+    machine close(file: i32) -> i32 reaches none;
+}
+
+LinuxX86FileCallsProvider satisfies FileCalls {
+    machine open(directory: i32, path: @[u8; 9], flags: i32, mode: i32) -> i32
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation {
+        LinuxX86FileCalls::open(directory, path, flags, mode)
+    }
+    machine write(file: i32, byte: @u8, count: u64) -> i64 reaches |filesystem_authority|::FilesystemContentWrite {
+        LinuxX86FileCalls::write(file, byte, count)
+    }
+    machine read(file: i32, byte: @mutable u8, count: u64) -> i64 reaches |filesystem_authority|::FilesystemContentRead {
+        LinuxX86FileCalls::read(file, byte, count)
+    }
+    machine close(file: i32) -> i32 reaches none {
+        LinuxX86FileCalls::close(file)
+    }
+}
+
+LinuxArm64FileCallsProvider satisfies FileCalls {
+    machine open(directory: i32, path: @[u8; 9], flags: i32, mode: i32) -> i32
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation {
+        LinuxArm64FileCalls::open(directory, path, flags, mode)
+    }
+    machine write(file: i32, byte: @u8, count: u64) -> i64 reaches |filesystem_authority|::FilesystemContentWrite {
+        LinuxArm64FileCalls::write(file, byte, count)
+    }
+    machine read(file: i32, byte: @mutable u8, count: u64) -> i64 reaches |filesystem_authority|::FilesystemContentRead {
+        LinuxArm64FileCalls::read(file, byte, count)
+    }
+    machine close(file: i32) -> i32 reaches none {
+        LinuxArm64FileCalls::close(file)
+    }
 }
 
 trait Checks {

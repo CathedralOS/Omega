@@ -1,7 +1,11 @@
 use main.omg as app;
+use {omega}/build/dependency.omg;
 use {omega}/language/core/external_binding.omg as native;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "registered_test_host_binding" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let allowed: [BoundaryServiceReference; 0] = [];
+    _ = |dependency|::add(builder, system, @allowed[..]);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind_native::<|app|::HostProcessId::get>(builder, linux_x86_64,
         |native|::ForeignBinding::Syscall { number: 39 });
