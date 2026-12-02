@@ -25,6 +25,7 @@ use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_psi_to_native}/emit.omg as emit;
 use {compiler_psi_to_native}/pe64.omg as pe64;
 use {compiler_psi_to_native}/elf64.omg as elf64;
+use {compiler_psi_to_native}/obj_verify.omg as ov;
 use {omega_interpreter}/psi_wire.omg as psi;
 use {omega_package_manager}/package_key.omg as pkey;
 use cli.omg as cli;
@@ -326,6 +327,9 @@ machine g5_dynamic_pe64_elf64_chkstk(out: @mutable |emit|::OutputBuffer) -> bool
     let bad_emit: |pe64|::Pe64DynamicLayout = |pe64|::emit_pe64_dynamic(@code[..], 4096, 0, @rdata[..], 47, 4096, @mutable tiny_v, @mutable img_buf[..]);
 
     lay80_ok && pe_ok && elf_ok && p_small && p_large && !bad_lay.ok && !bad_emit.ok && !tiny_v.ok
+        && g5_multi_mib_pe64_streaming()
+        && g5_multi_dll_thread_synch_idata()
+        && g5_cross_batch_fixup_call_16k()
 
     machine byte_at(b: @[u8], idx: u64) -> u8 terminates? {
         transition idx < b.length {
@@ -336,6 +340,259 @@ machine g5_dynamic_pe64_elf64_chkstk(out: @mutable |emit|::OutputBuffer) -> bool
     machine read_b(b: @[u8], idx: u64) -> u8
     requires idx < b.length terminates? {
         b[idx]
+    }
+}
+
+machine m20_rd_u8(b: @[u8], off: u64) -> u8 terminates? {
+    transition off < b.length { true -> r(b, off), _ -> 0 }
+    machine r(b: @[u8], off: u64) -> u8 requires off < b.length terminates? { b[off] }
+}
+
+machine m20_rd_u16(b: @[u8], off: u64) -> u16 terminates? {
+    transition off <= 268435456 && off + 2 <= b.length { true -> r(b, off), _ -> 0 }
+    machine r(b: @[u8], off: u64) -> u16 requires off <= 268435456, off + 2 <= b.length terminates? {
+        (b[off] as u16) | ((b[off + 1] as u16) << 8)
+    }
+}
+
+machine m20_rd_u32(b: @[u8], off: u64) -> u32 terminates? {
+    transition off <= 268435456 && off + 4 <= b.length { true -> r(b, off), _ -> 0 }
+    machine r(b: @[u8], off: u64) -> u32 requires off <= 268435456, off + 4 <= b.length terminates? {
+        (b[off] as u32) | ((b[off + 1] as u32) << 8) | ((b[off + 2] as u32) << 16) | ((b[off + 3] as u32) << 24)
+    }
+}
+
+machine m20_rd_u64(b: @[u8], off: u64) -> u64 terminates? {
+    transition off <= 268435456 && off + 8 <= b.length { true -> r(b, off), _ -> 0 }
+    machine r(b: @[u8], off: u64) -> u64 requires off <= 268435456, off + 8 <= b.length terminates? {
+        (m20_rd_u32(b, off) as u64) | ((m20_rd_u32(b, off + 4) as u64) << 32)
+    }
+}
+
+machine m20_str_eq_at(b: @[u8], off: u64, want: @[u8]) -> bool terminates? {
+    transition off <= 268435456 && want.length <= 1024 && off + want.length <= b.length {
+        true -> walk(b, off, want, 0),
+        _ -> false
+    }
+    machine walk(b: @[u8], off: u64, want: @[u8], i: u64) -> bool
+    requires off <= 268435456, want.length <= 1024 terminates? {
+        transition i < want.length { true -> step(b, off, want, i), _ -> true }
+    }
+    machine step(b: @[u8], off: u64, want: @[u8], i: u64) -> bool
+    requires off <= 268435456, want.length <= 1024, i < want.length terminates? {
+        transition m20_rd_u8(b, off + i) == want[i] { true -> walk(b, off, want, i + 1), _ -> false }
+    }
+}
+
+// Sub-test 5A: Multi-MiB (>2 MiB and 20 MiB .text) streaming PE64 header/section alignment & ImageView growth
+machine g5_multi_mib_pe64_streaming() -> bool terminates? {
+    let mutable spec: |pe64|::PeLinkSpec;
+    |pe64|::pe_link_spec_init(|pe64|::PE_SUBSYS_CONSOLE, false, false, @mutable spec);
+    let mutable imp_map: [u8; 32];
+    let pop_ok: bool = |pe64|::pe_link_populate_runtime_imports(@mutable spec, |pe64|::PE_IMP_THREAD_SYNCH_MASK, @mutable imp_map);
+
+    // 1. 2.5 MiB (2,621,440 B) .text streaming headers:
+    let lay2m: |pe64|::Pe64LinkedLayout = |pe64|::compute_pe64_linked_layout(@spec, 2621440);
+    let mutable hdr_small: [u8; 1024];
+    let mutable hdr_big: [u8; 4096];
+    let mutable led: |slab|::ExtentLedger = |slab|::extent_ledger_init();
+    let mutable e1: |slab|::SlabExtent = |slab|::extent_grant(@mutable led, 1024);
+    let mutable iv: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_EXTENT, 1024, e1.id);
+    let z_ok: bool = |slab|::img_view_zero_range(@mutable iv, @mutable hdr_small[..], 0, 1024);
+    let h2m_ok: bool = z_ok && |pe64|::write_pe64_linked_headers(@spec, lay2m, @mutable iv, @mutable hdr_small[..]);
+
+    // Grow ImageView 1024 -> 4096 via ExtentLedger and preserve MZ/PE headers:
+    let mutable e2: |slab|::SlabExtent = |slab|::extent_grow_2x(@mutable led, @mutable e1);
+    let mutable e3: |slab|::SlabExtent = |slab|::extent_grow_2x(@mutable led, @mutable e2);
+    let grow_ok: bool = |slab|::img_view_grow_copy(@mutable iv, @hdr_small[..], @mutable hdr_big[..], 1024, e3.id);
+    let rel_ok: bool = |slab|::extent_release(@mutable led, @mutable e3) && |slab|::extent_verify_conservation(@led) == 0;
+
+    let hdr2m_valid: bool = lay2m.ok && h2m_ok && grow_ok && rel_ok
+        && hdr_big[0] == 77 && hdr_big[1] == 90                        // "MZ"
+        && hdr_big[128] == 80 && hdr_big[129] == 69                    // "PE\0\0"
+        && m20_rd_u16(@hdr_big[..], 132) == 34404                      // AMD64
+        && m20_rd_u16(@hdr_big[..], 134) == 2                          // .text + .idata
+        && m20_rd_u32(@hdr_big[..], 156) == lay2m.text_raw             // SizeOfCode
+        && m20_rd_u32(@hdr_big[..], 184) == 4096                       // SectionAlignment
+        && m20_rd_u32(@hdr_big[..], 188) == 512                        // FileAlignment
+        && m20_rd_u32(@hdr_big[..], 208) == lay2m.size_of_image        // SizeOfImage
+        && (lay2m.text_vsize & 4095) == 0 && lay2m.text_vsize > 2621440
+        && (lay2m.text_raw & 511) == 0 && lay2m.text_raw > 2621440
+        && (lay2m.idata_rva as u64) == (lay2m.text_rva as u64) + (lay2m.text_vsize as u64)
+        && (lay2m.idata_file as u64) == (lay2m.text_file as u64) + (lay2m.text_raw as u64)
+        && m20_rd_u32(@hdr_big[..], 400) == lay2m.text_vsize           // .text VirtualSize
+        && m20_rd_u32(@hdr_big[..], 404) == 4096                       // .text VirtualAddress
+        && m20_rd_u32(@hdr_big[..], 408) == lay2m.text_raw             // .text SizeOfRawData
+        && m20_rd_u32(@hdr_big[..], 412) == 1024                       // .text PointerToRawData
+        && m20_rd_u32(@hdr_big[..], 444) == lay2m.idata_rva            // .idata VirtualAddress
+        && m20_rd_u32(@hdr_big[..], 452) == lay2m.idata_file           // .idata PointerToRawData
+        && m20_rd_u32(@hdr_big[..], 272) == lay2m.idata_rva            // DataDirectory[1] Import RVA
+        && m20_rd_u32(@hdr_big[..], 360) == lay2m.iat_rva;             // DataDirectory[12] IAT RVA
+
+    // 2. 20 MiB (20,971,520 B) .text streaming layout + headers:
+    let lay20m: |pe64|::Pe64LinkedLayout = |pe64|::compute_pe64_linked_layout(@spec, 20971520);
+    let z20_ok: bool = |slab|::img_view_zero_range(@mutable iv, @mutable hdr_big[..], 0, 1024);
+    let h20m_ok: bool = z20_ok && |pe64|::write_pe64_linked_headers(@spec, lay20m, @mutable iv, @mutable hdr_big[..]);
+    let hdr20m_valid: bool = lay20m.ok && h20m_ok
+        && lay20m.text_vsize > 20971520 && (lay20m.text_vsize & 4095) == 0
+        && (lay20m.idata_rva as u64) == (lay20m.text_rva as u64) + (lay20m.text_vsize as u64)
+        && (lay20m.size_of_image as u64) == (lay20m.idata_rva as u64) + 4096
+        && m20_rd_u32(@hdr_big[..], 208) == lay20m.size_of_image
+        && m20_rd_u32(@hdr_big[..], 272) == lay20m.idata_rva;
+
+    // Negative twin: > 128 MiB code_len fails closed
+    let bad_lay: |pe64|::Pe64LinkedLayout = |pe64|::compute_pe64_linked_layout(@spec, 200000000);
+    pop_ok && hdr2m_valid && hdr20m_valid && !bad_lay.ok
+}
+
+// Sub-test 5B: Multi-DLL `.idata` (`KERNEL32.dll` + `api-ms-win-core-synch-l1-2-0.dll`) RVA resolution & linked image
+machine g5_multi_dll_thread_synch_idata() -> bool terminates? {
+    let mutable spec: |pe64|::PeLinkSpec;
+    |pe64|::pe_link_spec_init(|pe64|::PE_SUBSYS_CONSOLE, false, false, @mutable spec);
+    let mutable imp_map: [u8; 32];
+    let pop_ok: bool = |pe64|::pe_link_populate_runtime_imports(@mutable spec, |pe64|::PE_IMP_THREAD_SYNCH_MASK, @mutable imp_map);
+
+    // 1. Streaming `.idata` section at 20 MiB RVA (>2 MiB):
+    let lay20m: |pe64|::Pe64LinkedLayout = |pe64|::compute_pe64_linked_layout(@spec, 20971520);
+    let mutable idata_buf: [u8; 4096];
+    let mutable iv: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_EXTENT, 4096, 20);
+    let id_ok: bool = |pe64|::write_pe64_linked_idata_section(@spec, lay20m, @mutable iv, @mutable idata_buf[..]);
+
+    let ir: u64 = lay20m.idata_rva as u64;
+    let d0_name_rva: u64 = m20_rd_u32(@idata_buf[..], 12) as u64;
+    let d1_name_rva: u64 = m20_rd_u32(@idata_buf[..], 32) as u64;
+    let d0_iat_rva: u64  = m20_rd_u32(@idata_buf[..], 16) as u64;
+    let d1_iat_rva: u64  = m20_rd_u32(@idata_buf[..], 36) as u64;
+    let d2_zero: bool    = m20_rd_u32(@idata_buf[..], 40) == 0 && m20_rd_u32(@idata_buf[..], 52) == 0 && m20_rd_u32(@idata_buf[..], 56) == 0;
+
+    let want_k32: [u8; 12]   = "KERNEL32.dll";
+    let want_synch: [u8; 32] = "api-ms-win-core-synch-l1-2-0.dll";
+    let want_ct: [u8; 12]    = "CreateThread";
+    let want_woa: [u8; 13]   = "WaitOnAddress";
+    let want_wba: [u8; 16]   = "WakeByAddressAll";
+
+    let dll_names_ok: bool = d0_name_rva >= ir && d1_name_rva >= ir
+        && m20_str_eq_at(@idata_buf[..], d0_name_rva - ir, @want_k32[..])
+        && m20_str_eq_at(@idata_buf[..], d1_name_rva - ir, @want_synch[..]);
+
+    // Verify IAT entries for CreateThread (imp_map[12]), WaitOnAddress (imp_map[15]), WakeByAddressAll (imp_map[17]):
+    let ct_idx: u64  = imp_map[12] as u64;
+    let woa_idx: u64 = imp_map[15] as u64;
+    let wba_idx: u64 = imp_map[17] as u64;
+    let ct_iat_rva: u64  = match ct_idx < 32 { true -> lay20m.iat_rvas[ct_idx] as u64, _ -> 0 };
+    let woa_iat_rva: u64 = match woa_idx < 32 { true -> lay20m.iat_rvas[woa_idx] as u64, _ -> 0 };
+    let wba_iat_rva: u64 = match wba_idx < 32 { true -> lay20m.iat_rvas[wba_idx] as u64, _ -> 0 };
+    let ct_hn: u64  = match ct_iat_rva >= ir { true -> m20_rd_u64(@idata_buf[..], ct_iat_rva - ir), _ -> 0 };
+    let woa_hn: u64 = match woa_iat_rva >= ir { true -> m20_rd_u64(@idata_buf[..], woa_iat_rva - ir), _ -> 0 };
+    let wba_hn: u64 = match wba_iat_rva >= ir { true -> m20_rd_u64(@idata_buf[..], wba_iat_rva - ir), _ -> 0 };
+
+    let syms_ok: bool = ct_hn >= ir && ct_hn <= 268435456 && woa_hn >= ir && woa_hn <= 268435456 && wba_hn >= ir && wba_hn <= 268435456
+        && d0_iat_rva >= ir && d1_iat_rva == woa_iat_rva
+        && m20_str_eq_at(@idata_buf[..], (ct_hn - ir) + 2, @want_ct[..])
+        && m20_str_eq_at(@idata_buf[..], (woa_hn - ir) + 2, @want_woa[..])
+        && m20_str_eq_at(@idata_buf[..], (wba_hn - ir) + 2, @want_wba[..]);
+
+    // 2. Full contiguous PE64 executable via `emit_pe64_linked_from_view` + `verify_pe64_image`:
+    let code: [u8; 16] = [232, 0, 0, 0, 0, 232, 0, 0, 0, 0, 184, 0, 0, 0, 0, 195];
+    let mutable out_v: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, 16, 4, 0);
+    let mutable out_b: [u8; 16];
+    let mutable fk: [u8; 4];
+    let mutable fp: [u32; 4];
+    let mutable ft: [u32; 4];
+    let app_ok: bool = |slab|::out_view_append_slice(@mutable out_v, @mutable out_b[..], @code[..], 16)
+        && |slab|::out_view_push_fixup(@mutable out_v, @mutable fk[..], @mutable fp[..], @mutable ft[..], |emit|::FIXUP_DLL_IMPORT, 0, |pe64|::PE_IMP_CREATE_THREAD)
+        && |slab|::out_view_push_fixup(@mutable out_v, @mutable fk[..], @mutable fp[..], @mutable ft[..], |emit|::FIXUP_DLL_IMPORT, 5, |pe64|::PE_IMP_WAIT_ON_ADDRESS);
+
+    let mutable img_buf: [u8; 12288];
+    let mutable img_v: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 12288, 0);
+    let lay_e: |pe64|::Pe64LinkedLayout = |pe64|::emit_pe64_linked_from_view(
+        @out_v, @out_b[..], 0, |pe64|::PE_IMP_THREAD_SYNCH_MASK, @fk[..], @fp[..], @ft[..], @mutable img_v, @mutable img_buf[..]
+    );
+    let vr: |ov|::ObjVerifyResult = |ov|::verify_pe64_image(@img_buf[..], img_v.len);
+    let ucf: u64 = lay_e.user_code_file as u64;
+    let calls_ok: bool = lay_e.ok && img_v.ok && vr.ok && vr.machine_arch == 34404
+        && lay_e.idata_dir_size == 60 // 2 DLL descriptors + 1 null descriptor
+        && m20_rd_u32(@img_buf[..], ucf + 1) != 0
+        && m20_rd_u32(@img_buf[..], ucf + 6) != 0;
+
+    // Negative twin: unmapped import ID (31) fails closed
+    ft[0] = 31;
+    let mutable bad_v: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 12288, 0);
+    let bad_l: |pe64|::Pe64LinkedLayout = |pe64|::emit_pe64_linked_from_view(
+        @out_v, @out_b[..], 0, |pe64|::PE_IMP_THREAD_SYNCH_MASK, @fk[..], @fp[..], @ft[..], @mutable bad_v, @mutable img_buf[..]
+    );
+
+    pop_ok && id_ok && d2_zero && dll_names_ok && syms_ok && app_ok && calls_ok && !bad_l.ok && !bad_v.ok
+}
+
+// Sub-test 5C: Cross-batch `FIXUP_CALL` rel32 patching across >64 KiB offsets with 16,400 relocations & 5,200 machines
+machine g5_cross_batch_fixup_call_16k() -> bool terminates? {
+    let mutable code_buf: [u8; 73728]; // 72 KiB (> 64 KiB!)
+    let mutable sk: [u8; 16];
+    let mutable sp: [u32; 16];
+    let mutable st: [u32; 16];
+    let mutable fk: [u8; 16500];       // > 16,384 relocations!
+    let mutable fp: [u32; 16500];
+    let mutable ft: [u32; 16500];
+    let mutable doff: [u64; 5200];     // > 5,100 machines!
+    let mutable dem: [u8; 5200];
+
+    let mutable ov: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, 73728, 16, 30);
+    ov.len = 70000; // > 65,536 B!
+    code_buf[16] = 232;    // E8 call at 16 (rel32 patch_pos = 17, next_ip = 21 -> target 69632 => +69611 = 0x00010FEB)
+    code_buf[69648] = 232; // E8 call at 69648 (rel32 patch_pos = 69649, next_ip = 69653 -> target 16 => -69637 = 0xFFFEEFFB)
+
+    // Register 5,200 machines (batch 0 @ 16, batch N @ 69632):
+    doff[1] = 16;    dem[1] = 1;
+    doff[5199] = 69632; dem[5199] = 1;
+
+    // Seed 2 initial cross-batch >64 KiB fixups into small 16-slot table, then grow to 16,500 slots:
+    let p0: bool = |slab|::out_view_push_fixup(@mutable ov, @mutable sk[..], @mutable sp[..], @mutable st[..], |emit|::FIXUP_CALL, 17, 5199)
+        && |slab|::out_view_push_fixup(@mutable ov, @mutable sk[..], @mutable sp[..], @mutable st[..], |emit|::FIXUP_CALL, 69649, 1);
+    let grew: bool = p0 && |slab|::out_view_grow_fixups(@mutable ov, @sk[..], @sp[..], @st[..], @mutable fk[..], @mutable fp[..], @mutable ft[..]);
+
+    // Fill 16,398 more FIXUP_CALL entries (total 16,400 > 16,384) across offsets 32..65624:
+    let filled: bool = grew && fill_fixups(@mutable ov, @mutable fk[..], @mutable fp[..], @mutable ft[..], 2, 16400);
+    let patched: bool = filled && |pe64|::patch_output_view_call_fixups(@mutable ov, @mutable code_buf[..], @fk[..], @fp[..], @ft[..], @doff[..], @dem[..]);
+
+    // Verify exact forward (+69611) and backward (-69637 = 4294897659u32) >64 KiB rel32 values:
+    let fwd_rel: u32 = m20_rd_u32(@code_buf[..], 17);
+    let bwd_rel: u32 = m20_rd_u32(@code_buf[..], 69649);
+    // Entry 16,399 is at patch_pos = 32 + 16397 * 4 = 65620 (next_ip = 65624 -> target 69632 => +4008):
+    let tail_rel: u32 = m20_rd_u32(@code_buf[..], 65620);
+
+    // Negative twin: FIXUP_CALL targeting unemitted machine 5198 fails closed
+    ft[0] = 5198;
+    let neg_unemitted: bool = !|pe64|::patch_output_view_call_fixups(@mutable ov, @mutable code_buf[..], @fk[..], @fp[..], @ft[..], @doff[..], @dem[..]);
+
+    patched && ov.fixup_count == 16400 && ov.growth_count == 1
+        && fwd_rel == 69611u32
+        && bwd_rel == 4294897659u32
+        && tail_rel == 4008u32
+        && neg_unemitted
+
+    machine fill_fixups(
+        ov: @mutable |slab|::OutputView,
+        fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32],
+        i: u64, limit: u64
+    ) -> bool
+    requires i >= 2, limit <= 16500 terminates? {
+        transition i < limit {
+            true -> step_ff(ov, fk, fp, ft, i, limit),
+            _ -> true
+        }
+    }
+    machine step_ff(
+        ov: @mutable |slab|::OutputView,
+        fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32],
+        i: u64, limit: u64
+    ) -> bool
+    requires i >= 2, i < limit, limit <= 16500 terminates? {
+        let ppos: u32 = (32 + (i - 2) * 4) as u32;
+        transition |slab|::out_view_push_fixup(ov, fk, fp, ft, |emit|::FIXUP_CALL, ppos, 5199) {
+            true -> fill_fixups(ov, fk, fp, ft, i + 1, limit),
+            _ -> false
+        }
     }
 }
 
