@@ -37,7 +37,7 @@ machine run_fixed_on<'s, T, Arguments, const Target: |task|::TaskWorker<Argument
     input: Arguments,
     backing: @'s mutable [u8]
 ) -> T
-reaches none blocks? crashes? Trap crashes? Abort {
+blocks? crashes? Trap crashes? Abort {
     match |activation|::prepare::<Arguments, T, Target, |task|::ActivationStorage::Fixed>(
         move input,
         backing
@@ -54,8 +54,8 @@ reaches none blocks? crashes? Trap crashes? Abort {
 machine run_fixed_activation<T, Arguments, const Target: |task|::TaskWorker<Arguments, T>>(
     input: Arguments
 ) -> T
-reaches none blocks? crashes? Trap crashes? Abort {
-    let mutable backing: [u8; 2048];
+blocks? crashes? Trap crashes? Abort {
+    let mutable backing: [u8; 8192];
     blocks? run_fixed_on::<T, Arguments, Target>(move input, @mutable backing[..])
 }
 
@@ -64,7 +64,7 @@ machine run_split_on<'s, 'e, T, Arguments, const Target: |task|::TaskWorker<Argu
     backing: @'s mutable [u8],
     execution: @'e mutable [u8]
 ) -> T
-reaches none blocks? crashes? Trap crashes? Abort {
+blocks? crashes? Trap crashes? Abort {
     match |activation|::prepare::<Arguments, T, Target, |task|::ActivationStorage::Split>(
         move input,
         backing
@@ -85,16 +85,16 @@ reaches none blocks? crashes? Trap crashes? Abort {
 machine run_split_activation<T, Arguments, const Target: |task|::TaskWorker<Arguments, T>>(
     input: Arguments
 ) -> T
-reaches none blocks? crashes? Trap crashes? Abort {
-    let mutable backing: [u8; 512];
-    let mutable exec_buf: [u8; 2048];
+blocks? crashes? Trap crashes? Abort {
+    let mutable backing: [u8; 2048];
+    let mutable exec_buf: [u8; 8192];
     blocks? run_split_on::<T, Arguments, Target>(move input, @mutable backing[..], @mutable exec_buf[..])
 }
 
 machine run_planned_activation<T, Arguments, const Target: |task|::TaskWorker<Arguments, T>, const Plan: |task|::ActivationStorage>(
     arguments: Arguments
 ) -> T
-reaches none blocks? crashes? Trap crashes? Abort {
+blocks? crashes? Trap crashes? Abort {
     match Plan {
         |task|::ActivationStorage::Fixed -> blocks? run_fixed_activation::<T, Arguments, Target>(move arguments),
         |task|::ActivationStorage::Split -> blocks? run_split_activation::<T, Arguments, Target>(move arguments)
@@ -108,7 +108,7 @@ public OwnedActivationRuntime satisfies |task|::TaskRuntime {
         authority: @|task|::TaskRuntimeAuthority in |task|::TaskRuntimeAuthority::Authorized,
         arguments: Arguments
     ) -> |task|::Task<T> in |task|::Live<T>
-    ensures true reaches none
+    ensures true
     blocks? crashes? Trap crashes? Abort {
         expect(authority.provider == 7u64 && authority.instance > 0u64);
         let value: T = blocks? run_planned_activation::<T, Arguments, Target, Plan>(move arguments);
@@ -126,7 +126,7 @@ public OwnedActivationRuntime satisfies |task|::TaskRuntime {
         authority: @|task|::TaskRuntimeAuthority in |task|::TaskRuntimeAuthority::Authorized,
         arguments: Arguments
     ) -> |task|::StartOutcome<T, Arguments>
-    ensures true reaches none
+    ensures true
     blocks? crashes? Trap crashes? Abort {
         match authority.provider == 7u64 && authority.instance > 0u64 {
             false -> {
@@ -283,6 +283,7 @@ fn runtime_provider_build() -> String {
         "linux_x86_64",
         "linux_arm64",
         "macos_arm64",
+        "macos_x86_64",
         "windows_x86_64",
         "windows_arm64",
     ] {
@@ -310,18 +311,27 @@ fn selected_task_runtime_provider_runs_fixed_and_split_in_psi_and_native() {
     let host_target = target::TargetProfile::host().target_name();
 
     // 1. Psi execution on the host target.
-    let (psi_ok, psi_report) = project::check(
+    let psi_scratch = project::stage(
         "psi-task-runtime-provider",
         &[("build.omg", &build), ("main.omg", program)],
+    );
+    let psi_output = project::omega(
+        psi_scratch.path(),
         &["run", "--target", host_target, "build.omg"],
     );
-    assert!(psi_ok, "Psi run failed:\n{psi_report}");
+    assert!(
+        psi_output.status.success(),
+        "Psi run failed:\n{}\n{}",
+        String::from_utf8_lossy(&psi_output.stdout),
+        String::from_utf8_lossy(&psi_output.stderr),
+    );
 
-    // 2. Cross-target native builds across all five hosted targets + execute host native binary.
+    // 2. Cross-target native builds across all six hosted targets + execute host native binary.
     for target in [
         "linux_x86_64",
         "linux_arm64",
         "macos_arm64",
+        "macos_x86_64",
         "windows_x86_64",
         "windows_arm64",
     ] {
@@ -329,7 +339,10 @@ fn selected_task_runtime_provider_runs_fixed_and_split_in_psi_and_native() {
             &format!("native-task-runtime-provider-{target}"),
             &[("build.omg", &build), ("main.omg", program)],
         );
-        let output = project::omega(scratch.path(), &["build", "--target", target, "build.omg"]);
+        let output = project::omega(
+            scratch.path(),
+            &["--target", target, "--build-dir", "out", "build.omg"],
+        );
         assert!(
             output.status.success(),
             "selected TaskRuntime provider native build failed for {target}:\n{}\n{}",
@@ -338,15 +351,11 @@ fn selected_task_runtime_provider_runs_fixed_and_split_in_psi_and_native() {
         );
         if target == host_target {
             let exe_name = if cfg!(windows) {
-                "task_runtime_provider.exe"
+                "omega-program.exe"
             } else {
-                "task_runtime_provider"
+                "omega-program"
             };
-            let binary = scratch
-                .path()
-                .join("build")
-                .join(target)
-                .join(exe_name);
+            let binary = scratch.path().join("out").join(exe_name);
             let run = std::process::Command::new(&binary)
                 .stdin(std::process::Stdio::null())
                 .output()
@@ -358,6 +367,8 @@ fn selected_task_runtime_provider_runs_fixed_and_split_in_psi_and_native() {
                 String::from_utf8_lossy(&run.stdout),
                 String::from_utf8_lossy(&run.stderr),
             );
+            assert_eq!(run.stdout, psi_output.stdout, "native/Psi stdout agreement");
+            assert_eq!(run.stderr, psi_output.stderr, "native/Psi stderr agreement");
         }
     }
 }

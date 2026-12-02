@@ -653,14 +653,44 @@ fn prepare_form<'source>(
 ) -> Checked<PreparedProgram<'source>> {
     let mut program = read::Program::with_captures(typed, rigid, purpose, captures);
     program.publication = publication;
-    let entry = program.machine(entry)?;
-    finish_reading(
+    let entry_id = program.machine(entry)?;
+    let mut prepared = finish_reading(
         program,
-        Some(entry),
+        Some(entry_id),
         IdTable::default(),
         None,
         None,
         None,
         parallel_machines,
-    )
+    )?;
+    if let Some((_, row)) = typed.owned_conformance_realization(entry) {
+        let requirement_template = typed
+            .closed_requirement_application(row.requirement)
+            .map_or(row.requirement, |closed| closed.template);
+        if let Some((owner, signature)) = typed.trait_machine_signature(requirement_template)
+            && owner.is_boundary
+        {
+            let callable = typed.trait_requirement_callable_identity_text(owner, signature);
+            if !callable.is_empty()
+                && let Ok(sources) = source_admission::source_identity::toolchain_source_identities(
+                    typed.symbols.source_files(),
+                )
+            {
+                let mut identities =
+                    std::mem::take(&mut prepared.program.module.identities).into_builder();
+                if let Ok(declaration) =
+                    crate::declare::nominal(typed, &sources, requirement_template, &mut identities)
+                {
+                    let requirement_identity = identities.intern(&callable);
+                    prepared.program.witnessed_boundary_requirement = Some((
+                        entry_id,
+                        terminal_psi::NominalDeclarationIdentity::new(declaration),
+                        requirement_identity,
+                    ));
+                }
+                prepared.program.module.identities = identities.build();
+            }
+        }
+    }
+    Ok(prepared)
 }

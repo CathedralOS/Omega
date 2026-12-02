@@ -475,6 +475,25 @@ pub fn derive<'bounds>(
                     parameters: Vec::new(),
                 })
         };
+        let term = term.or_else(|| {
+            if !machine.blocks.is_empty() {
+                return None;
+            }
+            let mut owned: Vec<MachineId> = parameters
+                .iter()
+                .filter(|row| row.owner == machine.id)
+                .map(|row| row.requirement)
+                .collect();
+            if owned.is_empty() {
+                return None;
+            }
+            owned.sort_unstable();
+            owned.dedup();
+            Some(StaticReachTerm {
+                concrete: Vec::new(),
+                parameters: owned,
+            })
+        });
         let crashes = crash_flags(&machine.crash_routes);
         let may_diverge = machine.contract.termination != Termination::Terminates
             && !module

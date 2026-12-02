@@ -209,18 +209,27 @@ pub(super) fn validate_change(
                 return Err(error);
             }
             (Some(routes), Some(row)) => {
-                let Some(declaration) = declaration else {
-                    return malformed(machine, "a structural issuer lost its checked declaration");
+                let Some(route) = routes.get(row.route as usize) else {
+                    return malformed(
+                        machine,
+                        "a structural cast is not an authorized issuer of its domain",
+                    );
                 };
-                let authorized = routes.get(row.route as usize).is_some_and(|route| {
-                    issuer_route_authorizes_with_providers(
-                        module,
-                        places.machine,
-                        declaration,
+                if declaration.is_none()
+                    && !matches!(
                         route,
-                        pending_providers,
+                        terminal_psi::StructuralEstablishmentRoute::BoundaryRequirement { .. }
                     )
-                });
+                {
+                    return malformed(machine, "a structural issuer lost its checked declaration");
+                }
+                let authorized = issuer_route_authorizes_with_providers(
+                    module,
+                    places.machine,
+                    declaration,
+                    route,
+                    pending_providers,
+                );
                 if !authorized {
                     return malformed(
                         machine,

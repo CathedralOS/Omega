@@ -155,10 +155,48 @@ impl Program<'_> {
         let mut arguments = Vec::with_capacity(application.arguments.len());
         let mut resolved_identities = Vec::with_capacity(application.arguments.len());
         let mut exact_handles = true;
+        let mut canonicalized_rigid = false;
         for &argument in &application.arguments {
-            let held = scope
+            let mut held = scope
                 .supplied_type_reference(typed, argument)
                 .map_err(|detail| refuse_at(id, Unserved::Type(detail)))?;
+            if held.reference == argument
+                && let TypeReferenceNode::Named { symbol, .. } =
+                    typed.type_reference_table.type_reference(argument)
+                && symbol.is_valid()
+                && typed.symbols.get(*symbol).kind == symbols::SymbolKind::TypeParameter
+                && let Ok(expected) = typed.normalized_hermetic_symbol_identity(*symbol)
+            {
+                let mut frame = Some(scope.as_ref());
+                while let Some(current) = frame {
+                    if let Some((_, replacement)) =
+                        current.substitutions.iter().find(|(binder, _)| {
+                            typed.symbols.get(*binder).kind == symbols::SymbolKind::TypeParameter
+                                && typed.normalized_hermetic_symbol_identity(*binder).ok().as_deref()
+                                    == Some(expected.as_str())
+                        })
+                    {
+                        let parent = current.parent.clone().unwrap_or_default();
+                        held = parent
+                            .supplied_type_reference(typed, *replacement)
+                            .map_err(|detail| refuse_at(id, Unserved::Type(detail)))?;
+                        break;
+                    }
+                    frame = current.parent.as_deref();
+                }
+            }
+            if let Some(canonical) = self.canonical_rigid_type_reference(held.reference) {
+                let identity = typed.normalized_type_identity(canonical);
+                if !identity.is_valid() {
+                    return Ok(domain);
+                }
+                if canonical != held.reference {
+                    canonicalized_rigid = true;
+                }
+                arguments.push(canonical);
+                resolved_identities.push(identity);
+                continue;
+            }
             let identity = scope.type_identity(typed, argument);
             if !identity.is_valid() || !scope.admits_argument(typed, argument) {
                 return Ok(domain);
@@ -226,7 +264,7 @@ impl Program<'_> {
                 })
             };
         let Some(identity) = identity else {
-            if !exact_handles {
+            if !exact_handles || canonicalized_rigid {
                 return Ok(domain);
             }
             if handle_label.is_err() {
@@ -244,6 +282,50 @@ impl Program<'_> {
             declaration: domain.declaration,
             identity,
         })
+    }
+
+    fn canonical_rigid_type_reference(
+        &self,
+        reference: TypeReferenceHandle,
+    ) -> Option<TypeReferenceHandle> {
+        if !reference.is_valid() {
+            return None;
+        }
+        let TypeReferenceNode::Named { symbol, .. } =
+            self.typed.type_reference_table.type_reference(reference)
+        else {
+            return None;
+        };
+        if !symbol.is_valid()
+            || !self.typed.symbols.symbols().nodes().is_valid(*symbol)
+            || self.typed.symbols.get(*symbol).kind != symbols::SymbolKind::TypeParameter
+        {
+            return None;
+        }
+        let (_, bound) = self
+            .scope
+            .iter()
+            .find(|(binder, _)| binder == symbol)
+            .or_else(|| {
+                let expected = self.typed.normalized_hermetic_symbol_identity(*symbol).ok()?;
+                self.scope.iter().find(|(binder, _)| {
+                    self.typed.symbols.get(*binder).kind == symbols::SymbolKind::TypeParameter
+                        && self
+                            .typed
+                            .normalized_hermetic_symbol_identity(*binder)
+                            .ok()
+                            .as_deref()
+                            == Some(expected.as_str())
+                })
+            })?;
+        let ValueType::Rigid(rigid) = *bound else {
+            return None;
+        };
+        let known = self
+            .rigid_storage
+            .get(usize::try_from(rigid.0).ok()?)
+            .and_then(Option::as_ref)?;
+        Some(known.reference)
     }
 
     pub(in crate::read) fn with_refinement(
@@ -535,7 +617,14 @@ impl Program<'_> {
         if required.policy.is_some() {
             return unserved("a domain declared on an arithmetic-policy-qualified carrier");
         }
+        let same_rigid_record_carrier = matches!(
+            (subject.qualified(Qualification::NONE), plain),
+            (Some(ValueType::Record(r_sub, _, reg_sub)), ValueType::Record(r_plain, _, reg_plain))
+                if reg_sub == reg_plain
+                    && self.same_rigid_record_carrier(r_sub, r_plain, &mut Vec::new())
+        );
         if subject.qualified(Qualification::NONE) != Some(plain)
+            && !same_rigid_record_carrier
             && !self.represented_domain_carrier(id, plain, subject, definition)?
         {
             return unserved("constrained by a domain declared on another carrier");
@@ -650,6 +739,118 @@ impl Program<'_> {
             return unserved("a predicate domain on laid layout storage");
         }
         Ok(true)
+    }
+
+    fn same_rigid_value_type(
+        &self,
+        left: ValueType,
+        right: ValueType,
+        visited: &mut Vec<(semantic_vocabulary::StructuralTypeId, semantic_vocabulary::StructuralTypeId)>,
+    ) -> bool {
+        if left == right {
+            return true;
+        }
+        match (left, right) {
+            (
+                ValueType::Record(r_left, q_left, reg_left),
+                ValueType::Record(r_right, q_right, reg_right),
+            ) => {
+                q_left == q_right
+                    && reg_left == reg_right
+                    && self.same_rigid_record_carrier(r_left, r_right, visited)
+            }
+            _ => false,
+        }
+    }
+
+    fn same_rigid_record_carrier(
+        &self,
+        left: semantic_vocabulary::StructuralTypeId,
+        right: semantic_vocabulary::StructuralTypeId,
+        visited: &mut Vec<(semantic_vocabulary::StructuralTypeId, semantic_vocabulary::StructuralTypeId)>,
+    ) -> bool {
+        if left == right || visited.contains(&(left, right)) {
+            return true;
+        }
+        visited.push((left, right));
+        let Some((left_record, right_record)) =
+            self.records.get(left).zip(self.records.get(right))
+        else {
+            return false;
+        };
+        if left_record.multiplicity != right_record.multiplicity {
+            return false;
+        }
+        let same_declaration = self
+            .record_sources
+            .get(left)
+            .zip(self.record_sources.get(right))
+            .is_some_and(|(sub, pl)| {
+                sub.declaration == pl.declaration
+                    || self
+                        .typed
+                        .normalized_hermetic_symbol_identity(sub.declaration)
+                        .ok()
+                        .zip(self.typed.normalized_hermetic_symbol_identity(pl.declaration).ok())
+                        .is_some_and(|(a, b)| a == b)
+            });
+        if !same_declaration {
+            return false;
+        }
+        let same_fields = |a: &[crate::body::RecordField], b: &[crate::body::RecordField], visited: &mut Vec<_>| {
+            a.len() == b.len()
+                && a.iter().zip(b).all(|(fa, fb)| {
+                    fa.identity == fb.identity
+                        && fa.byte_predicates == fb.byte_predicates
+                        && self.same_rigid_value_type(fa.value_type, fb.value_type, visited)
+                })
+        };
+        match (&left_record.shape, &right_record.shape) {
+            (crate::body::StorageShape::Record(a), crate::body::StorageShape::Record(b)) => {
+                same_fields(a, b, visited)
+            }
+            (crate::body::StorageShape::Sum(a), crate::body::StorageShape::Sum(b)) => {
+                a.len() == b.len()
+                    && a.iter().zip(b).all(|(ca, cb)| {
+                        ca.identity == cb.identity && same_fields(&ca.fields, &cb.fields, visited)
+                    })
+            }
+            (
+                crate::body::StorageShape::Reference {
+                    referent: ra,
+                    access: aa,
+                },
+                crate::body::StorageShape::Reference {
+                    referent: rb,
+                    access: ab,
+                },
+            ) => aa == ab && self.same_rigid_record_carrier(*ra, *rb, visited),
+            (
+                crate::body::StorageShape::ElementView {
+                    element: ea,
+                    qualification: qa,
+                    access: aa,
+                },
+                crate::body::StorageShape::ElementView {
+                    element: eb,
+                    qualification: qb,
+                    access: ab,
+                },
+            ) => qa == qb && aa == ab && self.same_rigid_record_carrier(*ea, *eb, visited),
+            (
+                crate::body::StorageShape::FixedArray {
+                    element: ea,
+                    qualification: qa,
+                    length: la,
+                },
+                crate::body::StorageShape::FixedArray {
+                    element: eb,
+                    qualification: qb,
+                    length: lb,
+                },
+            ) => qa == qb && la == lb && self.same_rigid_record_carrier(*ea, *eb, visited),
+            (a, b) => a == b,
+        }
     }
 
     /// Where `T in D` wrote the domain `domain`: the constraint typing

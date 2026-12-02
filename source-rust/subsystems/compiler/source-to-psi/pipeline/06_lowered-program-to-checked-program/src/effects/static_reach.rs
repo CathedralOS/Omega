@@ -487,6 +487,10 @@ pub(crate) fn call_reach(
         application,
     )
     .map_err(|reason| fault(caller, reason))?;
+    let is_boundary_witness_call = elaboration
+        .witnessed_boundary_requirement
+        .as_ref()
+        .is_some_and(|(witnessed, _, _)| *witnessed == callee);
     let mut services = term.concrete;
     let mut open = false;
     for requirement in term.parameters {
@@ -495,7 +499,16 @@ pub(crate) fn call_reach(
             .get(requirement)
             .ok_or_else(|| fault(caller, "callback reach lost its originating bound"))?;
         match &bounds.reaches {
-            Ceiling::Inferred => open = true,
+            Ceiling::Inferred => {
+                let forwarded_own_parameter = is_boundary_witness_call
+                    && elaboration.static_reach_parameters.iter().any(|row| {
+                        (row.owner == caller || row.owner == callee)
+                            && row.requirement == requirement
+                    });
+                if !forwarded_own_parameter {
+                    open = true;
+                }
+            }
             Ceiling::Authored(reach) => services.extend_from_slice(reach),
         }
     }

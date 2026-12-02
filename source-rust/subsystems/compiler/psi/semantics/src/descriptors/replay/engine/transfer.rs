@@ -974,7 +974,7 @@ impl<'a> Replay<'a> {
                         if produced.structural_type != expected {
                             return Err("returned contents changed their generic value type");
                         }
-                        let dependencies = self
+                        let mut dependencies = self
                             .substitute_lifetime_dependencies(
                                 machine,
                                 before,
@@ -983,6 +983,23 @@ impl<'a> Replay<'a> {
                                 reads,
                             )
                             .ok_or("returned contents do not retain their input loans")?;
+                        if self.type_index.find(expected).is_some_and(|decl| {
+                            matches!(decl.shape, StructuralTypeShape::TypeParameter)
+                        }) {
+                            // A rigid TypeParameter of `machine` is instantiated before
+                            // this activation begins, so its concrete lifetimes outlive
+                            // `machine`'s own stack slots. Borrows of activation-local
+                            // stack storage cannot appear inside that TypeParameter,
+                            // whereas incoming borrows and all BorrowingOpaque debts
+                            // remain live.
+                            dependencies.retain(|debt| {
+                                !matches!(
+                                    &debt.origin,
+                                    Origin::Storage(_)
+                                        if self.exported(machine, &debt.origin).is_none()
+                                )
+                            });
+                        }
                         let activation_backing = match &produced.activation_backing {
                             Some(backing) => {
                                 let mut sources = BTreeSet::new();

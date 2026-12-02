@@ -145,9 +145,38 @@ impl Program<'_> {
             .map_err(|_| unavailable("type parameter ordinal exceeds this host"))?;
         if let Some(known) = self.rigid_storage.get(ordinal).and_then(Option::as_ref) {
             if known.declaration != symbol {
-                return Err(unavailable(
-                    "rigid type identity belongs to another source binder",
-                ));
+                let both_type_parameters = self.typed.symbols.get(known.declaration).kind
+                    == symbols::SymbolKind::TypeParameter
+                    && self.typed.symbols.get(symbol).kind == symbols::SymbolKind::TypeParameter;
+                let symbol_identity = both_type_parameters
+                    .then(|| self.typed.normalized_hermetic_symbol_identity(symbol).ok())
+                    .flatten();
+                let same_binder = both_type_parameters
+                    && (symbol_identity.as_ref().is_some_and(|expected| {
+                        self.typed
+                            .normalized_hermetic_symbol_identity(known.declaration)
+                            .ok()
+                            .as_ref()
+                            == Some(expected)
+                    }) || self.scope.iter().any(|(binder, value)| {
+                        *value == ValueType::Rigid(rigid)
+                            && (*binder == symbol
+                                || symbol_identity.as_ref().is_some_and(|expected| {
+                                    self.typed.symbols.get(*binder).kind
+                                        == symbols::SymbolKind::TypeParameter
+                                        && self
+                                            .typed
+                                            .normalized_hermetic_symbol_identity(*binder)
+                                            .ok()
+                                            .as_ref()
+                                            == Some(expected)
+                                }))
+                    }));
+                if !same_binder {
+                    return Err(unavailable(
+                        "rigid type identity belongs to another source binder",
+                    ));
+                }
             }
             return Ok(ValueType::record(known.storage));
         }

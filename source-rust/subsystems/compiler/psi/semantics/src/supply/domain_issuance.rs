@@ -48,7 +48,7 @@ pub(crate) fn excludes_machine_with_providers(
             !issuer_route_authorizes_with_providers(
                 module,
                 machine,
-                declaration,
+                Some(declaration),
                 route,
                 pending_providers,
             )
@@ -65,13 +65,13 @@ pub(crate) fn issuer_route_authorizes(
     declaration: &terminal_psi::CheckedMachineDeclaration,
     route: &StructuralEstablishmentRoute,
 ) -> bool {
-    issuer_route_authorizes_with_providers(module, machine, declaration, route, &[])
+    issuer_route_authorizes_with_providers(module, machine, Some(declaration), route, &[])
 }
 
 pub(crate) fn issuer_route_authorizes_with_providers(
     module: &TerminalModule,
     machine: &TerminalMachine,
-    declaration: &terminal_psi::CheckedMachineDeclaration,
+    declaration: Option<&terminal_psi::CheckedMachineDeclaration>,
     route: &StructuralEstablishmentRoute,
     pending_providers: &[PendingBoundaryProvider],
 ) -> bool {
@@ -79,7 +79,7 @@ pub(crate) fn issuer_route_authorizes_with_providers(
         StructuralEstablishmentRoute::ExactMachine {
             declaration: issuer,
             machine_identity,
-        } => {
+        } => declaration.is_some_and(|declaration| {
             (module
                 .identities
                 .text(*machine_identity)
@@ -106,32 +106,35 @@ pub(crate) fn issuer_route_authorizes_with_providers(
                                 .text(specialization.template_callable)
                                 .is_some_and(|identity| !identity.is_empty())
                     })
-        }
+        }),
         StructuralEstablishmentRoute::CheckedRequirement {
             declaration: issuer,
             requirement_identity,
-        } => module
-            .proofs
-            .closed_conformance_applications
-            .iter()
-            .any(|application| {
-                application.rows.iter().any(|row| {
-                    row.public_requirement_identity == *requirement_identity
-                        && row.requirement_declaration == *issuer
-                        && (row.realization_callable_identity == Some(declaration.callable)
-                            || declaration.specialization.as_ref().is_some_and(|spec| {
-                                row.realization_callable_identity == Some(spec.template_callable)
-                            }))
-                        && application.realization_callables.iter().any(|callable| {
-                            (callable.source_callable_identity == declaration.callable
+        } => declaration.is_some_and(|declaration| {
+            module
+                .proofs
+                .closed_conformance_applications
+                .iter()
+                .any(|application| {
+                    application.rows.iter().any(|row| {
+                        row.public_requirement_identity == *requirement_identity
+                            && row.requirement_declaration == *issuer
+                            && (row.realization_callable_identity == Some(declaration.callable)
                                 || declaration.specialization.as_ref().is_some_and(|spec| {
-                                    callable.source_callable_identity == spec.template_callable
+                                    row.realization_callable_identity
+                                        == Some(spec.template_callable)
                                 }))
-                                && callable.callable
-                                    == terminal_psi::TargetMachineCallable::Machine(machine.id)
-                        })
+                            && application.realization_callables.iter().any(|callable| {
+                                (callable.source_callable_identity == declaration.callable
+                                    || declaration.specialization.as_ref().is_some_and(|spec| {
+                                        callable.source_callable_identity == spec.template_callable
+                                    }))
+                                    && callable.callable
+                                        == terminal_psi::TargetMachineCallable::Machine(machine.id)
+                            })
+                    })
                 })
-            }),
+        }),
         StructuralEstablishmentRoute::BoundaryRequirement {
             declaration: issuer,
             requirement_identity,
