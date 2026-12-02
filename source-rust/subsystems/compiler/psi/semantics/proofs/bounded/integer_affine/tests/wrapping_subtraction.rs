@@ -362,15 +362,26 @@ fn in_place_targets_outside_one_literal_step_reject() {
     };
     for target in [
         subtract(integer_type, bound(10), operand.clone()),
-        subtract(integer_type, operand.clone(), other.clone()),
-        add(integer_type, operand.clone(), other.clone()),
-        add(integer_type, operand.clone(), operand.clone()),
         subtract(integer_type, other.clone(), bound(1)),
     ] {
         assert_eq!(
             in_place(&operand, target.clone()),
             Err(IntegerAffineWitnessError::EmptyDefinitionChain),
             "{target:?}",
+        );
+    }
+    // Two-variable wrapping add/subtract are admitted on the direct four-corner
+    // route and require both lower and upper bounds on both operands.
+    for target in [
+        subtract(integer_type, operand.clone(), other.clone()),
+        add(integer_type, operand.clone(), other.clone()),
+        add(integer_type, operand.clone(), operand.clone()),
+    ] {
+        let form = in_place(&operand, target.clone()).expect("two-variable wrapping form");
+        assert!(
+            map_integer_affine_bound(&form, &Proposition::LessOrEqual(operand.clone(), bound(10)),)
+                .is_err(),
+            "single-operand bound must not satisfy two-variable wrapping form {target:?}",
         );
     }
     let wide_operand = value(3, wide);

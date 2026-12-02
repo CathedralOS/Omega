@@ -45,6 +45,10 @@ pub(crate) trait ProofValues {
     fn is_storage_content(&self, _: ValueId) -> bool {
         false
     }
+
+    fn is_block_parameter(&self, _: ValueId) -> bool {
+        false
+    }
 }
 
 impl ProofValues for terminal_check_tables::MachineValues {
@@ -70,6 +74,11 @@ impl ProofValues for terminal_check_tables::MachineValues {
         self.get(value)
             .is_some_and(|row| row.origin.is_storage_observation())
     }
+
+    fn is_block_parameter(&self, value: ValueId) -> bool {
+        self.get(value)
+            .is_some_and(|row| matches!(row.origin, ValueOrigin::BlockParameter { .. }))
+    }
 }
 
 impl ProofValues for IdTable<ValueId, ValueRow> {
@@ -94,6 +103,11 @@ impl ProofValues for IdTable<ValueId, ValueRow> {
     fn is_storage_content(&self, value: ValueId) -> bool {
         self.get(value)
             .is_some_and(|row| row.origin.is_storage_observation())
+    }
+
+    fn is_block_parameter(&self, value: ValueId) -> bool {
+        self.get(value)
+            .is_some_and(|row| matches!(row.origin, ValueOrigin::BlockParameter { .. }))
     }
 }
 

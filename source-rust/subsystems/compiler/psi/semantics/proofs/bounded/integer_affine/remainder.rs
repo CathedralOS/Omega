@@ -33,7 +33,12 @@ pub(super) fn check_witness(
     if divisor != &witness.root {
         return Ok(None);
     }
-    if !integer_type.is_computational() || integer_type.sign() != IntegerSign::Unsigned {
+    if !integer_type.is_computational() {
+        return Ok(None);
+    }
+    if integer_type.sign() == IntegerSign::Signed
+        && (definition.is_none() || !matches!(expression, ScalarTerm::ExactIntegerRemainder { .. }))
+    {
         return Ok(None);
     }
     if !matches!(witness.root, ScalarTerm::Value { .. }) {
@@ -75,13 +80,19 @@ pub(super) fn check_witness(
             .validate(&semantic_axioms[position])
             .map_err(IntegerAffineWitnessError::MalformedProposition)?;
     }
+    let step = match integer_type.sign() {
+        IntegerSign::Unsigned => CheckedIntegerEndpointStep::CorrelatedUnsignedRemainder,
+        IntegerSign::Signed => CheckedIntegerEndpointStep::CorrelatedSignedRemainder {
+            dividend: dividend.clone(),
+        },
+    };
     Ok(Some(CheckedIntegerAffineForm {
         root: witness.root.clone(),
         target: witness.target.clone(),
         integer_type,
         coefficient: 1,
         offset: 0,
-        endpoint_steps: vec![CheckedIntegerEndpointStep::CorrelatedUnsignedRemainder],
+        endpoint_steps: vec![step],
     }))
 }
 
@@ -89,6 +100,66 @@ pub(super) fn map_bound(
     form: &CheckedIntegerAffineForm,
     root_bound: &Proposition,
 ) -> Result<Proposition, IntegerAffineBoundConversionError> {
+    if let [CheckedIntegerEndpointStep::CorrelatedSignedRemainder { dividend }] =
+        form.endpoint_steps.as_slice()
+    {
+        let Proposition::Conjunction(parts) = root_bound else {
+            return Err(IntegerAffineBoundConversionError::RootBoundMismatch);
+        };
+        let [dividend_nonneg, divisor_pos] = parts.as_slice() else {
+            return Err(IntegerAffineBoundConversionError::RootBoundMismatch);
+        };
+        let nonneg_ok = match dividend_nonneg {
+            Proposition::Truth => matches!(
+                dividend,
+                ScalarTerm::Integer { scalar_type, value: IntegerValue::Signed(v) }
+                    if *scalar_type == form.integer_type() && *v >= 0
+            ),
+            Proposition::LessOrEqual(lower, term) => {
+                term == dividend
+                    && matches!(
+                        lower,
+                        ScalarTerm::Integer { scalar_type, value: IntegerValue::Signed(v) }
+                            if *scalar_type == form.integer_type() && *v >= 0
+                    )
+            }
+            Proposition::LessThan(lower, term) => {
+                term == dividend
+                    && matches!(
+                        lower,
+                        ScalarTerm::Integer { scalar_type, value: IntegerValue::Signed(v) }
+                            if *scalar_type == form.integer_type() && *v >= -1
+                    )
+            }
+            _ => false,
+        };
+        let pos_ok = match divisor_pos {
+            Proposition::LessThan(lower, divisor) => {
+                divisor == form.root()
+                    && matches!(
+                        lower,
+                        ScalarTerm::Integer { scalar_type, value: IntegerValue::Signed(v) }
+                            if *scalar_type == form.integer_type() && *v >= 0
+                    )
+            }
+            Proposition::LessOrEqual(lower, divisor) => {
+                divisor == form.root()
+                    && matches!(
+                        lower,
+                        ScalarTerm::Integer { scalar_type, value: IntegerValue::Signed(v) }
+                            if *scalar_type == form.integer_type() && *v >= 1
+                    )
+            }
+            _ => false,
+        };
+        if !nonneg_ok || !pos_ok {
+            return Err(IntegerAffineBoundConversionError::RootBoundMismatch);
+        }
+        return Ok(Proposition::LessThan(
+            form.target().clone(),
+            form.root().clone(),
+        ));
+    }
     let (lower, divisor, expected) = match root_bound {
         Proposition::LessThan(lower, divisor) => (lower, divisor, 0),
         Proposition::LessOrEqual(lower, divisor) => (lower, divisor, 1),

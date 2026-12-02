@@ -1630,9 +1630,12 @@ impl Lowering<'_> {
         );
         self.parameter(established, result, scalar_type)?;
         let original = self.declared_qualification(operand)?;
-        let only_removes_qualifications = original != qualification
-            && qualification.domains.is_subset_of(&original.domains)
-            && (qualification.policy.is_none() || qualification.policy == original.policy);
+        // A predicate-free qualification removal or arithmetic-policy change
+        // passes the same value without adding a domain predicate or issuance
+        // obligation. Keep it in ordinary join scope so the dominating
+        // operand's facts remain available at the result.
+        let preserves_value_scope =
+            original != qualification && qualification.domains.is_subset_of(&original.domains);
         let mut actuals = Vec::with_capacity(1 + const_values.len());
         actuals.push(result);
         actuals.extend_from_slice(const_values);
@@ -1645,9 +1648,7 @@ impl Lowering<'_> {
                 id,
             )?);
         }
-        // A predicate-free removal passes the same value. Keep it in ordinary
-        // join scope so the dominating operand remains available at the result.
-        if !predicate.is_empty() || !only_removes_qualifications {
+        if !predicate.is_empty() || !preserves_value_scope {
             self.invariants.push(terminal_psi::ScalarBlockInvariant {
                 machine: id,
                 header: established,

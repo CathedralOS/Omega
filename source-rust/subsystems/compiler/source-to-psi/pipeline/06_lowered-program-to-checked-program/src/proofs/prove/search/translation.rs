@@ -252,8 +252,30 @@ impl<'a> Prover<'a> {
     ) -> Option<Bound> {
         let (left, right, right_direction, add) = match expression {
             ScalarTerm::ExactIntegerMultiply { .. }
-            | ScalarTerm::WrappingIntegerMultiply { .. } => {
+            | ScalarTerm::WrappingIntegerMultiply { .. }
+            | ScalarTerm::SaturatingIntegerMultiply { .. } => {
                 return self.product(axiom, subject, integer, expression, direction);
+            }
+            ScalarTerm::WrappingIntegerAdd { .. }
+            | ScalarTerm::WrappingIntegerSubtract { .. }
+            | ScalarTerm::ExactIntegerDivide { .. } => {
+                return self
+                    .four_corner_definition(axiom, subject, integer, expression, direction)
+                    .or_else(|| self.chain_step(axiom, subject, integer, expression, direction));
+            }
+            ScalarTerm::SaturatingIntegerAdd { left, right, .. } => {
+                return self
+                    .saturating_binary_definition(
+                        axiom, subject, integer, left, right, expression, direction, true,
+                    )
+                    .or_else(|| self.chain_step(axiom, subject, integer, expression, direction));
+            }
+            ScalarTerm::SaturatingIntegerSubtract { left, right, .. } => {
+                return self
+                    .saturating_binary_definition(
+                        axiom, subject, integer, left, right, expression, direction, false,
+                    )
+                    .or_else(|| self.chain_step(axiom, subject, integer, expression, direction));
             }
             ScalarTerm::ExactIntegerAdd { left, right, .. } => (left, right, direction, true),
             ScalarTerm::ExactIntegerSubtract { left, right, .. } => {
@@ -318,9 +340,23 @@ impl<'a> Prover<'a> {
         })
     }
 
-    /// The kernel checks all four corner products before it bounds a wrapping
-    /// result. It bounds an exact product in mathematical integers.
+    /// The kernel checks all four corner values before it bounds a wrapping
+    /// or saturating product. It bounds an exact product in mathematical integers.
     pub(in crate::proofs::prove) fn product(
+        &mut self,
+        axiom: usize,
+        subject: &ScalarTerm,
+        integer: IntegerType,
+        expression: &ScalarTerm,
+        direction: Direction,
+    ) -> Option<Bound> {
+        self.four_corner_definition(axiom, subject, integer, expression, direction)
+    }
+
+    /// Bounds an operation whose kernel route takes both lower and upper
+    /// bounds of both operands (`Exact`/`Wrapping`/`Saturating` multiply,
+    /// `Wrapping` add/subtract, and constant-sign `Exact` divide).
+    fn four_corner_definition(
         &mut self,
         axiom: usize,
         subject: &ScalarTerm,
@@ -332,7 +368,11 @@ impl<'a> Prover<'a> {
             return None;
         };
         let (ScalarTerm::ExactIntegerMultiply { left, right, .. }
-        | ScalarTerm::WrappingIntegerMultiply { left, right, .. }) = expression
+        | ScalarTerm::WrappingIntegerMultiply { left, right, .. }
+        | ScalarTerm::SaturatingIntegerMultiply { left, right, .. }
+        | ScalarTerm::WrappingIntegerAdd { left, right, .. }
+        | ScalarTerm::WrappingIntegerSubtract { left, right, .. }
+        | ScalarTerm::ExactIntegerDivide { left, right, .. }) = expression
         else {
             return None;
         };
@@ -344,6 +384,113 @@ impl<'a> Prover<'a> {
                 expression.clone(),
                 direction,
             )
+            .ok()?;
+        self.transported(axiom, *id, integer, image, direction)
+    }
+
+    /// Bounds a compound policy-arithmetic (`Wrapping`/`Saturating` add,
+    /// subtract, multiply) or constant-sign exact division term directly on
+    /// `expression` itself (without requiring an operation axiom), so call
+    /// postconditions such as `result == a -| b` from `|numeric_policy|`
+    /// operator calls receive the same interval bounds as inline operations.
+    pub(in crate::proofs::prove) fn direct_policy_or_divide_bound(
+        &mut self,
+        expression: &ScalarTerm,
+        integer: IntegerType,
+        direction: Direction,
+    ) -> Option<Bound> {
+        let image = match expression {
+            ScalarTerm::WrappingIntegerMultiply {
+                scalar_type,
+                left,
+                right,
+            }
+            | ScalarTerm::SaturatingIntegerMultiply {
+                scalar_type,
+                left,
+                right,
+            }
+            | ScalarTerm::WrappingIntegerAdd {
+                scalar_type,
+                left,
+                right,
+            }
+            | ScalarTerm::WrappingIntegerSubtract {
+                scalar_type,
+                left,
+                right,
+            }
+            | ScalarTerm::ExactIntegerDivide {
+                scalar_type,
+                left,
+                right,
+            } if *scalar_type == integer => self
+                .image(
+                    Arithmetic::Multiply,
+                    left,
+                    right,
+                    expression.clone(),
+                    direction,
+                )
+                .ok()?,
+            ScalarTerm::SaturatingIntegerAdd {
+                scalar_type,
+                left,
+                right,
+            } if *scalar_type == integer => self
+                .image(Arithmetic::Add, left, right, expression.clone(), direction)
+                .ok()?,
+            ScalarTerm::SaturatingIntegerSubtract {
+                scalar_type,
+                left,
+                right,
+            } if *scalar_type == integer => self
+                .image(
+                    Arithmetic::Subtract,
+                    left,
+                    right,
+                    expression.clone(),
+                    direction,
+                )
+                .ok()?,
+            _ => return None,
+        };
+        let Proposition::LessOrEqual(left, right) = &image.conclusion else {
+            return None;
+        };
+        let limit = match direction {
+            Direction::Upper => right,
+            Direction::Lower => left,
+        };
+        let (_, literal) = limit.integer_value()?;
+        Some(Bound {
+            literal,
+            proof: image,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn saturating_binary_definition(
+        &mut self,
+        axiom: usize,
+        subject: &ScalarTerm,
+        integer: IntegerType,
+        left: &ScalarTerm,
+        right: &ScalarTerm,
+        expression: &ScalarTerm,
+        direction: Direction,
+        add: bool,
+    ) -> Option<Bound> {
+        let ScalarTerm::Value { id, .. } = subject else {
+            return None;
+        };
+        let operation = if add {
+            Arithmetic::Add
+        } else {
+            Arithmetic::Subtract
+        };
+        let image = self
+            .image(operation, left, right, expression.clone(), direction)
             .ok()?;
         self.transported(axiom, *id, integer, image, direction)
     }

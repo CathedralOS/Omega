@@ -400,17 +400,16 @@ impl Prover<'_> {
         best
     }
 
-    /// `output < divisor` for an unsigned remainder `output == dividend %
-    /// divisor`, from `0 < divisor`: the kernel's relational remainder form,
-    /// rooted at the divisor. `None` when the form does not apply (a signed
-    /// carrier) or the divisor is not known positive.
+    /// `output < divisor` for an unsigned remainder (from `0 < divisor`) or a
+    /// signed exact remainder (from `0 <= dividend && 0 < divisor`): the
+    /// kernel's relational remainder form, rooted at the divisor.
     pub(in crate::proofs::prove) fn remainder_below_divisor(
         &mut self,
         axiom: Option<usize>,
         output: &ScalarTerm,
         expression: &ScalarTerm,
     ) -> Option<(ScalarTerm, ProofNode)> {
-        let (integer, _, divisor) = expression.integer_remainder_operands()?;
+        let (integer, dividend, divisor) = expression.integer_remainder_operands()?;
         if !matches!(divisor, ScalarTerm::Value { .. }) || divisor == output {
             return None;
         }
@@ -421,8 +420,28 @@ impl Prover<'_> {
             literal_axioms: axiom.map(|_| None).into_iter().collect(),
         };
         let form = check_integer_affine_witness(self.context, self.axioms, &witness).ok()?;
-        let positive = self.positive(integer, divisor)?;
-        let image = map_integer_affine_bound(&form, &positive.conclusion).ok()?;
+        let root_bound = match integer.sign() {
+            IntegerSign::Unsigned => self.positive(integer, divisor)?,
+            IntegerSign::Signed => {
+                let nonneg = match dividend {
+                    ScalarTerm::Integer {
+                        value: semantic_vocabulary::IntegerValue::Signed(v),
+                        ..
+                    } if *v >= 0 => primitive(Proposition::Truth, PrimitiveJudgment::Truth),
+                    _ => self.nonnegative(integer, dividend)?,
+                };
+                let positive = self.positive(integer, divisor)?;
+                let premise = Proposition::Conjunction(vec![
+                    nonneg.conclusion.clone(),
+                    positive.conclusion.clone(),
+                ]);
+                node(
+                    premise,
+                    ProofRule::ConjunctionIntroduction(vec![nonneg, positive]),
+                )
+            }
+        };
+        let image = map_integer_affine_bound(&form, &root_bound.conclusion).ok()?;
         matches!(&image, Proposition::LessThan(left, right) if left == output && right == divisor)
             .then(|| {
                 (
@@ -430,7 +449,7 @@ impl Prover<'_> {
                     node(
                         image,
                         ProofRule::IntegerAffineBound {
-                            root_bound: Box::new(positive),
+                            root_bound: Box::new(root_bound),
                             witness,
                         },
                     ),

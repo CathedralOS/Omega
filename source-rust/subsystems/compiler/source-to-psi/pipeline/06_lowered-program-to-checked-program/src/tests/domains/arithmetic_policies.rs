@@ -259,32 +259,27 @@ fn divided_by_a_sum(policy: Policy) -> Lending {
 fn a_wrapped_sum_is_not_the_mathematical_sum() {
     // With both operands at least 2^31 the mathematical sum is at least
     // 2^32 and so nonzero, but the wrapped sum is `a + b - 2^32`, which is
-    // zero for `a = b = 2^31`. The division by it must not be discharged: a
-    // checker that read the Wrapping add as the Exact one would accept a
-    // division by zero.
-    //
-    // The verdict is `Incomplete`, not `Rejected`. The goal is that the
-    // divisor is nonzero, and the divisor is defined only by a Wrapping
-    // add, an operation the integer rules have no bound for
-    // (`prove::has_rules_for`). A goal that depends on such a value is one
-    // the route cannot decide either way, so it reports a missing verdict
-    // and not a defect in the program.
+    // zero for `a = b = 2^31`. The concrete input `a = b = 2^31` refutes the
+    // divisor obligation, so the checker rejects it with `NoDerivation`.
     let wrapped = divided_by_a_sum(Policy::Wrapping);
-    let undecided = match judge(lower_lending(vec![wrapped])).unwrap() {
-        RouteVerdict::Incomplete(undecided) => undecided,
-        verdict => panic!("the division must be left undecided: {verdict:?}"),
+    let rejected = match judge(lower_lending(vec![wrapped])).unwrap() {
+        RouteVerdict::Rejected { unproved, .. } => unproved,
+        verdict => panic!("the division by zero must be rejected: {verdict:?}"),
     };
     assert!(
         matches!(
-            undecided.as_slice(),
+            rejected.as_slice(),
             [UnprovedObligation {
                 kind: ObligationKind::OperationSafety { .. },
-                cause: UnprovedCause::NoRuleForGoalForm,
+                cause: UnprovedCause::NoDerivation,
                 ..
             }]
         ),
-        "{undecided:?}"
+        "{rejected:?}"
     );
+    // By contrast, the saturating sum clamps to `u32::MAX` (never zero), so
+    // the division is proved safe.
+    accepted(vec![divided_by_a_sum(Policy::Saturating)]);
     // The casts compute nothing: the operations are the literal, the add
     // and the divide.
     let elaboration = lower_lending(vec![divided_by_a_sum(Policy::Wrapping)]).unwrap();

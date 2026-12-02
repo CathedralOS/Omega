@@ -1227,6 +1227,7 @@ impl<'a> Prover<'a> {
                         .bound_from_arithmetic_image(limit_side, direction)
                         .ok()
                 })
+                .or_else(|| prover.direct_policy_or_divide_bound(limit_side, integer, direction))
                 .or_else(|| prover.bitwise_and_bound(limit_side, integer, direction))?;
             if !improves_direct(bound.literal, order.strict()) {
                 return None;

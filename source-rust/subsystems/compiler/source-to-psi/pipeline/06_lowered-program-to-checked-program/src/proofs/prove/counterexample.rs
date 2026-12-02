@@ -115,24 +115,40 @@ impl Prover<'_> {
         goal: &Proposition,
         unreached: &[ValueId],
     ) -> bool {
-        if !unreached.is_empty() {
-            return false;
-        }
         let mut determined = self.definitions.like(false);
         let is_determined = |rows: &ValueRows<bool>, id| {
-            rows.get(id) == Some(&true) || self.values.is_scalar_input(id)
+            !unreached.contains(&id)
+                && (rows.get(id) == Some(&true) || self.values.is_scalar_input(id))
         };
-        // Copies into local storage can occur on either side of the
-        // operation that uses them. The prepared equations include those
-        // unconditional aliases alongside the operation's defining axiom.
-        for &index in &self.equations {
-            let fact = &self.facts[index];
-            if let Some((ScalarTerm::Value { id, .. }, term)) = fact.proposition().as_equal()
-                && (fact.axiom.is_some() || self.values.is_storage_content(*id))
-                && term.visit_value_ids(|input| is_determined(&determined, input))
-                && let Some(slot) = determined.get_mut(*id)
-            {
-                *slot = true;
+        // Copies into local storage and predicate-free join/policy aliases can
+        // occur on either side of the operation that uses them. Iterate to a
+        // fixed point over prepared equations so alias chains resolve in any order.
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for &index in &self.equations {
+                let fact = &self.facts[index];
+                let Some((left, right)) = fact.proposition().as_equal() else {
+                    continue;
+                };
+                for (subject, term) in [(left, right), (right, left)] {
+                    let ScalarTerm::Value { id, .. } = subject else {
+                        continue;
+                    };
+                    if unreached.contains(id) || determined.get(*id) == Some(&true) {
+                        continue;
+                    }
+                    let allowed = fact.axiom.is_some()
+                        || self.values.is_storage_content(*id)
+                        || self.values.is_block_parameter(*id);
+                    if allowed
+                        && term.visit_value_ids(|input| is_determined(&determined, input))
+                        && let Some(slot) = determined.get_mut(*id)
+                    {
+                        *slot = true;
+                        changed = true;
+                    }
+                }
             }
         }
         if !self
@@ -148,12 +164,52 @@ impl Prover<'_> {
             return false;
         }
         let bounds = self.integer_seeds();
-        [false, true].into_iter().any(|upper| {
-            self.observe_scalar_assignment(upper, &bounds, None, |assigned| {
-                (known_predicate_with(goal, assigned) == Some(false)).then_some(())
-            })
-            .is_some()
-        })
+        let falsifies = |assigned: &dyn Fn(ValueId) -> Option<(ScalarType, IntegerValue)>| {
+            (known_predicate_with(goal, assigned) == Some(false)).then_some(())
+        };
+        if [false, true].into_iter().any(|upper| {
+            self.observe_scalar_assignment(upper, &bounds, None, falsifies)
+                .is_some()
+        }) {
+            return true;
+        }
+        // Subtraction, division, and signed products can violate a bound at a
+        // mixed corner (e.g. `lhs_max - rhs_min`) even when all-min and all-max
+        // satisfy it.
+        if bounds.len() >= 2 && bounds.len() <= 5 {
+            let total = 1usize << bounds.len();
+            for mask in 1..(total - 1) {
+                if self
+                    .observe_scalar_assignment_masked(false, &bounds, Some(mask), None, falsifies)
+                    .is_some()
+                {
+                    return true;
+                }
+            }
+        } else if bounds.len() > 5 {
+            for flip in 0..bounds.len() {
+                for base_upper in [false, true] {
+                    let mask = if base_upper {
+                        usize::MAX ^ (1usize << flip)
+                    } else {
+                        1usize << flip
+                    };
+                    if self
+                        .observe_scalar_assignment_masked(
+                            base_upper,
+                            &bounds,
+                            Some(mask),
+                            None,
+                            falsifies,
+                        )
+                        .is_some()
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
     }
 
     /// A feasible value disproves every proposed bound that excludes it.
@@ -271,10 +327,45 @@ impl Prover<'_> {
         subject_endpoint: Option<(ValueId, ScalarType, IntegerValue)>,
         observe: impl FnOnce(&dyn Fn(ValueId) -> Option<(ScalarType, IntegerValue)>) -> Option<T>,
     ) -> Option<T> {
+        self.observe_scalar_assignment_masked(upper, seeds, None, subject_endpoint, observe)
+    }
+
+    fn observe_scalar_assignment_masked<T>(
+        &self,
+        upper: bool,
+        seeds: &[Seed],
+        seed_upper_mask: Option<usize>,
+        subject_endpoint: Option<(ValueId, ScalarType, IntegerValue)>,
+        observe: impl FnOnce(&dyn Fn(ValueId) -> Option<(ScalarType, IntegerValue)>) -> Option<T>,
+    ) -> Option<T> {
         // Extremal free scalars often survive a chain of exclusions. A
-        // checked SSA definition, including a known literal, takes priority.
+        // checked SSA definition, including a known literal or a join/storage
+        // alias defined by a prepared equation, takes priority and must not
+        // fall back to an arbitrary extremal value before its equation runs.
+        let mut is_defined = self.definitions.like(false);
+        for position in 0..self.values.count() {
+            if let Some(id) = self.values.identity(position)
+                && self.definitions.get(id).is_some_and(Option::is_some)
+                && let Some(slot) = is_defined.get_mut(id)
+            {
+                *slot = true;
+            }
+        }
+        for &index in &self.equations {
+            if let Some((left, right)) = self.facts[index].proposition().as_equal() {
+                for subject in [left, right] {
+                    if let ScalarTerm::Value { id, .. } = subject
+                        && (self.values.is_storage_content(*id)
+                            || self.values.is_block_parameter(*id))
+                        && let Some(slot) = is_defined.get_mut(*id)
+                    {
+                        *slot = true;
+                    }
+                }
+            }
+        }
         let extremal = |id: ValueId| {
-            if self.definitions.get(id).is_some_and(Option::is_some) {
+            if is_defined.get(id) == Some(&true) {
                 return None;
             }
             let ty = self.values.scalar_type(id)?;
@@ -328,8 +419,10 @@ impl Prover<'_> {
                 }
             }
         }
-        for seed in seeds {
-            if let Some(endpoint) = seed.endpoints[usize::from(upper)]
+        for (seed_index, seed) in seeds.iter().enumerate() {
+            let pick_upper =
+                seed_upper_mask.map_or(upper, |mask| (mask & (1usize << seed_index)) != 0);
+            if let Some(endpoint) = seed.endpoints[usize::from(pick_upper)]
                 && let Some(slot) = values.get_mut(seed.value)
                 && slot.is_none()
             {
@@ -390,17 +483,29 @@ impl Prover<'_> {
                 }
             }
         }
-        for &index in &self.equations {
-            let Some((ScalarTerm::Value { id, .. }, term)) =
-                self.facts[index].proposition().as_equal()
-            else {
-                continue;
-            };
-            let calculated = known_scalar_value_with(term, |id| assigned(&values, id));
-            if let Some(calculated) = calculated
-                && let Some(slot) = values.get_mut(*id)
-            {
-                *slot = Some(Some(calculated));
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for &index in &self.equations {
+                let Some((left, right)) = self.facts[index].proposition().as_equal() else {
+                    continue;
+                };
+                for (subject, term) in [(left, right), (right, left)] {
+                    let ScalarTerm::Value { id, .. } = subject else {
+                        continue;
+                    };
+                    let already = values.get(*id).copied().flatten().flatten();
+                    if already.is_some() {
+                        continue;
+                    }
+                    let calculated = known_scalar_value_with(term, |id| assigned(&values, id));
+                    if let Some(calculated) = calculated
+                        && let Some(slot) = values.get_mut(*id)
+                    {
+                        *slot = Some(Some(calculated));
+                        changed = true;
+                    }
+                }
             }
         }
         // Expose the observation only if this one assignment satisfies every
