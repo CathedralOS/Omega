@@ -87,6 +87,40 @@ fn mem_spec(
     }
 }
 
+// PSHUFB clears selectors with bit 7 set. Broadcast the threshold 15 and
+// set that bit for signed selectors 16..127 to match the portable lookup.
+fn table_selectors(dst: u8, indices: u8) -> [Insn; 6] {
+    let pack = Insn::Vpackuswb {
+        destination_xmm: dst,
+        left_xmm: dst,
+        right_xmm: dst,
+    };
+    [
+        Insn::Vpcmpeqb {
+            destination_xmm: dst,
+            left_xmm: indices,
+            right_xmm: indices,
+        },
+        Insn::VpsrldImm {
+            destination_xmm: dst,
+            source_xmm: dst,
+            count: 28,
+        },
+        pack,
+        pack,
+        Insn::Vpcmpgtb {
+            destination_xmm: dst,
+            left_xmm: indices,
+            right_xmm: dst,
+        },
+        Insn::Vpor {
+            destination_xmm: dst,
+            left_xmm: indices,
+            right_xmm: dst,
+        },
+    ]
+}
+
 fn fast_shuffle_mem(pattern: Fast) -> Vec<Insn> {
     let (d, s) = (0, 1);
     match pattern {
@@ -434,65 +468,51 @@ fn spec(
         Kind::PackedTblU8x16 => {
             let [table, indices, dst] =
                 loop_regs::<3>(physical, alternative, Family::PackedTblU8x16, operands, 3)?;
-            // PSHUFB already clears indices with bit 7 set. Mark 16..127 invalid
-            // too by comparing signed bytes against a broadcast of 15.
-            Ok(mem_spec(
-                vec![
-                    Insn::Vpcmpeqb {
-                        destination_xmm: 0,
-                        left_xmm: 0,
-                        right_xmm: 0,
-                    },
-                    Insn::VpsrldImm {
-                        destination_xmm: 0,
-                        source_xmm: 0,
-                        count: 28,
-                    },
-                    Insn::Vpxor {
-                        destination_xmm: 1,
-                        left_xmm: 1,
-                        right_xmm: 1,
-                    },
-                    Insn::Vpshufb {
-                        destination_xmm: 0,
-                        left_xmm: 0,
-                        right_xmm: 1,
-                    },
-                    Insn::VmovdquLoad {
-                        destination_xmm: 1,
-                        base: indices,
-                        disp: 0,
-                    },
-                    Insn::Vpcmpgtb {
-                        destination_xmm: 0,
-                        left_xmm: 1,
-                        right_xmm: 0,
-                    },
-                    Insn::Vpor {
-                        destination_xmm: 1,
-                        left_xmm: 1,
-                        right_xmm: 0,
-                    },
-                    Insn::VmovdquLoad {
-                        destination_xmm: 0,
-                        base: table,
-                        disp: 0,
-                    },
-                    Insn::Vpshufb {
-                        destination_xmm: 0,
-                        left_xmm: 0,
-                        right_xmm: 1,
-                    },
-                    Insn::VmovdquStore {
-                        base: dst,
-                        disp: 0,
-                        source_xmm: 0,
-                    },
-                ],
-                operands,
-                XMM01,
-                BINARY_MEM,
-            ))
+            let mut instructions = vec![Insn::VmovdquLoad {
+                destination_xmm: 1,
+                base: indices,
+                disp: 0,
+            }];
+            instructions.extend(table_selectors(0, 1));
+            instructions.extend([
+                Insn::VmovdquLoad {
+                    destination_xmm: 1,
+                    base: table,
+                    disp: 0,
+                },
+                Insn::Vpshufb {
+                    destination_xmm: 0,
+                    left_xmm: 1,
+                    right_xmm: 0,
+                },
+                Insn::VmovdquStore {
+                    base: dst,
+                    disp: 0,
+                    source_xmm: 0,
+                },
+            ]);
+            Ok(mem_spec(instructions, operands, XMM01, BINARY_MEM))
+        }
+        Kind::PackedTblU8x16Reg => {
+            check_alt(physical, alternative, Family::PackedTblU8x16Reg)?;
+            let &[table, indices, result] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let (table, indices, result) = (
+                resolve_xmm(physical, table)?,
+                resolve_xmm(physical, indices)?,
+                resolve_xmm(physical, result)?,
+            );
+            if result == table || result == indices {
+                return Err(Error::EncodedFormMismatch);
+            }
+            let mut instructions = Vec::from(table_selectors(result, indices));
+            instructions.push(Insn::Vpshufb {
+                destination_xmm: result,
+                left_xmm: table,
+                right_xmm: result,
+            });
+            Ok(pure_spec(instructions, operands, 2))
         }
         Kind::PackedMovemaskU8x16 => {
             let [src, dst, scratch] = loop_regs::<3>(

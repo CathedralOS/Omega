@@ -200,7 +200,7 @@ pub fn x86_64_selected_constraint_keys(target: NativeTarget) -> Option<SelectedC
             packed_abs_diff_i16x8_reg: None,
             packed_bit_select_i16x8_reg: None,
             packed_mul_i16x8_reg: None,
-            packed_tbl_u8x16_reg: None,
+            packed_tbl_u8x16_reg: Some(crate::X86_64_PACKED_TBL_U8X16_REG),
             packed_bit_or_u8x16_reg: None,
             packed_mul_i32x4_reg: None,
             packed_shift_right_i32x4_reg: None,

@@ -895,3 +895,32 @@ public machine main() crashes? Trap {{
         }
     }
 }
+
+#[test]
+fn byte_table_lookup_clears_every_out_of_range_class() {
+    assert_silent_return_under_each_selection(
+        r#"
+use {system}/simd/simd.omg as simd;
+use {system}/simd/u8x16.omg as u8x16;
+
+public machine main() crashes? Trap {
+    let table: [u8; 16] = [3u8, 20u8, 37u8, 54u8, 71u8, 88u8, 105u8, 122u8, 139u8, 156u8, 173u8, 190u8, 207u8, 224u8, 241u8, 2u8];
+    let indices: [u8; 16] = [0u8, 15u8, 16u8, 17u8, 31u8, 32u8, 63u8, 64u8, 127u8, 128u8, 129u8, 239u8, 240u8, 255u8, 9u8, 1u8];
+    let values: |simd|::Lanes<u8, 16> = |u8x16|::load(@table);
+    let selectors: |simd|::Lanes<u8, 16> = |u8x16|::load(@indices);
+    let result: |simd|::Lanes<u8, 16> = |u8x16|::shuffle_bytes(@values, @selectors);
+    let mutable out: [u8; 16];
+    |u8x16|::store(@mutable out, @result);
+    transition out[0] == 3u8 && out[1] == 2u8 && out[2] == 0u8 && out[3] == 0u8 &&
+               out[4] == 0u8 && out[5] == 0u8 && out[6] == 0u8 && out[7] == 0u8 &&
+               out[8] == 0u8 && out[9] == 0u8 && out[10] == 0u8 && out[11] == 0u8 &&
+               out[12] == 0u8 && out[13] == 0u8 && out[14] == 156u8 && out[15] == 20u8 {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#,
+    );
+}
