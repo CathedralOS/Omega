@@ -104,6 +104,8 @@ machine a64_mov_v16b(vd: u32, vn: u32, out: @mutable |emit|::OutputBuffer) -> bo
 // --- Register Numbers (x18 strictly forbidden!) ---
 
 public const REG_X0: u32  = 0;
+public const REG_X6: u32  = 6;
+public const REG_X7: u32  = 7;
 public const REG_X8: u32  = 8;
 public const REG_X9: u32  = 9;
 public const REG_X10: u32 = 10;
@@ -348,6 +350,83 @@ public machine enc_brk(imm16: u32) -> u32 terminates? {
 public machine enc_csel(rd: u32, rn: u32, rm: u32, cond: u32) -> u32 terminates? {
     let base: u32 in |numeric_policy|::Wrapping = 2592079872u32 as + |numeric_policy|::Wrapping; // 0x9A800000
     let w: u32 in |numeric_policy|::Wrapping = base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((cond & 15) << 12) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping);
+    w as - |numeric_policy|::Wrapping
+}
+
+// --- AArch64 Atomic & Barrier Encoders (LDAR/STLR/LDAXR/STLXR/CLREX/DMB/CBNZ.W/CMP.W/UXTB/UXTH) ---
+
+public machine enc_ldar(sz_code: u32, rt: u32, rn: u32) -> u32 terminates? {
+    let base: u32 in |numeric_policy|::Wrapping = 148896768u32 as + |numeric_policy|::Wrapping; // 0x08DFFC00
+    let w: u32 in |numeric_policy|::Wrapping = (((sz_code & 3) << 30) as + |numeric_policy|::Wrapping) | base | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rt & 31) as + |numeric_policy|::Wrapping);
+    w as - |numeric_policy|::Wrapping
+}
+
+public machine enc_stlr(sz_code: u32, rt: u32, rn: u32) -> u32 terminates? {
+    let base: u32 in |numeric_policy|::Wrapping = 144702464u32 as + |numeric_policy|::Wrapping; // 0x089FFC00
+    let w: u32 in |numeric_policy|::Wrapping = (((sz_code & 3) << 30) as + |numeric_policy|::Wrapping) | base | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rt & 31) as + |numeric_policy|::Wrapping);
+    w as - |numeric_policy|::Wrapping
+}
+
+public machine enc_ldaxr(sz_code: u32, rt: u32, rn: u32) -> u32 terminates? {
+    let base: u32 in |numeric_policy|::Wrapping = 140508160u32 as + |numeric_policy|::Wrapping; // 0x085FFC00
+    let w: u32 in |numeric_policy|::Wrapping = (((sz_code & 3) << 30) as + |numeric_policy|::Wrapping) | base | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rt & 31) as + |numeric_policy|::Wrapping);
+    w as - |numeric_policy|::Wrapping
+}
+
+public machine enc_stlxr(sz_code: u32, rs: u32, rt: u32, rn: u32) -> u32 terminates? {
+    let base: u32 in |numeric_policy|::Wrapping = 134282240u32 as + |numeric_policy|::Wrapping; // 0x0800FC00
+    let w: u32 in |numeric_policy|::Wrapping = (((sz_code & 3) << 30) as + |numeric_policy|::Wrapping) | base | (((rs & 31) << 16) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rt & 31) as + |numeric_policy|::Wrapping);
+    w as - |numeric_policy|::Wrapping
+}
+
+public machine enc_clrex() -> u32 terminates? {
+    3573759839u32 // 0xD5033F5F
+}
+
+public machine enc_dmb_ish() -> u32 terminates? {
+    3573758911u32 // 0xD5033BBF
+}
+
+public machine enc_dmb_ishld() -> u32 terminates? {
+    3573758399u32 // 0xD50339BF
+}
+
+public machine enc_dmb_ishst() -> u32 terminates? {
+    3573758655u32 // 0xD5033ABF
+}
+
+public machine enc_dmb_sy() -> u32 terminates? {
+    3573759935u32 // 0xD5033FBF
+}
+
+public machine enc_cbnz_w(rt: u32, simm19: u32) -> u32 terminates? {
+    let base: u32 in |numeric_policy|::Wrapping = 889192448u32 as + |numeric_policy|::Wrapping; // 0x35000000
+    let w: u32 in |numeric_policy|::Wrapping = base | (((simm19 & 524287) << 5) as + |numeric_policy|::Wrapping) | ((rt & 31) as + |numeric_policy|::Wrapping);
+    w as - |numeric_policy|::Wrapping
+}
+
+public machine enc_cmp_w(rn: u32, rm: u32) -> u32 terminates? {
+    let base: u32 in |numeric_policy|::Wrapping = 1795162143u32 as + |numeric_policy|::Wrapping; // 0x6B00001F
+    let w: u32 in |numeric_policy|::Wrapping = base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping);
+    w as - |numeric_policy|::Wrapping
+}
+
+public machine enc_uxtb(rd: u32, rn: u32) -> u32 terminates? {
+    let base: u32 in |numeric_policy|::Wrapping = 1392516096u32 as + |numeric_policy|::Wrapping; // 0x53001C00
+    let w: u32 in |numeric_policy|::Wrapping = base | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping);
+    w as - |numeric_policy|::Wrapping
+}
+
+public machine enc_uxth(rd: u32, rn: u32) -> u32 terminates? {
+    let base: u32 in |numeric_policy|::Wrapping = 1392524288u32 as + |numeric_policy|::Wrapping; // 0x53003C00
+    let w: u32 in |numeric_policy|::Wrapping = base | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping);
+    w as - |numeric_policy|::Wrapping
+}
+
+public machine enc_alu_w_or_x(is_64: bool, base32: u32, rd: u32, rn: u32, rm: u32) -> u32 terminates? {
+    let wide: u32 in |numeric_policy|::Wrapping = match is_64 { true -> (2147483648u32 as + |numeric_policy|::Wrapping), _ -> (0u32 as + |numeric_policy|::Wrapping) };
+    let b: u32 in |numeric_policy|::Wrapping = base32 as + |numeric_policy|::Wrapping;
+    let w: u32 in |numeric_policy|::Wrapping = wide | b | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping);
     w as - |numeric_policy|::Wrapping
 }
 
@@ -937,6 +1016,12 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
         6  -> emit_ret(ir, plan, pc, cs_base, inst, out), // OP_RETURN
         47 -> emit_word(out, enc_brk(0)),             // OP_UNREACHABLE
         57 -> emit_word(out, enc_brk(1)),             // OP_CRASH
+        71 -> emit_atomic_load_a64(prog, ir, plan, pc, inst, out),  // OP_ATOMIC_LOAD
+        72 -> emit_atomic_store_a64(prog, ir, plan, pc, inst, out), // OP_ATOMIC_STORE
+        73 -> emit_atomic_swap_a64(prog, ir, plan, pc, inst, out),  // OP_ATOMIC_SWAP
+        74 -> emit_atomic_cas_a64(prog, ir, plan, pc, inst, out),   // OP_ATOMIC_CAS
+        75 -> emit_atomic_rmw_a64(prog, ir, plan, pc, inst, out),   // OP_ATOMIC_RMW
+        76 -> emit_atomic_fence_a64(inst.imm & 255, out),           // OP_ATOMIC_FENCE
         88 -> emit_const_fp(plan, pc, inst, out),     // OP_CONST_FLOAT
         89 -> emit_fbin(plan, pc, inst, 0, out),      // OP_FADD
         90 -> emit_fbin(plan, pc, inst, 1, out),      // OP_FSUB
@@ -970,6 +1055,157 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
         150 -> emit_m18_foreign_a64(inst.arg1, out),      // OP_FOREIGN_CALL (FPCR envelope on DLL, omitted on svc #0)
         156 -> emit_word(out, 3573751935u32),             // OP_ASM_HALT: WFI (0xD503207F)
         _  -> true
+    }
+    machine a64_atomic_bty(prog: @|arena|::ProgramArena, ty: u16) -> u16 terminates? {
+        match ty > |fir|::TY_QUAL_BASE || ty == |fir|::TY_U32_WRAP || ty == |fir|::TY_U64_WRAP {
+            true -> |fir|::strip_domains(prog, ty),
+            _ -> ty
+        }
+    }
+    machine a64_atomic_sz(bty: u16) -> u64 terminates? {
+        match |fir|::is_data_type(bty) { true -> 8, _ -> |fir|::scalar_byte_size(bty) }
+    }
+    machine a64_atomic_sz_code(sz: u64) -> u32 terminates? {
+        match sz {
+            1 -> 0,
+            2 -> 1,
+            4 -> 2,
+            _ -> 3
+        }
+    }
+    machine emit_a64_atomic_ptr(ir: @|fir|::FlatIR, pid: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        transition pid > 0 && pid < 128 {
+            true -> do_ptr(ir, pid, out),
+            _ -> false
+        }
+        machine do_ptr(ir: @|fir|::FlatIR, pid: u64, out: @mutable |emit|::OutputBuffer) -> bool
+        requires pid < 128 terminates? {
+            let off: u32 = place_off(pid);
+            let is_b: bool = |fir|::is_borrow_type(ir.places[pid].type_id);
+            match is_b {
+                true -> emit_word(out, enc_ldr_uimm(REG_X16, REG_SP, off)),
+                _ -> emit_word(out, enc_add_imm(REG_X16, REG_SP, off))
+            }
+        }
+    }
+    machine emit_atomic_load_a64(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        let sz: u64 = a64_atomic_sz(a64_atomic_bty(prog, inst.type_id));
+        let sc: u32 = a64_atomic_sz_code(sz);
+        let ord: u64 = inst.imm & 255;
+        transition ord <= |fir|::ORD_GLOBAL_ORDER && inst.dst > 0 && inst.dst < 512 && emit_a64_atomic_ptr(ir, inst.arg0, out) {
+            true -> (emit_word(out, enc_ldar(sc, REG_X17, REG_X16))
+                && a64_store_gpr_val(plan, pc, REG_X17, inst.dst, out)),
+            _ -> false
+        }
+    }
+    machine emit_atomic_store_a64(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        let sz: u64 = a64_atomic_sz(a64_atomic_bty(prog, inst.type_id));
+        let sc: u32 = a64_atomic_sz_code(sz);
+        let ord: u64 = inst.imm & 255;
+        transition ord <= |fir|::ORD_GLOBAL_ORDER && inst.arg1 > 0 && inst.arg1 < 512 && emit_a64_atomic_ptr(ir, inst.arg0, out) {
+            true -> (a64_load_val_gpr(ir, plan, pc, inst.arg1, REG_X17, out)
+                && emit_word(out, enc_stlr(sc, REG_X17, REG_X16))),
+            _ -> false
+        }
+    }
+    machine emit_atomic_swap_a64(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        let sz: u64 = a64_atomic_sz(a64_atomic_bty(prog, inst.type_id));
+        let sc: u32 = a64_atomic_sz_code(sz);
+        let ord: u64 = inst.imm & 255;
+        transition ord <= |fir|::ORD_GLOBAL_ORDER && inst.dst > 0 && inst.dst < 512 && inst.arg1 > 0 && inst.arg1 < 512 && emit_a64_atomic_ptr(ir, inst.arg0, out) {
+            true -> (a64_load_val_gpr(ir, plan, pc, inst.arg1, REG_X7, out)
+                && emit_word(out, enc_ldaxr(sc, REG_X8, REG_X16))
+                && emit_word(out, enc_stlxr(sc, REG_X17, REG_X7, REG_X16))
+                && emit_word(out, enc_cbnz_w(REG_X17, 524286))
+                && emit_word(out, enc_dmb_ish())
+                && a64_store_gpr_val(plan, pc, REG_X8, inst.dst, out)),
+            _ -> false
+        }
+    }
+    machine emit_atomic_cas_a64(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        let sz: u64 = a64_atomic_sz(a64_atomic_bty(prog, inst.type_id));
+        let sc: u32 = a64_atomic_sz_code(sz);
+        let succ: u64 = inst.imm & 15;
+        let fail: u64 = (inst.imm >> 4) & 15;
+        transition succ <= |fir|::ORD_GLOBAL_ORDER && fail <= |fir|::ORD_GLOBAL_ORDER && inst.dst > 0 && inst.dst < 512 && inst.arg1 > 0 && inst.arg1 < 127 && emit_a64_atomic_ptr(ir, inst.arg0, out) {
+            true -> do_cas(ir, plan, pc, inst.dst, inst.arg1, sz, sc, out),
+            _ -> false
+        }
+        machine do_cas(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, dst: u64, ca: u64, sz: u64, sc: u32, out: @mutable |emit|::OutputBuffer) -> bool
+        requires ca < 127 terminates? {
+            let exp_v: u64 = ir.call_args[ca];
+            let des_v: u64 = ir.call_args[ca + 1];
+            transition exp_v > 0 && exp_v < 512 && des_v > 0 && des_v < 512 {
+                true -> emit_seq(ir, plan, pc, dst, exp_v, des_v, sz, sc, out),
+                _ -> false
+            }
+        }
+        machine emit_seq(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, dst: u64, exp_v: u64, des_v: u64, sz: u64, sc: u32, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+            let ok_load: bool = a64_load_val_gpr(ir, plan, pc, exp_v, REG_X7, out)
+                && a64_load_val_gpr(ir, plan, pc, des_v, REG_X6, out);
+            let ok_norm: bool = ok_load && match sz == 1 {
+                true -> emit_word(out, enc_uxtb(REG_X7, REG_X7)),
+                _ -> match sz == 2 {
+                    true -> emit_word(out, enc_uxth(REG_X7, REG_X7)),
+                    _ -> true
+                }
+            };
+            let cmp_w: u32 = match sz == 8 {
+                true -> enc_cmp(REG_X8, REG_X7),
+                _ -> enc_cmp_w(REG_X8, REG_X7)
+            };
+            // .Lretry: ldaxr x8/w8, [x16]; cmp x8/w8, x7/w7; b.ne +5 (.Lfail);
+            //          stlxr w17, x6/w6, [x16]; cbnz w17, -4 (.Lretry);
+            //          movz x8, #1; b +3 (.Ldone);
+            // .Lfail:  clrex; movz x8, #0;
+            // .Ldone:  dmb ish
+            ok_norm
+                && emit_word(out, enc_ldaxr(sc, REG_X8, REG_X16))
+                && emit_word(out, cmp_w)
+                && emit_word(out, enc_b_cond(COND_NE, 5))
+                && emit_word(out, enc_stlxr(sc, REG_X17, REG_X6, REG_X16))
+                && emit_word(out, enc_cbnz_w(REG_X17, 524284))
+                && emit_word(out, enc_movz(REG_X8, 1, 0))
+                && emit_word(out, enc_b(3))
+                && emit_word(out, enc_clrex())
+                && emit_word(out, enc_movz(REG_X8, 0, 0))
+                && emit_word(out, enc_dmb_ish())
+                && a64_store_gpr_val(plan, pc, REG_X8, dst, out)
+        }
+    }
+    machine emit_atomic_rmw_a64(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        let sz: u64 = a64_atomic_sz(a64_atomic_bty(prog, inst.type_id));
+        let sc: u32 = a64_atomic_sz_code(sz);
+        let ord: u64 = inst.imm & 15;
+        let rmw_op: u64 = (inst.imm >> 4) & 15;
+        let alu_base: u32 = match rmw_op {
+            0 -> 184549376u32,  // RMW_ADD: ADD (0x0B000000)
+            1 -> 1258291200u32, // RMW_SUB: SUB (0x4B000000)
+            2 -> 167772160u32,  // RMW_AND: AND (0x0A000000)
+            3 -> 704643072u32,  // RMW_OR:  ORR (0x2A000000)
+            4 -> 1241513984u32, // RMW_XOR: EOR (0x4A000000)
+            _ -> 0u32
+        };
+        transition ord <= |fir|::ORD_GLOBAL_ORDER && alu_base != 0 && inst.dst > 0 && inst.dst < 512 && inst.arg1 > 0 && inst.arg1 < 512 && emit_a64_atomic_ptr(ir, inst.arg0, out) {
+            true -> (a64_load_val_gpr(ir, plan, pc, inst.arg1, REG_X7, out)
+                && emit_word(out, enc_ldaxr(sc, REG_X8, REG_X16))
+                && emit_word(out, enc_alu_w_or_x(sz == 8, alu_base, REG_X6, REG_X8, REG_X7))
+                && emit_word(out, enc_stlxr(sc, REG_X17, REG_X6, REG_X16))
+                && emit_word(out, enc_cbnz_w(REG_X17, 524285))
+                && emit_word(out, enc_dmb_ish())
+                && a64_store_gpr_val(plan, pc, REG_X8, inst.dst, out)),
+            _ -> false
+        }
+    }
+    machine emit_atomic_fence_a64(ord: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        transition ord {
+            0 -> true,                              // ORD_NO_ORDERING (0B)
+            1 -> emit_word(out, enc_dmb_ishld()),   // ORD_RECEIVE -> DMB ISHLD
+            2 -> emit_word(out, enc_dmb_ish()),     // ORD_PUBLISH -> DMB ISH
+            3 -> emit_word(out, enc_dmb_ish()),     // ORD_RECEIVE_PUBLISH -> DMB ISH
+            4 -> emit_word(out, enc_dmb_ish()),     // ORD_GLOBAL_ORDER -> DMB ISH
+            _ -> false
+        }
     }
     machine emit_m18_asm_a64(op_id: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
         transition op_id {
