@@ -533,34 +533,30 @@ fn check_prepared_machine(
     }
     if parallel_obligations.len() >= 64 && activity.has_constant_search_budget() {
         use rayon::prelude::*;
+        let pool = super::knowledge_index::KnowledgeIndexPool::new(graph, tables)?;
         let mut results: Vec<_> = parallel_obligations
             .into_par_iter()
             .with_max_len(1)
-            .map_init(
-                || KnowledgeIndex::new(graph, tables),
-                |knowledge, (index, obligation, created_at, goal)| {
-                    let mut local_activity = activity.continuation();
-                    let mut local_counterexamples = Vec::new();
-                    let verdict = match knowledge {
-                        Ok(knowledge) => decide_indexed(
-                            context,
-                            graph,
-                            tables,
-                            knowledge,
-                            id,
-                            obligation,
-                            created_at,
-                            goal,
-                            unreached,
-                            &mut local_activity,
-                            Some(&mut local_counterexamples),
-                        )
-                        .map(Discharged::Certificate),
-                        Err(refused) => Err(refused.clone()),
-                    };
-                    (index, verdict, local_activity, local_counterexamples)
-                },
-            )
+            .map(|(index, obligation, created_at, goal)| {
+                let mut local_activity = activity.continuation();
+                let mut local_counterexamples = Vec::new();
+                let mut knowledge = pool.checkout();
+                let verdict = decide_indexed(
+                    context,
+                    graph,
+                    tables,
+                    &mut knowledge,
+                    id,
+                    obligation,
+                    created_at,
+                    goal,
+                    unreached,
+                    &mut local_activity,
+                    Some(&mut local_counterexamples),
+                )
+                .map(Discharged::Certificate);
+                (index, verdict, local_activity, local_counterexamples)
+            })
             .collect();
         for (_, _, local_activity, _) in &mut results {
             activity.record_continuation_work(local_activity);
