@@ -7,12 +7,14 @@ The test harness joins source bytes, frames requests, and records the resulting
 process observations. Generated successor executables need no Alpha seed.
 """
 import argparse
+import ctypes
 import hashlib
 import json
 import os
 from pathlib import Path
 import platform
 import shutil
+import struct
 import subprocess
 import sys
 import time
@@ -21,9 +23,22 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests/bootstrap"))
 import compiled as vm
 
+NATIVE_TARGET = vm.native_target()
+
+
+def maxrss_kib():
+    if os.name == "nt":
+        return None
+    import resource
+    return resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+
 
 def source(native):
-    return vm.gamma_backend_source("linux" if native else "alpha")
+    if not native:
+        return vm.gamma_backend_source("alpha")
+    if NATIVE_TARGET is None:
+        raise RuntimeError(f"unsupported native host {(platform.system(), platform.machine())}")
+    return vm.gamma_backend_source(NATIVE_TARGET)
 
 
 def identity(data):
@@ -32,21 +47,87 @@ def identity(data):
 
 def realize(artifact, executable):
     data = artifact.read_bytes()
-    if data[:7] != b"\x7fELF\x02\x01\x01":
-        raise AssertionError("native compiler failed to produce ELF64 little endian")
-    shutil.copyfile(artifact, executable)
-    executable.chmod(0o755)
+    if NATIVE_TARGET == "windows":
+        if (len(data) < 0x60 or data[:2] != b"MZ"
+                or data[0x40:0x46] != b"PE\x00\x00\x64\x86"
+                or data[0x58:0x5a] != b"\x0b\x02"):
+            raise AssertionError("native compiler failed to produce PE32+ x86-64")
+        tmp = executable.with_name(executable.name + ".tmp")
+        tmp.write_bytes(data)
+        for attempt in range(20):
+            try:
+                tmp.replace(executable)
+                return
+            except PermissionError:
+                if attempt == 19:
+                    raise
+                time.sleep(0.05)
+    else:
+        if data[:7] != b"\x7fELF\x02\x01\x01":
+            raise AssertionError("native compiler failed to produce ELF64 little endian")
+        shutil.copyfile(artifact, executable)
+        executable.chmod(0o755)
+
+
+def _run_windows_invalid_handle(executable, *, bad_in, bad_out, seconds):
+    k32 = ctypes.windll.kernel32
+
+    class STARTUPINFOW(ctypes.Structure):
+        _fields_ = [
+            ("cb", ctypes.c_uint32), ("lpReserved", ctypes.c_wchar_p),
+            ("lpDesktop", ctypes.c_wchar_p), ("lpTitle", ctypes.c_wchar_p),
+            ("dwX", ctypes.c_uint32), ("dwY", ctypes.c_uint32),
+            ("dwXSize", ctypes.c_uint32), ("dwYSize", ctypes.c_uint32),
+            ("dwXCountChars", ctypes.c_uint32), ("dwYCountChars", ctypes.c_uint32),
+            ("dwFillAttribute", ctypes.c_uint32), ("dwFlags", ctypes.c_uint32),
+            ("wShowWindow", ctypes.c_uint16), ("cbReserved2", ctypes.c_uint16),
+            ("lpReserved2", ctypes.c_void_p), ("hStdInput", ctypes.c_void_p),
+            ("hStdOutput", ctypes.c_void_p), ("hStdError", ctypes.c_void_p),
+        ]
+
+    class PROCESS_INFORMATION(ctypes.Structure):
+        _fields_ = [
+            ("hProcess", ctypes.c_void_p), ("hThread", ctypes.c_void_p),
+            ("dwProcessId", ctypes.c_uint32), ("dwThreadId", ctypes.c_uint32),
+        ]
+
+    nul_in = k32.CreateFileW("NUL", 0x80000000, 3, None, 3, 0, None)
+    nul_out = k32.CreateFileW("NUL", 0x40000000, 3, None, 3, 0, None)
+    k32.SetHandleInformation(nul_in, 1, 1)
+    k32.SetHandleInformation(nul_out, 1, 1)
+    si = STARTUPINFOW()
+    si.cb = ctypes.sizeof(si)
+    si.dwFlags = 0x00000100  # STARTF_USESTDHANDLES
+    si.hStdInput = ctypes.c_void_p(-1) if bad_in else nul_in
+    si.hStdOutput = ctypes.c_void_p(-1) if bad_out else nul_out
+    si.hStdError = nul_out
+    pi = PROCESS_INFORMATION()
+    ok = k32.CreateProcessW(str(executable), None, None, None, True, 0, None, None,
+                            ctypes.byref(si), ctypes.byref(pi))
+    assert ok, ctypes.GetLastError()
+    timeout_ms = 0xFFFFFFFF if seconds is None else int(seconds * 1000)
+    wait = k32.WaitForSingleObject(pi.hProcess, timeout_ms)
+    assert wait == 0, ("wait", wait)
+    exit_code = ctypes.c_uint32()
+    k32.GetExitCodeProcess(pi.hProcess, ctypes.byref(exit_code))
+    for handle in (pi.hProcess, pi.hThread, nul_in, nul_out):
+        k32.CloseHandle(handle)
+    return exit_code.value
 
 
 def boundaries(work, native_source, compiler, seconds):
     """Private-profile mutations exercise limits; they are not construction edges."""
-    import resource
     tiny_source = b"(def main () Int 42)"
     tiny = vm.compile_program(work, tiny_source, "boundary", compiler=compiler,
                               realize=realize)
-    # This realization has a 128-byte ELF header and an 88-byte startup.
-    code_size = tiny.stat().st_size - 216
-    marker = b"(def i_limit () Int 134217513)"
+    if NATIVE_TARGET == "windows":
+        # PE32+ .text VirtualSize at 0x1a0 equals 848-byte startup plus code_size.
+        code_size = struct.unpack_from("<I", tiny.read_bytes(), 0x1a0)[0] - 848
+        marker = b"(def i_limit () Int 134215857)"
+    else:
+        # Linux realization has a 128-byte ELF header and an 88-byte startup.
+        code_size = tiny.stat().st_size - 216
+        marker = b"(def i_limit () Int 134217513)"
     assert native_source.count(marker) == 1
     for limit, succeeds in ((code_size, False), (code_size + 1, True)):
         profile_source = native_source.replace(marker,
@@ -59,6 +140,15 @@ def boundaries(work, native_source, compiler, seconds):
         else:
             assert status == 254 and artifact == b"", ("capacity incomplete", status)
 
+    if NATIVE_TARGET == "windows":
+        assert _run_windows_invalid_handle(tiny, bad_in=False, bad_out=False, seconds=seconds) == 0
+        assert _run_windows_invalid_handle(tiny, bad_in=True, bad_out=False, seconds=seconds) == 3
+        assert _run_windows_invalid_handle(tiny, bad_in=False, bad_out=True, seconds=seconds) == 3
+        print("native boundaries: exact/adjacent image capacity and read/write handle failures", flush=True)
+        return 4
+
+    import resource
+
     def mapping_limit():
         resource.setrlimit(resource.RLIMIT_AS, (1 << 30, 1 << 30))
 
@@ -69,6 +159,7 @@ def boundaries(work, native_source, compiler, seconds):
                                 timeout=seconds, preexec_fn=before)
         assert (result.returncode, result.stdout, result.stderr) == (3, b"", b""), label
     print("native boundaries: exact/adjacent image capacity and mmap/read/write failures", flush=True)
+    return 5
 
 
 def main():
@@ -76,10 +167,10 @@ def main():
     parser.add_argument("--accelerated", action="store_true")
     vm.add_invocation_budget(parser)
     args = parser.parse_args()
-    if (platform.system(), platform.machine()) != ("Linux", "x86_64"):
-        parser.error("native construction currently requires Linux x86-64")
-    import resource
+    if NATIVE_TARGET is None:
+        parser.error("native construction currently requires Linux x86-64 or Windows x86-64")
     mode = "accelerated" if args.accelerated else "reference"
+    ext = vm.native_extension()
     work = ROOT / "build" / ("independent-native-" + mode)
     work.mkdir(parents=True, exist_ok=True)
     vm.reconstruct(work, seconds=args.seconds)
@@ -99,16 +190,16 @@ def main():
     else:
         status, native = vm.execute(work / "reference", request, args.seconds)
     assert status == 0, ("native compiler construction", status, len(native))
-    (work / "compiler0.elf").write_bytes(native)
-    realize(work / "compiler0.elf", work / "compiler0")
+    (work / ("compiler0" + ext)).write_bytes(native)
+    realize(work / ("compiler0" + ext), work / "compiler0")
     elapsed = time.monotonic() - started
     print(f"{mode} compiler0: {identity(native)}; {elapsed:.3f}s", flush=True)
     for generation in (1, 2):
         status, rebuilt = vm.execute(work / f"compiler{generation-1}",
                                      native_source, args.seconds)
         assert status == 0 and rebuilt == native, ("native rebuild", generation, status)
-        (work / f"compiler{generation}.elf").write_bytes(rebuilt)
-        realize(work / f"compiler{generation}.elf", work / f"compiler{generation}")
+        (work / (f"compiler{generation}" + ext)).write_bytes(rebuilt)
+        realize(work / (f"compiler{generation}" + ext), work / f"compiler{generation}")
     print("native compiler0 = compiler1 = compiler2: byte-exact", flush=True)
 
     class NativeCompiler:
@@ -124,7 +215,7 @@ def main():
 
     vm.controls(work, work / "reference", compiler=NativeCompiler, realize=realize, seconds=args.seconds)
     vm.call_depth_controls(work, NativeCompiler, args.seconds, realize=realize)
-    boundaries(work, native_source, NativeCompiler, args.seconds)
+    boundary_controls = boundaries(work, native_source, NativeCompiler, args.seconds)
     # The existing Alpha compiler is a real source-transforming successor. It
     # is compiled as written, not replaced by a source hash or precomputed tape.
     customer = vm.compile_program(work, alpha_source, "alpha-compiler",
@@ -148,14 +239,14 @@ def main():
             return result
 
     accepted, rejected = vm.controls(work, work / "reference", compiler=AlphaCompiler, seconds=args.seconds)
-    report = {"mode": mode, "compiler_source": identity(native_source),
+    report = {"mode": mode, "target": NATIVE_TARGET, "compiler_source": identity(native_source),
               "compiler_elf": identity(native), "construction_seconds": elapsed,
               "alpha_customer_source": identity(alpha_source),
               "alpha_customer_elf": identity(customer.read_bytes()),
               "alpha_customer_tape": identity(alpha_tape),
               "native_rebuilds": 2, "semantic_controls_each_target": accepted,
-              "refusal_controls_each_target": rejected, "native_boundary_controls": 5,
-              "children_maxrss_kib": resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss}
+              "refusal_controls_each_target": rejected, "native_boundary_controls": boundary_controls,
+              "children_maxrss_kib": maxrss_kib()}
     (work / "report.json").write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report, sort_keys=True), flush=True)
     print("standalone native compiler and actual compiler customer passed", flush=True)

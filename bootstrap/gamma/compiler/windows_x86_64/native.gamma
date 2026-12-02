@@ -1,0 +1,444 @@
+; Direct Windows x86-64 PE32+ assembler for the Gamma compiler.
+; r14 owns 256 word registers in zero-initialized .data (0x140002100); r15 owns
+; a 128-GiB private virtual arena reserved via VirtualAlloc(MEM_RESERVE) and
+; demand-committed in 1 MiB zeroed chunks by an installed VEH handler. Scratch
+; host registers never hold language values across instructions. Native calls
+; use the PE stack (4 MiB reserve). Emitted PE32+ executables import only eight
+; KERNEL32.dll routines and need no Alpha seed, Wine, host compiler, or linker.
+
+; Each register access has a three-byte opcode followed by a four-byte
+; displacement (reg * 8) into r14's register slots.
+(def n_register ((s Int) (opcode Int) (reg Int)) Int
+  (i_field s 7 (+ opcode (* 16777216 (* reg 8)))))
+(def n_load_a ((s Int) (reg Int)) Int (n_register s 8817481 reg)) ; 49 8b 86
+(def n_load_b ((s Int) (reg Int)) Int (n_register s 10390345 reg)) ; 49 8b 9e
+(def n_store ((s Int) (reg Int)) Int (n_register s 8816969 reg)) ; 49 89 86
+
+; A native call takes five bytes. Share the checked bodies of frequent
+; operations across call sites. These helpers use native return addresses
+; without entering a Gamma frame. Register 11 carries a byte offset for a
+; frame access or the word count for a tail-call argument move.
+(def e_primitive ((s Int) (kind Int)) Int (i_call s (+ 20 kind)))
+(def e_slot ((s Int) (offset Int) (store Int)) Int
+  (i_call (i_imm s 11 (* offset 16)) (+ 40 store)))
+(def e_move_args ((s Int) (words Int)) Int
+  (i_call (i_imm s 11 words) 42))
+
+; Gamma pairs are immutable. Allocate into the first 8 MiB of the pair area;
+; when full, promote its reachable pairs into the rest of the area. Previously
+; promoted pairs cannot refer to younger objects. The only initial roots are
+; the tagged value-stack slots, including both operands of the pending pair.
+(def n_young_size () Int 8388608)
+(def n_young_end () Int (+ (e_pair_heap_base) (n_young_size)))
+
+; The old first value becomes a forwarding address, distinguished by -1 in
+; its first tag. Ordinary tags are 0 or 1. A shared child is copied only once.
+(def n_copy_pair_words ((s Int) (words Int) (source Int) (dest Int)) Int
+  (if words
+    (let ((loaded Int (i_load s 188 source)) (stored Int (i_store loaded dest 188)))
+      (n_copy_pair_words (e_add (e_add stored source 8) dest 8) (- words 1) source dest))
+    s))
+
+(def n_promote_cell ((s Int) (top Int) (cell Int) (young_end Int) (forward_tag Int)) Int
+  (let ((object Int 183) (tag_address Int 184) (from Int 185) (dest Int 186) (tag Int 188)
+        (entry Int (s_mark s 44))
+        (tag_slot Int (e_add (i_mov entry from cell) from 8))
+        (pair_only Int (i_jz (i_load tag_slot tag from) tag 45))
+        (loaded Int (i_load pair_only object cell))
+        (young_only Int (i_jlt loaded object young_end 46))
+        (unchanged Int (i_ret (s_mark young_only 45)))
+        (object_tag Int (e_add (i_mov (s_mark unchanged 46) tag_address object) tag_address 8))
+        (forwarded Int (i_jeq (i_load object_tag tag tag_address) tag forward_tag 47))
+        (save_dest Int (i_mov forwarded dest top))
+        (copied Int (n_copy_pair_words (i_mov save_dest from object) 4 from top))
+        (record Int (i_store (i_store copied object dest) tag_address forward_tag))
+        (address Int (i_load (s_mark record 47) dest object)))
+    (i_ret (i_store address cell dest))))
+
+; Scan the active value stack, then the tagged cells copied into the old area.
+; Newly discovered children extend the second scan. Every possible young
+; pointer addresses initialized data because collection runs on a full area.
+; Count full areas to preserve the original cumulative allocation limit.
+(def n_collect_pairs ((s Int) (top Int) (cell Int) (young_end Int) (forward_tag Int)) Int
+  (let ((full_areas Int 181) (limit Int 188) (first_copy Int 189)
+        (budget Int (- (e_pair_heap_end) (e_pair_heap_base)))
+        (areas Int (c_check (eq (% budget (n_young_size)) 0) (/ budget (n_young_size))))
+        (count Int (e_add (s_mark s 48) full_areas 1))
+        (capacity Int (i_jeq (i_imm count limit areas) full_areas limit 3))
+        (initialized Int (i_jnz capacity top 50))
+        (initial_top Int (i_mov initialized top young_end))
+        (save Int (i_mov (s_mark initial_top 50) first_copy top))
+        (marker Int (i_imm save forward_tag -1))
+        (stack Int (i_imm marker cell (e_value_stack_base)))
+        (stack_done Int (i_jeq (s_mark stack 51) cell 246 52))
+        (stack_cell Int (i_call stack_done 44))
+        (advance Int (i_jmp (e_add stack_cell cell 16) 51))
+        (children Int (i_mov (s_mark advance 52) cell first_copy))
+        (children_done Int (i_jeq (s_mark children 53) cell top 54))
+        (child_cell Int (i_call children_done 44))
+        (next Int (i_jmp (e_add child_cell cell 16) 53))
+        (reset Int (i_imm (s_mark next 54) 248 (e_pair_heap_base))))
+    (i_jmp reset 55)))
+
+(def n_pair_helpers ((s Int)) Int
+  (let ((top Int 180) (cell Int 182) (young_end Int 190) (forward_tag Int 191))
+    (n_collect_pairs (n_promote_cell s top cell young_end forward_tag)
+      top cell young_end forward_tag)))
+
+; Labels 27..39 implement the primitive kinds 7..19. The primitive body
+; applies the ordinary tag, arithmetic, input and output checks.
+(def n_primitive_helpers ((s Int) (kind Int)) Int
+  (if (eq kind 20) s
+    (let ((entry Int (s_mark s (+ 20 kind)))
+          (space Int (if (eq kind 14)
+            (s_mark (i_jeq (i_imm entry 190 (n_young_end)) 248 190 48) 55) entry))
+          (body Int (e_primitive_body space kind)))
+      (n_primitive_helpers (i_ret body) (+ kind 1)))))
+
+(def n_slot_helper ((s Int) (store Int)) Int
+  (let address Int (i_add (i_mov (s_mark s (+ 40 store)) 10 247) 10 11)
+    (i_ret (e_slot_at address store))))
+
+(def i_stack_runtime ((s Int)) Int
+  (let ((primitives Int (n_primitive_helpers (e_stack_helpers s) 7))
+        (slots Int (n_slot_helper (n_slot_helper primitives 0) 1))
+        (loop Int (s_mark slots 42))
+        (copy Int (e_move_arg_word (i_jz loop 11 43)))
+        (next Int (e_add copy 11 -1)))
+    (n_pair_helpers (i_ret (s_mark (i_jmp next 42) 43)))))
+
+; x86 adds the signed displacement to the address after its four-byte field.
+; The target's suffix and the bytes following the field share the same code end.
+; The entire emitted image fits in 128 MiB, inside signed rel32 reach.
+(def i_target_width () Int 4)
+(def i_target_value ((size Int) (following Int) (suffix Int)) Int (- following suffix))
+(def i_jmp ((s Int) (label Int)) Int (i_address (i_field s 1 233) label)) ; e9 rel32
+(def i_call ((s Int) (label Int)) Int (i_address (i_field s 1 232) label)) ; e8 rel32
+(def i_ret ((s Int)) Int (i_field s 1 195)) ; c3
+
+; Fixed-address runtime helpers in n_start (ImageBase 0x140000000, .text RVA 0x5000):
+;   win_exit  = 0x1400050a8 (5368729768): flush stdout buffer, call ExitProcess(ecx)
+;   win_read  = 0x14000515a (5368729946): buffered ReadFile -> byte 0..255 or -1; error exits 3
+;   win_write = 0x140005209 (5368730121): buffered WriteFile of al; short/error write exits 3
+(def i_read ((s Int) (reg Int)) Int
+  (n_store (i_field (i_field (i_field s 2 47176) 8 5368729946) 2 53503) reg)) ; 48 b8 imm64; ff d0
+
+(def i_write ((s Int) (reg Int)) Int
+  (i_field (i_field (i_field (n_load_a s reg) 2 47688) 8 5368730121) 2 54015)) ; 48 ba imm64; ff d2
+
+(def i_halt ((s Int) (reg Int)) Int
+  (i_field (i_field (i_field (n_load_a s reg) 4 3125330313) 8 5368729768) 2 58111)) ; 89 c1 48 ba imm64; ff e2
+
+(def i_imm ((s Int) (reg Int) (value Int)) Int
+  (n_store (i_field (i_field s 2 47176) 8 value) reg)) ; 48 b8 imm64
+(def i_mov ((s Int) (dst Int) (src Int)) Int
+  (n_store (n_load_a s src) dst))
+
+; Arithmetic operates on rax and rbx, then writes the result to a's slot.
+(def n_operands ((s Int) (a Int) (b Int)) Int
+  (n_load_b (n_load_a s a) b))
+(def i_add ((s Int) (a Int) (b Int)) Int
+  (n_store (i_field (n_operands s a b) 3 14156104) a)) ; 48 01 d8
+(def i_sub ((s Int) (a Int) (b Int)) Int
+  (n_store (i_field (n_operands s a b) 3 14166344) a)) ; 48 29 d8
+(def i_mul ((s Int) (a Int) (b Int)) Int
+  (n_store (i_field (n_operands s a b) 4 3283029832) a)) ; 48 0f af c3
+
+; cqo; idiv rbx. Shared lowering has already checked both traps.
+(def n_divide ((s Int) (a Int) (b Int)) Int
+  (i_field (n_operands s a b) 5 1082185521480)) ; 48 99 48 f7 fb
+(def i_div ((s Int) (a Int) (b Int)) Int (n_store (n_divide s a b) a))
+(def i_mod ((s Int) (a Int) (b Int)) Int
+  (n_store (i_field (n_divide s a b) 3 13666632) a)) ; 48 89 d0
+
+; r15 owns flat memory. rbx holds its offset, rax the transferred value.
+(def i_loadb ((s Int) (dst Int) (addr Int)) Int
+  (n_store (i_field (n_load_b s addr) 5 133223026497) dst)) ; 41 0f b6 04 1f
+(def i_load ((s Int) (dst Int) (addr Int)) Int
+  (n_store (i_field (n_load_b s addr) 4 520391497) dst)) ; 49 8b 04 1f
+(def i_storeb ((s Int) (addr Int) (src Int)) Int
+  (i_field (n_load_a (n_load_b s addr) src) 4 520390721)) ; 41 88 04 1f
+(def i_store ((s Int) (addr Int) (src Int)) Int
+  (i_field (n_load_a (n_load_b s addr) src) 4 520390985)) ; 49 89 04 1f
+
+; Branch directly on the flags from test rax,rax or cmp rax,rbx.
+(def n_test_zero ((s Int) (reg Int)) Int
+  (i_field (n_load_a s reg) 3 12617032)) ; 48 85 c0
+(def n_compare ((s Int) (a Int) (b Int)) Int
+  (i_field (n_operands s a b) 3 14170440)) ; 48 39 d8
+(def i_jz ((s Int) (reg Int) (label Int)) Int
+  (i_address (i_field (n_test_zero s reg) 2 33807) label)) ; 0f 84 rel32
+(def i_jnz ((s Int) (reg Int) (label Int)) Int
+  (i_address (i_field (n_test_zero s reg) 2 34063) label)) ; 0f 85 rel32
+(def i_jlt ((s Int) (a Int) (b Int) (label Int)) Int
+  (i_address (i_field (n_compare s a b) 2 35855) label)) ; 0f 8c rel32
+(def i_jeq ((s Int) (a Int) (b Int) (label Int)) Int
+  (i_address (i_field (n_compare s a b) 2 33807) label)) ; 0f 84 rel32
+
+; Emit count zero bytes in tail position.
+(def n_zeros ((count Int)) Int
+  (if count (let ignored Int (write 0) (n_zeros (- count 1))) 0))
+
+; PE32+ headers (512 bytes, file 0x000..0x1ff).
+; Sections: .rdata (RVA 0x1000, file 0x200), .data (RVA 0x2000, BSS 0x3000),
+; .text (RVA 0x5000, file 0x400). Entry point at RVA 0x5000, ImageBase 0x140000000.
+(def n_header_dos_opt ((file_size Int) (image_size Int)) Int
+  (let (
+    (v0 Int (i_word 23117 8)) ; 4d 5a 00 00 00 00 00 00
+    (v1 Int (n_zeros 48)) ; 48 zero bytes
+    (v2 Int (i_word 274877906944 8)) ; 00 00 00 00 40 00 00 00
+    (v3 Int (i_word 992188985001296 8)) ; 50 45 00 00 64 86 03 00
+    (v4 Int (i_word 0 8)) ; 00 00 00 00 00 00 00 00
+    (v5 Int (i_word 9571180000313344 8)) ; 00 00 00 00 f0 00 22 00
+    (v6 Int (i_word (+ 523 (* file_size 4294967296)) 8)) ; Magic 020b + SizeOfCode
+    (v7 Int (i_word 52776558133760 8)) ; 00 02 00 00 00 30 00 00
+    (v8 Int (i_word 87960930242560 8)) ; 00 50 00 00 00 50 00 00
+    (v9 Int (i_word 5368709120 8)) ; 00 00 00 40 01 00 00 00
+    (v10 Int (i_word 2199023259648 8)) ; 00 10 00 00 00 02 00 00
+    (v11 Int (i_word 6 8)) ; 06 00 00 00 00 00 00 00
+    (v12 Int (i_word 6 8)) ; 06 00 00 00 00 00 00 00
+    (v13 Int (i_word (+ image_size 2199023255552) 8)) ; SizeOfImage + SizeOfHeaders 0x200
+    (v14 Int (i_word 12884901888 8)) ; 00 00 00 00 03 00 00 00
+    (v15 Int (i_word 4194304 8)) ; 00 00 40 00 00 00 00 00 (SizeOfStackReserve 4 MiB)
+    (v16 Int (i_word 65536 8)) ; 00 00 01 00 00 00 00 00 (SizeOfStackCommit 64 KiB)
+    (v17 Int (i_word 1048576 8)) ; 00 00 10 00 00 00 00 00
+    (v18 Int (i_word 4096 8)) ; 00 10 00 00 00 00 00 00
+    (v19 Int (i_word 68719476736 8)) ; 00 00 00 00 10 00 00 00
+    (v20 Int (i_word 0 8)) ; 00 00 00 00 00 00 00 00
+    (v21 Int (i_word 171798695936 8)) ; 00 10 00 00 28 00 00 00 (Import Dir)
+    (v22 Int (n_zeros 80)) ; 80 zero bytes
+    (v23 Int (i_word 309237649520 8)) ; 70 10 00 00 48 00 00 00 (IAT Dir)
+    (v24 Int (n_zeros 24)) ; 24 zero bytes
+  ) 0))
+
+(def n_header_sections ((total Int) (file_size Int)) Int
+  (let (
+    (v25 Int (i_word 107152478073390 8)) ; 2e 72 64 61 74 61 00 00 (.rdata)
+    (v26 Int (i_word 17592186044928 8)) ; 00 02 00 00 00 10 00 00
+    (v27 Int (i_word 2199023256064 8)) ; 00 02 00 00 00 02 00 00
+    (v28 Int (i_word 0 8)) ; 00 00 00 00 00 00 00 00
+    (v29 Int (i_word 4611686293305294848 8)) ; 00 00 00 00 40 00 00 40
+    (v30 Int (i_word 418564367406 8)) ; 2e 64 61 74 61 00 00 00 (.data)
+    (v31 Int (i_word 35184372101120 8)) ; 00 30 00 00 00 20 00 00
+    (v32 Int (i_word 0 8)) ; 00 00 00 00 00 00 00 00
+    (v33 Int (i_word 0 8)) ; 00 00 00 00 00 00 00 00
+    (v34 Int (i_word 13835058605037977600 8)) ; 00 00 00 00 80 00 00 c0
+    (v35 Int (i_word 500236121134 8)) ; 2e 74 65 78 74 00 00 00 (.text)
+    (v36 Int (i_word (+ total 87960930222080) 8)) ; .text VirtualSize + VirtualAddress 0x5000
+    (v37 Int (i_word (+ file_size 4398046511104) 8)) ; .text SizeOfRawData + PointerToRawData 0x400
+    (v38 Int (i_word 0 8)) ; 00 00 00 00 00 00 00 00
+    (v39 Int (i_word 6917529165080035328 8)) ; 00 00 00 00 20 00 00 60
+    (v40 Int (n_zeros 64)) ; 64 zero bytes
+  ) 0))
+
+; .rdata (512 bytes, RVA 0x1000, file 0x200..0x3ff): IDT, ILT, IAT, and eight
+; kernel32.dll import names (GetStdHandle, ReadFile, WriteFile, GetLastError,
+; VirtualAlloc, VirtualFree, AddVectoredExceptionHandler, ExitProcess).
+(def n_rdata_tables () Int
+  (let (
+    (v0 Int (i_word 4136 8)) ; 28 10 00 00 00 00 00 00
+    (v1 Int (i_word 18940805775360 8)) ; 00 00 00 00 3a 11 00 00
+    (v2 Int (i_word 4208 8)) ; 70 10 00 00 00 00 00 00
+    (v3 Int (i_word 0 8)) ; 00 00 00 00 00 00 00 00
+    (v4 Int (i_word 0 8)) ; 00 00 00 00 00 00 00 00
+    (v5 Int (i_word 4280 8)) ; b8 10 00 00 00 00 00 00
+    (v6 Int (i_word 4296 8)) ; c8 10 00 00 00 00 00 00
+    (v7 Int (i_word 4308 8)) ; d4 10 00 00 00 00 00 00
+    (v8 Int (i_word 4320 8)) ; e0 10 00 00 00 00 00 00
+    (v9 Int (i_word 4336 8)) ; f0 10 00 00 00 00 00 00
+    (v10 Int (i_word 4352 8)) ; 00 11 00 00 00 00 00 00
+    (v11 Int (i_word 4366 8)) ; 0e 11 00 00 00 00 00 00
+    (v12 Int (i_word 4396 8)) ; 2c 11 00 00 00 00 00 00
+    (v13 Int (i_word 0 8)) ; 00 00 00 00 00 00 00 00
+    (v14 Int (i_word 4280 8)) ; b8 10 00 00 00 00 00 00
+    (v15 Int (i_word 4296 8)) ; c8 10 00 00 00 00 00 00
+    (v16 Int (i_word 4308 8)) ; d4 10 00 00 00 00 00 00
+    (v17 Int (i_word 4320 8)) ; e0 10 00 00 00 00 00 00
+    (v18 Int (i_word 4336 8)) ; f0 10 00 00 00 00 00 00
+    (v19 Int (i_word 4352 8)) ; 00 11 00 00 00 00 00 00
+    (v20 Int (i_word 4366 8)) ; 0e 11 00 00 00 00 00 00
+    (v21 Int (i_word 4396 8)) ; 2c 11 00 00 00 00 00 00
+    (v22 Int (i_word 0 8)) ; 00 00 00 00 00 00 00 00
+  ) 0))
+
+(def n_rdata_names () Int
+  (let (
+    (v23 Int (i_word 7238502260471693312 8)) ; 00 00 47 65 74 53 74 64
+    (v24 Int (i_word 111516215828808 8)) ; 48 61 6e 64 6c 65 00 00
+    (v25 Int (i_word 7585860991826657280 8)) ; 00 00 52 65 61 64 46 69
+    (v26 Int (i_word 8239054043297637740 8)) ; 6c 65 00 00 00 00 57 72
+    (v27 Int (i_word 28548172056196201 8)) ; 69 74 65 46 69 6c 65 00
+    (v28 Int (i_word 8314010449901715456 8)) ; 00 00 47 65 74 4c 61 73
+    (v29 Int (i_word 125822987027828 8)) ; 74 45 72 72 6f 72 00 00
+    (v30 Int (i_word 7022647228696494080 8)) ; 00 00 56 69 72 74 75 61
+    (v31 Int (i_word 109330211553644 8)) ; 6c 41 6c 6c 6f 63 00 00
+    (v32 Int (i_word 7022647228696494080 8)) ; 00 00 56 69 72 74 75 61
+    (v33 Int (i_word 435493684844 8)) ; 6c 46 72 65 65 00 00 00
+    (v34 Int (i_word 8031153322400703553 8)) ; 41 64 64 56 65 63 74 6f
+    (v35 Int (i_word 8098988873107137906 8)) ; 72 65 64 45 78 63 65 70
+    (v36 Int (i_word 7236828614949300596 8)) ; 74 69 6f 6e 48 61 6e 64
+    (v37 Int (i_word 8666333057951884652 8)) ; 6c 65 72 00 00 00 45 78
+    (v38 Int (i_word 8315161617319883881 8)) ; 69 74 50 72 6f 63 65 73
+    (v39 Int (i_word 7810770566350831731 8)) ; 73 00 6b 65 72 6e 65 6c
+    (v40 Int (i_word 119212793016883 8)) ; 33 32 2e 64 6c 6c 00 00
+    (v41 Int (n_zeros 184)) ; 184 zero bytes
+  ) 0))
+
+; Startup and runtime helpers (848 bytes, .text RVA 0x5000..0x534f).
+; Part 0: reserve 128 GiB, install VEH, capture stdio handles, jump to Gamma; win_fail3.
+(def n_start_0 () Int
+  (let (
+    (v0 Int (i_word 2378109824680100680 8)) ; 48 83 ec 28 49 be 00 21
+    (v1 Int (i_word 14497368675482419200 8)) ; 00 40 01 00 00 00 31 c9
+    (v2 Int (i_word 9007199254788680 8)) ; 48 ba 00 00 00 00 20 00
+    (v3 Int (i_word 35187463356416 8)) ; 00 00 41 b8 00 20 00 00
+    (v4 Int (i_word 1584985593857816897 8)) ; 41 b9 01 00 00 00 ff 15
+    (v5 Int (i_word 1135053654676455524 8)) ; 64 c0 ff ff 48 85 c0 0f
+    (v6 Int (i_word 14378103549705871492 8)) ; 84 60 00 00 00 49 89 c7
+    (v7 Int (i_word 351844259379528 8)) ; 48 b9 18 20 00 40 01 00
+    (v8 Int (i_word 484891226013696 8)) ; 00 00 48 89 01 b9 01 00
+    (v9 Int (i_word 532256192462848 8)) ; 00 00 48 8d 15 e4 01 00
+    (v10 Int (i_word 5260204091117010688 8)) ; 00 ff 15 49 c0 ff ff 48
+    (v11 Int (i_word 229848891525 8)) ; 85 c0 0f 84 35 00 00 00
+    (v12 Int (i_word 366480419677271737 8)) ; b9 f6 ff ff ff ff 15 05
+    (v13 Int (i_word 9007995048427456 8)) ; c0 ff ff 48 b9 00 20 00
+    (v14 Int (i_word 110698830684488000 8)) ; 40 01 00 00 00 48 89 01
+    (v15 Int (i_word 17083842236476552633 8)) ; b9 f5 ff ff ff ff 15 ed
+    (v16 Int (i_word 9016791141449663 8)) ; bf ff ff 48 b9 08 20 00
+    (v17 Int (i_word 110698830684488000 8)) ; 40 01 00 00 00 48 89 01
+    (v18 Int (i_word 16466083827434044393 8)) ; e9 bb 02 00 00 48 83 e4
+    (v19 Int (i_word 1047975988250864 8)) ; f0 48 83 ec 20 b9 03 00
+    (v20 Int (i_word 18446673705334407168 8)) ; 00 00 ff 15 00 c0 ff ff
+  ) 0))
+
+; Part 1: win_exit and win_flush (4 KiB stdout buffer, exit 3 on write error).
+(def n_start_1 () Int
+  (let (
+    (v21 Int (i_word 5245437184429344853 8)) ; 55 48 89 e5 53 89 cb 48
+    (v22 Int (i_word 16726629064662639747 8)) ; 83 e4 f0 48 83 ec 20 e8
+    (v23 Int (i_word 1585224776291450888 8)) ; 08 00 00 00 89 d9 ff 15
+    (v24 Int (i_word 16539830640699228132 8)) ; e4 bf ff ff 55 48 89 e5
+    (v25 Int (i_word 9460075881537492563 8)) ; 53 56 48 83 e4 f0 48 83
+    (v26 Int (i_word 4611721205891281132 8)) ; ec 30 49 b8 00 20 00 40
+    (v27 Int (i_word 4643364361467854849 8)) ; 01 00 00 00 49 8b 70 40
+    (v28 Int (i_word 5285383126171310897 8)) ; 31 db 48 39 f3 73 59 49
+    (v29 Int (i_word 1374391632056 8)) ; b8 00 20 00 40 01 00 00
+    (v30 Int (i_word 10704292189255190784 8)) ; 00 49 8b 48 08 49 8d 94
+    (v31 Int (i_word 5227919404844449816 8)) ; 18 00 20 00 00 4d 8d 48
+    (v32 Int (i_word 29837584 8)) ; 10 49 c7 01 00 00 00 00
+    (v33 Int (i_word 14359965083582368065 8)) ; 41 89 f0 41 29 d8 48 c7
+    (v34 Int (i_word 18374686479673730116 8)) ; 44 24 20 00 00 00 00 ff
+    (v35 Int (i_word 1135054440651252501 8)) ; 15 63 bf ff ff 85 c0 0f
+    (v36 Int (i_word 51872759575179396 8)) ; 84 70 ff ff ff 49 b8 00
+    (v37 Int (i_word 4683743612486287392 8)) ; 20 00 40 01 00 00 00 41
+    (v38 Int (i_word 6522355479879893131 8)) ; 8b 40 10 85 c0 0f 84 5a
+    (v39 Int (i_word 11739691263958450175 8)) ; ff ff ff 48 01 c3 eb a2
+    (v40 Int (i_word 351844257806409 8)) ; 49 b8 00 20 00 40 01 00
+    (v41 Int (i_word 70646965534720 8)) ; 00 00 49 c7 40 40 00 00
+    (v42 Int (i_word 6583964024214913024 8)) ; 00 00 48 8d 65 f0 5e 5b
+  ) 0))
+
+; Part 2: win_read (4 KiB stdin buffer, ERROR_BROKEN_PIPE / 0-byte -> -1, other error exits 3).
+(def n_start_2 () Int
+  (let (
+    (v43 Int (i_word 4611721205891318621 8)) ; 5d c3 49 b8 00 20 00 40
+    (v44 Int (i_word 3479183857792581633 8)) ; 01 00 00 00 49 8b 48 30
+    (v45 Int (i_word 1099178970618280777 8)) ; 49 3b 48 38 73 11 41 0f
+    (v46 Int (i_word 5188146839450846390 8)) ; b6 84 08 00 10 00 00 48
+    (v47 Int (i_word 6179836201781543423 8)) ; ff c1 49 89 48 30 c3 55
+    (v48 Int (i_word 5255952017656219976 8)) ; 48 89 e5 48 83 e4 f0 48
+    (v49 Int (i_word 9007990756666499 8)) ; 83 ec 30 49 b8 00 20 00
+    (v50 Int (i_word 615666038415032640 8)) ; 40 01 00 00 00 49 8b 08
+    (v51 Int (i_word 5548434809649401161 8)) ; 49 8d 90 00 10 00 00 4d
+    (v52 Int (i_word 1955435923597 8)) ; 8d 48 10 49 c7 01 00 00
+    (v53 Int (i_word 17595277312000 8)) ; 00 00 41 b8 00 10 00 00
+    (v54 Int (i_word 138047440712 8)) ; 48 c7 44 24 20 00 00 00
+    (v55 Int (i_word 9655717320719728384 8)) ; 00 ff 15 b9 be ff ff 85
+    (v56 Int (i_word 9007990756308160 8)) ; c0 74 2b 49 b8 00 20 00
+    (v57 Int (i_word 4650882508445974848 8)) ; 40 01 00 00 00 41 8b 40
+    (v58 Int (i_word 4650328528343041296 8)) ; 10 85 c0 74 28 49 89 40
+    (v59 Int (i_word 1306756860216 8)) ; 38 49 c7 40 30 01 00 00
+    (v60 Int (i_word 4504152437637376 8)) ; 00 41 0f b6 80 00 10 00
+    (v61 Int (i_word 1585200402025498624 8)) ; 00 48 89 ec 5d c3 ff 15
+    (v62 Int (i_word 1111817928849735316 8)) ; 94 be ff ff 83 f8 6d 0f
+    (v63 Int (i_word 13891151839996319877 8)) ; 85 98 fe ff ff 48 c7 c0
+    (v64 Int (i_word 6767935286656630783 8)) ; ff ff ff ff 48 89 ec 5d
+  ) 0))
+
+; Part 3: win_write and veh_handler (fault classification and range check).
+(def n_start_3 () Int
+  (let (
+    (v65 Int (i_word 90072129998440899 8)) ; c3 49 b8 00 20 00 40 01
+    (v66 Int (i_word 4701837774037188608 8)) ; 00 00 00 49 8b 48 40 41
+    (v67 Int (i_word 5188146908170323080 8)) ; 88 84 08 00 20 00 00 48
+    (v68 Int (i_word 9315766509501006335 8)) ; ff c1 49 89 48 40 48 81
+    (v69 Int (i_word 16790952130047377657 8)) ; f9 00 10 00 00 72 05 e9
+    (v70 Int (i_word 17042545421550878352 8)) ; 90 fe ff ff c3 48 83 ec
+    (v71 Int (i_word 1469501611395128 8)) ; 38 48 8b 01 81 38 05 00
+    (v72 Int (i_word 1101744029696 8)) ; 00 c0 0f 85 00 01 00 00
+    (v73 Int (i_word 69385845242099843 8)) ; 83 78 18 02 0f 82 f6 00
+    (v74 Int (i_word 13279189302677864448 8)) ; 00 00 48 8b 50 28 49 b8
+    (v75 Int (i_word 5368717336 8)) ; 18 20 00 40 01 00 00 00
+    (v76 Int (i_word 13423482443072572237 8)) ; 4d 8b 08 4c 29 ca 49 ba
+    (v77 Int (i_word 137438953472 8)) ; 00 00 00 00 20 00 00 00
+    (v78 Int (i_word 228161813100876 8)) ; 4c 39 d2 0f 83 cf 00 00
+    (v79 Int (i_word 18442240477882304512 8)) ; 00 48 81 e2 00 00 f0 ff
+    (v80 Int (i_word 2316069056983728460 8)) ; 4c 01 ca 48 89 54 24 20
+    (v81 Int (i_word 8412870648753326920 8)) ; 48 8b 40 20 48 85 c0 74
+    (v82 Int (i_word 12503416441602787411 8)) ; 53 48 83 f8 01 0f 85 ad
+    (v83 Int (i_word 8433078509219348480 8)) ; 00 00 00 49 39 50 08 75
+    (v84 Int (i_word 35446540552 8)) ; 08 49 c7 40 08 00 00 00
+    (v85 Int (i_word 5262584877508282624 8)) ; 00 49 39 50 10 75 08 49
+  ) 0))
+
+; Part 4: veh_handler (1 MiB demand commit: 2-slot PAGE_READONLY ring for reads,
+; permanent PAGE_READWRITE commit for writes; commit failure exits 3).
+(def n_start_4 () Int
+  (let (
+    (v86 Int (i_word 5188146770731876551 8)) ; c7 40 10 00 00 00 00 48
+    (v87 Int (i_word 4683761204663603593 8)) ; 89 d1 ba 00 00 10 00 41
+    (v88 Int (i_word 340374715100037304 8)) ; b8 00 10 00 00 41 b9 04
+    (v89 Int (i_word 18428095351463346176 8)) ; 00 00 00 ff 15 bf bd ff
+    (v90 Int (i_word 18283352315429996799 8)) ; ff 48 85 c0 0f 84 bb fd
+    (v91 Int (i_word 5260204364764086271 8)) ; ff ff b8 ff ff ff ff 48
+    (v92 Int (i_word 1173340851854165123 8)) ; 83 c4 38 c3 49 8b 48 10
+    (v93 Int (i_word 204584136574280 8)) ; 48 85 c9 74 11 ba 00 00
+    (v94 Int (i_word 70371835445264 8)) ; 10 00 41 b8 00 40 00 00
+    (v95 Int (i_word 10036553243457885695 8)) ; ff 15 9a bd ff ff 48 8b
+    (v96 Int (i_word 4503602750039116 8)) ; 4c 24 20 ba 00 00 10 00
+    (v97 Int (i_word 13348950770771343425 8)) ; 41 b8 00 10 00 00 41 b9
+    (v98 Int (i_word 13652123505381081090 8)) ; 02 00 00 00 ff 15 76 bd
+    (v99 Int (i_word 8251737736793882623 8)) ; ff ff 48 85 c0 0f 84 72
+    (v100 Int (i_word 9034379049304061 8)) ; fd ff ff 49 b8 18 20 00
+    (v101 Int (i_word 4650891304538997056 8)) ; 40 01 00 00 00 49 8b 40
+    (v102 Int (i_word 5515581403284719880 8)) ; 08 49 89 40 10 48 8b 4c
+    (v103 Int (i_word 18426486983020322852 8)) ; 24 20 49 89 48 08 b8 ff
+    (v104 Int (i_word 14067209504236240895 8)) ; ff ff ff 48 83 c4 38 c3
+    (v105 Int (i_word 10431243578587529265 8)) ; 31 c0 48 83 c4 38 c3 90
+  ) 0))
+
+(def n_header ((size Int)) Int
+  (let ((total Int (+ size 848))
+        (file_size Int (* (/ (+ total 511) 512) 512))
+        (image_size Int (+ 20480 (* (/ (+ total 4095) 4096) 4096)))
+        (a Int (n_header_dos_opt file_size image_size))
+        (b Int (n_header_sections total file_size))
+        (c Int (n_rdata_tables))
+        (d Int (n_rdata_names))) 0))
+
+(def n_start () Int
+  (let ((a Int (n_start_0)) (b Int (n_start_1)) (c Int (n_start_2))
+        (d Int (n_start_3)) (e Int (n_start_4))) 0))
+
+; Buffered publication owns 128 MiB: 1024-byte PE headers + .rdata, 848-byte
+; startup, emitted code, and 512-byte file alignment padding.
+(def i_limit () Int 134215857)
+
+(def i_publish ((fields Int) (size Int) (labels Int)) Int
+  (if (lt size (i_limit))
+    (let ((header Int (n_header size))
+          (startup Int (n_start))
+          (done Int (i_output fields size labels size))
+          (pad Int (n_zeros (% (- 512 (% (+ size 848) 512)) 512))))
+      done)
+    (pair 254 0)))

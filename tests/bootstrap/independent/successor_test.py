@@ -40,12 +40,13 @@ def main():
     parser.add_argument("--compile-epsilon", action="store_true",
                         help="compile production lexical/request modules and exercise receiver storage/views")
     args = parser.parse_args()
-    if (platform.system(), platform.machine()) != ("Linux", "x86_64"):
-        parser.error("native successors currently require Linux x86-64")
-    import resource
+    if construction.NATIVE_TARGET is None:
+        parser.error("native successors currently require Linux x86-64 or Windows x86-64")
+    ext = vm.native_extension()
     work = ROOT / "build/independent-successors"
     work.mkdir(parents=True, exist_ok=True)
     result = {"state": "running", "stage": "preflight", "passed_stages": [],
+              "target": construction.NATIVE_TARGET,
               "pid": os.getpid(), "started_at": datetime.now(timezone.utc).isoformat(),
               "reused_constructed_predecessor": args.reuse_constructed,
               "omega_fixture": args.omega, "omega_utf8": args.omega_utf8,
@@ -57,7 +58,7 @@ def main():
         result["stage"] = stage
         for label, name in subjects:
             result[label] = construction.identity((work / name).read_bytes())
-        result["children_maxrss_kib"] = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+        result["children_maxrss_kib"] = construction.maxrss_kib()
         pending = work / "report.json.tmp"
         pending.write_text(json.dumps(result, indent=2) + "\n")
         pending.replace(work / "report.json")
@@ -103,7 +104,7 @@ def main():
                 realize=construction.realize, seconds=args.seconds)
     result["passed_stages"].append("delta")
     checkpoint("epsilon", (("delta_source", "delta.gamma"),
-                           ("delta_elf", "delta.elf"),
+                           ("delta_elf", "delta" + ext),
                            ("delta_receipt", "receipt.gamma")))
     if args.literals:
         literal_spec = importlib.util.spec_from_file_location(
@@ -120,7 +121,7 @@ def main():
     checkpoint("compiled_epsilon" if args.compile_epsilon else next_stage,
                (("epsilon_request", "epsilon-request.bin"),
                 ("epsilon_gamma_receipt", "epsilon.gamma"),
-                ("epsilon_elf", "epsilon.elf")))
+                ("epsilon_elf", "epsilon" + ext)))
     if args.compile_epsilon:
         compilation_spec = importlib.util.spec_from_file_location(
             "epsilon_compilation_controls", ROOT / "tests/bootstrap/independent/epsilon/compile_test.py")
