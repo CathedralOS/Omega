@@ -4,6 +4,7 @@ use {omega}/language/core/device.omg;
 use {omega}/language/core/foundation.omg as proof;
 use {omega}/language/core/layout.omg;
 use {omega}/language/core/nat.omg;
+use {omega}/language/core/reflect/reflect.omg as reflect;
 use {omega}/language/core/run.omg;
 
 // Core concrete-range authority.
@@ -28,12 +29,26 @@ public data Extent [linear] {
 // must establish the declared content state for this exact existing range;
 // the routes alone supply neither actual backing nor a Stable access profile.
 public domain Extent::Vacant
-established by VacantContentTransfer::transfer, |layout|::AccessLifecycle::move_out,
-    |access|::extract_resident, |run|::Run::extract_from_profile, |run|::retire_empty,
-    |run|::Run::relocate_from_profiles;
+access |layout|::IssuedByAny<
+    6,
+    [
+        |reflect|::callable(VacantContentTransfer::transfer),
+        |reflect|::callable(|layout|::AccessLifecycle::move_out),
+        |reflect|::callable(|access|::extract_resident),
+        |reflect|::callable(|run|::Run::extract_from_profile),
+        |reflect|::callable(|run|::retire_empty),
+        |reflect|::callable(|run|::Run::relocate_from_profiles)
+    ]
+>;
 public domain<P, T> Extent::Resident<P, T>
-established by ResidentContentTransfer::transfer, |layout|::AccessLifecycle::initialize,
-    |access|::initialize_from_profile;
+access |layout|::IssuedByAny<
+    3,
+    [
+        |reflect|::callable(ResidentContentTransfer::transfer),
+        |reflect|::callable(|layout|::AccessLifecycle::initialize),
+        |reflect|::callable(|access|::initialize_from_profile)
+    ]
+>;
 
 // Transfer an existing grant after an admitted provider establishes that its
 // exact range contains no live resident. This does not zero bytes, release the
@@ -172,11 +187,15 @@ public let no_wrap(base: address, length: u64): |proof|::Strict<0> =
 public domain Extent::Granted
 requires
     no_wrap(self.base, self.length)
-established by
-    ExtentRootProvider::grant,
-    ProgramStorageEntry::enter,
-    |device|::DeviceLoanProvider::reserve,
-    |device|::DeviceLoanProvider::acquire;
+access |layout|::IssuedByAny<
+    4,
+    [
+        |reflect|::callable(ExtentRootProvider::grant),
+        |reflect|::callable(ProgramStorageEntry::enter),
+        |reflect|::callable(|device|::DeviceLoanProvider::reserve),
+        |reflect|::callable(|device|::DeviceLoanProvider::acquire)
+    ]
+>;
 
 // One stable semantic entry requirement owns the loader-provisioned image and
 // initial-storage roots. The active physical entry stack remains a separate

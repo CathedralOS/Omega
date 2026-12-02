@@ -15,7 +15,6 @@ pub struct DomainDefinition {
     pub is_public: bool,
     pub alias: Option<DomainAliasDefinition>,
     pub cleanup_selection: Option<crate::expression::StaticMachineArgument>,
-    pub authored_routes: Vec<Vec<Identifier>>,
     /// The policy named after `access`: its plan states who may
     /// introduce the domain and who may read or write what it governs.
     pub access_policy: Option<crate::expression::StaticMachineArgument>,
@@ -49,7 +48,6 @@ impl Default for DomainDefinition {
             is_public: false,
             alias: None,
             cleanup_selection: None,
-            authored_routes: Vec::new(),
             access_policy: None,
             classification: None,
             predicate_presence: language_core::DomainPredicatePresence::Absent,

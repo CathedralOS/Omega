@@ -558,7 +558,6 @@ impl SyntaxCopy<'_> {
                     .cleanup_selection
                     .as_ref()
                     .map(|selection| self.copy_static_machine_argument(other, selection)),
-                authored_routes: domain.authored_routes.clone(),
                 access_policy: domain
                     .access_policy
                     .as_ref()

@@ -36,7 +36,7 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 - **DOMAIN-ACCESS-AUTHORITY.** (covers **DOMAIN-CARRIER-FORMATION**, **NOMINAL-FIELD-FLOW**, **DOMAIN-ISSUER-ROUTES**) Complete [carrier membership](wiki/spec/language/domains.md#carrier-exact-membership) for record, generic and indexed carriers (lowering already refuses `x in D` when a scalar `x` has another carrier than `D`), `[u8; N] in D`, [domain `access Policy`](wiki/spec/resources/access.md), and [repair facts](wiki/drafts/designs/invariant_repair_facts.md).
   - Carry exact memberships and selected conformance evidence through record/case casts, qualified foreign inputs and results, and host-issued values. Exercise establishment through the selected requirement.
   - Preserve carrier predicates through borrowed formals, case payloads, array elements, exclusive reference formation and a cast lent directly to a formal.
-  - Establish the incoming parameter's default domain and support child domains, aliases and indexed families. Migrate `established by` declarations and delete that clause.
+  - Establish the incoming parameter's default domain and support child domains, aliases and indexed families.
 
 - **SAMPLE-CORPUS.** (covers **CANARY-CORPUS**, **SQUALR-HEADLESS**, **MACOS-APPLICATION-PUBLICATION**) Run the release programs, [Squalr](samples/apps/README.md) and [macOS application bundles](wiki/spec/build/macos_application.md) under the [release matrix](wiki/drafts/reference/rust_compiler_completion.md#release-matrix).
 

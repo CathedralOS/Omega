@@ -99,16 +99,47 @@ impl Program {
     pub fn try_of(files: &[(&str, &str)]) -> Result<Self, EarlierRefusal> {
         const INDEXING: &str =
             include_str!("../../../../../../../../source/library/core/indexing/indexing.omg");
-        if files
+        let mut seeded = files.to_vec();
+        if !seeded
             .iter()
             .any(|(path, _)| *path == "core/indexing/indexing.omg")
         {
-            Self::try_of_raw(files)
-        } else {
-            let mut seeded = files.to_vec();
             seeded.push(("core/indexing/indexing.omg", INDEXING));
-            Self::try_of_raw(&seeded)
         }
+        if files
+            .iter()
+            .any(|(_, text)| text.contains("use {omega}/language/core/layout.omg"))
+        {
+            macro_rules! core_file {
+                ($file:literal) => {
+                    (
+                        concat!("core/", $file),
+                        include_str!(concat!(
+                            "../../../../../../../../source/library/core/",
+                            $file
+                        )),
+                    )
+                };
+            }
+            for (path, text) in [
+                core_file!("access/access.omg"),
+                core_file!("algebra.omg"),
+                core_file!("content.omg"),
+                core_file!("device.omg"),
+                core_file!("extent.omg"),
+                core_file!("foundation.omg"),
+                core_file!("layout.omg"),
+                core_file!("nat.omg"),
+                core_file!("option.omg"),
+                core_file!("reflect/reflect.omg"),
+                core_file!("run.omg"),
+            ] {
+                if !seeded.iter().any(|(existing, _)| *existing == path) {
+                    seeded.push((path, text));
+                }
+            }
+        }
+        Self::try_of_raw(&seeded)
     }
 
     /// Run exactly `files` through stage 05 without auto-seeding the bundled
@@ -118,6 +149,7 @@ impl Program {
         let mut sources = SourceMap::default();
         let mut syntax = None;
         let mut read = Vec::new();
+        let mut user_sources = Vec::new();
         for (path, text) in files {
             // A file under `core/` is the bundled core file of that name, as
             // the toolchain supplies it: no package, toolchain origin.
@@ -134,7 +166,7 @@ impl Program {
                     )
                     .source_id
             } else {
-                sources
+                let id = sources
                     .add_checked_instance(
                         (*path).into(),
                         *text,
@@ -144,7 +176,9 @@ impl Program {
                         source_admission::SourceResolutionStratum::Base,
                         DependencyScope::Product,
                     )
-                    .source_id
+                    .source_id;
+                user_sources.push(id);
+                id
             };
             read.push((id, (*text).to_owned()));
             let tokens = frontend::Lexer::new(text).tokenize().unwrap();
@@ -180,7 +214,13 @@ impl Program {
         let entries: Vec<_> = typed
             .machines()
             .iter()
-            .filter(|machine| !machine.has_specialization_parameters())
+            .filter(|machine| {
+                !machine.has_specialization_parameters()
+                    && typed
+                        .symbols
+                        .symbol_provenance_source_span(machine.symbol)
+                        .is_some_and(|span| user_sources.contains(&span.source_id))
+            })
             .map(|machine| machine.symbol)
             .collect();
         let subjects = [Some(package)];

@@ -178,8 +178,10 @@ fn every_machine_lowering_cannot_plan_is_its_own_verdict() {
         )
     };
     let source = format!(
-        "data Inner {{ value: u32; }}\n\
-         domain Inner::Stamped established by stamp;\n\
+        "use {{omega}}/language/core/layout.omg;\n\
+         use {{omega}}/language/core/reflect/reflect.omg as reflect;\n\
+         data Inner {{ value: u32; }}\n\
+         domain Inner::Stamped access |layout|::IssuedBy<|reflect|::callable(stamp)>;\n\
          machine stamp(value: Inner) -> Inner in Stamped {{ value as +Stamped }}\n\
          {}{}",
         take("take"),

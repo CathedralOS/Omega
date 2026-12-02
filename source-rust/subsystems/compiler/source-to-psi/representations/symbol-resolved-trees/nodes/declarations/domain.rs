@@ -15,7 +15,6 @@ pub struct DomainDefinition {
     pub is_public: bool,
     pub cleanup_selection: Option<crate::source_resolved::expression::StaticMachineArgument>,
     pub alias: Option<DomainAliasDefinition>,
-    pub authored_routes: Vec<Vec<DiagnosticName>>,
     /// The policy named after `access`. Its `symbol` is the named
     /// implementation the path selects, once selection has run.
     pub access_policy: Option<crate::source_resolved::expression::StaticMachineArgument>,
@@ -25,7 +24,6 @@ pub struct DomainDefinition {
     pub operators: HandleSpan<crate::source_resolved::operator::OperatorDefinition>,
     pub semantic_id: semantic_vocabulary::SemanticDomainId,
     pub semantic_roles: source_declarations::DomainSemanticRoles,
-    pub establishment_routes: Vec<source_declarations::DomainEstablishmentRoute>,
     /// Authored core Content projections must be checked against their applied owner and algebra.
     pub content_projections: Vec<SymbolHandle>,
 }

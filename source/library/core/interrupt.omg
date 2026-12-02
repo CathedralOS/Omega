@@ -1,4 +1,6 @@
 use assembly.omg;
+use {omega}/language/core/layout.omg;
+use {omega}/language/core/reflect/reflect.omg as reflect;
 
 // Core interrupt obligations (IDT3).
 //
@@ -15,15 +17,16 @@ use assembly.omg;
 // producer and consumer must retain that same application.
 // Active guards use an exact routed result; acknowledgement entry occurrence
 // evidence is bound at runtime. Pending names one stable core-owned entry
-// requirement through `established by`; installation makes its matching
-// parameter inbound. No package can reconstruct either obligation from fields.
+// requirement through `access |layout|::IssuedBy<...>`; installation makes its
+// matching parameter inbound. No package can reconstruct either obligation from
+// fields.
 
 
 public boundary data InterruptMaskGuard [linear];
 public boundary data InterruptAcknowledgement [linear];
 
 public domain InterruptMaskGuard::Active
-established by InterruptMaskControl::save_and_mask;
+access |layout|::IssuedBy<|reflect|::callable(InterruptMaskControl::save_and_mask)>;
 
 // The capability that may change the current activation's interrupt mask.
 // Saving returns the only authority that can restore that exact prior state.
@@ -43,7 +46,7 @@ public boundary trait InterruptMaskControl {
 // entry row to the selected provider's exact reach; provider/token lineage,
 // never equality of the two rows, binds completion to the same execution.
 public domain InterruptAcknowledgement::Pending
-established by InterruptEntry::enter;
+access |layout|::IssuedBy<|reflect|::callable(InterruptEntry::enter)>;
 
 public boundary trait InterruptEntry {
     machine enter(acknowledgement: InterruptAcknowledgement in Pending)

@@ -668,6 +668,38 @@ mod compiler_machine_tests {
                     "interrupt.omg",
                     SourceOrigin::Toolchain,
                 ));
+                macro_rules! core_file {
+                    ($file:literal) => {
+                        (
+                            $file,
+                            include_str!(concat!(
+                                env!("CARGO_MANIFEST_DIR"),
+                                "/../../../../../../source/library/core/",
+                                $file
+                            )),
+                        )
+                    };
+                }
+                for (path, text) in [
+                    core_file!("access/access.omg"),
+                    core_file!("algebra.omg"),
+                    core_file!("content.omg"),
+                    core_file!("device.omg"),
+                    core_file!("extent.omg"),
+                    core_file!("foundation.omg"),
+                    core_file!("layout.omg"),
+                    core_file!("nat.omg"),
+                    core_file!("option.omg"),
+                    core_file!("reflect/reflect.omg"),
+                    core_file!("run.omg"),
+                ] {
+                    syntax.extend_from(&parse_into(
+                        &mut sources,
+                        text,
+                        path,
+                        SourceOrigin::Toolchain,
+                    ));
+                }
                 let representation = include_str!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
                     "/../../../../../../source/library/core/representation.omg"

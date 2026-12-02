@@ -14,8 +14,10 @@
 
 use crate::tests::*;
 
-const TICKET: &str = "data Ticket { amount: u32; }\n\
-     domain Ticket::Stamped established by stamp;\n";
+const TICKET: &str = "use {omega}/language/core/layout.omg;\n\
+     use {omega}/language/core/reflect/reflect.omg as reflect;\n\
+     data Ticket { amount: u32; }\n\
+     domain Ticket::Stamped access |layout|::IssuedBy<|reflect|::callable(stamp)>;\n";
 const STAMP: &str = "machine stamp(ticket: Ticket) -> Ticket in Stamped { ticket as +Stamped }\n";
 
 const KEPT: &str = "is not one of the domain's establishment routes";
@@ -117,9 +119,11 @@ fn only_storage_beneath_the_qualified_value_is_protected() {
 fn lending_part_of_a_qualified_value_for_change_is_a_change() {
     let program = |qualification: &str| {
         format!(
-            "data Inner {{ value: u32; }}\n\
+            "use {{omega}}/language/core/layout.omg;\n\
+             use {{omega}}/language/core/reflect/reflect.omg as reflect;\n\
+             data Inner {{ value: u32; }}\n\
              data Holder {{ inner: Inner; tag: u32; }}\n\
-             domain Holder::Sealed established by seal;\n\
+             domain Holder::Sealed access |layout|::IssuedBy<|reflect|::callable(seal)>;\n\
              machine seal(holder: Holder) -> Holder in Sealed {{ holder as +Sealed }}\n\
              machine bump(inner: @mutable Inner) {{ inner.value = 1u32; }}\n\
              machine poke(holder: @mutable Holder{qualification}) {{ bump(@mutable holder.inner); }}\n"
@@ -135,9 +139,11 @@ fn lending_part_of_a_qualified_value_for_change_is_a_change() {
 fn a_store_through_a_reference_reaches_the_qualified_lender() {
     let program = |qualification: &str| {
         format!(
-            "data Inner {{ value: u32; }}\n\
+            "use {{omega}}/language/core/layout.omg;\n\
+             use {{omega}}/language/core/reflect/reflect.omg as reflect;\n\
+             data Inner {{ value: u32; }}\n\
              data Holder {{ inner: Inner; tag: u32; }}\n\
-             domain Holder::Sealed established by seal;\n\
+             domain Holder::Sealed access |layout|::IssuedBy<|reflect|::callable(seal)>;\n\
              machine seal(holder: Holder) -> Holder in Sealed {{ holder as +Sealed }}\n\
              machine poke(holder: Holder{qualification}) -> Holder{qualification} {{\n    \
              let mutable held: Holder{qualification} = holder;\n    \

@@ -108,66 +108,6 @@ fn inherited_requirement_candidates<'program>(
 }
 
 /*
-    One exact machine declaration selected by a path that carries no call
-    signature. Domain establishment routes may name a free or attached machine
-    (`a::b::make` or `Data::method`); neither visible conformers nor an
-    expected call shape may select among same-named machines.
-*/
-pub(crate) struct ExactSignatureFreeMachine<'program> {
-    pub(crate) machine: &'program crate::source_resolved::machine::Machine,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SignatureFreeMachineResolutionError {
-    NotUnique,
-}
-
-pub(crate) fn resolve_signature_free_machine<'program>(
-    program: &'program SymbolResolvedTrees,
-    path: &[DiagnosticName],
-) -> Result<ExactSignatureFreeMachine<'program>, SignatureFreeMachineResolutionError> {
-    let machine_name = path.joined_path();
-    let use_span = path
-        .last()
-        .expect("establishment route paths are nonempty")
-        .source_span();
-    let matching = signature_free_machine_candidates(program, &machine_name, use_span);
-    let [machine] = matching.as_slice() else {
-        return Err(SignatureFreeMachineResolutionError::NotUnique);
-    };
-    Ok(ExactSignatureFreeMachine { machine })
-}
-
-/*
-    Resolve machine paths through ordinary namespace selection while retaining
-    signature-free ambiguity. Operator declarations are not exact-machine routes.
-*/
-pub(crate) fn signature_free_machine_candidates<'program>(
-    program: &'program SymbolResolvedTrees,
-    machine_name: &str,
-    use_span: source_text::SourceSpan,
-) -> Vec<&'program crate::source_resolved::machine::Machine> {
-    let selected = program
-        .symbols
-        .lookup_signature_free_top_level_from_source_matching(
-            machine_name,
-            &[symbols::SymbolKind::Machine],
-            use_span,
-            |symbol| {
-                program
-                    .machines
-                    .iter()
-                    .any(|machine| machine.symbol == symbol && machine.spelling.is_none())
-            },
-        );
-    program
-        .machines
-        .iter()
-        .filter(|machine| lookup_contains(selected, machine.symbol))
-        .collect()
-}
-
-/*
     Share ordinary namespace selection with type and call references. Scanning
     same-leaf traits is insufficient: a loaded module grants no import exposure,
     and a package-qualified path need not equal a declaration's display spelling.
@@ -225,7 +165,6 @@ struct AmbiguousUse {
 pub(crate) fn validate_signature_free_requirement_compatibility(
     program: &SymbolResolvedTrees,
     first_type_parameter: usize,
-    first_domain: usize,
 ) -> Vec<diagnostics::Diagnostic> {
     let mut uses = Vec::new();
     for (_, parameter) in program
@@ -247,25 +186,6 @@ pub(crate) fn validate_signature_free_requirement_compatibility(
             ),
             &mut uses,
         );
-    }
-    for domain in program.domain_definitions.iter().skip(first_domain) {
-        for route in &domain.authored_routes {
-            if resolve_signature_free_machine(program, route).is_ok()
-                && resolve_signature_free_requirement(program, route).is_err()
-            {
-                continue;
-            }
-            let rendered = route.joined_path();
-            collect_ambiguous_use(
-                program,
-                route,
-                format!(
-                    "domain `{}` establishment route `{rendered}` does not resolve to one exact trait requirement",
-                    domain.name
-                ),
-                &mut uses,
-            );
-        }
     }
     if uses.is_empty() {
         return Vec::new();

@@ -229,7 +229,9 @@ pub(super) fn visit_applied_domain_application(
     };
     visit_type_reference(program, retained, theory.target_type);
     visit_proof_facts(program, retained, theory.facts);
-    visit_domain_establishment_routes(retained, &theory.establishment_routes);
+    if let crate::source_state::domain::DomainIssuance::Only(routes) = theory.issuance() {
+        visit_domain_establishment_routes(retained, routes);
+    }
     retained.extend(theory.content_projections.iter().copied());
     if let Some(selection) = &theory.cleanup_selection {
         visit_cleanup_selection(program, retained, selection);

@@ -83,7 +83,6 @@ impl<'source> Program<'source> {
                     || domain.classification.is_some()
                     || !domain.semantic_roles.is_empty()
                     || domain.access_policy.is_some()
-                    || !domain.establishment_routes.is_empty()
                     || !domain.content_projections.is_empty()
                 {
                     return Err(unsupported(

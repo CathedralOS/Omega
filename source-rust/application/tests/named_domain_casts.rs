@@ -447,13 +447,15 @@ machine main() crashes? Trap {
 fn mutable_and_shared_views_agree_on_psi_and_native() {
     assert_source_silent_return(
         r"
+use {omega}/language/core/layout.omg;
+use {omega}/language/core/reflect/reflect.omg as reflect;
 data Trip { v: i32; }
 domain Trip::Km;
 domain Trip::Positive requires self.v > 0;
 
 domain i32::SKm;
 domain i32::SPositive requires self > 0;
-domain u32::Issued established by make_issued;
+domain u32::Issued access |layout|::IssuedBy<|reflect|::callable(make_issued)>;
 
 machine reset_rec(n: @mutable Trip) ensures n.v == 1 { n.v = 1; }
 machine read_rec(t: @Trip) -> i32 ensures result == t.v { t.v }
@@ -590,8 +592,10 @@ machine main() crashes? Trap {
         ),
         (
             "routed_record_outside_route",
-            "data Token { id: u32; }
-             domain Token::Issued established by make;
+            "use {omega}/language/core/layout.omg;
+             use {omega}/language/core/reflect/reflect.omg as reflect;
+             data Token { id: u32; }
+             domain Token::Issued access |layout|::IssuedBy<|reflect|::callable(make)>;
              machine make() -> Token in Issued { Token { id: 1u32 } as +Issued }
              machine touch(t: @mutable Token) { t.id = 2u32; }
              machine main() {
@@ -601,7 +605,9 @@ machine main() crashes? Trap {
         ),
         (
             "routed_scalar_outside_route",
-            "domain u32::Issued established by make;
+            "use {omega}/language/core/layout.omg;
+             use {omega}/language/core/reflect/reflect.omg as reflect;
+             domain u32::Issued access |layout|::IssuedBy<|reflect|::callable(make)>;
              machine make() -> u32 in Issued { 1u32 as +Issued }
              machine touch(t: @mutable u32) { $t = 2u32; }
              machine main() {

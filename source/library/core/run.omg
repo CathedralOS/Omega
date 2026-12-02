@@ -1,5 +1,6 @@
 use extent.omg;
 use layout.omg;
+use {omega}/language/core/reflect/reflect.omg as reflect;
 
 // Dense ownership over caller-supplied backing. The descriptor is constant-size;
 // Live retains established cell custody, never a per-element occupancy tag.
@@ -11,7 +12,16 @@ public data Run<P, T> [linear] {
 }
 
 public domain<P, T> Run<P, T>::Live<P, T>
-established by empty, Run::initialize_from_profile, Run::relocate_from_profiles, split, merge;
+access |layout|::IssuedByAny<
+    5,
+    [
+        |reflect|::callable(empty),
+        |reflect|::callable(Run::initialize_from_profile),
+        |reflect|::callable(Run::relocate_from_profiles),
+        |reflect|::callable(split),
+        |reflect|::callable(merge)
+    ]
+>;
 
 // An empty authorized partition contains no cells to initialize. The checked
 // route retains its existing backing claim and establishes no element authority.
