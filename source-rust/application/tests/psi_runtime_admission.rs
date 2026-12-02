@@ -100,9 +100,15 @@ fn failed_standard_input_returns_the_written_prefix() {
     let build = format!(
         r#"use main.omg as app;
 use {{omega}}/build/dependency.omg;
+use {{omega}}/language/core/process_authority.omg as streams;
+use {{omega}}/language/core/process_exit.omg as process;
 machine build(builder: @mutable BuildPlan) {{
     builder.product = BuildProduct::Application {{ name: "partial_read_error" }};
-    let registration: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path {{ location: "{}" }}));
+    let allowed: [BoundaryServiceReference; 2] = [
+        Build::service::<|streams|::StandardInput>(builder),
+        Build::service::<|process|::ProcessExit>(builder)
+    ];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path {{ location: "{}" }}), @allowed[..]);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
 }}
 "#,
@@ -117,7 +123,7 @@ machine build(builder: @mutable BuildPlan) {{
 use {omega}/language/core/process_exit.omg;
 use {omega}/language/core/process_authority.omg;
 use {system}/console.omg;
-machine main() reaches |process_authority|::StandardInput + |process_exit|::ProcessExit {
+machine main() reaches |process_authority|::StandardInput + |process_exit|::ProcessExit blocks? terminates? {
     let mutable bytes: [u8; 3];
     bytes[2] = 99;
     let result: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable bytes[..]);

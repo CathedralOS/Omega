@@ -305,3 +305,28 @@ reaches none
 public machine vpor_u32x4<'left, 'right>(left: @'left [u32; 4], right: @'right [u32; 4]) -> [u32; 4]
 reaches none
 ;
+
+// Load 16 bytes as four little-endian 32-bit unsigned lanes.
+public machine vload_le_u32x4<'input>(source: @'input [u8; 16]) -> [u32; 4]
+reaches none
+;
+
+// Interleave low 32-bit lanes: [left[0], right[0], left[1], right[1]].
+public machine vpunpckldq_u32x4<'left, 'right>(left: @'left [u32; 4], right: @'right [u32; 4]) -> [u32; 4]
+reaches none
+;
+
+// Interleave high 32-bit lanes: [left[2], right[2], left[3], right[3]].
+public machine vpunpckhdq_u32x4<'left, 'right>(left: @'left [u32; 4], right: @'right [u32; 4]) -> [u32; 4]
+reaches none
+;
+
+// Interleave low 64-bit halves: [left[0], left[1], right[0], right[1]].
+public machine vpunpcklqdq_u32x4<'left, 'right>(left: @'left [u32; 4], right: @'right [u32; 4]) -> [u32; 4]
+reaches none
+;
+
+// Interleave high 64-bit halves: [left[2], left[3], right[2], right[3]].
+public machine vpunpckhqdq_u32x4<'left, 'right>(left: @'left [u32; 4], right: @'right [u32; 4]) -> [u32; 4]
+reaches none
+;

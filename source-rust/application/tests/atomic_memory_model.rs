@@ -86,7 +86,7 @@ machine fence_consumer<'s>(r: CellsRef<'s>) -> u8 {
 }
 
 machine run_fence_pair<'s>(c: @'s Cells, s1: @'s mutable [u8], s2: @'s mutable [u8]) -> u8
-blocks? crashes? Abort crashes? Trap {
+blocks? crashes? Abort crashes? Trap terminates? {
     let i1: CellsRef<'s> = CellsRef { cells: c };
     let r1: u8 = match |activation|::prepare::<CellsRef<'s>, u8, fence_producer, |task|::ActivationStorage::Fixed>(move i1, s1) {
         |activation|::ActivationPreparation::Ready { owner } ->
@@ -108,7 +108,7 @@ blocks? crashes? Abort crashes? Trap {
     r1 +% r2
 }
 
-public machine main() blocks? crashes? Abort crashes? Trap {
+public machine main() blocks? crashes? Abort crashes? Trap terminates? {
     let mutable c: Cells;
     // AtomicBool: store, swap, compare_exchange, compare_exchange_once
     c.b.store(false, Publish);

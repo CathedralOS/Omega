@@ -491,7 +491,7 @@ machine build(builder: @mutable BuildPlan) blocks? {
         r#"use {omega}/build/program.omg;
 use {system}/filesystem.omg as files;
 use {system}/filesystem_host.omg as paths;
-machine build(builder: @mutable BuildPlan) blocks? {
+machine build(builder: @mutable BuildPlan) blocks? terminates? {
     _ = blocks? |files|::Filesystem::write_all("/out/before_literal.txt" as + |paths|::Path, "kept_literal");
     let args: [@[u8]; 1] = ["tag-exit"];
     _ = blocks? |program|::launch_program("/tools/missing_literal", @args[..]);
@@ -519,7 +519,7 @@ machine build(builder: @mutable BuildPlan) blocks? {
         r#"use {omega}/build/program.omg;
 use {system}/filesystem.omg as files;
 use {system}/filesystem_host.omg as paths;
-machine build(builder: @mutable BuildPlan) blocks? {
+machine build(builder: @mutable BuildPlan) blocks? terminates? {
     _ = blocks? |files|::Filesystem::write_all("/out/before_computed.txt" as + |paths|::Path, "kept_computed");
     let mutable path_buf: [u8; 8] = [47u8, 116u8, 111u8, 111u8, 108u8, 115u8, 47u8, 120u8];
     path_buf[7] = 121u8;
