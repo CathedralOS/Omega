@@ -238,6 +238,9 @@ pub(super) fn validate_encoded_effects(
             | MachineSemanticKind::PackedMulI16x8
             | MachineSemanticKind::PackedTblU8x16
             | MachineSemanticKind::PackedBitOrU8x16
+            | MachineSemanticKind::PackedCmpEqU8x16
+            | MachineSemanticKind::PackedCmpGtI8x16
+            | MachineSemanticKind::PackedBitAndU8x16
             | MachineSemanticKind::PackedMulI32x4
             | MachineSemanticKind::PackedSubI32x4
             | MachineSemanticKind::PackedPackI32x4PairToI16x8Saturating
@@ -295,7 +298,8 @@ pub(super) fn validate_encoded_effects(
         | MachineSemanticKind::PackedWidenDupU8x4ToI16x8 => {
             Some(crate::MachineMemoryEffect::PackedUnary4To16BytesV1)
         }
-        MachineSemanticKind::PackedNarrowI16x8ToU8x4Saturating => {
+        MachineSemanticKind::PackedNarrowI16x8ToU8x4Saturating
+        | MachineSemanticKind::PackedMovemaskU8x16 => {
             Some(crate::MachineMemoryEffect::PackedUnary16To4BytesV1)
         }
         _ => None,
@@ -330,7 +334,8 @@ pub(super) fn validate_encoded_effects(
                     | MachineSemanticKind::PackedWidenDupU8x4ToI16x8,
                 MachineEncodedMemoryEffect::PackedUnary4To16BytesV1 { .. },
             ) | (
-                MachineSemanticKind::PackedNarrowI16x8ToU8x4Saturating,
+                MachineSemanticKind::PackedNarrowI16x8ToU8x4Saturating
+                    | MachineSemanticKind::PackedMovemaskU8x16,
                 MachineEncodedMemoryEffect::PackedUnary16To4BytesV1 { .. },
             )
         );

@@ -173,6 +173,30 @@ pub(crate) fn emit(
                         .packed_bit_or_u8x16
                         .ok_or_else(invalid)?,
                 ),
+                PackedIntegerBinaryOperation::CmpEqU8x16 => (
+                    SelectedInstructionKind::PackedCmpEqU8x16,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_cmpeq_u8x16
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::CmpGtI8x16 => (
+                    SelectedInstructionKind::PackedCmpGtI8x16,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_cmpgt_i8x16
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::BitAndU8x16 => (
+                    SelectedInstructionKind::PackedBitAndU8x16,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_bit_and_u8x16
+                        .ok_or_else(invalid)?,
+                ),
                 PackedIntegerBinaryOperation::WrappingAddI32x4 => (
                     SelectedInstructionKind::PackedAddU32x4,
                     builder
@@ -419,6 +443,15 @@ pub(crate) fn emit(
                         .packed_widen_high_i16x8_to_i32x4
                         .ok_or_else(invalid)?,
                 ),
+                PackedIntegerUnaryOperation::MovemaskU8x16 => (
+                    16,
+                    SelectedInstructionKind::PackedMovemaskU8x16,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_movemask_u8x16
+                        .ok_or_else(invalid)?,
+                ),
             };
             (result, vec![(arg, input_bytes)], kind, key)
         }
@@ -568,7 +601,9 @@ pub(crate) fn emit(
     if matches!(
         kind,
         SelectedInstructionKind::PackedShuffleGeneralI16x8 { .. }
+            | SelectedInstructionKind::PackedMovemaskU8x16
     ) {
+        let scratch_operand = operands.len();
         let instruction = SelectedInstructionId(
             builder
                 .instructions
@@ -584,10 +619,10 @@ pub(crate) fn emit(
         let scratch =
             crate::instruction_selection::selection::construction::scalar_graph::push_scratch(
                 &mut builder.registers,
-                constraint_row.operands[3].class,
+                constraint_row.operands[scratch_operand].class,
                 IntegerSign::Unsigned,
                 instruction,
-                3,
+                scratch_operand as u16,
             )
             .ok_or_else(invalid)?;
         operands.push(scratch);

@@ -248,6 +248,9 @@ fn declaration(
                 | MachineSemanticKind::PackedPackI32x4PairToI16x8Saturating
                 | MachineSemanticKind::PackedConcatU8x8
                 | MachineSemanticKind::PackedNarrowPairI16x8ToU8x16Saturating
+                | MachineSemanticKind::PackedCmpEqU8x16
+                | MachineSemanticKind::PackedCmpGtI8x16
+                | MachineSemanticKind::PackedBitAndU8x16
         ) {
             MachineMemoryEffect::PackedBinary16BytesV1
         } else if semantic == MachineSemanticKind::PackedFmaF32x4 {
@@ -300,7 +303,11 @@ fn declaration(
                 | MachineSemanticKind::PackedWidenDupU8x4ToI16x8
         ) {
             MachineMemoryEffect::PackedUnary4To16BytesV1
-        } else if semantic == MachineSemanticKind::PackedNarrowI16x8ToU8x4Saturating {
+        } else if matches!(
+            semantic,
+            MachineSemanticKind::PackedNarrowI16x8ToU8x4Saturating
+                | MachineSemanticKind::PackedMovemaskU8x16
+        ) {
             MachineMemoryEffect::PackedUnary16To4BytesV1
         } else if matches!(
             semantic,
@@ -360,6 +367,10 @@ fn declaration(
                 | MachineSemanticKind::PackedPackI32x4PairToI16x8Saturating
                 | MachineSemanticKind::PackedConcatU8x8
                 | MachineSemanticKind::PackedNarrowPairI16x8ToU8x16Saturating
+                | MachineSemanticKind::PackedCmpEqU8x16
+                | MachineSemanticKind::PackedCmpGtI8x16
+                | MachineSemanticKind::PackedBitAndU8x16
+                | MachineSemanticKind::PackedMovemaskU8x16
                 | MachineSemanticKind::PackedAbsI16x8
                 | MachineSemanticKind::PackedShiftRightArithmeticI16x8
                 | MachineSemanticKind::PackedShiftRightArithmeticI32x4
@@ -716,6 +727,9 @@ fn encoded_effects(
         | S::PackedMulI16x8
         | S::PackedTblU8x16
         | S::PackedBitOrU8x16
+        | S::PackedCmpEqU8x16
+        | S::PackedCmpGtI8x16
+        | S::PackedBitAndU8x16
         | S::PackedMulI32x4
         | S::PackedSubI32x4
         | S::PackedPackI32x4PairToI16x8Saturating
@@ -792,6 +806,22 @@ fn encoded_effects(
             effects.implicit_unit_clobbers = clobbers;
             effects
         }
+        S::PackedMovemaskU8x16 => {
+            let mut effects = memory(
+                vec![0, 1],
+                vec![2],
+                MachineEncodedMemoryEffect::PackedUnary16To4BytesV1 {
+                    source_pointer_operand: 0,
+                    destination_pointer_operand: 1,
+                },
+            );
+            let mut clobbers = units("q0")?;
+            clobbers.extend(units("q1")?);
+            clobbers.sort_unstable();
+            clobbers.dedup();
+            effects.implicit_unit_clobbers = clobbers;
+            effects
+        }
         S::PackedLoad128 | S::PackedLoad64ZeroExtend | S::PackedLoad32ZeroExtend => {
             let byte_count = match semantic {
                 S::PackedLoad128 => 16,
@@ -855,6 +885,9 @@ fn encoded_effects(
         | S::PackedMulI16x8Reg
         | S::PackedTblU8x16Reg
         | S::PackedBitOrU8x16Reg
+        | S::PackedCmpEqU8x16Reg
+        | S::PackedCmpGtI8x16Reg
+        | S::PackedBitAndU8x16Reg
         | S::PackedMulI32x4Reg
         | S::PackedSubI32x4Reg => plain(vec![0, 1], vec![2]),
         S::PackedPackI32x4PairToI16x8SaturatingReg
@@ -1055,6 +1088,9 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
         | MachineSemanticKind::PackedMulI16x8
         | MachineSemanticKind::PackedTblU8x16
         | MachineSemanticKind::PackedBitOrU8x16
+        | MachineSemanticKind::PackedCmpEqU8x16
+        | MachineSemanticKind::PackedCmpGtI8x16
+        | MachineSemanticKind::PackedBitAndU8x16
         | MachineSemanticKind::PackedMulI32x4
         | MachineSemanticKind::PackedSubI32x4
         | MachineSemanticKind::PackedConcatU8x8
@@ -1077,6 +1113,7 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
             maximum_bytes: Some(20),
         },
         MachineSemanticKind::PackedShuffleGeneralI16x8 => MachineSizeKnowledge::ExactBytes(44),
+        MachineSemanticKind::PackedMovemaskU8x16 => MachineSizeKnowledge::ExactBytes(52),
         MachineSemanticKind::PackedFromGpr64Pair => MachineSizeKnowledge::ExactBytes(8),
         MachineSemanticKind::PackedShuffleI16x8Reg
         | MachineSemanticKind::PackedBitSelectI16x8Reg => MachineSizeKnowledge::EncoderResolved {

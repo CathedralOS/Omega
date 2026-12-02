@@ -16,7 +16,11 @@ pub fn packed_integer_array_type<'types>(
 ) -> Option<semantic_vocabulary::IntegerType> {
     use semantic_vocabulary::{IntegerSign, PackedIntegerBinaryOperation::*};
     let (sign, bits, lanes) = match (operation, role) {
-        (WrappingAddU8x16 | BitXorU64x2 | ClmulStepU64x2 | ShuffleBytesU8x16 | BitOrU8x16, _)
+        (
+            WrappingAddU8x16 | BitXorU64x2 | ClmulStepU64x2 | ShuffleBytesU8x16 | BitOrU8x16
+            | CmpEqU8x16 | CmpGtI8x16 | BitAndU8x16,
+            _,
+        )
         | (UdotU8x16ToU32x4, PackedArrayRole::Input | PackedArrayRole::RightInput)
         | (ConcatU8x8 | NarrowPairI16x8ToU8x16Saturating, PackedArrayRole::Result) => {
             (IntegerSign::Unsigned, 8, 16)
@@ -96,6 +100,8 @@ pub fn packed_integer_unary_array_type<'types>(
         (Interleave4U8x8, PackedArrayRole::Input | PackedArrayRole::Result) => {
             (IntegerSign::Unsigned, 8, 32)
         }
+        (MovemaskU8x16, PackedArrayRole::Input) => (IntegerSign::Unsigned, 8, 16),
+        (MovemaskU8x16, PackedArrayRole::Result) => (IntegerSign::Unsigned, 32, 1),
         (
             ShiftRightArithmeticI16x8 { .. }
             | ShiftRightArithmeticI32x4 { .. }

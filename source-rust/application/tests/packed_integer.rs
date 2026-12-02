@@ -608,3 +608,132 @@ public machine main() {
         }
     }
 }
+
+#[test]
+fn u8x16_eq_gt_signed_bit_and_movemask_match_psi_and_native() {
+    let source = r#"
+use {system}/simd/simd.omg as simd;
+use {system}/simd/u8x16.omg as u8x16;
+
+public machine main() crashes? Trap {
+    // 1. eq_mask + movemask: match ASCII space (0x20) across a 16-byte chunk.
+    // Spaces at lanes 0, 5, 11, 15 -> mask = (1<<0)|(1<<5)|(1<<11)|(1<<15) = 0x8821 = 34849u32.
+    let chunk: [u8; 16] = [
+        32u8, 97u8, 98u8, 99u8, 100u8, 32u8, 120u8, 121u8,
+        122u8, 48u8, 57u8, 32u8, 65u8, 90u8, 95u8, 32u8
+    ];
+    let spaces: [u8; 16] = [
+        32u8, 32u8, 32u8, 32u8, 32u8, 32u8, 32u8, 32u8,
+        32u8, 32u8, 32u8, 32u8, 32u8, 32u8, 32u8, 32u8
+    ];
+    let vc: |simd|::Lanes<u8, 16> = |u8x16|::load(@chunk);
+    let vs: |simd|::Lanes<u8, 16> = |u8x16|::load(@spaces);
+    let eq_spaces: |simd|::Lanes<u8, 16> = |u8x16|::eq_mask(@vc, @vs);
+    let mutable eq_out: [u8; 16];
+    |u8x16|::store(@mutable eq_out, @eq_spaces);
+    let space_mask: u32 = |u8x16|::movemask(@eq_spaces);
+
+    // 2. gt_signed_mask: test signed 8-bit boundary (0x7F=127 > 0x80=-128 -> 0xFF;
+    //    0x80=-128 > 0x7F=127 -> 0x00; 0xFF=-1 > 0x80=-128 -> 0xFF; 0x00=0 > 0xFF=-1 -> 0xFF;
+    //    equal lanes -> 0x00).
+    let left_s: [u8; 16] = [
+        127u8, 128u8, 255u8, 0u8, 127u8, 128u8, 10u8, 10u8,
+        65u8, 90u8, 97u8, 122u8, 200u8, 129u8, 1u8, 255u8
+    ];
+    let right_s: [u8; 16] = [
+        128u8, 127u8, 128u8, 255u8, 127u8, 128u8, 9u8, 11u8,
+        64u8, 91u8, 96u8, 123u8, 199u8, 130u8, 0u8, 0u8
+    ];
+    // Signed GT per lane:
+    // 0: 127 > -128 => T (bit 0)
+    // 1: -128 > 127 => F
+    // 2: -1 > -128 => T (bit 2)
+    // 3: 0 > -1 => T (bit 3)
+    // 4: 127 > 127 => F
+    // 5: -128 > -128 => F
+    // 6: 10 > 9 => T (bit 6)
+    // 7: 10 > 11 => F
+    // 8: 65 > 64 => T (bit 8)
+    // 9: 90 > 91 => F
+    // 10: 97 > 96 => T (bit 10)
+    // 11: 122 > 123 => F
+    // 12: -56 > -57 => T (bit 12)
+    // 13: -127 > -126 => F
+    // 14: 1 > 0 => T (bit 14)
+    // 15: -1 > 0 => F
+    // Expected movemask = 0x554D = 21837u32.
+    let vl: |simd|::Lanes<u8, 16> = |u8x16|::load(@left_s);
+    let vr: |simd|::Lanes<u8, 16> = |u8x16|::load(@right_s);
+    let gt_res: |simd|::Lanes<u8, 16> = |u8x16|::gt_signed_mask(@vl, @vr);
+    let mutable gt_out: [u8; 16];
+    |u8x16|::store(@mutable gt_out, @gt_res);
+    let gt_mask: u32 = |u8x16|::movemask(@gt_res);
+
+    // 3. bit_and + gt_signed_mask: classify lowercase ASCII ('a'..'z' = 97..=122)
+    //    via (chunk > 96) & (123 > chunk).
+    //    In `chunk`, lowercase letters are at lanes 1, 2, 3, 4, 6, 7, 8 -> mask = 0x01DE = 478u32.
+    let lo_bound: [u8; 16] = [
+        96u8, 96u8, 96u8, 96u8, 96u8, 96u8, 96u8, 96u8,
+        96u8, 96u8, 96u8, 96u8, 96u8, 96u8, 96u8, 96u8
+    ];
+    let hi_bound: [u8; 16] = [
+        123u8, 123u8, 123u8, 123u8, 123u8, 123u8, 123u8, 123u8,
+        123u8, 123u8, 123u8, 123u8, 123u8, 123u8, 123u8, 123u8
+    ];
+    let vlo: |simd|::Lanes<u8, 16> = |u8x16|::load(@lo_bound);
+    let vhi: |simd|::Lanes<u8, 16> = |u8x16|::load(@hi_bound);
+    let gt_lo: |simd|::Lanes<u8, 16> = |u8x16|::gt_signed_mask(@vc, @vlo);
+    let lt_hi: |simd|::Lanes<u8, 16> = |u8x16|::gt_signed_mask(@vhi, @vc);
+    let is_lower: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@gt_lo, @lt_hi);
+    let lower_mask: u32 = |u8x16|::movemask(@is_lower);
+
+    // 4. movemask edge cases: all-0, all-FF, lane 0 only, lane 15 only.
+    let zeros: [u8; 16] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let ones: [u8; 16] = [255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8];
+    let lane0: [u8; 16] = [128u8, 127u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 127u8];
+    let lane15: [u8; 16] = [127u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 128u8];
+    let vz: |simd|::Lanes<u8, 16> = |u8x16|::load(@zeros);
+    let vo: |simd|::Lanes<u8, 16> = |u8x16|::load(@ones);
+    let v0: |simd|::Lanes<u8, 16> = |u8x16|::load(@lane0);
+    let v15: |simd|::Lanes<u8, 16> = |u8x16|::load(@lane15);
+    let mz: u32 = |u8x16|::movemask(@vz);
+    let mo: u32 = |u8x16|::movemask(@vo);
+    let m0: u32 = |u8x16|::movemask(@v0);
+    let m15: u32 = |u8x16|::movemask(@v15);
+
+    transition eq_out[0] == 255u8 && eq_out[1] == 0u8 && eq_out[5] == 255u8 && eq_out[15] == 255u8 &&
+               space_mask == 34849u32 &&
+               gt_out[0] == 255u8 && gt_out[1] == 0u8 && gt_out[2] == 255u8 && gt_out[3] == 255u8 &&
+               gt_mask == 21837u32 &&
+               lower_mask == 478u32 &&
+               mz == 0u32 && mo == 65535u32 && m0 == 1u32 && m15 == 32768u32 {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    assert_silent_return_under_each_selection(source);
+
+    // Also verify cross-compilation to linux_x86_64 and linux_arm64 under both selections.
+    for selected in SELECTIONS {
+        let scratch = selected_project_source(source, selected);
+        let build = scratch.path().join("build.omg");
+        let base = fs::read_to_string(&build).unwrap();
+        for target in ["linux_x86_64", "linux_arm64"] {
+            let build_source = base
+                .lines()
+                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
+                .collect::<Vec<_>>()
+                .join("\n");
+            fs::write(&build, build_source).unwrap();
+            let (output, report) =
+                observations::run(&scratch, &["--target", target], &["build.omg"]);
+            assert!(
+                output.status.success(),
+                "{target} build ({selected:?}): {report}"
+            );
+        }
+    }
+}

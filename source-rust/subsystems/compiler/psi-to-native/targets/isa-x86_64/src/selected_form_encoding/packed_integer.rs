@@ -269,7 +269,10 @@ fn spec(
         | Kind::PackedBitAndNotI16x8
         | Kind::PackedAddF32x4
         | Kind::PackedSubF32x4
-        | Kind::PackedMulF32x4 => {
+        | Kind::PackedMulF32x4
+        | Kind::PackedCmpEqU8x16
+        | Kind::PackedCmpGtI8x16
+        | Kind::PackedBitAndU8x16 => {
             let (family, op) = match kind {
                 Kind::PackedAddI16x8 => (
                     Family::PackedAddI16x8,
@@ -308,6 +311,27 @@ fn spec(
                 ),
                 Kind::PackedBitAndI16x8 => (
                     Family::PackedBitAndI16x8,
+                    Insn::BitwiseAndPacked {
+                        destination_xmm: 0,
+                        source_xmm: 1,
+                    },
+                ),
+                Kind::PackedCmpEqU8x16 => (
+                    Family::PackedCmpEqU8x16,
+                    Insn::CompareEqualBytes {
+                        destination_xmm: 0,
+                        source_xmm: 1,
+                    },
+                ),
+                Kind::PackedCmpGtI8x16 => (
+                    Family::PackedCmpGtI8x16,
+                    Insn::CompareGreaterBytesSigned {
+                        destination_xmm: 0,
+                        source_xmm: 1,
+                    },
+                ),
+                Kind::PackedBitAndU8x16 => (
+                    Family::PackedBitAndU8x16,
                     Insn::BitwiseAndPacked {
                         destination_xmm: 0,
                         source_xmm: 1,
@@ -366,6 +390,41 @@ fn spec(
                 XMM01,
                 BINARY_MEM,
             ))
+        }
+        Kind::PackedMovemaskU8x16 => {
+            let [src, dst, scratch] = loop_regs::<3>(
+                physical,
+                alternative,
+                Family::PackedMovemaskU8x16,
+                operands,
+                2,
+            )?;
+            Ok(PackedSpec {
+                instructions: vec![
+                    Insn::LoadUnaligned {
+                        destination_xmm: 0,
+                        base: src,
+                    },
+                    Insn::MoveMaskBytes {
+                        destination_gpr: scratch,
+                        source_xmm: 0,
+                    },
+                    Insn::StoreDwordFromGpr {
+                        base: dst,
+                        source_gpr: scratch,
+                    },
+                ],
+                reads: operands[..2].to_vec(),
+                writes: vec![operands[2]],
+                ext_reads: vec![0, 1],
+                ext_writes: vec![2],
+                clobbers: XMM0,
+                memory: MemEff::PackedUnary16To4BytesV1 {
+                    source_pointer_operand: 0,
+                    destination_pointer_operand: 1,
+                },
+                trap: Trap::MayArchitecturalFaultV1,
+            })
         }
         Kind::PackedFmaF32x4 => {
             const XMM012: &[&str] = &["xmm0", "xmm1", "xmm2"];
@@ -797,7 +856,10 @@ fn spec(
         | Kind::PackedBitAndNotI16x8Reg
         | Kind::PackedAddF32x4Reg
         | Kind::PackedSubF32x4Reg
-        | Kind::PackedMulF32x4Reg => {
+        | Kind::PackedMulF32x4Reg
+        | Kind::PackedCmpEqU8x16Reg
+        | Kind::PackedCmpGtI8x16Reg
+        | Kind::PackedBitAndU8x16Reg => {
             let family = match kind {
                 Kind::PackedAddI16x8Reg => Family::PackedAddI16x8Reg,
                 Kind::PackedSubI16x8Reg => Family::PackedSubI16x8Reg,
@@ -808,6 +870,9 @@ fn spec(
                 Kind::PackedAddF32x4Reg => Family::PackedAddF32x4Reg,
                 Kind::PackedSubF32x4Reg => Family::PackedSubF32x4Reg,
                 Kind::PackedMulF32x4Reg => Family::PackedMulF32x4Reg,
+                Kind::PackedCmpEqU8x16Reg => Family::PackedCmpEqU8x16Reg,
+                Kind::PackedCmpGtI8x16Reg => Family::PackedCmpGtI8x16Reg,
+                Kind::PackedBitAndU8x16Reg => Family::PackedBitAndU8x16Reg,
                 _ => Family::PackedBitAndNotI16x8Reg,
             };
             check_alt(physical, alternative, family)?;
@@ -846,6 +911,21 @@ fn spec(
                     right_xmm: r,
                 },
                 Kind::PackedBitAndI16x8Reg => Insn::Vpand {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedCmpEqU8x16Reg => Insn::Vpcmpeqb {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedCmpGtI8x16Reg => Insn::Vpcmpgtb {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedBitAndU8x16Reg => Insn::Vpand {
                     destination_xmm: d,
                     left_xmm: l,
                     right_xmm: r,

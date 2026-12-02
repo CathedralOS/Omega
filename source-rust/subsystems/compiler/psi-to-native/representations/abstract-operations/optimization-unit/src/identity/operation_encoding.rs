@@ -209,6 +209,7 @@ field!(
         semantic_vocabulary::PackedIntegerUnaryOperation::WidenLowI16x8ToI32x4 => bytes.u8(16),
         semantic_vocabulary::PackedIntegerUnaryOperation::WidenHighI16x8ToI32x4 => bytes.u8(17),
         semantic_vocabulary::PackedIntegerUnaryOperation::Interleave4U8x8 => bytes.u8(18),
+        semantic_vocabulary::PackedIntegerUnaryOperation::MovemaskU8x16 => bytes.u8(19),
     }
 );
 field!(
@@ -257,6 +258,9 @@ field!(
         semantic_vocabulary::PackedIntegerBinaryOperation::NarrowPairI16x8ToU8x16Saturating => {
             bytes.u8(21)
         }
+        semantic_vocabulary::PackedIntegerBinaryOperation::CmpEqU8x16 => bytes.u8(22),
+        semantic_vocabulary::PackedIntegerBinaryOperation::CmpGtI8x16 => bytes.u8(23),
+        semantic_vocabulary::PackedIntegerBinaryOperation::BitAndU8x16 => bytes.u8(24),
     }
 );
 field!(

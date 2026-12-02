@@ -836,6 +836,9 @@ fn validate_non_return_effects(
             | SelectedInstructionKind::PackedMulI16x8
             | SelectedInstructionKind::PackedTblU8x16
             | SelectedInstructionKind::PackedBitOrU8x16
+            | SelectedInstructionKind::PackedCmpEqU8x16
+            | SelectedInstructionKind::PackedCmpGtI8x16
+            | SelectedInstructionKind::PackedBitAndU8x16
             | SelectedInstructionKind::PackedMulI32x4
             | SelectedInstructionKind::PackedSubI32x4
             | SelectedInstructionKind::PackedPackI32x4PairToI16x8Saturating
@@ -936,6 +939,18 @@ fn validate_non_return_effects(
             effects.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1
                 && effects.external_operand_reads == [0, 1]
                 && effects.external_operand_writes.is_empty()
+        }
+        (
+            SelectedInstructionKind::PackedMovemaskU8x16,
+            MachineEncodedMemoryEffect::PackedUnary16To4BytesV1 {
+                source_pointer_operand: 0,
+                destination_pointer_operand: 1,
+            },
+            None,
+        ) => {
+            effects.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1
+                && effects.external_operand_reads == [0, 1]
+                && effects.external_operand_writes == [2]
         }
         (
             SelectedInstructionKind::PackedLoad128 { .. },
@@ -1287,6 +1302,7 @@ fn validate_non_return_effects(
                 | SelectedInstructionKind::PackedLoadI16x4ZeroExtend
                 | SelectedInstructionKind::PackedWidenU8x4ToI16x8
                 | SelectedInstructionKind::PackedNarrowI16x8ToU8x4Saturating
+                | SelectedInstructionKind::PackedMovemaskU8x16
                 | SelectedInstructionKind::PackedAddU8x16
                 | SelectedInstructionKind::PackedMinI16x8
                 | SelectedInstructionKind::PackedCmpGtI16x8
@@ -1304,6 +1320,9 @@ fn validate_non_return_effects(
                 | SelectedInstructionKind::PackedMulI16x8
                 | SelectedInstructionKind::PackedTblU8x16
                 | SelectedInstructionKind::PackedBitOrU8x16
+                | SelectedInstructionKind::PackedCmpEqU8x16
+                | SelectedInstructionKind::PackedCmpGtI8x16
+                | SelectedInstructionKind::PackedBitAndU8x16
                 | SelectedInstructionKind::PackedMulI32x4
                 | SelectedInstructionKind::PackedShiftRightArithmeticI32x4 { .. }
                 | SelectedInstructionKind::PackedWidenI16x4ToI32x4

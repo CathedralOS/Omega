@@ -188,10 +188,14 @@ pub enum PackedIntegerPrimitive {
     RoundingShiftRightI32x4,
     WidenLowI16x8ToI32x4,
     WidenHighI16x8ToI32x4,
+    CmpEqU8x16,
+    CmpGtI8x16,
+    BitAndU8x16,
+    MovemaskU8x16,
 }
 
 impl PackedIntegerPrimitive {
-    pub const ALL: [Self; 50] = [
+    pub const ALL: [Self; 54] = [
         Self::WrappingAddI16x8,
         Self::WrappingSubI16x8,
         Self::UnpackLowWords,
@@ -242,6 +246,10 @@ impl PackedIntegerPrimitive {
         Self::RoundingShiftRightI32x4,
         Self::WidenLowI16x8ToI32x4,
         Self::WidenHighI16x8ToI32x4,
+        Self::CmpEqU8x16,
+        Self::CmpGtI8x16,
+        Self::BitAndU8x16,
+        Self::MovemaskU8x16,
     ];
 
     /// The x86-64 mnemonic that spells this instruction in `asm`; it is also
@@ -301,6 +309,10 @@ impl PackedIntegerPrimitive {
             Self::RoundingShiftRightI32x4 => "vsrshrd",
             Self::WidenLowI16x8ToI32x4 => "vwiden_low_i16x8",
             Self::WidenHighI16x8ToI32x4 => "vwiden_high_i16x8",
+            Self::CmpEqU8x16 => "vpcmpeqb",
+            Self::CmpGtI8x16 => "vpcmpgtb",
+            Self::BitAndU8x16 => "vpand_u8x16",
+            Self::MovemaskU8x16 => "vpmovmskb",
         }
     }
 
@@ -341,7 +353,10 @@ impl PackedIntegerPrimitive {
             | Self::WrappingSubI32x4
             | Self::PackI32x4PairToI16x8Saturating
             | Self::ConcatU8x8
-            | Self::NarrowPairI16x8ToU8x16Saturating => 2,
+            | Self::NarrowPairI16x8ToU8x16Saturating
+            | Self::CmpEqU8x16
+            | Self::CmpGtI8x16
+            | Self::BitAndU8x16 => 2,
             Self::FmaF32x4 => 3,
             Self::ShiftRightI16x8
             | Self::WidenU8x8ToI16x8
@@ -361,7 +376,8 @@ impl PackedIntegerPrimitive {
             | Self::WidenDupU8x4ToI16x8
             | Self::RoundingShiftRightI32x4
             | Self::WidenLowI16x8ToI32x4
-            | Self::WidenHighI16x8ToI32x4 => 1,
+            | Self::WidenHighI16x8ToI32x4
+            | Self::MovemaskU8x16 => 1,
         }
     }
 
@@ -1072,6 +1088,38 @@ const ROWS: &[SealedIntrinsicRow] = &[
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
             PackedIntegerPrimitive::FmaF32x4,
+        )),
+    ),
+    row(
+        "assembly_packed_integer.omg",
+        "vpcmpeqb",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::CmpEqU8x16,
+        )),
+    ),
+    row(
+        "assembly_packed_integer.omg",
+        "vpcmpgtb",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::CmpGtI8x16,
+        )),
+    ),
+    row(
+        "assembly_packed_integer.omg",
+        "vpand_u8x16",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::BitAndU8x16,
+        )),
+    ),
+    row(
+        "assembly_packed_integer.omg",
+        "vpmovmskb",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::MovemaskU8x16,
         )),
     ),
     row(

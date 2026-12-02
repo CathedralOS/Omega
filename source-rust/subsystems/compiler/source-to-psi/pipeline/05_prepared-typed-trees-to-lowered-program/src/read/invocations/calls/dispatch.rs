@@ -343,6 +343,18 @@ impl<'t> Program<'t> {
             PackedIntegerPrimitive::FmaF32x4 => crate::body::PackedIntegerOperation::FloatTernary(
                 semantic_vocabulary::PackedFloatTernaryOperation::FmaF32x4,
             ),
+            PackedIntegerPrimitive::CmpEqU8x16 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::CmpEqU8x16,
+            ),
+            PackedIntegerPrimitive::CmpGtI8x16 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::CmpGtI8x16,
+            ),
+            PackedIntegerPrimitive::BitAndU8x16 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::BitAndU8x16,
+            ),
+            PackedIntegerPrimitive::MovemaskU8x16 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::MovemaskU8x16,
+            ),
         };
         let free = self.machine_lifetimes(target);
         let mut bound = crate::read::regions::Substitution::new();

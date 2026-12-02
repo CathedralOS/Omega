@@ -1019,3 +1019,76 @@ fn call_templates_and_callback_fields_cover_linux_macos_and_windows_arm64() {
         }
     }
 }
+
+#[test]
+fn u8x16_byte_compare_bit_and_movemask_neon_words_match_golden() {
+    let p = phys();
+    let cases: &[(Kind, Fam, &[&str], &[u32])] = &[
+        (
+            Kind::PackedCmpEqU8x16,
+            Fam::PackedCmpEqU8x16,
+            &["x0", "x1", "x2"],
+            &[0x3dc0_0000, 0x3dc0_0021, 0x6e21_8c00, 0x3d80_0040],
+        ),
+        (
+            Kind::PackedCmpGtI8x16,
+            Fam::PackedCmpGtI8x16,
+            &["x0", "x1", "x2"],
+            &[0x3dc0_0000, 0x3dc0_0021, 0x4e21_3400, 0x3d80_0040],
+        ),
+        (
+            Kind::PackedBitAndU8x16,
+            Fam::PackedBitAndU8x16,
+            &["x0", "x1", "x2"],
+            &[0x3dc0_0000, 0x3dc0_0021, 0x4e21_1c00, 0x3d80_0040],
+        ),
+        (
+            Kind::PackedMovemaskU8x16,
+            Fam::PackedMovemaskU8x16,
+            &["x0", "x1", "x9"],
+            &[
+                0x3dc0_0000,
+                0x4f09_0400,
+                0xd280_4029,
+                0xf2a1_0089,
+                0xf2c4_0209,
+                0xf2f0_0809,
+                0x4e08_0d21,
+                0x4e21_1c00,
+                0x4f00_0401,
+                0x4e21_bc00,
+                0x4e21_bc00,
+                0x4e21_bc00,
+                0xbd00_0020,
+            ],
+        ),
+        (
+            Kind::PackedCmpEqU8x16Reg,
+            Fam::PackedCmpEqU8x16Reg,
+            &["q1", "q2", "q0"],
+            &[0x6e22_8c20],
+        ),
+        (
+            Kind::PackedCmpGtI8x16Reg,
+            Fam::PackedCmpGtI8x16Reg,
+            &["q1", "q2", "q0"],
+            &[0x4e22_3420],
+        ),
+        (
+            Kind::PackedBitAndU8x16Reg,
+            Fam::PackedBitAndU8x16Reg,
+            &["q1", "q2", "q0"],
+            &[0x4e22_1c20],
+        ),
+    ];
+    for &(kind, family, names, expected_words) in cases {
+        let ops = vs(p, names);
+        let expected = enc::to_bytes(expected_words);
+        let encoded = encode_aarch64_selected_form(p, kind, key(family), &ops).unwrap();
+        assert_eq!(encoded.bytes(), expected.as_slice(), "{kind:?}");
+        assert_eq!(
+            validate_aarch64_selected_form_encoding(p, kind, key(family), &ops, &expected).unwrap(),
+            encoded
+        );
+    }
+}

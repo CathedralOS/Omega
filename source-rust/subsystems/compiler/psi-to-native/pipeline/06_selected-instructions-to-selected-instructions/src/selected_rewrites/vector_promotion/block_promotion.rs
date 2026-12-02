@@ -1024,6 +1024,9 @@ impl<'a> BlockCtx<'a> {
             | SelectedInstructionKind::PackedMulI16x8
             | SelectedInstructionKind::PackedTblU8x16
             | SelectedInstructionKind::PackedBitOrU8x16
+            | SelectedInstructionKind::PackedCmpEqU8x16
+            | SelectedInstructionKind::PackedCmpGtI8x16
+            | SelectedInstructionKind::PackedBitAndU8x16
             | SelectedInstructionKind::PackedMulI32x4
             | SelectedInstructionKind::PackedSubI32x4
             | SelectedInstructionKind::PackedPackI32x4PairToI16x8Saturating
@@ -1113,6 +1116,24 @@ impl<'a> BlockCtx<'a> {
                         SelectedInstructionKind::PackedBitOrU8x16Reg,
                         self.packed_keys
                             .bit_or_u8x16_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedCmpEqU8x16 => (
+                        SelectedInstructionKind::PackedCmpEqU8x16Reg,
+                        self.packed_keys
+                            .cmpeq_u8x16_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedCmpGtI8x16 => (
+                        SelectedInstructionKind::PackedCmpGtI8x16Reg,
+                        self.packed_keys
+                            .cmpgt_i8x16_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedBitAndU8x16 => (
+                        SelectedInstructionKind::PackedBitAndU8x16Reg,
+                        self.packed_keys
+                            .bit_and_u8x16_reg
                             .ok_or_else(StructuralRewriteError::custody)?,
                     ),
                     SelectedInstructionKind::PackedMulI32x4 => (

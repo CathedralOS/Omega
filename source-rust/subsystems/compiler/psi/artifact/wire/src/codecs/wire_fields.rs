@@ -224,6 +224,9 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
             PackI32x4PairToI16x8Saturating => writer.u8(19),
             ConcatU8x8 => writer.u8(20),
             NarrowPairI16x8ToU8x16Saturating => writer.u8(21),
+            CmpEqU8x16 => writer.u8(22),
+            CmpGtI8x16 => writer.u8(23),
+            BitAndU8x16 => writer.u8(24),
         }
         Ok(())
     }
@@ -262,6 +265,9 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
             19 => PackI32x4PairToI16x8Saturating,
             20 => ConcatU8x8,
             21 => NarrowPairI16x8ToU8x16Saturating,
+            22 => CmpEqU8x16,
+            23 => CmpGtI8x16,
+            24 => BitAndU8x16,
             tag => return Err(CodecError::InvalidTag("PackedIntegerBinaryOperation", tag)),
         })
     }
@@ -303,6 +309,7 @@ impl Field<semantic_vocabulary::PackedIntegerUnaryOperation> for PackedIntegerUn
             WidenLowI16x8ToI32x4 => writer.u8(16),
             WidenHighI16x8ToI32x4 => writer.u8(17),
             Interleave4U8x8 => writer.u8(18),
+            MovemaskU8x16 => writer.u8(19),
         }
         Ok(())
     }
@@ -354,6 +361,7 @@ impl Field<semantic_vocabulary::PackedIntegerUnaryOperation> for PackedIntegerUn
             16 => WidenLowI16x8ToI32x4,
             17 => WidenHighI16x8ToI32x4,
             18 => Interleave4U8x8,
+            19 => MovemaskU8x16,
             tag => return Err(CodecError::InvalidTag("PackedIntegerUnaryOperation", tag)),
         })
     }
