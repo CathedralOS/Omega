@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="138" height="120" viewBox="0 0 138 120" role="img" aria-label="Examples">
+  <defs>
+    <filter id="omega-nav-samples-dark-glow-amber" x="-45%" y="-45%" width="190%" height="190%">
+      <feGaussianBlur stdDeviation="3.8" result="b1"/>
+      <feGaussianBlur stdDeviation="9.0" result="b2"/>
+      <feMerge>
+        <feMergeNode in="b2"/>
+        <feMergeNode in="b1"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <filter id="omega-nav-samples-dark-glow-soft" x="-25%" y="-25%" width="150%" height="150%">
+      <feGaussianBlur stdDeviation="2.6" result="b"/>
+      <feMerge>
+        <feMergeNode in="b"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <filter id="omega-nav-samples-dark-recess" x="-10%" y="-15%" width="120%" height="140%">
+      <feDropShadow dx="0" dy="2.2" stdDeviation="3.0" flood-color="#000000" flood-opacity="0.62"/>
+    </filter>
+    <linearGradient id="omega-nav-samples-dark-stone-v" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#232d3e"/>
+      <stop offset="52%" stop-color="#1b2230"/>
+      <stop offset="100%" stop-color="#141923"/>
+    </linearGradient>
+    <linearGradient id="omega-nav-samples-dark-column" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#0b0e14"/>
+      <stop offset="22%" stop-color="#36445c"/>
+      <stop offset="50%" stop-color="#232d3e"/>
+      <stop offset="78%" stop-color="#141923"/>
+      <stop offset="100%" stop-color="#0b0e14"/>
+    </linearGradient>
+    <linearGradient id="omega-nav-samples-dark-gold-h" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#9e6218" stop-opacity="0"/>
+      <stop offset="20%" stop-color="#e09f3e" stop-opacity="0.72"/>
+      <stop offset="50%" stop-color="#ffd98a" stop-opacity="0.95"/>
+      <stop offset="80%" stop-color="#e09f3e" stop-opacity="0.72"/>
+      <stop offset="100%" stop-color="#9e6218" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="omega-nav-samples-dark-cobalt-glass" cx="50%" cy="40%" r="64%">
+      <stop offset="0%" stop-color="#5591ff"/>
+      <stop offset="46%" stop-color="#3570e0"/>
+      <stop offset="82%" stop-color="#193a87"/>
+      <stop offset="100%" stop-color="#0b1a47"/>
+    </radialGradient>
+    <radialGradient id="omega-nav-samples-dark-cobalt-spandrel" cx="50%" cy="50%" r="65%">
+      <stop offset="0%" stop-color="#3570e0"/>
+      <stop offset="65%" stop-color="#193a87"/>
+      <stop offset="100%" stop-color="#0b1a47"/>
+    </radialGradient>
+    <radialGradient id="omega-nav-samples-dark-cobalt-halo" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#fff2c6" stop-opacity="0.30"/>
+      <stop offset="32%" stop-color="#3570e0" stop-opacity="0.36"/>
+      <stop offset="70%" stop-color="#193a87" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#0b1a47" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="omega-nav-samples-dark-slate-glass" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#7992ba"/>
+      <stop offset="55%" stop-color="#344769"/>
+      <stop offset="100%" stop-color="#182338"/>
+    </linearGradient>
+    <linearGradient id="omega-nav-samples-dark-silver-glass" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#e5eefb"/>
+      <stop offset="55%" stop-color="#9cb0cf"/>
+      <stop offset="100%" stop-color="#4a5c78"/>
+    </linearGradient>
+    <linearGradient id="omega-nav-samples-dark-border-glass" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#51698f"/>
+      <stop offset="100%" stop-color="#1e2c45"/>
+    </linearGradient>
+    <radialGradient id="omega-nav-samples-dark-amber-glass" cx="50%" cy="38%" r="68%">
+      <stop offset="0%" stop-color="#fff2c6"/>
+      <stop offset="48%" stop-color="#ffd98a"/>
+      <stop offset="85%" stop-color="#e09f3e"/>
+      <stop offset="100%" stop-color="#9e6218"/>
+    </radialGradient>
+    <linearGradient id="omega-nav-samples-dark-omega-gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fff4cc"/>
+      <stop offset="38%" stop-color="#f5bc51"/>
+      <stop offset="82%" stop-color="#f5bc51"/>
+      <stop offset="100%" stop-color="#cc821b"/>
+    </linearGradient>
+    <radialGradient id="omega-nav-samples-dark-ruby-glass" cx="50%" cy="38%" r="65%">
+      <stop offset="0%" stop-color="#d4425d"/>
+      <stop offset="100%" stop-color="#611323"/>
+    </radialGradient>
+  </defs>
+<defs><clipPath id="omega-nav-samples-dark-gclip"><path d="M 20.00 90.00 L 20.00 68.00 C 20.00 38.32 47.44 22.42 69.00 15.00 C 90.56 22.42 118.00 38.32 118.00 68.00 L 118.00 90.00 Z"/></clipPath></defs>
+<style>.lbl { font-family: Georgia, 'Palatino Linotype', serif; font-weight: 600; }</style>
+<path d="M 9.00 117.00 L 9.00 68.00 C 9.00 32.72 42.60 13.82 69.00 5.00 C 95.40 13.82 129.00 32.72 129.00 68.00 L 129.00 117.00 Z" fill="url(#omega-nav-samples-dark-stone-v)" stroke="#4e607d" stroke-width="0.95"/>
+<path d="M 15.00 92.00 L 15.00 68.00 C 15.00 35.52 45.24 18.12 69.00 10.00 C 92.76 18.12 123.00 35.52 123.00 68.00 L 123.00 92.00 Z" fill="#0b0e14" stroke="#07090d" stroke-width="0.65" opacity="0.65"/>
+<g clip-path="url(#omega-nav-samples-dark-gclip)">
+  <path d="M 20.00 90.00 L 20.00 68.00 C 20.00 38.32 47.44 22.42 69.00 15.00 C 90.56 22.42 118.00 38.32 118.00 68.00 L 118.00 90.00 Z" fill="url(#omega-nav-samples-dark-border-glass)"/><path d="M 29.00 90.00 L 29.00 68.00 C 29.00 43.36 51.40 30.16 69.00 24.00 C 86.60 30.16 109.00 43.36 109.00 68.00 L 109.00 90.00 Z" fill="url(#omega-nav-samples-dark-cobalt-glass)" stroke="#090c12" stroke-width="1.15"/><line x1="21.0" y1="41" x2="117.0" y2="41" stroke="#090c12" stroke-width="0.95"/><path d="M 69.0 24 C 57.0 31 58.0 39 69.0 41 C 80.0 39 81.0 31 69.0 24 Z" fill="url(#omega-nav-samples-dark-silver-glass)" stroke="#090c12" stroke-width="0.9"/><path d="M 37.00 90.00 L 37.00 70.00 C 37.00 54.32 54.92 45.92 69.00 42.00 C 83.08 45.92 101.00 54.32 101.00 70.00 L 101.00 90.00 Z" fill="url(#omega-nav-samples-dark-slate-glass)" stroke="#090c12" stroke-width="1.05"/><path d="M 46.00 90.00 L 46.00 72.00 C 46.00 58.56 58.88 51.36 69.00 48.00 C 79.12 51.36 92.00 58.56 92.00 72.00 L 92.00 90.00 Z" fill="url(#omega-nav-samples-dark-cobalt-spandrel)" stroke="#e09f3e" stroke-width="0.75"/>
+  <polygon points="21.0,14 79.0,14 51.0,88 21.0,88" fill="#ffffff" opacity="0.08"/>
+</g>
+<path d="M 20.00 90.00 L 20.00 68.00 C 20.00 38.32 47.44 22.42 69.00 15.00 C 90.56 22.42 118.00 38.32 118.00 68.00 L 118.00 90.00 Z" fill="none" stroke="#090c12" stroke-width="1.2"/>
+<path d="M 63.0 61.5 L 59.0 66.0 L 63.0 70.5 M 75.0 61.5 L 79.0 66.0 L 75.0 70.5 M 71.0 59.0 L 67.0 73.0" fill="none" stroke="#ffd98a" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="9" y="88" width="120" height="28" fill="url(#omega-nav-samples-dark-stone-v)" stroke="#4e607d" stroke-width="0.8"/>
+<line x1="15" y1="89.5" x2="123" y2="89.5" stroke="url(#omega-nav-samples-dark-gold-h)" stroke-width="0.75"/>
+<text x="69.0" y="106" text-anchor="middle" class="lbl" font-size="10.2" letter-spacing="2.2" fill="#edf2f7">SAMPLES</text>
+</svg>
