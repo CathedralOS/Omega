@@ -247,17 +247,12 @@ impl Program<'_> {
                 operators,
             ));
         }
-        if integer.width().is_some() && integer.admits_big(&value) {
+        if integer.admits_big(&value) {
             return Ok((
                 crate::body::ExpressionKind::WideInteger(Box::new(value)),
                 integer,
                 operators,
             ));
-        }
-        if integer.width().is_none() && integer.admits_big(&value) {
-            return unserved(
-                "integer literal requires an admitted unbounded runtime representation",
-            );
         }
         Err(crate::reject(
             id,
@@ -407,16 +402,11 @@ impl Program<'_> {
         if let Some(value) = integer.compact_literal(&exact) {
             return Ok((crate::body::ExpressionKind::Integer(value), integer));
         }
-        if integer.width().is_some() && integer.admits_big(&exact) {
+        if integer.admits_big(&exact) {
             return Ok((
                 crate::body::ExpressionKind::WideInteger(Box::new(exact)),
                 integer,
             ));
-        }
-        if integer.width().is_none() {
-            return unserved(
-                "integer literal requires an admitted unbounded runtime representation",
-            );
         }
         unserved("integer literal outside its type")
     }

@@ -265,7 +265,14 @@ impl IntegerType {
     }
 
     pub fn can_exact_cast_to(self, target: Self) -> bool {
-        self.carrier() == IntegerCarrier::Fixed || target.carrier() == IntegerCarrier::Fixed
+        matches!(
+            (self.carrier(), target.carrier()),
+            (
+                IntegerCarrier::Fixed | IntegerCarrier::Unbounded,
+                IntegerCarrier::Fixed | IntegerCarrier::Unbounded
+            ) | (IntegerCarrier::Fixed, IntegerCarrier::Address)
+                | (IntegerCarrier::Address, IntegerCarrier::Fixed)
+        )
     }
 
     pub fn exact_cast_value_to(self, target: Self, value: IntegerValue) -> Option<IntegerValue> {

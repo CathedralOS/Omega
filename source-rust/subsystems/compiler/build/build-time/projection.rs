@@ -435,6 +435,9 @@ pub fn scalar_result(
         TerminalScalarValue::IeeeFloat(value) => Ok(BuildTimeValue::Float(value)),
         TerminalScalarValue::UndeterminedNaN(format) => Ok(BuildTimeValue::UndeterminedNaN(format)),
         TerminalScalarValue::Integer { value, scalar_type } => {
+            if scalar_type.width().is_none() {
+                return integer_value(value);
+            }
             let integer = owner.integer(scalar_type).map_err(|error| {
                 format!("Terminal result scalar is not in its published type owner: {error:?}")
             })?;

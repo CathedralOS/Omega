@@ -477,13 +477,23 @@ impl<'t> Program<'t> {
                     // operand must already be integer-typed and the other
                     // lands to that carrier"). The count obligation is still
                     // judged on the landed value; a typed count keeps its type.
-                    let count = if self.wholly_anonymous(binary.right) {
+                    let independent_right = shift
+                        || matches!(
+                            binary.operator,
+                            BinaryOperator::Equal
+                                | BinaryOperator::NotEqual
+                                | BinaryOperator::Less
+                                | BinaryOperator::LessOrEqual
+                                | BinaryOperator::Greater
+                                | BinaryOperator::GreaterOrEqual
+                        );
+                    let right_hint = if self.wholly_anonymous(binary.right) {
                         partner
                     } else {
                         None
                     };
-                    let hint = if shift {
-                        count
+                    let hint = if independent_right {
+                        right_hint
                     } else {
                         arithmetic_operand_hint(id, binary.operator, partner, hint, true)?
                     };
