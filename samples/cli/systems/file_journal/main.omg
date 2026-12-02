@@ -23,15 +23,15 @@ machine main(main: @mutable Main)
 blocks?
 reaches |process|::ProcessExit + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemMetadataQuery + |authority|::FilesystemNamespaceMutation {
     // The sample owns these paths. Remove its prior interrupted run first.
-    main.result = blocks? |fs|::Filesystem::remove("/tmp/omega_journal_dir/note.txt" as + |paths|::Path);
-    main.result = blocks? |fs|::Filesystem::remove("/tmp/omega_journal_dir/renamed.txt" as + |paths|::Path);
-    main.result = blocks? |fs|::Filesystem::remove_dir("/tmp/omega_journal_dir" as + |paths|::Path);
-    main.result = blocks? |fs|::Filesystem::create_dir("/tmp/omega_journal_dir" as + |paths|::Path);
+    main.result = blocks? |fs|::Filesystem::remove("omega_journal_dir/note.txt" as + |paths|::Path);
+    main.result = blocks? |fs|::Filesystem::remove("omega_journal_dir/renamed.txt" as + |paths|::Path);
+    main.result = blocks? |fs|::Filesystem::remove_dir("omega_journal_dir" as + |paths|::Path);
+    main.result = blocks? |fs|::Filesystem::create_dir("omega_journal_dir" as + |paths|::Path);
     transition main.result { |fs|::UnitResult::Ok -> blocks? made_directory(main), _ -> done(main) }
 
     machine made_directory(main: @mutable Main) blocks? {
         main.passed = main.passed + 1;
-        main.opened = blocks? |fs|::Filesystem::create("/tmp/omega_journal_dir/note.txt" as + |paths|::Path);
+        main.opened = blocks? |fs|::Filesystem::create("omega_journal_dir/note.txt" as + |paths|::Path);
         transition main.opened { |fs|::OpenResult::Ok { file } -> blocks? write(main, file), _ -> done(main) }
     }
     machine write(main: @mutable Main, file: |fs|::File) blocks? {
@@ -47,7 +47,7 @@ reaches |process|::ProcessExit + |authority|::FilesystemContentRead + |authority
     }
     machine inspect(main: @mutable Main) blocks? {
         main.passed = main.passed + 1;
-        main.metadata = blocks? |fs|::Filesystem::metadata_path("/tmp/omega_journal_dir/note.txt" as + |paths|::Path);
+        main.metadata = blocks? |fs|::Filesystem::metadata_path("omega_journal_dir/note.txt" as + |paths|::Path);
         transition main.metadata { |fs|::MetadataResult::Ok { meta } -> blocks? inspected(main, meta), _ -> done(main) }
     }
     machine inspected(main: @mutable Main, metadata: |fs|::Metadata) blocks? {
@@ -55,7 +55,7 @@ reaches |process|::ProcessExit + |authority|::FilesystemContentRead + |authority
     }
     machine open_for_read(main: @mutable Main) blocks? {
         main.passed = main.passed + 1;
-        main.opened = blocks? |fs|::Filesystem::open("/tmp/omega_journal_dir/note.txt" as + |paths|::Path);
+        main.opened = blocks? |fs|::Filesystem::open("omega_journal_dir/note.txt" as + |paths|::Path);
         transition main.opened { |fs|::OpenResult::Ok { file } -> blocks? read(main, file), _ -> done(main) }
     }
     machine read(main: @mutable Main, file: |fs|::File) blocks? {
@@ -82,17 +82,17 @@ reaches |process|::ProcessExit + |authority|::FilesystemContentRead + |authority
     }
     machine rename(main: @mutable Main) blocks? {
         main.passed = main.passed + 1;
-        main.result = blocks? |fs|::Filesystem::rename("/tmp/omega_journal_dir/note.txt" as + |paths|::Path, "/tmp/omega_journal_dir/renamed.txt" as + |paths|::Path);
+        main.result = blocks? |fs|::Filesystem::rename("omega_journal_dir/note.txt" as + |paths|::Path, "omega_journal_dir/renamed.txt" as + |paths|::Path);
         transition main.result { |fs|::UnitResult::Ok -> blocks? renamed(main), _ -> done(main) }
     }
     machine renamed(main: @mutable Main) blocks? {
         main.passed = main.passed + 1;
-        main.result = blocks? |fs|::Filesystem::remove("/tmp/omega_journal_dir/renamed.txt" as + |paths|::Path);
+        main.result = blocks? |fs|::Filesystem::remove("omega_journal_dir/renamed.txt" as + |paths|::Path);
         transition main.result { |fs|::UnitResult::Ok -> blocks? removed_file(main), _ -> done(main) }
     }
     machine removed_file(main: @mutable Main) blocks? {
         main.passed = main.passed + 1;
-        main.result = blocks? |fs|::Filesystem::remove_dir("/tmp/omega_journal_dir" as + |paths|::Path);
+        main.result = blocks? |fs|::Filesystem::remove_dir("omega_journal_dir" as + |paths|::Path);
         transition main.result { |fs|::UnitResult::Ok -> removed_directory(main), _ -> done(main) }
     }
     machine removed_directory(main: @mutable Main) {
