@@ -232,6 +232,7 @@ fn project_service<'a>(
                 &reviewed,
                 target,
                 opaque_selections,
+                &[],
             )?);
         }
         methods.push(reviewed);

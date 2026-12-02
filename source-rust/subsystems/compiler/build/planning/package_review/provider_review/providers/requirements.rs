@@ -319,7 +319,6 @@ impl PolicySource<'_> {
         }
         unretained!(signature.conformance_bounds);
         unretained!(signature.is_default, signature.is_default);
-        unretained!(signature.native_callback_parameters);
         unretained!(
             signature.contract_axes,
             signature.contract_axes.declares_no_crash_route() == authored_routes
@@ -515,6 +514,31 @@ impl PolicySource<'_> {
                     Source::Machine {
                         contract: MachineParameterContract::Structural(nested),
                     } => Kind::Machine(self.structural_machine_parameter_contract(nested)?),
+                    Source::Machine {
+                        contract:
+                            MachineParameterContract::Nominal {
+                                trait_definition,
+                                requirement,
+                                trait_arguments,
+                                ..
+                            },
+                    } => {
+                        let trait_identity = self.nominal(*trait_definition)?;
+                        let requirement_identity = self.nominal(*requirement)?;
+                        let trait_arguments = trait_arguments
+                            .iter()
+                            .map(|argument| {
+                                self.type_identity_for_private_contract(signature.symbol, *argument)
+                            })
+                            .collect::<Result<Vec<_>, _>>()?;
+                        Kind::Machine(
+                            review_evidence::record::PackagePolicyMachineParameterContract::Nominal {
+                                trait_identity,
+                                requirement_identity,
+                                trait_arguments,
+                            },
+                        )
+                    }
                     _ => {
                         return Err(unavailable(
                             "the requirement's complete static parameter contract",
@@ -570,6 +594,17 @@ impl PolicySource<'_> {
                     )
                 },
             )?;
+        let native_callback_parameters = signature
+            .native_callback_parameters
+            .iter()
+            .map(
+                |callback| review_evidence::record::PackageReviewNativeCallbackParameter {
+                    name: callback.name.as_str().to_owned(),
+                    binder: callback.binder.as_str().to_owned(),
+                    native_ordinal: callback.native_ordinal,
+                },
+            )
+            .collect();
         Ok(boundary_callable(BoundaryCallable {
             identity: requirement,
             spelling: signature.spelling,
@@ -577,6 +612,7 @@ impl PolicySource<'_> {
             type_parameters,
             conformance_bounds: Vec::new(),
             parameters,
+            native_callback_parameters,
             return_type,
             contracts,
             reach: declared_reach,

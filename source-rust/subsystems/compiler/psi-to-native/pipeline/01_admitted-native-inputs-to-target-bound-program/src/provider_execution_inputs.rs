@@ -232,7 +232,7 @@ pub(crate) fn plan_inputs_and_review(
         crate::package_review::prepare(&calling, requirements, |bindings| {
             policies
                 .plan(bindings, &[], &[], Some(&settled))
-                .map(|(_, result)| result.applications)
+                .and_then(|(_, result)| result.applications_for(bindings))
         })
     });
     let mut external_bindings = Vec::with_capacity(native_bindings.len());

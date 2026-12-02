@@ -129,6 +129,7 @@ impl PackageReviewNominalIdentity {
         &self,
         application: &str,
         abi: &semantic_vocabulary::CallingAbiIdentity,
+        omitted_callbacks: &[usize],
     ) -> Result<bool, &'static str> {
         let PackageReviewNominalOwner::Package(package) = self.owner else {
             return Err("closed native application has no exact package owner");
@@ -142,11 +143,12 @@ impl PackageReviewNominalIdentity {
         );
         let template =
             application_identity::type_identity::package_declaration_identity(package, &path);
-        application_identity::type_identity::closed_callable_matches_calling_abi(
+        application_identity::type_identity::closed_callable_matches_calling_abi_with_callbacks(
             application,
             &template,
             &nominal,
             abi,
+            omitted_callbacks,
         )
         .map_err(|_| "native inventory has a malformed or unsupported closed application")
     }

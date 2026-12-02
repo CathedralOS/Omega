@@ -38,6 +38,7 @@ struct NativeDeclaration {
     abi: semantic_vocabulary::CallingAbiIdentity,
     application: Option<String>,
     producer: PackagePolicyEvaluatedBindingProducer,
+    native_callbacks: Vec<review_evidence::record::PackageReviewNativeCallbackParameter>,
 }
 
 pub(in crate::planning::package_review) fn prepare(
@@ -260,6 +261,17 @@ pub(in crate::planning::package_review) fn prepare(
                 .map_err(|reason| unavailable(&reason))?,
             application,
             producer,
+            native_callbacks: declared_signature
+                .native_callback_parameters
+                .iter()
+                .map(
+                    |callback| review_evidence::record::PackageReviewNativeCallbackParameter {
+                        name: callback.name.as_str().to_owned(),
+                        binder: callback.binder.as_str().to_owned(),
+                        native_ordinal: callback.native_ordinal,
+                    },
+                )
+                .collect(),
         });
     }
     let mut unused = Vec::with_capacity(reviewed.unused_generic_imports.len());
@@ -465,6 +477,7 @@ impl PreparedNativeBindings {
                 &method,
                 target,
                 opaque_selections,
+                &source.native_callbacks,
             )?);
             // Every supply participates in target settlement. Its trust row belongs to the
             // package occurrence whose Build supplied it, including runtime-unselected rows.

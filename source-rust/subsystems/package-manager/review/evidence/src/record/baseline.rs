@@ -259,12 +259,19 @@ impl PackagePolicyNativeBinding {
         let [calling] = self.method.calling.as_slice() else {
             return Err("native inventory has no unique pinned calling application");
         };
+        let omitted_callbacks: Vec<usize> = calling
+            .callbacks
+            .binders
+            .iter()
+            .map(|binder| binder.static_parameter_ordinal as usize)
+            .collect();
         match application {
             Some(application)
-                if !self
-                    .method
-                    .requirement
-                    .matches_closed_calling_application(application, &calling.abi)? =>
+                if !self.method.requirement.matches_closed_calling_application(
+                    application,
+                    &calling.abi,
+                    &omitted_callbacks,
+                )? =>
             {
                 return Err(
                     "native inventory application differs from its complete calling identity",

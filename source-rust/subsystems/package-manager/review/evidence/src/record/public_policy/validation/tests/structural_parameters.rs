@@ -941,6 +941,7 @@ fn native_image_load_and_foreign_code_execution_classes_round_trip_distinctly() 
         type_parameters: vec![],
         conformance_bounds: vec![],
         parameters: vec![],
+        native_callback_parameters: vec![],
         return_type: None,
         conformances: vec![],
         operator_realizations: vec![],
@@ -1068,4 +1069,93 @@ fn domain_uses_and_issuance_rows_round_trip_and_respect_schema_version() {
     let mut older = baseline.clone();
     older.schema_version = crate::encoding::BASELINE_WITH_DOMAIN_ACCESS_PLANS;
     assert!(older.validate_canonical_structure().is_err());
+}
+
+#[test]
+fn boundary_callable_retains_and_validates_native_callback_parameters() {
+    let mut baseline = policy(Some(vec![1, 3]));
+    baseline.schema_version = PACKAGE_POLICY_BASELINE_VERSION;
+    let boundary = PackagePolicyCallable {
+        target_context: PackagePolicyTargetContext::TargetIndependent,
+        role: PackagePolicyCallableRole::Boundary,
+        identity: identity("thread_impl.omg::LinuxThreadIo::pthread_create"),
+        supply: PackageReviewCallableSupply::Boundary,
+        spelling: None,
+        lifetime_parameter_count: 0,
+        type_parameters: vec![PackagePolicyTypeParameter {
+            kind: PackagePolicyTypeParameterKind::Machine(
+                PackagePolicyMachineParameterContract::Nominal {
+                    trait_identity: identity("thread_impl.omg::LinuxThreadEntry"),
+                    requirement_identity: identity("thread_impl.omg::LinuxThreadEntry::run"),
+                    trait_arguments: vec![],
+                },
+            ),
+            bounds: PackageReviewDataProperties {
+                multiplicity: language_core::Multiplicity::Unrestricted,
+            },
+        }],
+        conformance_bounds: vec![],
+        parameters: vec![PackageReviewSignatureParameter {
+            name: "thread_out".to_owned(),
+            type_identity: PackageReviewTypeIdentity {
+                canonical: "named(name(u64))".to_owned(),
+            },
+            is_const: false,
+            is_mutable: false,
+        }],
+        native_callback_parameters: vec![PackageReviewNativeCallbackParameter {
+            name: "start_routine".to_owned(),
+            binder: "Entry".to_owned(),
+            native_ordinal: 1,
+        }],
+        return_type: Some(PackageReviewTypeIdentity {
+            canonical: "named(name(i32))".to_owned(),
+        }),
+        conformances: vec![],
+        operator_realizations: vec![],
+        requirement_realizations: vec![],
+        contracts: vec![],
+        declared_service_reach: Some(vec![]),
+        service_reach_dependency: PackagePolicyServiceReachDependency::default(),
+        checked_service_reach: PackageReviewCheckedServiceReach::NoCheckedBody,
+        unresolved_installation_reaches: vec![],
+        declared_synchronous_invocations: Some(vec![]),
+        realized_synchronous_invocations: vec![],
+        capability_flows: vec![],
+        reachable_capability_flows: vec![],
+        checked_may_suspend: false,
+        checked_may_block: false,
+        declared_may_suspend: Some(false),
+        declared_may_block: Some(false),
+        declared_termination: Some(PackagePolicyTermination::NoGuarantee),
+        checked_termination: PackagePolicyTermination::NoGuarantee,
+        checked_crash: PackagePolicyCrash {
+            interface: PackageReviewCrashInterface::PublishedCeiling,
+            published: vec![],
+            structural_runtime_requirements: None,
+            inferred: PackagePolicyInferredCrash::Unknown,
+        },
+        mutation: PackagePolicyMutation {
+            completeness: PackageReviewWriteFrameCompleteness::Opaque,
+            paths: vec![],
+        },
+    };
+    baseline.callables.callables.push(boundary.clone());
+    assert_eq!(recover(&baseline), Ok(baseline.clone()));
+
+    // Negative twin 1: non-boundary callable cannot declare native callback parameters.
+    let mut non_boundary = baseline.clone();
+    non_boundary.callables.callables[0].role = PackagePolicyCallableRole::Public;
+    non_boundary.callables.callables[0].supply = PackageReviewCallableSupply::CheckedBody;
+    assert!(non_boundary.validate_canonical_structure().is_err());
+
+    // Negative twin 2: out-of-range native ordinal is rejected.
+    let mut bad_ordinal = baseline.clone();
+    bad_ordinal.callables.callables[0].native_callback_parameters[0].native_ordinal = 2;
+    assert!(bad_ordinal.validate_canonical_structure().is_err());
+
+    // Negative twin 3: callback name colliding with ordinary parameter name is rejected.
+    let mut colliding = baseline;
+    colliding.callables.callables[0].native_callback_parameters[0].name = "thread_out".to_owned();
+    assert!(colliding.validate_canonical_structure().is_err());
 }

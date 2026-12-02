@@ -556,6 +556,7 @@ impl PolicySource<'_> {
             type_parameters,
             conformance_bounds,
             parameters: requirement.parameters.clone(),
+            native_callback_parameters: requirement.native_callback_parameters.clone(),
             return_type: requirement.return_type.clone(),
             contracts: requirement.contracts.clone(),
             reach,

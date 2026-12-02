@@ -136,6 +136,14 @@ pub(in crate::encoding) fn encode_callable(
             Ok(())
         })
     })?;
+    encoder.field("native_callback_parameters", |encoder| {
+        encoder.sequence(&callable.native_callback_parameters, |encoder, callback| {
+            encoder.field("name", |encoder| encoder.string(&callback.name))?;
+            encoder.field("binder", |encoder| encoder.string(&callback.binder))?;
+            encoder.u32_field("native_ordinal", callback.native_ordinal)?;
+            Ok(())
+        })
+    })?;
     encoder.option_field("return_type", callable.return_type.as_ref(), signature_type)?;
     encoder.field("conformances", |encoder| {
         encoder.sequence(&callable.conformances, encode_callable_conformance)

@@ -48,26 +48,45 @@ impl PackagePolicyCallingPlan {
         self.validate_structure()?;
         // Closed uses keep their values in the ABI tuple and their original
         // binder kinds in this declaration telescope. Neither replaces the other.
-        if self.static_parameters.len() != self.abi.operands.len()
-            || self
-                .static_parameters
-                .iter()
-                .zip(&self.abi.operands)
-                .any(|(parameter, operand)| {
-                    use crate::record::PackagePolicyTypeParameterKind as Parameter;
-                    use semantic_vocabulary::CallingOperandKind as Operand;
-                    let kind = match parameter.kind {
-                        Parameter::Type => Operand::Type,
-                        Parameter::Implementation => Operand::Implementation,
-                        Parameter::Const(_) => Operand::Const,
-                        Parameter::Value(_) => Operand::Value,
-                        Parameter::Machine(_) => Operand::Machine,
-                        Parameter::Proposition(_) => Operand::Proposition,
-                    };
-                    kind != operand.kind
-                })
+        // Whole-parameter callback binders are retained in `self.callbacks.binders`
+        // and share one target function-pointer ABI across concrete callback bodies.
+        let operands_match = |statics: &[&crate::record::PackagePolicyTypeParameter]| {
+            statics.len() == self.abi.operands.len()
+                && statics
+                    .iter()
+                    .zip(&self.abi.operands)
+                    .all(|(parameter, operand)| {
+                        use crate::record::PackagePolicyTypeParameterKind as Parameter;
+                        use semantic_vocabulary::CallingOperandKind as Operand;
+                        let kind = match parameter.kind {
+                            Parameter::Type => Operand::Type,
+                            Parameter::Implementation => Operand::Implementation,
+                            Parameter::Const(_) => Operand::Const,
+                            Parameter::Value(_) => Operand::Value,
+                            Parameter::Machine(_) => Operand::Machine,
+                            Parameter::Proposition(_) => Operand::Proposition,
+                        };
+                        kind == operand.kind
+                    })
+        };
+        let all_statics: Vec<_> = self.static_parameters.iter().collect();
+        let non_callback_statics: Vec<_> = self
+            .static_parameters
+            .iter()
+            .enumerate()
+            .filter(|(ordinal, _)| {
+                !self
+                    .callbacks
+                    .binders
+                    .iter()
+                    .any(|binder| binder.static_parameter_ordinal as usize == *ordinal)
+            })
+            .map(|(_, parameter)| parameter)
+            .collect();
+        if !(operands_match(&all_statics) || operands_match(&non_callback_statics))
             || !self.boundary_arguments.is_empty()
-            || !self.requirement_arguments.is_empty()
+            || (!self.requirement_arguments.is_empty()
+                && self.requirement_arguments != method.signature.requirement_arguments)
             || !self.requirement_lifetime_arguments.is_empty()
             || self.boundary_lifetime_parameter_count != 0
             || self.application_lifetime_parameter_count != 0

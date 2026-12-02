@@ -180,13 +180,29 @@ pub fn closed_callable_matches_calling_abi(
     nominal_template: &str,
     abi: &semantic_vocabulary::CallingAbiIdentity,
 ) -> Result<bool, TypeIdentityVisitError> {
+    closed_callable_matches_calling_abi_with_callbacks(
+        callable,
+        semantic_template,
+        nominal_template,
+        abi,
+        &[],
+    )
+}
+
+pub fn closed_callable_matches_calling_abi_with_callbacks(
+    callable: &str,
+    semantic_template: &str,
+    nominal_template: &str,
+    abi: &semantic_vocabulary::CallingAbiIdentity,
+    omitted_callbacks: &[usize],
+) -> Result<bool, TypeIdentityVisitError> {
     abi.validate().map_err(|_| Error::MalformedIdentity)?;
     closed_callable_matches(
         callable,
         semantic_template,
         nominal_template,
         abi,
-        &[],
+        omitted_callbacks,
         &mut DeclarationIdentitySyntax::default(),
     )
 }

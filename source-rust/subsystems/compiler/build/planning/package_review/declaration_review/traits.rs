@@ -302,7 +302,7 @@ impl PolicySource<'_> {
             .map_err(|reason| unavailable(&reason))?;
         if signature.is_default
             || !signature.conformance_bounds.is_empty()
-            || !signature.native_callback_parameters.is_empty()
+            || (!signature.native_callback_parameters.is_empty() && !declaration.is_boundary)
         {
             return Err(unavailable(
                 "the requirement's complete conformance, default, or callback contract",
@@ -378,6 +378,17 @@ impl PolicySource<'_> {
             type_parameters,
             conformance_bounds: Vec::new(),
             parameters,
+            native_callback_parameters: signature
+                .native_callback_parameters
+                .iter()
+                .map(
+                    |callback| review_evidence::record::PackageReviewNativeCallbackParameter {
+                        name: callback.name.as_str().to_owned(),
+                        binder: callback.binder.as_str().to_owned(),
+                        native_ordinal: callback.native_ordinal,
+                    },
+                )
+                .collect(),
             structural_parameter_positions: Some(metadata.structural_parameter_positions.clone()),
             return_type: metadata
                 .result_type

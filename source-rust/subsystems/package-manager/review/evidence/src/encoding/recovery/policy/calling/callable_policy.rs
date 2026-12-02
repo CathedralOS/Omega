@@ -60,6 +60,13 @@ pub(in crate::encoding::recovery) fn callable(
         type_parameters: reader.sequence(3, type_parameter)?,
         conformance_bounds: reader.sequence(1, conformance_bound)?,
         parameters: reader.sequence(18, signature_parameter)?,
+        native_callback_parameters: reader.sequence(6, |reader| {
+            Ok(crate::record::PackageReviewNativeCallbackParameter {
+                name: reader.string()?,
+                binder: reader.string()?,
+                native_ordinal: reader.u32()?,
+            })
+        })?,
         return_type: reader.option(type_identity)?,
         conformances: reader.sequence(1, callable_conformance)?,
         operator_realizations: reader.sequence(1, |reader| {

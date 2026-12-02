@@ -29,6 +29,9 @@ impl PackagePolicyTraitRequirement {
     field_projection_accessors!(sliced type_parameters: &[PackagePolicyTypeParameter]);
     field_projection_accessors!(sliced conformance_bounds: &[crate::record::PackageReviewConformanceBound]);
     field_projection_accessors!(sliced parameters: &[PackageReviewSignatureParameter]);
+    field_projection_accessors!(
+        sliced native_callback_parameters: &[crate::record::PackageReviewNativeCallbackParameter]
+    );
     field_projection_accessors!(copied has_default_realization: bool);
 
     crate::record::accessors::package_policy_callable_signature_accessors!(optional_ceilings);

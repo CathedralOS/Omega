@@ -11,11 +11,15 @@ use calling_conventions::{
 };
 use diagnostics::Diagnostic;
 use review_evidence::record::{
-    PackagePolicyCallbacks, PackagePolicyCallingOpaqueUse, PackagePolicyCallingParameter,
-    PackagePolicyCallingPlan, PackagePolicyNativeParameter, PackagePolicyNativeParameterOrigin,
-    PackagePolicyPhysicalCallingContract, PackagePolicyServiceMethod, PackageReviewBoundaryShape,
-    PackageReviewBoundaryShapeField, PackageReviewBoundaryShapeGraph,
-    PackageReviewBoundaryValuePlacement, PackageReviewOpaqueRepresentationCopyDisposition,
+    PackagePolicyCallbackBinder, PackagePolicyCallbackDemand, PackagePolicyCallbackDestination,
+    PackagePolicyCallbackMaterialization, PackagePolicyCallbacks, PackagePolicyCallingOpaqueUse,
+    PackagePolicyCallingParameter, PackagePolicyCallingPlan, PackagePolicyMachineParameterContract,
+    PackagePolicyNativeParameter, PackagePolicyNativeParameterOrigin,
+    PackagePolicyPhysicalCallingContract, PackagePolicyServiceMethod,
+    PackagePolicyTypeParameterKind, PackageReviewBoundaryShape, PackageReviewBoundaryShapeField,
+    PackageReviewBoundaryShapeGraph, PackageReviewBoundaryValuePlacement,
+    PackageReviewNativeCallbackParameter, PackageReviewNominalIdentity,
+    PackageReviewOpaqueRepresentationCopyDisposition,
     PackageReviewOpaqueRepresentationMovementRole, PackageReviewOpaqueRepresentationOccurrence,
     PackageReviewOpaqueRepresentationPathElement,
 };
@@ -26,6 +30,7 @@ pub(in crate::planning::package_review) fn project(
     method: &PackagePolicyServiceMethod,
     target: TargetProfile,
     opaque_selections: &[SelectedOpaqueRecord],
+    native_callbacks: &[PackageReviewNativeCallbackParameter],
 ) -> Result<PackagePolicyCallingPlan, Vec<Diagnostic>> {
     let signature = &application.signature;
     let result_type = method.calling_result_type();
@@ -41,19 +46,10 @@ pub(in crate::planning::package_review) fn project(
             "the exact validated boundary calling application",
         ));
     }
-    // These associations need their authored telescope. Disclose an empty
-    // inventory only when the validated application also has none.
-    if !application.callback_context.binders.is_empty()
-        || !application.callback_context.demands.is_empty()
-        || !signature.callback_binding_rows.is_empty()
-        || !signature.callback_layout_rows.is_empty()
-        || !application
-            .plan
-            .plan()
-            .call
-            .callback_materializations
-            .is_empty()
-    {
+    // Field-embedded callbacks need their layout catalog; whole-parameter
+    // native callbacks are projected from the validated callback bindings and
+    // authored native callback parameters.
+    if !signature.callback_layout_rows.is_empty() {
         return Err(unavailable(
             "the calling application's complete callback custody",
         ));
@@ -74,40 +70,207 @@ pub(in crate::planning::package_review) fn project(
     let projection = application
         .call_projection()
         .map_err(|reason| unavailable(&reason))?;
+    let binding_rows = signature
+        .callback_bindings
+        .span(signature.callback_binding_rows)
+        .ok_or_else(|| unavailable("the calling application's callback binding storage"))?;
+    let mut binder_entries = Vec::with_capacity(binding_rows.len());
+    for row in binding_rows {
+        let mut machine_index = 0u32;
+        let mut matched = None;
+        for (static_ordinal, static_param) in method.signature.static_parameters.iter().enumerate()
+        {
+            let PackagePolicyTypeParameterKind::Machine(contract) = &static_param.kind else {
+                continue;
+            };
+            if machine_index == row.static_machine_ordinal {
+                let PackagePolicyMachineParameterContract::Nominal {
+                    requirement_identity,
+                    ..
+                } = contract
+                else {
+                    return Err(unavailable(
+                        "the calling application's nominal callback binder contract",
+                    ));
+                };
+                matched = Some((
+                    u32::try_from(static_ordinal)
+                        .map_err(|_| unavailable("callback binder ordinal overflow"))?,
+                    requirement_identity.clone(),
+                ));
+                break;
+            }
+            machine_index = machine_index
+                .checked_add(1)
+                .ok_or_else(|| unavailable("callback machine ordinal overflow"))?;
+        }
+        let (static_parameter_ordinal, requirement) = matched
+            .ok_or_else(|| unavailable("the calling application's callback binder telescope"))?;
+        let binder_name = native_callbacks
+            .iter()
+            .find(|callback| {
+                projection.parameters().any(|param| {
+                    param.native_ordinal == callback.native_ordinal
+                        && matches!(
+                            param.origin,
+                            BoundaryNativeParameterOrigin::PrivateCallback { binder, .. }
+                                if binder == row.binder
+                        )
+                })
+            })
+            .map(|callback| callback.binder.as_str())
+            .ok_or_else(|| unavailable("the calling application's callback binder name"))?;
+        let parameter = PackageReviewNominalIdentity {
+            owner: method.requirement.owner,
+            path: format!("{}::{binder_name}", method.requirement.path()),
+        };
+        binder_entries.push((
+            row.binder,
+            row.requirement,
+            PackagePolicyCallbackBinder {
+                parameter,
+                static_parameter_ordinal,
+                static_machine_ordinal: row.static_machine_ordinal,
+                requirement,
+            },
+        ));
+    }
+    binder_entries.sort_by_key(|(_, _, binder)| binder.static_machine_ordinal);
+    let mut binder_indices = std::collections::BTreeMap::new();
+    let mut requirement_identities = std::collections::BTreeMap::new();
+    let mut binders = Vec::with_capacity(binder_entries.len());
+    for (index, (binder_id, req_id, binder)) in binder_entries.into_iter().enumerate() {
+        let index =
+            u32::try_from(index).map_err(|_| unavailable("callback binder index overflow"))?;
+        binder_indices.insert(binder_id, index);
+        requirement_identities.insert(req_id, binder.requirement.clone());
+        binders.push(binder);
+    }
+    let mut parameter_ordinals = std::collections::BTreeMap::new();
     let native_parameters = projection
         .parameters()
-        .map(|parameter| {
-            let (
-                BoundaryNativeParameterOrigin::SemanticFormal { formal_ordinal },
-                BoundaryNativeParameterShape::Semantic(shape_root),
-            ) = (parameter.origin, parameter.shape)
-            else {
-                return Err(unavailable(
+        .enumerate()
+        .map(|(ordinal, parameter)| {
+            let ordinal = u32::try_from(ordinal)
+                .map_err(|_| unavailable("native parameter ordinal overflow"))?;
+            parameter_ordinals.insert(parameter.identity, ordinal);
+            match (parameter.origin, parameter.shape) {
+                (
+                    BoundaryNativeParameterOrigin::SemanticFormal { formal_ordinal },
+                    BoundaryNativeParameterShape::Semantic(shape_root),
+                ) => {
+                    let formal = semantic_parameters
+                        .get(formal_ordinal as usize)
+                        .filter(|formal| formal.shape_root == shape_root)
+                        .ok_or_else(|| {
+                            unavailable("the reviewed native parameter's semantic formal")
+                        })?;
+                    if calling_conventions::nominal_callback_native_parameter_id(
+                        &application.requirement_identity,
+                        &formal.name,
+                    ) != parameter.identity
+                    {
+                        return Err(unavailable(
+                            "the reviewed native parameter's exact authored name",
+                        ));
+                    }
+                    Ok(PackagePolicyNativeParameter {
+                        name: formal.name.clone(),
+                        origin: PackagePolicyNativeParameterOrigin::SemanticFormal {
+                            formal_ordinal,
+                            shape_root,
+                        },
+                    })
+                }
+                (
+                    BoundaryNativeParameterOrigin::PrivateCallback {
+                        binder,
+                        requirement,
+                    },
+                    BoundaryNativeParameterShape::TargetFunctionPointer {
+                        byte_size,
+                        alignment,
+                    },
+                ) => {
+                    let &binder_index = binder_indices.get(&binder).ok_or_else(|| {
+                        unavailable("the reviewed native callback's static binder")
+                    })?;
+                    if !requirement_identities.contains_key(&requirement) {
+                        return Err(unavailable(
+                            "the reviewed native callback's inbound requirement",
+                        ));
+                    }
+                    let callback = native_callbacks
+                        .iter()
+                        .find(|cb| cb.native_ordinal == parameter.native_ordinal)
+                        .ok_or_else(|| {
+                            unavailable("the reviewed native callback's authored parameter")
+                        })?;
+                    if calling_conventions::nominal_callback_native_parameter_id(
+                        &application.requirement_identity,
+                        &callback.name,
+                    ) != parameter.identity
+                    {
+                        return Err(unavailable(
+                            "the reviewed native callback's exact authored name",
+                        ));
+                    }
+                    Ok(PackagePolicyNativeParameter {
+                        name: callback.name.clone(),
+                        origin: PackagePolicyNativeParameterOrigin::PrivateCallback {
+                            binder_index,
+                            byte_size,
+                            alignment,
+                        },
+                    })
+                }
+                _ => Err(unavailable(
                     "the reviewed native parameter's authored origin",
-                ));
-            };
-            let formal = semantic_parameters
-                .get(formal_ordinal as usize)
-                .filter(|formal| formal.shape_root == shape_root)
-                .ok_or_else(|| unavailable("the reviewed native parameter's semantic formal"))?;
-            if calling_conventions::nominal_callback_native_parameter_id(
-                &application.requirement_identity,
-                &formal.name,
-            ) != parameter.identity
-            {
-                return Err(unavailable(
-                    "the reviewed native parameter's exact authored name",
-                ));
+                )),
             }
-            Ok(PackagePolicyNativeParameter {
-                name: formal.name.clone(),
-                origin: PackagePolicyNativeParameterOrigin::SemanticFormal {
-                    formal_ordinal,
-                    shape_root,
-                },
-            })
         })
         .collect::<Result<Vec<_>, _>>()?;
+    let mut demands = Vec::with_capacity(application.callback_context.demands.len());
+    for demand in &application.callback_context.demands {
+        let calling_conventions::NativePlace::Parameter(param_id) = demand.destination else {
+            return Err(unavailable(
+                "the calling application's complete callback custody",
+            ));
+        };
+        let &native_ordinal = parameter_ordinals
+            .get(&param_id)
+            .ok_or_else(|| unavailable("the callback demand's native parameter"))?;
+        let requirement = requirement_identities
+            .get(&demand.requirement)
+            .cloned()
+            .ok_or_else(|| unavailable("the callback demand's inbound requirement"))?;
+        demands.push(PackagePolicyCallbackDemand {
+            destination: PackagePolicyCallbackDestination::Parameter { native_ordinal },
+            requirement,
+        });
+    }
+    demands.sort();
+    let mut materializations =
+        Vec::with_capacity(application.plan.plan().call.callback_materializations.len());
+    for row in &application.plan.plan().call.callback_materializations {
+        let calling_conventions::NativePlace::Parameter(param_id) = row.destination else {
+            return Err(unavailable(
+                "the calling application's complete callback custody",
+            ));
+        };
+        let &native_ordinal = parameter_ordinals
+            .get(&param_id)
+            .ok_or_else(|| unavailable("the callback materialization's native parameter"))?;
+        let &binder_index = binder_indices
+            .get(&row.binder)
+            .ok_or_else(|| unavailable("the callback materialization's static binder"))?;
+        materializations.push(PackagePolicyCallbackMaterialization {
+            binder_index,
+            destination: PackagePolicyCallbackDestination::Parameter { native_ordinal },
+        });
+    }
+    materializations.sort();
+    let callbacks = PackagePolicyCallbacks::whole_parameter(binders, demands, materializations);
     let shape_graph = PackageReviewBoundaryShapeGraph {
         shapes: signature
             .shapes
@@ -156,7 +319,7 @@ pub(in crate::planning::package_review) fn project(
         semantic_result: result_type.cloned(),
         dispatch_only_formal: application.dispatch_only_formal,
         native_parameters,
-        callbacks: PackagePolicyCallbacks::default(),
+        callbacks,
         opaque_uses,
         physical,
     })
