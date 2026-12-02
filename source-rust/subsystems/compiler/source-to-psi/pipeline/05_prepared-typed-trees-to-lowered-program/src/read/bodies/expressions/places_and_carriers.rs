@@ -156,6 +156,20 @@ impl<'t> Program<'t> {
         })
     }
 
+    pub(in crate::read) fn produces_borrow_temporary(node: &ExpressionNode) -> bool {
+        matches!(
+            node,
+            ExpressionNode::Boolean(_)
+                | ExpressionNode::Integer(_)
+                | ExpressionNode::Float(_)
+                | ExpressionNode::UndeterminedNaN(_)
+                | ExpressionNode::StructLiteral(_)
+                | ExpressionNode::ArrayLiteral(_)
+                | ExpressionNode::Call(_)
+                | ExpressionNode::ZeroValue(_)
+        )
+    }
+
     /// Read a place for the access its caller needs. Each receiver of a
     /// projected write is opened for writing and crosses any reference it
     /// holds. The final destination of a replacement keeps its own type so
@@ -218,13 +232,16 @@ impl<'t> Program<'t> {
                 _ => self.expression(id, slots, target, expected),
             };
         }
-        if self.constant_value(id, target)? != target {
+        let constant = self.constant_value(id, target)? != target;
+        if constant && access != Access::Borrow {
             let source = SourceOrigin::of(self.typed.expression_table.source_span(target));
-            if access != Access::Borrow {
-                return Err(reject(id, source, "a constant has no writable storage"));
-            }
-            // Each use borrows its own materialized copy. Fields and indices
-            // project from this storage and keep its lifetime.
+            return Err(reject(id, source, "a constant has no writable storage"));
+        }
+        if access == Access::Borrow
+            && (constant || Self::produces_borrow_temporary(self.node(id, target)?))
+        {
+            // Each occurrence owns its evaluated value for the lifetime of the loan.
+            let source = SourceOrigin::of(self.typed.expression_table.source_span(target));
             let value = self.expression(id, slots, target, expected)?;
             let scalar_home = value
                 .result
@@ -261,30 +278,6 @@ impl<'t> Program<'t> {
                 projection,
                 crate::read::arrays::ElementRead::Whole,
             )?,
-            ExpressionNode::StructLiteral(_)
-            | ExpressionNode::ArrayLiteral(_)
-            | ExpressionNode::Call(_)
-            | ExpressionNode::ZeroValue(_)
-                if access == Access::Borrow =>
-            {
-                let source = SourceOrigin::of(self.typed.expression_table.source_span(target));
-                let value = self.expression(id, slots, target, expected)?;
-                let scalar_home = value
-                    .result
-                    .and_then(ValueType::scalar)
-                    .map(|scalar| self.plain_scalar_storage(id, scalar))
-                    .transpose()?;
-                return Ok(Expression {
-                    call_context: None,
-                    result: value.result,
-                    source,
-                    kind: ExpressionKind::OwnedTemporary {
-                        occurrence: target,
-                        value: Box::new(value),
-                        scalar_home,
-                    },
-                });
-            }
             _ => return self.expression(id, slots, target, expected),
         };
         self.complete_formed_operator(id, target, &value)?;
