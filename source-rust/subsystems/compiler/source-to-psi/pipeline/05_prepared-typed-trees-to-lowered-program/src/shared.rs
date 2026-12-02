@@ -42,6 +42,7 @@ pub(crate) fn shared_reading(typed: &TypedTrees) -> SharedReading {
         captures: crate::source_state::NamedConformanceCaptureIndex::new(typed),
         exact_toolchain_sources: Default::default(),
         calling_catalogs: Default::default(),
+        sealed_collections: Default::default(),
         declaration_references: Default::default(),
         width_parameter_types: Default::default(),
     })
@@ -70,6 +71,10 @@ pub(crate) struct SharedProgram {
     /// boundary metadata prepares it and every later reading of the same
     /// program and purpose borrows the same one.
     calling_catalogs: [std::sync::OnceLock<CallingCatalog>; 2],
+    /// Authenticated `core::indexing` collection primitive declarations,
+    /// indexed once per dependency scope (`Product`, `Build`) instead of
+    /// scanning every machine on each array/byte indexing operation.
+    sealed_collections: [std::sync::OnceLock<SealedCollectionCatalog>; 2],
     /// Which declarations refer to each symbol. The closure and every
     /// conformance witness check their private helpers' input boundary
     /// against the same program (`Program::private_input_contracts`), so the
@@ -80,6 +85,11 @@ pub(crate) struct SharedProgram {
 type CallingCatalog = Result<
     std::sync::Arc<crate::source_state::service_declarations::PreparedServiceCatalog>,
     String,
+>;
+
+type SealedCollectionCatalog = std::collections::HashMap<
+    language_core::sealed_intrinsics::CollectionPrimitive,
+    Result<SymbolHandle, &'static str>,
 >;
 
 impl SharedProgram {
@@ -121,6 +131,73 @@ impl SharedProgram {
                 ),
             ))
         })
+    }
+
+    pub(crate) fn sealed_collection_declaration(
+        &self,
+        typed: &TypedTrees,
+        purpose: source_provenance::DependencyScope,
+        primitive: language_core::sealed_intrinsics::CollectionPrimitive,
+    ) -> Result<SymbolHandle, &'static str> {
+        use language_core::sealed_intrinsics::{CompilerPrimitive, SealedIntrinsic};
+        let slot = match purpose {
+            source_provenance::DependencyScope::Product => 0,
+            source_provenance::DependencyScope::Build => 1,
+        };
+        let catalog = self.sealed_collections[slot].get_or_init(|| {
+            let mut entries = SealedCollectionCatalog::new();
+            for machine in typed.machines() {
+                // Specialized applications of a generic core indexing declaration
+                // inherit `sealed_callable` from their template but do not carry
+                // the generic template's schema binders.
+                if typed
+                    .executable_application_template(machine.symbol)
+                    .ok()
+                    .flatten()
+                    .is_some()
+                {
+                    continue;
+                }
+                let Some(SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::Collection(
+                    declared_primitive,
+                ))) = typed.sealed_callable(machine.symbol)
+                else {
+                    continue;
+                };
+                if typed
+                    .symbols
+                    .symbol_source_span(machine.symbol)
+                    .and_then(|span| typed.symbols.source_file(span))
+                    .is_some_and(|file| file.dependency_scope != purpose)
+                {
+                    continue;
+                }
+                if matches!(entries.get(&declared_primitive), Some(Err(_))) {
+                    continue;
+                }
+                let outcome = match typed.compiler_primitive_schema(machine.symbol) {
+                    Err(_) => Err("core indexing declaration has no complete authenticated schema"),
+                    Ok(Some((CompilerPrimitive::Collection(checked), _))) => {
+                        if checked != declared_primitive {
+                            Err("core indexing declaration schema differs from its primitive")
+                        } else if entries.contains_key(&declared_primitive) {
+                            Err("core indexing operation has duplicate authenticated declarations")
+                        } else {
+                            Ok(machine.symbol)
+                        }
+                    }
+                    Ok(_) => Err("core indexing declaration lost exact catalog custody"),
+                };
+                entries.insert(declared_primitive, outcome);
+            }
+            entries
+        });
+        match catalog.get(&primitive) {
+            Some(result) => *result,
+            None => {
+                Err("core indexing operation has no authenticated declaration in core::indexing")
+            }
+        }
     }
 
     pub(crate) fn declaration_references(

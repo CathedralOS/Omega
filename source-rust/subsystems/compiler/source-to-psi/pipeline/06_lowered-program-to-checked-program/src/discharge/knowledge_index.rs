@@ -49,7 +49,9 @@ struct ValueRowRef {
     row_idx: u32,
 }
 
-pub(crate) struct KnowledgeIndex<'a> {
+/// Immutable per-machine knowledge index built once per wave or discharge pass
+/// and shared across parallel worker threads via [`KnowledgeIndexPool`].
+pub(crate) struct SharedKnowledgeIndex<'a> {
     row_ids: Vec<KnowledgeId>,
     row_points: Vec<ProgramPoint>,
     row_is_axiom: Vec<bool>,
@@ -71,6 +73,10 @@ pub(crate) struct KnowledgeIndex<'a> {
     row_val_ranges: Vec<(u32, u32)>,
     row_vals: Vec<u32>,
     always_kept: Vec<u32>,
+}
+
+pub(crate) struct KnowledgeIndex<'a> {
+    shared: std::sync::Arc<SharedKnowledgeIndex<'a>>,
     visited_val: Vec<u32>,
     visited_row: Vec<u32>,
     stamp: u32,
@@ -79,7 +85,71 @@ pub(crate) struct KnowledgeIndex<'a> {
     goal_vals: Vec<ValueId>,
 }
 
-impl<'a> KnowledgeIndex<'a> {
+/// Pool of reusable [`KnowledgeIndex`] scratch buffers sharing one immutable
+/// [`SharedKnowledgeIndex`]. Checking out a guard avoids rebuilding the index
+/// on every Rayon work item while keeping per-worker scratch memory bounded to
+/// the active thread count.
+pub(crate) struct KnowledgeIndexPool<'a> {
+    shared: std::sync::Arc<SharedKnowledgeIndex<'a>>,
+    idle: std::sync::Mutex<Vec<KnowledgeIndex<'a>>>,
+}
+
+pub(crate) struct KnowledgeIndexGuard<'a, 'p> {
+    pool: &'p KnowledgeIndexPool<'a>,
+    index: Option<KnowledgeIndex<'a>>,
+}
+
+impl<'a> KnowledgeIndexPool<'a> {
+    pub(crate) fn new(graph: &Graph, tables: &'a MachineTables) -> Checked<Self> {
+        Ok(Self {
+            shared: std::sync::Arc::new(SharedKnowledgeIndex::new(graph, tables)?),
+            idle: std::sync::Mutex::new(Vec::new()),
+        })
+    }
+
+    pub(crate) fn checkout(&self) -> KnowledgeIndexGuard<'a, '_> {
+        KnowledgeIndexGuard {
+            pool: self,
+            index: Some(self.checkout_owned()),
+        }
+    }
+
+    pub(crate) fn checkout_owned(&self) -> KnowledgeIndex<'a> {
+        self.idle
+            .lock()
+            .expect("knowledge index pool")
+            .pop()
+            .unwrap_or_else(|| KnowledgeIndex::from_shared(std::sync::Arc::clone(&self.shared)))
+    }
+}
+
+impl<'a> std::ops::Deref for KnowledgeIndexGuard<'a, '_> {
+    type Target = KnowledgeIndex<'a>;
+
+    fn deref(&self) -> &Self::Target {
+        self.index.as_ref().expect("knowledge index guard active")
+    }
+}
+
+impl std::ops::DerefMut for KnowledgeIndexGuard<'_, '_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.index.as_mut().expect("knowledge index guard active")
+    }
+}
+
+impl Drop for KnowledgeIndexGuard<'_, '_> {
+    fn drop(&mut self) {
+        if let Some(index) = self.index.take() {
+            self.pool
+                .idle
+                .lock()
+                .expect("knowledge index pool")
+                .push(index);
+        }
+    }
+}
+
+impl<'a> SharedKnowledgeIndex<'a> {
     pub(crate) fn new(graph: &Graph, tables: &'a MachineTables) -> Checked<Self> {
         let block_count = graph.block_count();
         let row_count = tables.knowledge.len();
@@ -282,7 +352,6 @@ impl<'a> KnowledgeIndex<'a> {
             row_val_ranges.push((out_start, row_vals.len() as u32));
         }
         let _ = &mut val_dense;
-        let distinct_count = distinct_values.len();
 
         Ok(Self {
             row_ids,
@@ -306,12 +375,6 @@ impl<'a> KnowledgeIndex<'a> {
             row_val_ranges,
             row_vals,
             always_kept,
-            visited_val: vec![0u32; distinct_count],
-            visited_row: vec![0u32; row_count],
-            stamp: 0,
-            queue: Vec::new(),
-            kept_rows: Vec::new(),
-            goal_vals: Vec::new(),
         })
     }
 
@@ -467,6 +530,28 @@ impl<'a> KnowledgeIndex<'a> {
             axioms,
         }
     }
+}
+
+impl<'a> KnowledgeIndex<'a> {
+    pub(crate) fn new(graph: &Graph, tables: &'a MachineTables) -> Checked<Self> {
+        Ok(Self::from_shared(std::sync::Arc::new(
+            SharedKnowledgeIndex::new(graph, tables)?,
+        )))
+    }
+
+    pub(crate) fn from_shared(shared: std::sync::Arc<SharedKnowledgeIndex<'a>>) -> Self {
+        let distinct_count = shared.distinct_values.len();
+        let row_count = shared.row_ids.len();
+        Self {
+            shared,
+            visited_val: vec![0u32; distinct_count],
+            visited_row: vec![0u32; row_count],
+            stamp: 0,
+            queue: Vec::new(),
+            kept_rows: Vec::new(),
+            goal_vals: Vec::new(),
+        }
+    }
 
     pub(crate) fn full(
         &mut self,
@@ -476,7 +561,8 @@ impl<'a> KnowledgeIndex<'a> {
         concerns: Construct,
         point: ProgramPoint,
     ) -> Checked<Hypotheses> {
-        self.check_bad_rows(graph, tables, id, concerns, point)?;
+        let shared = &*self.shared;
+        shared.check_bad_rows(graph, tables, id, concerns, point)?;
         let (used_block, used_pos, used_dom) = graph.locate_with_dominance_info(point)?;
         self.kept_rows.clear();
         let is_cleanup = matches!(
@@ -486,7 +572,7 @@ impl<'a> KnowledgeIndex<'a> {
         let mut cur = Some(used_block);
         while let Some(block) = cur {
             let slot = usize::try_from(block.get() - 1).unwrap_or(usize::MAX);
-            let rows = &self.block_rows[slot];
+            let rows = &shared.block_rows[slot];
             let limit = if block == used_block {
                 rows.partition_point(|row| row.pos <= used_pos)
             } else {
@@ -495,22 +581,22 @@ impl<'a> KnowledgeIndex<'a> {
             for row in &rows[..limit] {
                 self.kept_rows.push(row.row_idx);
             }
-            for &row_idx in &self.edge_target_rows[slot] {
-                if !is_cleanup || graph.dominates(self.row_points[row_idx as usize], point)? {
+            for &row_idx in &shared.edge_target_rows[slot] {
+                if !is_cleanup || graph.dominates(shared.row_points[row_idx as usize], point)? {
                     self.kept_rows.push(row_idx);
                 }
             }
             cur = graph.immediate_dominator(block)?;
         }
         if let ProgramPoint::Edge(used_edge) = point {
-            let start = self
+            let start = shared
                 .exact_edge_rows
                 .partition_point(|&(edge, _)| edge < used_edge);
-            for &(edge, row_idx) in &self.exact_edge_rows[start..] {
+            for &(edge, row_idx) in &shared.exact_edge_rows[start..] {
                 if edge != used_edge {
                     break;
                 }
-                let already_counted = match self.row_locations[row_idx as usize] {
+                let already_counted = match shared.row_locations[row_idx as usize] {
                     RowLocation::EdgeDominated { target } => {
                         graph.dominance_of(target)?.dominates(used_dom)
                     }
@@ -521,13 +607,13 @@ impl<'a> KnowledgeIndex<'a> {
                 }
             }
         }
-        for &row_idx in &self.cleanup_rows {
-            if graph.dominates(self.row_points[row_idx as usize], point)? {
+        for &row_idx in &shared.cleanup_rows {
+            if graph.dominates(shared.row_points[row_idx as usize], point)? {
                 self.kept_rows.push(row_idx);
             }
         }
         self.kept_rows.sort_unstable();
-        Ok(self.materialize(&self.kept_rows))
+        Ok(shared.materialize(&self.kept_rows))
     }
 
     pub(crate) fn narrowed_or_full(
@@ -539,7 +625,8 @@ impl<'a> KnowledgeIndex<'a> {
         point: ProgramPoint,
         goal: &Proposition,
     ) -> Checked<NarrowedKnowledge> {
-        self.check_bad_rows(graph, tables, id, concerns, point)?;
+        self.shared
+            .check_bad_rows(graph, tables, id, concerns, point)?;
         let (used_block, used_pos, used_dom) = graph.locate_with_dominance_info(point)?;
         let used_start = used_dom.traversal_start();
         self.goal_vals.clear();
@@ -548,6 +635,7 @@ impl<'a> KnowledgeIndex<'a> {
                 self.full(graph, tables, id, concerns, point)?,
             ));
         }
+        let shared = &*self.shared;
         if self.stamp == u32::MAX {
             self.visited_val.fill(0);
             self.visited_row.fill(0);
@@ -559,7 +647,7 @@ impl<'a> KnowledgeIndex<'a> {
         self.queue.clear();
         self.kept_rows.clear();
         for &val in &self.goal_vals {
-            if let Some(dense) = self.lookup_val(val)
+            if let Some(dense) = shared.lookup_val(val)
                 && self.visited_val[dense as usize] != stamp
             {
                 self.visited_val[dense as usize] = stamp;
@@ -567,8 +655,8 @@ impl<'a> KnowledgeIndex<'a> {
             }
         }
         while let Some(dense) = self.queue.pop() {
-            let (start, end) = self.val_row_ranges[dense as usize];
-            let entries = &self.val_rows[start as usize..end as usize];
+            let (start, end) = shared.val_row_ranges[dense as usize];
+            let entries = &shared.val_rows[start as usize..end as usize];
             let limit = entries.partition_point(|entry| {
                 (entry.traversal_start, entry.pos) <= (used_start, used_pos)
             });
@@ -578,12 +666,12 @@ impl<'a> KnowledgeIndex<'a> {
                     continue;
                 }
                 self.visited_row[row_idx] = stamp;
-                if !self.dominates_row(graph, row_idx, point, used_block, used_pos, used_dom)? {
+                if !shared.dominates_row(graph, row_idx, point, used_block, used_pos, used_dom)? {
                     continue;
                 }
                 self.kept_rows.push(entry.row_idx);
-                let (val_start, val_end) = self.row_val_ranges[row_idx];
-                for &other_val in &self.row_vals[val_start as usize..val_end as usize] {
+                let (val_start, val_end) = shared.row_val_ranges[row_idx];
+                for &other_val in &shared.row_vals[val_start as usize..val_end as usize] {
                     if self.visited_val[other_val as usize] != stamp {
                         self.visited_val[other_val as usize] = stamp;
                         self.queue.push(other_val);
@@ -591,18 +679,18 @@ impl<'a> KnowledgeIndex<'a> {
                 }
             }
         }
-        for &row_idx in &self.always_kept {
+        for &row_idx in &shared.always_kept {
             let idx = row_idx as usize;
             if self.visited_row[idx] != stamp
-                && self.dominates_row(graph, idx, point, used_block, used_pos, used_dom)?
+                && shared.dominates_row(graph, idx, point, used_block, used_pos, used_dom)?
             {
                 self.visited_row[idx] = stamp;
                 self.kept_rows.push(row_idx);
             }
         }
         self.kept_rows.sort_unstable();
-        let total = self.count_dominating(graph, point, used_block, used_pos, used_dom)?;
-        let hypotheses = self.materialize(&self.kept_rows);
+        let total = shared.count_dominating(graph, point, used_block, used_pos, used_dom)?;
+        let hypotheses = shared.materialize(&self.kept_rows);
         if self.kept_rows.len() < total {
             Ok(NarrowedKnowledge::Narrowed(hypotheses))
         } else {
@@ -616,6 +704,7 @@ impl<'a> KnowledgeIndex<'a> {
         point: ProgramPoint,
         values: &[ValueId],
     ) -> Checked<()> {
+        let shared = &*self.shared;
         let (used_block, used_pos, used_dom) = graph.locate_with_dominance_info(point)?;
         let used_start = used_dom.traversal_start();
         if self.stamp == u32::MAX {
@@ -629,7 +718,7 @@ impl<'a> KnowledgeIndex<'a> {
         self.queue.clear();
         self.kept_rows.clear();
         for &val in values {
-            if let Some(dense) = self.lookup_val(val)
+            if let Some(dense) = shared.lookup_val(val)
                 && self.visited_val[dense as usize] != stamp
             {
                 self.visited_val[dense as usize] = stamp;
@@ -637,8 +726,8 @@ impl<'a> KnowledgeIndex<'a> {
             }
         }
         while let Some(dense) = self.queue.pop() {
-            let (start, end) = self.val_row_ranges[dense as usize];
-            let entries = &self.val_rows[start as usize..end as usize];
+            let (start, end) = shared.val_row_ranges[dense as usize];
+            let entries = &shared.val_rows[start as usize..end as usize];
             let limit = entries.partition_point(|entry| {
                 (entry.traversal_start, entry.pos) <= (used_start, used_pos)
             });
@@ -648,12 +737,12 @@ impl<'a> KnowledgeIndex<'a> {
                     continue;
                 }
                 self.visited_row[row_idx] = stamp;
-                if !self.dominates_row(graph, row_idx, point, used_block, used_pos, used_dom)? {
+                if !shared.dominates_row(graph, row_idx, point, used_block, used_pos, used_dom)? {
                     continue;
                 }
                 self.kept_rows.push(entry.row_idx);
-                let (val_start, val_end) = self.row_val_ranges[row_idx];
-                for &other_val in &self.row_vals[val_start as usize..val_end as usize] {
+                let (val_start, val_end) = shared.row_val_ranges[row_idx];
+                for &other_val in &shared.row_vals[val_start as usize..val_end as usize] {
                     if self.visited_val[other_val as usize] != stamp {
                         self.visited_val[other_val as usize] = stamp;
                         self.queue.push(other_val);
@@ -661,10 +750,10 @@ impl<'a> KnowledgeIndex<'a> {
                 }
             }
         }
-        for &row_idx in &self.always_kept {
+        for &row_idx in &shared.always_kept {
             let idx = row_idx as usize;
             if self.visited_row[idx] != stamp
-                && self.dominates_row(graph, idx, point, used_block, used_pos, used_dom)?
+                && shared.dominates_row(graph, idx, point, used_block, used_pos, used_dom)?
             {
                 self.visited_row[idx] = stamp;
                 self.kept_rows.push(row_idx);
@@ -686,9 +775,10 @@ impl<'a> KnowledgeIndex<'a> {
         point: ProgramPoint,
         values: &[ValueId],
     ) -> Checked<Hypotheses> {
-        self.check_bad_rows(graph, tables, id, concerns, point)?;
+        self.shared
+            .check_bad_rows(graph, tables, id, concerns, point)?;
         self.collect_narrowed_for_values(graph, point, values)?;
-        Ok(self.materialize(&self.kept_rows))
+        Ok(self.shared.materialize(&self.kept_rows))
     }
 
     /// Dominating `(assumptions, axioms)` connected to `values` without
@@ -702,25 +792,26 @@ impl<'a> KnowledgeIndex<'a> {
         values: &[ValueId],
     ) -> Checked<(Vec<Proposition>, Vec<Proposition>)> {
         self.collect_narrowed_for_values(graph, point, values)?;
+        let shared = &*self.shared;
         let mut assumptions = Vec::new();
         let mut axioms = Vec::new();
         for &row_idx in &self.kept_rows {
             let idx = row_idx as usize;
             let row = tables
                 .knowledge
-                .get(self.row_ids[idx])
+                .get(shared.row_ids[idx])
                 .expect("indexed knowledge row");
             let proposition =
                 tables
                     .propositions
                     .checked(row.proposition, id, Construct::Machine)?;
-            if self.row_is_axiom[idx] {
+            if shared.row_is_axiom[idx] {
                 axioms.push(proposition);
             } else {
                 assumptions.push(proposition);
             }
         }
-        for &(row_id, available_from) in &self.bad_rows {
+        for &(row_id, available_from) in &shared.bad_rows {
             if !graph.dominates(available_from, point)? {
                 continue;
             }
@@ -749,15 +840,16 @@ impl<'a> KnowledgeIndex<'a> {
         values: &[ValueId],
     ) -> Checked<(Vec<Proposition>, Vec<Proposition>)> {
         self.collect_narrowed_for_values(graph, point, values)?;
+        let shared = &*self.shared;
         let mut assumptions = Vec::new();
         let mut axioms = Vec::new();
         for &row_idx in &self.kept_rows {
             let idx = row_idx as usize;
             let row = tables
                 .knowledge
-                .get(self.row_ids[idx])
+                .get(shared.row_ids[idx])
                 .expect("indexed knowledge row");
-            let premises = if self.row_is_axiom[idx] {
+            let premises = if shared.row_is_axiom[idx] {
                 &mut axioms
             } else {
                 &mut assumptions
@@ -771,7 +863,7 @@ impl<'a> KnowledgeIndex<'a> {
                 ));
             }
         }
-        for &(row_id, available_from) in &self.bad_rows {
+        for &(row_id, available_from) in &shared.bad_rows {
             if !graph.dominates(available_from, point)? {
                 continue;
             }

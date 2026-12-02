@@ -24,7 +24,7 @@ pub(crate) use knowledge_index::NarrowedKnowledge;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use knowledge_index::connected;
 pub(crate) use knowledge_index::{
-    KnowledgeIndex, formed_observation_axioms, search_certificate, unproved,
+    KnowledgeIndex, KnowledgeIndexPool, formed_observation_axioms, search_certificate, unproved,
 };
 use machine::machine;
 #[cfg(any(test, feature = "test-support"))]
