@@ -80,6 +80,40 @@ fn carryless_fold(left: u8, right: u8, result: u8, scratch: u8) -> [Insn; 3] {
     ]
 }
 
+// Widen before multiplying so the unsigned products never saturate at i16::MAX.
+// Each multiply-add forms two-byte sums. Horizontal add groups adjacent pairs.
+fn unsigned_dot(left: u8, right: u8, result: u8, [lo, tmp, hi]: [u8; 3]) -> [Insn; 9] {
+    let widen = |dst, src| Insn::Vpmovzxbw {
+        destination_xmm: dst,
+        source_xmm: src,
+    };
+    let upper = |dst, src| Insn::Vpunpckhqdq {
+        destination_xmm: dst,
+        left_xmm: src,
+        right_xmm: src,
+    };
+    let pairs = |dst, l, r| Insn::Vpmaddwd {
+        destination_xmm: dst,
+        left_xmm: l,
+        right_xmm: r,
+    };
+    [
+        widen(lo, left),
+        widen(tmp, right),
+        pairs(lo, lo, tmp),
+        upper(hi, left),
+        upper(tmp, right),
+        widen(hi, hi),
+        widen(tmp, tmp),
+        pairs(hi, hi, tmp),
+        Insn::Vphaddd {
+            destination_xmm: result,
+            left_xmm: lo,
+            right_xmm: hi,
+        },
+    ]
+}
+
 fn pure_spec(instructions: Vec<Insn>, operands: &[RegisterViewId], inputs: usize) -> PackedSpec {
     PackedSpec {
         instructions,
@@ -563,6 +597,56 @@ fn spec(
         | Kind::PackedNarrowPairI16x8ToU8x16SaturatingReg
         | Kind::PackedRoundingShiftRightArithmeticI32x4Reg { .. } => {
             width_changes::register(physical, kind, alternative, operands)
+        }
+        Kind::PackedUdotU8x16ToU32x4 | Kind::PackedUdotU8x16ToU32x4Reg => {
+            const CLOBBERS: &[&str] = &["xmm0", "xmm1", "xmm2", "xmm3", "xmm4"];
+            if kind == Kind::PackedUdotU8x16ToU32x4 {
+                let [left, right, dst] = loop_regs::<3>(
+                    physical,
+                    alternative,
+                    Family::PackedUdotU8x16ToU32x4,
+                    operands,
+                    3,
+                )?;
+                let mut ops = vec![
+                    Insn::VmovdquLoad {
+                        destination_xmm: 3,
+                        base: left,
+                        disp: 0,
+                    },
+                    Insn::VmovdquLoad {
+                        destination_xmm: 4,
+                        base: right,
+                        disp: 0,
+                    },
+                ];
+                ops.extend(unsigned_dot(3, 4, 0, [0, 1, 2]));
+                ops.push(Insn::VmovdquStore {
+                    source_xmm: 0,
+                    base: dst,
+                    disp: 0,
+                });
+                return Ok(mem_spec(ops, operands, CLOBBERS, BINARY_MEM));
+            }
+            check_alt(physical, alternative, Family::PackedUdotU8x16ToU32x4Reg)?;
+            let &[l, r, d] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let (l, r, d) = (
+                resolve_xmm(physical, l)?,
+                resolve_xmm(physical, r)?,
+                resolve_xmm(physical, d)?,
+            );
+            // Preserve both inputs until both halves have been read, including when
+            // the allocator aliases an input with the result or a scratch candidate.
+            let mut free = (0..5).filter(|&x| x != l && x != r);
+            let scratch = [(); 3].map(|_| {
+                free.next()
+                    .expect("five candidates minus at most two inputs")
+            });
+            let mut spec = pure_spec(unsigned_dot(l, r, d, scratch).to_vec(), operands, 2);
+            spec.clobbers = CLOBBERS;
+            Ok(spec)
         }
         Kind::PackedTblU8x16 => {
             let [table, indices, dst] =

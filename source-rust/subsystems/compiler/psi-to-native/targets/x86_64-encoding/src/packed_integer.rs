@@ -309,6 +309,16 @@ pub enum Instruction {
         destination_xmm: u8,
         source_xmm: u8,
     },
+    Vpmaddwd {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
+    Vphaddd {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
     Vpackssdw {
         destination_xmm: u8,
         left_xmm: u8,
@@ -665,6 +675,16 @@ impl Instruction {
                 mem_disp: None,
                 imm8: None,
             }),
+            Self::Vpmaddwd {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xf5, destination_xmm, left_xmm, right_xmm),
+            Self::Vphaddd {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(2, 0x02, destination_xmm, left_xmm, right_xmm),
             Self::Vpackssdw {
                 destination_xmm,
                 left_xmm,
@@ -1062,6 +1082,22 @@ impl Instruction {
                 ),
                 (1, 1, false, 0x6d) => (
                     Self::Vpunpckhqdq {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0xf5) => (
+                    Self::Vpmaddwd {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (2, 1, false, 0x02) => (
+                    Self::Vphaddd {
                         destination_xmm: reg,
                         left_xmm: vvvv,
                         right_xmm: rm,
