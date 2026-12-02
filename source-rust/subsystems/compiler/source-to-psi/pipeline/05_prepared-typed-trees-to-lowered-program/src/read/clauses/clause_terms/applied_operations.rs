@@ -168,6 +168,17 @@ impl Program<'_> {
             .ok_or("clause application lost its implementation's trait application")?;
             let header = typed
                 .applied_callable_signature(&scope, requirement)
+                .or_else(|| {
+                    (scope.substitutions.is_empty()
+                        && scope.declaration.type_parameters.is_empty()
+                        && scope.declaration.lifetime_parameters.is_empty())
+                    .then(|| {
+                        typed
+                            .trait_machine_signature(requirement)
+                            .map(|(_, sig)| sig)
+                    })
+                    .flatten()
+                })
                 .ok_or("clause application has no applied requirement header")?;
             let member = typed
                 .machine_by_symbol(row.realization_machine)

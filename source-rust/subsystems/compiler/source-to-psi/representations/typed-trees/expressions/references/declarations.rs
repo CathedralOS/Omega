@@ -221,8 +221,14 @@ pub(super) fn visit_applied_domain_application(
     retained: &mut impl TypedReferences,
     application: &crate::source_state::domain::AppliedDomainApplication,
 ) {
-    for argument in &application.arguments {
-        visit_type_reference(program, retained, *argument);
+    // Prepared application rows borrow argument handles from each use site's
+    // lexical scope. Reachability still needs those referenced symbols, while
+    // operand-owner tables (`collects_symbols() == false`) must keep the
+    // arguments owned by their use site rather than `application.declaration`.
+    if retained.collects_symbols() {
+        for argument in &application.arguments {
+            visit_type_reference(program, retained, *argument);
+        }
     }
     let Some(Ok(theory)) = &application.theory else {
         return;

@@ -499,6 +499,7 @@ pub(crate) fn check<'a>(
                                 clause,
                                 machine.law_instances.instances,
                                 machine.law_instances.identities,
+                                None,
                                 &mut machine.storage.at_entry(references, tables),
                             )
                             .map(|identity| JoinVerdict::Discharged(Discharged::Identity(identity)))

@@ -57,6 +57,7 @@ fn judge_compilation_with_activity_and_policy(
 ) -> Vec<Result<RouteVerdict, CompilationRefusal>> {
     use terminal_check_tables::compilation::TerminalCompilation;
     activity.set_mode(policy.automatic_discharge);
+    activity.set_index_expansion_terms(policy.index_expansion_terms);
     let prepared = match input {
         TerminalCompilation::FormationFailures(formations) => {
             return vec![Ok(reject_formations(formations))];
@@ -254,9 +255,12 @@ fn examine_forms_and_witnesses(
             (forms, examined)
         } else {
             let mode = activity.mode();
+            let expansion_terms = activity.index_expansion_terms();
             let mut forms_further = Vec::new();
             let mut forms_activity = crate::ProofSearchActivity::with_mode(mode);
+            forms_activity.set_index_expansion_terms(expansion_terms);
             let mut witness_activity = crate::ProofSearchActivity::with_mode(mode);
+            witness_activity.set_index_expansion_terms(expansion_terms);
             let (forms, examined) = rayon::join(
                 || {
                     examine_generic_forms(

@@ -402,8 +402,7 @@ impl Instantiation {
         if rigid == 0 {
             return Ok(found);
         }
-        if theirs.ensures.len() != mine.ensures.len()
-            || theirs.requires.len() != mine.requires.len()
+        if theirs.ensures.len() > mine.ensures.len() || theirs.requires.len() != mine.requires.len()
         {
             return refuse("the specialization's contract is not the generic body's");
         }

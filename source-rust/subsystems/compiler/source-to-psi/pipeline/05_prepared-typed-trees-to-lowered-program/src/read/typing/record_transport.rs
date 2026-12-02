@@ -222,12 +222,210 @@ impl Program<'_> {
             (values.len() == 1).then(|| values.pop()).flatten()
         };
 
-        let actual_term = lower_one(actual_ref, actual_scope)?;
-        let expected_term = lower_one(expected_ref, expected_scope)?;
-        Some(
-            (actual_term != expected_term)
-                .then_some(Proposition::Equal(actual_term, expected_term)),
-        )
+        let scalar_pair =
+            lower_one(actual_ref, actual_scope).zip(lower_one(expected_ref, expected_scope));
+        if let Some((actual_term, expected_term)) = scalar_pair {
+            return Some(
+                (actual_term != expected_term)
+                    .then_some(Proposition::Equal(actual_term, expected_term)),
+            );
+        }
+        None
+    }
+
+    /// Lower two same-family index expressions (which may apply user-selected
+    /// trait operations such as `Algebra::add` / `Algebra::multiply`) into an
+    /// optional `Proposition::Equal` or `Proposition::DeclarationIdentity`.
+    fn record_index_compatibility_proposition(
+        &mut self,
+        id: MachineId,
+        actual_ref: TypeReferenceHandle,
+        actual_scope: &std::sync::Arc<SourceTypeScope>,
+        expected_ref: TypeReferenceHandle,
+        expected_scope: &std::sync::Arc<SourceTypeScope>,
+        expected: PrimitiveType,
+    ) -> Option<Option<Proposition>> {
+        if let Some(scalar) = self.record_index_equality(
+            id,
+            actual_ref,
+            actual_scope,
+            expected_ref,
+            expected_scope,
+            expected,
+        ) {
+            return Some(scalar);
+        }
+        let scalar_type = match expected {
+            PrimitiveType::Bool => semantic_vocabulary::ScalarType::Boolean,
+            other => semantic_vocabulary::ScalarType::Integer(landed_to_integer_type(
+                other.computational_integer()?,
+            )?),
+        };
+        let mut bound: Vec<(SymbolHandle, ScalarTerm)> = Vec::new();
+        for input in &self.const_scope {
+            if input.owner == id {
+                bound.push((
+                    input.symbol,
+                    ScalarTerm::value(input.value, input.scalar_type),
+                ));
+            }
+        }
+        if let Some(row) = self.machine_context(id) {
+            for input in &row.const_scope {
+                if input.owner == id && !bound.iter().any(|(sym, _)| *sym == input.symbol) {
+                    bound.push((
+                        input.symbol,
+                        ScalarTerm::value(input.value, input.scalar_type),
+                    ));
+                }
+            }
+        }
+        let owner = self.machine_symbol(id).unwrap_or(SymbolHandle::invalid());
+        let clause_scope = crate::read::clauses::contracts::ClauseScope {
+            slots: &[],
+            values: &[],
+            bound: &bound,
+            owner,
+            result: crate::read::clauses::contracts::ResultTerm::Absent(
+                "index compatibility proposition has no result",
+            ),
+            subject: None,
+            formal_fields: false,
+            logical: None,
+        };
+        let carrier_value_type = ValueType::Scalar(scalar_type, crate::body::Qualification::NONE);
+        let mut values: Vec<semantic_vocabulary::ClauseValue> = Vec::new();
+        let lower_clause_ref = |this: &mut Self,
+                                reference: TypeReferenceHandle,
+                                scope: &std::sync::Arc<SourceTypeScope>,
+                                values: &mut Vec<semantic_vocabulary::ClauseValue>|
+         -> Option<u32> {
+            let supplied = scope.supplied_type_reference(this.typed, reference).ok()?;
+            match this
+                .typed
+                .type_reference_table
+                .type_reference(supplied.reference)
+            {
+                TypeReferenceNode::ConstExpression(expression) => this
+                    .clause_term(
+                        id,
+                        &clause_scope,
+                        *expression,
+                        crate::read::clauses::clause_terms::ClauseUse::Operand(
+                            carrier_value_type,
+                            values,
+                        ),
+                    )
+                    .ok()?
+                    .operand(id)
+                    .ok(),
+                TypeReferenceNode::Named { symbol, .. } if symbol.is_valid() => {
+                    let term = if let Some((_, term)) =
+                        bound.iter().find(|(candidate, _)| *candidate == *symbol)
+                    {
+                        term.clone()
+                    } else {
+                        let arg = crate::source_state::expression::StaticMachineArgument {
+                            symbol: *symbol,
+                            ..Default::default()
+                        };
+                        match this.typed.callable_scalar_value(expected, &arg).ok()? {
+                            application_identity::const_value::DecodedCanonicalConstValue::Boolean(
+                                value,
+                            ) => ScalarTerm::Boolean(value),
+                            application_identity::const_value::DecodedCanonicalConstValue::Integer {
+                                integer_type,
+                                value,
+                            } => {
+                                let int_ty = landed_to_integer_type(integer_type)?;
+                                let integer_value = bignum_to_integer_value(integer_type, &value)?;
+                                ScalarTerm::integer(int_ty, integer_value).ok()?
+                            }
+                            _ => return None,
+                        }
+                    };
+                    let position = u32::try_from(values.len()).ok()?;
+                    values.push(semantic_vocabulary::ClauseValue {
+                        carrier: semantic_vocabulary::ClauseCarrier::Scalar(scalar_type),
+                        operand: semantic_vocabulary::ClauseOperand::Scalar(term),
+                    });
+                    Some(position)
+                }
+                _ => None,
+            }
+        };
+        let left = lower_clause_ref(self, actual_ref, actual_scope, &mut values)?;
+        let right = lower_clause_ref(self, expected_ref, expected_scope, &mut values)?;
+        self.materialize_record_law_instances(owner);
+        Some(Some(Proposition::DeclarationIdentity(
+            semantic_vocabulary::ClauseIdentity {
+                left,
+                right,
+                values,
+            },
+        )))
+    }
+
+    /// Materialize unconditional law-requirement instances of `owner`'s const
+    /// record parameters so Stage 06's `IdentityTable` sees every algebraic
+    /// law declared on those parameters without requiring an explicit body
+    /// call.
+    fn materialize_record_law_instances(&mut self, owner: SymbolHandle) {
+        if !owner.is_valid() {
+            return;
+        }
+        let parent_machine = self
+            .typed
+            .machine_holding_state(owner)
+            .map(|machine| machine.symbol);
+        let mut pending = Vec::new();
+        for schema in &self.static_contracts.schemas {
+            for binding in &schema.bindings {
+                if binding.account.owner != owner && parent_machine != Some(binding.account.owner) {
+                    continue;
+                }
+                for (position, signature) in binding.signatures.iter().enumerate() {
+                    let Some(member) = binding.account.members.get(position) else {
+                        continue;
+                    };
+                    if !member.instances.is_empty() {
+                        continue;
+                    }
+                    let is_unit_return = !signature.return_type.is_valid()
+                        || matches!(
+                            self.typed
+                                .type_reference_table
+                                .type_reference(signature.return_type),
+                            TypeReferenceNode::Unit
+                        );
+                    if !is_unit_return {
+                        continue;
+                    }
+                    let Some(contracts) = self.typed.signature_contracts.span(signature.contracts)
+                    else {
+                        continue;
+                    };
+                    let has_ensures = contracts.iter().any(|contract| {
+                        matches!(
+                            contract.kind,
+                            crate::source_state::signature::SignatureContractKind::Ensures
+                        )
+                    });
+                    let has_requires = contracts.iter().any(|contract| {
+                        matches!(
+                            contract.kind,
+                            crate::source_state::signature::SignatureContractKind::Requires
+                        )
+                    });
+                    if has_ensures && !has_requires {
+                        pending.push((binding.account.parameter, position, signature.clone()));
+                    }
+                }
+            }
+        }
+        for (parameter, position, signature) in pending {
+            let _ = self.record_requirement(parameter, position, &signature, &[]);
+        }
     }
 
     /// Record index equality obligations for a same-family trait application
@@ -244,7 +442,7 @@ impl Program<'_> {
     ) -> bool {
         let mut pending = Vec::with_capacity(differences.len());
         for diff in differences {
-            let Some(equality) = self.record_index_equality(
+            let Some(equality) = self.record_index_compatibility_proposition(
                 id,
                 diff.actual,
                 actual_scope,
@@ -257,6 +455,121 @@ impl Program<'_> {
             if let Some(proposition) = equality {
                 pending.push((id, proposition, source));
             }
+        }
+        self.record_index_compatibilities.extend(pending);
+        true
+    }
+
+    /// Admit value transport between two domain sets when every required domain
+    /// in `expected_domains` is either already present in `actual_domains` or
+    /// matched by an application of the exact same originating domain family
+    /// whose non-index arguments agree and whose differing const/value indices
+    /// lower to Stage 06 `RecordIndexCompatibility` obligations.
+    pub(in crate::read) fn admit_same_family_domain_transport(
+        &mut self,
+        id: MachineId,
+        actual_domains: crate::body::DomainSet,
+        expected_domains: crate::body::DomainSet,
+        expected_substitutions: &[(SymbolHandle, TypeReferenceHandle)],
+        source: SourceOrigin,
+    ) -> bool {
+        if expected_domains.is_empty() {
+            return false;
+        }
+        let src_scope = self.source_scope.clone();
+        let dst_scope = if expected_substitutions.is_empty() {
+            src_scope.clone()
+        } else {
+            std::sync::Arc::new(SourceTypeScope {
+                parent: Some(src_scope.clone()),
+                substitutions: expected_substitutions.to_vec(),
+                rigid_parameters: Vec::new(),
+            })
+        };
+        let mut pending = Vec::new();
+        let mut transported_any = false;
+        for dst_dom in expected_domains.members() {
+            if actual_domains.contains(dst_dom) {
+                continue;
+            }
+            let Some(dst_app) = self
+                .typed
+                .domain_application(dst_dom.declaration, dst_dom.identity)
+            else {
+                return false;
+            };
+            let dst_args = dst_app.arguments.clone();
+            let Some(definition) = self.typed.domain_definition(dst_dom.declaration) else {
+                return false;
+            };
+            let parameters: Vec<_> = self
+                .typed
+                .domain_type_parameters(definition)
+                .iter()
+                .map(|parameter| parameter.kind.clone())
+                .collect();
+            if parameters.len() != dst_args.len() {
+                return false;
+            }
+            let mut matched_src = false;
+            for src_dom in actual_domains.members() {
+                if src_dom.declaration != dst_dom.declaration {
+                    continue;
+                }
+                let Some(src_app) = self
+                    .typed
+                    .domain_application(src_dom.declaration, src_dom.identity)
+                else {
+                    continue;
+                };
+                if src_app.arguments.len() != parameters.len() {
+                    continue;
+                }
+                let src_args = src_app.arguments.clone();
+                let mut local_pending = Vec::new();
+                let mut all_ok = true;
+                for (kind, (&left_arg, &right_arg)) in
+                    parameters.iter().zip(src_args.iter().zip(dst_args.iter()))
+                {
+                    let left_id = src_scope.index_identity(self.typed, left_arg);
+                    let right_id = dst_scope.index_identity(self.typed, right_arg);
+                    if left_id.is_some() && left_id == right_id {
+                        continue;
+                    }
+                    let (TypeParameterKind::Const { type_reference }
+                    | TypeParameterKind::Value { type_reference }) = *kind
+                    else {
+                        all_ok = false;
+                        break;
+                    };
+                    let Some(primitive) = self.typed.primitive_type_reference(type_reference)
+                    else {
+                        all_ok = false;
+                        break;
+                    };
+                    let Some(equality) = self.record_index_compatibility_proposition(
+                        id, left_arg, &src_scope, right_arg, &dst_scope, primitive,
+                    ) else {
+                        all_ok = false;
+                        break;
+                    };
+                    if let Some(proposition) = equality {
+                        local_pending.push((id, proposition, source));
+                    }
+                }
+                if all_ok {
+                    pending.extend(local_pending);
+                    matched_src = true;
+                    transported_any = true;
+                    break;
+                }
+            }
+            if !matched_src {
+                return false;
+            }
+        }
+        if !transported_any {
+            return false;
         }
         self.record_index_compatibilities.extend(pending);
         true
@@ -290,12 +603,54 @@ impl Program<'_> {
         expected_substitutions: &[(SymbolHandle, TypeReferenceHandle)],
         source: SourceOrigin,
     ) -> bool {
+        if let (
+            Some(ValueType::Scalar(src_scalar, src_qual)),
+            ValueType::Scalar(dst_scalar, dst_qual),
+        ) = (actual, expected)
+            && src_scalar == dst_scalar
+            && src_qual.policy == dst_qual.policy
+            && src_qual.domains != dst_qual.domains
+        {
+            return self.admit_same_family_domain_transport(
+                id,
+                src_qual.domains,
+                dst_qual.domains,
+                expected_substitutions,
+                source,
+            );
+        }
         let (Some(ValueType::Record(src, aq, ar)), ValueType::Record(dst, eq, er)) =
             (actual, expected)
         else {
             return false;
         };
-        if src == dst || aq != eq {
+        if src == dst {
+            if aq.policy != eq.policy || aq.domains == eq.domains {
+                return false;
+            }
+            let saved_regions = self.region_variables.clone();
+            if ar != er
+                && !self.same_type(
+                    Some(ValueType::Record(dst, aq, ar)),
+                    ValueType::Record(dst, aq, er),
+                )
+            {
+                self.region_variables = saved_regions;
+                return false;
+            }
+            if self.admit_same_family_domain_transport(
+                id,
+                aq.domains,
+                eq.domains,
+                expected_substitutions,
+                source,
+            ) {
+                return true;
+            }
+            self.region_variables = saved_regions;
+            return false;
+        }
+        if aq != eq {
             return false;
         }
         // Unify regions using the same rule as `same_type`, rolling back if
@@ -358,6 +713,9 @@ impl Program<'_> {
             self.region_variables = saved_regions;
             return false;
         }
+        let src_scope = src_app.scope.clone();
+        let src_substitutions = src_app.substitutions.clone();
+        let dst_substitutions = dst_app.substitutions.clone();
         let dst_scope = if expected_substitutions.is_empty() {
             dst_app.scope.clone()
         } else {
@@ -370,13 +728,13 @@ impl Program<'_> {
         let mut pending = Vec::new();
         for (parameter, ((left_binder, left_arg), (right_binder, right_arg))) in parameters
             .iter()
-            .zip(src_app.substitutions.iter().zip(&dst_app.substitutions))
+            .zip(src_substitutions.iter().zip(&dst_substitutions))
         {
             if parameter.symbol != *left_binder || left_binder != right_binder {
                 self.region_variables = saved_regions;
                 return false;
             }
-            let left_id = src_app.scope.index_identity(self.typed, *left_arg);
+            let left_id = src_scope.index_identity(self.typed, *left_arg);
             let right_id = dst_scope.index_identity(self.typed, *right_arg);
             if left_id.is_some() && left_id == right_id {
                 continue;
@@ -391,13 +749,8 @@ impl Program<'_> {
                 self.region_variables = saved_regions;
                 return false;
             };
-            let Some(equality) = self.record_index_equality(
-                id,
-                *left_arg,
-                &src_app.scope,
-                *right_arg,
-                &dst_scope,
-                primitive,
+            let Some(equality) = self.record_index_compatibility_proposition(
+                id, *left_arg, &src_scope, *right_arg, &dst_scope, primitive,
             ) else {
                 self.region_variables = saved_regions;
                 return false;
@@ -491,6 +844,59 @@ impl Program<'_> {
             && self.structural_callable_widens_from(dst, src)
         {
             return Ok(value);
+        }
+        if let (
+            Some(ValueType::Scalar(src_scalar, src_qual)),
+            ValueType::Scalar(dst_scalar, dst_qual),
+        ) = (value.result, expected)
+            && src_scalar == dst_scalar
+            && src_qual.policy == dst_qual.policy
+            && src_qual.domains != dst_qual.domains
+            && self.admit_same_family_domain_transport(
+                id,
+                src_qual.domains,
+                dst_qual.domains,
+                &[],
+                value.source,
+            )
+        {
+            return Ok(crate::body::Expression {
+                result: Some(expected),
+                source: value.source,
+                call_context: None,
+                kind: crate::body::ExpressionKind::Requalify(Box::new(value)),
+            });
+        }
+        if let (
+            Some(ValueType::Record(src, src_qual, src_regions)),
+            ValueType::Record(dst, dst_qual, dst_regions),
+        ) = (value.result, expected)
+            && src == dst
+            && src_qual.policy == dst_qual.policy
+            && src_qual.domains != dst_qual.domains
+        {
+            let saved_regions = self.region_variables.clone();
+            let regions_ok = src_regions == dst_regions
+                || self.same_type(
+                    Some(ValueType::Record(dst, src_qual, src_regions)),
+                    ValueType::Record(dst, src_qual, dst_regions),
+                );
+            if regions_ok
+                && self.admit_same_family_domain_transport(
+                    id,
+                    src_qual.domains,
+                    dst_qual.domains,
+                    &[],
+                    value.source,
+                )
+            {
+                return Ok(crate::body::Expression {
+                    result: Some(expected),
+                    ..value
+                });
+            }
+            self.region_variables = saved_regions;
+            return Err(value);
         }
         let (Some(ValueType::Record(src, _, _)), ValueType::Record(dst, _, _)) =
             (value.result, expected)

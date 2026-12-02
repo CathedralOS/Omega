@@ -75,6 +75,8 @@ pub struct IdentityLaw {
     pub instance: semantic_vocabulary::MachineId,
     /// Its position among that machine's `ensures` clauses.
     pub clause: u32,
+    /// The const record parameter (supplier) whose trait declares this law.
+    pub supplier: Option<symbols::SymbolHandle>,
     /// The carrier of each formal, structural formals first and then scalar
     /// ones, as a citation supplies them.
     pub formals: Vec<semantic_vocabulary::ClauseCarrier>,

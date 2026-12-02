@@ -71,16 +71,18 @@ fn of_form(elaboration: &Elaboration, form: (u32, u32)) -> Option<IdentityTable>
         for applied in &binding.applied {
             operation(&mut table, applied.clone());
         }
-        instances.extend(
-            binding
-                .members
+        instances.extend(binding.members.iter().flat_map(|member| {
+            member
+                .instances
                 .iter()
-                .flat_map(|member| member.instances.iter().map(|instance| instance.machine)),
-        );
+                .map(|instance| (instance.machine, binding.parameter))
+        }));
     }
-    instances.sort_unstable();
+    instances.sort_unstable_by_key(|(machine, supplier)| {
+        (*machine, supplier.arena_index(), supplier.generation())
+    });
     instances.dedup();
-    for instance in instances {
+    for (instance, supplier) in instances {
         let Some(contract) = elaboration
             .module
             .invocation_machine_contract(instance, None)
@@ -96,10 +98,10 @@ fn of_form(elaboration: &Elaboration, form: (u32, u32)) -> Option<IdentityTable>
             else {
                 continue;
             };
-            let Some(law) = law(instance, clause, contract, identity) else {
+            let Some(law) = law(instance, clause, Some(supplier), contract, &identity) else {
                 continue;
             };
-            add_identity(&mut table, identity);
+            add_identity(&mut table, &identity);
             for &formal in &law.formals {
                 carrier(&mut table, formal);
             }
@@ -109,12 +111,121 @@ fn of_form(elaboration: &Elaboration, form: (u32, u32)) -> Option<IdentityTable>
     Some(table)
 }
 
-fn identity(proposition: &Proposition) -> Option<&ClauseIdentity> {
+fn identity(proposition: &Proposition) -> Option<ClauseIdentity> {
     match proposition {
         Proposition::DeclarationIdentity(identity) if !identity.is_float_meaning() => {
-            Some(identity)
+            flatten_identity(identity)
+        }
+        Proposition::Equal(left, right)
+            if has_declaration_application(left) || has_declaration_application(right) =>
+        {
+            let mut values = Vec::new();
+            let left = lower_scalar_identity_term(left, &mut values)?;
+            let right = lower_scalar_identity_term(right, &mut values)?;
+            Some(ClauseIdentity {
+                values,
+                left,
+                right,
+            })
         }
         _ => None,
+    }
+}
+
+fn flatten_identity(identity: &ClauseIdentity) -> Option<ClauseIdentity> {
+    let mut values = Vec::with_capacity(identity.values.len());
+    let mut remap = vec![None; identity.values.len()];
+    let left = copy_identity_value(identity, identity.left, &mut values, &mut remap)?;
+    let right = copy_identity_value(identity, identity.right, &mut values, &mut remap)?;
+    Some(ClauseIdentity {
+        values,
+        left,
+        right,
+    })
+}
+
+fn copy_identity_value(
+    identity: &ClauseIdentity,
+    index: u32,
+    values: &mut Vec<semantic_vocabulary::ClauseValue>,
+    remap: &mut [Option<u32>],
+) -> Option<u32> {
+    let slot = usize::try_from(index).ok()?;
+    if let Some(mapped) = *remap.get(slot)? {
+        return Some(mapped);
+    }
+    let value = identity.values.get(slot)?;
+    let mapped = match &value.operand {
+        ClauseOperand::Scalar(term @ ScalarTerm::DeclarationApplication { .. }) => {
+            lower_scalar_identity_term(term, values)?
+        }
+        ClauseOperand::Application {
+            declaration,
+            arguments,
+        } => {
+            let mut mapped_args = Vec::with_capacity(arguments.len());
+            for &argument in arguments {
+                mapped_args.push(copy_identity_value(identity, argument, values, remap)?);
+            }
+            let position = u32::try_from(values.len()).ok()?;
+            values.push(semantic_vocabulary::ClauseValue {
+                carrier: value.carrier,
+                operand: ClauseOperand::Application {
+                    declaration: *declaration,
+                    arguments: mapped_args,
+                },
+            });
+            position
+        }
+        operand => {
+            let position = u32::try_from(values.len()).ok()?;
+            values.push(semantic_vocabulary::ClauseValue {
+                carrier: value.carrier,
+                operand: operand.clone(),
+            });
+            position
+        }
+    };
+    remap[slot] = Some(mapped);
+    Some(mapped)
+}
+
+fn has_declaration_application(term: &ScalarTerm) -> bool {
+    matches!(term, ScalarTerm::DeclarationApplication { .. })
+}
+
+fn lower_scalar_identity_term(
+    term: &ScalarTerm,
+    values: &mut Vec<semantic_vocabulary::ClauseValue>,
+) -> Option<u32> {
+    match term {
+        ScalarTerm::DeclarationApplication {
+            declaration,
+            arguments,
+            scalar_type,
+        } => {
+            let mut lowered_args = Vec::with_capacity(arguments.len());
+            for argument in arguments {
+                lowered_args.push(lower_scalar_identity_term(argument, values)?);
+            }
+            let position = u32::try_from(values.len()).ok()?;
+            values.push(semantic_vocabulary::ClauseValue {
+                carrier: ClauseCarrier::Scalar(*scalar_type),
+                operand: ClauseOperand::Application {
+                    declaration: *declaration,
+                    arguments: lowered_args,
+                },
+            });
+            Some(position)
+        }
+        other => {
+            let position = u32::try_from(values.len()).ok()?;
+            values.push(semantic_vocabulary::ClauseValue {
+                carrier: ClauseCarrier::Scalar(other.scalar_type()),
+                operand: ClauseOperand::Scalar(other.clone()),
+            });
+            Some(position)
+        }
     }
 }
 
@@ -175,6 +286,7 @@ fn operation(table: &mut IdentityTable, operation: IdentityOperation) {
 fn law(
     instance: MachineId,
     clause: u32,
+    supplier: Option<symbols::SymbolHandle>,
     contract: &MachineContract,
     identity: &ClauseIdentity,
 ) -> Option<IdentityLaw> {
@@ -216,6 +328,7 @@ fn law(
     Some(IdentityLaw {
         instance,
         clause,
+        supplier,
         formals: formals.into_iter().collect::<Option<_>>()?,
         statement,
     })

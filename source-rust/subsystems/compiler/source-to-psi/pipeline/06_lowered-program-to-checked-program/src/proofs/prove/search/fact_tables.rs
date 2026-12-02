@@ -313,6 +313,7 @@ impl BoundFacts {
 #[derive(Debug, Default)]
 pub struct ProofSearchActivity {
     pub(in crate::proofs::prove) mode: crate::AutomaticDischargeMode,
+    pub(crate) index_expansion_terms: Option<usize>,
     #[cfg(test)]
     pub(in crate::proofs::prove) normalization_checks: usize,
     pub(in crate::proofs::prove) started: usize,
@@ -364,6 +365,17 @@ impl ProofSearchActivity {
 
     pub(crate) fn set_mode(&mut self, mode: crate::AutomaticDischargeMode) {
         self.mode = mode;
+    }
+
+    pub const fn index_expansion_terms(&self) -> usize {
+        match self.index_expansion_terms {
+            Some(limit) => limit,
+            None => crate::DEFAULT_PROOF_INDEX_EXPANSION_TERMS,
+        }
+    }
+
+    pub(crate) fn set_index_expansion_terms(&mut self, limit: usize) {
+        self.index_expansion_terms = Some(limit);
     }
 
     /// True whenever every independent search in a parallel batch sees the same

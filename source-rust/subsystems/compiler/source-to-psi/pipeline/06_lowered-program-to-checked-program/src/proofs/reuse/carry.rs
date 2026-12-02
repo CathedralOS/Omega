@@ -352,6 +352,52 @@ impl Carry<'_> {
         }
     }
 
+    /// Carries an already-judged `DeclarationIdentity` proof (such as an
+    /// algebraic `RecordIndexCompatibility` obligation proved on the generic
+    /// check form) into its specialization without re-searching.
+    pub(crate) fn carry_identity(
+        &self,
+        obligation: ObligationId,
+        kind: &ObligationKind,
+        goal: &semantic_vocabulary::ClauseIdentity,
+    ) -> Checked<crate::equality::Judgment> {
+        let concerns = Construct::Obligation(obligation);
+        let ObligationKind::RecordIndexCompatibility { .. } = *kind else {
+            return Err(self.refuse(
+                RefusalReason::Unsupported,
+                concerns,
+                "identity obligation kind outside carry route",
+            ));
+        };
+        let target_kind = *kind;
+        let mut picked = self
+            .template
+            .obligations
+            .iter()
+            .filter(|(_, row)| row.kind == target_kind)
+            .map(|(id, _)| id);
+        let (Some(generic_obligation), None) = (picked.next(), picked.next()) else {
+            return Err(self.refuse(
+                RefusalReason::Unsupported,
+                concerns,
+                "no single generic identity obligation to carry from",
+            ));
+        };
+        match self.found.get(generic_obligation) {
+            Some(Ok(Discharged::Identity(judgment))) => Ok(crate::equality::Judgment {
+                goal: goal.clone(),
+                citations: Vec::new(),
+                decision: judgment.decision.clone(),
+                certificate: judgment.certificate.clone(),
+            }),
+            _ => Err(self.refuse(
+                RefusalReason::Unproved(UnprovedCause::NoDerivation),
+                concerns,
+                "no generic identity proof was found to carry",
+            )),
+        }
+    }
+
     /// The proof to offer for one obligation of the specialization.
     pub(super) fn proof(
         &self,
@@ -373,7 +419,8 @@ impl Carry<'_> {
             }),
             ObligationKind::OperationSafety { .. }
             | ObligationKind::CollectionRequirement { .. }
-            | ObligationKind::DataDomain { .. } => {
+            | ObligationKind::DataDomain { .. }
+            | ObligationKind::RecordIndexCompatibility { .. } => {
                 let kind = *kind;
                 Box::new(move |other| *other == kind)
             }

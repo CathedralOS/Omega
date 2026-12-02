@@ -657,6 +657,39 @@ fn const_expression_scalar_matches(
                     depth + 1,
                 )
         }
+        ExpressionNode::Call(call) if call.runtime_call.is_none() => {
+            let constructed = program
+                .expression_table
+                .constructed_value_type_reference(expression);
+            let return_type = if constructed.is_valid() {
+                Some(constructed)
+            } else {
+                program
+                    .machine_by_symbol(call.target_symbol)
+                    .and_then(|machine| program.machine_states(machine).first())
+                    .map(|entry| entry.return_type)
+                    .or_else(|| {
+                        program
+                            .trait_machine_signature(call.target_symbol)
+                            .map(|(_, signature)| signature.return_type)
+                    })
+                    .or_else(|| {
+                        program
+                            .bodyless_machine_signature(call.target_symbol)
+                            .ok()
+                            .flatten()
+                            .map(|(_, signature)| signature.return_type)
+                    })
+            };
+            return_type.is_some_and(|return_type| {
+                return_type.is_valid()
+                    && matches!(
+                        program.type_reference_node(return_type),
+                        TypeReferenceNode::Named { .. }
+                    )
+                    && program.primitive_type_reference(return_type) == Some(expected)
+            })
+        }
         _ => false,
     }
 }
