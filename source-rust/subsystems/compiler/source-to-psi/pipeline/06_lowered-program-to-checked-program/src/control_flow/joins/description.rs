@@ -225,11 +225,16 @@ pub(super) fn describe(
         ))
     };
     // Keep an in-scope read under its own name when expanding its definition
-    // would make a guard mention a value outside the join's scope.
+    // would name an out-of-scope value or reread storage at the arrival.
+    // A saved scalar remains valid even if the borrowed input can change.
     let visible_as_itself = |subject: &ScalarTerm, proposition: &Proposition| {
         matches!(subject, ScalarTerm::Value { id, .. }
             if available_value(lowered, tables, dominating_bindings, join.id, *id))
-            && !in_scope(proposition)
+            && (!in_scope(proposition)
+                || matches!(
+                    proposition,
+                    Proposition::Equal(_, ScalarTerm::StructuralRead { .. })
+                ))
     };
     let mut equations: Vec<&Proposition> = available
         .iter()

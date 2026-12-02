@@ -628,3 +628,32 @@ machine build_entry() -> i64 { masked_join(-5i64, true) }
         );
     }
 }
+
+#[test]
+fn a_membership_guard_on_an_indexed_byte_reaches_only_its_selected_arm() {
+    let source = r#"
+domain u8::Marker requires self == 65;
+data Input { bytes: [u8; 16]; position: u64; }
+machine consume(value: u8 in Marker) -> u8 { value as -Marker }
+machine guarded(input: @mutable Input) -> u8 requires input.position < 16 {
+    let byte: u8 = input.bytes[input.position];
+    transition byte in Marker {
+        true -> consume(byte as +Marker),
+        _ -> 0
+    }
+}
+"#;
+    let positive = crate::tests::entryless::judged(source, false);
+    assert!(
+        matches!(positive, RouteVerdict::Accepted(_)),
+        "{positive:?}"
+    );
+
+    let other_arm = source.replace("true -> consume", "false -> consume");
+    let negative = crate::tests::entryless::judged(&other_arm, false);
+    assert!(
+        matches!(negative, RouteVerdict::Rejected { ref unproved, .. }
+            if unproved.iter().any(|row| row.statement.contains("the value of this cast is in the domain it adds"))),
+        "{negative:?}"
+    );
+}
