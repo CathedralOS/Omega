@@ -571,7 +571,7 @@ impl Program<'_> {
                     let index = u32::try_from(values.len())
                         .map_err(|_| unavailable("clause term table overflow"))?;
                     values.push(ClauseValue {
-                        carrier: ClauseCarrier::Scalar(scalar),
+                        carrier: ClauseCarrier::BorrowedScalar(scalar),
                         operand: ClauseOperand::Input(subject),
                     });
                     arg_indices.push(index);

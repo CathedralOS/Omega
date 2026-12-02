@@ -1042,7 +1042,8 @@ impl<'a> Declarations<'a> {
             let ty = self.carrier(value.carrier)?;
             let term = match &value.operand {
                 ClauseOperand::Input(input)
-                    if matches!(value.carrier, ClauseCarrier::Scalar(_)) && binders.is_empty() =>
+                    if matches!(value.carrier, ClauseCarrier::BorrowedScalar(_))
+                        && binders.is_empty() =>
                 {
                     self.entry(Named::BorrowedScalar(input.clone()), ty)?
                 }

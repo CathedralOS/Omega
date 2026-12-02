@@ -256,7 +256,7 @@ fn callback_result_relation_statement(
     for (position, &ty) in signature.parameters.iter().enumerate() {
         let (carrier, operand) = match ty {
             ValueType::Scalar(scalar_type, _) if signature.borrowed(position).is_some() => {
-                (ClauseCarrier::Scalar(scalar_type), place_input()?)
+                (ClauseCarrier::BorrowedScalar(scalar_type), place_input()?)
             }
             ValueType::Scalar(scalar_type, _) => {
                 scalar_count += 1;

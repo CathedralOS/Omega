@@ -13,6 +13,9 @@ pub enum ClauseCarrier {
     /// The meaning of an IEEE value of this format, kept distinct from raw
     /// representation identity and from IEEE comparison.
     FloatMeaning(IeeeFloatFormat),
+    /// The storage named by a shared scalar reference in a generic check.
+    /// The selected callback's public contract observes its contents separately.
+    BorrowedScalar(ScalarType),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
@@ -168,6 +171,11 @@ impl ClauseIdentity {
             return Err(invalid());
         }
         for (position, value) in self.values.iter().enumerate() {
+            if matches!(value.carrier, ClauseCarrier::BorrowedScalar(_))
+                && !matches!(value.operand, ClauseOperand::Input(_))
+            {
+                return Err(invalid());
+            }
             match &value.operand {
                 ClauseOperand::Scalar(term) => {
                     term.validate()?;

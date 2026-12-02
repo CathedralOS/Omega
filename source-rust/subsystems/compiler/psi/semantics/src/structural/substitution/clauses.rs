@@ -330,11 +330,15 @@ pub fn substitute_callback_ensures(
                     path: projected,
                     format,
                 },
-                ScalarType::Callable(_) => {
-                    return Err(
-                        "callback result relation cannot read a callable as a scalar field",
-                    );
-                }
+                ScalarType::Callable(_) => ScalarTerm::structural_read(
+                    root,
+                    projected
+                        .into_iter()
+                        .map(ScalarReadProjection::Static)
+                        .collect(),
+                    scalar_type,
+                )
+                .map_err(|_| "callback result relation has an invalid callable storage path")?,
             })
         }
         fn case(

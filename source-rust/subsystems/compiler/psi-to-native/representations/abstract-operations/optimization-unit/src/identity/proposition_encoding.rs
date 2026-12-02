@@ -164,6 +164,10 @@ pub(super) fn encode_proposition(bytes: &mut CanonicalBytes, proposition: &Propo
                         bytes.u8(3);
                         encode_float_format(bytes, format);
                     }
+                    ClauseCarrier::BorrowedScalar(scalar) => {
+                        bytes.u8(4);
+                        encode_scalar_type(bytes, scalar);
+                    }
                 }
                 match &value.operand {
                     ClauseOperand::Scalar(term) => {

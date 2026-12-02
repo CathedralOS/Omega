@@ -138,6 +138,12 @@ fn write_identity(
                 writer.u8(3);
                 <float_meaning_wire::Format as Field<IeeeFloatFormat>>::write(writer, &format)?;
             }
+            // The checker's ordering key includes the reference type. Neither
+            // the artifact writer nor its receiver admits this carrier.
+            ClauseCarrier::BorrowedScalar(ty) => {
+                writer.u8(4);
+                crate::terms::scalar_types::encode_scalar_type(writer, ty)?;
+            }
         }
         match &value.operand {
             ClauseOperand::Input(subject) => {
@@ -732,7 +738,12 @@ mod identity_tests {
             carrier: ClauseCarrier::Parameter(0),
             operand: ClauseOperand::Formal(0),
         };
+        let borrowed = ClauseValue {
+            carrier: ClauseCarrier::BorrowedScalar(integer),
+            operand: input(1, Vec::new()).operand,
+        };
         for unpublished in [
+            identity(vec![borrowed.clone(), borrowed]),
             identity(vec![input(1, Vec::new()), applied]),
             identity(vec![parameter.clone(), parameter]),
         ] {

@@ -396,8 +396,11 @@ impl crate::Bindings for AtCall<'_, '_> {
         carrier: semantic_vocabulary::ClauseCarrier,
     ) -> Result<semantic_vocabulary::StructuralCaseSubject, Self::Error> {
         let actual = self.actual(subject.root(), subject.path())?;
-        if matches!(carrier, semantic_vocabulary::ClauseCarrier::Scalar(_)) {
-            // A scalar Input names borrowed storage. A copy may share its
+        if matches!(
+            carrier,
+            semantic_vocabulary::ClauseCarrier::BorrowedScalar(_)
+        ) {
+            // A copy of borrowed storage may share its
             // current value without being the location supplied to the call.
             return exact_subject(&actual);
         }
