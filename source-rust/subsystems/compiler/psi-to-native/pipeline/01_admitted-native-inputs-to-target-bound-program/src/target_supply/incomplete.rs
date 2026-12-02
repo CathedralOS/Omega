@@ -43,13 +43,26 @@ impl MissingTargetSupplies {
                 .map(|_| ())
                 .map_err(refuse);
         }
-        let entry = module.program_entry_contract(target).map_err(refuse)?.entry;
-        let root = scalar
-            .proof_scope
-            .callable_declaration(terminal_psi::TargetMachineCallable::Machine(entry))
-            .ok_or_else(|| refuse("the Build row's entry has no checked declaration".to_owned()))?;
+        let entries: Vec<semantic_vocabulary::MachineId> =
+            match module.program_entry_contract(target) {
+                Ok(contract) => vec![contract.entry],
+                Err(_) if module.interfaces.program_entry_contracts.is_empty() => {
+                    module.machines.iter().map(|machine| machine.id).collect()
+                }
+                Err(reason) => return Err(refuse(reason)),
+            };
+        let mut roots = Vec::with_capacity(entries.len());
+        for entry in entries {
+            let root = scalar
+                .proof_scope
+                .callable_declaration(terminal_psi::TargetMachineCallable::Machine(entry))
+                .ok_or_else(|| {
+                    refuse("the Build row's entry has no checked declaration".to_owned())
+                })?;
+            roots.push(root);
+        }
         // Scalar completion adds the admitted providers to this entry's proof scope.
-        proposal.application_roots = Some(vec![root]);
+        proposal.application_roots = Some(roots);
         native_scalar_inputs::complete(
             &self.artifact,
             target,

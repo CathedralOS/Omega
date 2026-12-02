@@ -108,7 +108,14 @@ impl FoldedEntryReach {
         has_applications: bool,
     ) -> Result<Self, String> {
         let module = artifact.module();
-        let root = module.program_entry_contract(target)?.entry;
+        let roots: Vec<semantic_vocabulary::MachineId> = match module.program_entry_contract(target)
+        {
+            Ok(contract) => vec![contract.entry],
+            Err(_) if module.interfaces.program_entry_contracts.is_empty() => {
+                module.machines.iter().map(|machine| machine.id).collect()
+            }
+            Err(reason) => return Err(reason),
+        };
         let mut selected = Vec::new();
         let mut reached = Default::default();
         if !module.scalars.scalar_applications.declarations().is_empty() {
@@ -119,7 +126,7 @@ impl FoldedEntryReach {
             selected.sort_unstable();
             selected.dedup();
             reached =
-                scalar_boundaries(analyses.map_err(Clone::clone)?, target, &[root], &selected)?;
+                scalar_boundaries(analyses.map_err(Clone::clone)?, target, &roots, &selected)?;
         }
         Ok(Self {
             program: artifact.identity(),

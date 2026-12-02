@@ -30,6 +30,11 @@ pub(crate) fn image_request(
     proposal: &TerminalNativeRealizationProposal,
 ) -> Result<ExecutableImageEmissionRequest, Vec<Diagnostic>> {
     let application = proposal.application();
+    if let Some(shared) = application.foreign_shared_library.as_ref() {
+        return Ok(ExecutableImageEmissionRequest::foreign_shared_library(
+            shared.clone(),
+        ));
+    }
     let mut image = ExecutableImageEmissionRequest::direct(application.subsystem);
     image
         .settle_application_metadata(

@@ -11,6 +11,10 @@ pub enum NativeRootNomination<'input> {
         bind_physical_adapter: bool,
     },
     Component(&'input psi_provider_selections::AdmittedComponentProvider),
+    SharedLibrary {
+        entry: semantic_vocabulary::MachineId,
+        extra_roots: Vec<semantic_vocabulary::MachineId>,
+    },
 }
 
 pub struct TerminalNativeProposalRequest<'input> {
@@ -85,6 +89,13 @@ impl super::RetainedTerminalArtifact {
                     target_bound_program::NativeRoot::Component {
                         target: target_profile,
                         export: export.clone(),
+                    }
+                }
+                NativeRootNomination::SharedLibrary { entry, extra_roots } => {
+                    target_bound_program::NativeRoot::SharedLibrary {
+                        target: target_profile,
+                        entry,
+                        extra_roots,
                     }
                 }
             };

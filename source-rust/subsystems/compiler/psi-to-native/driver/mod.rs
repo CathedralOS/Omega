@@ -244,6 +244,16 @@ fn admit_realization<'execution>(
     let AdmittedNativeRealization {
         input, providers, ..
     } = &admitted;
+    if matches!(
+        proposal.scope_source().root(),
+        target_bound_program::NativeRoot::SharedLibrary { .. }
+    ) {
+        return Ok(AdmittedRealization {
+            admitted,
+            entry_settlement: None,
+            runtime_provisions: None,
+        });
+    }
     let entry = proposal
         .program_entry()
         .ok_or_else(|| {

@@ -40,7 +40,7 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 - **SAMPLE-CORPUS.** (covers **CANARY-CORPUS**, **SQUALR-HEADLESS**, **MACOS-APPLICATION-PUBLICATION**) Run the release programs, [Squalr](samples/apps/README.md) and [macOS application bundles](wiki/spec/build/macos_application.md) under the [release matrix](wiki/drafts/reference/rust_compiler_completion.md#release-matrix).
 
-- **FOREIGN-SHARED-LIBRARY-EXPORTS.** Complete end-to-end Terminal Psi root pinning, build-time `PrivateCallbackSlot` relocation emission for exported immutable `CLayout` / `LayoutStorage` records, and `omega build` native shared-library emission ([spec](wiki/spec/build/foreign_bindings.md#foreign-shared-library-exports)).
+- **FOREIGN-SHARED-LIBRARY-EXPORTS.** Wire build-time immutable `CLayout` / `LayoutStorage` data-symbol exports with `PrivateCallbackSlot` base-relocation emission for `BuildProduct::SharedLibrary` ([spec](wiki/spec/build/foreign_bindings.md#foreign-shared-library-exports)).
 
 ## Rust compiler release closure
 

@@ -18,6 +18,7 @@ pub fn derive_native_scope(
         profile: binding.profile(),
         artifact: binding.artifact(),
         entry: binding.entry(),
+        extra_roots: binding.extra_roots(),
         entry_call: binding
             .entry_call()
             .map(|call| (call.boundary(), call.entry())),
@@ -50,6 +51,7 @@ struct ScopeInputs<'a> {
     profile: target::TargetProfile,
     artifact: terminal_codec::TerminalArtifactView<'a>,
     entry: MachineId,
+    extra_roots: &'a [MachineId],
     entry_call: Option<(BoundaryMachineId, MachineId)>,
     adapters: &'a [SelectedProviderAdapter],
     callbacks: &'a [provider_correspondence::callbacks::TerminalCallbackOccurrenceProposal],
@@ -127,6 +129,7 @@ impl TargetReach {
             profile,
             artifact,
             entry,
+            extra_roots,
             entry_call,
             adapters: selected,
             callbacks,
@@ -204,7 +207,9 @@ impl TargetReach {
                 .push(position);
         }
         let mut visited = vec![false; module.machines.len()];
-        let mut pending = vec![entry];
+        let mut pending = Vec::with_capacity(1 + extra_roots.len());
+        pending.push(entry);
+        pending.extend_from_slice(extra_roots);
         let mut machines = Vec::new();
         let mut assembly_returns = Vec::new();
         while let Some(machine) = pending.pop() {

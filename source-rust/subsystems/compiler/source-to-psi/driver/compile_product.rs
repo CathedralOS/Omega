@@ -41,6 +41,7 @@ pub struct ProductPolicyInputs<'a> {
     pub declared: &'a [Arc<crate::declaration_selection::ProductDeclarationRequest>],
     pub executed: &'a [crate::declaration_selection::ExecutedProductSelection],
     pub native_bindings: &'a [crate::declaration_selection::ExecutedNativeBinding],
+    pub native_exports: &'a [crate::declaration_selection::ExecutedNativeExport],
     pub exclusions: &'a [crate::declaration_selection::ExecutedEnumExclusion],
 }
 
@@ -333,6 +334,7 @@ pub(crate) fn prepare_lower_and_check(
         declarations: admitted.declarations,
         exclusions: admitted.exclusions,
         native_supplies,
+        native_export_machines: admitted.native_export_machines,
         roots,
         default_provider_selections,
         source_defaults,
@@ -679,6 +681,7 @@ struct ProductSourcePass<'a, 'f> {
     declarations: crate::compile_product::declarations::AdmittedProductDeclarations,
     exclusions: Vec<build_model::behavior_exclusions::AuthoredBehaviorExclusion>,
     native_supplies: Vec<provider_choice_inputs::NativeBuildSupply>,
+    native_export_machines: Vec<symbols::SymbolHandle>,
     roots: ProductRoots,
     default_provider_selections: Vec<provider_choice_inputs::ProviderSelection>,
     source_defaults: Vec<provider_choice_inputs::TargetProviderDefaults>,

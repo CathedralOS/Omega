@@ -38,10 +38,15 @@ pub(super) fn prepare_program_image(
         planning.admission.providers.selected_provider_plans,
     )?
     .with_behavior_exclusion_receipt(behavior_exclusion_receipt);
+    let is_shared_library = matches!(
+        image_request,
+        target::ExecutableImageEmissionRequest::ForeignSharedLibrary(_)
+    );
     let emitted = emit_realization_object(
         bodies,
         entry_settlement.as_ref(),
         runtime_provisions,
+        is_shared_library,
         observation,
     )?;
     let physical_originals = emitted.physical_originals;

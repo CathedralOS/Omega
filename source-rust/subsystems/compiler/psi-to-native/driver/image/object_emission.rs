@@ -57,6 +57,7 @@ pub(crate) fn emit_realization_object(
             crate::driver::runtime::NativeForeignAdapterRequest,
         >,
     >,
+    is_shared_library: bool,
     observation: &crate::driver::observations::NativePipelineObservation,
 ) -> Result<EmittedRealizationObject, Vec<Diagnostic>> {
     let (target, prepared_callbacks) = PreparedCallbackBodies::from_roster(roster)?;
@@ -93,11 +94,12 @@ pub(crate) fn emit_realization_object(
     let physical = compile_body::prepare_physical_body(target, None, requirements, observation)
         .map_err(root_error)?;
     let private_bodies = prepared_callbacks.finish_physical()?;
-    let hosted_entry = if entry_planning::HostedProgramEntryRequest::is_needed(
-        &physical.stage.program().frame,
-        &physical.stage.facts().semantic.program,
-        program_entry.map(|entry| entry.source().target_slot().owner),
-    ) {
+    let hosted_entry = if !is_shared_library
+        && entry_planning::HostedProgramEntryRequest::is_needed(
+            &physical.stage.program().frame,
+            &physical.stage.facts().semantic.program,
+            program_entry.map(|entry| entry.source().target_slot().owner),
+        ) {
         let demand = super::body_resources::plan(&physical, &private_bodies)?;
         let program = &physical.stage.program().frame.instructions;
         let receiver = program_entry

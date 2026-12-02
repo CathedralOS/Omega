@@ -23,7 +23,7 @@ struct PublishedApplicationInputs<'a, Publisher> {
 }
 
 fn prepare_published_application<Publisher>(
-    inputs: PublishedApplicationInputs<'_, Publisher>,
+    mut inputs: PublishedApplicationInputs<'_, Publisher>,
 ) -> Result<(RetainedTerminalArtifact, TerminalAuthorityPermissionPolicy), Vec<Diagnostic>> {
     let refuse = |reason: String| {
         vec![
@@ -44,6 +44,74 @@ fn prepare_published_application<Publisher>(
     let profile = execution
         .target_profile()
         .ok_or_else(|| refuse("saved Psi native selection has no deployment target".into()))?;
+    if let Some(shared) = inputs.application.foreign_shared_library.as_mut() {
+        let provenance = publication.machine_provenance();
+        let mut export_machines = Vec::with_capacity(shared.exports.len());
+        let mut roots = Vec::with_capacity(shared.exports.len());
+        for export in &mut shared.exports {
+            let path = export.declaration_path.as_str();
+            let leaf = path.rsplit("::").next().unwrap_or(path);
+            let mut exact = Vec::new();
+            let mut by_leaf = Vec::new();
+            for machine in &module.machines {
+                let Some(name) = provenance.exact_name(machine.id) else {
+                    continue;
+                };
+                if name == path {
+                    exact.push(machine.id);
+                } else if !path.contains("::") && name.rsplit("::").next() == Some(leaf) {
+                    by_leaf.push(machine.id);
+                }
+            }
+            let candidates = if !exact.is_empty() { exact } else { by_leaf };
+            let [machine_id] = candidates.as_slice() else {
+                return Err(refuse(format!(
+                    "shared library export `{path}` did not resolve to one lowered machine for target `{}`",
+                    profile.target_name()
+                )));
+            };
+            export.machine_id = Some(machine_id.get());
+            if !export_machines.contains(machine_id) {
+                export_machines.push(*machine_id);
+            }
+            let root = module
+                .scalars
+                .scalar_applications
+                .proof_scope
+                .callable_declaration(terminal_psi::TargetMachineCallable::Machine(*machine_id))
+                .ok_or_else(|| {
+                    refuse(format!(
+                        "shared library export `{path}` lacks its checked declaration"
+                    ))
+                })?;
+            if !roots.contains(&root) {
+                roots.push(root);
+            }
+        }
+        let (&entry, rest) = export_machines.split_first().ok_or_else(|| {
+            refuse(format!(
+                "shared library declares no foreign exports for target `{}`",
+                profile.target_name()
+            ))
+        })?;
+        roots.sort_unstable();
+        roots.dedup();
+        return project_root(
+            execution,
+            artifact,
+            target_bound_proposal::NativeRootNomination::SharedLibrary {
+                entry,
+                extra_roots: rest.to_vec(),
+            },
+            roots,
+            NativeApplicationSettings {
+                application: inputs.application,
+                optimizations: inputs.optimizations,
+                x86_scalar_fma_provider: inputs.x86_scalar_fma_provider,
+            },
+            inputs.behavior_exclusions,
+        );
+    }
     let selection = PublishedNativeEntry::for_program(artifact, execution)?;
     let requester = publication
         .entry_schema_custody(selection.schema_declaration())
