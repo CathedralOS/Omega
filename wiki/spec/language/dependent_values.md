@@ -115,11 +115,17 @@ for a particular specialization; there is no selection of a first possible case.
 If zero satisfies the default domain, the value is zero-constructible. Otherwise
 the type is gated: construction or checked qualification must establish the
 domain before observation. A literal without `..` supplies every runtime field.
-With [explicit omission](data_and_literals.md#explicit-field-omission), it
-supplies every field whose zero value would violate its obligations and proves
-the complete coupling. Zero-initializable storage does not implicitly authorize
-source-literal omission. Establishment is monotone as observed: later mutation may temporarily open an invariant window, but no
-consumption sees the value outside its required domain.
+With [explicit omission](data_and_literals.md#explicit-field-omission), an
+immediately consumed or immutable literal supplies every field whose zero value
+would violate its obligations and proves the complete coupling; initializing a
+`let mutable` local or mutable place with `..` instead zero-initializes fields
+that have a zero representation (opening an invariant window where zero violates
+`requires`) and leaves non-zeroable omitted fields as uninitialized ownership
+holes until later writes close them before observation. Zero-initializable
+storage does not implicitly authorize source-literal omission. Establishment is
+monotone as observed: initial `let mutable` omission or later mutation may
+temporarily open an invariant window, but no consumption sees the value outside
+its required domain.
 
 Generic bodies prove establishment from their declared contracts and available
 flow facts. They may use proved zero-validity, but cannot rely on a later
@@ -254,8 +260,10 @@ machine, not a new quantifier or an unchecked decomposition rule.
 
 An invariant window is compiler-derived proof debt, not a source `relax` mode,
 runtime poison flag, or mutable truth bit.
-[Exclusive storage recasts](../layouts/recasts.md#deferred-establishment-on-exclusive-storage-casts)
-may open initial target-establishment debt before a valid target value exists.
+[Exclusive storage recasts](../layouts/recasts.md#deferred-establishment-on-exclusive-storage-casts),
+locals declared before initialization, and `let mutable` bindings initialized
+with [`..` omission](data_and_literals.md#explicit-field-omission) may open
+initial target-establishment debt before a valid target value exists.
 Geometry, authority and custody are immediate requirements; target-shaped storage
 is not a valid value merely because a cast names its type. Field initialization
 and checked evidence must establish the whole before ordinary typed consumption.
