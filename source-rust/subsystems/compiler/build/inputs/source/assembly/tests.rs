@@ -94,7 +94,10 @@ fn collection_catalog_keeps_its_build_product_and_query_source_cohorts() {
     }
     let product_source =
         collection_source(&product.parsed, source_provenance::DependencyScope::Product);
+    let product_build_source =
+        collection_source(&product.parsed, source_provenance::DependencyScope::Build);
     assert_ne!(build_source, product_source);
+    assert_ne!(product_build_source, product_source);
     // An exact immutable dependency may retain its Product coordinate;
     // it is the authored consumer occurrence that each assembly renews.
     assert_eq!(query_source, product_source);

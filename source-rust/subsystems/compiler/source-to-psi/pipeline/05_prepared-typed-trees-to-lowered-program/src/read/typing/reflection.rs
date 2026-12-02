@@ -389,7 +389,6 @@ impl Program<'_> {
                 reference,
                 &[],
             ) {
-            self.value_type(machine, reference)?;
             Vec::new()
         } else {
             let graph = construct_semantic_schema_graph_for_type(
@@ -409,6 +408,10 @@ impl Program<'_> {
             })?;
             graph.runtime_image()
         };
+        // Describing and forming this type select the same actual application.
+        // This constructs no inhabitant and establishes no domain or layout
+        // permission.
+        self.value_type(machine, reference)?;
         let (_, entry) = self.declaration(machine, query)?;
         let result_type = entry.return_type;
         let result = self

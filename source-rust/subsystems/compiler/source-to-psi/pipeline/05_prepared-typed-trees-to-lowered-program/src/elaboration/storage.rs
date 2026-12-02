@@ -97,6 +97,47 @@ pub(super) fn finish_storage(
         },
     )?;
     if !unsupported.is_empty() {
+        // Before reporting a storage-planning unsupported fallback (such as
+        // component cleanup on an opened qualified root), check whether the
+        // lowered module already violates a structural qualification or access
+        // policy rule so an illegal access is reported as a Violation rather
+        // than masked as `not supported yet`.
+        if let Err(error) = terminal_semantics::structural_qualifications::validate_shape(module)
+            && let Some(violation) = error.violation
+        {
+            use terminal_semantics::structural_qualifications::QualificationViolation;
+            let (machine, concerns, source_span) = match violation {
+                QualificationViolation::Operation { machine, operation } => (
+                    machine,
+                    Construct::Operation(operation),
+                    sources
+                        .get(machine)
+                        .and_then(|source| source.operations.get(operation))
+                        .and_then(|origin| origin.span()),
+                ),
+                QualificationViolation::Block { machine, block } => {
+                    (machine, Construct::Block(block), None)
+                }
+                QualificationViolation::Establishment(denied) => (
+                    denied.machine,
+                    Construct::Edge(denied.edge),
+                    sources
+                        .get(denied.machine)
+                        .and_then(|source| source.edges.get(denied.edge))
+                        .and_then(|origin| origin.span()),
+                ),
+                QualificationViolation::Conservation { machine, .. } => {
+                    (machine, Construct::Machine, None)
+                }
+            };
+            return Err(Refusal {
+                reason: RefusalReason::Violation,
+                site: terminal_check_tables::RefusalSite::Machine(machine, concerns),
+                source_span,
+                detail: error.detail.to_owned(),
+                obligation: None,
+            });
+        }
         let first = unsupported.remove(0);
         further.append(&mut unsupported);
         return Err(first);
