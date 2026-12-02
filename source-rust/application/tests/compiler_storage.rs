@@ -27,10 +27,10 @@ machine build(builder: @mutable BuildPlan) {
             (
                 "app/main.omg",
                 r#"use {kit}/math.omg as lib;
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition |lib|::answer() == 7 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }"#,
             ),
             (

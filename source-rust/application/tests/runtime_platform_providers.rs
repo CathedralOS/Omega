@@ -355,8 +355,7 @@ FirmwareBoot satisfies |firmware|::UefiPhysicalEntry {
         system_table: @|firmware|::EfiSystemTable
     ) -> |firmware|::EfiStatus
     reaches |boot|::UefiBootServices
-    invokes |memory|::ProgramStorageEntry
-    crashes none {
+    invokes |memory|::ProgramStorageEntry {
         |firmware|::EfiStatus { code: 0u64 }
     }
 }

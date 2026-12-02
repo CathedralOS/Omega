@@ -108,7 +108,7 @@ machine uncovered_crash(code: u32) -> u32
 
 pub const WRONG_GUARD_CRASH: &str = r"data Counter { value: u32; }
 machine wrong_guard_crash(code: u32) -> u32
-crashes Trap code == 1
+crashes? Trap code == 1
 {
     let seen: u32 = match code {
         0 -> { let made: Counter = Counter { value: 3 }; crash Trap; },
