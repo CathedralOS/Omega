@@ -978,3 +978,39 @@ ensures result < 10 {{
         "unqualified payload must not prove the bounded guarantee: {negative:?}"
     );
 }
+
+#[test]
+fn a_dispatch_instantiates_the_sum_predicate_on_its_bound_payloads() {
+    let source = r#"
+data Interval [copy]
+    requires (self in Interval::Empty) || ((self in Interval::Point) && (self.lo == self.hi))
+{
+    case Empty;
+    case Point(lo: u64, hi: u64);
+}
+machine build_entry(interval: Interval) -> u64 {
+    transition interval {
+        Interval::Point { lo, hi } -> width(lo, hi),
+        Interval::Empty -> zero(),
+    }
+    machine width(lo: u64, hi: u64) -> u64 { hi - lo }
+    machine zero() -> u64 { 0 }
+}
+"#;
+    let positive = judge_build(source).unwrap();
+    let RouteVerdict::Accepted(accepted) = positive else {
+        panic!("{positive:?}");
+    };
+    accepted.publish_invocation().unwrap();
+
+    let negative = judge_build(&source.replace(" && (self.lo == self.hi)", "")).unwrap();
+    let RouteVerdict::Rejected { unproved, .. } = &negative else {
+        panic!("{negative:?}");
+    };
+    assert!(
+        unproved.iter().any(|row| row.statement.contains(
+            "exact arithmetic in machine `width` state `entry` return value may overflow `u64`"
+        )),
+        "{negative:?}"
+    );
+}
