@@ -228,7 +228,7 @@ machine main() crashes? Trap {
         false -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 "#,
     );

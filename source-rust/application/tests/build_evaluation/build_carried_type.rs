@@ -50,7 +50,7 @@ machine build(builder: @mutable BuildPlan) {
                    machine main() crashes? Trap {{
                        transition {observation} == 41u32 {{ true -> done(), _ -> wrong() }}
                        machine done() {{}}
-                       machine wrong() {{ crash Trap; }}
+                       machine wrong() crashes Trap {{ crash Trap; }}
                    }}"#
         );
         project::write(&root, &[("main.omg", &main)]);
