@@ -108,3 +108,20 @@ fn generated_extension_appends_locals_without_rebinding_lexical_children() {
         assert!(candidate.is_generated_extension_of(&base));
     }
 }
+
+#[test]
+fn an_extension_that_resupplies_a_bound_file_alias_keeps_one_row() {
+    // A resolution pass that completes a type equation runs again over the same
+    // sources and re-supplies its loader roster. A second equal `|lib|` row
+    // would make every `|lib|::Name` lookup ambiguous.
+    let row = crate::source_symbols::SourceScopedTopLevelBinding::file_import(
+        source_text::SourceId(0),
+        source_text::SourceId(1),
+        "lib",
+    );
+    let once = super::main_entry_symbols()
+        .begin_extension(None, vec![row.clone()])
+        .finish();
+    let twice = once.clone().begin_extension(None, vec![row]).finish();
+    assert_eq!(twice, once);
+}
