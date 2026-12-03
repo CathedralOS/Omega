@@ -1204,9 +1204,15 @@ impl Replay<'_> {
                         _ => projection.path.as_slice(),
                     };
                     let mut backing =
-                        descriptor_contents_query(self.types, source, root_type, path, None)?;
+                        crate::descriptors::descriptor_results::contents::descriptor_contents_query_indexed(
+                            &self.type_index,
+                            source,
+                            root_type,
+                            path,
+                            None,
+                        )?;
                     backing.steps.extend(steps);
-                    backing.validate(self.types, root_type)?;
+                    backing.validate_indexed(&self.type_index, root_type)?;
                     return self.contents_targets_at(
                         machine,
                         state,

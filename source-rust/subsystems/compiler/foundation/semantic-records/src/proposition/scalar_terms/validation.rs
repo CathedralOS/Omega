@@ -5,8 +5,55 @@ use super::{
 };
 use crate::proposition::{IntegerType, PropositionError};
 
+const INLINE_VALIDATE_DEPTH: u8 = 32;
+
 impl ScalarTerm {
+    #[inline]
     pub fn validate(&self) -> Result<(), PropositionError> {
+        self.validate_bounded(INLINE_VALIDATE_DEPTH)
+    }
+
+    fn validate_bounded(&self, depth: u8) -> Result<(), PropositionError> {
+        if depth == 0 {
+            return self.validate_iterative();
+        }
+        match self {
+            Self::Application { .. }
+            | Self::IeeeFloatLiteral(_)
+            | Self::Value { .. }
+            | Self::BooleanField { .. }
+            | Self::IntegerField { .. }
+            | Self::IeeeFloatField { .. }
+            | Self::ViewExtent { .. }
+            | Self::Boolean(_)
+            | Self::Integer { .. }
+            | Self::ByteSequencePredicate { .. }
+            | Self::WideInteger { .. } => {}
+            Self::DeclarationApplication { arguments, .. } => {
+                for argument in arguments {
+                    argument.validate_bounded(depth - 1)?;
+                }
+            }
+            Self::StructuralRead { path, .. } => {
+                for segment in path {
+                    if let super::ScalarReadProjection::Index(index) = segment {
+                        index.validate_bounded(depth - 1)?;
+                    }
+                }
+            }
+            crate::scalar_term_unary_operand!(operand) => {
+                operand.validate_bounded(depth - 1)?;
+            }
+            crate::scalar_term_binary_operands!(left, right) => {
+                left.validate_bounded(depth - 1)?;
+                right.validate_bounded(depth - 1)?;
+            }
+        }
+        self.validate_after_operands()
+    }
+
+    #[cold]
+    fn validate_iterative(&self) -> Result<(), PropositionError> {
         // A term without operands is finalized as soon as it is visited,
         // so a value or literal validates without allocating a stack.
         let mut pending = Vec::new();
