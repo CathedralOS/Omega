@@ -277,7 +277,7 @@ fn entry_wait(
         bindings,
         memory,
         &arguments,
-        |index| bindings.fact(&machine.parameters.get(index)?.id).copied(),
+        |index| Some(machine.parameters.get(index)?.id),
         requirements,
         scope,
     )
@@ -397,7 +397,7 @@ fn advance<'m>(
                     &frame.bindings,
                     memory,
                     structural_arguments,
-                    |index| frame.bindings.fact(arguments.get(index)?).copied(),
+                    |index| arguments.get(index).copied(),
                     requirements,
                     scope,
                 )
@@ -431,7 +431,7 @@ fn advance<'m>(
                         memory,
                         &frame.bindings,
                         structural_arguments,
-                        |index| frame.bindings.fact(arguments.get(index)?).copied(),
+                        |index| arguments.get(index).copied(),
                         requirements,
                         scope,
                     );
