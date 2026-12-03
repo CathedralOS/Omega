@@ -446,13 +446,23 @@ pub(super) fn propagate_edge(
             places.remove(&formal.place);
         }
     }
-    let mut changed = if reachable[succ_idx] {
-        join_places(&mut block_places[succ_idx], &incoming, edge)
-    } else {
-        reachable[succ_idx] = true;
-        block_places[succ_idx] = incoming.into_owned();
-        true
-    };
+    let mut changed =
+        if reachable[succ_idx] && !edge.loop_header && edge.previous == [edge.incoming] {
+            // Revisiting the only incoming edge replaces that edge's earlier result.
+            // Treating the two visits as separate arms loses the choice made upstream.
+            if block_places[succ_idx].entries().eq(incoming.entries()) {
+                false
+            } else {
+                block_places[succ_idx] = incoming.into_owned();
+                true
+            }
+        } else if reachable[succ_idx] {
+            join_places(&mut block_places[succ_idx], &incoming, edge)
+        } else {
+            reachable[succ_idx] = true;
+            block_places[succ_idx] = incoming.into_owned();
+            true
+        };
     if union_held(&mut block_held[succ_idx], edge_held) {
         changed = true;
     }

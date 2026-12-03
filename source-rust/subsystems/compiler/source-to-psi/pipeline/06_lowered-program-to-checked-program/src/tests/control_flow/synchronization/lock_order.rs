@@ -259,7 +259,8 @@ use {omega}/language/core/task.omg;
 use {omega}/language/core/never.omg;
 
 data Lock { word: AtomicU32; }
-data Pair { first: Lock; second: Lock; }
+data Pair { first: Lock; second: Lock; third: Lock; choice: bool; }
+data Locks<'s> { first: @'s Lock; second: @'s Lock; }
 data PairRef<'s> { pair: @'s Pair; }
 
 machine acquire(lock: @Lock) reaches none terminates? {
@@ -276,10 +277,22 @@ machine release(lock: @Lock) reaches none terminates? {
 }
 
 machine worker_ab<'s>(arg: PairRef<'s>) -> u8 reaches none terminates? {
-    acquire(@arg.pair.first);
-    acquire(@arg.pair.second);
-    release(@arg.pair.second);
-    release(@arg.pair.first);
+    let choose: bool = arg.pair.choice;
+    let a: @Lock = @arg.pair.first;
+    let b: @Lock = @arg.pair.second;
+    let c: @Lock = @arg.pair.third;
+    let selected: Locks<'s> = match choose {
+        true -> Locks { first: a, second: b },
+        _ -> Locks { first: b, second: c },
+    };
+    take_pair(move selected)
+}
+
+machine take_pair<'s>(locks: Locks<'s>) -> u8 reaches none terminates? {
+    acquire(locks.first);
+    acquire(locks.second);
+    release(locks.second);
+    release(locks.first);
     0u8
 }
 
