@@ -267,9 +267,8 @@ machine OmegaScalarCompiler::decode_entry_predicate(
     }
     machine unsupported() { self.record_incomplete(4, self.diagnostic_offset); return 0; }
 }
-// Actual arguments must preserve every fact used to prove this arrival. A
-// call in the selected condition may already have run. Discard its Boolean
-// evidence; each entry-bound proof still checks the writes recorded so far.
+// A sibling argument can call another machine before arrival. Only facts about
+// immutable integers and literals survive such an evaluation unconditionally.
 machine OmegaScalarCompiler::check_call_bounds(
     @mutable self, source: @[u8], state_index: i32, before: i32,
     first_argument: i32, count: i32, target: i32, guard: i32, truth: i32
@@ -278,21 +277,32 @@ machine OmegaScalarCompiler::check_call_bounds(
     machine arguments() {
         transition self.pure_arguments(first_argument, count) {
             1 -> condition()
-            _ -> unsupported()
+            _ -> return self.prove_call_bounds(source, state_index, before, first_argument, count, target, -1, 0, 1)
         }
     }
     machine condition() {
         transition (guard >= 0) && (self.pure_value(guard) == 0) {
-            true -> return self.prove_call_bounds(source, state_index, before, first_argument, count, target, -1, 0)
-            _ -> return self.prove_call_bounds(source, state_index, before, first_argument, count, target, guard, truth)
+            true -> return self.prove_call_bounds(source, state_index, before, first_argument, count, target, -1, 0, 0)
+            _ -> return self.prove_call_bounds(source, state_index, before, first_argument, count, target, guard, truth, 0)
         }
     }
-    machine unsupported() { self.record_incomplete(4, self.diagnostic_offset); return 0; }
+}
+
+machine OmegaScalarCompiler::stable_bound_argument(@mutable self, state: i32, expression: i32) -> i32 {
+    transition self.value_kinds[expression] {
+        OmegaCheckedValueKind::Literal -> return 1
+        OmegaCheckedValueKind::WideLiteral -> return 1
+        OmegaCheckedValueKind::NegativeI32Literal -> return 1
+        OmegaCheckedValueKind::Place -> return (self.place_fields[expression] < 0) &&
+            (self.place_offsets[expression] == 0) && (self.place_indirect[expression] == 0) &&
+            (self.immutable_integer_cell(state, self.place_roots[expression], self.place_types[expression]) == 1)
+        _ -> return 0
+    }
 }
 
 machine OmegaScalarCompiler::prove_call_bounds(
     @mutable self, source: @[u8], state_index: i32, before: i32,
-    first_argument: i32, count: i32, target: i32, guard: i32, truth: i32
+    first_argument: i32, count: i32, target: i32, guard: i32, truth: i32, stable_only: i32
 ) -> i32 {
     transition true { true -> requirement(0) }
     machine requirement(index: i32) {
@@ -309,6 +319,12 @@ machine OmegaScalarCompiler::prove_call_bounds(
         }
     }
     machine argument(index: i32, bound: OmegaEntryBound, argument: i32) {
+        transition (stable_only == 0) || (self.stable_bound_argument(state_index, argument) == 1) {
+            true -> prove(index, bound, argument)
+            _ -> unsupported()
+        }
+    }
+    machine prove(index: i32, bound: OmegaEntryBound, argument: i32) {
         transition bound.kind {
             OmegaEntryBoundKind::Interval -> scalar_or_reference(index, bound, argument)
             OmegaEntryBoundKind::UnsignedCeiling -> upper(index, bound, argument)
@@ -319,7 +335,8 @@ machine OmegaScalarCompiler::prove_call_bounds(
     }
     machine sum(index: i32, bound: OmegaEntryBound, argument: i32) {
         let other: i32 = bound.right - self.state_first_parameter(target);
-        transition (other >= 0) && (other < count) {
+        transition (other >= 0) && (other < count) &&
+            ((stable_only == 0) || (self.stable_bound_argument(state_index, self.parser.call_arguments[first_argument + other]) == 1)) {
             true -> proved_order(index, self.prove_sum_ceiling(source, state_index, before, argument,
                 self.parser.call_arguments[first_argument + other], bound.maximum, guard, truth))
             _ -> unsupported()
@@ -349,7 +366,8 @@ machine OmegaScalarCompiler::prove_call_bounds(
     }
     machine pair(index: i32, bound: OmegaEntryBound, argument: i32, strict: i32) {
         let offset: i32 = bound.right - self.state_first_parameter(target);
-        transition (offset >= 0) && (offset < count) {
+        transition (offset >= 0) && (offset < count) &&
+            ((stable_only == 0) || (self.stable_bound_argument(state_index, self.parser.call_arguments[first_argument + offset]) == 1)) {
             true -> order(index, argument, self.parser.call_arguments[first_argument + offset], bound.right_offset, strict)
             _ -> unsupported()
         }
