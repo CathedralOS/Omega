@@ -188,42 +188,6 @@ pub(crate) fn validate_catalog_type_shape(
                             let start = u128::from(offset) * 8;
                             destinations.push((start, start + u128::from(extent) * 8));
                         }
-                        if let Some(stored) = field_storage.stored_scalar() {
-                            let logical = field
-                                .field_type
-                                .scalar_type()
-                                .or_else(|| {
-                                    let identity = field.field_type.as_structural()?;
-                                    let StructuralTypeShape::PrimitiveScalar(scalar) =
-                                        terminal_psi::find_structural_type(
-                                            module.structural_types,
-                                            identity,
-                                        )?
-                                        .shape
-                                    else {
-                                        return None;
-                                    };
-                                    Some(scalar)
-                                })
-                                .ok_or(CodecError::MalformedStructuralFoundation(
-                                    "encoded field requires a scalar referent",
-                                ))?;
-                            let width = terminal_semantics::reference_storage_byte_width(stored)
-                                .ok_or(CodecError::MalformedStructuralFoundation(
-                                    "encoded field has no byte-aligned scalar footprint",
-                                ))?;
-                            if !terminal_semantics::reference_storage_view_is_compatible(
-                                stored, logical,
-                            ) || field_storage
-                                .byte_offset()
-                                .and_then(|offset| offset.checked_add(u64::from(width)))
-                                .is_none_or(|end| end > record.byte_size)
-                            {
-                                return malformed(
-                                    "encoded field footprint or interpretation is incompatible",
-                                );
-                            }
-                        }
                     }
                     _ => {}
                 }

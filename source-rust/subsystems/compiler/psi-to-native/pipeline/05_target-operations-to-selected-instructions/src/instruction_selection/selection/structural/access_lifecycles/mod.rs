@@ -705,9 +705,7 @@ impl ScalarImageCodec {
         bits: VirtualRegisterId,
     ) -> Result<(), SelectedInstructionError> {
         match self {
-            Self::Bytes {
-                byte_offset, width, ..
-            } => fragmented_scalar::store_container(
+            Self::Bytes { byte_offset, width } => fragmented_scalar::store_container(
                 builder,
                 row,
                 home.place,
