@@ -10,7 +10,7 @@
 ### 1.1 Layout Plans (`wiki/spec/layouts/plans.md`)
 - **Library-authored representation families (`#policy-evaluation-and-schema`, `#representation-applications`):** `data` declarations define semantic structure only, never an ambient storage layout. There is no `[packed]` attribute, `#[repr(...)]`, or `data T in Policy`. Explicit fixed storage uses `LayoutStorage<T, Policy>` where `Policy` is an explicitly named implementation of `FixedLayout<T>` (`machine plan(schema: Schema, target: LayoutTarget) -> LayoutPlan reaches none terminates;`). Library families expose transparent generic aliases (e.g., `public data CLayout<T> = LayoutStorage<T, CAbiPolicy<T>>;`, `public data PackedLayout<T> = LayoutStorage<T, PackedPolicy<T>>;`).
 - **Home-layout realization (`#home-layout-realization`):** Default storage may pack fields or eliminate tags/storage while preserving all semantics, layout queries, recasts, and ABI commitments.
-- **Closed placement vocabulary (`#placement-vocabulary`):** `FieldPlan` variants are `At(offset)`, `IntegerAt(offset, stored_width, Signed|Unsigned)`, `Bits(container, container_width, destination_lsb, source_lsb, width)`, `Varint(tag)`, and `LengthPrefixed(tag)`. Entries use compiler-issued schema field keys; `Bits` fragments must tile the field's exact representation width.
+- **Closed placement vocabulary (`#placement-vocabulary`):** `FieldPlan` variants are `At(offset)`, `Bits(container, container_width, destination_lsb, source_lsb, width)`, `Varint(tag)`, and `LengthPrefixed(tag)`. Entries use compiler-issued schema field keys. A whole integer field uses its declared width and signedness. Narrowing requires a checked integer conversion. `Bits` fragments must tile the field's exact representation width.
 - **Validation & demand-driven formation (`#validation-and-identity`, `#layout-demand-and-validation`):** Validate field coverage, bounded sizes/offsets/alignments, non-overlapping non-overlay destinations, exact bit-fragment tiling, and acyclicity on demand. Optional stable `#N` field/case identities and `retired #N;` are all-or-nothing per scope.
 - **Queries (`#size-and-alignment-queries`):** `size_of::<T>()` and `align_of::<T>()` return `u64` for the selected target and validated layout (including padding; erased fields contribute 0 bytes; reject dynamic or proof-only types). `align_of(value)` observes live storage location alignment.
 
@@ -67,7 +67,6 @@
 
   public const FPLAN_NONE: u8         = 0;
   public const FPLAN_AT: u8           = 1; // At(offset)
-  public const FPLAN_INT_AT: u8       = 2; // IntegerAt(offset, stored_width, Signed=1/Unsigned=0)
   public const FPLAN_BITS: u8         = 3; // Bits(container, container_width, dst_lsb, src_lsb, width)
   public const FPLAN_VARINT: u8       = 4; // Varint(tag)
   public const FPLAN_LEN_PREFIXED: u8 = 5; // LengthPrefixed(tag)
@@ -86,9 +85,9 @@
       entry_count: u16;             // <= 255
       entry_field_key: [u16; 256];  // 0-based schema field index
       entry_kind: [u8; 256];        // FPLAN_*
-      entry_offset: [u64; 256];     // Byte offset (At/IntegerAt) or container offset (Bits)
-      entry_width: [u16; 256];      // stored_width (IntegerAt) or bit width (Bits)
-      entry_aux: [u64; 256];        // Bits: (container_w<<32)|(dst_lsb<<16)|src_lsb; IntAt: signed; Wire: tag
+      entry_offset: [u64; 256];     // Byte offset (At) or container offset (Bits)
+      entry_width: [u16; 256];      // Fragment width (Bits)
+      entry_aux: [u64; 256];        // Packed container width and bit offsets (Bits), or wire tag
   }
   ```
 
@@ -122,7 +121,7 @@ public const CHK_RECAST_PADDING: u8       = 72; // Source lacks TYF_NO_PADDING (
 public const CHK_RECAST_INVALID_BITS: u8  = 73; // Target/source lacks TYF_ALL_BITS_VALID (bool, sum, borrow, or domain/invariant conflict)
 public const CHK_RECAST_AUTHORITY: u8     = 74; // Access widening, atomic/external bypass, stripped domain policy, or unfinished window
 public const CHK_BYTE_VIEW_BOUNDS: u8     = 75; // Unproved offset + width <= len, start <= end <= len, or (end - start) % stride == 0
-public const CHK_WIRE_DECODE_TOTALITY: u8 = 76; // Narrowing IntegerAt write or non-total wire decode without proved fit / DecodeResult
+public const CHK_WIRE_DECODE_TOTALITY: u8 = 76; // Wire decode without a proof of totality or a DecodeResult
 ```
 
 ---
@@ -148,7 +147,7 @@ public const CHK_WIRE_DECODE_TOTALITY: u8 = 76; // Narrowing IntegerAt write or 
 1. **Layout queries:** Lower `size_of::<T>()` and `align_of::<T>()` to `OP_CONST_INT(TY_U64, prog.types[ty].byte_size / align)` (reject dynamic or unvalidated plans with `CHK_LAYOUT_PLAN_INVALID`). Lower `align_of(expr)` to `OP_ALIGN_OF_LOC`.
 2. **Recasts:** Lower `@x as @Target` / `@mutable x as @mutable Target` to `OP_RECAST`, setting `RECAST_FLAG_ARR_TO_SLICE` (`@[T; N] -> @[T]`), `RECAST_FLAG_SLICE_TO_ARR` (`@[T] -> @[T; N]`), or `RECAST_FLAG_DEFERRED` (when exclusive recast targets a type requiring field-wise establishment).
 3. **Byte views:** Lower `@arr as @[u8]`, `@mutable arr as @mutable [u8]`, `@rec as @[u8]`, and `EstablishElementView` / `RepresentationBytes` to `OP_BYTE_VIEW_EST` (allocating a 16-byte slice header `Place`; pushing `[start_val, end_val]` to `ir.call_args[]` for `BV_REPR_BYTES`).
-4. **Wire codecs & bitfields:** Lower fixed-endian wire helpers (`read_{u,i}{16,32,64}_{le,be}`, `write_{u,i}{16,32,64}_{le,be}`) to `OP_WIRE_LOAD` / `OP_WIRE_STORE` with `BYTE_ORDER_LE` / `BYTE_ORDER_BE`. Lower `LayoutStorage` field accesses through `LayoutPlanTable.entry_offset` (`FPLAN_AT` / `FPLAN_INT_AT`) or `OP_BITS_EXTRACT` / `OP_BITS_INSERT` (`FPLAN_BITS`).
+4. **Wire codecs & bitfields:** Lower fixed-endian wire helpers (`read_{u,i}{16,32,64}_{le,be}`, `write_{u,i}{16,32,64}_{le,be}`) to `OP_WIRE_LOAD` / `OP_WIRE_STORE` with `BYTE_ORDER_LE` / `BYTE_ORDER_BE`. Lower `LayoutStorage` field accesses through `LayoutPlanTable.entry_offset` (`FPLAN_AT`, using the declared field type) or `OP_BITS_EXTRACT` / `OP_BITS_INSERT` (`FPLAN_BITS`).
 
 ### 3.4 `pass3_check/check.omg`
 1. **`check_recast_inst` (`OP_RECAST`):**
@@ -171,7 +170,7 @@ public const CHK_WIRE_DECODE_TOTALITY: u8 = 76; // Narrowing IntegerAt write or 
    - Require dominating `OP_SLICE_LEN` on the identical byte-view place (`len_val = cs.slice_len_val[slot] > 0`).
    - Prove `offset_lo_neg == 0` AND `width <= len_lo` AND `offset_hi <= len_lo - width` (or relational `offset + width <= len`) -> else `CHK_BYTE_VIEW_BOUNDS`.
    - For `OP_WIRE_STORE`, require `ACCESS_MUT` and no conflicting loans (`CHK_BORROW_CONFLICT`).
-   - For `FPLAN_INT_AT` writes, prove value interval fits `[min(stored_width), max(stored_width)]` -> else `CHK_WIRE_DECODE_TOTALITY`.
+   - Use ordinary checked integer casts when converting to a narrower field type. A cast to `i8` needs proof that its operand is in the range −128 through 127.
 
 ### 3.5 `pass4_emit/emit.omg` (x86-64 Codegen)
 - **`OP_RECAST`:** Zero-copy 8-byte pointer copy (`mov rax, [rbp - src_off]; mov [rbp - dst_off], rax`). For `RECAST_FLAG_ARR_TO_SLICE`, store `(lea ptr, N)` into the 16-byte slice header; for `RECAST_FLAG_SLICE_TO_ARR`, copy only the 8-byte `ptr` word from `[rbp - slice_hdr_off]`.
@@ -209,7 +208,7 @@ public const CHK_WIRE_DECODE_TOTALITY: u8 = 76; // Narrowing IntegerAt write or 
 | **T6** | `recast`: access authority & mutable handback | `@mutable u32 as @mutable [u8; 4]`, write bytes, end loan, read `u32` | (a) `@u32 as @mutable u32` -> `CHK_RECAST_AUTHORITY`; (b) `@mutable bool as @mutable [u8; 1]` -> `CHK_RECAST_INVALID_BITS` |
 | **T7** | `byte_view`: shared read vs padding exposure | Establish `@[u8]` over `[u32; 4]` (16 bytes, `TYF_NO_PADDING`), read byte `15` | Establish `@[u8]` over `{ a: u8; b: u64; }` (7 padding bytes) -> `CHK_RECAST_PADDING` |
 | **T8** | `byte_view`: mutable write vs invalid bits / domain | Establish `@mutable [u8]` over `[u32; 2]`, write byte `0 = 0x7F`, observe updated `u32` | Establish `@mutable [u8]` over `[bool; 4]` or domain-qualified `Port in ValidPort` -> `CHK_RECAST_INVALID_BITS` |
-| **T9** | Wire codec: LE & BE `u16`/`u32`/`u64` + bounds | Encode `0x1234u16`, `0x12345678u32`, `0x0102030405060708u64` in BE (`rol ax, 8` / `bswap`) & LE, decode back with exact native/Psi agreement | Read `u32` at `offset = len - 2` (`offset + 4 > len`) -> `CHK_BYTE_VIEW_BOUNDS`; narrowing `IntegerAt` write without fit proof -> `CHK_WIRE_DECODE_TOTALITY` |
+| **T9** | Wire codec: LE & BE `u16`/`u32`/`u64` + bounds | Encode `0x1234u16`, `0x12345678u32`, `0x0102030405060708u64` in BE (`rol ax, 8` / `bswap`) & LE, decode back with exact native/Psi agreement | Read `u32` at `offset = len - 2` (`offset + 4 > len`) -> `CHK_BYTE_VIEW_BOUNDS`. A conversion of 200 to an `i8` field fails the integer cast check. |
 
 ---
 
