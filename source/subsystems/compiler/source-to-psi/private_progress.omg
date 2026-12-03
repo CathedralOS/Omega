@@ -334,26 +334,35 @@ machine path(b: @Bodies, did: u64, pc: u64, stack: @mutable Frames, mem: @mutabl
     }
     machine call(b: @Bodies, did: u64, pc: u64, op: |fir|::Inst, stack: @mutable Frames, mem: @mutable Memory, depth: u64) -> bool
     requires pc < 2048, depth < 12 terminates? {
-        transition op.arg0 > 0 && op.arg0 < 512 && b.entry[op.arg0] > 0 && op.imm == b.params[op.arg0] && op.imm < 128 && depth < 11 {
-            true -> invoke(b, did, pc, op, stack, mem, depth), _ -> fail(mem, UNPROVED, op.src_tok)
+        // When only a unit return follows, the caller has no more work. Keep its
+        // return address and run the callee in the same frame.
+        let tail: bool = did < 512 && pc < b.end[did] && pc < 2047 && b.code[pc + 1].op == |fir|::OP_RETURN && b.code[pc + 1].arg0 == 0;
+        let next: u64 = match tail { true -> depth, _ -> depth + 1 };
+        transition op.arg0 > 0 && op.arg0 < 512 && b.entry[op.arg0] > 0 && op.imm == b.params[op.arg0] && op.imm < 128 && next < 12 {
+            true -> invoke(b, did, pc, op, stack, mem, depth, next), _ -> fail(mem, UNPROVED, op.src_tok)
         }
     }
-    machine invoke(b: @Bodies, did: u64, pc: u64, op: |fir|::Inst, stack: @mutable Frames, mem: @mutable Memory, depth: u64) -> bool
-    requires pc < 2048, op.arg0 < 512, depth < 11 terminates? {
+    machine invoke(b: @Bodies, did: u64, pc: u64, op: |fir|::Inst, stack: @mutable Frames, mem: @mutable Memory, depth: u64, next: u64) -> bool
+    requires pc < 2048, op.arg0 < 512, depth < 12, next < 12 terminates? {
+        let entered: bool = enter(b, did, pc, op, stack, mem, depth, next);
+        transition entered { true -> path(b, op.arg0, b.entry[op.arg0], stack, mem, next), _ -> false }
+    }
+    machine enter(b: @Bodies, did: u64, pc: u64, op: |fir|::Inst, stack: @mutable Frames, mem: @mutable Memory, depth: u64, next: u64) -> bool
+    requires pc < 2048, depth < 12, next < 12 terminates? {
         let mutable child: Frame;
         child.at_entry = mem.changed;
         let bound: bool = bind_args(b, op, @stack.rows[depth], @mutable child, 0);
-        // Re-entering on the same arguments repeats the observed branch if no
-        // private cell changed during this activation. Its other branch returns.
+        // Compare the new arguments and observation before replacing the caller.
         let stuck: bool = bound && op.arg0 == did && stack.rows[depth].wait_branch && stack.rows[depth].at_entry == mem.changed
             && same_args(@stack.rows[depth], @child, 1, op.imm);
-        stack.rows[depth + 1] = child;
-        stack.caller[depth + 1] = did;
-        stack.resume[depth + 1] = pc + 1;
         transition {
             !bound -> fail(mem, UNPROVED, op.src_tok),
             stuck -> fail(mem, STUCK, op.src_tok),
-            _ -> path(b, op.arg0, b.entry[op.arg0], stack, mem, depth + 1)
+            _ -> {
+                stack.rows[next] = child;
+                match next != depth { true -> { stack.caller[next] = did; stack.resume[next] = pc + 1; }, _ -> {} };
+                true
+            }
         }
     }
 }

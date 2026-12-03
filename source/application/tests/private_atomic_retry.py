@@ -56,6 +56,18 @@ def main():
             conditional_release = f"match {condition} {{ true -> {{ {release} }}, _ -> {{}} }};"
             check(rust, omega, directory, released.replace(release, conditional_release), held)
 
+        # Every forwarding machine returns immediately, but main still has a release to perform.
+        callee = "acquire"
+        helpers = []
+        for depth in range(24):
+            name = f"take_{depth}"
+            helpers.append(f"machine {name}(flag: @Flag) terminates? {{ {callee}(flag); }}")
+            callee = name
+        forwarded = released.replace("machine main()", "\n".join([*helpers, "machine main()"]))
+        forwarded = forwarded.replace("acquire(@flag);", f"{callee}(@flag);")
+        check(rust, omega, directory, forwarded, False)
+        check(rust, omega, directory, forwarded.replace(release, ""), True)
+
 
 if __name__ == "__main__":
     main()
