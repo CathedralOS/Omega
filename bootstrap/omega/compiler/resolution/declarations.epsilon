@@ -429,6 +429,7 @@ machine OmegaScalarCompiler::check_type_lifetimes(
     machine visit(row: OmegaTypeReferenceSyntax) {
         transition row.kind {
             OmegaTypeReferenceKind::Applied -> constructor(row)
+            OmegaTypeReferenceKind::AppliedValue -> inner(row)
             OmegaTypeReferenceKind::NamedWithLifetimes -> arguments(row, 0)
             OmegaTypeReferenceKind::Named -> named(row, 0)
             OmegaTypeReferenceKind::Constrained -> inner(row)

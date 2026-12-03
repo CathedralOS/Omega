@@ -32,8 +32,14 @@ machine Main::main(@mutable self) {
     self.check_applied_field("data Sample { value: |tag|::Pair<u8, List<@[u16]>>; }");
     self.parser.parse_view("data Bad { x: Box<u8,>; }");
     self.check_syntax_refused(21, 22);
-    self.parser.parse_view("data Bad { x: Box<8>; }");
-    self.check_incomplete(18, 19);
+    self.parser.parse_view("machine less(x:u8)->bool{(x as u32) < 42}");
+    self.check_complete();
+    self.check_cast_value_argument("machine convert()->u8{17 as Buffer<4>}");
+    self.check_value_arguments("data Sample { lanes: Pair<4u32, Box<f32, 0x10>, true, 0.5f32>; }");
+    self.parser.parse_view("data Bad { x: Box<8,>; }");
+    self.check_syntax_refused(20, 21);
+    self.parser.parse_view("data Bad { x: Box<1e+>; }");
+    self.check_syntax_refused(18, 21);
     self.check_bound_operator("public machine + Wrapping::add<T>(left:T,right:T)->T {left} machine plain()->u8{42}", "+", "Wrapping");
     self.check_bound_operator("machine [..] slice(a:u8,b:u8)->u8{a} machine plain()->u8{42}", "[..]", "slice");
     self.check_bound_operator("machine [] index(a:u8,b:u8)->u8{b} machine plain()->u8{42}", "[]", "index");
@@ -2245,4 +2251,45 @@ machine Main::check_borrowed_elements(@mutable self, source: @[u8]) {
         self.check_type_name(source, name.payload0, "Box");
         self.check_type_name(source, name.payload1, "u8");
     }
+}
+
+machine Main::test_value_argument(@mutable self, application: i32) -> i32 {
+    let row: OmegaTypeReferenceSyntax = self.parser.type_references[application];
+    transition row.kind {
+        OmegaTypeReferenceKind::AppliedValue -> return row.payload1
+        _ -> self.console.exit_process(1)
+    }
+}
+
+machine Main::check_value_arguments(@mutable self, source: @[u8]) {
+    self.parser.parse_view(source);
+    self.check_complete();
+    let decimal: i32 = self.parser.data_fields[0].type_reference;
+    let flag: i32 = self.parser.type_references[decimal].payload0;
+    let nested: i32 = self.parser.type_references[flag].payload0;
+    let count: i32 = self.parser.type_references[nested].payload0;
+    let inner: i32 = self.parser.type_references[nested].payload1;
+    let element: i32 = self.parser.type_references[inner].payload0;
+    self.check_float_node(source, self.parser.expressions[self.test_value_argument(decimal)], "0.5f32", "f32");
+    let boolean: OmegaExpressionSyntax = self.parser.expressions[self.test_value_argument(flag)];
+    self.check_application_node(nested, count, inner);
+    self.check_type_name(source, self.parser.type_references[count].payload0, "Pair");
+    self.check_integer_pattern_span(source, self.test_value_argument(count), "4u32");
+    self.check_integer_pattern_span(source, self.test_value_argument(inner), "0x10");
+    self.check_type_name(source, self.parser.type_references[element].payload0, "Box");
+    self.check_type_name(source, self.parser.type_references[element].payload1, "f32");
+    transition boolean.kind {
+        OmegaExpressionKind::Boolean -> boolean_value(boolean)
+        _ -> self.console.exit_process(1)
+    }
+    machine boolean_value(row: OmegaExpressionSyntax) { assert row.payload0 == 1; }
+}
+
+machine Main::check_cast_value_argument(@mutable self, source: @[u8]) {
+    self.parser.parse_view(source);
+    self.check_complete();
+    assert self.parser.cast_expression_count == 1;
+    let cast: OmegaCastExpressionSyntax = self.parser.cast_expressions[0];
+    self.check_integer_pattern_span(source, cast.value, "17");
+    self.check_integer_pattern_span(source, self.test_value_argument(cast.target_type), "4");
 }

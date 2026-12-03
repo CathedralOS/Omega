@@ -459,6 +459,7 @@ data OmegaTypeConsumer {
 
 data OmegaTypeReferenceKind {
     case Applied;
+    case AppliedValue;
     case Named;
     case SelfType;
     case Unit;
@@ -491,6 +492,7 @@ data OmegaTypeArrayKind {
 // NamedWithLifetimes adds the first member span and count in payload2/payload3;
 // these ordered arguments remain separate from runtime type arguments.
 // Applied uses payload0 for the constructor or preceding application and payload1 for one type argument.
+// AppliedValue uses the same constructor link, with an expression node in payload1.
 // Constrained uses payload0 for its base and payload1/payload2 for its domain.
 // FixedArray uses payload0 for its element and payload1/payload2 for its length.
 // Slice uses payload0 for its element.
@@ -926,6 +928,11 @@ data OmegaPathExpressionKind {
     case Name;
     case SelfValue;
     case Member;
+}
+
+data OmegaLiteralDestination {
+    case Expression;
+    case TypeArgument;
 }
 
 data OmegaExpressionConsumer {
