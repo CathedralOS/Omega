@@ -74,13 +74,13 @@ invokes |console|::Console
  |console|::Console::write_line("");
 }
 public machine disk_rows(lab:@|model|::Lab) reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
-invokes |console|::Console
+invokes |console|::Console terminates?
 {
  transition { _ -> scan(lab,0) }
- machine scan(lab:@|model|::Lab,index:u64) {
+ machine scan(lab:@|model|::Lab,index:u64) terminates? {
   transition index < lab.count && index < 4 {true -> row(lab,index), _ -> done()}
  }
- machine row(lab:@|model|::Lab,index:u64) requires index < 4 {
+ machine row(lab:@|model|::Lab,index:u64) requires index < 4 terminates? {
   let disk:|model|::Disk=lab.disks[index];|console|::Console::write("disk ");integer(index);
   |console|::Console::write(" x=");number(disk.x);|console|::Console::write(" y=");number(disk.y);
   |console|::Console::write(" vx=");number(disk.vx);|console|::Console::write(" vy=");number(disk.vy);|console|::Console::write_line("");

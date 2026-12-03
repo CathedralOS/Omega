@@ -18,20 +18,20 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         true -> start(request.identifier, request.horizon),
         false -> invalid()
     }
-    machine start(identifier: u64 in |numeric_policy|::Saturating, horizon: u64 in |numeric_policy|::Saturating) {
+    machine start(identifier: u64 in |numeric_policy|::Saturating, horizon: u64 in |numeric_policy|::Saturating) terminates? {
         let model: |model|::LineModel = |model|::preset(identifier as - |numeric_policy|::Saturating);
         let mutable tree: |model|::ReflectionTree;
         |console|::Console::write_line("transmission_line_reflections v1 micro-units");
         transition { _ -> simulate(@mutable tree, @model, 0, horizon) }
     }
-    machine simulate(tree: @mutable |model|::ReflectionTree, model: @|model|::LineModel, tick: u64 in |numeric_policy|::Saturating, horizon: u64 in |numeric_policy|::Saturating) {
+    machine simulate(tree: @mutable |model|::ReflectionTree, model: @|model|::LineModel, tick: u64 in |numeric_policy|::Saturating, horizon: u64 in |numeric_policy|::Saturating) terminates? {
         transition tick < horizon && tick < 24 {
             true -> step(tree, model, tick, horizon),
             false -> finish()
         }
     }
     machine step(tree: @mutable |model|::ReflectionTree, model: @|model|::LineModel, tick: u64 in |numeric_policy|::Saturating, horizon: u64 in |numeric_policy|::Saturating)
-    requires tick < 24
+    requires tick < 24 terminates?
     {
         let okay: bool = |model|::propagate(tree, model, tick as - |numeric_policy|::Saturating);
         transition okay {
@@ -40,7 +40,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
     machine emit(tree: @mutable |model|::ReflectionTree, model: @|model|::LineModel, tick: u64 in |numeric_policy|::Saturating, horizon: u64 in |numeric_policy|::Saturating)
-    requires tick < 24
+    requires tick < 24 terminates?
     {
         |report|::report(tick as - |numeric_policy|::Saturating, tree);
         let residual: f64 = tree.supplied - tree.source_heat - tree.load_heat - tree.travelling;

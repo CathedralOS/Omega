@@ -23,7 +23,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         true -> load(main),
         false -> invalid(main)
     }
-    machine load(main: @mutable Main) {
+    machine load(main: @mutable Main) terminates? {
         main.linkage.threshold = main.input.tokens[0];
         main.linkage.left[0] = |model|::Record { identifier: main.input.tokens[1], title: main.input.tokens[2], author: main.input.tokens[3], year: main.input.tokens[4] };
         main.linkage.left[1] = |model|::Record { identifier: main.input.tokens[5], title: main.input.tokens[6], author: main.input.tokens[7], year: main.input.tokens[8] };

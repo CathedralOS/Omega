@@ -19,13 +19,13 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         |console|::LineReadResult::EndOfInput { count } -> prefix(main, @input, count),
         _ -> invalid(main)
     }
-    machine prefix(main: @mutable Main, input: @[u8; 32], count: u64) {
+    machine prefix(main: @mutable Main, input: @[u8; 32], count: u64) terminates? {
         transition count <= 32 {
             true -> parse(main, @input[0..count]),
             _ -> invalid(main)
         }
     }
-    machine parse(main: @mutable Main, text: @[u8]) {
+    machine parse(main: @mutable Main, text: @[u8]) terminates? {
         let mutable cavity: |fill|::Cavity;
         let valid: bool = |parse|::parse_input(text, @mutable cavity);
         transition valid {
@@ -33,20 +33,20 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             _ -> invalid(main)
         }
     }
-    machine simulate(main: @mutable Main, cavity: @mutable |fill|::Cavity) {
+    machine simulate(main: @mutable Main, cavity: @mutable |fill|::Cavity) terminates? {
         transition |fill|::arrival_row_holds() {
             true -> advance(main, cavity),
             _ -> unbalanced(main)
         }
     }
-    machine advance(main: @mutable Main, cavity: @mutable |fill|::Cavity) {
+    machine advance(main: @mutable Main, cavity: @mutable |fill|::Cavity) terminates? {
         |fill|::cavity_simulate(cavity);
         transition |fill|::balanced(cavity) {
             true -> publish(main, cavity),
             _ -> unbalanced(main)
         }
     }
-    machine publish(main: @mutable Main, cavity: @|fill|::Cavity) {
+    machine publish(main: @mutable Main, cavity: @|fill|::Cavity) terminates? {
         |output|::report(cavity);
         |process_exit|::ProcessExit::exit_process(0);
     }

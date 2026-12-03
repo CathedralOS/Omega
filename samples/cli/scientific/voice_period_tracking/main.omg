@@ -175,19 +175,19 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         main.maximum = 0 as + |numeric_policy|::Wrapping;
         transition main.eof { true -> end(main), _ -> blocks? read(main) }
     }
-    machine end(main: @mutable Main) {
+    machine end(main: @mutable Main) terminates? {
         transition main.frame > 0 {
             true -> end_segment(main),
             _ -> bad(main)
         }
     }
-    machine end_segment(main: @mutable Main) {
+    machine end_segment(main: @mutable Main) terminates? {
         transition main.uncertain_start >= 0 {
             true -> final_segment(main),
             _ -> good(main)
         }
     }
-    machine final_segment(main: @mutable Main) {
+    machine final_segment(main: @mutable Main) terminates? {
         |console|::Console::write("SEGMENT "); |report|::number(main.uncertain_start);
         |console|::Console::write(" "); |report|::number(main.frame); |console|::Console::write_line("");
         transition { _ -> good(main) }

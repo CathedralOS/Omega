@@ -82,7 +82,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
     machine report(main: @mutable Main, final: bool) blocks? terminates? {
         |report|::row(@main.laboratory, main.decision);
-        main.length = 0;
+        main.length = 0 as + |numeric_policy|::Saturating;
         transition final {
             true -> done(main),
             false -> blocks? read(main)

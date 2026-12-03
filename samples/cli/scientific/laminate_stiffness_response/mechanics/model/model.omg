@@ -34,7 +34,7 @@ public machine transform(out: @mutable [[f64; 3]; 3], m2: f64, n2: f64, mn: f64,
     out[2][1] = out[1][2];
     out[2][2] = scale * (10.0*product + 2.0*(m2*m2+n2*n2));
 }
-public machine assemble(model: @mutable Laminate) {
+public machine assemble(model: @mutable Laminate) terminates? {
     transition { _ -> layer(model, 0) }
     machine layer(model: @mutable Laminate, layer_index: u64) requires layer_index <= 3 terminates by layer_index * 9 -> |nat|::Nat::IncreasingTo(35) {
         transition { _ -> cell(model, layer_index, 0, 0) }
@@ -61,7 +61,7 @@ public machine assemble(model: @mutable Laminate) {
     }
     machine done() { }
 }
-public machine prepare_system(model: @mutable Laminate) {
+public machine prepare_system(model: @mutable Laminate) terminates? {
     transition { _ -> cell(model, 0, 0) }
     machine cell(model: @mutable Laminate, row: u64, column: u64)
     requires row <= 2 requires column <= 2 terminates by row * 3 + column -> |nat|::Nat::IncreasingTo(8) {
@@ -85,7 +85,7 @@ public machine prepare_system(model: @mutable Laminate) {
         model.augmented[5][6] = 0.025;
     }
 }
-public machine layer_stress(model: @mutable Laminate) {
+public machine layer_stress(model: @mutable Laminate) terminates? {
     transition { _ -> cell(model,0,0) }
     machine cell(model: @mutable Laminate,layer_index: u64,row: u64)
     requires layer_index <= 3 requires row <= 2 terminates by layer_index * 3 + row -> |nat|::Nat::IncreasingTo(11) {

@@ -20,14 +20,14 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
         true -> solve(context),
         _ -> invalid(context)
     }
-    machine solve(context: @mutable Main) {
+    machine solve(context: @mutable Main) terminates? {
         |allocation|::allocation_solve(@mutable context.allocation, @context.data);
         transition context.allocation.found {
             true -> audit(context),
             _ -> infeasible(context)
         }
     }
-    machine audit(context: @mutable Main) {
+    machine audit(context: @mutable Main) terminates? {
         |audit|::check(@mutable context.audit, @context.data, @context.allocation);
         transition context.audit.valid {
             true -> output(context),
@@ -38,7 +38,7 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
         |console|::Console::write_line("ERROR audit_failed");
         |process_exit|::ProcessExit::exit_process(66);
     }
-    machine output(context: @mutable Main) {
+    machine output(context: @mutable Main) terminates? {
         |output|::report(@context.data, @context.allocation, @context.audit);
         |console|::Console::write("leakage "); |output|::number(context.audit.leakage); |console|::Console::write_line("");
         |process_exit|::ProcessExit::exit_process(0);

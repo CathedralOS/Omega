@@ -14,13 +14,13 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         |console|::ByteRead::Eof -> execute(main, 0),
         |console|::ByteRead::Byte { value } -> command(main, value)
     }
-    machine command(main: @mutable Main, value: i32) {
+    machine command(main: @mutable Main, value: i32) terminates? {
         transition value >= 48 && value <= 55 {
             true -> execute(main, (value - 48) as u64 + |numeric_policy|::Wrapping),
             false -> invalid(main)
         }
     }
-    machine execute(main: @mutable Main, variant: u64 in |numeric_policy|::Wrapping) {
+    machine execute(main: @mutable Main, variant: u64 in |numeric_policy|::Wrapping) terminates? {
         let mutable problem: Problem;
         |fixtures|::load(@mutable problem, variant);
         let mutable search: Search;
@@ -42,15 +42,15 @@ machine number(main: @mutable Main, value: u64 in |numeric_policy|::Wrapping) re
     |console|::Console::write_byte((((value / 10) % 10) as i32) + 48);
     |console|::Console::write_byte(((value % 10) as i32) + 48);
 }
-machine report(main: @mutable Main, search: @Search, problem: @Problem) reaches |process_authority|::StandardOutput {
+machine report(main: @mutable Main, search: @Search, problem: @Problem) reaches |process_authority|::StandardOutput terminates? {
     transition { _ -> row(main, search, problem, 0) }
-    machine row(main: @mutable Main, search: @Search, problem: @Problem, mask: u64 in |numeric_policy|::Wrapping) {
+    machine row(main: @mutable Main, search: @Search, problem: @Problem, mask: u64 in |numeric_policy|::Wrapping) terminates? {
         transition mask < 8 {
             true -> emit(main, search, problem, mask),
             false -> placement(main, search, problem)
         }
     }
-    machine emit(main: @mutable Main, search: @Search, problem: @Problem, mask: u64 in |numeric_policy|::Wrapping) {
+    machine emit(main: @mutable Main, search: @Search, problem: @Problem, mask: u64 in |numeric_policy|::Wrapping) terminates? {
         |console|::Console::write("certificate mask="); number(main, mask);
         |console|::Console::write(" cost="); number(main, search.rows[mask].cost);
         |console|::Console::write(" score="); number(main, search.rows[mask].score);
@@ -59,7 +59,7 @@ machine report(main: @mutable Main, search: @Search, problem: @Problem) reaches 
         |console|::Console::write_byte(10);
         transition { _ -> row(main, search, problem, mask + 1) }
     }
-    machine placement(main: @mutable Main, search: @Search, problem: @Problem) {
+    machine placement(main: @mutable Main, search: @Search, problem: @Problem) terminates? {
         |console|::Console::write("placement mask="); number(main, search.mask);
         |console|::Console::write(" cost="); number(main, search.cost);
         |console|::Console::write(" score="); number(main, search.score);
@@ -71,17 +71,17 @@ machine report(main: @mutable Main, search: @Search, problem: @Problem) reaches 
             false -> status(main, search, 0)
         }
     }
-    machine status(main: @mutable Main, search: @Search, accepted: u64 in |numeric_policy|::Wrapping) {
+    machine status(main: @mutable Main, search: @Search, accepted: u64 in |numeric_policy|::Wrapping) terminates? {
         number(main, accepted); |console|::Console::write_byte(10);
         transition { _ -> demand(main, search.code, 0) }
     }
-    machine demand(main: @mutable Main, remaining: u64 in |numeric_policy|::Wrapping, position: u64 in |numeric_policy|::Wrapping) {
+    machine demand(main: @mutable Main, remaining: u64 in |numeric_policy|::Wrapping, position: u64 in |numeric_policy|::Wrapping) terminates? {
         transition position < 4 {
             true -> coverage(main, remaining, position),
             false -> done()
         }
     }
-    machine coverage(main: @mutable Main, remaining: u64 in |numeric_policy|::Wrapping, position: u64 in |numeric_policy|::Wrapping) {
+    machine coverage(main: @mutable Main, remaining: u64 in |numeric_policy|::Wrapping, position: u64 in |numeric_policy|::Wrapping) terminates? {
         |console|::Console::write("demand="); number(main, position);
         |console|::Console::write(" site="); number(main, remaining % 4); |console|::Console::write_byte(10);
         transition { _ -> demand(main, remaining / 4, position + 1) }

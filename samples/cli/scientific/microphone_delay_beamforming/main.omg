@@ -36,13 +36,13 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
         context.records.raw[position] = (value - 48) as u64;
         transition { _ -> read(context, position + 1) }
     }
-    machine finish_input(context: @mutable Main, position: u64) {
+    machine finish_input(context: @mutable Main, position: u64) terminates? {
         transition position == 36 {
             true -> analyze_input(context),
             false -> reject(context, 10)
         }
     }
-    machine analyze_input(context: @mutable Main) {
+    machine analyze_input(context: @mutable Main) terminates? {
         let status: u64 = |beamforming|::analyze(@mutable context.records);
         transition status == 0 {
             true -> report(context),
@@ -55,21 +55,21 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
         |console|::Console::write_line("");
         |process_exit|::ProcessExit::exit_process(64);
     }
-    machine report(context: @mutable Main) {
+    machine report(context: @mutable Main) terminates? {
         |console|::Console::write("ACTIVE ");
         let active: i64 in |numeric_policy|::Wrapping = context.records.active;
         print_integer(context, active);
         |console|::Console::write_line("");
         transition { _ -> direction(context, 0) }
     }
-    machine direction(context: @mutable Main, direction: u64) requires direction < 4 {
+    machine direction(context: @mutable Main, direction: u64) requires direction < 4 terminates? {
         |console|::Console::write("DIRECTION ");
         print_integer(context, direction as i64 + |numeric_policy|::Wrapping);
         |console|::Console::write(" WAVE");
         transition { _ -> wave(context, direction, 0) }
     }
     machine wave(context: @mutable Main, direction: u64, position: u64)
-    requires direction < 4 requires position < 4 {
+    requires direction < 4 requires position < 4 terminates? {
         |console|::Console::write(" ");
         let numerator: i64 in |numeric_policy|::Wrapping = context.records.waveform[direction][position];
         print_integer(context, numerator);
@@ -82,7 +82,7 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
             false -> energy(context, direction)
         }
     }
-    machine energy(context: @mutable Main, direction: u64) requires direction < 4 {
+    machine energy(context: @mutable Main, direction: u64) requires direction < 4 terminates? {
         |console|::Console::write(" ENERGY ");
         let score: i64 in |numeric_policy|::Wrapping = context.records.energy[direction];
         print_integer(context, score);
@@ -96,22 +96,22 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
             false -> ambiguities(context)
         }
     }
-    machine ambiguities(context: @mutable Main) {
+    machine ambiguities(context: @mutable Main) terminates? {
         |console|::Console::write("WINNERS");
         transition { _ -> winner(context, 0) }
     }
-    machine winner(context: @mutable Main, direction: u64) requires direction < 4 {
+    machine winner(context: @mutable Main, direction: u64) requires direction < 4 terminates? {
         transition context.records.energy[direction] == context.records.best {
             true -> emit_winner(context, direction),
             false -> next_winner(context, direction + 1)
         }
     }
-    machine emit_winner(context: @mutable Main, direction: u64) requires direction < 4 {
+    machine emit_winner(context: @mutable Main, direction: u64) requires direction < 4 terminates? {
         |console|::Console::write(" ");
         print_integer(context, direction as i64 + |numeric_policy|::Wrapping);
         transition { _ -> next_winner(context, direction + 1) }
     }
-    machine next_winner(context: @mutable Main, next: u64) {
+    machine next_winner(context: @mutable Main, next: u64) terminates? {
         transition next < 4 {
             true -> winner(context, next),
             false -> done(context)

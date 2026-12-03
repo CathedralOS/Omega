@@ -56,25 +56,25 @@ terminates?
 }
 // Decimal rendering uses byte output, avoiding any invented UTF-8 obligations.
 public machine write_integer(value: i32 in |numeric_policy|::Saturating) reaches |process_authority|::StandardOutput
-invokes |console|::Console
+invokes |console|::Console terminates?
 {
     transition value == -2147483648 {
         true -> minimum(),
         false -> sign(value)
     }
     machine minimum() { |console|::Console::write_line("-2147483648"); }
-    machine sign(value: i32 in |numeric_policy|::Saturating) {
+    machine sign(value: i32 in |numeric_policy|::Saturating) terminates? {
         transition value < 0 { true -> negative(value), false -> positive(value) }
     }
-    machine negative(value: i32 in |numeric_policy|::Saturating) {
+    machine negative(value: i32 in |numeric_policy|::Saturating) terminates? {
         |console|::Console::write_byte(45);
         transition { _ -> positive(0 - value) }
     }
-    machine positive(value: i32 in |numeric_policy|::Saturating) {
+    machine positive(value: i32 in |numeric_policy|::Saturating) terminates? {
         transition { _ -> digit(value, 1000000000 as + |numeric_policy|::Saturating, false) }
     }
     machine digit(value: i32 in |numeric_policy|::Saturating, divisor: i32 in |numeric_policy|::Saturating, started: bool)
-    requires divisor > 0 {
+    requires divisor > 0 terminates? {
         let character: i32 in |numeric_policy|::Saturating = value / divisor;
         transition character > 0 || started || divisor == 1 {
             true -> emit(value, divisor, character),
@@ -82,11 +82,11 @@ invokes |console|::Console
         }
     }
     machine emit(value: i32 in |numeric_policy|::Saturating, divisor: i32 in |numeric_policy|::Saturating, character: i32 in |numeric_policy|::Saturating)
-    requires divisor > 0 {
+    requires divisor > 0 terminates? {
         |console|::Console::write_byte((character + 48) as - |numeric_policy|::Saturating);
         transition { _ -> next(value % divisor, divisor, true) }
     }
-    machine next(value: i32 in |numeric_policy|::Saturating, divisor: i32 in |numeric_policy|::Saturating, started: bool) {
+    machine next(value: i32 in |numeric_policy|::Saturating, divisor: i32 in |numeric_policy|::Saturating, started: bool) terminates? {
         transition divisor >= 10 { true -> digit(value, divisor / 10, started), false -> newline() }
     }
     machine newline() { |console|::Console::write_byte(10); }

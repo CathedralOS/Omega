@@ -55,7 +55,7 @@ machine main(application: @mutable |model|::Application) reaches |process_exit|:
         let clean: bool = blocks? |numbers|::only_whitespace();
         transition clean { true -> accepted(application), false -> invalid(application) }
     }
-    machine accepted(application: @mutable |model|::Application) {
+    machine accepted(application: @mutable |model|::Application) terminates? {
         |render|::report(application);
         |process_exit|::ProcessExit::exit_process(0);
     }

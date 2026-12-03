@@ -21,14 +21,14 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         true -> calculate(main, @mutable envelope),
         _ -> invalid(main)
     }
-    machine calculate(main: @mutable Main, envelope: @mutable |geometry_mod|::Envelope) {
+    machine calculate(main: @mutable Main, envelope: @mutable |geometry_mod|::Envelope) terminates? {
         |geometry_mod|::solve(envelope);
         transition envelope.valid {
             true -> emit(main, envelope),
             _ -> failure(main)
         }
     }
-    machine emit(main: @mutable Main, envelope: @|geometry_mod|::Envelope) {
+    machine emit(main: @mutable Main, envelope: @|geometry_mod|::Envelope) terminates? {
         |output_mod|::report(envelope);
         |process_exit|::ProcessExit::exit_process(0);
     }

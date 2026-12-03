@@ -61,15 +61,15 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
         application.index = 0; application.time = 0.0;
         transition complete { true -> next(application), _ -> invalid(application) }
     }
-    machine next(application: @mutable Application) {
+    machine next(application: @mutable Application) terminates? {
         transition application.index >= 0 && application.index < application.count && application.index < 8 { true -> advance(application), _ -> done(application) }
     }
-    machine advance(application: @mutable Application) {
+    machine advance(application: @mutable Application) terminates? {
         let time: f64 = application.observations[application.index];
         let result: |model|::Evolution = |model|::evolve(@application.problem, application.energy, time - application.time);
         transition result.success { true -> report(application, time, result.energy), _ -> failed(application) }
     }
-    machine report(application: @mutable Application, time: f64, energy: f64) {
+    machine report(application: @mutable Application, time: f64, energy: f64) terminates? {
         let first: f64 = application.problem.first.initial - energy / application.problem.first.mass;
         let second: f64 = application.problem.second.initial + energy / application.problem.second.mass;
         let initial: f64 = application.problem.first.mass * application.problem.first.initial + application.problem.second.mass * application.problem.second.initial;
@@ -77,7 +77,7 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
         let scale: f64 = 1.0 + |model|::magnitude(application.problem.first.mass * application.problem.first.initial) + |model|::magnitude(application.problem.second.mass * application.problem.second.initial) + application.problem.first.mass * application.problem.first.latent + application.problem.second.mass * application.problem.second.latent;
         transition |model|::magnitude(drift) <= 1e-10 * scale { true -> emit(application, time, energy, first, second), _ -> failed(application) }
     }
-    machine emit(application: @mutable Application, time: f64, energy: f64, first: f64, second: f64) {
+    machine emit(application: @mutable Application, time: f64, energy: f64, first: f64, second: f64) terminates? {
         |report|::field(@mutable application.reader, "time_pico=", time * 1e12);
         |report|::field(@mutable application.reader, "temperature1_pico=", |model|::temperature(@application.problem.first, first) * 1e12);
         |report|::field(@mutable application.reader, "temperature2_pico=", |model|::temperature(@application.problem.second, second) * 1e12);
@@ -89,7 +89,7 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
         application.time = time; application.energy = energy;
         transition application.index >= 0 && application.index < 8 { true -> increment(application), _ -> failed(application) }
     }
-    machine increment(application: @mutable Application) requires application.index >= 0 && application.index < 8 {
+    machine increment(application: @mutable Application) requires application.index >= 0 && application.index < 8 terminates? {
         application.index = application.index + 1; transition { _ -> next(application) }
     }
     machine invalid(application: @mutable Application) { |console|::Console::write_line("INVALID calorimetry input"); |process_exit|::ProcessExit::exit_process(64); }

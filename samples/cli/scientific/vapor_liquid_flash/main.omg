@@ -17,27 +17,27 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         true -> validate(@raw, @mutable feed, @mutable solution),
         false -> invalid()
     }
-    machine validate(raw: @|input|::Raw, feed: @mutable |input|::Feed, solution: @mutable |flash|::Solution) {
+    machine validate(raw: @|input|::Raw, feed: @mutable |input|::Feed, solution: @mutable |flash|::Solution) terminates? {
         transition |input|::validate(raw, feed) {
             true -> solve(feed, solution),
             false -> invalid()
         }
     }
-    machine solve(feed: @|input|::Feed, solution: @mutable |flash|::Solution) {
+    machine solve(feed: @|input|::Feed, solution: @mutable |flash|::Solution) terminates? {
         |flash|::solve(feed, solution);
         transition solution.status == 3 {
             true -> ambiguous(feed, solution),
             false -> verify(feed, solution)
         }
     }
-    machine ambiguous(feed: @|input|::Feed, solution: @|flash|::Solution) { |report|::emit(feed, solution); |process_exit|::ProcessExit::exit_process(3); }
-    machine verify(feed: @|input|::Feed, solution: @|flash|::Solution) {
+    machine ambiguous(feed: @|input|::Feed, solution: @|flash|::Solution) terminates? { |report|::emit(feed, solution); |process_exit|::ProcessExit::exit_process(3); }
+    machine verify(feed: @|input|::Feed, solution: @|flash|::Solution) terminates? {
         transition |flash|::verify(feed, solution) {
             true -> done(feed, solution),
             false -> failed()
         }
     }
-    machine done(feed: @|input|::Feed, solution: @|flash|::Solution) { |report|::emit(feed, solution); |process_exit|::ProcessExit::exit_process(0); }
+    machine done(feed: @|input|::Feed, solution: @|flash|::Solution) terminates? { |report|::emit(feed, solution); |process_exit|::ProcessExit::exit_process(0); }
     machine failed() { |console|::Console::write_line("FAIL numerical_closure_or_composition"); |process_exit|::ProcessExit::exit_process(65); }
     machine invalid() { |console|::Console::write_line("INVALID fractions_or_K"); |process_exit|::ProcessExit::exit_process(64); }
 }

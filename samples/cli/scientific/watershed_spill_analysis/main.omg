@@ -37,13 +37,13 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         raster.heights[count] = (value as + |numeric_policy|::Wrapping) - 48;
         transition { _ -> blocks? read(main, raster, count + 1) }
     }
-    machine finish_input(main: @mutable Main, raster: @mutable |raster|::Raster, count: i32 in |numeric_policy|::Wrapping) {
+    machine finish_input(main: @mutable Main, raster: @mutable |raster|::Raster, count: i32 in |numeric_policy|::Wrapping) terminates? {
         transition count == 25 {
             true -> analyze(main, raster),
             _ -> invalid(main)
         }
     }
-    machine analyze(main: @mutable Main, raster: @mutable |raster|::Raster) {
+    machine analyze(main: @mutable Main, raster: @mutable |raster|::Raster) terminates? {
         let filled: bool = |fill|::fill(raster);
         let summed: bool = |fill|::sum_volumes(raster);
         transition filled && summed {
@@ -51,7 +51,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             _ -> internal_error(main)
         }
     }
-    machine emit(main: @mutable Main, raster: @|raster|::Raster) {
+    machine emit(main: @mutable Main, raster: @|raster|::Raster) terminates? {
         |console|::Console::write_line("filled");
         |render|::grid(@raster.filled);
         |console|::Console::write_line("outlets");

@@ -16,7 +16,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         true -> generate(main, @mutable job),
         _ -> invalid(main)
     }
-    machine generate(main: @mutable Main, job: @mutable |model|::Job) {
+    machine generate(main: @mutable Main, job: @mutable |model|::Job) terminates? {
         let complete: bool = |paths|::paths(job);
         transition complete {
             true -> success(main, job),

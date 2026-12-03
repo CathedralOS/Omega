@@ -31,12 +31,12 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         blocks? |numbers|::read_integer(@mutable main.input);
         transition main.input.valid { true -> temperature_high(main), false -> invalid(main) }
     }
-    machine temperature_high(main: @mutable Main) {
+    machine temperature_high(main: @mutable Main) terminates? {
         main.assembly.temperature_high = main.input.value;
         let accepted: bool = |audit|::valid(@main.assembly);
         transition accepted { true -> audit(main), false -> invalid(main) }
     }
-    machine audit(main: @mutable Main) {
+    machine audit(main: @mutable Main) terminates? {
         |audit|::calculate(@main.assembly, @mutable main.audit);
         |console|::Console::write_line("fit_low_um");
         |numbers|::write_integer(main.audit.low);
@@ -48,22 +48,22 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             _ -> conditional(main)
         }
     }
-    machine guaranteed(main: @mutable Main) {
+    machine guaranteed(main: @mutable Main) terminates? {
         |console|::Console::write_line("GUARANTEED");
         transition { _ -> contributors(main, 0) }
     }
-    machine impossible(main: @mutable Main) {
+    machine impossible(main: @mutable Main) terminates? {
         |console|::Console::write_line("IMPOSSIBLE");
         transition { _ -> contributors(main, 0) }
     }
-    machine conditional(main: @mutable Main) {
+    machine conditional(main: @mutable Main) terminates? {
         |console|::Console::write_line("CONDITIONAL");
         transition { _ -> contributors(main, 0) }
     }
-    machine contributors(main: @mutable Main, index: u32) {
+    machine contributors(main: @mutable Main, index: u32) terminates? {
         transition index < 3 { true -> lower(main, index), false -> done(main) }
     }
-    machine lower(main: @mutable Main, index: u32) requires index < 3 {
+    machine lower(main: @mutable Main, index: u32) requires index < 3 terminates? {
         let value: |audit|::Contributor = main.assembly.contributors[index];
         let temperature: i32 in |numeric_policy|::Saturating = |audit|::lower_choice(main.audit.thermal, main.assembly.temperature_low, main.assembly.temperature_high);
         let gauge_a: i32 in |numeric_policy|::Saturating = |audit|::lower_choice(main.audit.gauge_a, main.assembly.gauge_a_low, main.assembly.gauge_a_high);
@@ -74,14 +74,14 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             false -> upper(main, index)
         }
     }
-    machine lower_offender(main: @mutable Main, index: u32, deviation: i32 in |numeric_policy|::Saturating) requires index < 3 {
+    machine lower_offender(main: @mutable Main, index: u32, deviation: i32 in |numeric_policy|::Saturating) requires index < 3 terminates? {
         |console|::Console::write_line("lower_offender_index_zero_based");
         |numbers|::write_integer(index as i32 + |numeric_policy|::Saturating);
         |console|::Console::write_line("deviation_um");
         |numbers|::write_integer(deviation);
         transition { _ -> upper(main, index) }
     }
-    machine upper(main: @mutable Main, index: u32) requires index < 3 {
+    machine upper(main: @mutable Main, index: u32) requires index < 3 terminates? {
         let value: |audit|::Contributor = main.assembly.contributors[index];
         let temperature: i32 in |numeric_policy|::Saturating = |audit|::upper_choice(main.audit.thermal, main.assembly.temperature_low, main.assembly.temperature_high);
         let gauge_a: i32 in |numeric_policy|::Saturating = |audit|::upper_choice(main.audit.gauge_a, main.assembly.gauge_a_low, main.assembly.gauge_a_high);
@@ -92,7 +92,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             false -> contributors(main, index + 1)
         }
     }
-    machine upper_offender(main: @mutable Main, index: u32, deviation: i32 in |numeric_policy|::Saturating) requires index < 3 {
+    machine upper_offender(main: @mutable Main, index: u32, deviation: i32 in |numeric_policy|::Saturating) requires index < 3 terminates? {
         |console|::Console::write_line("upper_offender_index_zero_based");
         |numbers|::write_integer(index as i32 + |numeric_policy|::Saturating);
         |console|::Console::write_line("deviation_um");

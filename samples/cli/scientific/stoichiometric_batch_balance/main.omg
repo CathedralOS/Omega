@@ -71,7 +71,7 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
             false -> invalid(context)
         }
     }
-    machine declare(context: @mutable Main, input: @Input) {
+    machine declare(context: @mutable Main, input: @Input) terminates? {
         let mutable reaction: |model|::Reaction;
         reaction.species = input.values[0];
         reaction.bound = input.values[1];
@@ -97,20 +97,20 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
             false -> invalid(context)
         }
     }
-    machine atoms(context: @mutable Main, reaction: @|model|::Reaction, input: @Input, index: u64) {
+    machine atoms(context: @mutable Main, reaction: @|model|::Reaction, input: @Input, index: u64) terminates? {
         transition index < 14 {
             true -> atom(context, reaction, input, index),
             false -> nonempty(context, reaction)
         }
     }
     machine atom(context: @mutable Main, reaction: @|model|::Reaction, input: @Input, index: u64)
-    requires index < 14 {
+    requires index < 14 terminates? {
         transition input.values[index] <= 16 {
             true -> atoms(context, reaction, input, index + 1),
             false -> invalid(context)
         }
     }
-    machine nonempty(context: @mutable Main, reaction: @|model|::Reaction) {
+    machine nonempty(context: @mutable Main, reaction: @|model|::Reaction) terminates? {
         let first: i64 in |numeric_policy|::Wrapping = reaction.first[0] + reaction.second[0] + reaction.third[0];
         let second: i64 in |numeric_policy|::Wrapping = reaction.first[1] + reaction.second[1] + reaction.third[1];
         let third: i64 in |numeric_policy|::Wrapping = reaction.first[2] + reaction.second[2] + reaction.third[2];
@@ -120,13 +120,13 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
             false -> invalid(context)
         }
     }
-    machine fourth_species(context: @mutable Main, reaction: @|model|::Reaction, fourth: i64 in |numeric_policy|::Wrapping) {
+    machine fourth_species(context: @mutable Main, reaction: @|model|::Reaction, fourth: i64 in |numeric_policy|::Wrapping) terminates? {
         transition (reaction.species == 4 && fourth > 0) || (reaction.species == 3 && fourth == 0 && reaction.stock[3] == 0) {
             true -> balance(context, reaction),
             false -> invalid(context)
         }
     }
-    machine balance(context: @mutable Main, reaction: @|model|::Reaction) {
+    machine balance(context: @mutable Main, reaction: @|model|::Reaction) terminates? {
         let mutable result: |model|::Balance;
         |balance|::solve(reaction, @mutable result);
         transition result.solutions > 0 && result.coefficients[0] > 0 && result.coefficients[1] > 0 {
@@ -135,7 +135,7 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
         }
     }
     machine batch(context: @mutable Main, reaction: @|model|::Reaction, balance: @|model|::Balance)
-    requires balance.coefficients[0] > 0 && balance.coefficients[1] > 0 {
+    requires balance.coefficients[0] > 0 && balance.coefficients[1] > 0 terminates? {
         let mutable result: |model|::Batch;
         |inventory|::process(reaction, balance, @mutable result);
         transition result.overflow {
@@ -143,7 +143,7 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
             false -> verify(context, reaction, balance, @result)
         }
     }
-    machine verify(context: @mutable Main, reaction: @|model|::Reaction, balance: @|model|::Balance, batch: @|model|::Batch) {
+    machine verify(context: @mutable Main, reaction: @|model|::Reaction, balance: @|model|::Balance, batch: @|model|::Batch) terminates? {
         let before_first: i64 in |numeric_policy|::Wrapping = |model|::element_total(@reaction.first, @reaction.stock);
         let before_second: i64 in |numeric_policy|::Wrapping = |model|::element_total(@reaction.second, @reaction.stock);
         let before_third: i64 in |numeric_policy|::Wrapping = |model|::element_total(@reaction.third, @reaction.stock);
@@ -155,7 +155,7 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
             false -> corrupt(context)
         }
     }
-    machine report(context: @mutable Main, balance: @|model|::Balance, batch: @|model|::Batch, first: i64 in |numeric_policy|::Wrapping, second: i64 in |numeric_policy|::Wrapping, third: i64 in |numeric_policy|::Wrapping) {
+    machine report(context: @mutable Main, balance: @|model|::Balance, batch: @|model|::Batch, first: i64 in |numeric_policy|::Wrapping, second: i64 in |numeric_policy|::Wrapping, third: i64 in |numeric_policy|::Wrapping) terminates? {
         |console|::Console::write_line("BALANCED");
         |console|::Console::write("coefficients ");
         |report|::line_four(@balance.coefficients);
@@ -190,7 +190,7 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
         |console|::Console::write_line("NO_BALANCE_WITHIN_BOUND");
         |process_exit|::ProcessExit::exit_process(65);
     }
-    machine overflow(context: @mutable Main, result: @|model|::Batch) {
+    machine overflow(context: @mutable Main, result: @|model|::Batch) terminates? {
         |console|::Console::write_line("OVERFLOW_REFUSED");
         |console|::Console::write("inventory ");
         |report|::line_four(@result.inventory);

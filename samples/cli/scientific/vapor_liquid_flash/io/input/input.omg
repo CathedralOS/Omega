@@ -95,35 +95,35 @@ public machine parse(raw: @mutable Raw) -> bool reaches |process_authority|::Sta
     machine good() -> bool { true }
     machine bad() -> bool { false }
 }
-public machine validate(raw: @Raw, feed: @mutable Feed) -> bool {
+public machine validate(raw: @Raw, feed: @mutable Feed) -> bool terminates? {
     transition raw.count >= 5 && raw.values[0] >= 2.0 && raw.values[0] <= 8.0 {
         true -> count(raw, feed),
         false -> bad()
     }
-    machine count(raw: @Raw, feed: @mutable Feed) -> bool {
+    machine count(raw: @Raw, feed: @mutable Feed) -> bool terminates? {
         let converted: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(raw.values[0]);
         transition { _ -> narrowed(raw, feed, converted as - |numeric_policy|::Saturating) }
     }
-    machine narrowed(raw: @Raw, feed: @mutable Feed, count: i32) -> bool {
+    machine narrowed(raw: @Raw, feed: @mutable Feed, count: i32) -> bool terminates? {
         transition count >= 2 && count <= 8 && raw.values[0] == (count as f64) {
             true -> initialize(raw, feed, count as u32),
             false -> bad()
         }
     }
-    machine initialize(raw: @Raw, feed: @mutable Feed, count: u32) -> bool {
+    machine initialize(raw: @Raw, feed: @mutable Feed, count: u32) -> bool terminates? {
         feed.count = count;
         transition count >= 2 && count <= 8 && raw.count == 1 + 2 * count {
             true -> scan(raw, feed, 0, 0.0),
             false -> bad()
         }
     }
-    machine scan(raw: @Raw, feed: @mutable Feed, position: u32, total: f64) -> bool {
+    machine scan(raw: @Raw, feed: @mutable Feed, position: u32, total: f64) -> bool terminates? {
         transition position < feed.count && position < 8 {
             true -> load(raw, feed, position, total),
             false -> sum(total)
         }
     }
-    machine load(raw: @Raw, feed: @mutable Feed, position: u32, total: f64) -> bool requires position < 8 {
+    machine load(raw: @Raw, feed: @mutable Feed, position: u32, total: f64) -> bool requires position < 8 terminates? {
         let fraction: f64 = raw.values[1 + position * 2];
         let ratio: f64 = raw.values[2 + position * 2];
         transition fraction >= 0.0 && fraction <= 1.0 && ratio >= 0.05 && ratio <= 20.0 {
@@ -131,7 +131,7 @@ public machine validate(raw: @Raw, feed: @mutable Feed) -> bool {
             false -> bad()
         }
     }
-    machine store(feed: @mutable Feed, raw: @Raw, position: u32, total: f64, fraction: f64, ratio: f64) -> bool requires position < 8 {
+    machine store(feed: @mutable Feed, raw: @Raw, position: u32, total: f64, fraction: f64, ratio: f64) -> bool requires position < 8 terminates? {
         feed.fractions[position] = fraction;
         feed.ratios[position] = ratio;
         transition { _ -> scan(raw, feed, position + 1, total + fraction) }

@@ -19,7 +19,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         |console|::LineReadResult::EndOfInput { count } -> input(main, count),
         _ -> invalid(main)
     }
-    machine input(main: @mutable Main, count: u64) {
+    machine input(main: @mutable Main, count: u64) terminates? {
         let mutable model: |model|::Chronology;
         let valid: bool = |input|::parse(@main.bytes, count, @mutable model);
         transition valid {
@@ -27,7 +27,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             false -> invalid(main)
         }
     }
-    machine solve(main: @mutable Main, model: @mutable |model|::Chronology) {
+    machine solve(main: @mutable Main, model: @mutable |model|::Chronology) terminates? {
         let mutable result: |model|::Reconciliation;
         |solver|::reconcile(model, @mutable result);
         transition result.count > 0 {
@@ -35,13 +35,13 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             false -> witness(main, model, @mutable result)
         }
     }
-    machine feasible(main: @mutable Main, result: @|model|::Reconciliation) {
+    machine feasible(main: @mutable Main, result: @|model|::Reconciliation) terminates? {
         |console|::Console::write("feasible count=");
         number(main, result.count);
         |console|::Console::write_line("");
         transition { _ -> event(main, result, 0) }
     }
-    machine event(main: @mutable Main, result: @|model|::Reconciliation, index: i32 in |numeric_policy|::Wrapping) {
+    machine event(main: @mutable Main, result: @|model|::Reconciliation, index: i32 in |numeric_policy|::Wrapping) terminates? {
         transition index >= 0 && index < 3 {
             true -> report(main, result, index),
             false -> success(main)
@@ -49,7 +49,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
     machine report(main: @mutable Main, result: @|model|::Reconciliation, index: i32 in |numeric_policy|::Wrapping)
     requires index >= 0
-    requires index < 3
+    requires index < 3 terminates?
     {
         |console|::Console::write("event ");
         number(main, index);
@@ -60,7 +60,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         |console|::Console::write_line("");
         transition { _ -> event(main, result, index + 1) }
     }
-    machine witness(main: @mutable Main, model: @mutable |model|::Chronology, result: @mutable |model|::Reconciliation) {
+    machine witness(main: @mutable Main, model: @mutable |model|::Chronology, result: @mutable |model|::Reconciliation) terminates? {
         |solver|::contradiction(model, result);
         |console|::Console::write("infeasible witness bounds+edges=");
         number(main, model.enabled[0] as i32 + |numeric_policy|::Wrapping);
@@ -77,16 +77,16 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
 }
 
-machine number(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput {
+machine number(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput terminates? {
     transition { _ -> digit(main, value, 1000, false) }
-    machine digit(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping, started: bool) {
+    machine digit(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping, started: bool) terminates? {
         transition divisor > 0 {
             true -> extract(main, value, divisor, started),
             false -> done()
         }
     }
     machine extract(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping, started: bool)
-    requires divisor > 0
+    requires divisor > 0 terminates?
     {
         let digit: i32 in |numeric_policy|::Wrapping = value / divisor;
         transition digit > 0 || started || divisor == 1 {
@@ -95,7 +95,7 @@ machine number(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) re
         }
     }
     machine emit(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping, digit: i32 in |numeric_policy|::Wrapping)
-    requires divisor > 0
+    requires divisor > 0 terminates?
     {
         |console|::Console::write_byte((digit + 48) as - |numeric_policy|::Wrapping);
         transition { _ -> digit(main, value % divisor, divisor / 10, true) }

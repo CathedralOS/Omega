@@ -14,7 +14,7 @@ data Decimal {
 // working value represents i32::MIN exactly; eleven bytes include its sign.
 public machine number(value: i32 in |numeric_policy|::Wrapping)
 reaches |process_authority|::StandardOutput
-invokes |console|::Console
+invokes |console|::Console terminates?
 {
     let mutable decimal: Decimal;
     decimal.divisor = 1;
@@ -22,50 +22,50 @@ invokes |console|::Console
         true -> negative(value, @mutable decimal),
         false -> positive(value, @mutable decimal)
     }
-    machine negative(value: i32 in |numeric_policy|::Wrapping, decimal: @mutable Decimal) {
+    machine negative(value: i32 in |numeric_policy|::Wrapping, decimal: @mutable Decimal) terminates? {
         decimal.value = value;
         decimal.bytes[0] = 45;
         decimal.count = 1;
         transition { _ -> scale(decimal) }
     }
-    machine positive(value: i32 in |numeric_policy|::Wrapping, decimal: @mutable Decimal) {
+    machine positive(value: i32 in |numeric_policy|::Wrapping, decimal: @mutable Decimal) terminates? {
         decimal.value = -value;
         transition { _ -> scale(decimal) }
     }
-    machine scale(decimal: @mutable Decimal) {
+    machine scale(decimal: @mutable Decimal) terminates? {
         transition decimal.divisor >= 1 && decimal.divisor <= 1000000000 && decimal.count < 11 {
             true -> scale_ready(decimal),
             false -> done()
         }
     }
     machine scale_ready(decimal: @mutable Decimal)
-    requires decimal.divisor >= 1 && decimal.divisor <= 1000000000 && decimal.count < 11
+    requires decimal.divisor >= 1 && decimal.divisor <= 1000000000 && decimal.count < 11 terminates?
     {
         transition decimal.value / decimal.divisor <= -10 && decimal.divisor <= 100000000 {
             true -> grow(decimal),
             false -> digit(decimal)
         }
     }
-    machine grow(decimal: @mutable Decimal) {
+    machine grow(decimal: @mutable Decimal) terminates? {
         transition decimal.divisor >= 1 && decimal.divisor <= 100000000 && decimal.count < 11 {
             true -> grow_ready(decimal),
             false -> done()
         }
     }
     machine grow_ready(decimal: @mutable Decimal)
-    requires decimal.divisor >= 1 && decimal.divisor <= 100000000 && decimal.count < 11
+    requires decimal.divisor >= 1 && decimal.divisor <= 100000000 && decimal.count < 11 terminates?
     {
         decimal.divisor = decimal.divisor * 10;
         transition { _ -> scale(decimal) }
     }
-    machine digit(decimal: @mutable Decimal) {
+    machine digit(decimal: @mutable Decimal) terminates? {
         transition decimal.divisor >= 1 && decimal.divisor <= 1000000000 && decimal.count < 11 {
             true -> digit_ready(decimal),
             false -> done()
         }
     }
     machine digit_ready(decimal: @mutable Decimal)
-    requires decimal.divisor >= 1 && decimal.divisor <= 1000000000 && decimal.count < 11
+    requires decimal.divisor >= 1 && decimal.divisor <= 1000000000 && decimal.count < 11 terminates?
     {
         decimal.bytes[decimal.count] = |numeric_conversion|::narrow_i32_to_u8_wrapping((-(decimal.value / decimal.divisor) + 48) as i32);
         decimal.count = decimal.count + 1;
@@ -74,14 +74,14 @@ invokes |console|::Console
             false -> emit(decimal)
         }
     }
-    machine next(decimal: @mutable Decimal) {
+    machine next(decimal: @mutable Decimal) terminates? {
         transition decimal.divisor >= 10 && decimal.divisor <= 1000000000 && decimal.count < 11 {
             true -> next_ready(decimal),
             false -> done()
         }
     }
     machine next_ready(decimal: @mutable Decimal)
-    requires decimal.divisor >= 10 && decimal.divisor <= 1000000000 && decimal.count < 11
+    requires decimal.divisor >= 10 && decimal.divisor <= 1000000000 && decimal.count < 11 terminates?
     {
         decimal.value = decimal.value % decimal.divisor;
         decimal.divisor = decimal.divisor / 10;

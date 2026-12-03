@@ -54,17 +54,17 @@ public machine read(raw: @mutable Raw) -> bool reaches |process_authority|::Stan
     machine bad() -> bool { false }
 }
 machine sign(accumulator: f64, negative: bool) -> f64 { transition negative { true -> minus(accumulator), false -> plus(accumulator) } machine minus(accumulator: f64) -> f64 { 0.0 - accumulator } machine plus(accumulator: f64) -> f64 { accumulator } }
-public machine decode(raw: @Raw, problem: @mutable |registration|::Problem) -> bool {
+public machine decode(raw: @Raw, problem: @mutable |registration|::Problem) -> bool terminates? {
     let count: u64 in |numeric_policy|::Saturating = |float_operations|::U64::from_f64(raw.values[0]);
     transition count >= 3 && count <= 16 && |float_operations|::F64::from_u64(count as - |numeric_policy|::Saturating) == raw.values[0] && raw.count == 1 + (count as - |numeric_policy|::Saturating) * 7 {
         true -> start(raw, problem, count as - |numeric_policy|::Saturating),
         false -> bad()
     }
-    machine start(raw: @Raw, problem: @mutable |registration|::Problem, count: u64) -> bool { problem.count = count; transition { _ -> scan(raw, problem, 0) } }
-    machine scan(raw: @Raw, problem: @mutable |registration|::Problem, index: u64) -> bool {
+    machine start(raw: @Raw, problem: @mutable |registration|::Problem, count: u64) -> bool terminates? { problem.count = count; transition { _ -> scan(raw, problem, 0) } }
+    machine scan(raw: @Raw, problem: @mutable |registration|::Problem, index: u64) -> bool terminates? {
         transition index < problem.count && index < 16 { true -> row(raw, problem, index), false -> good() }
     }
-    machine row(raw: @Raw, problem: @mutable |registration|::Problem, index: u64) -> bool requires index < 16 {
+    machine row(raw: @Raw, problem: @mutable |registration|::Problem, index: u64) -> bool requires index < 16 terminates? {
         let offset: u64 = 1 + index * 7;
         transition raw.values[offset + 6] > 0.0 && raw.values[offset + 6] <= 1000.0
             && bounded(raw.values[offset]) && bounded(raw.values[offset + 1]) && bounded(raw.values[offset + 2])
@@ -73,7 +73,7 @@ public machine decode(raw: @Raw, problem: @mutable |registration|::Problem) -> b
             false -> bad()
         }
     }
-    machine save(raw: @Raw, problem: @mutable |registration|::Problem, index: u64, offset: u64) -> bool requires index < 16, offset <= 106 {
+    machine save(raw: @Raw, problem: @mutable |registration|::Problem, index: u64, offset: u64) -> bool requires index < 16, offset <= 106 terminates? {
         problem.source[index * 3] = raw.values[offset]; problem.source[index * 3 + 1] = raw.values[offset + 1]; problem.source[index * 3 + 2] = raw.values[offset + 2];
         problem.target[index * 3] = raw.values[offset + 3]; problem.target[index * 3 + 1] = raw.values[offset + 4]; problem.target[index * 3 + 2] = raw.values[offset + 5];
         problem.weights[index] = raw.values[offset + 6];

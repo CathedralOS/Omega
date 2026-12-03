@@ -78,36 +78,36 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
         let complete: bool = blocks? |input|::ended(@mutable application.reader);
         transition complete { true -> center(application), _ -> invalid(application) }
     }
-    machine center(application: @mutable Application) {
+    machine center(application: @mutable Application) terminates? {
         let count: f64 = |float_operations|::F64::from_i32(application.standards as - |numeric_policy|::Wrapping);
         application.mean_x = application.mean_x / count; application.mean_y = application.mean_y / count;
         application.variance_x = 0.0; application.variance_y = 0.0; application.covariance = 0.0;
         application.index = 0; transition { _ -> moments(application) }
     }
-    machine moments(application: @mutable Application) {
+    machine moments(application: @mutable Application) terminates? {
         transition application.index >= 0 && application.index < application.standards && application.index < 8 { true -> moment(application), _ -> fit(application) }
     }
-    machine moment(application: @mutable Application) {
+    machine moment(application: @mutable Application) terminates? {
         let x: f64 = application.logarithms[application.index] - application.mean_x;
         let y: f64 = application.cycles[application.index] - application.mean_y;
         application.variance_x = application.variance_x + x*x; application.variance_y = application.variance_y + y*y;
         application.covariance = application.covariance + x*y;
         application.index = application.index + 1; transition { _ -> moments(application) }
     }
-    machine fit(application: @mutable Application) {
+    machine fit(application: @mutable Application) terminates? {
         transition application.minimum_x < application.maximum_x && application.minimum_y < application.maximum_y && application.variance_x > 0.0 && application.covariance < 0.0 { true -> coefficients(application), _ -> degenerate(application) }
     }
-    machine coefficients(application: @mutable Application) {
+    machine coefficients(application: @mutable Application) terminates? {
         application.slope = application.covariance / application.variance_x;
         application.intercept = application.mean_y - application.slope * application.mean_x;
         transition |float_operations|::F64::is_finite(application.slope) && |float_operations|::F64::is_finite(application.intercept) && application.slope < 0.0 { true -> residual_start(application), _ -> numerical(application) }
     }
-    machine residual_start(application: @mutable Application) {
+    machine residual_start(application: @mutable Application) terminates? {
         |report|::field(@mutable application.reader, "slope=", application.slope); |report|::field(@mutable application.reader, "intercept=", application.intercept);
         transition application.standards >= 3 && application.standards <= 8 { true -> residual_windows(application), _ -> invalid(application) }
     }
     machine residual_windows(application: @mutable Application)
-    requires application.standards >= 3 && application.standards <= 8
+    requires application.standards >= 3 && application.standards <= 8 terminates?
     {
         let logarithms: @[f64] = @application.logarithms[0..application.standards];
         let cycles: @[f64] = @application.cycles[0..application.standards];
@@ -115,28 +115,28 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
         application.residual_square = |math|::residual_sum(logarithms, cycles, residuals, application.slope, application.intercept);
         application.index = 0; transition { _ -> residuals(application) }
     }
-    machine residuals(application: @mutable Application) {
+    machine residuals(application: @mutable Application) terminates? {
         transition application.index >= 0 && application.index < application.standards && application.index < 8 { true -> residual(application), _ -> summary(application) }
     }
-    machine residual(application: @mutable Application) {
+    machine residual(application: @mutable Application) terminates? {
         let residual: f64 = application.residual_values[application.index];
         |report|::field(@mutable application.reader, "residual=", residual);
         application.index = application.index + 1; transition { _ -> residuals(application) }
     }
-    machine summary(application: @mutable Application) {
+    machine summary(application: @mutable Application) terminates? {
         let argument: f64 = (0.0 - 2.3025850929940456840) / application.slope;
         transition |float_operations|::F64::is_finite(argument) && argument <= 700.0 { true -> efficiency(application, argument), _ -> numerical(application) }
     }
-    machine efficiency(application: @mutable Application, argument: f64) {
+    machine efficiency(application: @mutable Application, argument: f64) terminates? {
         let efficiency: f64 = |math|::exponential(argument) - 1.0;
         |report|::field(@mutable application.reader, "r2=", 1.0 - application.residual_square / application.variance_y);
         |report|::field(@mutable application.reader, "efficiency=", efficiency);
         application.index = 0; transition { _ -> quantify(application) }
     }
-    machine quantify(application: @mutable Application) {
+    machine quantify(application: @mutable Application) terminates? {
         transition application.index >= 0 && application.index < application.unknown_count && application.index < 8 { true -> invert(application), _ -> done(application) }
     }
-    machine invert(application: @mutable Application) {
+    machine invert(application: @mutable Application) terminates? {
         let cq: f64 = application.unknowns[application.index]; let margin: f64 = application.margins[application.index];
         let central: f64 = (cq - application.intercept) / application.slope;
         let lower: f64 = (cq + margin - application.intercept) / application.slope;
@@ -146,7 +146,7 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
             true -> concentrations(application, central, lower, upper), _ -> numerical(application)
         }
     }
-    machine concentrations(application: @mutable Application, central: f64, lower: f64, upper: f64) {
+    machine concentrations(application: @mutable Application, central: f64, lower: f64, upper: f64) terminates? {
         |report|::field(@mutable application.reader, "copies=", |math|::exponential(central * 2.3025850929940456840));
         |report|::field(@mutable application.reader, "lower=", |math|::exponential(lower * 2.3025850929940456840));
         |report|::field(@mutable application.reader, "upper=", |math|::exponential(upper * 2.3025850929940456840));

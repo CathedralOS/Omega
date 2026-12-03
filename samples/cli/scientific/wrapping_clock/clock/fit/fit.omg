@@ -4,19 +4,19 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Anchor-constrained least squares: host = host[0] + elapsed * numerator / denominator.
 // At most 16 rows, elapsed and host <=100000: sums <=1.6e11, scaled drift
 // <=1.6e17 and residual products <=3.2e16, all strictly below i64::MAX.
-public machine fit_clock(acquisition: @mutable |model|::Acquisition) {
+public machine fit_clock(acquisition: @mutable |model|::Acquisition) terminates? {
     acquisition.numerator = 0 as i64 + |numeric_policy|::Wrapping;
     acquisition.denominator = 0 as i64 + |numeric_policy|::Wrapping;
     acquisition.residual = 0 as i64 + |numeric_policy|::Wrapping;
     transition { _ -> accumulate(acquisition, 1 as i64 + |numeric_policy|::Wrapping) }
-    machine accumulate(acquisition: @mutable |model|::Acquisition, index: i64 in |numeric_policy|::Wrapping) {
+    machine accumulate(acquisition: @mutable |model|::Acquisition, index: i64 in |numeric_policy|::Wrapping) terminates? {
         transition index >= 1 && index < 16 && index < acquisition.count {
             true -> add(acquisition, index),
             false -> residual(acquisition, 1 as i64 + |numeric_policy|::Wrapping)
         }
     }
     machine add(acquisition: @mutable |model|::Acquisition, index: i64 in |numeric_policy|::Wrapping)
-    requires index >= 1 && index < 16
+    requires index >= 1 && index < 16 terminates?
     {
         let ticks: i64 in |numeric_policy|::Wrapping = acquisition.elapsed[index as - |numeric_policy|::Wrapping];
         let host: i64 in |numeric_policy|::Wrapping = acquisition.host[index as - |numeric_policy|::Wrapping] - acquisition.host[0];
@@ -24,14 +24,14 @@ public machine fit_clock(acquisition: @mutable |model|::Acquisition) {
         acquisition.denominator = acquisition.denominator + ticks * ticks;
         transition { _ -> accumulate(acquisition, index + 1) }
     }
-    machine residual(acquisition: @mutable |model|::Acquisition, index: i64 in |numeric_policy|::Wrapping) {
+    machine residual(acquisition: @mutable |model|::Acquisition, index: i64 in |numeric_policy|::Wrapping) terminates? {
         transition index >= 1 && index < 16 && index < acquisition.count {
             true -> measure(acquisition, index),
             false -> done()
         }
     }
     machine measure(acquisition: @mutable |model|::Acquisition, index: i64 in |numeric_policy|::Wrapping)
-    requires index >= 1 && index < 16
+    requires index >= 1 && index < 16 terminates?
     {
         let scaled: i64 in |numeric_policy|::Wrapping = (acquisition.host[index as - |numeric_policy|::Wrapping] - acquisition.host[0]) * acquisition.denominator - acquisition.elapsed[index as - |numeric_policy|::Wrapping] * acquisition.numerator;
         transition scaled < 0 {
@@ -40,7 +40,7 @@ public machine fit_clock(acquisition: @mutable |model|::Acquisition) {
         }
     }
     machine maximum(acquisition: @mutable |model|::Acquisition, index: i64 in |numeric_policy|::Wrapping, scaled: i64 in |numeric_policy|::Wrapping)
-    requires index >= 1 && index < 16
+    requires index >= 1 && index < 16 terminates?
     {
         transition scaled > acquisition.residual {
             true -> update(acquisition, index, scaled),
@@ -48,7 +48,7 @@ public machine fit_clock(acquisition: @mutable |model|::Acquisition) {
         }
     }
     machine update(acquisition: @mutable |model|::Acquisition, index: i64 in |numeric_policy|::Wrapping, scaled: i64 in |numeric_policy|::Wrapping)
-    requires index >= 1 && index < 16
+    requires index >= 1 && index < 16 terminates?
     {
         acquisition.residual = scaled;
         transition { _ -> residual(acquisition, index + 1) }

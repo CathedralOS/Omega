@@ -12,7 +12,7 @@ public machine initialize(table: @mutable Calibration) {
     table.forward = [knot(0, 0), knot(20, 18000), knot(50, 55000), knot(100, 105000)];
     table.reverse = [knot(0, 4000), knot(20, 25000), knot(50, 60000), knot(100, 105000)];
 }
-public machine interpolate(points: @[Knot], stimulus: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
+public machine interpolate(points: @[Knot], stimulus: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping terminates? {
     transition points.length >= 2 {
         true -> interval(points, stimulus),
         false -> (-1 as i32 + |numeric_policy|::Wrapping)

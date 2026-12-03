@@ -97,10 +97,10 @@ machine main() reaches |process_exit|::ProcessExit + |process_authority|::Standa
         let observed: |input|::Token = blocks? |input|::token(reader);
         transition observed { |input|::Token::End -> budget(reader, distribution), _ -> invalid() }
     }
-    machine budget(reader: @|input|::InputReader, distribution: @mutable |model|::Distribution) {
+    machine budget(reader: @|input|::InputReader, distribution: @mutable |model|::Distribution) terminates? {
         transition !reader.exhausted { true -> calculate(distribution), _ -> invalid() }
     }
-    machine calculate(distribution: @mutable |model|::Distribution) {
+    machine calculate(distribution: @mutable |model|::Distribution) terminates? {
         |distribution|::histogram(distribution);
         |distribution|::report(distribution);
         |process_exit|::ProcessExit::exit_process(0);

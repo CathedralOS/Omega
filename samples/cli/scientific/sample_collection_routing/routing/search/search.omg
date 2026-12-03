@@ -5,17 +5,17 @@
 use routing/model/model.omg;
 use routing/visit/visit.omg;
 
-public machine solve(plan: @|model|::Plan, certificate: @mutable |model|::Certificate) {
+public machine solve(plan: @|model|::Plan, certificate: @mutable |model|::Certificate) terminates? {
     certificate.feasible = 0;
     certificate.ties = 0;
     transition { _ -> enumerate(plan, certificate, 0) }
-    machine enumerate(plan: @|model|::Plan, certificate: @mutable |model|::Certificate, code: u64) {
+    machine enumerate(plan: @|model|::Plan, certificate: @mutable |model|::Certificate, code: u64) terminates? {
         transition code < 256 {
             true -> candidate(plan, certificate, code),
             false -> done()
         }
     }
-    machine candidate(plan: @|model|::Plan, certificate: @mutable |model|::Certificate, code: u64) {
+    machine candidate(plan: @|model|::Plan, certificate: @mutable |model|::Certificate, code: u64) terminates? {
         let mutable tour: |model|::Tour;
         tour.route[0] = code / 64;
         tour.route[1] = (code / 16) % 4;
@@ -27,7 +27,7 @@ public machine solve(plan: @|model|::Plan, certificate: @mutable |model|::Certif
             false -> next(plan, certificate, code)
         }
     }
-    machine feasible(plan: @|model|::Plan, certificate: @mutable |model|::Certificate, code: u64, tour: @|model|::Tour) {
+    machine feasible(plan: @|model|::Plan, certificate: @mutable |model|::Certificate, code: u64, tour: @|model|::Tour) terminates? {
         certificate.feasible = certificate.feasible + 1;
         transition certificate.ties == 0 || tour.distance < certificate.best.distance ||
             (tour.distance == certificate.best.distance && tour.time < certificate.best.time) {
@@ -35,23 +35,23 @@ public machine solve(plan: @|model|::Plan, certificate: @mutable |model|::Certif
             false -> compare(plan, certificate, code, tour)
         }
     }
-    machine better(plan: @|model|::Plan, certificate: @mutable |model|::Certificate, code: u64, tour: @|model|::Tour) {
+    machine better(plan: @|model|::Plan, certificate: @mutable |model|::Certificate, code: u64, tour: @|model|::Tour) terminates? {
         certificate.ties = 1;
         certificate.code = code;
         copy_tour(tour, @mutable certificate.best);
         transition { _ -> next(plan, certificate, code) }
     }
-    machine compare(plan: @|model|::Plan, certificate: @mutable |model|::Certificate, code: u64, tour: @|model|::Tour) {
+    machine compare(plan: @|model|::Plan, certificate: @mutable |model|::Certificate, code: u64, tour: @|model|::Tour) terminates? {
         transition tour.distance == certificate.best.distance && tour.time == certificate.best.time {
             true -> tied(plan, certificate, code),
             false -> next(plan, certificate, code)
         }
     }
-    machine tied(plan: @|model|::Plan, certificate: @mutable |model|::Certificate, code: u64) {
+    machine tied(plan: @|model|::Plan, certificate: @mutable |model|::Certificate, code: u64) terminates? {
         certificate.ties = certificate.ties + 1;
         transition { _ -> next(plan, certificate, code) }
     }
-    machine next(plan: @|model|::Plan, certificate: @mutable |model|::Certificate, code: u64) {
+    machine next(plan: @|model|::Plan, certificate: @mutable |model|::Certificate, code: u64) terminates? {
         transition code < 256 {
             true -> enumerate(plan, certificate, code + 1),
             false -> done()
@@ -60,15 +60,15 @@ public machine solve(plan: @|model|::Plan, certificate: @mutable |model|::Certif
     machine done() { }
 }
 
-machine evaluate(plan: @|model|::Plan, tour: @mutable |model|::Tour) -> bool {
+machine evaluate(plan: @|model|::Plan, tour: @mutable |model|::Tour) -> bool terminates? {
     transition { _ -> step(plan, tour, 0) }
-    machine step(plan: @|model|::Plan, tour: @mutable |model|::Tour, index: u64) -> bool {
+    machine step(plan: @|model|::Plan, tour: @mutable |model|::Tour, index: u64) -> bool terminates? {
         transition index < 4 {
             true -> apply(plan, tour, index),
             false -> finish(plan, tour)
         }
     }
-    machine apply(plan: @|model|::Plan, tour: @mutable |model|::Tour, index: u64) -> bool {
+    machine apply(plan: @|model|::Plan, tour: @mutable |model|::Tour, index: u64) -> bool terminates? {
         let event: u64 = tour.route[index];
         let valid: bool = |visit|::visit(plan, tour, event);
         transition valid {
@@ -76,7 +76,7 @@ machine evaluate(plan: @|model|::Plan, tour: @mutable |model|::Tour) -> bool {
             false -> false
         }
     }
-    machine service(plan: @|model|::Plan, tour: @mutable |model|::Tour, index: u64) -> bool {
+    machine service(plan: @|model|::Plan, tour: @mutable |model|::Tour, index: u64) -> bool terminates? {
         tour.arrivals[index] = tour.time;
         tour.time = tour.time + 1;
         transition index < 4 {

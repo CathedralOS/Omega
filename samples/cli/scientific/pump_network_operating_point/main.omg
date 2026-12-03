@@ -14,7 +14,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         true -> model(input),
         false -> invalid()
     }
-    machine model(input: |input|::Input) {
+    machine model(input: |input|::Input) terminates? {
         let network: |network|::Network = |network|::Network {
             a: input.values[0], b: input.values[1], c: input.values[2],
             d: input.values[3], r1: input.values[4], r2: input.values[5],
@@ -25,7 +25,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             false -> invalid()
         }
     }
-    machine operating(network: |network|::Network) {
+    machine operating(network: |network|::Network) terminates? {
         let mutable solver: |solver|::Solver;
         solver.network = network;
         |solver|::solve(@mutable solver);

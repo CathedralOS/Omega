@@ -43,19 +43,19 @@ terminates?
             _ -> invalid(application)
         }
     }
-    machine validate(application: @mutable |model|::Spectrometer) {
+    machine validate(application: @mutable |model|::Spectrometer) terminates? {
         transition |input|::load_spectrum(application) {
             true -> analyze(application),
             false -> invalid(application)
         }
     }
-    machine analyze(application: @mutable |model|::Spectrometer) {
+    machine analyze(application: @mutable |model|::Spectrometer) terminates? {
         transition |regions|::find_regions(@application.spectrum, @mutable application.regions) {
             true -> report(application),
             false -> capacity(application)
         }
     }
-    machine report(application: @mutable |model|::Spectrometer) {
+    machine report(application: @mutable |model|::Spectrometer) terminates? {
         |matching|::match_regions(@application.spectrum, @mutable application.regions);
         |output|::print_report(application);
         |process_exit|::ProcessExit::exit_process(0);

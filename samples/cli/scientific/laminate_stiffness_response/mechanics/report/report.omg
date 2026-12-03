@@ -6,7 +6,7 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 use {omega}/language/core/nat.omg;
 // Signed fixed-point text: one numeric value per line in micro-units.
 public data Reporter { }
-public machine number(reporter: @mutable Reporter,value: f64) reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput invokes |console|::Console crashes? Trap {
+public machine number(reporter: @mutable Reporter,value: f64) reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput invokes |console|::Console crashes? Trap terminates? {
     let converted: i32 in |numeric_policy|::Trapping = |float_operations|::I32::from_f64(value*1000000.0);
     let scaled: i32 = converted as - |numeric_policy|::Trapping;
     transition scaled >= -1000000000 && scaled <= 1000000000 {
@@ -14,20 +14,20 @@ public machine number(reporter: @mutable Reporter,value: f64) reaches |process_e
         false -> out_of_range(reporter)
     }
     machine sign(reporter: @mutable Reporter,value: i32)
-    requires value >= -1000000000 && value <= 1000000000 {
+    requires value >= -1000000000 && value <= 1000000000 terminates? {
         transition value < 0 { true -> negative(reporter,value), false -> positive(reporter,value) }
     }
     machine out_of_range(reporter: @mutable Reporter) {
         |console|::Console::write_line("REPORT RANGE ERROR"); |process_exit|::ProcessExit::exit_process(4);
     }
     machine negative(reporter: @mutable Reporter,value: i32)
-    requires value >= -1000000000 && value < 0 {
+    requires value >= -1000000000 && value < 0 terminates? {
         |console|::Console::write_byte(45);
         let magnitude: i32 = 0-value;
         transition { _ -> positive(reporter,magnitude) }
     }
     machine positive(reporter: @mutable Reporter,value: i32)
-    requires value >= 0 && value <= 1000000000 {
+    requires value >= 0 && value <= 1000000000 terminates? {
         let mutable digits: [i32; 10];
         transition { _ -> collect(reporter,@mutable digits,value,0) }
     }
@@ -52,7 +52,7 @@ public machine number(reporter: @mutable Reporter,value: f64) reaches |process_e
     }
     machine done(reporter: @mutable Reporter) { |console|::Console::write_byte(10); }
 }
-public machine matrix(reporter: @mutable Reporter,values: @[[f64;3];3]) reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput invokes |console|::Console crashes? Trap {
+public machine matrix(reporter: @mutable Reporter,values: @[[f64;3];3]) reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput invokes |console|::Console crashes? Trap terminates? {
     transition { _ -> cell(reporter,values,0,0) }
     machine cell(reporter: @mutable Reporter,values: @[[f64;3];3],row: u64,column: u64)
     requires row <= 2 requires column <= 2 terminates by row * 3 + column -> |nat|::Nat::IncreasingTo(8) crashes? Trap {

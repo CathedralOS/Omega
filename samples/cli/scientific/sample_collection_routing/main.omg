@@ -22,26 +22,26 @@ machine main(collection: @mutable Collection) reaches |process_exit|::ProcessExi
         |console|::LineReadResult::EndOfInput { count } -> eof(collection, count),
         _ -> invalid(collection)
     }
-    machine newline(collection: @mutable Collection, count: u64) {
+    machine newline(collection: @mutable Collection, count: u64) terminates? {
         transition count == 12 && collection.input[11] == 10 {
             true -> decode(collection),
             false -> invalid(collection)
         }
     }
-    machine eof(collection: @mutable Collection, count: u64) {
+    machine eof(collection: @mutable Collection, count: u64) terminates? {
         transition count == 11 {
             true -> decode(collection),
             false -> invalid(collection)
         }
     }
-    machine decode(collection: @mutable Collection) {
+    machine decode(collection: @mutable Collection) terminates? {
         let valid: bool = |parse|::parse(@collection.input, @mutable collection.plan);
         transition valid {
             true -> route(collection),
             false -> invalid(collection)
         }
     }
-    machine route(collection: @mutable Collection) {
+    machine route(collection: @mutable Collection) terminates? {
         |search|::solve(@collection.plan, @mutable collection.certificate);
         |certificate|::report(@collection.certificate);
     }

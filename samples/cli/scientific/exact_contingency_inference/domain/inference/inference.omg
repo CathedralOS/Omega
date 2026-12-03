@@ -3,7 +3,7 @@ use domain/tables/tables.omg;
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Enumerate the first two cells; margins determine the remaining four.
 // At most 81 candidates. Structural-zero conditioning renormalizes factorial weights.
-public machine analyze(model: @|tables|::Model) -> |tables|::Inference {
+public machine analyze(model: @|tables|::Model) -> |tables|::Inference terminates? {
     let mutable result: |tables|::Inference;
     transition |tables|::margins_valid(model) {
         true -> prepare(model, result),
@@ -13,33 +13,33 @@ public machine analyze(model: @|tables|::Model) -> |tables|::Inference {
         result.status = status;
         result
     }
-    machine prepare(model: @|tables|::Model, result: |tables|::Inference) -> |tables|::Inference {
+    machine prepare(model: @|tables|::Model, result: |tables|::Inference) -> |tables|::Inference terminates? {
         transition |tables|::table_valid(model, @model.observed) {
             true -> seed(model, result),
             false -> outer(model, result, 0)
         }
     }
-    machine seed(model: @|tables|::Model, mutable result: |tables|::Inference) -> |tables|::Inference {
+    machine seed(model: @|tables|::Model, mutable result: |tables|::Inference) -> |tables|::Inference terminates? {
         result.observed_weight = |statistics|::table_weight(@model.observed, model.rows[0] + model.rows[1]);
         result.score = |statistics|::association_score(model, @model.observed);
         result.denominator = |statistics|::score_denominator(model);
         transition { _ -> outer(model, result, 0) }
     }
-    machine outer(model: @|tables|::Model, result: |tables|::Inference, first: u64) -> |tables|::Inference {
+    machine outer(model: @|tables|::Model, result: |tables|::Inference, first: u64) -> |tables|::Inference terminates? {
         transition first < 9 {
             true -> inner(model, result, first, 0),
             false -> finish(model, result)
         }
     }
     machine inner(model: @|tables|::Model, result: |tables|::Inference, first: u64, second: u64) -> |tables|::Inference
-    requires first < 9 {
+    requires first < 9 terminates? {
         transition second < 9 {
             true -> candidate(model, result, first, second),
             false -> outer(model, result, first + 1)
         }
     }
     machine candidate(model: @|tables|::Model, result: |tables|::Inference, first: u64, second: u64) -> |tables|::Inference
-    requires first < 9 && second < 9 {
+    requires first < 9 && second < 9 terminates? {
         let a: u64 in |numeric_policy|::Wrapping = first as + |numeric_policy|::Wrapping;
         let b: u64 in |numeric_policy|::Wrapping = second as + |numeric_policy|::Wrapping;
         transition a + b <= model.rows[0] && a <= model.columns[0] && b <= model.columns[1] {
@@ -49,7 +49,7 @@ public machine analyze(model: @|tables|::Model) -> |tables|::Inference {
     }
     machine construct(model: @|tables|::Model, result: |tables|::Inference, first: u64, second: u64,
         a: u64 in |numeric_policy|::Wrapping, b: u64 in |numeric_policy|::Wrapping) -> |tables|::Inference
-    requires first < 9 && second < 9 {
+    requires first < 9 && second < 9 terminates? {
         let c: u64 in |numeric_policy|::Wrapping = model.rows[0] - a - b;
         transition c <= model.columns[2] {
             true -> evaluate(model, result, first, second, |tables|::Table { cells: [a, b, c,
@@ -58,14 +58,14 @@ public machine analyze(model: @|tables|::Model) -> |tables|::Inference {
         }
     }
     machine evaluate(model: @|tables|::Model, result: |tables|::Inference, first: u64, second: u64, table: |tables|::Table) -> |tables|::Inference
-    requires first < 9 && second < 9 {
+    requires first < 9 && second < 9 terminates? {
         transition |tables|::table_valid(model, @table) {
             true -> accumulate(model, result, first, second, table),
             false -> inner(model, result, first, second + 1)
         }
     }
     machine accumulate(model: @|tables|::Model, mutable result: |tables|::Inference, first: u64, second: u64, table: |tables|::Table) -> |tables|::Inference
-    requires first < 9 && second < 9 {
+    requires first < 9 && second < 9 terminates? {
         let weight: u64 in |numeric_policy|::Wrapping = |statistics|::table_weight(@table, model.rows[0] + model.rows[1]);
         let score: u64 in |numeric_policy|::Wrapping = |statistics|::association_score(model, @table);
         result.count = result.count + 1;
@@ -77,13 +77,13 @@ public machine analyze(model: @|tables|::Model) -> |tables|::Inference {
     }
     machine probability(model: @|tables|::Model, mutable result: |tables|::Inference, first: u64, second: u64,
         weight: u64 in |numeric_policy|::Wrapping, score: u64 in |numeric_policy|::Wrapping) -> |tables|::Inference
-    requires first < 9 && second < 9 {
+    requires first < 9 && second < 9 terminates? {
         result.probability_tail = result.probability_tail + weight;
         transition { _ -> association(model, result, first, second, weight, score) }
     }
     machine association(model: @|tables|::Model, result: |tables|::Inference, first: u64, second: u64,
         weight: u64 in |numeric_policy|::Wrapping, score: u64 in |numeric_policy|::Wrapping) -> |tables|::Inference
-    requires first < 9 && second < 9 {
+    requires first < 9 && second < 9 terminates? {
         transition score >= result.score {
             true -> tail(model, result, first, second, weight, score),
             false -> inner(model, result, first, second + 1)
@@ -91,7 +91,7 @@ public machine analyze(model: @|tables|::Model) -> |tables|::Inference {
     }
     machine tail(model: @|tables|::Model, mutable result: |tables|::Inference, first: u64, second: u64,
         weight: u64 in |numeric_policy|::Wrapping, score: u64 in |numeric_policy|::Wrapping) -> |tables|::Inference
-    requires first < 9 && second < 9 {
+    requires first < 9 && second < 9 terminates? {
         result.association_tail = result.association_tail + weight;
         transition score == result.score {
             true -> tie(model, result, first, second),
@@ -99,7 +99,7 @@ public machine analyze(model: @|tables|::Model) -> |tables|::Inference {
         }
     }
     machine tie(model: @|tables|::Model, mutable result: |tables|::Inference, first: u64, second: u64) -> |tables|::Inference
-    requires first < 9 && second < 9 {
+    requires first < 9 && second < 9 terminates? {
         result.ties = result.ties + 1;
         transition { _ -> inner(model, result, first, second + 1) }
     }

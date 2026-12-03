@@ -74,18 +74,18 @@ reaches |process_authority|::StandardInput blocks? crashes? Trap terminates? {
 }
 
 public machine integer(protocol: @mutable Protocol, value: i32 in |numeric_policy|::Wrapping)
-reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
+reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput terminates? {
     transition value < 0 {
         true -> negative(protocol, value),
         false -> digits(protocol, value, 1000000000, false)
     }
-    machine negative(protocol: @mutable Protocol, value: i32 in |numeric_policy|::Wrapping) {
+    machine negative(protocol: @mutable Protocol, value: i32 in |numeric_policy|::Wrapping) terminates? {
         |console|::Console::write_byte(45);
         transition { _ -> digits(protocol, 0 - value, 1000000000, false) }
     }
     machine digits(protocol: @mutable Protocol, value: i32 in |numeric_policy|::Wrapping,
         divisor: i32 in |numeric_policy|::Wrapping, started: bool)
-    requires divisor >= 1
+    requires divisor >= 1 terminates?
     {
         let digit: i32 in |numeric_policy|::Wrapping = value / divisor;
         let remainder: i32 in |numeric_policy|::Wrapping = value % divisor;
@@ -96,14 +96,14 @@ reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
     }
     machine emit(protocol: @mutable Protocol, digit: i32 in |numeric_policy|::Wrapping,
         remainder: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping)
-    requires divisor >= 1
+    requires divisor >= 1 terminates?
     {
         |console|::Console::write_byte((digit + 48) as i32);
         transition { _ -> next(protocol, remainder, divisor, true) }
     }
     machine next(protocol: @mutable Protocol, value: i32 in |numeric_policy|::Wrapping,
         divisor: i32 in |numeric_policy|::Wrapping, started: bool)
-    requires divisor >= 1
+    requires divisor >= 1 terminates?
     {
         transition divisor > 1 {
             true -> divide(protocol, value, divisor, started),
@@ -112,7 +112,7 @@ reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
     }
     machine divide(protocol: @mutable Protocol, value: i32 in |numeric_policy|::Wrapping,
         divisor: i32 in |numeric_policy|::Wrapping, started: bool)
-    requires divisor >= 1
+    requires divisor >= 1 terminates?
     {
         let next_divisor: i32 in |numeric_policy|::Wrapping = divisor / 10;
         transition next_divisor >= 1 {
@@ -126,35 +126,35 @@ reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
 // Nine significant decimal digits as signed integer mantissa and power of ten.
 // All model outputs are finite, and normalization precedes the trapping cast.
 public machine number(protocol: @mutable Protocol, value: f64)
-reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
+reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput terminates? {
     transition value == 0.0 {
         true -> zero(protocol),
         false -> sign(protocol, value)
     }
     machine zero(protocol: @mutable Protocol) { |console|::Console::write("0"); }
-    machine sign(protocol: @mutable Protocol, value: f64) {
+    machine sign(protocol: @mutable Protocol, value: f64) terminates? {
         transition value < 0.0 {
             true -> negative(protocol, value),
             false -> normalize(protocol, value, 0)
         }
     }
-    machine negative(protocol: @mutable Protocol, value: f64) {
+    machine negative(protocol: @mutable Protocol, value: f64) terminates? {
         |console|::Console::write_byte(45);
         transition { _ -> normalize(protocol, 0.0 - value, 0) }
     }
-    machine normalize(protocol: @mutable Protocol, value: f64, exponent: i32 in |numeric_policy|::Wrapping) {
+    machine normalize(protocol: @mutable Protocol, value: f64, exponent: i32 in |numeric_policy|::Wrapping) terminates? {
         transition value >= 10.0 {
             true -> normalize(protocol, value / 10.0, exponent + 1),
             false -> small(protocol, value, exponent)
         }
     }
-    machine small(protocol: @mutable Protocol, value: f64, exponent: i32 in |numeric_policy|::Wrapping) {
+    machine small(protocol: @mutable Protocol, value: f64, exponent: i32 in |numeric_policy|::Wrapping) terminates? {
         transition value < 1.0 {
             true -> normalize(protocol, value * 10.0, exponent - 1),
             false -> emit(protocol, value, exponent)
         }
     }
-    machine emit(protocol: @mutable Protocol, value: f64, exponent: i32 in |numeric_policy|::Wrapping) {
+    machine emit(protocol: @mutable Protocol, value: f64, exponent: i32 in |numeric_policy|::Wrapping) terminates? {
         let scaled: f64 = value * 100000000.0;
         transition scaled == scaled && scaled >= 0.0 && scaled < 1000000000.0 {
             true -> land(protocol, scaled, exponent),
@@ -162,7 +162,7 @@ reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
         }
     }
     machine land(protocol: @mutable Protocol, scaled: f64, exponent: i32 in |numeric_policy|::Wrapping)
-    requires scaled == scaled && scaled >= 0.0 && scaled < 1000000000.0
+    requires scaled == scaled && scaled >= 0.0 && scaled < 1000000000.0 terminates?
     {
         let mantissa: i32 = |float_operations|::I32::from_f64(scaled);
         integer(protocol, mantissa as + |numeric_policy|::Wrapping);

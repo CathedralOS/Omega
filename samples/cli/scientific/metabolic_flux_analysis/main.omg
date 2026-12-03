@@ -64,23 +64,23 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
         let complete: bool = blocks? |input|::ended(@mutable application.reader);
         transition complete { true -> optimize(application), _ -> invalid(application) }
     }
-    machine optimize(application: @mutable Application) {
+    machine optimize(application: @mutable Application) terminates? {
         |solver|::solve(@mutable application.solver);
         transition application.solver.found { true -> optimal(application), _ -> infeasible(application) }
     }
     machine infeasible(application: @mutable Application) {
         |console|::Console::write_line("INFEASIBLE"); |process_exit|::ProcessExit::exit_process(11);
     }
-    machine optimal(application: @mutable Application) {
+    machine optimal(application: @mutable Application) terminates? {
         |console|::Console::write_line("OPTIMAL");
         let numerator: i64 in |numeric_policy|::Wrapping = |solver|::read_six(@application.solver.best, application.solver.biomass);
         |report|::rational(@mutable application.reader, "objective_pico=", numerator, application.solver.best_denominator);
         transition { _ -> flux(application, 0) }
     }
-    machine flux(application: @mutable Application, index: i32 in |numeric_policy|::Wrapping) {
+    machine flux(application: @mutable Application, index: i32 in |numeric_policy|::Wrapping) terminates? {
         transition index < application.solver.reactions { true -> reaction_report(application, index), _ -> residual(application, 0, 0, 0) }
     }
-    machine reaction_report(application: @mutable Application, index: i32 in |numeric_policy|::Wrapping) {
+    machine reaction_report(application: @mutable Application, index: i32 in |numeric_policy|::Wrapping) terminates? {
         let numerator: i64 in |numeric_policy|::Wrapping = |solver|::read_six(@application.solver.best, index);
         let minimum: i64 in |numeric_policy|::Wrapping = |solver|::read_six(@application.solver.minima, index);
         let minimum_denominator: i64 in |numeric_policy|::Wrapping = |solver|::read_six(@application.solver.minimum_denominators, index);
@@ -91,18 +91,18 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
         |report|::rational(@mutable application.reader, "maximum_pico=", maximum, maximum_denominator);
         transition { _ -> flux(application, index + 1) }
     }
-    machine residual(application: @mutable Application, row: i32 in |numeric_policy|::Wrapping, column: i32 in |numeric_policy|::Wrapping, sum: i64 in |numeric_policy|::Wrapping) {
+    machine residual(application: @mutable Application, row: i32 in |numeric_policy|::Wrapping, column: i32 in |numeric_policy|::Wrapping, sum: i64 in |numeric_policy|::Wrapping) terminates? {
         transition row < application.solver.metabolites { true -> residual_column(application, row, column, sum), _ -> done(application) }
     }
-    machine residual_column(application: @mutable Application, row: i32 in |numeric_policy|::Wrapping, column: i32 in |numeric_policy|::Wrapping, sum: i64 in |numeric_policy|::Wrapping) {
+    machine residual_column(application: @mutable Application, row: i32 in |numeric_policy|::Wrapping, column: i32 in |numeric_policy|::Wrapping, sum: i64 in |numeric_policy|::Wrapping) terminates? {
         transition column < application.solver.reactions { true -> residual_added(application, row, column, sum), _ -> residual_emit(application, row, sum) }
     }
-    machine residual_added(application: @mutable Application, row: i32 in |numeric_policy|::Wrapping, column: i32 in |numeric_policy|::Wrapping, sum: i64 in |numeric_policy|::Wrapping) {
+    machine residual_added(application: @mutable Application, row: i32 in |numeric_policy|::Wrapping, column: i32 in |numeric_policy|::Wrapping, sum: i64 in |numeric_policy|::Wrapping) terminates? {
         let coefficient: i64 in |numeric_policy|::Wrapping = |solver|::read_matrix(@application.solver.matrix, row * 6 + column);
         let value: i64 in |numeric_policy|::Wrapping = |solver|::read_six(@application.solver.best, column);
         transition { _ -> residual(application, row, column + 1, sum + coefficient * value) }
     }
-    machine residual_emit(application: @mutable Application, row: i32 in |numeric_policy|::Wrapping, sum: i64 in |numeric_policy|::Wrapping) {
+    machine residual_emit(application: @mutable Application, row: i32 in |numeric_policy|::Wrapping, sum: i64 in |numeric_policy|::Wrapping) terminates? {
         |report|::rational(@mutable application.reader, "residual_pico=", sum, application.solver.best_denominator);
         transition { _ -> residual(application, row + 1, 0, 0) }
     }

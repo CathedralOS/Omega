@@ -10,16 +10,16 @@ public data Audit {
     leakage: i32 in |numeric_policy|::Saturating;
     valid: bool;
 }
-public machine check(audit: @mutable Audit, data: @|dataset|::Dataset, result: @|allocation|::Allocation) {
+public machine check(audit: @mutable Audit, data: @|dataset|::Dataset, result: @|allocation|::Allocation) terminates? {
     transition { _ -> rows(audit, data, result, 0) }
-    machine rows(audit: @mutable Audit, data: @|dataset|::Dataset, result: @|allocation|::Allocation, index: i32 in |numeric_policy|::Saturating) {
+    machine rows(audit: @mutable Audit, data: @|dataset|::Dataset, result: @|allocation|::Allocation, index: i32 in |numeric_policy|::Saturating) terminates? {
         transition index >= 0 && index < 16 && index < data.count {
             true -> assign(audit, data, result, index),
             _ -> pairs(audit, data, result, 0, 0)
         }
     }
     machine assign(audit: @mutable Audit, data: @|dataset|::Dataset, result: @|allocation|::Allocation, index: i32 in |numeric_policy|::Saturating)
-    requires index >= 0 && index < 16
+    requires index >= 0 && index < 16 terminates?
     {
         let included: bool = |allocation|::selected(result.mask, data.records[index].group);
         transition included {
@@ -28,13 +28,13 @@ public machine check(audit: @mutable Audit, data: @|dataset|::Dataset, result: @
         }
     }
     machine train(audit: @mutable Audit, data: @|dataset|::Dataset, result: @|allocation|::Allocation, index: i32 in |numeric_policy|::Saturating)
-    requires index >= 0 && index < 16
+    requires index >= 0 && index < 16 terminates?
     {
         audit.assignments[index] = 0;
         transition { _ -> rows(audit, data, result, index + 1) }
     }
     machine test(audit: @mutable Audit, data: @|dataset|::Dataset, result: @|allocation|::Allocation, index: i32 in |numeric_policy|::Saturating)
-    requires index >= 0 && index < 16
+    requires index >= 0 && index < 16 terminates?
     {
         audit.assignments[index] = 1;
         audit.test_count = audit.test_count + 1;
@@ -44,39 +44,39 @@ public machine check(audit: @mutable Audit, data: @|dataset|::Dataset, result: @
             _ -> third(audit, data, result, index)
         }
     }
-    machine first(audit: @mutable Audit, data: @|dataset|::Dataset, result: @|allocation|::Allocation, index: i32 in |numeric_policy|::Saturating) {
+    machine first(audit: @mutable Audit, data: @|dataset|::Dataset, result: @|allocation|::Allocation, index: i32 in |numeric_policy|::Saturating) terminates? {
         audit.counts[0] = audit.counts[0] + 1;
         transition { _ -> rows(audit, data, result, index + 1) }
     }
-    machine second(audit: @mutable Audit, data: @|dataset|::Dataset, result: @|allocation|::Allocation, index: i32 in |numeric_policy|::Saturating) {
+    machine second(audit: @mutable Audit, data: @|dataset|::Dataset, result: @|allocation|::Allocation, index: i32 in |numeric_policy|::Saturating) terminates? {
         audit.counts[1] = audit.counts[1] + 1;
         transition { _ -> rows(audit, data, result, index + 1) }
     }
-    machine third(audit: @mutable Audit, data: @|dataset|::Dataset, result: @|allocation|::Allocation, index: i32 in |numeric_policy|::Saturating) {
+    machine third(audit: @mutable Audit, data: @|dataset|::Dataset, result: @|allocation|::Allocation, index: i32 in |numeric_policy|::Saturating) terminates? {
         audit.counts[2] = audit.counts[2] + 1;
         transition { _ -> rows(audit, data, result, index + 1) }
     }
-    machine pairs(audit: @mutable Audit, data: @|dataset|::Dataset, result: @|allocation|::Allocation, left: i32 in |numeric_policy|::Saturating, right: i32 in |numeric_policy|::Saturating) {
+    machine pairs(audit: @mutable Audit, data: @|dataset|::Dataset, result: @|allocation|::Allocation, left: i32 in |numeric_policy|::Saturating, right: i32 in |numeric_policy|::Saturating) terminates? {
         transition left < data.count && left >= 0 && left < 16 {
             true -> right_guard(audit, data, result, left, right),
             _ -> finish(audit, data, result)
         }
     }
-    machine right_guard(audit: @mutable Audit, data: @|dataset|::Dataset, result: @|allocation|::Allocation, left: i32 in |numeric_policy|::Saturating, right: i32 in |numeric_policy|::Saturating) {
+    machine right_guard(audit: @mutable Audit, data: @|dataset|::Dataset, result: @|allocation|::Allocation, left: i32 in |numeric_policy|::Saturating, right: i32 in |numeric_policy|::Saturating) terminates? {
         transition right < data.count && left >= 0 && left < 16 && right >= 0 && right < 16 {
             true -> compare(audit, data, result, left, right),
             _ -> pairs(audit, data, result, left + 1, 0)
         }
     }
     machine compare(audit: @mutable Audit, data: @|dataset|::Dataset, result: @|allocation|::Allocation, left: i32 in |numeric_policy|::Saturating, right: i32 in |numeric_policy|::Saturating)
-    requires left >= 0 && left < 16 && right >= 0 && right < 16
+    requires left >= 0 && left < 16 && right >= 0 && right < 16 terminates?
     {
         transition data.records[left].group == data.records[right].group && audit.assignments[left] != audit.assignments[right] {
             true -> leak(audit, data, result, left, right),
             _ -> pairs(audit, data, result, left, right + 1)
         }
     }
-    machine leak(audit: @mutable Audit, data: @|dataset|::Dataset, result: @|allocation|::Allocation, left: i32 in |numeric_policy|::Saturating, right: i32 in |numeric_policy|::Saturating) {
+    machine leak(audit: @mutable Audit, data: @|dataset|::Dataset, result: @|allocation|::Allocation, left: i32 in |numeric_policy|::Saturating, right: i32 in |numeric_policy|::Saturating) terminates? {
         audit.leakage = audit.leakage + 1;
         transition { _ -> pairs(audit, data, result, left, right + 1) }
     }

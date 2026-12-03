@@ -32,26 +32,26 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         |console|::LineReadResult::EndOfInput { count } -> received(main, count),
         _ -> syntax(main)
     }
-    machine received(main: @mutable Main, count: u64) {
+    machine received(main: @mutable Main, count: u64) terminates? {
         transition count <= 192 {
             true -> parse_line(main, count),
             false -> syntax(main)
         }
     }
-    machine parse_line(main: @mutable Main, count: u64) {
+    machine parse_line(main: @mutable Main, count: u64) terminates? {
         main.input = |input|::parse(main.bytes[..count]);
         transition main.input.valid {
             true -> rails(main),
             false -> syntax(main)
         }
     }
-    machine rails(main: @mutable Main) {
+    machine rails(main: @mutable Main) terminates? {
         transition main.input.values[3] < main.input.values[4] {
             true -> parameters(main),
             false -> bad_rails(main)
         }
     }
-    machine parameters(main: @mutable Main) {
+    machine parameters(main: @mutable Main) terminates? {
         transition main.input.values[0] >= 1 && main.input.values[0] <= 100
             && main.input.values[1] >= -1000 && main.input.values[1] <= 1000
             && main.input.values[2] >= 1 && main.input.values[2] <= 1000
@@ -62,7 +62,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             false -> bad_parameters(main)
         }
     }
-    machine initialize(main: @mutable Main) {
+    machine initialize(main: @mutable Main) terminates? {
         main.circuit.gain = main.input.values[0] as f64;
         main.circuit.feedback = (main.input.values[1] as f64) / 1000.0;
         main.circuit.relaxation = (main.input.values[2] as f64) / 1000.0;
@@ -91,13 +91,13 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         measure(main);
         transition { _ -> loop(main) }
     }
-    machine loop(main: @mutable Main) {
+    machine loop(main: @mutable Main) terminates? {
         transition main.step < main.steps {
             true -> tick(main),
             false -> finish(main)
         }
     }
-    machine tick(main: @mutable Main) {
+    machine tick(main: @mutable Main) terminates? {
         main.step = main.step + 1;
         main.drive = match main.step <= main.switch_step {
             true -> (main.first_drive),
@@ -109,7 +109,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         measure(main);
         transition { _ -> loop(main) }
     }
-    machine finish(main: @mutable Main) {
+    machine finish(main: @mutable Main) terminates? {
         let settled: i32 in |numeric_policy|::Wrapping = match main.equilibrium.unique && main.equilibrium.stable && main.last_bad < main.steps {
             true -> (main.last_bad + 1),
             false -> (-1)
@@ -136,7 +136,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         |process_exit|::ProcessExit::exit_process(64);
     }
 }
-machine equilibrium_row(main: @mutable Main, phase: i32) reaches |process_authority|::StandardOutput {
+machine equilibrium_row(main: @mutable Main, phase: i32) reaches |process_authority|::StandardOutput terminates? {
     |console|::Console::write("E,");
     |output|::integer(phase);
     |console|::Console::write(",");
@@ -155,11 +155,11 @@ machine equilibrium_row(main: @mutable Main, phase: i32) reaches |process_author
     |output|::integer(match main.equilibrium.stable { true -> (1), false -> (0) });
     |console|::Console::write_line("");
 }
-machine flag(main: @mutable Main, flag: bool) reaches |process_authority|::StandardOutput {
+machine flag(main: @mutable Main, flag: bool) reaches |process_authority|::StandardOutput terminates? {
     |output|::integer(match flag { true -> (1), false -> (0) });
     |console|::Console::write(",");
 }
-machine trace_row(main: @mutable Main) reaches |process_authority|::StandardOutput {
+machine trace_row(main: @mutable Main) reaches |process_authority|::StandardOutput terminates? {
     |console|::Console::write("T,");
     |output|::integer(main.step as - |numeric_policy|::Wrapping);
     |console|::Console::write(",");

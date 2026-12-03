@@ -17,14 +17,14 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         true -> analyze(main, @mutable image),
         false -> invalid(main)
     }
-    machine analyze(main: @mutable Main, image: @mutable |input|::Image) {
+    machine analyze(main: @mutable Main, image: @mutable |input|::Image) terminates? {
         let complete: bool = |regions|::label_regions(image);
         transition complete {
             true -> report(main, image),
             false -> internal(main)
         }
     }
-    machine report(main: @mutable Main, image: @|input|::Image) {
+    machine report(main: @mutable Main, image: @|input|::Image) terminates? {
         |output|::render(image);
         |process_exit|::ProcessExit::exit_process(0);
     }

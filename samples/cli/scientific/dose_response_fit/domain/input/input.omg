@@ -178,7 +178,7 @@ terminates?
         }
     }
     machine finish(reader: @InputReader, observations: @|model|::Observations,
-                 position: i32 in |numeric_policy|::Wrapping, field: i32 in |numeric_policy|::Wrapping) -> bool {
+                 position: i32 in |numeric_policy|::Wrapping, field: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
         transition position == observations.count && field == 0 && !reader.exhausted {
             true -> validate_design(observations),
             _ -> false
@@ -244,23 +244,23 @@ terminates?
 }
 // Observation identity includes dose, role and replicate. Reusing an identity
 // would silently double its statistical weight, so it is an input refusal.
-machine validate_design(observations: @|model|::Observations) -> bool {
+machine validate_design(observations: @|model|::Observations) -> bool terminates? {
     transition { _ -> scan(observations, 0 as + |numeric_policy|::Wrapping, 0) }
-    machine scan(observations: @|model|::Observations, position: i32 in |numeric_policy|::Wrapping, distinct: i32 in |numeric_policy|::Wrapping) -> bool {
+    machine scan(observations: @|model|::Observations, position: i32 in |numeric_policy|::Wrapping, distinct: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
         transition position >= 0 && position < 32 && position < observations.count {
             true -> compare(observations, position, 0 as + |numeric_policy|::Wrapping, distinct, false),
             _ -> (distinct >= 5)
         }
     }
     machine compare(observations: @|model|::Observations, position: i32 in |numeric_policy|::Wrapping,
-                  prior: i32 in |numeric_policy|::Wrapping, distinct: i32 in |numeric_policy|::Wrapping, seen_dose: bool) -> bool {
+                  prior: i32 in |numeric_policy|::Wrapping, distinct: i32 in |numeric_policy|::Wrapping, seen_dose: bool) -> bool terminates? {
         transition prior >= 0 && prior < 32 && prior < position {
             true -> pair(observations, position, prior, distinct, seen_dose),
             _ -> unique(observations, position, distinct, seen_dose)
         }
     }
     machine pair(observations: @|model|::Observations, position: i32 in |numeric_policy|::Wrapping,
-               prior: i32 in |numeric_policy|::Wrapping, distinct: i32 in |numeric_policy|::Wrapping, seen_dose: bool) -> bool {
+               prior: i32 in |numeric_policy|::Wrapping, distinct: i32 in |numeric_policy|::Wrapping, seen_dose: bool) -> bool terminates? {
         let same: bool = observations.dose[position as - |numeric_policy|::Wrapping] == observations.dose[prior]
             && observations.role[position] == observations.role[prior];
         transition same && observations.replicate[position] == observations.replicate[prior] {
@@ -269,7 +269,7 @@ machine validate_design(observations: @|model|::Observations) -> bool {
         }
     }
     machine unique(observations: @|model|::Observations, position: i32 in |numeric_policy|::Wrapping,
-                 distinct: i32 in |numeric_policy|::Wrapping, seen_dose: bool) -> bool {
+                 distinct: i32 in |numeric_policy|::Wrapping, seen_dose: bool) -> bool terminates? {
         transition observations.role[position as - |numeric_policy|::Wrapping] == 0 && !seen_dose {
             true -> scan(observations, position + 1, distinct + 1),
             _ -> scan(observations, position + 1, distinct)

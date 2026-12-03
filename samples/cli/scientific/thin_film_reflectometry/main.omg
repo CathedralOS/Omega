@@ -75,21 +75,21 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
         let complete: bool = blocks? |input|::ended(@mutable application.reader);
         transition complete { true -> initialize(application), _ -> invalid(application) }
     }
-    machine initialize(application: @mutable Application) {
+    machine initialize(application: @mutable Application) terminates? {
         application.index = 0; application.minimum = 2.0; application.minimum_wavelength = 0.0;
         transition { _ -> wavelength(application) }
     }
-    machine wavelength(application: @mutable Application) {
+    machine wavelength(application: @mutable Application) terminates? {
         transition application.index >= 0 && application.index < application.count && application.index < 32 { true -> identity(application), _ -> done(application) }
     }
-    machine identity(application: @mutable Application) {
+    machine identity(application: @mutable Application) terminates? {
         application.a = 1.0; application.b = 0.0; application.c = 0.0; application.d = 1.0; application.layer = 0;
         transition { _ -> multiply(application) }
     }
-    machine multiply(application: @mutable Application) {
+    machine multiply(application: @mutable Application) terminates? {
         transition application.layer >= 0 && application.layer < application.layers && application.layer < 8 { true -> matrix(application), _ -> amplitudes(application) }
     }
-    machine matrix(application: @mutable Application) {
+    machine matrix(application: @mutable Application) terminates? {
         let index: f64 = application.indices[application.layer];
         let phase: f64 = 6.283185307179586 * index * application.thicknesses[application.layer] / application.wavelengths[application.index];
         let cosine: f64 = |math|::cos(phase); let sine: f64 = |math|::sin(phase);
@@ -101,7 +101,7 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
         application.layer = application.layer + 1;
         transition { _ -> multiply(application) }
     }
-    machine amplitudes(application: @mutable Application) {
+    machine amplitudes(application: @mutable Application) terminates? {
         let denominator_real: f64 = application.ambient * application.a + application.substrate * application.d;
         let denominator_imaginary: f64 = application.ambient * application.substrate * application.b + application.c;
         let numerator_real: f64 = application.ambient * application.a - application.substrate * application.d;
@@ -126,12 +126,12 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
         |report|::field(@mutable application.reader, "T_pico=", transmittance * 1000000000000.0);
         transition reflectance < application.minimum { true -> minimum(application, reflectance), _ -> next(application) }
     }
-    machine minimum(application: @mutable Application, reflectance: f64) {
+    machine minimum(application: @mutable Application, reflectance: f64) terminates? {
         application.minimum = reflectance; application.minimum_wavelength = application.wavelengths[application.index];
         transition { _ -> next(application) }
     }
-    machine next(application: @mutable Application) { application.index = application.index + 1; transition { _ -> wavelength(application) } }
-    machine done(application: @mutable Application) {
+    machine next(application: @mutable Application) terminates? { application.index = application.index + 1; transition { _ -> wavelength(application) } }
+    machine done(application: @mutable Application) terminates? {
         |report|::field(@mutable application.reader, "minimum_R_pico=", application.minimum * 1000000000000.0);
         |report|::field(@mutable application.reader, "minimum_wavelength_pico_nm=", application.minimum_wavelength * 1000000000000.0);
         |process_exit|::ProcessExit::exit_process(0);
