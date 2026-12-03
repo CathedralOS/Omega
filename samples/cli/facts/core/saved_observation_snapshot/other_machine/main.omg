@@ -6,7 +6,7 @@ machine read_kept(items: @mutable [u64; 2], marker: @mutable u64) -> u64
 requires items[0] == 7
 ensures result == items[0] && result == 7
 {
-    let saved: u64 = capture::<@u64>(@items[0], marker, 11);
+    let saved: u64 = $capture::<@u64>(@items[0], marker, 11);
     items[1] = 4;
     saved
 }

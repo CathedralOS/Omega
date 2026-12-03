@@ -38,7 +38,7 @@ X86Observe satisfies SelectedObserve {
         reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires items[0] == 7
     {
         SelectedBodyCheck::require_tag(17u64);
-        let saved: u64 = capture::<@u64>(@items[0], marker, 11);
+        let saved: u64 = $capture::<@u64>(@items[0], marker, 11);
         items[1] = 4;
         agree(saved, items[0])
     }
@@ -49,7 +49,7 @@ ArmObserve satisfies SelectedObserve {
         reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires items[0] == 7
     {
         SelectedBodyCheck::require_tag(29u64);
-        let saved: u64 = capture::<@u64>(@items[0], marker, 11);
+        let saved: u64 = $capture::<@u64>(@items[0], marker, 11);
         items[1] = 4;
         agree(saved, items[0])
     }

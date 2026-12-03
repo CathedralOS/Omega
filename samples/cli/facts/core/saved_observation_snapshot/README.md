@@ -9,8 +9,8 @@ the same nine places. Its controls exercise RHS effects and current selectors.
 Parent outcome: `state-local value frontier` in [TASKS.md](../../../../../TASKS.md).
 The nine places now read `items[0]` through an opaque generic reference result:
 `capture<View>(source: View, marker: @mutable u64, event: u64) -> View`, with
-`View == @'source u64`. The owned `u64` receiving context performs the read
-after the helper completes. The helper writes a caller-visible marker so an
+`View == @'source u64`. The caller uses `$capture::<@u64>(...)` to read the returned
+reference once, before the write to the array. The helper writes a caller-visible marker so an
 omitted call or incorrect match arm cannot silently satisfy the runtime oracle.
 
 The consuming operation remains `agree(observed, current)` with `requires
