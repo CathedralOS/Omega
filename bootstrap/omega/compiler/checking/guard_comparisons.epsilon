@@ -38,9 +38,16 @@ machine OmegaScalarCompiler::predicate_implies(@mutable self, goal: OmegaGuardGo
     }
     machine value() {
         transition self.value_kinds[expression] {
+            OmegaCheckedValueKind::Place -> snapshot()
             OmegaCheckedValueKind::LogicalNot -> return self.predicate_implies(goal, self.value_payloads[expression], 1 - truth)
             OmegaCheckedValueKind::SignedComparison -> signed()
             OmegaCheckedValueKind::BooleanBinary -> binary(self.parser.binary_expressions[self.value_payloads[expression]])
+            _ -> return 0
+        }
+    }
+    machine snapshot() {
+        transition self.cell_types[49152 + expression] == 1 {
+            true -> return self.predicate_implies(goal, self.stable_boolean_initializer(self.value_states[expression], expression), truth)
             _ -> return 0
         }
     }

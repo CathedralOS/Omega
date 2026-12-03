@@ -15,14 +15,31 @@ machine OmegaScalarCompiler::stable_predicate(@mutable self, state: i32, express
             OmegaExpressionKind::Binary -> operands(self.parser.binary_expressions[row.payload0])
             OmegaExpressionKind::Unary -> return self.stable_predicate(state, self.parser.unary_expressions[row.payload0].operand)
             OmegaExpressionKind::Cast -> return self.stable_predicate(state, self.parser.cast_expressions[row.payload0].value)
-            OmegaExpressionKind::Path -> return self.stable_bound_argument(state, expression)
+            OmegaExpressionKind::Path -> path()
             OmegaExpressionKind::Integer -> return 1
             OmegaExpressionKind::Boolean -> return 1
             _ -> return 0
         }
     }
+    machine path() {
+        transition self.cell_types[49152 + expression] == 1 {
+            true -> return self.stable_boolean_initializer(state, expression) >= 0
+            _ -> return self.stable_bound_argument(state, expression)
+        }
+    }
     machine operands(row: OmegaBinaryExpressionSyntax) {
         return (self.stable_predicate(state, row.left) == 1) && (self.stable_predicate(state, row.right) == 1);
+    }
+}
+
+// A saved comparison still describes its original operands when each operand
+// is immutable. Equality of the stored Boolean alone cannot establish that.
+machine OmegaScalarCompiler::stable_boolean_initializer(@mutable self, state: i32, expression: i32) -> i32 {
+    let origin: i32 = self.immutable_value_source(expression);
+    transition (origin != expression) && (self.cell_types[49152 + origin] == 1) &&
+        (self.stable_predicate(state, origin) == 1) {
+        true -> return origin
+        _ -> return -1
     }
 }
 
