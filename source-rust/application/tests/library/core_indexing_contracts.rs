@@ -183,7 +183,7 @@ public machine main() {
     let data: [u64; 4] = [1, 2, 3, 4];
     _ = window(@data[..], 3, 1);
 }"#,
-            "cannot prove operation safety in machine `window` state `entry` local `sub`",
+            "cannot prove subslice range in machine `window` state `entry` local `sub`",
         ),
     ];
 
