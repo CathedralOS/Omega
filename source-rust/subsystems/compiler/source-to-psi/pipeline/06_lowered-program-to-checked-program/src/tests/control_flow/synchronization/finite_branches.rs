@@ -297,3 +297,22 @@ fn a_single_exchange_joins_the_possible_residents_of_each_outcome() {
         "await_clear",
     );
 }
+
+#[test]
+fn computing_a_private_flag_preserves_feasible_operand_pairs() {
+    let source = format!(
+        "{CELL} {AWAIT_CLEAR}
+        machine build_entry(input: u32) terminates? {{
+            let mutable cell: Cell;
+            let enabled: bool = input == 0;
+            let left: u32 = match enabled {{ true -> 0u32, false -> 1u32 }};
+            let right: u32 = match enabled {{ true -> 0u32, false -> 3u32 }};
+            cell.word.store(left ^ right, Publish);
+            await_clear(@cell);
+        }}"
+    );
+    super::execute_with_input(&source, 0);
+    super::execute_with_input(&source, 1);
+    let blocked = source.replace("false -> 3u32", "false -> 0u32");
+    expect_unproved_progress_at(&blocked, "await_clear");
+}
