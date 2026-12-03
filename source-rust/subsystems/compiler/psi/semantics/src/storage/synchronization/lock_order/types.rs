@@ -95,6 +95,172 @@ impl LockResource {
     }
 }
 
+/// Predecessor block and successor position distinguish two edges from the same block.
+pub(super) type IncomingEdge = (usize, usize);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct BranchTargets {
+    join: (MachineId, BlockId),
+    targets: Vec<LockResource>,
+    arms: Vec<(IncomingEdge, Vec<LockResource>)>,
+}
+
+impl BranchTargets {
+    fn add(&mut self, edge: IncomingEdge, locks: &[LockResource]) -> bool {
+        let arm = match self.arms.binary_search_by_key(&edge, |arm| arm.0) {
+            Ok(i) => &mut self.arms[i].1,
+            Err(i) => {
+                self.arms.insert(i, (edge, Vec::new()));
+                &mut self.arms[i].1
+            }
+        };
+        let mut changed = false;
+        for lock in locks {
+            if let Err(i) = arm.binary_search(lock) {
+                arm.insert(i, lock.clone());
+                changed = true;
+            }
+            if let Err(i) = self.targets.binary_search(lock) {
+                self.targets.insert(i, lock.clone());
+            }
+        }
+        changed
+    }
+}
+
+/// Preserve the selected incoming edge when two lock subjects share a choice.
+/// Only the most recent differing join is retained, so nested branches never
+/// require a table of paths through the body.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum LockTargets {
+    One(LockResource),
+    Several(Vec<LockResource>),
+    ByEdge(Box<BranchTargets>),
+}
+
+impl LockTargets {
+    pub(super) fn resources(&self) -> &[LockResource] {
+        match self {
+            Self::One(lock) => std::slice::from_ref(lock),
+            Self::Several(locks) => locks,
+            Self::ByEdge(branches) => &branches.targets,
+        }
+    }
+
+    pub(super) fn exact(&self) -> Option<&LockResource> {
+        match self.resources() {
+            [lock] => Some(lock),
+            _ => None,
+        }
+    }
+
+    pub(super) fn forget_edges(&mut self) -> bool {
+        if let Self::ByEdge(branches) = self {
+            *self = Self::Several(std::mem::take(&mut branches.targets));
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(super) fn join_edge(
+        &mut self,
+        other: &Self,
+        join: (MachineId, BlockId),
+        previous: &[IncomingEdge],
+        edge: IncomingEdge,
+    ) -> bool {
+        if let Self::ByEdge(branches) = self
+            && branches.join == join
+        {
+            return branches.add(edge, other.resources());
+        }
+        if self == other {
+            return false;
+        }
+        let mut branches = BranchTargets {
+            join,
+            targets: Vec::new(),
+            arms: Vec::new(),
+        };
+        for &prior in previous {
+            branches.add(prior, self.resources());
+        }
+        branches.add(edge, other.resources());
+        *self = Self::ByEdge(Box::new(branches));
+        true
+    }
+
+    pub(super) fn can_pair(&self, left: &LockResource, other: &Self, right: &LockResource) -> bool {
+        if let (Self::ByEdge(a), Self::ByEdge(b)) = (self, other)
+            && a.join == b.join
+        {
+            return a.arms.iter().any(|(edge, targets)| {
+                targets.binary_search(left).is_ok()
+                    && b.arms
+                        .binary_search_by_key(edge, |arm| arm.0)
+                        .is_ok_and(|i| b.arms[i].1.binary_search(right).is_ok())
+            });
+        }
+        true
+    }
+
+    pub(super) fn include(&mut self, incoming: &Self) -> bool {
+        if self == incoming {
+            return false;
+        }
+        let mut changed = self.forget_edges();
+        for lock in incoming.resources() {
+            match self {
+                Self::One(old) if old != lock => {
+                    let mut targets = vec![old.clone(), lock.clone()];
+                    targets.sort_unstable();
+                    *self = Self::Several(targets);
+                    changed = true;
+                }
+                Self::Several(targets) => {
+                    if let Err(index) = targets.binary_search(lock) {
+                        targets.insert(index, lock.clone());
+                        changed = true;
+                    }
+                }
+                Self::One(_) => {}
+                Self::ByEdge(_) => unreachable!(),
+            }
+        }
+        changed
+    }
+
+    pub(super) fn remap(&self, resolve: impl Fn(&LockResource) -> Option<Self>) -> Option<Self> {
+        if let Self::ByEdge(branches) = self {
+            let mut mapped = BranchTargets {
+                join: branches.join,
+                targets: Vec::new(),
+                arms: Vec::with_capacity(branches.arms.len()),
+            };
+            for (edge, targets) in &branches.arms {
+                for target in targets {
+                    mapped.add(*edge, resolve(target)?.resources());
+                }
+            }
+            return Some(Self::ByEdge(Box::new(mapped)));
+        }
+        let (first, rest) = self.resources().split_first()?;
+        let mut mapped = resolve(first)?;
+        for target in rest {
+            mapped.include(&resolve(target)?);
+        }
+        Some(mapped)
+    }
+
+    pub(super) fn extended(&self, suffix: &[StructuralPathSegment]) -> Option<Self> {
+        if suffix.is_empty() {
+            return Some(self.clone());
+        }
+        self.remap(|target| target.extended(suffix).map(Self::One))
+    }
+}
+
 /// Strict lock-ordering constraint: `before` may be held while waiting to acquire `after`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LockOrderEdge<R = LockSubject> {
@@ -136,46 +302,67 @@ pub(in crate::storage::synchronization) enum ProtocolEvent<R = LockSubject> {
 }
 
 impl<R> ProtocolEvent<R> {
-    /// A worker's wait depends on its signal and on every lock held at that wait.
-    pub(super) fn bind<S>(&self, resolve: impl Fn(&R) -> Option<S>) -> Option<ProtocolEvent<S>> {
-        Some(match self {
-            Self::AcquireLock {
-                subject,
-                while_value,
-                machine,
-                operation,
-            } => ProtocolEvent::AcquireLock {
-                subject: resolve(subject)?,
-                while_value: *while_value,
-                machine: *machine,
-                operation: *operation,
-            },
-            Self::WaitSignal {
-                subject,
-                while_value,
-                held_locks,
-                machine,
-                operation,
-            } => ProtocolEvent::WaitSignal {
-                subject: resolve(subject)?,
-                while_value: *while_value,
-                held_locks: held_locks.iter().map(resolve).collect::<Option<Vec<_>>>()?,
-                machine: *machine,
-                operation: *operation,
-            },
-            Self::WriteSignal {
-                subject,
-                value,
-                guaranteed,
-            } => ProtocolEvent::WriteSignal {
-                subject: resolve(subject)?,
-                value: *value,
-                guaranteed: *guaranteed,
-            },
-            Self::MayResetSignal { subject } => ProtocolEvent::MayResetSignal {
-                subject: resolve(subject)?,
-            },
-        })
+    /// An acquisition or wait may reach any candidate. A write can promise a
+    /// release to one particular lock only when its target is established.
+    pub(super) fn bind_targets(
+        &self,
+        resolve: impl Fn(&R) -> Option<LockTargets>,
+        held_before: &[LockResource],
+        events: &mut Vec<ProtocolEvent<LockResource>>,
+    ) -> Option<()> {
+        let subject = match self {
+            Self::AcquireLock { subject, .. }
+            | Self::WaitSignal { subject, .. }
+            | Self::WriteSignal { subject, .. }
+            | Self::MayResetSignal { subject } => subject,
+        };
+        let targets = resolve(subject)?;
+        let mut held = Vec::new();
+        if let Self::WaitSignal { held_locks, .. } = self {
+            held.extend_from_slice(held_before);
+            for lock in held_locks {
+                held.extend_from_slice(resolve(lock)?.resources());
+            }
+            held.sort_unstable();
+            held.dedup();
+        }
+        for target in targets.resources() {
+            let subject = target.clone();
+            events.push(match self {
+                Self::AcquireLock {
+                    while_value,
+                    machine,
+                    operation,
+                    ..
+                } => ProtocolEvent::AcquireLock {
+                    subject,
+                    while_value: *while_value,
+                    machine: *machine,
+                    operation: *operation,
+                },
+                Self::WaitSignal {
+                    while_value,
+                    machine,
+                    operation,
+                    ..
+                } => ProtocolEvent::WaitSignal {
+                    subject,
+                    while_value: *while_value,
+                    machine: *machine,
+                    operation: *operation,
+                    held_locks: held.clone(),
+                },
+                Self::WriteSignal {
+                    value, guaranteed, ..
+                } => ProtocolEvent::WriteSignal {
+                    subject,
+                    value: *value,
+                    guaranteed: *guaranteed && targets.exact().is_some(),
+                },
+                Self::MayResetSignal { .. } => ProtocolEvent::MayResetSignal { subject },
+            });
+        }
+        Some(())
     }
 }
 

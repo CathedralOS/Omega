@@ -24,11 +24,12 @@ use checks::{
     signal_wait, substitute_resource,
 };
 use transfer::{
-    apply_atomic_store, apply_callee_summary, bind_returned_guard, capture_argument_binding,
-    declared_callee_may_crash, intersect_stores, match_record_field, must_execute_without_crash,
-    propagate_edge, resolve_callback_targets, resolve_reference_or_resource, resolve_resource,
+    JoinEdge, apply_callee_summary, apply_store_to_targets, bind_returned_guard,
+    capture_argument_binding, declared_callee_may_crash, intersect_stores, match_record_field,
+    must_execute_without_crash, propagate_edge, resolve_callback_targets, resolve_resource,
     rpo_reachable_blocks, substitute_binding, substitute_in_bindings, union_held,
 };
+use types::{IncomingEdge, LockTargets};
 
 use super::composition::{
     CapacityPool, ParticipantProtocol, PoolId, ProtocolComposition, ProtocolStep, SignalId,
@@ -139,17 +140,19 @@ pub fn check_lock_order(
             {
                 return Some(failure);
             }
-            let Some(events) = worker
-                .summary
-                .protocol_events
-                .iter()
-                .map(|event| {
-                    event.bind(|subject| substitute_in_bindings(subject, &prepared.arguments))
-                })
-                .collect::<Option<Vec<_>>>()
-            else {
-                return Some(unresolved_preparation);
-            };
+            let mut events = Vec::new();
+            for event in &worker.summary.protocol_events {
+                if event
+                    .bind_targets(
+                        |subject| substitute_in_bindings(subject, &prepared.arguments),
+                        &[],
+                        &mut events,
+                    )
+                    .is_none()
+                {
+                    return Some(unresolved_preparation);
+                }
+            }
             worker_protocols.push(events);
         }
         // Include entry's own constraints if entry also acquires locks while workers exist.
@@ -348,7 +351,7 @@ pub fn check_concurrent_lock_order(
             return Some(failure);
         }
         if let Err(failure) = bind_constraints(&mut combined, &summary.constraints, |subject| {
-            substitute_resource(subject, actuals)
+            substitute_resource(subject, actuals).map(LockTargets::One)
         }) {
             return Some(failure);
         }
