@@ -113,10 +113,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,424,094 bytes with SHA-256
-`7ff52b065cb9c93ca732192ba3458c3d903ffe7e102e20212b652f4e8ba3715c`.
+The manifest materializes 1,429,324 bytes with SHA-256
+`5323c201369c49d8016fddaccdacfa0d94d08048c613fb2b0aeb9f57950939fc`.
 The manifest itself is 3,249 bytes, SHA-256
-`26728fe21c9b5ea4d39741e1b142a6c1a8c72de2bf90a5f2737e6a56582e4011`;
+`2645278e136a7c4aa19f377c57cddc6bdf570cb4303034318bbcf64889a384c0`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -161,6 +161,15 @@ bounds survive the release of the file.
 A state body, its lexical scope, and its checked terminal instructions belong
 to the current file. Calls across files resolve a machine root; nested states
 remain visible through their lexical owner.
+
+A bodiless `boundary data` declaration supplies an opaque nominal type.
+Its shared and exclusive borrows can pass through checked calls without a
+selected representation. An affine record containing an unbound opaque field
+can also travel by reference. Accessing its fields or placing an owned value
+requires a layout. This bootstrap request does not yet select opaque carriers.
+Two loans of one opaque root overlap for exclusive-access checks even when
+the referent's byte extent is unknown.
+[Opaque representation selection](../../../wiki/spec/build/opaque_representations.md)
 
 A fixed-array literal uses the declared element type and count. Each initializer
 runs once in increasing index order. Byte elements occupy one byte, while word

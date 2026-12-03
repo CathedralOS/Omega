@@ -426,6 +426,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     self.requirement_start = 0;
     self.requirement_owner = OmegaRequirementOwner::Data;
     self.data_is_public = 0;
+    self.data_is_opaque = 0;
     self.data_multiplicity = OmegaDataMultiplicity::Affine;
     self.type_subject_start = 0;
     self.type_subject_name_start = 0;
@@ -1777,6 +1778,13 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     machine target_machine_keyword() {
         transition self.scan.keyword {
             OmegaKeywordKind::Machine -> target_machine_kind()
+            OmegaKeywordKind::Data -> private_boundary_data()
+            _ -> incomplete_root()
+        }
+    }
+    machine private_boundary_data() {
+        transition self.scan.span_equals(source, self.machine_target_start, self.machine_target_end, "boundary") {
+            1 -> begin_data(0, 1)
             _ -> incomplete_root()
         }
     }
@@ -9900,6 +9908,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     machine public_boundary_item_keyword() {
         transition self.scan.keyword {
             OmegaKeywordKind::Machine -> begin_boundary_machine(1)
+            OmegaKeywordKind::Data -> begin_data(1, 1)
             _ -> incomplete_root()
         }
     }
@@ -10271,7 +10280,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
 
     machine public_root_keyword() {
         transition self.scan.keyword {
-            OmegaKeywordKind::Data -> begin_data(1)
+            OmegaKeywordKind::Data -> begin_data(1, 0)
             OmegaKeywordKind::Machine -> begin_unscoped_machine(1)
             _ -> incomplete_root()
         }
@@ -10392,12 +10401,12 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
 
     machine begin_data_root() {
         self.item_start = self.scan.token_start;
-        transition true { true -> begin_data(0) }
+        transition true { true -> begin_data(0, 0) }
     }
 
-    machine begin_data(is_public: i32) {
+    machine begin_data(is_public: i32, is_opaque: i32) {
         transition self.root_count < 4096 {
-            true -> begin_data_bounded(is_public)
+            true -> begin_data_bounded(is_public, is_opaque)
             _ -> resource_failure(
                 OmegaParserResource::Roots,
                 4096,
@@ -10406,7 +10415,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         }
     }
 
-    machine begin_data_bounded(is_public: i32) {
+    machine begin_data_bounded(is_public: i32, is_opaque: i32) {
         self.data_first_member = self.data_member_count;
         self.data_first_field = self.data_field_count;
         self.data_first_case = self.data_case_count;
@@ -10414,6 +10423,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         self.data_first_lifetime = self.member_count;
         self.data_lifetime_count = 0;
         self.data_is_public = is_public;
+        self.data_is_opaque = is_opaque;
         self.data_multiplicity = OmegaDataMultiplicity::Affine;
         self.cursor = self.scan.next_cursor;
         transition true { true -> scan_semantic(4) }
@@ -10468,6 +10478,25 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         transition true { true -> scan_semantic(150) }
     }
     machine data_after_name() {
+        transition self.data_is_opaque {
+            1 -> opaque_header()
+            _ -> ordinary_data_header()
+        }
+    }
+    machine opaque_header() {
+        transition self.scan.token_kind {
+            OmegaTokenKind::Punctuation -> opaque_punctuation()
+            _ -> incomplete_root()
+        }
+    }
+    machine opaque_punctuation() {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::Semicolon -> retain_data()
+            OmegaPunctuationKind::LeftBracket -> begin_data_property()
+            _ -> incomplete_root()
+        }
+    }
+    machine ordinary_data_header() {
         transition self.scan.token_kind {
             OmegaTokenKind::Punctuation -> data_after_name_punctuation()
             _ -> data_body_token()
@@ -10799,10 +10828,23 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     machine data_property_token() {
         transition self.scan.token_kind {
             OmegaTokenKind::Keyword -> data_property_keyword()
+            OmegaTokenKind::Identifier -> linear_opaque_property()
             _ -> incomplete_root()
         }
     }
 
+    machine linear_opaque_property() {
+        transition (self.data_is_opaque == 1) && (self.scan.span_equals(source,
+            self.scan.token_start, self.scan.token_end, "linear") == 1) {
+            true -> retain_linear_property()
+            _ -> incomplete_root()
+        }
+    }
+    machine retain_linear_property() {
+        self.data_multiplicity = OmegaDataMultiplicity::Linear;
+        self.cursor = self.scan.next_cursor;
+        transition true { true -> scan_semantic(7) }
+    }
     machine data_property_keyword() {
         transition self.scan.keyword {
             OmegaKeywordKind::Copy -> retain_copy_property()
@@ -10836,6 +10878,24 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
 
     machine data_body_after_property_token() {
+        transition self.data_is_opaque {
+            1 -> opaque_end()
+            _ -> ordinary_data_body_after_property()
+        }
+    }
+    machine opaque_end() {
+        transition self.scan.token_kind {
+            OmegaTokenKind::Punctuation -> opaque_terminator()
+            _ -> incomplete_root()
+        }
+    }
+    machine opaque_terminator() {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::Semicolon -> retain_data()
+            _ -> incomplete_root()
+        }
+    }
+    machine ordinary_data_body_after_property() {
         transition self.scan.token_kind {
             OmegaTokenKind::Punctuation -> data_body_after_property_punctuation()
             OmegaTokenKind::Identifier -> data_body_identifier()
@@ -12878,6 +12938,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
             self.data_case_count - self.data_first_case;
         self.data_items[self.data_count].multiplicity = self.data_multiplicity;
         self.data_items[self.data_count].is_public = self.data_is_public;
+        self.data_items[self.data_count].is_opaque = self.data_is_opaque;
         self.data_items[self.data_count].start = self.item_start;
         self.data_items[self.data_count].end = self.scan.token_end;
         self.roots[self.root_count].kind = OmegaRootKind::Data;
