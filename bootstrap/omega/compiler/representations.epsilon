@@ -871,7 +871,9 @@ data OmegaExpressionConsumer {
     case TransitionResult;
 }
 
-// A nested match can allocate arms while its parent is still being parsed.
+// Arms are linked because nested matches may allocate rows between siblings.
+// Match.payload2 holds the integer scrutinee or -1 for Boolean predicates.
+// condition denotes a literal in the first form and a predicate in the second.
 data OmegaValueMatchArm {
     condition: i32;
     value: i32;
@@ -885,6 +887,7 @@ data OmegaMatchExpressionFrame {
     start: i32;
     subject: i32;
     guarded: i32;
+    integer_subject: i32;
     first_arm: i32;
     last_arm: i32;
     reading_false_arm: i32;

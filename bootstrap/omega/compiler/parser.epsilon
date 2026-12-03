@@ -830,6 +830,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
             193 -> assembly_operand_tail()
             194 -> assembly_member()
             195 -> machine_binder_tail()
+            196 -> integer_match_next_pattern()
             _ -> internal_failure()
         }
     }
@@ -1055,6 +1056,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
                 source.len,
                 source.len
             )
+            196 -> incomplete_at_end()
             195 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedStateBody, source.len, source.len)
             59 -> syntax_failure(
                 OmegaParseDiagnosticCode::ExpectedStateBody,
@@ -5876,6 +5878,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         self.match_frames[frame].start = self.scan.token_start;
         self.match_frames[frame].at_statement_start = at_statement_start;
         self.match_frames[frame].guarded = 0;
+        self.match_frames[frame].integer_subject = -1;
         self.match_frames[frame].first_arm = -1;
         self.match_frames[frame].last_arm = -1;
         self.match_frames[frame].block_test = -1;
@@ -5949,9 +5952,41 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
 
     machine match_true_guard() {
         transition self.scan.token_kind {
+            OmegaTokenKind::Integer -> integer_match_subject()
             OmegaTokenKind::Keyword -> match_true_guard_kw()
             _ -> incomplete_root()
         }
+    }
+
+    machine integer_match_subject() {
+        self.match_frames[self.match_depth - 1].integer_subject = self.match_frames[self.match_depth - 1].subject;
+        transition true { true -> integer_match_pattern() }
+    }
+    machine integer_match_next_pattern() {
+        transition self.scan.token_kind {
+            OmegaTokenKind::Integer -> integer_match_pattern()
+            OmegaTokenKind::Identifier -> match_false_guard_id()
+            _ -> incomplete_root()
+        }
+    }
+    machine integer_match_pattern() {
+        transition (self.scan.numeric_empty_digits == 0) && (self.scan.numeric_has_exponent == 0) &&
+            (self.scan.numeric_has_suffix == 0) {
+            true -> bounded_integer_pattern()
+            _ -> incomplete_root()
+        }
+    }
+    machine bounded_integer_pattern() {
+        transition self.expression_count < 16384 {
+            true -> retain_integer_pattern()
+            _ -> resource_failure(OmegaParserResource::Expressions, 16384, self.expression_count + 1)
+        }
+    }
+    machine retain_integer_pattern() {
+        self.append_integer_expression();
+        self.match_frames[self.match_depth - 1].subject = self.expression_result;
+        self.cursor = self.scan.next_cursor;
+        transition true { true -> scan_semantic(169) }
     }
 
     machine match_true_guard_kw() {
@@ -6023,7 +6058,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
     machine match_arm_block() {
         let frame: OmegaMatchExpressionFrame = self.match_frames[self.match_depth - 1];
-        transition (frame.guarded == 0) && (frame.at_statement_start == 1) {
+        transition (frame.guarded == 0) && (frame.integer_subject < 0) && (frame.at_statement_start == 1) {
             true -> select_statement_arm(frame)
             _ -> incomplete_root()
         }
@@ -6219,10 +6254,16 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         self.cursor = self.scan.next_cursor;
         transition self.match_frames[self.match_depth - 1].guarded {
             1 -> scan_semantic(184)
-            _ -> scan_semantic(170)
+            _ -> next_subject_pattern()
         }
     }
 
+    machine next_subject_pattern() {
+        transition self.match_frames[self.match_depth - 1].integer_subject >= 0 {
+            true -> scan_semantic(196)
+            _ -> scan_semantic(170)
+        }
+    }
     machine match_false_guard() {
         transition self.scan.token_kind {
             OmegaTokenKind::Identifier -> match_false_guard_id()
@@ -6345,7 +6386,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         self.expressions[index].path_kind = OmegaPathExpressionKind::Name;
         self.expressions[index].payload0 = frame.first_arm;
         self.expressions[index].payload1 = false_expr;
-        self.expressions[index].payload2 = 0;
+        self.expressions[index].payload2 = frame.integer_subject;
         self.expressions[index].payload3 = frame.start;
         self.expressions[index].payload4 = self.scan.token_end;
         self.expressions[index].payload5 = 0;
@@ -9137,19 +9178,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
 
     machine retain_integer_expression_bounded() {
-        self.expression_result = self.expression_count;
-        self.expression_result_start = self.scan.token_start;
-        self.expression_end = self.scan.token_end;
-        self.expressions[self.expression_count].kind = OmegaExpressionKind::Integer;
-        self.expressions[self.expression_count].path_kind =
-            OmegaPathExpressionKind::Name;
-        self.expressions[self.expression_count].payload0 = self.scan.token_start;
-        self.expressions[self.expression_count].payload1 = self.scan.token_end;
-        self.expressions[self.expression_count].payload2 = self.scan.numeric_suffix_start;
-        self.expressions[self.expression_count].payload3 = 0;
-        self.expressions[self.expression_count].payload4 = 0;
-        self.expressions[self.expression_count].payload5 = 0;
-        self.expression_count = self.expression_count + 1;
+        self.append_integer_expression();
         self.cursor = self.scan.next_cursor;
         transition true { true -> scan_semantic(54) }
     }
@@ -12922,6 +12951,23 @@ machine OmegaParser::write_path_expression(
     self.expressions[self.expression_count].payload3 = name_member_count;
     self.expressions[self.expression_count].payload4 = 0;
     self.expressions[self.expression_count].payload5 = 0;
+}
+
+// Expression and pattern literals share the same source span and suffix.
+machine OmegaParser::append_integer_expression(@mutable self) {
+    self.expression_result = self.expression_count;
+    self.expression_result_start = self.scan.token_start;
+    self.expression_end = self.scan.token_end;
+    self.expressions[self.expression_count].kind = OmegaExpressionKind::Integer;
+    self.expressions[self.expression_count].path_kind =
+        OmegaPathExpressionKind::Name;
+    self.expressions[self.expression_count].payload0 = self.scan.token_start;
+    self.expressions[self.expression_count].payload1 = self.scan.token_end;
+    self.expressions[self.expression_count].payload2 = self.scan.numeric_suffix_start;
+    self.expressions[self.expression_count].payload3 = 0;
+    self.expressions[self.expression_count].payload4 = 0;
+    self.expressions[self.expression_count].payload5 = 0;
+    self.expression_count = self.expression_count + 1;
 }
 
 // Both expression frames and direct transition results retain the same Boolean
