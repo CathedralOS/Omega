@@ -51,9 +51,10 @@ use std::sync::Arc;
 type CandidateHash = arena::BuildIndexHasher;
 
 use proof_admission::{
-    IntegerAffineWitness, PrimitiveJudgment, ProofNode, ProofRule, check_integer_affine_witness,
-    check_value_equality_denotation, compare_integer_math_terms, decide_primitive,
-    lift_exact_integer_order, lower_integer_math_relation, map_integer_affine_bound,
+    CheckedValueEquations, IntegerAffineWitness, OwnedCheckedValueEquations, PrimitiveJudgment,
+    ProofNode, ProofRule, check_integer_affine_witness, check_value_equality_denotation,
+    compare_integer_math_terms, decide_primitive, lift_exact_integer_order,
+    lower_integer_math_relation, map_integer_affine_bound,
 };
 use semantic_vocabulary::{
     IntegerCarrier, IntegerMathTerm, IntegerType, IntegerValue, Proposition, PropositionContext,

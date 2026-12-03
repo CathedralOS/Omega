@@ -248,7 +248,7 @@ impl<'a> DescriptorAnalysis<'a> {
             let unknown = if summary.result.is_unobserved() {
                 self.replay
                     .slot_kind
-                    .owned_slots(self.replay.types, result.root, result_type)
+                    .owned_slots_indexed(&self.replay.type_index, result.root, result_type)
                     .ok_or_else(incomplete_step)?
                     .into_iter()
                     .map(|slot| slot.path)

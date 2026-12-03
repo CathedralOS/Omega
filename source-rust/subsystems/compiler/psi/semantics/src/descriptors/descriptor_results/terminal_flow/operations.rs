@@ -886,14 +886,15 @@ impl FlowAdapter<'_> {
                 ));
             }
         } else {
-            step.definitions.extend(self.slot_kind.overwritten_slots(
-                &self.module.types.structural_types,
-                destination,
-                *self.graph.place_types.get(&destination)?,
-                path,
-                field,
-                self.graph.contents_transfers.get(&position)?,
-            )?);
+            step.definitions
+                .extend(self.slot_kind.overwritten_slots_indexed(
+                    self.zeroed_cases.types(),
+                    destination,
+                    *self.graph.place_types.get(&destination)?,
+                    path,
+                    field,
+                    self.graph.contents_transfers.get(&position)?,
+                )?);
             step.may_escape = true;
         }
         Some(())
