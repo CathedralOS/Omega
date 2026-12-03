@@ -8778,6 +8778,14 @@ machine OmegaScalarCompiler::guard_bound_pair(@mutable self, root: i32, offset: 
     machine floor() {
         transition self.value_kinds[subject] {
             OmegaCheckedValueKind::Literal -> floor_literal(self.value_payloads[subject])
+            _ -> carrier_floor()
+        }
+    }
+    machine carrier_floor() {
+        // In a strict comparison against an unsigned operand, the greater
+        // value is positive even when the smaller value has no known bound.
+        transition omega_unsigned_width(self.cell_types[49152 + subject]) > 0 {
+            true -> floor_literal(0)
             _ -> return 0
         }
     }

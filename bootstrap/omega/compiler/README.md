@@ -119,10 +119,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,479,274 bytes with SHA-256
-`c55988f3028547373ef2da31338034b311444f0066cec041c9310b9c450b243c`.
+The manifest materializes 1,479,622 bytes with SHA-256
+`5d95cd200642446a35f6d5207a916f801eafb1113a589cc5cd7ee9d5b6767b87`.
 The manifest itself is 3,249 bytes, SHA-256
-`5a4a17b3b96c769bd8d7e65a23cefb0a1fba3ab50303b78a5d91e9ff7791b601`;
+`a7034de43b74ec6decf9c7e40fb9e0b0012de7316c4031bc5569bc197446f810`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -611,7 +611,8 @@ a byte read. Two parameters with the same plain `u8`, `u32` or `u64` type
 may require `start <= index` or
 `start < index`. At each call or transfer the compiler substitutes both
 actual arguments. Literals, pure selected comparisons and preserved entry
-requirements can establish the relation on that exact pair. A selected comparison may also order immutable local integers. For example, `available >= count` establishes that `available - count` fits when a local holds the count returned by a helper. A true conjunction
+requirements can establish the relation on that exact pair. A selected comparison may also order immutable local integers. For example, `available >= count` establishes that `available - count` fits when a local holds the count returned by a helper. If `index > cutoff` and `cutoff` is unsigned,
+`index` is positive even when the value of `cutoff` is unknown. A true conjunction
 can supply either of its comparisons. With `index < bytes.length`, the plain
 `u64` successor `index + 1` cannot overflow and can reach the endpoint.
 Reading at that successor requires a further bound. A preserved strict pair
