@@ -87,7 +87,7 @@ pub(super) fn roots(parameters: &[terminal_psi::StructuralParameterDeclaration])
             ty: formal.structural_type,
             access: formal.access,
             result: false,
-            has_entry: true,
+            parameter_position: Some(formal.position),
         })
         .collect()
 }
@@ -249,7 +249,7 @@ pub(crate) fn module(
                 ty,
                 access: StructuralAccess::Owned,
                 result: true,
-                has_entry: false,
+                parameter_position: None,
             });
         }
         scope.clauses(&boundary.scalar_requires, "boundary requires")?;

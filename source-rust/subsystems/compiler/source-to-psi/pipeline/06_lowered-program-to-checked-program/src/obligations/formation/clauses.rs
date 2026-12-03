@@ -89,7 +89,7 @@ impl ClauseBindings for Scope<'_, '_> {
     ) -> Result<ScalarTerm, BindingError> {
         let (index, root) = self.root(place)?;
         let path = self.subject_path(path);
-        if version == Version::Entry && !root.has_entry {
+        if version == Version::Entry && !root.parameter_position.is_some() {
             return Err("contract result or data subject has no entry observation".into());
         }
         // A nominal view element does not prove that the element exists.
@@ -122,7 +122,8 @@ impl ClauseBindings for Scope<'_, '_> {
             return Err("contract field scalar type differs from its declaration".into());
         }
         let live = root.access != StructuralAccess::Owned || path.contains(&Segment::Referent);
-        let version = if root.has_entry && (!self.completion || !live || version == Version::Entry)
+        let version = if root.parameter_position.is_some()
+            && (!self.completion || !live || version == Version::Entry)
         {
             Version::Entry
         } else {
@@ -233,7 +234,7 @@ impl ClauseBindings for Scope<'_, '_> {
         }
         let live = root.access != StructuralAccess::Owned
             || path.contains(&ScalarReadProjection::Referent);
-        let version = if root.has_entry && (!self.completion || !live) {
+        let version = if root.parameter_position.is_some() && (!self.completion || !live) {
             Version::Entry
         } else {
             Version::Current
@@ -320,7 +321,7 @@ impl ClauseBindings for Scope<'_, '_> {
         // grant of access. Actual storage availability remains independently
         // checked. Completion cannot reuse an entry predicate of live backing.
         let live = root.access != StructuralAccess::Owned || path.contains(&Segment::Referent);
-        let version = if root.has_entry && (!self.completion || !live) {
+        let version = if root.parameter_position.is_some() && (!self.completion || !live) {
             Version::Entry
         } else {
             Version::Current

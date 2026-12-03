@@ -295,6 +295,24 @@ pub(crate) fn discharge(
             // A clause over an input's field, such as a raw float Identity
             // of `a.x`, is known over the value that field held, as these
             // bindings state it.
+            let mut current = true;
+            for value in &actual.values {
+                current = match &value.operand {
+                    ClauseOperand::Input(subject) => {
+                        storage.entry_borrow_is_current(&subject.clone().into(), point)?
+                    }
+                    ClauseOperand::ProjectedInput(subject) => {
+                        storage.entry_borrow_is_current(subject, point)?
+                    }
+                    _ => true,
+                };
+                if !current {
+                    break;
+                }
+            }
+            if !current {
+                continue;
+            }
             let declared = machine.requires.get(*clause as usize);
             let mut stated = || {
                 let declared = declared?;

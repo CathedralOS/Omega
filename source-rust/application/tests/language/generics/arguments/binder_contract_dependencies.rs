@@ -1647,3 +1647,24 @@ machine main() reaches none {}
         "{report}"
     );
 }
+
+#[test]
+fn an_entry_callback_relation_expires_when_its_borrowed_element_is_overwritten() {
+    let source = r#"
+public data Reader = machine(value: @u64) -> u64 reaches none;
+public machine forward<const F: Reader>(words: @mutable [u64; 2], known: u64, next: u64)
+requires F::ensures(@words[0u64], known)
+ensures F::ensures(@words[0u64], known)
+reaches none { words[1u64] = next; }
+machine main() reaches none {}
+"#;
+    let (output, report) = program::invoke(source, &["--check"]);
+    assert!(output.status.success(), "{report}");
+    let overwritten = source.replace("words[1u64] = next", "words[0u64] = next");
+    let (output, report) = program::invoke(&overwritten, &["--check"]);
+    assert!(
+        !output.status.success()
+            && report.contains("cannot prove ensures contract for exit from forward"),
+        "{report}"
+    );
+}
