@@ -8,15 +8,41 @@ mod offset;
 pub(in crate::proofs::prove) use counterexample::floor_allows_closed_comparison;
 pub(crate) use counterexample::{CounterexampleSubject, OrderCounterexample};
 
+use super::super::Direction;
 use super::super::{BoundFactCursor, IntegerMathTerm, ProofNode, Proposition, Prover, ex_falso};
 use crate::known::ValueRows;
 use bignum::BigInt;
 use offset::{Edge, Relation, Subject};
+use semantic_vocabulary::{ScalarTerm, ScalarType};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy)]
+enum Premise {
+    Fact(usize),
+    Carrier(Subject, Direction),
+}
+
+impl Subject {
+    fn carrier_bound(self, direction: Direction) -> Option<Proposition> {
+        let Self::Value(id, ty) = self else {
+            return None;
+        };
+        let subject = ScalarTerm::value(id, ScalarType::Integer(ty));
+        let bound = match direction {
+            Direction::Lower => ty.minimum_big()?,
+            Direction::Upper => ty.maximum_big()?,
+        };
+        let literal = ScalarTerm::integer_literal(ty, bound).ok()?;
+        Some(match direction {
+            Direction::Lower => Proposition::LessOrEqual(literal, subject),
+            Direction::Upper => Proposition::LessOrEqual(subject, literal),
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
 struct Step {
-    fact: usize,
+    premise: Premise,
     reverse: bool,
     from: Subject,
     parent: Option<usize>,
@@ -44,6 +70,7 @@ struct Label {
 enum Query<'a> {
     Unshifted(&'a Edge),
     Exact(&'a Edge),
+    WithCarrierBounds(&'a Edge),
     Contradiction,
 }
 
@@ -83,6 +110,21 @@ impl Prover<'_> {
         if matches!(result, Search::NeedsOffsets) {
             result = self.order_search(Query::Exact(&edge));
         }
+        self.order_proof(goal, result)
+    }
+
+    pub(in crate::proofs::prove) fn order_with_carrier_bounds(
+        &self,
+        goal: &Proposition,
+    ) -> Option<ProofNode> {
+        let edge = self.order_edge(goal)?;
+        if edge.relation == Relation::Equal {
+            return None;
+        }
+        self.order_proof(goal, self.order_search(Query::WithCarrierBounds(&edge)))
+    }
+
+    fn order_proof(&self, goal: &Proposition, result: Search) -> Option<ProofNode> {
         match result {
             Search::Path(path) => self.order_certificate(goal, &path),
             Search::Cycle(cycle) => self
@@ -137,12 +179,54 @@ impl Prover<'_> {
         Some(*fact)
     }
 
+    // A path through zero can leave any value at its maximum and enter a value
+    // at its minimum. Only values mentioned by comparisons or by the goal
+    // can continue a path to that goal.
+    fn carrier_premises(
+        &self,
+        at: Subject,
+        target: Option<Subject>,
+    ) -> impl Iterator<Item = Premise> {
+        let lower = (at == Subject::Zero)
+            .then_some(())
+            .into_iter()
+            .flat_map(move |_| {
+                let named = self
+                    .bound_facts
+                    .by_value
+                    .members()
+                    .filter_map(|(id, facts)| {
+                        if facts.is_empty() {
+                            return None;
+                        }
+                        let ty = self.values.scalar_type(id)?.as_integer()?;
+                        ty.is_computational().then_some(Subject::Value(id, ty))
+                    });
+                named
+                    .filter(move |subject| Some(*subject) != target)
+                    .chain(target.filter(|subject| *subject != Subject::Zero))
+                    .map(|subject| Premise::Carrier(subject, Direction::Lower))
+            });
+        (at != Subject::Zero)
+            .then_some(Premise::Carrier(at, Direction::Upper))
+            .into_iter()
+            .chain(lower)
+    }
+
+    fn premise_edge(&self, premise: Premise) -> Option<Edge> {
+        match premise {
+            Premise::Fact(index) => self.order_edge(self.facts[index].proposition()),
+            Premise::Carrier(subject, direction) => Edge::of(&subject.carrier_bound(direction)?),
+        }
+    }
+
     /// Bellman-Ford layers retain the strongest difference at each subject.
     /// An unshifted endpoint query only needs weak/strict reachability, so each
     /// subject enters at most two frontiers. Encountering a shifted premise
     /// reopens the same search with exact distances.
     fn order_search(&self, query: Query<'_>) -> Search {
         let ordinary = matches!(query, Query::Unshifted(_));
+        let carriers = matches!(query, Query::WithCarrierBounds(_) | Query::Contradiction);
         let one = BigInt::from_u64(1);
         let mut best = Distances {
             values: self.bounds.like(None),
@@ -164,7 +248,7 @@ impl Prover<'_> {
             }
         };
         let required = match query {
-            Query::Unshifted(edge) | Query::Exact(edge) => {
+            Query::Unshifted(edge) | Query::Exact(edge) | Query::WithCarrierBounds(edge) => {
                 start_at(edge.left.subject);
                 Some((edge.right.subject, edge.required()))
             }
@@ -190,8 +274,13 @@ impl Prover<'_> {
             depth += 1;
             for (at, label) in frontier {
                 let mut cursor = BoundFactCursor::default();
-                while let Some(fact) = self.next_order_fact(at, &mut cursor) {
-                    let Some(edge) = self.order_edge(self.facts[fact].proposition()) else {
+                let facts =
+                    std::iter::from_fn(|| self.next_order_fact(at, &mut cursor)).map(Premise::Fact);
+                let bounds = carriers.then_some(()).into_iter().flat_map(|_| {
+                    self.carrier_premises(at, required.as_ref().map(|(subject, _)| *subject))
+                });
+                for premise in facts.chain(bounds) {
+                    let Some(edge) = self.premise_edge(premise) else {
                         continue;
                     };
                     for (id, delta, reverse) in edge.outgoing(at) {
@@ -212,7 +301,7 @@ impl Prover<'_> {
                         *bound = Some(distance.clone());
                         let index = steps.len();
                         steps.push(Step {
-                            fact,
+                            premise,
                             reverse,
                             from: at,
                             parent: label.parent,

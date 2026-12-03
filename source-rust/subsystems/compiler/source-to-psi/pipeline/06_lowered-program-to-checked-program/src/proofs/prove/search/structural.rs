@@ -14,6 +14,7 @@ impl<'a> Prover<'a> {
             Ok(proof) => Ok(proof),
             Err(detail) => self
                 .by_normalized_integer_fact(goal)
+                .or_else(|| self.order_with_carrier_bounds(goal))
                 .or_else(|| self.equivalent_integer_equality(goal))
                 .or_else(|| self.by_implication(goal))
                 .or_else(|| self.by_transport(goal))
