@@ -113,10 +113,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,415,635 bytes with SHA-256
-`dedd32472df23cc9e9f2fb32f15d4f8a36fbba5dc0f0bc336e7727e07da4efea`.
+The manifest materializes 1,417,368 bytes with SHA-256
+`37952a2182c63ac5cc4f6844e4ff794b136ec73f65ab83fa1bda1f5868688963`.
 The manifest itself is 3,249 bytes, SHA-256
-`3391777f1004efe03cff31fad12e6c0aff8250e2ba18daaf7651920a25ac9cb1`;
+`8da8a432b78cfa309f2ec7eb8e22e9995544b812a95ee37b423d103d159fd8e3`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -568,7 +568,11 @@ checked selectors and element stride as a record field.
 
 A machine taking `@[u8]` can read the live length of a shared byte slice.
 A literal index needs a proved lower bound on that length. A scalar index
-can also carry the declared requirement `index < bytes.length`. A half-open
+can also carry the declared requirement `index < bytes.length`. A narrow
+unsigned index can use `(index as u64) < bytes.length`. Callers discharge
+that requirement for the same index and slice. This licenses the read even
+when the slice length exceeds the maximum value of the index carrier. Any
+arithmetic on the narrow index still needs its own overflow proof. A half-open
 endpoint can use `index <= bytes.length`; it still needs a strict bound for
 a byte read. Two parameters with the same plain `u8`, `u32` or `u64` type
 may require `start <= index` or

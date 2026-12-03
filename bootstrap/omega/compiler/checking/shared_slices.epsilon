@@ -364,6 +364,8 @@ machine OmegaScalarCompiler::unsigned_formal(
     return self.ordered_scalar_cell(source, state_index, before, expression, allow_narrow, 0);
 }
 
+data OmegaIndexView { case Plain; case RemoveTrapping; case WidenToU64; }
+
 // A checked guard can compare an immutable local index with a slice length.
 // An entry contract can mention only formals. Both use the same resolved cell
 // identity; matching an expression by its spelling would admit shadowing.
@@ -373,15 +375,25 @@ machine OmegaScalarCompiler::ordered_scalar_cell(
 ) -> i32 {
     let row: OmegaExpressionSyntax = self.parser.expressions[expression];
     transition row.kind {
-        OmegaExpressionKind::Path -> path(row, 0)
+        OmegaExpressionKind::Path -> path(row, OmegaIndexView::Plain)
         OmegaExpressionKind::Cast -> cast(self.parser.cast_expressions[row.payload0])
         _ -> return -1
     }
     machine cast(row: OmegaCastExpressionSyntax) {
         transition row.kind {
             OmegaCastKind::RemoveDomain -> policy(row)
+            OmegaCastKind::Carrier -> widening(row)
             _ -> return -1
         }
+    }
+    machine widening(row: OmegaCastExpressionSyntax) {
+        transition self.scalar_type(source, row.target_type) == 64 {
+            true -> plain_operand(self.parser.expressions[row.value])
+            _ -> return -1
+        }
+    }
+    machine plain_operand(row: OmegaExpressionSyntax) {
+        transition row.kind { OmegaExpressionKind::Path -> path(row, OmegaIndexView::WidenToU64) _ -> return -1 }
     }
     machine policy(row: OmegaCastExpressionSyntax) {
         transition self.span_equals(source, row.domain.start, row.domain.end, "Trapping") {
@@ -391,38 +403,42 @@ machine OmegaScalarCompiler::ordered_scalar_cell(
     }
     machine operand(row: OmegaExpressionSyntax) {
         transition row.kind {
-            OmegaExpressionKind::Path -> path(row, 1)
+            OmegaExpressionKind::Path -> path(row, OmegaIndexView::RemoveTrapping)
             _ -> return -1
         }
     }
-    machine path(row: OmegaExpressionSyntax, removed: i32) {
+    machine path(row: OmegaExpressionSyntax, view: OmegaIndexView) {
         transition (row.payload1 == 1) && (row.payload2 == 0) && (row.payload3 == 1) {
-            true -> name(self.parser.members[row.payload0], removed)
+            true -> name(self.parser.members[row.payload0], view)
             _ -> return -1
         }
     }
-    machine name(name: OmegaRelativeSpan, removed: i32) {
+    machine name(name: OmegaRelativeSpan, view: OmegaIndexView) {
         let formal: i32 = self.slice_formal(source, state_index, before, name);
         transition (formal < 0) && (allow_local == 1) && (self.pattern_binding(source, name) < 0) {
-            true -> local(self.value_cell(source, state_index, before, name.start, name.end), removed)
-            _ -> slot(formal, removed)
+            true -> local(self.value_cell(source, state_index, before, name.start, name.end), view)
+            _ -> slot(formal, view)
         }
     }
-    machine local(cell: i32, removed: i32) {
+    machine local(cell: i32, view: OmegaIndexView) {
         transition (cell >= 16384) && (cell < 32768) && (self.parser.local_data_statements[cell - 16384].is_mutable == 0) {
-            true -> carrier(cell, removed, self.cell_types[cell])
+            true -> carrier(cell, view, self.cell_types[cell])
             _ -> return -1
         }
     }
-    machine slot(cell: i32, removed: i32) {
-        transition cell >= 0 { true -> carrier(cell, removed, self.parameter_types[cell]) _ -> return -1 }
+    machine slot(cell: i32, view: OmegaIndexView) {
+        transition cell >= 0 { true -> carrier(cell, view, self.parameter_types[cell]) _ -> return -1 }
     }
-    machine carrier(cell: i32, removed: i32, kind: i32) {
-        transition (kind == 320) || ((removed == 0) && ((kind == 64) ||
-            ((allow_narrow == 1) && (omega_unsigned_width(kind) > 0)))) {
-            true -> return cell
-            _ -> return -1
+    machine carrier(cell: i32, view: OmegaIndexView, kind: i32) {
+        transition view {
+            OmegaIndexView::WidenToU64 -> admitted(cell, omega_unsigned_width(kind) > 0)
+            OmegaIndexView::RemoveTrapping -> admitted(cell, kind == 320)
+            OmegaIndexView::Plain -> admitted(cell, (kind == 320) || (kind == 64) ||
+                ((allow_narrow == 1) && (omega_unsigned_width(kind) > 0)))
         }
+    }
+    machine admitted(cell: i32, fits: i32) {
+        transition fits { 1 -> return cell _ -> return -1 }
     }
 }
 
@@ -553,7 +569,10 @@ machine OmegaScalarCompiler::formal_successor_bound(
         }
     }
     machine pair(index: i32, cursor: i32, row: OmegaEntryBound) {
-        transition (row.root == index) &&
+        // A u32 index can equal u32::MAX while its widened value is
+        // below a larger slice's u64 length. Its u32 successor can overflow.
+        transition (row.root == index) && ((row.right_offset != 8) ||
+            (omega_integer_policy_carrier(self.parameter_types[index]) == 64)) &&
             (self.preserve_entry_place(state_index, before, row.right, row.right_offset) == 1) {
             true -> return 1
             _ -> next(index, cursor + 1)
@@ -644,7 +663,7 @@ machine OmegaScalarCompiler::prove_actual_slice_index(
         let needed: i32 = strict + (value != index);
         transition needed <= 1 {
             true -> return self.parameter_order(source, state_index, before,
-                self.ordered_scalar_cell(source, state_index, before, value, 0, 1), slot, 8, guard, truth, needed)
+                self.ordered_scalar_cell(source, state_index, before, value, 1, 1), slot, 8, guard, truth, needed)
             _ -> return 0
         }
     }
