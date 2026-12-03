@@ -1272,7 +1272,6 @@ impl Program<'_> {
         let type_binder: fn(&TypeParameterKind) -> bool = |kind| *kind == TypeParameterKind::Type;
         let const_binder: fn(&TypeParameterKind) -> bool =
             |kind| matches!(kind, TypeParameterKind::Const { .. });
-        let value_binder: fn(&TypeParameterKind) -> bool = |kind| kind.is_const_or_value();
         match typed.type_reference_table.type_reference(reference) {
             TypeReferenceNode::Named { symbol, .. } if symbol.is_valid() => {
                 use symbols::BuiltinTypeAtom as Atom;
@@ -1389,53 +1388,14 @@ impl Program<'_> {
                                 depth + 1,
                             )?;
                         }
-                        TypeParameterKind::Const { type_reference }
-                        | TypeParameterKind::Value { type_reference } => {
-                            // A `const` formal needs a static argument; a
-                            // value formal also takes this header's value
-                            // binder.
-                            let accepts = if matches!(formal.kind, TypeParameterKind::Const { .. })
-                            {
-                                const_binder
-                            } else {
-                                value_binder
-                            };
-                            let named_constant = matches!(
-                                typed.type_reference_table.type_reference(*argument),
-                                TypeReferenceNode::Named { symbol, .. }
-                                    if symbol.is_valid() && own(*symbol, accepts)
-                            );
-                            if !named_constant
-                                && typed
-                                    .static_const_literal_from_type_reference(*argument)
-                                    .is_none()
-                            {
-                                let TypeReferenceNode::ConstExpression(expression) =
-                                    typed.type_reference_table.type_reference(*argument)
-                                else {
-                                    return Err(unserved());
-                                };
-                                let expected = self.value_type(entry, type_reference)?;
-                                let crate::body::ValueType::Scalar(carrier, _) = expected else {
-                                    return Err(unserved());
-                                };
-                                let actual = self.template_scalar_expression_type(
-                                    entry,
-                                    declaration,
-                                    parameters,
-                                    *expression,
-                                    Some(carrier),
-                                )?;
-                                if expected != actual {
-                                    return Err(crate::reject(
-                                        entry,
-                                        crate::SourceOrigin::of(
-                                            typed.expression_table.source_span(*expression),
-                                        ),
-                                        "the computed type argument has another scalar carrier or qualification",
-                                    ));
-                                }
-                            }
+                        TypeParameterKind::Const { .. } | TypeParameterKind::Value { .. } => {
+                            self.template_static_argument(
+                                entry,
+                                declaration,
+                                parameters,
+                                &formal.kind,
+                                *argument,
+                            )?;
                         }
                         TypeParameterKind::Implementation => {
                             let Some(required_bound) = applied
@@ -1508,6 +1468,78 @@ impl Program<'_> {
             | TypeReferenceNode::ConstExpression(_)
             | TypeReferenceNode::Unit => Err(unserved()),
         }
+    }
+
+    /// Form an argument for a `const` or value formal under the binders of
+    /// `declaration`. A `const` formal takes a static argument: a literal,
+    /// this header's own `const` binder, or an expression over its binders
+    /// with the formal's scalar carrier. A value formal also takes this
+    /// header's value binder.
+    pub(in crate::read) fn template_static_argument(
+        &mut self,
+        entry: MachineId,
+        declaration: SymbolHandle,
+        parameters: arena::RootRows<'_, crate::source_state::data::TypeParameter>,
+        formal: &crate::source_state::data::TypeParameterKind,
+        argument: crate::source_state::types::TypeReferenceHandle,
+    ) -> Checked<()> {
+        use crate::source_state::data::TypeParameterKind;
+        use crate::source_state::types::TypeReferenceNode;
+        let typed = self.typed;
+        let unserved = || {
+            refuse_at(
+                entry,
+                Unserved::Type("type that cannot be formed under its declared generic binders"),
+            )
+        };
+        let (TypeParameterKind::Const { type_reference }
+        | TypeParameterKind::Value { type_reference }) = *formal
+        else {
+            return Err(unserved());
+        };
+        let accepts = |kind: &TypeParameterKind| match formal {
+            TypeParameterKind::Const { .. } => matches!(kind, TypeParameterKind::Const { .. }),
+            _ => kind.is_const_or_value(),
+        };
+        let named_constant = matches!(
+            typed.type_reference_table.type_reference(argument),
+            TypeReferenceNode::Named { symbol, .. }
+                if symbol.is_valid()
+                    && parameters
+                        .iter()
+                        .any(|parameter| parameter.symbol == *symbol && accepts(&parameter.kind))
+        );
+        if named_constant
+            || typed
+                .static_const_literal_from_type_reference(argument)
+                .is_some()
+        {
+            return Ok(());
+        }
+        let TypeReferenceNode::ConstExpression(expression) =
+            typed.type_reference_table.type_reference(argument)
+        else {
+            return Err(unserved());
+        };
+        let expected = self.value_type(entry, type_reference)?;
+        let crate::body::ValueType::Scalar(carrier, _) = expected else {
+            return Err(unserved());
+        };
+        let actual = self.template_scalar_expression_type(
+            entry,
+            declaration,
+            parameters,
+            *expression,
+            Some(carrier),
+        )?;
+        if expected != actual {
+            return Err(crate::reject(
+                entry,
+                crate::SourceOrigin::of(typed.expression_table.source_span(*expression)),
+                "the computed type argument has another scalar carrier or qualification",
+            ));
+        }
+        Ok(())
     }
 
     /// Form the data predicate under its exact type binders. This module is

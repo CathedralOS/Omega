@@ -812,17 +812,36 @@ impl<'program> Program<'program> {
                 "static implementation family needs its general binder or region proof",
             ));
         };
-        // The header's trait arguments are open types under this
-        // implementation's own binders, such as `Padded<Count>` with its
-        // computed length `Count + Bias`. Form them here, where those binders
+        // The header's trait arguments are open under this implementation's
+        // own binders: a type such as `Padded<Count>` with its computed
+        // length `Count + Bias`, or a static value such as `Value` in
+        // `Selected<const Value: u64> satisfies Reading<Value>`. Form each as
+        // the trait's formal at its position asks, here, where those binders
         // are declared; each closed use forms its own application.
-        let outer_lifetime_owner = std::mem::replace(&mut self.lifetime_owner, declaration.symbol);
-        let formed = typed
+        let formals = typed.trait_type_parameters(application.declaration);
+        let arguments = typed
             .type_reference_table
-            .type_reference_handles(declaration.arguments)
+            .type_reference_handles(declaration.arguments);
+        if formals.len() != arguments.len() {
+            return Err(unserved(
+                "implementation header supplies another number of trait arguments",
+            ));
+        }
+        let outer_lifetime_owner = std::mem::replace(&mut self.lifetime_owner, declaration.symbol);
+        let formed = formals
             .iter()
-            .try_for_each(|argument| {
-                self.template_type(context, declaration.symbol, parameters, *argument, 0)
+            .zip(arguments)
+            .try_for_each(|(formal, argument)| match &formal.kind {
+                crate::source_state::data::TypeParameterKind::Type => {
+                    self.template_type(context, declaration.symbol, parameters, *argument, 0)
+                }
+                kind => self.template_static_argument(
+                    context,
+                    declaration.symbol,
+                    parameters,
+                    kind,
+                    *argument,
+                ),
             });
         self.lifetime_owner = outer_lifetime_owner;
         formed?;
