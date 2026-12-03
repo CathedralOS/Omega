@@ -1482,6 +1482,7 @@ dependencies = [
  "calling-conventions",
  "layout",
  "runtime-abi",
+ "schema-reflection",
  "semantic-vocabulary",
  "service-surface",
  "target",

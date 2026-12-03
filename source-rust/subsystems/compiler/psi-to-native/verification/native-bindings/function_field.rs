@@ -142,10 +142,26 @@ pub(super) fn check_table_issuers(
         let Some(domain) = module.structural_domain(id) else {
             continue;
         };
+        if domain.carrier != table.structural_type {
+            continue;
+        }
         let Some(routes) = &domain.establishment_routes else {
             continue;
         };
-        if domain.carrier != table.structural_type || routes.is_empty() {
+        if routes.is_empty() {
+            // An unrun access policy leaves an empty issuer placeholder. Only a
+            // checked, explicitly empty issuance plan prevents every Omega body
+            // from forging the domain, leaving external entry, handoff, or
+            // foreign-export arrival as its sole supplier.
+            let explicitly_closed = domain
+                .access_policy
+                .as_ref()
+                .is_some_and(|plan| plan.issuance.as_ref().is_some_and(Vec::is_empty));
+            if explicitly_closed
+                && admits_external_entry_table_supplier(module, retained, profile, id)
+            {
+                return Ok(());
+            }
             continue;
         }
         let all_external = routes
@@ -172,20 +188,249 @@ fn admits_table_issuer(
     else {
         return false;
     };
-    retained.rows.iter().any(|row| {
-        if !matches!(row.binding, build_providers::plans::EvaluatedNativeBinding::Import(_) | build_providers::plans::EvaluatedNativeBinding::Syscall(_)) {
+    let admitted_binding = retained.rows.iter().any(|row| {
+        if !matches!(
+            row.binding,
+            build_providers::plans::EvaluatedNativeBinding::Import(_)
+                | build_providers::plans::EvaluatedNativeBinding::Syscall(_)
+        ) {
             return false;
         }
-        let Some(issuer) = module.boundary_machine(row.boundary) else { return false };
+        let Some(issuer) = module.boundary_machine(row.boundary) else {
+            return false;
+        };
         if issuer.identity != *requirement_identity
-            || issuer.declaration.as_ref().is_none_or(|contract| contract.source.state != *declaration) {
+            || issuer
+                .declaration
+                .as_ref()
+                .is_none_or(|contract| contract.source.state != *declaration)
+        {
             return false;
         }
-        let returns_table = matches!(&issuer.result, terminal_psi::BoundaryMachineResult::Structural(output)
-            if output.qualifications.contains(&domain) || output.projected_qualifications.iter().any(|q| q.domain == domain));
-        (returns_table || issuer.normal_qualifications.iter().any(|q| q.domain == domain))
-            && super::CheckedNativeBinding::admit_requirement(row, &retained.identities, module, profile).is_ok()
-    })
+        let returns_table = matches!(
+            &issuer.result,
+            terminal_psi::BoundaryMachineResult::Structural(output)
+                if output.qualifications.contains(&domain)
+                    || output
+                        .projected_qualifications
+                        .iter()
+                        .any(|q| q.domain == domain)
+        );
+        (returns_table
+            || issuer
+                .normal_qualifications
+                .iter()
+                .any(|q| q.domain == domain))
+            && super::CheckedNativeBinding::admit_requirement(
+                row,
+                &retained.identities,
+                module,
+                profile,
+            )
+            .is_ok()
+    });
+    if admitted_binding {
+        return true;
+    }
+    admits_handoff_entry_route(
+        module,
+        retained,
+        profile,
+        domain,
+        declaration,
+        *requirement_identity,
+    )
+}
+
+/// A bodyless handoff or physical-entry boundary requirement (such as
+/// `ProgramStorageEntry::enter`) may appear in `Issuance::Only` only when no
+/// checked Omega machine implements it and an admitted entry/export contract
+/// for this target actually supplies the domain on arrival.
+fn admits_handoff_entry_route(
+    module: &TerminalModule,
+    retained: &super::RetainedNativeBindings,
+    profile: target::TargetProfile,
+    domain: semantic_vocabulary::StructuralDomainId,
+    declaration: &terminal_psi::NominalDeclarationIdentity,
+    requirement_identity: terminal_psi::TerminalIdentityIndex,
+) -> bool {
+    if route_authorizes_any_checked_body(module, declaration, requirement_identity) {
+        return false;
+    }
+    let handoff_boundary_supplies_domain =
+        module.interfaces.boundary_machines.iter().any(|boundary| {
+            boundary.identity == requirement_identity
+                && boundary
+                    .declaration
+                    .as_ref()
+                    .is_some_and(|contract| contract.source.state == *declaration)
+                && boundary
+                    .structural_parameters
+                    .iter()
+                    .any(|parameter| parameter_supplies_domain(parameter, domain))
+        });
+    handoff_boundary_supplies_domain
+        && admits_external_entry_table_supplier(module, retained, profile, domain)
+}
+
+/// Mirror `domain_issuance::issuer_route_authorizes` for `BoundaryRequirement`:
+/// if any checked Omega body implements this requirement, that body could mint
+/// a lookalike table with `as +Domain` or mutate its fields.
+fn route_authorizes_any_checked_body(
+    module: &TerminalModule,
+    declaration: &terminal_psi::NominalDeclarationIdentity,
+    requirement_identity: terminal_psi::TerminalIdentityIndex,
+) -> bool {
+    let in_candidates = module
+        .interfaces
+        .provider_candidates
+        .iter()
+        .any(|candidate| {
+            candidate.source_requirement_identity == requirement_identity
+                || module
+                    .boundary_machine(candidate.boundary)
+                    .and_then(|boundary| boundary.declaration.as_ref())
+                    .is_some_and(|boundary_decl| {
+                        let same_direct = boundary_decl.source.state == *declaration
+                            && (candidate.source_requirement_identity == requirement_identity
+                                || boundary_decl.source.callable == requirement_identity);
+                        let same_specialized = boundary_decl
+                            .source
+                            .specialization
+                            .as_ref()
+                            .is_some_and(|spec| spec.template_callable == requirement_identity);
+                        same_direct || same_specialized
+                    })
+        });
+    if in_candidates {
+        return true;
+    }
+    module
+        .proofs
+        .closed_conformance_applications
+        .iter()
+        .any(|application| {
+            application.rows.iter().any(|row| {
+                row.public_requirement_identity == requirement_identity
+                    && row.requirement_declaration == *declaration
+                    && row.realization_callable_identity.is_some()
+            })
+        })
+}
+
+fn parameter_supplies_domain(
+    parameter: &terminal_psi::StructuralParameterDeclaration,
+    domain: semantic_vocabulary::StructuralDomainId,
+) -> bool {
+    let readable = matches!(
+        parameter.access,
+        terminal_psi::StructuralAccess::Owned | terminal_psi::reading_borrow_pair_pattern!()
+    );
+    readable
+        && (parameter.qualifications.contains(&domain)
+            || parameter
+                .projected_qualifications
+                .iter()
+                .any(|q| q.domain == domain)
+            || parameter
+                .additional_input_qualifications
+                .iter()
+                .any(|q| q.domain == domain))
+}
+
+fn machine_supplies_domain(
+    machine: &terminal_psi::TerminalMachine,
+    domain: semantic_vocabulary::StructuralDomainId,
+) -> bool {
+    machine.declaration.is_some()
+        && machine
+            .structural_parameters
+            .iter()
+            .any(|parameter| parameter_supplies_domain(parameter, domain))
+}
+
+fn boundary_supplies_domain(
+    boundary: &BoundaryMachineDeclaration,
+    domain: semantic_vocabulary::StructuralDomainId,
+) -> bool {
+    boundary
+        .structural_parameters
+        .iter()
+        .any(|parameter| parameter_supplies_domain(parameter, domain))
+}
+
+/// Verify that an admitted physical entry, handoff adapter, component provider
+/// export, or foreign shared-library export receives `domain` on an inbound
+/// readable parameter for `profile`.
+fn admits_external_entry_table_supplier(
+    module: &TerminalModule,
+    retained: &super::RetainedNativeBindings,
+    profile: target::TargetProfile,
+    domain: semantic_vocabulary::StructuralDomainId,
+) -> bool {
+    // 1. Target physical entry contract recorded directly in `TerminalModule`
+    // (survives saved Psi with no extra metadata).
+    if let Ok(contract) = module.program_entry_contract(profile.target_name())
+        && module
+            .machine(contract.entry)
+            .is_some_and(|machine| machine_supplies_domain(machine, domain))
+    {
+        return true;
+    }
+    // 2. Independently compiled component provider exports recorded directly in
+    // `TerminalModule` (survives saved Psi).
+    let supplied_by_provider_export = module.interfaces.provider_exports.iter().any(|export| {
+        export.check_members(module).is_ok()
+            && export.members.iter().any(|member| {
+                module
+                    .boundary_machine(member.boundary)
+                    .is_some_and(|boundary| boundary_supplies_domain(boundary, domain))
+                    && module
+                        .machine(member.machine)
+                        .is_some_and(|machine| machine_supplies_domain(machine, domain))
+            })
+    });
+    if supplied_by_provider_export {
+        return true;
+    }
+    // 3. Admitted physical entry adapters (for example `UefiPhysicalEntry`) and
+    // Build-exported foreign shared-library entries (`Build::export_native`),
+    // committed into `RetainedNativeBindings` during proposal projection.
+    retained
+        .entry_table_suppliers
+        .iter()
+        .any(|supplier| match *supplier {
+            super::EntryTableSupplier::PhysicalEntry { machine, boundary } => {
+                let Some(entry_machine) = module.machine(machine) else {
+                    return false;
+                };
+                if !machine_supplies_domain(entry_machine, domain) {
+                    return false;
+                }
+                match boundary {
+                    Some(boundary_id) => {
+                        module.program_entry_contract(profile.target_name()).is_ok()
+                            && module
+                                .boundary_machine(boundary_id)
+                                .is_some_and(|decl| boundary_supplies_domain(decl, domain))
+                            && module
+                                .interfaces
+                                .provider_candidates
+                                .iter()
+                                .any(|candidate| {
+                                    candidate.boundary == boundary_id
+                                        && candidate.candidate == machine
+                                })
+                    }
+                    None => module
+                        .program_entry_contract(profile.target_name())
+                        .is_ok_and(|contract| contract.entry == machine),
+                }
+            }
+            super::EntryTableSupplier::ForeignExport { machine } => module
+                .machine(machine)
+                .is_some_and(|entry_machine| machine_supplies_domain(entry_machine, domain)),
+        })
 }
 
 /// The calling plan owns whether the declared table formal is passed to the native callee.

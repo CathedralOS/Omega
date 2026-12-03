@@ -44,8 +44,15 @@ impl ReviewedHostPackages {
                 profile.target_name()
             )
         })?;
-        if target.source().root_role() != crate::declarations::BuildDeclarationKind::Application {
-            return Err("host package permissions must come from an application root".into());
+        if !matches!(
+            target.source().root_role(),
+            crate::declarations::BuildDeclarationKind::Application
+                | crate::declarations::BuildDeclarationKind::SharedLibrary
+        ) {
+            return Err(
+                "host package permissions must come from an application or shared-library root"
+                    .into(),
+            );
         }
         let root = target.source().root().selected().key().identity();
         let mut packages = Vec::new();
