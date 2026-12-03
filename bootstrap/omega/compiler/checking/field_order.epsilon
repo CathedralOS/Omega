@@ -1,0 +1,83 @@
+// An order against a shared record field compares the actual referent and
+// field selected at this call. An equal byte offset on another record, or
+// the length of a slice descriptor, cannot discharge the obligation.
+machine OmegaScalarCompiler::prove_field_order(@mutable self, source: @[u8], state: i32, before: i32,
+    left: i32, right: i32, bound: OmegaEntryBound, guard: i32, truth: i32, strict: i32) -> i32 {
+    transition self.value_kinds[right] {
+        OmegaCheckedValueKind::ForwardedReference -> base(self.value_payloads[right], bound.right_offset)
+        OmegaCheckedValueKind::Borrow -> borrowed(self.value_payloads[right])
+        _ -> return 0
+    }
+    machine borrowed(place: i32) {
+        transition self.place_offsets[place] >= 0 {
+            true -> base(self.place_roots[place], self.place_offsets[place] + bound.right_offset)
+            _ -> return 0
+        }
+    }
+    machine base(root: i32, offset: i32) {
+        let literal: i32 = self.interval_literal(left);
+        transition (literal >= 0) && (literal <= 2147483647 - strict) {
+            true -> return self.prove_place_bound(source, state, before, root, offset, bound.right_field,
+                self.field_types[bound.right_field], literal + strict, -1, guard, truth)
+            _ -> operand(root, offset, self.order_base(left))
+        }
+    }
+    machine operand(root: i32, offset: i32, value: i32) {
+        let need: i32 = strict + (value != left);
+        transition need <= 1 {
+            true -> cell(root, offset, need, self.ordered_scalar_cell(source, state, before, value, 1, 1))
+            _ -> return 0
+        }
+    }
+    machine cell(root: i32, offset: i32, need: i32, index: i32) {
+        transition index >= 0 {
+            true -> proof(root, offset, need, index)
+            _ -> return 0
+        }
+    }
+    machine proof(root: i32, offset: i32, need: i32, index: i32) {
+        transition self.guard_implies(OmegaGuardGoal::FieldOrder(index, root, offset, bound.right_field, need), guard, truth) {
+            1 -> return 1
+            _ -> preserved(root, offset, need, index)
+        }
+    }
+    machine preserved(root: i32, offset: i32, need: i32, index: i32) {
+        transition (index < 16384) && (root < 16384) &&
+            (self.preserve_entry_place(state, before, index, 0) == 1) &&
+            (self.preserve_entry_place(state, before, root, offset) == 1) {
+            true -> row(root, offset, need, index, 0)
+            _ -> return 0
+        }
+    }
+    machine row(root: i32, offset: i32, need: i32, index: i32, cursor: i32) {
+        transition cursor < self.bound_count[state] {
+            true -> evidence(root, offset, need, index, cursor, self.entry_bounds[self.bound_first[state] + cursor])
+            _ -> return 0
+        }
+    }
+    machine evidence(root: i32, offset: i32, need: i32, index: i32, cursor: i32, fact: OmegaEntryBound) {
+        transition fact.kind {
+            OmegaEntryBoundKind::StrictOrder -> matches(root, offset, need, index, cursor, fact, 1)
+            OmegaEntryBoundKind::InclusiveOrder -> matches(root, offset, need, index, cursor, fact, 0)
+            _ -> row(root, offset, need, index, cursor + 1)
+        }
+    }
+    machine matches(root: i32, offset: i32, need: i32, index: i32, cursor: i32, fact: OmegaEntryBound, strength: i32) {
+        transition (strength >= need) && (fact.root == index) && (fact.right == root) &&
+            (fact.right_field == bound.right_field) && (fact.right_offset == offset) {
+            true -> return 1
+            _ -> row(root, offset, need, index, cursor + 1)
+        }
+    }
+}
+
+
+// A cast or a computed result can occupy the same scratch word as a place.
+// Field evidence uses a checked place with the exact projected declaration.
+machine OmegaScalarCompiler::guard_scalar_field(@mutable self, value: i32, root: i32, offset: i32, field: i32) -> i32 {
+    transition self.value_kinds[value] {
+        OmegaCheckedValueKind::Place -> return (self.place_roots[value] == root) && (self.place_offsets[value] == offset) &&
+            (self.place_fields[value] == field) && (self.place_extent[value] == 8)
+        _ -> return 0
+    }
+}

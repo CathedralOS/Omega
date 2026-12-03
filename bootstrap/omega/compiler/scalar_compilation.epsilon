@@ -75,10 +75,11 @@ data OmegaEntryBoundKind {
 
 data OmegaEntryBound {
     kind: OmegaEntryBoundKind;
-    // An ordered pair relates two unsigned parameters of the same type
-    // (offset zero), or a u64 index to a shared byte-slice length (offset eight).
+    // An order compares its index with a scalar, a slice length, or a
+    // resolved record field. A field has its own identity even at offset 0 or 8.
     right: i32;
     right_offset: i32;
+    right_field: i32;
     root: i32;
     offset: i32;
     field: i32;

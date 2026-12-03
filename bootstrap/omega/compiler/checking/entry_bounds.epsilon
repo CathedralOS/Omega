@@ -101,8 +101,8 @@ machine OmegaScalarCompiler::decode_entry_predicate(
         }
     }
     machine formal(row: OmegaBinaryExpressionSyntax, root: i32) {
-        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
-        transition (root >= body.first_parameter) && (root < body.first_parameter + body.parameter_count) &&
+        let first: i32 = self.state_first_parameter(state_index);
+        transition (root >= first) && (root < first + self.state_parameter_count(state_index)) &&
             ((self.parameter_types[root] < 100000) || (self.parameter_types[root] >= 400000)) {
             true -> carrier(row, self.place_types[row.left])
             _ -> unsupported()
@@ -164,25 +164,52 @@ machine OmegaScalarCompiler::decode_entry_predicate(
     machine destination(left: i32, right: i32, kind: OmegaEntryBoundKind, slice: i32) {
         transition slice >= 0 {
             true -> slice_pair(self.u64_index_parameter(source, state_index, 0, left), slice, kind)
-            _ -> scalar_pair(self.unsigned_formal(source, state_index, 0, left, 1),
-                self.unsigned_formal(source, state_index, 0, right, 1), kind)
+            _ -> endpoint_kind(self.unsigned_formal(source, state_index, 0, left, 1), right, kind, self.parser.expressions[right])
+        }
+    }
+    machine endpoint_kind(left: i32, right: i32, kind: OmegaEntryBoundKind, value: OmegaExpressionSyntax) {
+        transition value.kind {
+            OmegaExpressionKind::Path -> path_endpoint(left, right, kind, value)
+            _ -> scalar_pair(left, self.unsigned_formal(source, state_index, 0, right, 1), kind)
+        }
+    }
+    machine path_endpoint(left: i32, right: i32, kind: OmegaEntryBoundKind, value: OmegaExpressionSyntax) {
+        transition (value.payload1 > 1) && (value.payload2 == 0) && (value.payload3 <= 1) {
+            true -> projected(left, right, kind)
+            _ -> scalar_pair(left, self.unsigned_formal(source, state_index, 0, right, 1), kind)
+        }
+    }
+    machine projected(left: i32, right: i32, kind: OmegaEntryBoundKind) {
+        transition self.check_place(source, state_index, 0, right) {
+            1 -> projected_type(left, right, kind, self.place_roots[right])
+            _ -> return 0
+        }
+    }
+    machine projected_type(left: i32, right: i32, kind: OmegaEntryBoundKind, base: i32) {
+        transition (left >= 0) && (self.place_fields[right] >= 0) && (self.place_indirect[right] == 1) &&
+            (base >= self.state_first_parameter(state_index)) && (base < self.state_first_parameter(state_index) + self.state_parameter_count(state_index)) &&
+            (self.parameter_types[base] >= 400000) && (self.parameter_types[base] < 404096) &&
+            (self.parameter_types[left] == self.place_types[right]) && (omega_unsigned_width(self.place_types[right]) > 0) {
+            true -> retain_order(left, base, self.place_offsets[right], self.place_fields[right], kind)
+            _ -> unsupported()
         }
     }
     machine slice_pair(index: i32, slice: i32, kind: OmegaEntryBoundKind) {
-        transition index >= 0 { true -> retain_order(index, slice, 8, kind) _ -> unsupported() }
+        transition index >= 0 { true -> retain_order(index, slice, 8, -1, kind) _ -> unsupported() }
     }
     machine scalar_pair(left: i32, right: i32, kind: OmegaEntryBoundKind) {
         transition (left >= 0) && (right >= 0) && (self.parameter_types[left] == self.parameter_types[right]) &&
             (omega_unsigned_width(self.parameter_types[left]) > 0) {
-            true -> retain_order(left, right, 0, kind)
+            true -> retain_order(left, right, 0, -1, kind)
             _ -> unsupported()
         }
     }
-    machine retain_order(left: i32, right: i32, offset: i32, kind: OmegaEntryBoundKind) {
+    machine retain_order(left: i32, right: i32, offset: i32, field: i32, kind: OmegaEntryBoundKind) {
         self.entry_bounds[self.bound_total].kind = kind;
         self.entry_bounds[self.bound_total].root = left;
         self.entry_bounds[self.bound_total].right = right;
         self.entry_bounds[self.bound_total].right_offset = offset;
+        self.entry_bounds[self.bound_total].right_field = field;
         self.bound_total = self.bound_total + 1;
         return 1;
     }
@@ -375,8 +402,14 @@ machine OmegaScalarCompiler::prove_call_bounds(
         let offset: i32 = bound.right - self.state_first_parameter(target);
         transition (offset >= 0) && (offset < count) &&
             ((stable_only == 0) || (self.stable_bound_argument(state_index, self.parser.call_arguments[first_argument + offset]) == 1)) {
-            true -> order(index, argument, self.parser.call_arguments[first_argument + offset], bound.right_offset, strict)
+            true -> endpoint_order(index, bound, argument, self.parser.call_arguments[first_argument + offset], strict)
             _ -> unsupported()
+        }
+    }
+    machine endpoint_order(index: i32, bound: OmegaEntryBound, argument: i32, other: i32, strict: i32) {
+        transition bound.right_field >= 0 {
+            true -> proved_order(index, self.prove_field_order(source, state_index, before, argument, other, bound, guard, truth, strict))
+            _ -> order(index, argument, other, bound.right_offset, strict)
         }
     }
     machine order(index: i32, left: i32, right: i32, offset: i32, strict: i32) {

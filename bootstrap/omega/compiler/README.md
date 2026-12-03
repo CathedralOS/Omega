@@ -125,10 +125,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,500,541 bytes with SHA-256
-`a345e868a0df74aca4fca547ac0a5601c6b2bc46c376c1351eb77bd66119841d`.
+The manifest materializes 1,507,161 bytes with SHA-256
+`c61a02fe629fac160cd752755cc9202251194cdd97918516ff5b124f46388862`.
 The manifest itself is 3,249 bytes, SHA-256
-`40428d64bdfdb8850db5d7c848f1d15035aae43050450291ac01de96d04def9f`;
+`46d76c8d458ff1c153c3ee8dbfbceee4be1942d285057c42f8841f5dd5ed3acf`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -687,6 +687,11 @@ profile supports `true`, conjunction, and unsigned formal or projected-field
 bounds against a literal using `<`, `<=`, `>` and `>=`. An exact unsigned addition by a literal translates both endpoints. For
 example, a checked `i + 3` is at least three, and `i < 100` also bounds the
 result by 102. The caller must first establish that the addition fits its carrier.
+[Record-field order contracts](../../../tests/bootstrap/independent/record_order.py)
+can compare an unsigned parameter with a field of a shared record parameter.
+A caller must prove the inequality for the actual record and field it supplies.
+A strict bound also proves the index’s next value fits its integer type.
+
 Each retained entry bound records an inclusive minimum and an optional inclusive maximum. Every call and transfer must discharge the exact target
 requirements; unsupported predicates cannot disappear. A selected Boolean guard can establish bounds at a nested call or transfer.
 A call in a sibling argument preserves comparisons on integer literals and
