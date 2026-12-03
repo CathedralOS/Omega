@@ -768,6 +768,9 @@ data OmegaExpressionKind {
     case Borrow;
     case Projection;
     case ArrayLiteral;
+    // The checked packed instruction names its input places and exact mnemonic span.
+    case PackedByteEquality;
+    case PackedByteMovemask;
     case Match;
 }
 
@@ -1052,6 +1055,8 @@ data OmegaParseDiagnosticCode {
     case ExpectedStructLiteralFieldEnd;
     case ExpectedStateName;
     case ExpectedStateBody;
+    case ExpectedAssemblyInstruction;
+    case ExpectedAssemblyOperand;
     case ExpectedTransitionSubject;
     case ExpectedTransitionArm;
     case ExpectedTransitionArrow;
@@ -1384,6 +1389,10 @@ data OmegaParser {
     machine_first_clause: i32;
     machine_clause_end: i32;
     state_first_reach_clause: i32;
+    assembly_name: OmegaRelativeSpan;
+    assembly_operation: OmegaExpressionKind;
+    assembly_first_operand: i32;
+    assembly_first_member: i32;
     state_first_parameter: i32;
     state_first_requirement: i32;
     state_block_bound: i32;
