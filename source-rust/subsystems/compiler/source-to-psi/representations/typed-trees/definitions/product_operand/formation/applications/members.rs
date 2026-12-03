@@ -133,9 +133,8 @@ impl Lower<'_> {
         lifetimes: &[super::ProductOperandName],
     ) -> Formed<TypeReferenceHandle> {
         use crate::source_state::name::Identifier;
-        use crate::source_state::product_operand::ProductRequestAuthors;
         use crate::source_state::type_identity::{
-            declaration_lifetime_parameters, lifetime_parameter_identity,
+            declaration_lifetime_parameters, lifetime_parameter_name,
         };
         use crate::source_state::types::TypeReferenceNode;
 
@@ -151,52 +150,14 @@ impl Lower<'_> {
                 lifetimes.len()
             )));
         }
-        let mut supplier = None;
+        let mut regions = Vec::with_capacity(count);
         let mut actuals = Vec::with_capacity(count);
         for lifetime in lifetimes {
-            let formal = lifetime_parameter_identity(self.program, self.helper, &lifetime.text)
-                .ok_or_else(|| {
-                    Stop::Rejected(format!("undeclared Product lifetime `{}`", lifetime.text))
-                })?;
-            let origin = self
-                .program
-                .symbols
-                .symbol_provenance_source_span(formal.declaration)
-                .ok_or(unserved("a Product lifetime without its declaring scope"))?;
-            let binding = self.environment.and_then(|environment| {
-                environment.lifetimes.iter().find_map(|(_, binding)| {
-                    (binding.parameter_owner == origin
-                        && binding.parameter_ordinal as usize == formal.ordinal)
-                        .then_some((environment, binding))
-                })
-            });
-            let (scope, actual) = if let Some((environment, binding)) = binding {
-                let scope = ProductRequestAuthors::new(self.program)
-                    .resolve(binding.lexical_owner)
-                    .map_err(Stop::Rejected)?;
-                let actual = environment
-                    .graph
-                    .names
-                    .try_get(binding.argument)
-                    .ok_or(unserved(
-                        "a Product lifetime binding lost its supplied argument",
-                    ))?;
-                lifetime_parameter_identity(self.program, scope, &actual.text).ok_or(unserved(
-                    "a Product lifetime argument lost its supplying binder",
-                ))?;
-                (scope, actual.text.as_str())
-            } else {
-                (self.helper, lifetime.text.as_str())
-            };
-            if supplier
-                .replace(scope)
-                .is_some_and(|previous| previous != scope)
-            {
-                return Err(unserved(
-                    "a Product lifetime tuple from different supplying scopes",
-                ));
-            }
-            actuals.push(Identifier::generated(actual));
+            let region = self.member_lifetime(&lifetime.text)?;
+            let name = lifetime_parameter_name(self.program, region)
+                .ok_or(unserved("a Product lifetime lost its declared name"))?;
+            regions.push(region);
+            actuals.push(name.clone());
         }
         let parameters = self.program.declaration_type_parameters(owner).to_vec();
         let arguments = self.closed_arguments(&parameters, name, arguments, Lower::argument)?;
@@ -216,11 +177,59 @@ impl Lower<'_> {
         );
         self.program
             .type_reference_table
-            .retain_operand_lifetime_owner(
-                reference,
-                supplier.ok_or(unserved("a Product lifetime tuple lost its supplier"))?,
-            )
+            .retain_operand_lifetime_owner(reference, self.helper)
+            .map_err(unserved)?;
+        self.program
+            .type_reference_table
+            .retain_operand_lifetimes(reference, regions)
             .map_err(unserved)?;
         Ok(reference)
+    }
+
+    fn member_lifetime(
+        &self,
+        name: &str,
+    ) -> Formed<crate::source_state::type_identity::LifetimeParameterIdentity> {
+        use crate::source_state::product_operand::ProductRequestAuthors;
+        use crate::source_state::type_identity::lifetime_parameter_identity;
+
+        let formal = lifetime_parameter_identity(self.program, self.helper, name)
+            .ok_or_else(|| Stop::Rejected(format!("undeclared Product lifetime `{name}`")))?;
+        let Some(environment) = self.environment else {
+            return Ok(formal);
+        };
+        let symbols = &self.program.symbols;
+        let origin = symbols
+            .symbol_provenance_source_span(formal.declaration)
+            .ok_or(unserved("a Product lifetime without its declaring scope"))?;
+        let mut bindings = environment
+            .lifetimes
+            .iter()
+            .map(|(_, binding)| binding)
+            .filter(|binding| {
+                symbols.rejoin_product_occurrence(binding.parameter_owner) == origin
+                    && binding.parameter_ordinal as usize == formal.ordinal
+            });
+        let Some(binding) = bindings.next() else {
+            return Ok(formal);
+        };
+        if bindings.next().is_some() {
+            return Err(unserved(
+                "a Product lifetime has multiple supplied arguments",
+            ));
+        }
+        let scope = ProductRequestAuthors::new(self.program)
+            .resolve(binding.lexical_owner)
+            .map_err(Stop::Rejected)?;
+        let actual = environment
+            .graph
+            .names
+            .try_get(binding.argument)
+            .ok_or(unserved(
+                "a Product lifetime binding lost its supplied argument",
+            ))?;
+        lifetime_parameter_identity(self.program, scope, &actual.text).ok_or(unserved(
+            "a Product lifetime argument lost its supplying binder",
+        ))
     }
 }
