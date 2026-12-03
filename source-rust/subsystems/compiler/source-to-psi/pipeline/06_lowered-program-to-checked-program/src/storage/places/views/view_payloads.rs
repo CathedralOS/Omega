@@ -28,19 +28,37 @@ impl<'a> Storage<'a> {
         origin: &DescriptorSourceOrigin,
         concerns: Construct,
     ) -> Checked<Lineage> {
-        let original = terminal_semantics::incoming_view_occurrence(
+        use terminal_check_tables::bindings::Segment;
+        use terminal_semantics::descriptor_results::DescriptorContentsStep;
+        let original = terminal_semantics::incoming_view_query(
             self.module,
             self.lowered,
             std::slice::from_ref(origin),
         )
         .map_err(|detail| self.unsupported(concerns, detail))?;
-        let path = descriptor_path(
-            self.types,
-            self.root_type(original.root, concerns)?,
-            &original.path,
-        )
-        .ok_or_else(|| self.foreign(concerns, "incoming view lost its exact input field"))?;
-        self.stored_at(original.root, &path, concerns)
+        if let Some(location) = original.exact_location() {
+            let path = descriptor_path(
+                self.types,
+                self.root_type(location.root, concerns)?,
+                &location.path,
+            )
+            .ok_or_else(|| self.foreign(concerns, "incoming view lost its exact input field"))?;
+            return self.stored_at(location.root, &path, concerns);
+        }
+        let segments = original
+            .steps
+            .iter()
+            .map(|step| match step {
+                DescriptorContentsStep::Address(segment) => *segment,
+                DescriptorContentsStep::Element { .. } => Segment::AnyElement,
+            })
+            .collect();
+        let place = Lineage {
+            root: original.root,
+            segments,
+        };
+        self.shape(&place, concerns)?;
+        Ok(place)
     }
 
     pub(in crate::storage::places) fn payload_backings(
