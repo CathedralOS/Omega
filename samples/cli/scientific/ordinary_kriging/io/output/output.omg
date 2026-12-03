@@ -8,8 +8,8 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // point output range or silent saturation of large finite scientific values.
 public machine number(value: f64) reaches |process_authority|::StandardOutput invokes |console|::Console {
     |console|::Console::write(" ");
-    transition value < 0.0 { true -> negative(value), false -> normalize(value, 0) }
-    machine negative(value: f64) { |console|::Console::write("-"); transition { _ -> normalize(0.0 - value, 0) } }
+    transition value < 0.0 { true -> negative(value), false -> normalize(value, 0i64 as + |numeric_policy|::Wrapping) }
+    machine negative(value: f64) { |console|::Console::write("-"); transition { _ -> normalize(0.0 - value, 0i64 as + |numeric_policy|::Wrapping) } }
     machine normalize(value: f64, exponent: i64 in |numeric_policy|::Wrapping) {
         transition {
             value >= 10.0 -> normalize(value / 10.0, exponent + 1),
@@ -24,8 +24,8 @@ public machine number(value: f64) reaches |process_authority|::StandardOutput in
     }
 }
 machine integer(value: i64 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput invokes |console|::Console {
-    transition value < 0 { true -> negative(value), false -> digit(value, 1000000000000000000, false) }
-    machine negative(value: i64 in |numeric_policy|::Wrapping) { |console|::Console::write("-"); transition { _ -> digit(0 - value, 1000000000000000000, false) } }
+    transition value < 0 { true -> negative(value), false -> digit(value, 1000000000000000000i64 as + |numeric_policy|::Wrapping, false) }
+    machine negative(value: i64 in |numeric_policy|::Wrapping) { |console|::Console::write("-"); transition { _ -> digit(0 - value, 1000000000000000000i64 as + |numeric_policy|::Wrapping, false) } }
     machine digit(value: i64 in |numeric_policy|::Wrapping, place: i64 in |numeric_policy|::Wrapping, started: bool) requires place > 0 {
         let character: i64 in |numeric_policy|::Wrapping = value / place;
         transition character != 0 || started || place == 1 { true -> write(value, place, character), false -> advance(value, place, false) }
