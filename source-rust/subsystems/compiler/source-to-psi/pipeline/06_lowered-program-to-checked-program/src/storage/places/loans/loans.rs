@@ -174,7 +174,7 @@ struct Formed {
     parent: Option<ReferenceAccess>,
     lender: Lender,
     selected_parents: Box<[ObligationId]>,
-    from: Option<terminal_semantics::descriptor_lifetimes::DescriptorLocation>,
+    from: Option<terminal_semantics::descriptor_results::DescriptorContentsQuery>,
     /// Only a checked mutability-upgrade occurrence may strengthen a shared
     /// parent. Its identity and lifetime still govern every overlapping use.
     upgrades_shared: bool,
