@@ -93,8 +93,14 @@ machine OmegaScalarCompiler::decode_entry_predicate(
     // endpoint here is specifically the u64 length of the named slice.
     machine widened_index(row: OmegaBinaryExpressionSyntax) {
         transition self.slice_length_cell(source, state_index, 0, row.right) >= 0 {
-            true -> ordered(row)
+            true -> widened_operand(row, self.parser.cast_expressions[self.parser.expressions[row.left].payload0])
             _ -> unsupported()
+        }
+    }
+    machine widened_operand(row: OmegaBinaryExpressionSyntax, cast: OmegaCastExpressionSyntax) {
+        transition self.parser.expressions[cast.value].kind {
+            OmegaExpressionKind::Binary -> return self.decode_slice_sum(source, state_index, cast, row)
+            _ -> ordered(row)
         }
     }
     machine place(row: OmegaBinaryExpressionSyntax) {
@@ -365,27 +371,33 @@ machine OmegaScalarCompiler::prove_call_bounds(
         transition bound.kind {
             OmegaEntryBoundKind::Interval -> scalar_or_reference(index, bound, argument)
             OmegaEntryBoundKind::UnsignedCeiling -> upper(index, bound, argument)
-            OmegaEntryBoundKind::VariableSum{limit, relation} -> variable(index, bound, argument, limit, relation)
+            OmegaEntryBoundKind::VariableSum{limit, projection, relation} -> variable(index, bound, argument, limit, projection, relation)
             OmegaEntryBoundKind::SumCeiling -> sum(index, bound, argument)
             OmegaEntryBoundKind::StrictOrder -> pair(index, bound, argument, 1)
             OmegaEntryBoundKind::InclusiveOrder -> pair(index, bound, argument, 0)
         }
     }
-    machine variable(index: i32, bound: OmegaEntryBound, argument: i32, limit_slot: i32, relation: OmegaSumRelation) {
+    machine variable(index: i32, bound: OmegaEntryBound, argument: i32, limit_slot: i32, projection: OmegaSumProjection, relation: OmegaSumRelation) {
         let first: i32 = self.state_first_parameter(target);
         let other: i32 = bound.right - first;
         let limit: i32 = limit_slot - first;
         transition (other >= 0) && (other < count) && (limit >= 0) && (limit < count) {
-            true -> variable_terms(index, relation, argument, self.parser.call_arguments[first_argument + other],
+            true -> variable_terms(index, projection, relation, argument, self.parser.call_arguments[first_argument + other],
                 self.parser.call_arguments[first_argument + limit])
             _ -> unsupported()
         }
     }
-    machine variable_terms(index: i32, relation: OmegaSumRelation, a: i32, b: i32, limit: i32) {
+    machine variable_terms(index: i32, projection: OmegaSumProjection, relation: OmegaSumRelation, a: i32, b: i32, limit: i32) {
         transition (stable_only == 0) || ((self.stable_bound_argument(state_index, b) == 1) &&
             (self.stable_bound_argument(state_index, limit) == 1)) {
-            true -> proved_order(index, self.prove_variable_sum(state_index, a, b, limit, relation, guard, truth))
+            true -> variable_proof(index, projection, relation, a, b, limit)
             _ -> unsupported()
+        }
+    }
+    machine variable_proof(index: i32, projection: OmegaSumProjection, relation: OmegaSumRelation, a: i32, b: i32, limit: i32) {
+        transition projection {
+            OmegaSumProjection::Scalar -> proved_order(index, self.prove_variable_sum(state_index, a, b, limit, relation, guard, truth))
+            OmegaSumProjection::SliceLength -> proved_order(index, self.prove_slice_sum(source, state_index, before, a, b, limit, relation, guard, truth))
         }
     }
     machine sum(index: i32, bound: OmegaEntryBound, argument: i32) {

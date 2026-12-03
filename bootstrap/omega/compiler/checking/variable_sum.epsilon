@@ -1,5 +1,10 @@
 // Mathematical a+b compared to a third unsigned input. The subtraction
 // spelling has the same arrival condition, including its no-underflow proof.
+data OmegaSumProjection {
+    case Scalar;
+    case SliceLength;
+}
+
 data OmegaSumRelation {
     case AtMost;
     case Strict;
@@ -149,6 +154,7 @@ data OmegaSumQuery {
     case Bound(a: i32, b: i32, limit: i32, relation: OmegaSumRelation);
     case Addend(a: i32, limit: i32, relation: OmegaSumRelation);
     case Fits(a: i32, b: i32, width: i32);
+    case SliceBound(a: i32, b: i32, slice: i32, relation: OmegaSumRelation);
 }
 
 machine omega_addends_match(a: i32, b: i32, x: i32, y: i32) -> i32 {
@@ -165,12 +171,29 @@ machine OmegaScalarCompiler::variable_sum_fact(@mutable self, state: i32, query:
     }
     machine fact(index: i32, row: OmegaEntryBound) {
         transition row.kind {
-            OmegaEntryBoundKind::VariableSum{ceiling, order} -> matches(index, row, ceiling, order)
+            OmegaEntryBoundKind::VariableSum{slot, projection, order} -> endpoint(index, row, slot, projection, order)
+            _ -> next(index + 1)
+        }
+    }
+    machine endpoint(index: i32, row: OmegaEntryBound, slot: i32, projection: OmegaSumProjection, order: OmegaSumRelation) {
+        transition projection {
+            OmegaSumProjection::Scalar -> matches(index, row, slot, order)
+            OmegaSumProjection::SliceLength -> slice(index, row, slot, order)
+        }
+    }
+    machine slice(index: i32, row: OmegaEntryBound, slot: i32, order: OmegaSumRelation) {
+        transition query {
+            OmegaSumQuery::SliceBound{a, b, descriptor, relation} -> found(index, (slot == descriptor) &&
+                (omega_sum_entails(order, relation) == 1) && (omega_addends_match(a, b, row.root, row.right) == 1))
+            // The addition itself was checked in the input carrier before widening.
+            OmegaSumQuery::Fits{a, b, width} -> found(index, (omega_unsigned_width(self.parameter_types[row.root]) <= width) &&
+                (omega_addends_match(a, b, row.root, row.right) == 1))
             _ -> next(index + 1)
         }
     }
     machine matches(index: i32, row: OmegaEntryBound, ceiling: i32, order: OmegaSumRelation) {
         transition query {
+            OmegaSumQuery::SliceBound{a, b, descriptor, relation} -> next(index + 1)
             OmegaSumQuery::Bound{a, b, limit, relation} -> found(index, (limit == ceiling) &&
                 (omega_sum_entails(order, relation) == 1) && (omega_addends_match(a, b, row.root, row.right) == 1))
             OmegaSumQuery::Addend{a, limit, relation} -> found(index, (limit == ceiling) &&

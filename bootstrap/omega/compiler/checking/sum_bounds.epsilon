@@ -76,7 +76,7 @@ machine OmegaScalarCompiler::decode_sum_bound(@mutable self, source: @[u8], stat
         }
     }
     machine save_variable(strict: i32, left: i32, right: i32, limit: i32) {
-        self.entry_bounds[self.bound_total].kind = OmegaEntryBoundKind::VariableSum(limit, omega_sum_relation(strict));
+        self.entry_bounds[self.bound_total].kind = OmegaEntryBoundKind::VariableSum(limit, OmegaSumProjection::Scalar, omega_sum_relation(strict));
         self.entry_bounds[self.bound_total].root = left;
         self.entry_bounds[self.bound_total].right = right;
         self.bound_total = self.bound_total + 1;
