@@ -6,11 +6,11 @@ is eligible only through the sealed `Artifact::AdmittedExecutable` qualification
 Admission binds exact content, identity, relocation and required evidence, footprint,
 and placement plan. Packages cannot self-establish it; mutation destroys it.
 
-This is the receiving environment's installation boundary, not a prerequisite
-for emitting an executable file. Ordinary compilation grants no installation or
-execution authority and requires no receiving policy. An ecosystem may demand
-admitted evidence here under its independently selected
-[policy](permissions.md#artifact-production-versus-receiver-admission).
+Installation here means placing a native component in memory and making its
+code executable. Ordinary compilation requires no receiving policy and grants
+no authority to install or execute the output. The application or loader
+decides whether to authenticate a publisher under its own
+[admission policy](permissions.md#artifact-production-versus-receiver-admission).
 
 ## Placement lifecycle
 
@@ -29,7 +29,8 @@ be transplanted to other bytes or spent twice. A receiver may retain and reuse
 its validation evidence for the same bytes and placement. Installation consumes
 the validated placement.
 Failed linear transitions return every input. Content, proof, and final-byte
-commitments are distinct domain-framed strong digests; compact compatibility
+[commitments](../resources/authority.md#evidence-identity-and-reports) are
+distinct domain-framed strong digests; compact compatibility
 values are report keys, and exact bytes/placement evidence remain available for
 acceptance comparison.
 
@@ -105,16 +106,6 @@ separate. Exact content and normalized semantic promises define identity;
 presentation order and informational sections do not. Backend translation takes
 the validated carrier and rejects target or relocation mismatch atomically.
 
-The boot base case keeps the same boundary: trusted build validates and signs an
-admitted identity; secure boot authenticates and gates entry; measured boot
-records the entered identity; the boot-admitted installer admits later artifacts.
-Measurement alone never establishes admission.
-
-Cryptographic envelopes that carry artifact or boot signatures are
-algorithm-tagged, variable-length, and hybrid-capable rather than fixed to a
-single algorithm family or small key/signature widths. Keeping envelopes
-crypto-agile lets consumers adopt hash-based signatures, unstructured-lattice
-schemes, CNSA 2.0 suites, or multi-family hybrids without changing the container
-or admission contract. Omega's own non-signature structural and content
-commitments use domain-separated 256-bit BLAKE3 under
-[`blake3-structural-commitments`](../resources/authority.md#evidence-identity-and-reports).
+At boot, the receiver chooses how to establish trust in the initial installer.
+Recording the identity of a boot image alone grants no installation authority.
+The installer applies the same admission and placement rules to later components.
