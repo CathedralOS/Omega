@@ -444,6 +444,8 @@ def run(work, vm, producer, realize, seconds):
         keyword_codes(closure, compile_delta, observe)
         fields = compile_delta(closure + (FIXTURES / 'record_fields.delta').read_bytes(), 'record-fields')
         assert observe(fields) == b'\x01' * 4, 'record field updates or snapshots changed'
+        stores = compile_delta(closure + (FIXTURES / 'scalar_stores.delta').read_bytes(), 'scalar-stores')
+        assert observe(stores) == bytes([1, 1, 1, 5]), 'scalar write changed storage or failure behavior'
         compiler_source = composition.compiler_source(closure)
         compiler = compile_delta(compiler_source, 'compiler')
         report['compiler_source'] = identity(compiler_source)
