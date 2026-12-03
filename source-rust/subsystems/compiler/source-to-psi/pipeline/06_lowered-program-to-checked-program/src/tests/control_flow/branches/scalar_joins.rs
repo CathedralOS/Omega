@@ -657,3 +657,35 @@ machine guarded(input: @mutable Input) -> u8 requires input.position < 16 {
         "{negative:?}"
     );
 }
+
+#[test]
+fn domain_removal_in_short_circuit_conjunction_preserves_guard_fact() {
+    let source = r#"
+domain u64::Tag;
+machine my_add(a: u64, b: u64) -> u64 in Tag { (a +% b) as +Tag }
+machine add(raw: @[u8], at: u64, acc: u64) -> u64 requires at < raw.length && acc < 100000 { raw[at] as u64 }
+public machine walk(raw: @[u8], s: u64, i: u64, acc: u64) -> u64 {
+    let at: u64 in Tag = my_add(s, i);
+    transition i < 10u64 && (at as -Tag) < raw.length && acc < 100000 {
+        true -> add(raw, at as -Tag, acc),
+        false -> 0u64,
+    }
+}
+"#;
+    let positive = crate::tests::entryless::judged(source, false);
+    assert!(
+        matches!(positive, RouteVerdict::Accepted(_)),
+        "{positive:?}"
+    );
+
+    let weakened = source.replace("(at as -Tag) < raw.length", "(at as -Tag) <= raw.length");
+    let negative = crate::tests::entryless::judged(&weakened, false);
+    assert!(
+        matches!(
+            negative,
+            RouteVerdict::Rejected { ref unproved, .. } | RouteVerdict::Incomplete(ref unproved)
+                if unproved.iter().any(|row| matches!(row.kind, ObligationKind::CallRequirement { .. }))
+        ),
+        "{negative:?}"
+    );
+}

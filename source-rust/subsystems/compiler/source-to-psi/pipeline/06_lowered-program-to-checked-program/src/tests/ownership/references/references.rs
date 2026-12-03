@@ -1942,3 +1942,42 @@ machine build_entry() -> u64 {
         "overlapping loan from mutable borrowed transition subject must reject: {verdict:?}"
     );
 }
+
+#[test]
+fn copying_a_borrowed_record_into_a_returning_call_preserves_the_loan() {
+    let source = r#"
+data File { byte: u8; }
+data Reader<'a> [copy] { state: @'a File; }
+machine repack<'a>(reader: Reader<'a>) -> Reader<'a> {
+    Reader { state: reader.state }
+}
+machine build_entry() {
+    let file: File = File { byte: 17u8 };
+    let r1: Reader = Reader { state: @file };
+    let first: Reader = repack(r1);
+}
+"#;
+    let verdict = crate::tests::build_purpose::judge_build(source).unwrap();
+    assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
+
+    let conflicting = r#"
+data File { byte: u8; }
+data Reader<'a> [copy] { state: @'a File; }
+machine repack<'a>(reader: Reader<'a>) -> Reader<'a> {
+    Reader { state: reader.state }
+}
+machine build_entry() -> u8 {
+    let mutable file: File = File { byte: 17u8 };
+    let r1: Reader = Reader { state: @file };
+    let first: Reader = repack(r1);
+    file.byte = 99u8;
+    first.state.byte
+}
+"#;
+    let negative = crate::tests::build_purpose::judge_build(conflicting).unwrap();
+    assert!(
+        matches!(&negative, RouteVerdict::Rejected { conflicts, .. }
+            if conflicts.iter().any(|row| row.conflict == LoanConflict::ChangeWhileBorrowed)),
+        "writing to lent storage while the repacked copyable reader is live must reject: {negative:?}"
+    );
+}

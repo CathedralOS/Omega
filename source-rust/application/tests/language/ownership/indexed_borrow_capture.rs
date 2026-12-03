@@ -26,7 +26,7 @@ fn a_shared_indexed_borrow_cannot_become_mutable() {
 
 #[test]
 fn a_computed_store_in_a_match_arm_keeps_its_checked_selector() {
-    const SOURCE: &str = "machine overwrite(view: @mutable [u32], i: u64) -> u32 {
+    const SOURCE: &str = "public machine overwrite(view: @mutable [u32], i: u64) -> u32 {
         match i +% 1u64 < view.length {
             true -> match view[i +% 1u64] == 0u32 {
                 true -> { view[i +% 1u64] = 47u32; 47u32 }, false -> 0u32,
