@@ -9,4 +9,5 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, windows_x86_64::ProgramEntry, |product_unchecked_timestamp|::main);
     Build::bind(builder, macos_arm64::ProgramEntry, |product_unchecked_timestamp|::main);
     Build::bind(builder, macos_x86_64::ProgramEntry, |product_unchecked_timestamp|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |product_unchecked_timestamp|::main);
 }
