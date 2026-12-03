@@ -23,12 +23,12 @@ use crate::source_state::{
 
 use super::GeneratedMachines;
 use super::copy::{copied_symbol, copy_declarations};
-use super::substitution::{substitute_widths, substituted_const_int};
+use super::substitution::{substitute_widths, substituted_const_aggregate, substituted_const_int};
 
 /// Close every applied generic implementation appearing inside trait requirements
-/// (such as `|calling|::Calling<GenericPolicy<Box<u64>, PolicyWidth>>`) or
-/// conformance trait arguments. Open applications whose arguments still name
-/// enclosing binders are left untouched.
+/// (such as `|calling|::Calling<GenericPolicy<Box<u64>, PolicyWidth>>`),
+/// trait refinements, or conformance trait arguments. Open applications whose
+/// arguments still name enclosing binders are left untouched.
 pub(super) fn close_declared_applications(
     program: &mut TypedTrees,
     generated: &mut GeneratedMachines,
@@ -36,7 +36,11 @@ pub(super) fn close_declared_applications(
     let mut roots = Vec::new();
     for trait_def in program.traits() {
         let owner = trait_def.symbol;
-        for requirement in program.trait_requirements(trait_def) {
+        for requirement in program
+            .trait_requirements(trait_def)
+            .iter()
+            .chain(trait_def.refines.iter())
+        {
             for &arg in program
                 .type_reference_table
                 .type_reference_handles(requirement.arguments)
@@ -319,15 +323,20 @@ fn specialize_conformance(
         for arg in &mut closed_args {
             if let TypeReferenceNode::ConstExpression(expr) =
                 *program.type_reference_table.type_reference(*arg)
-                && let Some(literal) = substituted_const_int(program, expr, operands)?
             {
-                let static_arg = StaticMachineArgument {
-                    const_literal: Some(literal),
-                    ..Default::default()
-                };
-                *arg = program
-                    .static_operand_type_reference(&static_arg)
-                    .map_err(Stop::Defect)?;
+                if let Some(literal) = substituted_const_int(program, expr, operands)? {
+                    let static_arg = StaticMachineArgument {
+                        const_literal: Some(literal),
+                        ..Default::default()
+                    };
+                    *arg = program
+                        .static_operand_type_reference(&static_arg)
+                        .map_err(Stop::Defect)?;
+                } else if let Some(folded) = substituted_const_aggregate(program, expr, operands)? {
+                    *arg = program
+                        .type_reference_table
+                        .insert(TypeReferenceNode::ConstExpression(folded));
+                }
             }
         }
         data_applications::prepare_from(program, type_start).map_err(Stop::Rejected)?;

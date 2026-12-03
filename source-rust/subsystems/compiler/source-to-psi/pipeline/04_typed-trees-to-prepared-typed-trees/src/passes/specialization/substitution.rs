@@ -143,43 +143,63 @@ pub(super) fn substitute_values(
         let node = value.expression(program)?;
         *program.expression_table.expression_mut(handle) = node;
     }
-    // Fold field projections over newly materialized struct literals (such as
-    // `Setting.minimum` after `Setting` becomes `Configuration { minimum: 7 }`)
-    // so both contract clauses and bodies see the projected field value directly.
+    // Fold field projections over materialized struct literals (`Setting.minimum`)
+    // and element projections over materialized array literals (`Setting[1]`)
+    // so both contract clauses and bodies see the projected values directly.
     loop {
         let projections = program
             .expression_table
             .iter_expressions_from(expression_start)
-            .filter_map(|(handle, node)| {
-                let ExpressionNode::Member(member) = node else {
-                    return None;
-                };
-                let ExpressionNode::StructLiteral(literal) =
-                    program.expression_table.expression(member.receiver)
-                else {
-                    return None;
-                };
-                if literal.case_symbol.is_some() {
-                    return None;
+            .filter_map(|(handle, node)| match node {
+                ExpressionNode::Member(member) => {
+                    let ExpressionNode::StructLiteral(literal) =
+                        program.expression_table.expression(member.receiver)
+                    else {
+                        return None;
+                    };
+                    if literal.case_symbol.is_some() {
+                        return None;
+                    }
+                    let field_symbol = member.selection.field_symbol();
+                    let field_name = member.member.as_str();
+                    let field = program
+                        .expression_table
+                        .struct_fields(literal.fields)
+                        .iter()
+                        .find(|field| {
+                            (field_symbol.is_valid() && field.field_symbol == field_symbol)
+                                || (!field_name.is_empty() && field.name.as_str() == field_name)
+                        })?;
+                    Some((handle, field.value))
                 }
-                let field_symbol = member.selection.field_symbol();
-                let field_name = member.member.as_str();
-                let field = program
-                    .expression_table
-                    .struct_fields(literal.fields)
-                    .iter()
-                    .find(|field| {
-                        (field_symbol.is_valid() && field.field_symbol == field_symbol)
-                            || (!field_name.is_empty() && field.name.as_str() == field_name)
-                    })?;
-                Some((handle, field.value))
+                ExpressionNode::Indexed(indexed) => {
+                    let ExpressionNode::ArrayLiteral(elements) =
+                        program.expression_table.expression(indexed.collection)
+                    else {
+                        return None;
+                    };
+                    let ExpressionNode::Integer(literal) =
+                        program.expression_table.expression(indexed.index)
+                    else {
+                        return None;
+                    };
+                    let index = literal
+                        .value_u64()
+                        .and_then(|value| usize::try_from(value).ok())?;
+                    let element = *program
+                        .expression_table
+                        .expression_handles(*elements)
+                        .get(index)?;
+                    Some((handle, element))
+                }
+                _ => None,
             })
             .collect::<Vec<_>>();
         if projections.is_empty() {
             break;
         }
-        for (handle, field_value) in projections {
-            let copied = program.expression_table.copy_graph(None, field_value);
+        for (handle, projected_value) in projections {
+            let copied = program.expression_table.copy_graph(None, projected_value);
             let node = program.expression_table.expression(copied.root).clone();
             *program.expression_table.expression_mut(handle) = node;
         }
@@ -187,29 +207,36 @@ pub(super) fn substitute_values(
     Ok(())
 }
 
-/// Evaluates closed integer `ConstExpression` type references copied into a
-/// specialized machine (`Index<Count + 1>` after `Count = 3` -> `Index<4>`)
+/// Evaluates closed `ConstExpression` type references copied into a specialized
+/// machine (`Index<Count + 1>` after `Count = 3` -> `Index<4>`, or
+/// `Reading<Configuration { minimum: Base + 4 }>` -> `Reading<Configuration { minimum: 7 }>`)
 /// and settles them in place so type identity and downstream readers see the
-/// canonical literal form. A closed expression with no value (`Count + 1`
-/// after `Count = 255` with `Count: u8`, or a division by zero) refuses the
+/// canonical form. A closed expression with no value (`Count + 1` after
+/// `Count = 255` with `Count: u8`, or a division by zero) refuses the
 /// application rather than settling a number its carrier does not hold.
 pub(super) fn settle_const_expressions(
     program: &mut TypedTrees,
     type_start: usize,
     operands: &[Operand],
 ) -> Served<()> {
-    let mut candidates = Vec::new();
-    for (handle, node) in program
+    let mut scalar_candidates = Vec::new();
+    let mut aggregate_candidates = Vec::new();
+    let const_refs: Vec<_> = program
         .type_reference_table
         .type_reference_rows_from(type_start)
-    {
-        if let TypeReferenceNode::ConstExpression(expression) = node
-            && let Some(value) = substituted_const_int(program, *expression, operands)?
-        {
-            candidates.push((handle, value));
+        .filter_map(|(handle, node)| match node {
+            TypeReferenceNode::ConstExpression(expression) => Some((handle, *expression)),
+            _ => None,
+        })
+        .collect();
+    for (handle, expression) in const_refs {
+        if let Some(value) = substituted_const_int(program, expression, operands)? {
+            scalar_candidates.push((handle, value));
+        } else if let Some(folded) = substituted_const_aggregate(program, expression, operands)? {
+            aggregate_candidates.push((handle, folded));
         }
     }
-    for (handle, value) in candidates {
+    for (handle, value) in scalar_candidates {
         typed_trees::constant_arguments::settle_const_argument(
             program,
             handle,
@@ -217,11 +244,96 @@ pub(super) fn settle_const_expressions(
         )
         .map_err(Stop::Rejected)?;
     }
+    for (handle, folded) in aggregate_candidates {
+        program
+            .type_reference_table
+            .substitute_node(handle, TypeReferenceNode::ConstExpression(folded));
+    }
     Ok(())
 }
 
+fn operand_or_const_decoded(
+    program: &TypedTrees,
+    expression: ExpressionHandle,
+    operands: &[Operand],
+) -> Option<application_identity::const_value::DecodedCanonicalConstValue> {
+    use application_identity::const_value::DecodedCanonicalConstValue;
+    if !program.expression_table.expression_is_valid(expression) {
+        return None;
+    }
+    match program.expression_table.expression(expression) {
+        ExpressionNode::Name(path) if !path.static_application.is_valid() => {
+            let symbol = path.resolved_symbol()?;
+            let mut decoded = if let Some(operand) =
+                operands.iter().find(|operand| operand.parameter == symbol)
+            {
+                match operand.closed_value.as_ref()? {
+                    Value::Integer(literal) => DecodedCanonicalConstValue::Integer {
+                        integer_type: literal.landing()?.landed_type,
+                        value: literal.value_bignum()?,
+                    },
+                    Value::Boolean(flag) => DecodedCanonicalConstValue::Boolean(*flag),
+                    Value::Aggregate { value, .. } => value.decode_encoding()?,
+                    Value::QualifiedScalar { scalar, .. } => match scalar.as_ref() {
+                        Value::Integer(literal) => DecodedCanonicalConstValue::Integer {
+                            integer_type: literal.landing()?.landed_type,
+                            value: literal.value_bignum()?,
+                        },
+                        Value::Boolean(flag) => DecodedCanonicalConstValue::Boolean(*flag),
+                        _ => return None,
+                    },
+                    Value::SourceExpression { .. } => return None,
+                }
+            } else {
+                crate::source_state::canonical_const_declaration_value(program, symbol)?
+                    .decode_encoding()?
+            };
+            let members = program.expression_table.name_path_members(path.members);
+            if members.len() > 1 {
+                for segment in &members[1..] {
+                    let DecodedCanonicalConstValue::Record { fields, .. } = decoded else {
+                        return None;
+                    };
+                    let field_name = segment.as_str();
+                    decoded = fields
+                        .into_iter()
+                        .find(|(name, _)| name == field_name)
+                        .map(|(_, value)| value)?;
+                }
+            }
+            Some(decoded)
+        }
+        ExpressionNode::Member(member) => {
+            let DecodedCanonicalConstValue::Record { fields, .. } =
+                operand_or_const_decoded(program, member.receiver, operands)?
+            else {
+                return None;
+            };
+            let field_name = member.member.as_str();
+            fields
+                .into_iter()
+                .find(|(name, _)| name == field_name)
+                .map(|(_, value)| value)
+        }
+        ExpressionNode::Indexed(indexed) => {
+            let DecodedCanonicalConstValue::Array { values, .. } =
+                operand_or_const_decoded(program, indexed.collection, operands)?
+            else {
+                return None;
+            };
+            let index = substituted_const_int(program, indexed.index, operands)
+                .ok()
+                .flatten()?
+                .value_u64()
+                .and_then(|value| usize::try_from(value).ok())?;
+            values.into_iter().nth(index)
+        }
+        _ => None,
+    }
+}
+
 /// The integer value of a const expression once each value parameter is
-/// its operand's literal, which carries the parameter's type as its landing.
+/// its operand's value (including named constants and record/array projections).
 /// The fold is exact (`const_integer::exact_value`): `None` leaves an
 /// expression it cannot decide as written, and a closed expression with no
 /// value is refused.
@@ -231,6 +343,14 @@ pub(super) fn substituted_const_int(
     operands: &[Operand],
 ) -> Served<Option<numeric_literals::IntegerLiteral>> {
     use crate::source_state::const_integer::{ExactInteger, Operators, exact_value};
+    use crate::source_state::expression::BinaryOperator;
+    use application_identity::const_value::DecodedCanonicalConstValue;
+    use numeric_literals::{IntegerLanding, IntegerLiteral};
+    use numerics::arithmetic::ArithmeticDomain;
+
+    if !program.expression_table.expression_is_valid(expression) {
+        return Ok(None);
+    }
     let operand_literal = |path: &TableNamePath| {
         if !path.symbol.is_valid()
             || path.static_application.is_valid()
@@ -238,13 +358,121 @@ pub(super) fn substituted_const_int(
         {
             return None;
         }
-        operands
+        if let Some(literal) = operands
             .iter()
             .find(|operand| operand.parameter == path.symbol)
             .and_then(|operand| operand.closed_value.as_ref())
             .and_then(Value::integer_literal)
             .cloned()
+        {
+            return Some(literal);
+        }
+        let canonical =
+            crate::source_state::canonical_const_declaration_value(program, path.symbol)?;
+        match canonical.decode_encoding()? {
+            DecodedCanonicalConstValue::Integer {
+                integer_type,
+                value,
+            } => Some(
+                IntegerLiteral::from_integer(value).with_landing(IntegerLanding {
+                    landed_type: integer_type,
+                    domain: ArithmeticDomain::Exact,
+                }),
+            ),
+            _ => None,
+        }
     };
+    match program.expression_table.expression(expression) {
+        ExpressionNode::Member(_) | ExpressionNode::Indexed(_) => {
+            if let Some(DecodedCanonicalConstValue::Integer {
+                integer_type,
+                value,
+            }) = operand_or_const_decoded(program, expression, operands)
+            {
+                return Ok(Some(IntegerLiteral::from_integer(value).with_landing(
+                    IntegerLanding {
+                        landed_type: integer_type,
+                        domain: ArithmeticDomain::Exact,
+                    },
+                )));
+            }
+            return Ok(None);
+        }
+        ExpressionNode::Name(path) if path.members.count() > 1 => {
+            if let Some(DecodedCanonicalConstValue::Integer {
+                integer_type,
+                value,
+            }) = operand_or_const_decoded(program, expression, operands)
+            {
+                return Ok(Some(IntegerLiteral::from_integer(value).with_landing(
+                    IntegerLanding {
+                        landed_type: integer_type,
+                        domain: ArithmeticDomain::Exact,
+                    },
+                )));
+            }
+            return Ok(None);
+        }
+        ExpressionNode::Binary(binary)
+            if binary.policy == ArithmeticDomain::Exact
+                && matches!(
+                    binary.operator,
+                    BinaryOperator::Add | BinaryOperator::Subtract | BinaryOperator::Multiply
+                ) =>
+        {
+            let Some(left) = substituted_const_int(program, binary.left, operands)? else {
+                return Ok(None);
+            };
+            let Some(right) = substituted_const_int(program, binary.right, operands)? else {
+                return Ok(None);
+            };
+            let (Some(left_val), Some(right_val)) = (left.value_bignum(), right.value_bignum())
+            else {
+                return Ok(None);
+            };
+            let landing = match (left.landing(), right.landing()) {
+                (Some(l), Some(r)) if l != r => return Ok(None),
+                (l, r) => l.or(r),
+            };
+            if let Some(carrier) = landing {
+                if !carrier.landed_type.admits(&left_val) {
+                    return Err(Stop::Rejected(format!(
+                        "the constant argument `{}` of this application has no value: the value {left_val} is outside `{}`",
+                        program.expression_table.display_name(expression),
+                        carrier.landed_type,
+                    )));
+                }
+                if !carrier.landed_type.admits(&right_val) {
+                    return Err(Stop::Rejected(format!(
+                        "the constant argument `{}` of this application has no value: the value {right_val} is outside `{}`",
+                        program.expression_table.display_name(expression),
+                        carrier.landed_type,
+                    )));
+                }
+            }
+            let value = match binary.operator {
+                BinaryOperator::Add => left_val.add(&right_val),
+                BinaryOperator::Subtract => left_val.sub(&right_val),
+                BinaryOperator::Multiply => left_val.mul(&right_val),
+                _ => return Ok(None),
+            };
+            if let Some(carrier) = landing
+                && !carrier.landed_type.admits(&value)
+            {
+                return Err(Stop::Rejected(format!(
+                    "the constant argument `{}` of this application has no value: the value {value} is outside `{}`",
+                    program.expression_table.display_name(expression),
+                    carrier.landed_type,
+                )));
+            }
+            let literal = IntegerLiteral::from_integer(value);
+            return Ok(Some(match landing {
+                Some(landing) => literal.with_landing(landing),
+                None => literal,
+            }));
+        }
+        _ => {}
+    }
     match exact_value(
         &program.expression_table,
         expression,
@@ -252,7 +480,7 @@ pub(super) fn substituted_const_int(
         &operand_literal,
     ) {
         ExactInteger::Value { value, landing } => {
-            let literal = numeric_literals::IntegerLiteral::from_integer(value);
+            let literal = IntegerLiteral::from_integer(value);
             Ok(Some(match landing {
                 Some(landing) => literal.with_landing(landing),
                 None => literal,
@@ -266,10 +494,89 @@ pub(super) fn substituted_const_int(
     }
 }
 
-/// Folds a struct literal const expression (such as `Configuration { minimum: Base + 4 }`)
-/// once enclosing value parameters are supplied, producing a new struct literal
-/// whose fields carry their closed values.
-pub(super) fn substituted_const_struct(
+fn substituted_const_bool(
+    program: &TypedTrees,
+    expression: ExpressionHandle,
+    operands: &[Operand],
+) -> Option<bool> {
+    use application_identity::const_value::DecodedCanonicalConstValue;
+    if !program.expression_table.expression_is_valid(expression) {
+        return None;
+    }
+    match program.expression_table.expression(expression) {
+        ExpressionNode::Boolean(flag) => Some(*flag),
+        ExpressionNode::Name(_) | ExpressionNode::Member(_) | ExpressionNode::Indexed(_) => {
+            match operand_or_const_decoded(program, expression, operands)? {
+                DecodedCanonicalConstValue::Boolean(flag) => Some(flag),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+fn substituted_const_element(
+    program: &mut TypedTrees,
+    expression: ExpressionHandle,
+    operands: &[Operand],
+) -> Served<Option<(ExpressionHandle, bool)>> {
+    if !program.expression_table.expression_is_valid(expression) {
+        return Ok(None);
+    }
+    if let Some(integer) = substituted_const_int(program, expression, operands)? {
+        let already_same = matches!(
+            program.expression_table.expression(expression),
+            ExpressionNode::Integer(existing) if existing == &integer
+        );
+        if already_same {
+            return Ok(Some((expression, false)));
+        }
+        let inserted = program
+            .expression_table
+            .insert(ExpressionNode::Integer(integer));
+        return Ok(Some((inserted, true)));
+    }
+    if let Some(flag) = substituted_const_bool(program, expression, operands) {
+        if matches!(
+            program.expression_table.expression(expression),
+            ExpressionNode::Boolean(_)
+        ) {
+            return Ok(Some((expression, false)));
+        }
+        let inserted = program
+            .expression_table
+            .insert(ExpressionNode::Boolean(flag));
+        return Ok(Some((inserted, true)));
+    }
+    if let Some(nested) = substituted_const_aggregate(program, expression, operands)? {
+        return Ok(Some((nested, true)));
+    }
+    if let ExpressionNode::Name(path) = program.expression_table.expression(expression)
+        && path.symbol.is_valid()
+        && !path.static_application.is_valid()
+        && path.members.count() == 1
+    {
+        if let Some(value) = operands
+            .iter()
+            .find(|operand| operand.parameter == path.symbol)
+            .and_then(|operand| operand.closed_value.as_ref())
+        {
+            let node = value.expression(program)?;
+            let inserted = program.expression_table.insert(node);
+            return Ok(Some((inserted, true)));
+        }
+        if program.const_declaration_by_symbol(path.symbol).is_some() {
+            return Ok(Some((expression, false)));
+        }
+    }
+    Ok(None)
+}
+
+/// Folds a struct or array literal const expression (such as
+/// `Configuration { minimum: Base + 4 }` or `[Base, Base + 4]`) once enclosing
+/// value parameters are supplied, producing a new literal whose fields or
+/// elements carry their closed values.
+pub(super) fn substituted_const_aggregate(
     program: &mut TypedTrees,
     expression: ExpressionHandle,
     operands: &[Operand],
@@ -278,50 +585,68 @@ pub(super) fn substituted_const_struct(
     if !program.expression_table.expression_is_valid(expression) {
         return Ok(None);
     }
-    let ExpressionNode::StructLiteral(literal) =
-        program.expression_table.expression(expression).clone()
-    else {
-        return Ok(None);
-    };
-    let written_fields = program
-        .expression_table
-        .struct_fields(literal.fields)
-        .to_vec();
-    let mut folded_fields = Vec::with_capacity(written_fields.len());
-    let mut changed = false;
-    for field in written_fields {
-        let value = if let Some(integer) = substituted_const_int(program, field.value, operands)? {
-            changed = true;
-            program
+    match program.expression_table.expression(expression).clone() {
+        ExpressionNode::StructLiteral(literal) => {
+            let written_fields = program
                 .expression_table
-                .insert(ExpressionNode::Integer(integer))
-        } else if let Some(nested) = substituted_const_struct(program, field.value, operands)? {
-            changed = true;
-            nested
-        } else if matches!(
-            program.expression_table.expression(field.value),
-            ExpressionNode::Boolean(_)
-        ) {
-            field.value
-        } else {
-            return Ok(None);
-        };
-        folded_fields.push(TableStructLiteralField {
-            name: field.name,
-            field_symbol: field.field_symbol,
-            value,
-        });
+                .struct_fields(literal.fields)
+                .to_vec();
+            let mut folded_fields = Vec::with_capacity(written_fields.len());
+            let mut changed = false;
+            for field in written_fields {
+                let Some((value, field_changed)) =
+                    substituted_const_element(program, field.value, operands)?
+                else {
+                    return Ok(None);
+                };
+                changed |= field_changed;
+                folded_fields.push(TableStructLiteralField {
+                    name: field.name,
+                    field_symbol: field.field_symbol,
+                    value,
+                });
+            }
+            if !changed {
+                return Ok(None);
+            }
+            let mut folded = literal;
+            folded.fields = program.expression_table.insert_struct_fields(folded_fields);
+            Ok(Some(
+                program
+                    .expression_table
+                    .insert(ExpressionNode::StructLiteral(folded)),
+            ))
+        }
+        ExpressionNode::ArrayLiteral(elements) => {
+            let written_elements = program
+                .expression_table
+                .expression_handles(elements)
+                .to_vec();
+            let mut folded_elements = Vec::with_capacity(written_elements.len());
+            let mut changed = false;
+            for element in written_elements {
+                let Some((value, element_changed)) =
+                    substituted_const_element(program, element, operands)?
+                else {
+                    return Ok(None);
+                };
+                changed |= element_changed;
+                folded_elements.push(value);
+            }
+            if !changed {
+                return Ok(None);
+            }
+            let span = program
+                .expression_table
+                .insert_expression_handles(folded_elements);
+            Ok(Some(
+                program
+                    .expression_table
+                    .insert(ExpressionNode::ArrayLiteral(span)),
+            ))
+        }
+        _ => Ok(None),
     }
-    if !changed {
-        return Ok(None);
-    }
-    let mut folded = literal;
-    folded.fields = program.expression_table.insert_struct_fields(folded_fields);
-    Ok(Some(
-        program
-            .expression_table
-            .insert(ExpressionNode::StructLiteral(folded)),
-    ))
 }
 
 /// Points each copied call through an implementation parameter at the
@@ -663,7 +988,7 @@ fn replace_static_arguments(
                     .map_err(Stop::Defect)?;
                 continue;
             }
-            if let Some(folded) = substituted_const_struct(program, expression, operands)? {
+            if let Some(folded) = substituted_const_aggregate(program, expression, operands)? {
                 argument.symbol = SymbolHandle::invalid();
                 argument.path = Box::default();
                 argument.const_literal = None;

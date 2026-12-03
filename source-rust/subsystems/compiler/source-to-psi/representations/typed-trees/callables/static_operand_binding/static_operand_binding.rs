@@ -277,6 +277,10 @@ impl Operand {
                     let identity = value.index_identity().ok_or(unserved(
                         "a static aggregate lost its canonical value identity",
                     ))?;
+                    let aggregate = Value::Aggregate {
+                        carrier: resolved_type,
+                        value,
+                    };
                     // Later stages recover the exact checked declaration from this
                     // binding. The canonical identity groups equal specializations.
                     let reference = if argument.symbol.is_valid() {
@@ -289,13 +293,15 @@ impl Operand {
                                 symbol: argument.symbol,
                                 name,
                             })
+                    } else if let Ok(node) = aggregate.expression(program) {
+                        let expression = program.expression_table.insert(node);
+                        program
+                            .type_reference_table
+                            .insert(TypeReferenceNode::ConstExpression(expression))
                     } else {
                         argument.type_reference
                     };
-                    closed_value = Some(Value::Aggregate {
-                        carrier: resolved_type,
-                        value,
-                    });
+                    closed_value = Some(aggregate);
                     (
                         Identity::Value(identity),
                         StaticMachineBindingValue::Const(reference),
