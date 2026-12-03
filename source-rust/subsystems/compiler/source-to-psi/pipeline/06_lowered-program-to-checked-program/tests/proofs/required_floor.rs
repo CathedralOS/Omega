@@ -476,3 +476,14 @@ machine main() { _ = half(2u257, 2u257); }";
         "{refusal:?}"
     );
 }
+
+#[test]
+fn division_by_minus_one_accepts_the_successor_of_the_wide_minimum() {
+    let source = "machine divide(x: i257) -> i257
+{ x / -1i257 }
+machine main() { _ = divide(-115792089237316195423570985008687907853269984665640564039457584007913129639935i257); }";
+    Program::of(source).judged_floor_only().accepted();
+    let minimum = source.replace("639935i257", "639936i257");
+    let refusal = Program::of(&minimum).judged_floor_only().rejected();
+    assert_eq!(refusal.unproved.len(), 1, "{refusal:?}");
+}
