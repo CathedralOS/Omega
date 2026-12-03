@@ -22,4 +22,4 @@ machine application(plan: @mutable BuildPlan) {
     Build::bind(plan, windows_arm64::ProgramEntry, |app|::main);
 }
 
-machine failed() { crash Trap; }
+machine failed() crashes Trap { crash Trap; }

@@ -62,6 +62,16 @@ pub fn check_lock_order(
     boundary: impl Fn(BoundaryMachineId) -> Option<SelectedCall>,
     check_entry_self_loops: bool,
 ) -> Option<PrivateWaitFailure> {
+    check_execution_order(module, entry, boundary, check_entry_self_loops, false)
+}
+
+pub(super) fn check_execution_order(
+    module: &TerminalModule,
+    entry: MachineId,
+    boundary: impl Fn(BoundaryMachineId) -> Option<SelectedCall>,
+    check_entry_self_loops: bool,
+    serial: bool,
+) -> Option<PrivateWaitFailure> {
     let mut analyzer = Analyzer::new(module, &boundary);
     let body = analyzer.summarize_machine(entry, MaskState::MayUnmasked)?;
 
@@ -93,6 +103,12 @@ pub fn check_lock_order(
         for prepared in &body.prepared_workers {
             if !concurrent_worker_ids.contains(&prepared.entry_machine) {
                 concurrent_worker_ids.push(prepared.entry_machine);
+            }
+            // The interrupt checks below also need workers stepped by the caller.
+            // Their acquisition orders can form a cross-worker cycle only if
+            // the synchronous traversal did not establish their progress.
+            if serial {
+                continue;
             }
             for (res, val) in &prepared.initial_stores {
                 if let Some(existing) = initial_stores.iter_mut().find(|(r, _)| r == res) {
@@ -155,15 +171,17 @@ pub fn check_lock_order(
             }
             worker_protocols.push(events);
         }
-        // Include entry's own constraints if entry also acquires locks while workers exist.
-        for edge in &body.all_constraints {
-            insert_edge(&mut combined, edge.clone());
-        }
-        if let Some(failure) = find_cycle(&combined) {
-            return Some(failure);
-        }
-        if let Some(failure) = check_worker_protocols(&worker_protocols, &initial_stores) {
-            return Some(failure);
+        if !serial {
+            // Include entry's own constraints if entry also acquires locks while workers exist.
+            for edge in &body.all_constraints {
+                insert_edge(&mut combined, edge.clone());
+            }
+            if let Some(failure) = find_cycle(&combined) {
+                return Some(failure);
+            }
+            if let Some(failure) = check_worker_protocols(&worker_protocols, &initial_stores) {
+                return Some(failure);
+            }
         }
     }
 

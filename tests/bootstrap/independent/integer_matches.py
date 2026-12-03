@@ -1,4 +1,4 @@
-"""Check integer match patterns and run the math kernel's term tag dispatch on Alpha."""
+"""Check integer dispatch and run the math kernel's term tag dispatch on Alpha."""
 from pathlib import Path
 
 from compiler_cases import run_cases
@@ -53,6 +53,30 @@ REFUSALS = (
     ("missing-fallback", value_match("7u8", "7->42"), 2),
     ("after-fallback", value_match("7u8", "7->42,_->3,2->4"), 2),
 )
+
+
+def dispatch(form, carrier, arms, argument):
+    return (f"machine choose(code:{carrier})->u8 {{{form} code {{{arms}}}}} "
+            f"machine main()->u8 {{choose({argument})}}")
+
+
+for form in ("transition", "match"):
+    for name, carrier, arms, argument in (
+        ("second-negative", "i32", "-4->8,-11->42,_->7", "-11"),
+        ("minimum-i32", "i32", "-2_147_483_648->42,_->7", "-2147483648"),
+        ("fallback", "i32", "-4->7,_->42", "10"),
+        ("hex-with-comment", "i32", "- /* gap */ 0x10->42,_->7", "-16"),
+        ("unsigned-zero", "u8", "-0->42,0->7,_->1", "0"),
+        ("wide-transition-word", "u64", "0->7,4294967296->42,_->8", "4294967296"),
+    ):
+        PROGRAMS += ((f"{form}-{name}", dispatch(form, carrier, arms, argument), 42),)
+    for name, carrier, arms in (
+        ("below-minimum", "i32", "-2147483649->42,_->7"),
+        ("negative-unsigned", "u8", "-1->42,_->7"),
+        ("negative-boolean", "bool", "-1->42,_->7"),
+    ):
+        argument = "true" if carrier == "bool" else "0"
+        REFUSALS += ((f"{form}-{name}", dispatch(form, carrier, arms, argument), 1),)
 
 
 if __name__ == "__main__":

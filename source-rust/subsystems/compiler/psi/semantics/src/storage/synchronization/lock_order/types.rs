@@ -80,6 +80,14 @@ impl LockSubject {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum LockResource {
     Formal(LockSubject),
+    /// Before provider installation a returned reference has a symbolic subject.
+    /// Composition checks the same operations again with the selected body's origins.
+    ProviderResult {
+        machine: MachineId,
+        operation: OperationId,
+        path: Vec<StructuralPathSegment>,
+        input_regions: std::sync::Arc<[LockResource]>,
+    },
     Local {
         allocation: usize,
         path: Vec<StructuralPathSegment>,
@@ -95,6 +103,46 @@ impl LockResource {
         Self::Local { allocation, path }
     }
 
+    /// Lifetimes bound where an installed provider may borrow. They cannot
+    /// establish that writing one of its inputs writes the returned field.
+    pub(super) fn input_regions(&self) -> &[Self] {
+        match self {
+            Self::ProviderResult { input_regions, .. } => input_regions,
+            _ => std::slice::from_ref(self),
+        }
+    }
+
+    fn shares_region(&self, other: &Self) -> bool {
+        let (left, right) = match (self, other) {
+            (Self::Formal(left), Self::Formal(right)) if left.parameter == right.parameter => {
+                (&left.path, &right.path)
+            }
+            (
+                Self::Local {
+                    allocation: a,
+                    path: left,
+                },
+                Self::Local {
+                    allocation: b,
+                    path: right,
+                },
+            ) if a == b => (left, right),
+            _ => return false,
+        };
+        left.starts_with(right) || right.starts_with(left)
+    }
+
+    pub(super) fn alias_needs_provider(&self, other: &Self) -> bool {
+        (matches!(self, Self::ProviderResult { .. })
+            || matches!(other, Self::ProviderResult { .. }))
+            && self.input_regions().iter().any(|left| {
+                other
+                    .input_regions()
+                    .iter()
+                    .any(|right| left.shares_region(right))
+            })
+    }
+
     pub(super) fn extended(&self, suffix: &[StructuralPathSegment]) -> Option<Self> {
         if !suffix.iter().all(|seg| {
             matches!(
@@ -106,23 +154,20 @@ impl LockResource {
         }) {
             return None;
         }
-        Some(match self {
-            Self::Formal(subject) => Self::Formal(subject.extended(suffix)?),
-            Self::Local { allocation, path } => {
-                let mut extended = path.clone();
-                extended.extend_from_slice(suffix);
-                Self::Local {
-                    allocation: *allocation,
-                    path: extended,
-                }
+        let mut extended = self.clone();
+        match &mut extended {
+            Self::Formal(subject) => subject.path.extend_from_slice(suffix),
+            Self::Local { path, .. } | Self::ProviderResult { path, .. } => {
+                path.extend_from_slice(suffix);
             }
-        })
+        }
+        Some(extended)
     }
 
     pub(super) fn as_formal(&self) -> Option<&LockSubject> {
         match self {
             Self::Formal(subject) => Some(subject),
-            Self::Local { .. } => None,
+            Self::Local { .. } | Self::ProviderResult { .. } => None,
         }
     }
 }

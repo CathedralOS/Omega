@@ -42,6 +42,7 @@ impl<'a> Storage<'a> {
                 places,
                 callee_formals: formals,
                 extent_owner,
+                site: None,
                 block,
                 up_to,
                 concerns,

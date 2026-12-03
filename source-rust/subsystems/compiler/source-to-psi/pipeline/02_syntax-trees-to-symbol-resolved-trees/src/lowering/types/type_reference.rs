@@ -143,7 +143,10 @@ fn lower_type_reference_handle_single(
             .alias_definition_references
             .extend_from_slice(&alias.definition_references);
     }
+    let expands_alias = usize::from(!aliases.is_empty());
+    lowerer.alias_expansion_depth += expands_alias;
     let result = lower_type_reference_contents(lowerer, syntax_trees, type_reference);
+    lowerer.alias_expansion_depth -= expands_alias;
     lowerer.alias_definition_references.truncate(frontier);
     if let Some(exposure) = prior_exposure {
         lowerer.current_authored_expression_exposure = exposure;

@@ -120,3 +120,75 @@ public machine can_execute_build_action(txn: @ReviewTxn, action_mask: u64) -> u8
         _ -> CHK_REVIEW_PRE_EXEC
     }
 }
+
+// --- Audit Detail Formatter (`--details`) ---
+
+machine rev_append(dst: @mutable [u8; 1024], pos: @mutable u64, s: @[u8]) terminates? {
+    let base: u64 = $pos;
+    transition base <= 1024 && s.length <= 1024 - base {
+        true -> walk(dst, base, s, 0, pos),
+        _ -> {}
+    }
+    machine walk(dst: @mutable [u8; 1024], base: u64, s: @[u8], i: u64, pos: @mutable u64)
+    requires base <= 1024, s.length <= 1024 - base terminates? {
+        transition i < s.length {
+            true -> step(dst, base, s, i, pos),
+            _ -> { $pos = base + s.length; }
+        }
+    }
+    machine step(dst: @mutable [u8; 1024], base: u64, s: @[u8], i: u64, pos: @mutable u64)
+    requires base <= 1024, s.length <= 1024 - base, i < s.length terminates? {
+        dst[base + i] = s[i];
+        transition { _ -> walk(dst, base, s, i + 1, pos) }
+    }
+}
+
+machine rev_append_flag(dst: @mutable [u8; 1024], pos: @mutable u64, mask: u64, bit: u64, label: @[u8]) terminates? {
+    match (mask & bit) != 0 {
+        true -> {
+            rev_append(dst, pos, " ");
+            rev_append(dst, pos, label);
+        },
+        _ -> {}
+    }
+}
+
+public machine format_review_audit_details(
+    txn: @ReviewTxn,
+    out_buf: @mutable [u8; 1024],
+    out_len: @mutable u64
+) -> u8 terminates? {
+    let mutable p: u64 = 0;
+    rev_append(out_buf, @mutable p, "review_state: ");
+    match txn.state {
+        1 -> rev_append(out_buf, @mutable p, "pending\n"),
+        2 -> rev_append(out_buf, @mutable p, "accepted\n"),
+        3 -> rev_append(out_buf, @mutable p, "rejected\n"),
+        _ -> rev_append(out_buf, @mutable p, "none\n")
+    };
+    rev_append(out_buf, @mutable p, "critical_services:");
+    let cm: u64 = txn.critical_findings_mask;
+    match cm == 0 {
+        true -> rev_append(out_buf, @mutable p, " none"),
+        _ -> {
+            rev_append_flag(out_buf, @mutable p, cm, CRIT_FS_CONTENT_READ, "fs_read");
+            rev_append_flag(out_buf, @mutable p, cm, CRIT_FS_CONTENT_WRITE, "fs_write");
+            rev_append_flag(out_buf, @mutable p, cm, CRIT_FS_META_QUERY, "fs_meta_query");
+            rev_append_flag(out_buf, @mutable p, cm, CRIT_FS_META_MUTATION, "fs_meta_mut");
+            rev_append_flag(out_buf, @mutable p, cm, CRIT_DIR_ENUM, "dir_enum");
+            rev_append_flag(out_buf, @mutable p, cm, CRIT_FS_NS_MUTATION, "fs_ns_mut");
+            rev_append_flag(out_buf, @mutable p, cm, CRIT_STDIN, "stdin");
+            rev_append_flag(out_buf, @mutable p, cm, CRIT_STDOUT, "stdout");
+            rev_append_flag(out_buf, @mutable p, cm, CRIT_PROCESS_EXIT, "process_exit");
+            rev_append_flag(out_buf, @mutable p, cm, CRIT_NETWORK, "network");
+            rev_append_flag(out_buf, @mutable p, cm, CRIT_IRQ_CONTROL, "irq_control");
+            rev_append_flag(out_buf, @mutable p, cm, CRIT_IRQ_ENTRY, "irq_entry");
+            rev_append_flag(out_buf, @mutable p, cm, CRIT_PORT_IO, "port_io");
+            rev_append_flag(out_buf, @mutable p, cm, CRIT_ROOT_MEM_ACCESS, "root_mem");
+            rev_append_flag(out_buf, @mutable p, cm, CRIT_MACHINE_CONTROL, "machine_control");
+        }
+    };
+    rev_append(out_buf, @mutable p, "\n");
+    $out_len = p;
+    0
+}

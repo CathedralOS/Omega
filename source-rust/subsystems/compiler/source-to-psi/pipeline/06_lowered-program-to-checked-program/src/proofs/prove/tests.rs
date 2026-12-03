@@ -387,7 +387,7 @@ mod bound_fact_index {
             source_type: address,
             value: id,
         };
-        let mut activity = ProofSearchActivity::default();
+        let mut activity = ProofSearchActivity::with_mode(crate::AutomaticDischargeMode::FloorOnly);
         let mut prover = Prover::new(&context, &[], &[], &values, &mut activity);
         for direction in [Direction::Lower, Direction::Upper] {
             let proof = prover.arithmetic_image(&subject, direction).unwrap();
@@ -399,9 +399,18 @@ mod bound_fact_index {
             value: count,
         };
         let sum = IntegerMathTerm::Add(Box::new(subject.clone()), Box::new(count));
-        let order = Proposition::IntegerMathLessOrEqual(subject.clone(), sum);
-        let proof = prover.prove(&order).unwrap();
-        proof_admission::accept_certificate(&context, &order, &[], &[], &proof).unwrap();
+        let zero = IntegerMathTerm::literal(IntegerValue::Unsigned(0));
+        for (start, end) in [
+            (zero.clone(), subject.clone()),
+            (zero, sum.clone()),
+            (subject.clone(), sum),
+        ] {
+            let order = Proposition::IntegerMathLessOrEqual(start, end);
+            let proof = prover
+                .prove(&order)
+                .unwrap_or_else(|reason| panic!("{order:?}: {reason}"));
+            proof_admission::accept_certificate(&context, &order, &[], &[], &proof).unwrap();
+        }
         let decreasing = IntegerMathTerm::Add(
             Box::new(subject.clone()),
             Box::new(IntegerMathTerm::literal(IntegerValue::Signed(-1))),

@@ -179,9 +179,25 @@ impl<'t> Program<'t> {
             Reading::GenericEntry | Reading::Alternative(_) | Reading::Applied(_)
         ) || (self.rigid && matches!(reading, Reading::Implementation))
         {
-            Some(self.prepare_const_scope(id, machine, state, carrier_width_binders.len())?)
+            Some(())
         } else {
             None
+        };
+        // A computed length this form leaves open, such as `[u8; Count + Bias]`
+        // under a rigid `Count`, is an input after the width binders.
+        let open_extents = if prepared.is_some() {
+            self.open_extent_identities(state)
+        } else {
+            Vec::new()
+        };
+        let prepared = match prepared {
+            Some(()) => Some(self.prepare_const_scope(
+                id,
+                machine,
+                state,
+                carrier_width_binders.len() + open_extents.len(),
+            )?),
+            None => None,
         };
         let mut binders = if prepared.is_some() {
             self.value_binders(id, machine)?
@@ -195,7 +211,7 @@ impl<'t> Program<'t> {
             let width_scalar = semantic_vocabulary::ScalarType::Integer(
                 semantic_vocabulary::IntegerType::width_binder(),
             );
-            let start = prepared.values.len() - carrier_width_binders.len();
+            let start = prepared.values.len() - carrier_width_binders.len() - open_extents.len();
             for (index, ((param_symbol, sign), width_slot)) in carrier_width_binders
                 .iter()
                 .zip(&prepared.values[start..])
@@ -228,6 +244,29 @@ impl<'t> Program<'t> {
                     value_type: ValueType::plain(width_scalar),
                 });
                 synthetic_width_values.push(width_value);
+            }
+        }
+        if let Some(prepared) = &prepared {
+            let start = prepared.values.len() - open_extents.len();
+            let owner = self.typed.symbols.authored_origin(symbol);
+            for (index, ((identity, argument), slot)) in open_extents
+                .into_iter()
+                .zip(&prepared.values[start..])
+                .enumerate()
+            {
+                let value = slot.ok_or_else(|| {
+                    refuse_at(
+                        id,
+                        Unserved::Parameter("open array length without an input identity"),
+                    )
+                })?;
+                self.open_extent_length(id, owner, argument)?;
+                binders.push(crate::read::machine::open_extent_binder(index));
+                self.open_extents.push(crate::read::OpenExtent {
+                    identity,
+                    owner: id,
+                    value,
+                });
             }
         }
         if matches!(reading, Reading::GenericEntry | Reading::Alternative(_))

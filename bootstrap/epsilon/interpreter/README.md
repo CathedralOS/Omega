@@ -185,10 +185,10 @@ source inventory, then concatenates bytes without separators. It does not parse
 or lower Delta. Bootstrap callers use `OMEGA_PATH_EPSILON_EVALUATOR_SOURCES`
 from the shared role registry rather than reading the entrance as the full source.
 
-The packed evaluator is 12,156 lines / 619,106 bytes, SHA-256
-`3d26372f478a772bbabb0b21278447980e1786341d02fa04c06f1702bca62d61`.
+The packed evaluator is 12,144 lines / 618,447 bytes, SHA-256
+`3bac50d1fe8ec170de0eeb3dad0dbfeec130e5eb334846628746914b7c3aef51`.
 The manifest itself is 16,780 bytes, SHA-256
-`9d3a73566d6f3fa79fa1c1060f7dcfba522b2b98ca5fd76228bb9ca386b24592`;
+`428d47881d456fc96c38f9ec28a69a0d331767ef12432d3fd9382d466938634c`;
 `tools/bootstrap/epsilon/evaluator_env.sh` checks both identities against every
 materialization. The [portable envelope profile](../../../tests/bootstrap/interpreted/epsilon/README.md)
 checks refusals for each byte of the claimed closure digest.
@@ -196,7 +196,7 @@ A digest is an identity check on the bytes being evaluated, not a proof that
 the evaluator implements Epsilon.
 
 The public entry appends [interpreter.delta](../interpreter.delta) to the
-packed evaluator. The Delta compiler produces a 705,363-byte Gamma program
+packed evaluator. The Delta compiler produces a 704,958-byte Gamma program
 from that source. The [entry contract](EVALUATOR_ENTRY.md) gives its identity
 and request format. One [executable test](../../../tests/bootstrap/interpreted/omega-executable/README.md)
 appends its own diagnostic driver to exercise a private frame instead.

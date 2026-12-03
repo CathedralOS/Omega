@@ -647,7 +647,7 @@ impl<'a> Storage<'a> {
     ) -> Checked<PayloadInventory> {
         let inventory = match self.shape(region, concerns)? {
             Shape::Typed(row) => DescriptorSlotKind::Views
-                .inventory(self.types, region.root, row)
+                .inventory_indexed(self.type_index, region.root, row)
                 .ok_or_else(|| {
                     self.unsupported(
                         concerns,

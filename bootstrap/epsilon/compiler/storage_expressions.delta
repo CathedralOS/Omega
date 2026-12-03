@@ -251,7 +251,7 @@
 (def epsilon_delta_stored_field_result ((context EpsilonDeltaContext)
   (expression EpsilonExpression) (member EpsilonName)) EpsilonDeltaCompilation
   (match context
-    ((EpsilonDeltaContextAt source catalog references declaration)
+    ((EpsilonDeltaContextAt source catalog references declaration writes)
       (match (epsilon_runtime_find_field_reference expression references)
         (NoEpsilonResolvedFieldReference
           (if (epsilon_name_is_len source member)

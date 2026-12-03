@@ -155,7 +155,7 @@ impl Prover<'_> {
             if preferred.is_some_and(|limit| image_satisfies(&candidate, limit, direction)) {
                 return Some(candidate);
             }
-            if fallback.is_none() {
+            if direction.improves_image(&candidate, fallback.as_ref()) {
                 fallback = Some(candidate);
             }
         }
@@ -169,19 +169,77 @@ impl Prover<'_> {
         direction: Direction,
     ) -> Option<ProofNode> {
         let fact = &self.facts[index];
-        let (left, right, strict) = match fact.proposition() {
-            Proposition::IntegerMathLessOrEqual(left, right) => (left, right, false),
-            Proposition::IntegerMathLessThan(left, right) => (left, right, true),
-            _ => return None,
+        let lifted = match fact.proposition() {
+            scalar @ (Proposition::Equal(..)
+            | Proposition::LessThan(..)
+            | Proposition::LessOrEqual(..)) => {
+                Some(proof_admission::lift_fixed_integer_relation(scalar)?)
+            }
+            _ => None,
         };
+        let order = lifted.as_ref().unwrap_or(fact.proposition());
+        let proof = || {
+            let original = fact.proof(&self.facts);
+            if lifted.is_some() {
+                proof_admission::restate_integer_relation(
+                    order.clone(),
+                    original,
+                    self.assumptions.len(),
+                )
+            } else {
+                original
+            }
+        };
+        // An equality supplies both bounds on an exact value. Its endpoint
+        // retains the precision of the expression in the original proof.
+        if let Proposition::IntegerMathEqual(left, right) = order {
+            let bound = if left == term {
+                right
+            } else if right == term {
+                left
+            } else {
+                return None;
+            };
+            ClosedIntegerEvaluator::default()
+                .evaluate_closed(bound)
+                .ok()??;
+            let (from, to) = match direction {
+                Direction::Upper => (term, bound),
+                Direction::Lower => (bound, term),
+            };
+            return self.order_from_math_equality(proof(), from.clone(), to.clone());
+        }
+        let (_, left, right) = ordering::premise_order::math_order(order)?;
         let actual = match direction {
             Direction::Upper => left,
             Direction::Lower => right,
         };
-        if compare_integer_math_terms(actual, term).ok().flatten() != Some(Ordering::Equal) {
+        if actual != term
+            && compare_integer_math_terms(actual, term).ok().flatten() != Some(Ordering::Equal)
+        {
             return None;
         }
-        let mut relation = fact.proof(&self.facts);
+        self.mathematical_order_image(proof(), term, direction)
+    }
+
+    /// Express an order as an inclusive bound on the requested term. Strict
+    /// integer orders tighten the bound by one in mathematical integers.
+    pub(in crate::proofs::prove) fn mathematical_order_image(
+        &self,
+        mut relation: ProofNode,
+        term: &IntegerMathTerm,
+        direction: Direction,
+    ) -> Option<ProofNode> {
+        let (strict, left, right) = ordering::premise_order::math_order(&relation.conclusion)?;
+        if !strict
+            && match direction {
+                Direction::Upper => left == term,
+                Direction::Lower => right == term,
+            }
+        {
+            return Some(self.normalize_image_endpoint(relation, direction));
+        }
+        let (left, right) = (left.clone(), right.clone());
         let one = IntegerMathTerm::literal(IntegerValue::Unsigned(1));
         if strict {
             relation = node(
@@ -321,7 +379,7 @@ impl Prover<'_> {
             if preferred.is_some_and(|limit| image_satisfies(&image, limit, direction)) {
                 return Some(image);
             }
-            if fallback.is_none() {
+            if direction.improves_image(&image, fallback.as_ref()) {
                 fallback = Some(image);
             }
         }
@@ -494,15 +552,32 @@ impl Prover<'_> {
     }
 }
 
+impl Direction {
+    fn image_endpoint(self, proof: &ProofNode) -> Option<&IntegerMathTerm> {
+        let (left, right) = ends(proof)?;
+        Some(match self {
+            Direction::Upper => right,
+            Direction::Lower => left,
+        })
+    }
+
+    pub(super) fn improves_image(self, candidate: &ProofNode, current: Option<&ProofNode>) -> bool {
+        let Some(current) = current.and_then(|proof| self.image_endpoint(proof)) else {
+            return true;
+        };
+        self.image_endpoint(candidate).is_some_and(|next| {
+            self.prefers(compare_integer_math_terms(next, current).ok().flatten())
+        })
+    }
+}
+
 pub(in crate::proofs::prove) fn image_satisfies(
     image: &ProofNode,
     limit: &IntegerMathTerm,
     direction: Direction,
 ) -> bool {
-    let bound = match (&image.conclusion, direction) {
-        (Proposition::IntegerMathLessOrEqual(_, bound), Direction::Upper)
-        | (Proposition::IntegerMathLessOrEqual(bound, _), Direction::Lower) => bound,
-        _ => return false,
+    let Some(bound) = direction.image_endpoint(image) else {
+        return false;
     };
     compare_integer_math_terms(bound, limit)
         .ok()

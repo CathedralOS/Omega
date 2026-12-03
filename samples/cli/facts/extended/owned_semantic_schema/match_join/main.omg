@@ -24,6 +24,7 @@ machine equal_bytes(left: @[u8], right: @[u8]) -> bool {
         false -> false
     }
     machine scan(left: @[u8], right: @[u8]) -> bool
+    terminates by left.length
     requires left.length == right.length {
         transition left.length > 0u64 {
             true -> item(left, right),
@@ -31,6 +32,7 @@ machine equal_bytes(left: @[u8], right: @[u8]) -> bool {
         }
     }
     machine item(left: @[u8], right: @[u8]) -> bool
+    terminates by left.length
     requires left.length == right.length && left.length > 0u64 {
         transition left[0u64] == right[0u64] {
             true -> scan(@left[1u64..], @right[1u64..]),

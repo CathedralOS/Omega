@@ -70,9 +70,6 @@ pub fn prepare_member_owner(
             .applications
             .try_get(root.application)
             .ok_or(unserved("a member selector without its data application"))?;
-        if !application.lifetimes.is_empty() {
-            return Err(unserved("a Product owner with explicit lifetime arguments"));
-        }
         let names = graph
             .names
             .span(root.path)
@@ -97,10 +94,19 @@ pub fn prepare_member_owner(
         };
         let owner = lower.symbol(name, &path, SymbolKind::Data)?;
         let arguments = graph.static_arguments.span_or_empty(application.arguments);
-        let Closed::Type(reference) =
-            lower.applied_arguments(owner, name, arguments, Lower::argument)?
-        else {
-            return Err(unserved("a member selector whose supplier is not a type"));
+        let reference = if application.lifetimes.is_empty() {
+            let Closed::Type(reference) =
+                lower.applied_arguments(owner, name, arguments, Lower::argument)?
+            else {
+                return Err(unserved("a member selector whose supplier is not a type"));
+            };
+            reference
+        } else {
+            let lifetimes = graph
+                .names
+                .span(application.lifetimes)
+                .ok_or(unserved("a member selector lost its lifetime arguments"))?;
+            lower.member_owner_at_lifetimes(owner, name, arguments, lifetimes)?
         };
         if !crate::source_state::data_applications::prepare(lower.program, reference)
             .map_err(Stop::Rejected)?
@@ -116,4 +122,114 @@ pub fn prepare_member_owner(
         Stop::Unserved(reason) => format!("no product route yet: {reason}"),
         Stop::Rejected(reason) => reason,
     })
+}
+
+impl Lower<'_> {
+    fn member_owner_at_lifetimes(
+        &mut self,
+        owner: SymbolHandle,
+        name: &super::ProductOperandName,
+        arguments: &[arena::Handle<super::ProductStaticOperand>],
+        lifetimes: &[super::ProductOperandName],
+    ) -> Formed<TypeReferenceHandle> {
+        use crate::source_state::name::Identifier;
+        use crate::source_state::type_identity::{
+            declaration_lifetime_parameters, lifetime_parameter_name,
+        };
+        use crate::source_state::types::TypeReferenceNode;
+
+        let count = declaration_lifetime_parameters(self.program, owner)
+            .ok_or(unserved(
+                "a selected data owner without its lifetime telescope",
+            ))?
+            .len();
+        if lifetimes.len() != count {
+            return Err(Stop::Rejected(format!(
+                "static type `{}` needs {count} lifetime arguments, received {}",
+                name.text,
+                lifetimes.len()
+            )));
+        }
+        let mut regions = Vec::with_capacity(count);
+        let mut actuals = Vec::with_capacity(count);
+        for lifetime in lifetimes {
+            let region = self.member_lifetime(&lifetime.text)?;
+            let name = lifetime_parameter_name(self.program, region)
+                .ok_or(unserved("a Product lifetime lost its declared name"))?;
+            regions.push(region);
+            actuals.push(name.clone());
+        }
+        let parameters = self.program.declaration_type_parameters(owner).to_vec();
+        let arguments = self.closed_arguments(&parameters, name, arguments, Lower::argument)?;
+        let arguments = self
+            .program
+            .type_reference_table
+            .insert_type_reference_handles(arguments);
+        let reference = self.nominal(
+            TypeReferenceNode::Generic {
+                base_symbol: owner,
+                base_name: Identifier::generated(&name.text),
+                lifetime_arguments: actuals,
+                arguments,
+            },
+            owner,
+            name,
+        );
+        self.program
+            .type_reference_table
+            .retain_operand_lifetime_owner(reference, self.helper)
+            .map_err(unserved)?;
+        self.program
+            .type_reference_table
+            .retain_operand_lifetimes(reference, regions)
+            .map_err(unserved)?;
+        Ok(reference)
+    }
+
+    fn member_lifetime(
+        &self,
+        name: &str,
+    ) -> Formed<crate::source_state::type_identity::LifetimeParameterIdentity> {
+        use crate::source_state::product_operand::ProductRequestAuthors;
+        use crate::source_state::type_identity::lifetime_parameter_identity;
+
+        let formal = lifetime_parameter_identity(self.program, self.helper, name)
+            .ok_or_else(|| Stop::Rejected(format!("undeclared Product lifetime `{name}`")))?;
+        let Some(environment) = self.environment else {
+            return Ok(formal);
+        };
+        let symbols = &self.program.symbols;
+        let origin = symbols
+            .symbol_provenance_source_span(formal.declaration)
+            .ok_or(unserved("a Product lifetime without its declaring scope"))?;
+        let mut bindings = environment
+            .lifetimes
+            .iter()
+            .map(|(_, binding)| binding)
+            .filter(|binding| {
+                symbols.rejoin_product_occurrence(binding.parameter_owner) == origin
+                    && binding.parameter_ordinal as usize == formal.ordinal
+            });
+        let Some(binding) = bindings.next() else {
+            return Ok(formal);
+        };
+        if bindings.next().is_some() {
+            return Err(unserved(
+                "a Product lifetime has multiple supplied arguments",
+            ));
+        }
+        let scope = ProductRequestAuthors::new(self.program)
+            .resolve(binding.lexical_owner)
+            .map_err(Stop::Rejected)?;
+        let actual = environment
+            .graph
+            .names
+            .try_get(binding.argument)
+            .ok_or(unserved(
+                "a Product lifetime binding lost its supplied argument",
+            ))?;
+        lifetime_parameter_identity(self.program, scope, &actual.text).ok_or(unserved(
+            "a Product lifetime argument lost its supplying binder",
+        ))
+    }
 }

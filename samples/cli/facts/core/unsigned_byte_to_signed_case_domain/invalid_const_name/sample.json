@@ -2,6 +2,6 @@
   "role": "intended-invalid",
   "entry": "main.omg",
   "rejection_contains": [
-    "data `ByteParcel` literal violates the default domain: a `requires` fact evaluates FALSE at this construction"
+    "constant `HIGH` evaluation: cannot prove requires clause 1 of a data type in machine `@constant-initializer<HIGH>` state `@constant-initializer<HIGH>` return value"
   ]
 }

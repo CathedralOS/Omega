@@ -561,3 +561,31 @@ fn a_payload_read_keeps_its_conjunct_and_all_disjunctive_alternatives() {
     let twin = rejected(&sample("||"));
     assert!(unproved(&twin), "{twin}");
 }
+
+/// Each nested machine of a const-generic machine lowers its own instance of
+/// `Room<Rooms>`, with its own field ids. A room passed from one nested
+/// machine to its sibling still supplies the exit the sibling copies out:
+/// the call's checked const correspondence names the same `Rooms`, and the
+/// sibling's inferred `requires` is read on the caller's own `exits` field.
+#[test]
+fn a_nested_generic_record_formal_reads_the_callers_element() {
+    accepted(
+        "data Exit<const Rooms: u64> [copy] requires Rooms >= 1, destination < Rooms { \
+             destination: u64; open: bool; \
+         } \
+         data Room<const Rooms: u64> [copy] requires Rooms >= 1 { exits: [Exit<Rooms>; 4]; } \
+         machine tile<const Rooms: u64>(room: @Room<Rooms>, row: i32) -> i32 \
+         requires Rooms >= 1 { \
+             transition { _ -> north(room, row) } \
+             machine north(room: @Room<Rooms>, row: i32) -> i32 { \
+                 transition row == 0 { true -> doorway(room.exits[0]), _ -> south(room, row) } \
+             } \
+             machine south(room: @Room<Rooms>, row: i32) -> i32 { \
+                 transition row == 9 { true -> doorway(room.exits[2]), _ -> (0) } \
+             } \
+             machine doorway(exit: Exit<Rooms>) -> i32 { \
+                 transition exit.open { true -> (3), _ -> (1) } \
+             } \
+         }",
+    );
+}

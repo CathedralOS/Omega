@@ -508,7 +508,11 @@ impl<'a> super::super::Storage<'a> {
             .structural_place_type(cleanup.subject.place)
             .ok_or_else(|| self.foreign(concerns, "cleanup subject has no type"))?;
         let inventory = terminal_semantics::descriptor_results::DescriptorSlotKind::References
-            .inventory(self.types, cleanup.subject.place, cleanup.structural_type)
+            .inventory_indexed(
+                self.type_index,
+                cleanup.subject.place,
+                cleanup.structural_type,
+            )
             .ok_or_else(|| {
                 self.unsupported(concerns, "cleanup has no finite reference access inventory")
             })?;

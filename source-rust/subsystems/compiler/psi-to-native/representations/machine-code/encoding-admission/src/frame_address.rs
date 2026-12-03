@@ -38,7 +38,7 @@ use selected_instructions::{FrameStorageSlotId, LocalStorageSlotId, SelectedLoca
 
 fn local_slot_region<'function, 'frame>(
     function: &'function PostAllocationMachineFunction,
-    frame: Option<&'frame TargetFrameLayoutPlan>,
+    geometry: Option<&'frame FunctionTargetFrameLayout>,
     slot: LocalStorageSlotId,
 ) -> Result<
     (
@@ -50,7 +50,7 @@ fn local_slot_region<'function, 'frame>(
     ),
     Error,
 > {
-    let geometry = function_geometry(function, frame)?;
+    let geometry = require_geometry(function, geometry)?;
     let (start, size, limit, _) = slot_region(function, geometry, FrameStorageSlotId::Local(slot))?;
     let source = function
         .local_storage_slots
@@ -224,6 +224,15 @@ fn slot_region(
     }
 }
 
+fn require_geometry<'frame>(
+    function: &PostAllocationMachineFunction,
+    geometry: Option<&'frame FunctionTargetFrameLayout>,
+) -> Result<&'frame FunctionTargetFrameLayout, Error> {
+    geometry
+        .filter(|row| row.machine == function.machine)
+        .ok_or(Error::ArtifactMismatch)
+}
+
 fn function_geometry<'frame>(
     function: &PostAllocationMachineFunction,
     frame: Option<&'frame TargetFrameLayoutPlan>,
@@ -234,13 +243,13 @@ fn function_geometry<'frame>(
 
 fn frame_address_alignment(
     function: &PostAllocationMachineFunction,
-    frame: Option<&TargetFrameLayoutPlan>,
+    geometry: Option<&FunctionTargetFrameLayout>,
     symbolic: Address,
 ) -> Result<u16, Error> {
     let (Address::FrameAddress { slot, .. } | Address::Store64 { slot, .. }) = symbolic else {
         return Ok(1);
     };
-    let geometry = function_geometry(function, frame)?;
+    let geometry = require_geometry(function, geometry)?;
     let (alignment, start) = match slot {
         FrameStorageSlotId::Local(slot) => {
             let placed = geometry
@@ -309,7 +318,7 @@ impl HostedWindowClass {
 
 fn hosted_window_displacement(
     function: &PostAllocationMachineFunction,
-    frame: Option<&TargetFrameLayoutPlan>,
+    geometry: Option<&FunctionTargetFrameLayout>,
     symbolic: Address,
 ) -> Result<i64, Error> {
     let (slot, class, width, alignment) = match symbolic {
@@ -323,7 +332,7 @@ fn hosted_window_displacement(
     if !class.admits(slot) {
         return Err(Error::ArtifactMismatch);
     }
-    let (geometry, start, size, limit, source) = local_slot_region(function, frame, slot)?;
+    let (geometry, start, size, limit, source) = local_slot_region(function, geometry, slot)?;
     let displacement = frame_displacement(geometry, start)?;
     if size != width
         || source.alignment != alignment
@@ -341,10 +350,10 @@ fn hosted_window_displacement(
 fn validate_hosted_window(
     candidate: &ResolvedPhysicalAddress,
     function: &PostAllocationMachineFunction,
-    frame: Option<&TargetFrameLayoutPlan>,
+    geometry: Option<&FunctionTargetFrameLayout>,
     symbolic: Address,
 ) -> Result<(), Error> {
-    if candidate.displacement != hosted_window_displacement(function, frame, symbolic)? {
+    if candidate.displacement != hosted_window_displacement(function, geometry, symbolic)? {
         return Err(Error::ArtifactMismatch);
     }
     Ok(())
@@ -355,7 +364,7 @@ fn check_address_loan(
     slot: LocalStorageSlotId,
 ) -> Result<(), Error> {
     let spill = matches!(slot, LocalStorageSlotId::Spill { .. });
-    if geometry.stable_address_loans.contains(&slot) == spill {
+    if geometry.stable_address_loans.binary_search(&slot).is_ok() == spill {
         return Err(Error::ArtifactMismatch);
     }
     Ok(())
@@ -369,13 +378,42 @@ pub fn resolve(
     let Some(symbolic) = instruction.address else {
         return Ok(None);
     };
-    let frame_alignment_bytes = frame_address_alignment(function, frame, symbolic)?;
+    let geometry = if needs_frame_geometry(symbolic) {
+        Some(function_geometry(function, frame)?)
+    } else {
+        None
+    };
+    resolve_with_geometry(function, geometry, instruction)
+}
+
+#[inline]
+fn needs_frame_geometry(symbolic: Address) -> bool {
+    matches!(
+        symbolic,
+        Address::FrameAddress { .. }
+            | Address::Store64 { .. }
+            | Address::SaveFloatingControl { .. }
+            | Address::RestoreFloatingControl { .. }
+            | Address::HostedWriteByteI32 { .. }
+            | Address::HostedReadByte { .. }
+    )
+}
+
+pub fn resolve_with_geometry(
+    function: &PostAllocationMachineFunction,
+    geometry: Option<&FunctionTargetFrameLayout>,
+    instruction: &PostAllocationMachineInstruction,
+) -> Result<Option<ResolvedPhysicalAddress>, Error> {
+    let Some(symbolic) = instruction.address else {
+        return Ok(None);
+    };
+    let frame_alignment_bytes = frame_address_alignment(function, geometry, symbolic)?;
     let displacement = match symbolic {
         Address::FrameAddress {
             slot: FrameStorageSlotId::ActivationBase,
             byte_offset: 0,
         } => {
-            function_geometry(function, frame)?;
+            require_geometry(function, geometry)?;
             0
         }
         Address::FrameAddress {
@@ -386,7 +424,7 @@ pub fn resolve(
                 },
             byte_offset: 0,
         } => {
-            let base_bytes = incoming_frame_base_bytes(function, frame)?;
+            let base_bytes = incoming_frame_base_bytes(function, geometry)?;
             let displacement = base_bytes
                 .checked_add(u64::from(abi_stack_byte_offset))
                 .filter(|offset| *offset <= i32::MAX as u64)
@@ -396,7 +434,9 @@ pub fn resolve(
         Address::SaveFloatingControl { .. }
         | Address::RestoreFloatingControl { .. }
         | Address::HostedWriteByteI32 { .. }
-        | Address::HostedReadByte { .. } => hosted_window_displacement(function, frame, symbolic)?,
+        | Address::HostedReadByte { .. } => {
+            hosted_window_displacement(function, geometry, symbolic)?
+        }
         Address::Load8Indexed { .. } | Address::LoadScaledIndex { .. } => 0,
         Address::AccessorScalarAccess { byte_offset, .. }
         | Address::LoadPacked { byte_offset, .. }
@@ -417,7 +457,7 @@ pub fn resolve(
             i64::from(byte_offset)
         }
         Address::Store64 { slot, byte_offset } | Address::FrameAddress { slot, byte_offset } => {
-            let geometry = function_geometry(function, frame)?;
+            let geometry = require_geometry(function, geometry)?;
             if let (Address::FrameAddress { .. }, FrameStorageSlotId::Local(id)) = (symbolic, slot)
             {
                 check_address_loan(geometry, id)?;
@@ -466,6 +506,27 @@ pub fn validate_address(
     instruction: &PostAllocationMachineInstruction,
     candidate: Option<ResolvedPhysicalAddress>,
 ) -> Result<(), Error> {
+    let Some(symbolic) = instruction.address else {
+        return if candidate.is_none() {
+            Ok(())
+        } else {
+            Err(Error::ArtifactMismatch)
+        };
+    };
+    let geometry = if needs_frame_geometry(symbolic) {
+        Some(function_geometry(function, frame)?)
+    } else {
+        None
+    };
+    validate_address_with_geometry(function, geometry, instruction, candidate)
+}
+
+pub fn validate_address_with_geometry(
+    function: &PostAllocationMachineFunction,
+    geometry: Option<&FunctionTargetFrameLayout>,
+    instruction: &PostAllocationMachineInstruction,
+    candidate: Option<ResolvedPhysicalAddress>,
+) -> Result<(), Error> {
     let (Some(symbolic), Some(candidate)) = (instruction.address, candidate) else {
         return if instruction.address.is_none() && candidate.is_none() {
             Ok(())
@@ -474,7 +535,7 @@ pub fn validate_address(
         };
     };
     if candidate.symbolic != symbolic
-        || candidate.frame_alignment_bytes != frame_address_alignment(function, frame, symbolic)?
+        || candidate.frame_alignment_bytes != frame_address_alignment(function, geometry, symbolic)?
     {
         return Err(Error::ArtifactMismatch);
     }
@@ -483,7 +544,7 @@ pub fn validate_address(
             slot: FrameStorageSlotId::ActivationBase,
             byte_offset: 0,
         } => {
-            function_geometry(function, frame)?;
+            require_geometry(function, geometry)?;
             if candidate.displacement != 0 || candidate.frame_alignment_bytes != 1 {
                 return Err(Error::ArtifactMismatch);
             }
@@ -497,7 +558,7 @@ pub fn validate_address(
                 },
             byte_offset: 0,
         } => {
-            let base_bytes = incoming_frame_base_bytes(function, frame)?;
+            let base_bytes = incoming_frame_base_bytes(function, geometry)?;
             let base = i64::try_from(base_bytes).map_err(|_| Error::ArtifactMismatch)?;
             let incoming_offset = candidate.displacement.checked_sub(base);
             if incoming_offset != Some(i64::from(abi_stack_byte_offset))
@@ -511,7 +572,7 @@ pub fn validate_address(
         | Address::RestoreFloatingControl { .. }
         | Address::HostedWriteByteI32 { .. }
         | Address::HostedReadByte { .. } => {
-            validate_hosted_window(&candidate, function, frame, symbolic)
+            validate_hosted_window(&candidate, function, geometry, symbolic)
         }
         Address::AccessorScalarAccess {
             base_operand: 0,
@@ -572,7 +633,7 @@ pub fn validate_address(
             byte_offset,
         } if candidate.displacement == i64::from(byte_offset) => Ok(()),
         Address::Store64 { slot, byte_offset } | Address::FrameAddress { slot, byte_offset } => {
-            let geometry = function_geometry(function, frame)?;
+            let geometry = require_geometry(function, geometry)?;
             if let (Address::FrameAddress { .. }, FrameStorageSlotId::Local(id)) = (symbolic, slot)
             {
                 check_address_loan(geometry, id)?;
@@ -613,9 +674,9 @@ pub fn validate_address(
 
 fn incoming_frame_base_bytes(
     function: &PostAllocationMachineFunction,
-    frame: Option<&TargetFrameLayoutPlan>,
+    geometry: Option<&FunctionTargetFrameLayout>,
 ) -> Result<u64, Error> {
-    let geometry = function_geometry(function, frame)?;
+    let geometry = require_geometry(function, geometry)?;
     let committed = committed_extent(geometry)?;
     let return_address_bytes = match geometry.return_address {
         machine_code::ReturnAddressFrameCustody::CallerActivationStack { size_bytes, .. } => {

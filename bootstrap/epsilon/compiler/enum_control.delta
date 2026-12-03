@@ -19,7 +19,7 @@
   (match arm
     ((EpsilonArmSyntax start end pattern continuation)
       (match context
-        ((EpsilonDeltaContextAt source catalog references declaration)
+        ((EpsilonDeltaContextAt source catalog references declaration writes)
           (match (epsilon_runtime_find_complete_transition_pattern pattern references)
             (NoEpsilonTransitionPatternKind (EpsilonDeltaInternal start))
             ((OneEpsilonTransitionPatternKind kind)

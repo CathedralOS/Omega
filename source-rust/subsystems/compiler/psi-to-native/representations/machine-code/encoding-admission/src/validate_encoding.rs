@@ -153,6 +153,7 @@ pub(crate) fn for_each_row<V>(
 ) -> Result<(), OptimizedSelectedFormEncodingError>
 where
     V: FnMut(
+        usize,
         &SelectedFunction,
         &SelectedInstruction,
         &PostAllocationMachineFunction,
@@ -163,8 +164,11 @@ where
     if selected_plan.functions.len() != machine.functions.len() {
         return Err(OptimizedSelectedFormEncodingError::FunctionRosterMismatch);
     }
-    for (selected_function, machine_function) in
-        selected_plan.functions.iter().zip(&machine.functions)
+    for (function_index, (selected_function, machine_function)) in selected_plan
+        .functions
+        .iter()
+        .zip(&machine.functions)
+        .enumerate()
     {
         if selected_function.machine != machine_function.machine
             || selected_function.blocks.len() != machine_function.blocks.len()
@@ -191,6 +195,7 @@ where
                     return Err(OptimizedSelectedFormEncodingError::InstructionRosterMismatch);
                 }
                 visit(
+                    function_index,
                     selected_function,
                     selected_instruction,
                     machine_function,

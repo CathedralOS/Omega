@@ -396,6 +396,11 @@ impl<'a> Prover<'a> {
         } else {
             PrimitiveJudgment::ClosedIntegerRelation
         };
+        if self.floor_only()
+            && !ordering::premise_order::floor_allows_closed_comparison(&proposition)
+        {
+            return None;
+        }
         decide_primitive(self.context, &proposition, judgment)
             .ok()
             .map(|()| primitive(proposition, judgment))

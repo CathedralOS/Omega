@@ -137,14 +137,14 @@
   (state EpsilonState) (arguments EpsilonExpressionList)
   (store Bytes) (output Bytes)) EpsilonDeltaCompilation
   (match context
-    ((EpsilonDeltaContextAt source catalog references declaration)
+    ((EpsilonDeltaContextAt source catalog references declaration writes)
       (match declaration
         ((EpsilonMachineDeclaration start end name inputs returnType body)
           (let machineParameters EpsilonParameterList (epsilon_machine_input_parameters inputs)
             (match state
               ((EpsilonStateSyntax stateStart stateEnd stateName parameters stateBody)
                 (let captures Bytes (epsilon_emit_spaced "ep_floor"
-                  (epsilon_delta_stored_capture_values source (epsilon_delta_parameter_captures machineParameters NoEpsilonDeltaCaptures)))
+                  (epsilon_delta_stored_capture_values source (epsilon_delta_parameter_captures writes machineParameters NoEpsilonDeltaCaptures)))
                   (epsilon_delta_stored_arguments context
                     (EpsilonDeltaStoredStateCall (epsilon_delta_state_name source state)
                       captures (if (epsilon_delta_state_takes_view parameters)
@@ -243,7 +243,7 @@
                       (epsilon_emit_generated "output" argStart))
                       ((EpsilonDeltaCompiled continuation)
                         (match context
-                          ((EpsilonDeltaContextAt source catalog references declaration)
+                          ((EpsilonDeltaContextAt source catalog references declaration writes)
                             (EpsilonDeltaCompiled (epsilon_emit_stored_checked_value_then
                               (epsilon_delta_type_descriptor source catalog paramType)
                               argStart text continuation)))))
@@ -260,7 +260,7 @@
   (arguments EpsilonExpressionList) (coordinate Int)
   (store Bytes) (output Bytes)) EpsilonDeltaCompilation
   (match context
-    ((EpsilonDeltaContextAt source catalog references declaration)
+    ((EpsilonDeltaContextAt source catalog references declaration writes)
       (match member
         ((EpsilonFieldMember start end name fieldType) (EpsilonDeltaInternal coordinate))
         ((EpsilonCaseMember start end name payload)
@@ -276,7 +276,7 @@
   (expression EpsilonExpression) (base EpsilonExpression) (arguments EpsilonExpressionList)
   (store Bytes) (output Bytes)) EpsilonDeltaCompilation
   (match context
-    ((EpsilonDeltaContextAt source catalog references declaration)
+    ((EpsilonDeltaContextAt source catalog references declaration writes)
       (match (epsilon_runtime_find_callable_reference_normalized expression references)
         (NoEpsilonResolvedCallableReference (EpsilonDeltaInternal (epsilon_expression_start expression)))
         ((OneEpsilonResolvedCallableReference callable)
@@ -300,7 +300,7 @@
   (expression EpsilonExpression) (base EpsilonExpression) (arguments EpsilonExpressionList)
   (store Bytes) (output Bytes)) EpsilonDeltaCompilation
   (match context
-    ((EpsilonDeltaContextAt source catalog references declaration)
+    ((EpsilonDeltaContextAt source catalog references declaration writes)
       (match (epsilon_runtime_find_state_application expression references)
         (NoEpsilonStateApplicationReference
           (epsilon_delta_stored_resolved_call context expression base arguments store output))

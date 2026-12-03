@@ -1221,7 +1221,7 @@ impl Program<'_> {
 
     /// Form an open type in the declaration that owns its binders. A field
     /// and an alias expansion can name the same type before it has storage.
-    fn template_type(
+    pub(in crate::read) fn template_type(
         &mut self,
         entry: MachineId,
         declaration: SymbolHandle,

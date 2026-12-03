@@ -1,6 +1,8 @@
 //! Bind a machine's formals to their actual storage and evaluate the checked
 //! operations that can affect the private cells or the control leading to a wait.
 
+mod scalar_access;
+
 use super::super::facts::BranchFacts;
 use super::super::progress::ScalarFact;
 use super::super::spin::{AtomicWordUpdate, constant};
@@ -130,9 +132,15 @@ fn field_location(
 
 #[derive(Clone, Copy)]
 pub(super) enum Destination {
+    NoReturn,
     Unit,
     Scalar(ValueId),
     Structural(PlaceId),
+    Step {
+        place: PlaceId,
+        returned: semantic_vocabulary::StructuralCaseId,
+        value: terminal_psi::TerminalIdentityIndex,
+    },
 }
 
 impl Destination {
@@ -208,6 +216,9 @@ impl<'m> Frame<'m> {
         {
             bindings.predicates.insert(result.id, test);
         }
+        if let Some(access) = scalar_access::resolve(bindings, memory, &op.kind) {
+            return access.apply(bindings, memory, op);
+        }
         match &op.kind {
             OperationKind::EstablishZeroedStructural {}
             | OperationKind::EstablishStructuralLocal {} => {
@@ -227,6 +238,62 @@ impl<'m> Frame<'m> {
                     .places
                     .insert(op.result.structural()?.place, memory.allocate(value));
             }
+            OperationKind::EstablishByteSequenceLiteral {
+                destination, bytes, ..
+            } => {
+                let backing = memory.allocate(Stored::LiteralBytes(Rc::from(bytes.as_slice())));
+                let view = memory.allocate(Stored::View {
+                    backing,
+                    start: 0,
+                    end: u64::try_from(bytes.len()).ok()?,
+                });
+                bindings.places.insert(*destination, view);
+            }
+            terminal_psi::element_view_establish_pair_pattern!(
+                source, region: terminal_psi::ElementViewRegion::WholeCollection, ..
+            ) => {
+                let backing = memory.locate(bindings, source.place, &source.path)?;
+                let end = super::super::spin::fixed_extent(
+                    module,
+                    self.machine.structural_place_type(source.place)?,
+                    &source.path,
+                )?;
+                let view = Stored::View {
+                    backing,
+                    start: 0,
+                    end,
+                };
+                bindings
+                    .places
+                    .insert(op.result.structural()?.place, memory.allocate(view));
+            }
+            OperationKind::ByteSequenceSubslice {
+                source, start, end, ..
+            }
+            | OperationKind::ElementViewSubslice {
+                source, start, end, ..
+            } => {
+                let location = memory.locate(bindings, source.place, &source.path)?;
+                let Stored::View {
+                    backing,
+                    start: base,
+                    end: limit,
+                } = memory.get(&location)
+                else {
+                    return None;
+                };
+                let start = base.checked_add(bindings.values.get(start)?.index()?)?;
+                let end = base.checked_add(bindings.values.get(end)?.index()?)?;
+                if start > end || end > limit {
+                    return None;
+                }
+                let view = memory.allocate(Stored::View {
+                    backing,
+                    start,
+                    end,
+                });
+                bindings.places.insert(op.result.structural()?.place, view);
+            }
             OperationKind::EstablishReference {
                 source,
                 storage: None,
@@ -240,7 +307,10 @@ impl<'m> Frame<'m> {
             }
             OperationKind::ReleaseReference { source, path } => {
                 if let Some(slot) = memory.locate(bindings, *source, path)
-                    && matches!(memory.get(&slot), Stored::Reference(_))
+                    && matches!(
+                        memory.get(&slot),
+                        Stored::Reference(_) | Stored::View { .. }
+                    )
                 {
                     memory.set(&slot, Stored::Unknown);
                 }
@@ -329,23 +399,16 @@ impl<'m> Frame<'m> {
                 let moved = memory.allocate(memory.get(&location));
                 bindings.places.insert(op.result.structural()?.place, moved);
             }
-            OperationKind::StructuralScalarFieldStore {
-                destination,
-                path,
-                field,
-                value,
+            OperationKind::RegisterAccess {
+                event: terminal_psi::RegisterAccessEvent::InterruptControl { .. },
                 ..
-            } => {
-                let dest = field_location(
-                    module,
-                    self.machine,
-                    bindings,
-                    memory,
-                    *destination,
-                    path,
-                    Some(*field),
-                )?;
-                memory.set(&dest, bindings.values.get(value).copied().into());
+            } if module
+                .interfaces
+                .installed_interrupt_registrations
+                .is_empty() =>
+            {
+                // Without an installed handler, a mask change cannot touch the
+                // caller's storage. Installed handlers require preemption checks.
             }
             OperationKind::DecomposeStructuralValue { .. } => {
                 // The checked operation transfers custody of the existing fields.

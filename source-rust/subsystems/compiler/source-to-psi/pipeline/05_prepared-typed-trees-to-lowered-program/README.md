@@ -822,8 +822,14 @@ are all of these kinds is read in two forms.
   undefined scalar formal of the binder's carrier, after the authored ones
   (`Elaboration::value_parameters`): a name in the body or a clause
   resolves to it by the binder's symbol, and only its `requires` say
-  anything about it. Only an integer carrier is served. A generic form is
-  never sealed, encoded or run.
+  anything about it. Only an integer carrier is served. A computed length
+  the form leaves open, such as `[u8; Count + Bias]` under a rigid `Count`
+  in a formal or the result, is one more `u64` formal with no definition
+  (`OpenExtent`, `open_extent_identities`). Arrays with the same canonical
+  type share it, so the form is checked for every length, and each closed
+  use evaluates the expression at its actual arguments. The signature reader
+  forms the expression over its const binders first, which answers its
+  operators. A generic form is never sealed, encoded or run.
 
 **A requirement with value parameters** (`trait Bounded { machine
 value<const Units: u64>(input: u64) -> u64 requires input <= Units ...; }`)

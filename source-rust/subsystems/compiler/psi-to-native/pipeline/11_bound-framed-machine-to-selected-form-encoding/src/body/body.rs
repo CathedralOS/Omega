@@ -143,6 +143,7 @@ fn compute(
     let encode_function =
         |function: &selected_instructions::SelectedFunction,
          machine_function: &post_allocation_machine::PostAllocationMachineFunction,
+         geometry: Option<&machine_code::FunctionTargetFrameLayout>,
          local_rows: &mut Vec<machine_code::SelectedFormEncodingRow>,
          local_encoded: &mut SelectedFormEncodedRowStore|
          -> Result<(), OptimizedSelectedFormEncodingError> {
@@ -166,13 +167,16 @@ fn compute(
                     if operation.id != machine_instruction.instruction {
                         return Err(OptimizedSelectedFormEncodingError::InstructionRosterMismatch);
                     }
-                    let address =
-                        frame_address::resolve(machine_function, frame, machine_instruction)?;
+                    let address = frame_address::resolve_with_geometry(
+                        machine_function,
+                        geometry,
+                        machine_instruction,
+                    )?;
                     // The resolved address must satisfy the frame-space equation
                     // admission states; this is cheap and runs on every build.
-                    frame_address::validate_address(
+                    frame_address::validate_address_with_geometry(
                         machine_function,
-                        frame,
+                        geometry,
                         machine_instruction,
                         address,
                     )?;
@@ -221,6 +225,7 @@ fn compute(
                 let res = encode_function(
                     &input.functions[idx],
                     &machine.functions[idx],
+                    frame.and_then(|plan| plan.functions.get(idx)),
                     &mut local_rows,
                     &mut local_encoded,
                 );
@@ -234,8 +239,16 @@ fn compute(
             rows.extend(local_rows);
         }
     } else {
-        for (function, machine_function) in input.functions.iter().zip(&machine.functions) {
-            encode_function(function, machine_function, &mut rows, &mut encoded)?;
+        for (idx, (function, machine_function)) in
+            input.functions.iter().zip(&machine.functions).enumerate()
+        {
+            encode_function(
+                function,
+                machine_function,
+                frame.and_then(|plan| plan.functions.get(idx)),
+                &mut rows,
+                &mut encoded,
+            )?;
         }
     }
     let counts = counts_of(&rows)?;

@@ -131,10 +131,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,590,527 bytes with SHA-256
-`619eb5e30a81d3a6a4fba6799d0899c1933928039ccf1f00254739b9879035c8`.
+The manifest materializes 1,622,290 bytes with SHA-256
+`a08760412672f822ff8b48d52cfcb839a7ae27b4c9cf935feb119a0511a367a8`.
 The manifest itself is 3,249 bytes, SHA-256
-`8a368da7d98e60278f6f7b7e4bc9982169ca938ecc460b0d18a176de16913d08`;
+`620c370cf6b930872445731cc5369b6765670a2db5ac6633240834221b44d797`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -161,7 +161,11 @@ select a different imported declaration.
 
 The compiler parses a source set once and retains its syntax for resolution,
 checking, and Alpha emission. If a multi-file set fills a syntax arena, it
-retries with file-local arenas and a shared declaration directory. A single
+retries with file-local arenas and a shared declaration directory. During
+that invocation the first eight files can reuse their parsed bodies across
+checking and emission. Each load sees the current whole-program declaration
+headers. Later files and files using compacted parameter slots are parsed on
+demand. The compiler releases retained syntax on success and refusal. A single
 file retains its original resource diagnostic. Free machines may take or return by-value scalars, records or sums,
 and may contain nested states. A [returned shared slice](../../../tests/bootstrap/independent/returned_views.py)
 can borrow quoted image bytes or the signature’s single shared reference input.
@@ -200,6 +204,14 @@ bounds survive the release of the file.
 A state body, its lexical scope, and its checked terminal instructions belong
 to the current file. Calls across files resolve a machine root; nested states
 remain visible through their lexical owner.
+
+A transparent type alias owns its target type expression. Scalar and nominal
+aliases resolve in the file that declares each target, including through a
+chain of imports. Constructors and signatures use the resulting declaration
+identity. Cycles and public signatures that expose private names reject.
+Applied targets, stored lifetimes and explicit multiplicity assertions still
+require additional checking.
+[Alias resolution](resolution/type_aliases.epsilon) · [Executable cases](../../../tests/bootstrap/independent/type_aliases.py)
 
 A bodiless `boundary data` declaration supplies an opaque nominal type.
 Its shared and exclusive borrows can pass through checked calls without a
@@ -359,7 +371,10 @@ the borrow across a low zero word in a strict comparison.
 
 An integer value match evaluates its subject once and tries literal patterns
 in source order. Every arm and the fallback must produce the expected type.
-The math kernel uses this form to dispatch on term tags in
+Integer transition guards and value-match patterns use the same checked literal
+expression. A signed pattern retains the minus and operand spans. The subject
+carrier determines whether the value fits. The POSIX network provider uses
+negative error codes in transition arms. The math kernel dispatches on term tags in
 `term_subterm_count` and `whnf_focus_slot`.
 [Integer match regressions](../../../tests/bootstrap/independent/integer_matches.py)
 
@@ -740,7 +755,11 @@ result by 102. The caller must first establish that the addition fits its carrie
 [Record-field order contracts](../../../tests/bootstrap/independent/record_order.py)
 can compare an unsigned parameter with a field of a shared record parameter.
 A caller must prove the inequality for the actual record and field it supplies.
-A strict bound also proves the index’s next value fits its integer type.
+A comparison can use an immutable copy of a shared parameter’s field. The
+checker follows the copy to the original field and record. With a checked
+`index + 1` and `index < context.size`, it can prove the subtraction
+`context.size - (index + 1)` fits. If the successor was saved in a local,
+the index must still have its original value.
 
 Each retained entry bound records an inclusive minimum and an optional inclusive maximum. Every call and transfer must discharge the exact target
 requirements; unsupported predicates cannot disappear. A selected Boolean guard can establish bounds at a nested call or transfer.
@@ -911,7 +930,11 @@ incomplete for those declarations and for operator-bearing trait rows.
 
 A named type can take type arguments. The parser records each application as
 a constructor and one argument, so `Pair<u8, List<@[u16]>>` retains the
-argument order and the reference to the inner slice. A leading lifetime list
+argument order and the reference to the inner slice. A numeric or Boolean
+literal argument points to its expression node. In `Lanes<f32, 4>` the first
+argument is a type, and the second retains the integer spelling and suffix.
+Cast targets use the same named-type grammar. Parentheses in `(x as u32) < y`
+separate the cast from the comparison. A leading lifetime list
 belongs to its named constructor. Both closers in `>>` keep their own positions
 in type syntax. Generic layout and substitution still require resolution.
 [Type syntax tests](../../../tests/bootstrap/interpreted/omega-parser/main.epsilon)
@@ -931,8 +954,9 @@ require a broader return relation. The [machine lifetime
 regression](../../../tests/bootstrap/independent/machine_lifetimes.py)
 checks selection of the second argument, mutation of the other backing, and refusal
 when a body returns the wrong input.
-A boundary requirement binds lifetimes separately for its own parameters and
-result. The Linux `ProcessArguments::argument` signature retains the same
+Each boundary operation owns its ordered type, lifetime and const parameters.
+Machine and operation declarations share the binder parser. A type or const
+parameter cannot stand in for a lifetime in the signature. The Linux `ProcessArguments::argument` signature retains the same
 binder on its borrowed input and returned byte slice. Duplicate or unbound
 names reject. Calling a lifetime-generic host operation still needs a checked
 provider signature.
@@ -1063,7 +1087,7 @@ plus a restricted canonical transition core.
 Each call owns a flattened receiver-member span, an exact target
 member, and a contiguous span of argument expression handles. Its current
 value arguments are exact name/self paths, booleans, nonnegative
-decimal integers, or string tokens represented by tagged expression nodes;
+integer literals, decimal float literals, or string tokens represented by tagged expression nodes;
 the same lane accepts shallow named struct literals over those primary field
 values. Zero arguments and trailing commas are supported. Calls may also own a
 separate nonempty `::<...>` list of path-only static operands. Each call keeps
@@ -1079,7 +1103,10 @@ self-member paths, qualified-name paths, booleans, nonnegative
 integer literals, or strings. Integer
 nodes retain the complete source span and the start of any explicit carrier suffix;
 strings retain the exact token span and scanner-proven decoded byte length
-without a decoded-byte mirror. Assignment values, local initializers, ordinary
+without a decoded-byte mirror. Float nodes retain the decimal spelling and its optional
+`f32` or `f64` suffix. An empty exponent or unknown float suffix is a syntax
+rejection. Floating-point value checking and emission are still incomplete.
+Assignment values, local initializers, ordinary
 call arguments, and transition subjects share one bounded precedence reducer
 over `||`, `&&`, equality, comparison, single-domain contextual `in`, `|`, `^`,
 `&`, `<<`, `>>`, `+`, `-`, `*`, `/`, and `%`. Every ordinary operator
@@ -1252,7 +1279,10 @@ brace to the data-header parser. These are retained syntax, not an assertion
 that D already proves the data's default-domain obligations. Scalar range type
 suffixes are syntax failures at their opening bracket. Bracket syntax
 uses a bounded invocation-local frame stack and emits named, array, and slice
-nodes in postorder, so every child index points backward.
+nodes in postorder, so every child index points backward. A borrowed element
+uses the same nested type context as an application argument. Each reference
+keeps its own access and lifetime, including both levels of an argument vector
+written as `@[@[u8]]`.
 Compact kind/index ledgers reach the use/data/machine rows and field/case child
 spans instead of duplicating coordinates. Qualified, indexed, intersected,
 combined, exclusive, expression-bound, or multiple constraints; constrained

@@ -1,0 +1,32 @@
+data Signal { flag: AtomicU32; }
+machine await_signal(s: @Signal) terminates? {
+    transition s.flag.load(Receive) == 0u32 {
+        true -> await_signal(s),
+        false -> done()
+    }
+    machine done() {}
+}
+machine write_one(bytes: @mutable [u8]) {
+    match bytes.length > 1u64 {
+        true -> { bytes[1u64] = 1u8; },
+        false -> {},
+    };
+}
+machine notify(bytes: @[u8], s: @Signal) {
+    match bytes.length > 0u64 {
+        true -> {
+            match bytes[0u64] == 1u8 {
+                true -> { s.flag.store(1u32, Publish); },
+                false -> {},
+            };
+        },
+        false -> {},
+    };
+}
+machine build_entry() terminates? {
+    let mutable bytes: [u8; 5];
+    let mutable s: Signal;
+    write_one(@mutable bytes[1u64..4u64]);
+    notify(@bytes[2u64..4u64], @s);
+    await_signal(@s);
+}

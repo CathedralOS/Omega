@@ -53,12 +53,11 @@
         (NoEpsilonRuntimeChildren
           (epsilon_runtime_array_updated_value typeValue extent
             (epsilon_runtime_array_insert index value 0 extent
-              EmptyEpsilonRuntimeArrayTree NoEpsilonRuntimeArrayFrames)))
+              EmptyEpsilonRuntimeArrayTree)))
         ((EpsilonRuntimeRecordChildren fields) NoEpsilonRuntimeValue)
         ((EpsilonRuntimeIndexedChildren storedExtent tree)
           (if (eq extent storedExtent)
             (epsilon_runtime_array_updated_value typeValue extent
-              (epsilon_runtime_array_insert index value 0 extent tree
-                NoEpsilonRuntimeArrayFrames))
+              (epsilon_runtime_array_insert index value 0 extent tree))
             NoEpsilonRuntimeValue)))
       NoEpsilonRuntimeValue)))

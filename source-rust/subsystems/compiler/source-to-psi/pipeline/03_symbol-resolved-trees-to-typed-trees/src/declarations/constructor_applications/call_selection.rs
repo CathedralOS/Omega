@@ -602,21 +602,17 @@ pub(super) fn select_closed_call(
         expected_result.unwrap_or_else(TypeReferenceHandle::invalid),
     );
     let mut headers = Vec::with_capacity(candidates.len());
+    let mut operand_types = crate::types::typing_queries::DeclaredExpressionTypes::default();
     for candidate in candidates {
-        let (result, parameters): (_, Vec<_>) = if call.trait_receiver.is_valid() {
+        let (parameters, result, generic, machine_owner) = if call.trait_receiver.is_valid() {
             let Some((_, signature)) = program.trait_machine_signature(candidate) else {
                 return Ok(None);
             };
-            if !signature.type_parameters.is_empty() {
-                return Ok(None);
-            }
             (
+                program.state_signature_parameters(signature),
                 signature.return_type,
-                program
-                    .state_signature_parameters(signature)
-                    .iter()
-                    .map(|parameter| parameter.type_reference)
-                    .collect(),
+                !signature.type_parameters.is_empty(),
+                None,
             )
         } else {
             let Some(machine) = program.machine_by_symbol(candidate) else {
@@ -625,32 +621,53 @@ pub(super) fn select_closed_call(
             let Some(state) = program.machine_states(machine).first() else {
                 return Ok(None);
             };
-            let parameters = program.state_parameters(state);
-            if parameters.len() != call.arguments.len()
-                || program.normalized_result_dispatch_set(state.return_type) != expected_dispatch
+            (
+                program.state_parameters(state),
+                state.return_type,
+                !program.machine_type_parameters(machine).is_empty(),
+                Some(machine),
+            )
+        };
+        if parameters.len() != call.arguments.len()
+            || program.normalized_result_dispatch_set(result) != expected_dispatch
+        {
+            continue;
+        }
+        if machine_owner.is_some_and(|machine| {
+            machine.has_data_owner()
+                || program.symbols.get(candidate).declaration_owner.is_valid()
+                || !program.machine_callable_identity(machine).is_valid()
+        }) {
+            return Ok(None);
+        }
+        if generic {
+            // Static substitution cannot change a nominal head fixed in the
+            // declaration. A surviving generic still needs application inference.
+            if parameters
+                .iter()
+                .zip(&call.arguments)
+                .any(|(parameter, argument)| {
+                    let Some(expected) = fixed_nominal_head(program, parameter.type_reference)
+                    else {
+                        return false;
+                    };
+                    operand_types
+                        .get(program, caller, *argument)
+                        .and_then(|actual| fixed_nominal_head(program, actual))
+                        .is_some_and(|actual| actual != expected)
+                })
             {
                 continue;
             }
-            if !program.machine_type_parameters(machine).is_empty()
-                || machine.has_data_owner()
-                || program.symbols.get(candidate).declaration_owner.is_valid()
-                || !program.machine_callable_identity(machine).is_valid()
-            {
-                return Ok(None);
-            }
-            (
-                state.return_type,
-                parameters
-                    .iter()
-                    .map(|parameter| parameter.type_reference)
-                    .collect(),
-            )
-        };
-        if parameters.len() == call.arguments.len()
-            && program.normalized_result_dispatch_set(result) == expected_dispatch
-        {
-            headers.push((candidate, parameters));
+            return Ok(None);
         }
+        headers.push((
+            candidate,
+            parameters
+                .iter()
+                .map(|p| p.type_reference)
+                .collect::<Vec<_>>(),
+        ));
     }
     let mut selected = None;
     for (candidate, parameters) in headers {
@@ -678,6 +695,36 @@ pub(super) fn select_closed_call(
         selected = Some(candidate);
     }
     Ok(selected)
+}
+
+fn fixed_nominal_head(
+    program: &TypedTrees,
+    reference: TypeReferenceHandle,
+) -> Option<SymbolHandle> {
+    use crate::source_state::types::TypeReferenceNode;
+    let types = &program.type_reference_table;
+    if !types.contains_type_reference(reference) {
+        return None;
+    }
+    let reference = types.unconstrained_type_reference(reference);
+    let symbol = match types.type_reference(reference) {
+        TypeReferenceNode::Named { symbol, .. } => *symbol,
+        TypeReferenceNode::Generic { base_symbol, .. } => *base_symbol,
+        _ => return None,
+    };
+    if program
+        .symbols
+        .builtin_type_atom(symbol)
+        .and_then(symbols::PrimitiveType::from_builtin_atom)
+        .is_some()
+    {
+        return Some(symbol);
+    }
+    let data = program.data_definition_by_symbol(symbol)?;
+    Some(
+        data.generic_instance
+            .map_or(symbol, |origin| types.type_symbol(origin)),
+    )
 }
 
 fn bare_carrier_identity(

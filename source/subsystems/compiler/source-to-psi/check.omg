@@ -1214,6 +1214,21 @@ machine data_leaf_count_chk(prog: @|arena|::ProgramArena, ty: u16) -> u64 termin
     }
 }
 
+machine member_type_to_data_ty(prog: @|arena|::ProgramArena, mty: u16) -> u16 terminates? {
+    transition mty > 0 && (mty as u64) <= prog.type_count && (mty as u64) < 256 {
+        true -> read_mt(prog, mty as u64),
+        _ -> mty
+    }
+    machine read_mt(prog: @|arena|::ProgramArena, tid: u64) -> u16
+    requires tid < 256 terminates? {
+        let te: |arena|::TypeEntry = prog.types[tid];
+        transition te.kind == |arena|::TYK_RECORD && te.decl_id > 0 && te.decl_id < 512 {
+            true -> |fir|::TY_DATA_BASE + (te.decl_id as u16),
+            _ -> (tid as u16)
+        }
+    }
+}
+
 machine data_leaf_count_1(prog: @|arena|::ProgramArena, ty: u16) -> u64 terminates? {
     let bty: u16 = match ty > |fir|::TY_QUAL_BASE { true -> |fir|::strip_domains(prog, ty), _ -> ty };
     let did: u64 = |fir|::data_decl_id(bty);
@@ -1239,7 +1254,7 @@ machine data_leaf_count_1(prog: @|arena|::ProgramArena, ty: u16) -> u64 terminat
     }
     machine step_m(prog: @|arena|::ProgramArena, fm: u64, mc: u64, k: u64, acc: u64) -> u64
     requires fm < 512, mc <= 64, fm + mc <= 512, k < mc, fm + k < 512, acc < 256 terminates? {
-        let sub: u64 = data_leaf_count_chk(prog, prog.members[fm + k].type_id);
+        let sub: u64 = data_leaf_count_chk(prog, member_type_to_data_ty(prog, prog.members[fm + k].type_id));
         let cap_sub: u64 = match sub < 256 { true -> sub, _ -> 256 };
         let nacc: u64 = match acc + cap_sub <= 256 { true -> acc + cap_sub, _ -> 256 };
         transition { _ -> walk_m(prog, fm, mc, k + 1, nacc) }
@@ -1271,7 +1286,7 @@ machine data_rec_leaf_count(prog: @|arena|::ProgramArena, ty: u16, _depth: u64) 
     }
     machine step_m(prog: @|arena|::ProgramArena, fm: u64, mc: u64, k: u64, acc: u64) -> u64
     requires fm < 512, mc <= 64, fm + mc <= 512, k < mc, fm + k < 512, acc < 256 terminates? {
-        let sub: u64 = data_leaf_count_1(prog, prog.members[fm + k].type_id);
+        let sub: u64 = data_leaf_count_1(prog, member_type_to_data_ty(prog, prog.members[fm + k].type_id));
         let cap_sub: u64 = match sub < 256 { true -> sub, _ -> 256 };
         let nacc: u64 = match acc + cap_sub <= 256 { true -> acc + cap_sub, _ -> 256 };
         transition { _ -> walk_m(prog, fm, mc, k + 1, nacc) }
@@ -1279,7 +1294,7 @@ machine data_rec_leaf_count(prog: @|arena|::ProgramArena, ty: u16, _depth: u64) 
 }
 
 machine field_span_mask(prog: @|arena|::ProgramArena, f_ty: u16, f_idx: u64) -> u64 terminates? {
-    let cnt: u64 = data_leaf_count_chk(prog, f_ty);
+    let cnt: u64 = data_rec_leaf_count(prog, f_ty, 0);
     transition {
         f_idx >= 63 -> (1u64 << 63),
         cnt <= 1 -> (1u64 << f_idx),
@@ -2259,7 +2274,11 @@ machine check_store_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: 
         let pge_lhs: u64 = find_store_ge_lhs(ir, cs, pid, vid);
         cs.place_ge_val[slot] = (pge_lhs & 65535) as u16;
         invalidate_elem_cache_place(pid, cs);
-        cs.place_init_mask[pid] = all_m;
+        let pbty_s: u16 = match p.type_id > |fir|::TY_QUAL_BASE { true -> |fir|::strip_domains(prog, p.type_id), _ -> p.type_id };
+        cs.place_init_mask[pid] = match |fir|::is_data_type(pbty_s) && data_rec_leaf_count(prog, pbty_s, 0) > p.field_count {
+            true -> U64_MAX,
+            _ -> all_m
+        };
         cs.place_linear_mask[pid] = match p.copy_kind == |arena|::COPY_LINEAR || p.type_id >= 100 {
             true -> linear_fields_mask(prog, ir, pid),
             _ -> 0
@@ -2430,10 +2449,10 @@ machine check_field_read_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, 
         let fc: u64 = ir.places[pid].field_count;
         let pty_raw: u16 = ir.places[pid].type_id;
         let pbty: u16 = match pty_raw > |fir|::TY_QUAL_BASE { true -> |fir|::strip_domains(prog, pty_raw), _ -> pty_raw };
-        let real_fc: u64 = match fc == 1 && |fir|::is_data_type(pbty) { true -> data_rec_leaf_count(prog, pbty, 0), _ -> fc };
-        let collapsed_1: bool = fc == 1 && real_fc > 1;
+        let real_fc: u64 = match |fir|::is_data_type(pbty) { true -> data_rec_leaf_count(prog, pbty, 0), _ -> fc };
+        let collapsed_1: bool = real_fc > fc;
         let eff_fc: u64 = match collapsed_1 { true -> real_fc, _ -> fc };
-        let mask: u64 = match collapsed_1 { true -> 1u64, _ -> field_span_mask(prog, ins.type_id, f_idx) };
+        let mask: u64 = match collapsed_1 { true -> all_fields_mask(ir, pid), _ -> field_span_mask(prog, ins.type_id, f_idx) };
         let ps: u8 = cs.place_state[pid];
         let miss_err: u8 = match ps == PSTATE_MOVED || ps == PSTATE_PARTIAL { true -> CHK_USE_AFTER_MOVE, _ -> CHK_UNINIT_READ };
         let erased: bool = idx < 1024 && (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
@@ -2520,8 +2539,8 @@ machine check_field_write_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR,
         let base: u64 = place_slot(ir, pid);
         let fc: u64 = p.field_count;
         let pbty: u16 = match p.type_id > |fir|::TY_QUAL_BASE { true -> |fir|::strip_domains(prog, p.type_id), _ -> p.type_id };
-        let real_fc: u64 = match fc == 1 && |fir|::is_data_type(pbty) { true -> data_rec_leaf_count(prog, pbty, 0), _ -> fc };
-        let collapsed_1: bool = fc == 1 && real_fc > 1;
+        let real_fc: u64 = match |fir|::is_data_type(pbty) { true -> data_rec_leaf_count(prog, pbty, 0), _ -> fc };
+        let collapsed_1: bool = real_fc > fc;
         let eff_fc: u64 = match collapsed_1 { true -> real_fc, _ -> fc };
         transition {
             !check_rw_access_policy(prog, ir.decl_id, ir.places[pid].type_id, false, true) -> reject(cs, CHK_ACCESS_POLICY_DENIED, idx, ins.src_tok),
@@ -2534,9 +2553,10 @@ machine check_field_write_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR,
     }
     machine check_mut_large(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, pid: u64, f_idx: u64, base: u64, vid: u64, collapsed_1: bool, cs: @mutable CheckState) -> bool
     requires pid < 128, base < 128, vid < 1024 terminates? {
-        let mask: u64 = match collapsed_1 { true -> 1u64, _ -> field_span_mask(prog, ins.type_id, f_idx) };
+        let mask: u64 = field_span_mask(prog, ins.type_id, f_idx);
         let ps: u8 = cs.place_state[pid];
-        let is_init_write: bool = ((cs.place_init_mask[pid] & mask) == 0 || f_idx >= 63) && ps == PSTATE_UNINIT;
+        let is_init_write: bool = ((cs.place_init_mask[pid] & mask) == 0 || f_idx >= 63)
+            && (ps == PSTATE_UNINIT || (collapsed_1 && ir.places[pid].kind != |fir|::PLACE_PARAM));
         let allowed: bool = is_init_write || ir.places[pid].mutable_flag == 1;
         transition {
             cs.loan_count > 0 && has_loan_conflict(cs, pid, mask, true) -> reject(cs, CHK_BORROW_CONFLICT, idx, ins.src_tok),
@@ -6946,8 +6966,11 @@ machine check_index_read_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, 
     requires dst < 1024, pid < 128 terminates? {
         let ok: bool = set_val_bounds(dst, carrier_min_p(prog, eff_ty), carrier_max_sm_p(prog, eff_ty), cs);
         let cnt: u64 = cs.elem_cnt as u64;
-        match ok && idx_pid > 0 && idx_pid < 128 && cnt < 4 {
-            true -> record_elem(dst, pid, idx_pid, cnt, cs),
+        match ok && idx_pid > 0 && idx_pid < 128 {
+            true -> match cnt < 4 {
+                true -> record_elem(dst, pid, idx_pid, cnt, cs),
+                _ -> evict_and_record_elem(dst, pid, idx_pid, cs)
+            },
             _ -> {}
         };
         ok
@@ -6958,6 +6981,16 @@ machine check_index_read_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, 
         cs.elem_idx[cnt] = idx_pid as u8;
         cs.elem_val[cnt] = dst as u16;
         cs.elem_cnt = (cnt + 1) as u8;
+    }
+    machine evict_and_record_elem(dst: u64, pid: u64, idx_pid: u64, cs: @mutable CheckState)
+    requires dst < 1024, pid < 128, idx_pid < 128 terminates? {
+        cs.elem_arr[0] = cs.elem_arr[1]; cs.elem_idx[0] = cs.elem_idx[1]; cs.elem_val[0] = cs.elem_val[1];
+        cs.elem_arr[1] = cs.elem_arr[2]; cs.elem_idx[1] = cs.elem_idx[2]; cs.elem_val[1] = cs.elem_val[2];
+        cs.elem_arr[2] = cs.elem_arr[3]; cs.elem_idx[2] = cs.elem_idx[3]; cs.elem_val[2] = cs.elem_val[3];
+        cs.elem_arr[3] = pid as u8;
+        cs.elem_idx[3] = idx_pid as u8;
+        cs.elem_val[3] = dst as u16;
+        cs.elem_cnt = 4;
     }
 }
 
@@ -8678,7 +8711,20 @@ machine val_read_place(ir: @|fir|::FlatIR, vid: u64) -> u64 terminates? {
     }
     machine read_arg(ir: @|fir|::FlatIR, di: u64) -> u64
     requires di < 1024 terminates? {
-        match ir.insts[di].op == |fir|::OP_READ { true -> ir.insts[di].arg0, _ -> 0 }
+        let ins: |fir|::Inst = ir.insts[di];
+        transition {
+            ins.op == |fir|::OP_READ -> ins.arg0,
+            ins.op == |fir|::OP_CAST && ins.arg0 > 0 && ins.arg0 < 1024 -> read_cast_arg(ir, ins.arg0),
+            _ -> 0
+        }
+    }
+    machine read_cast_arg(ir: @|fir|::FlatIR, vid: u64) -> u64
+    requires vid < 1024 terminates? {
+        let di: u64 = ir.vals[vid].def_inst;
+        transition di > 0 && di <= ir.inst_count && di < 1024 {
+            true -> match ir.insts[di].op == |fir|::OP_READ { true -> ir.insts[di].arg0, _ -> 0 },
+            _ -> 0
+        }
     }
 }
 

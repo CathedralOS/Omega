@@ -42,7 +42,7 @@ machine exercise(main: @mutable Main) blocks? reaches |process_authority|::Stand
         transition combined == 78 { true -> done(), _ -> bad() }
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

@@ -26,7 +26,19 @@ pub(in super::super) enum Stored {
         identity: usize,
         value: Rc<Self>,
     },
+    /// Immutable backing for a byte literal. Subviews share the same allocation.
+    LiteralBytes(Rc<[u8]>),
     Reference(Location),
+    View {
+        backing: Location,
+        start: u64,
+        end: u64,
+    },
+    Ready {
+        worker: terminal_psi::TerminalPreparedActivationEntry,
+        argument: Location,
+        retained: Location,
+    },
     /// A result returned by a checked lock constructor. Within an order
     /// summary its selected cleanup consumes this exact acquisition.
     Guard(usize),
@@ -70,6 +82,7 @@ impl ScalarWitness {
 #[derive(Clone)]
 pub(in super::super) struct Aggregate {
     tags: Vec<StructuralCaseId>,
+    step_alternative: Option<usize>,
     fill: FieldDefault,
     /// Fresh allocation of the operation result whose tag describes a storage effect.
     observation: Option<Rc<CaseEffect>>,
@@ -145,10 +158,26 @@ impl Stored {
     pub(in super::super) fn variant(case: StructuralCaseId) -> Self {
         Self::Aggregate(Rc::new(Aggregate {
             tags: vec![case],
+            step_alternative: None,
             fill: FieldDefault::Unknown,
             observation: None,
             fields: Vec::new(),
         }))
+    }
+
+    pub(super) fn step_variant(case: StructuralCaseId, alternative: usize) -> Self {
+        let mut result = Self::variant(case);
+        if let Self::Aggregate(data) = &mut result {
+            Rc::make_mut(data).step_alternative = Some(alternative);
+        }
+        result
+    }
+
+    pub(super) fn step_alternative(&self) -> Option<usize> {
+        match self {
+            Self::Aggregate(data) => data.step_alternative,
+            _ => None,
+        }
     }
 
     pub(super) fn attach_observation(&mut self, effect: Rc<CaseEffect>) {
@@ -183,6 +212,7 @@ impl Stored {
             Self::Aggregate(aggregate) => aggregate.clone(),
             _ => Rc::new(Aggregate {
                 tags: Vec::new(),
+                step_alternative: None,
                 fill: self.fill(),
                 observation: None,
                 fields: Vec::new(),
@@ -206,24 +236,12 @@ impl Stored {
     pub(super) fn field(&self, key: &Segment) -> &Self {
         match self {
             Self::Uniform(_) => self,
-            Self::Aggregate(record) => {
-                let exact = |key: &Segment| {
-                    record
-                        .fields
-                        .iter()
-                        .find(|(field, _)| field == key)
-                        .map(|(_, value)| value)
-                };
-                exact(key)
-                    .or_else(|| {
-                        if matches!(key, Segment::FixedIndex(_)) {
-                            exact(&Segment::AllElements)
-                        } else {
-                            None
-                        }
-                    })
-                    .unwrap_or(record.fill.contents())
-            }
+            Self::Aggregate(record) => record
+                .fields
+                .iter()
+                .find(|(field, _)| field == key)
+                .map(|(_, value)| value)
+                .unwrap_or_else(|| record.default_for(key)),
             _ => self.fill().contents(),
         }
     }
@@ -233,6 +251,7 @@ impl Stored {
         if !matches!(self, Self::Aggregate(_)) {
             *self = Self::Aggregate(Rc::new(Aggregate {
                 tags: Vec::new(),
+                step_alternative: None,
                 fill: self.fill(),
                 observation: None,
                 fields: Vec::new(),
@@ -246,16 +265,7 @@ impl Stored {
             Some(index) => index,
             None => {
                 let index = record.fields.len();
-                let initial = if matches!(key, Segment::FixedIndex(_)) {
-                    record
-                        .fields
-                        .iter()
-                        .find(|(id, _)| *id == Segment::AllElements)
-                        .map(|(_, value)| value)
-                } else {
-                    None
-                };
-                let value = initial.unwrap_or(record.fill.contents()).clone();
+                let value = record.default_for(key).clone();
                 record.fields.push((key.clone(), value));
                 index
             }
@@ -300,7 +310,49 @@ impl Stored {
                 *self = left.join(*right).contents().clone();
             }
             (Self::Scalar(a), Self::Scalar(b)) if a == b => {}
+            (Self::LiteralBytes(a), Self::LiteralBytes(b)) if Rc::ptr_eq(a, b) || a == b => {}
+            (
+                Self::View {
+                    backing,
+                    start,
+                    end,
+                },
+                Self::View {
+                    backing: incoming,
+                    start: left,
+                    end: right,
+                },
+            ) if start == left && end == right => {
+                let mut joined = backing.clone();
+                borrow(&mut joined, incoming);
+                *self = Self::View {
+                    backing: joined,
+                    start: *start,
+                    end: *end,
+                };
+            }
             (Self::Guard(a), Self::Guard(b)) if a == b => {}
+            (
+                Self::Ready {
+                    worker,
+                    argument,
+                    retained,
+                },
+                Self::Ready {
+                    worker: right,
+                    argument: other_arg,
+                    retained: other_stack,
+                },
+            ) if worker == right => {
+                let (mut argument, mut retained) = (argument.clone(), retained.clone());
+                borrow(&mut argument, other_arg);
+                borrow(&mut retained, other_stack);
+                *self = Self::Ready {
+                    worker: *worker,
+                    argument,
+                    retained,
+                };
+            }
             (Self::Reference(a), Self::Reference(b)) => {
                 let mut home = a.clone();
                 borrow(&mut home, b);
@@ -326,6 +378,9 @@ impl Stored {
                 }
                 let mut result = Self::Aggregate(Rc::new(Aggregate {
                     tags,
+                    step_alternative: self
+                        .step_alternative()
+                        .filter(|id| Some(*id) == other.step_alternative()),
                     fill: self.fill().join(other.fill()),
                     observation: self
                         .observation()

@@ -7,6 +7,7 @@ use crate::source_state::reflection::{
     ParameterReferenceDescription, SchemaNode, SchemaNodeHandle, SchemaQueryAuthority, SchemaShape,
     SemanticSchemaGraph, TypeParameterDescription,
 };
+use crate::source_state::type_identity::LifetimeParameterIdentity;
 use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
 use symbols::{SymbolHandle, SymbolKind};
 
@@ -191,6 +192,7 @@ impl DescriptionAuthor<'_> {
             .map(|reference| {
                 let data = typed
                     .data_application_definition(reference)
+                    .or_else(|| typed.closed_data_definition(reference))
                     .ok_or("a Product member query lost its prepared owner application")?;
                 Ok((
                     reference,
@@ -450,7 +452,13 @@ fn selected_member_schema(
             .ok_or_else(|| String::from("a member query has no unique declaring data"))?,
     };
     if data.generic_instance.is_none()
-        && (!typed.data_type_parameters(data).is_empty() || !data.lifetime_parameters.is_empty())
+        && (!typed.data_type_parameters(data).is_empty()
+            || (!data.lifetime_parameters.is_empty()
+                && !supplier.as_ref().is_some_and(|(reference, _)| matches!(
+                    typed.type_reference_node(*reference),
+                    TypeReferenceNode::Generic { base_symbol, lifetime_arguments, .. }
+                        if *base_symbol == owner && lifetime_arguments.len() == data.lifetime_parameters.len()
+                ))))
     {
         return Err(String::from(
             "a member query requires its complete owner application",
@@ -994,6 +1002,17 @@ pub fn schema_type_identity(
     reference: TypeReferenceHandle,
     declaration: SymbolHandle,
 ) -> Result<String, String> {
+    schema_type_identity_with_lifetimes(typed, reference, declaration, &[])
+}
+
+type SchemaLifetimeBinding = (LifetimeParameterIdentity, LifetimeParameterIdentity);
+
+fn schema_type_identity_with_lifetimes(
+    typed: &TypedTrees,
+    reference: TypeReferenceHandle,
+    declaration: SymbolHandle,
+    lifetimes: &[SchemaLifetimeBinding],
+) -> Result<String, String> {
     if !typed
         .type_reference_table
         .contains_type_reference(reference)
@@ -1012,27 +1031,32 @@ pub fn schema_type_identity(
         owner,
         owner,
         &[],
-        &[],
+        lifetimes,
     )
     .and_then(|identity| typed.type_identity_text(identity))
     .filter(|identity| !identity.is_empty())
     .ok_or_else(|| "a schema type has no complete owned identity".into())
 }
 
+#[derive(Clone, Copy)]
+struct FieldSchemaScope<'a> {
+    owner: &'a str,
+    application: Option<&'a str>,
+    lifetimes: &'a [SchemaLifetimeBinding],
+}
+
 fn nominal_expectations(
     typed: &TypedTrees,
     type_reference: TypeReferenceHandle,
     argument_owner: SymbolHandle,
-    root_owner_identity: &str,
-    root_application_identity: Option<&str>,
+    scope: FieldSchemaScope<'_>,
 ) -> Result<Vec<NominalExpectation>, String> {
     let mut found = Vec::new();
     collect_nominal_expectations(
         typed,
         type_reference,
         argument_owner,
-        root_owner_identity,
-        root_application_identity,
+        scope,
         &[],
         &mut Vec::new(),
         &mut found,
@@ -1114,8 +1138,7 @@ fn collect_nominal_expectations(
     typed: &TypedTrees,
     type_reference: TypeReferenceHandle,
     argument_owner: SymbolHandle,
-    root_owner_identity: &str,
-    root_application_identity: Option<&str>,
+    scope: FieldSchemaScope<'_>,
     bound: &[SymbolHandle],
     active_contracts: &mut Vec<crate::source_state::callable_values::RuntimeCallableContractHandle>,
     found: &mut Vec<NominalExpectation>,
@@ -1134,9 +1157,14 @@ fn collect_nominal_expectations(
                 typed.package_qualified_type_identity_text(application)
             )
         })?;
-        let application_identity = schema_type_identity(typed, application, argument_owner)?;
-        let is_self_edge = owner_identity == root_owner_identity
-            && match root_application_identity {
+        let application_identity = schema_type_identity_with_lifetimes(
+            typed,
+            application,
+            argument_owner,
+            scope.lifetimes,
+        )?;
+        let is_self_edge = owner_identity == scope.owner
+            && match scope.application {
                 Some(root_application) => application_identity == root_application,
                 None => bare_named,
             };
@@ -1191,8 +1219,7 @@ fn collect_nominal_expectations(
                     typed,
                     reference,
                     argument_owner,
-                    root_owner_identity,
-                    root_application_identity,
+                    scope,
                     &own_bound,
                     active_contracts,
                     found,
@@ -1227,8 +1254,7 @@ fn collect_nominal_expectations(
                     typed,
                     *argument,
                     argument_owner,
-                    root_owner_identity,
-                    root_application_identity,
+                    scope,
                     bound,
                     active_contracts,
                     found,
@@ -1240,8 +1266,7 @@ fn collect_nominal_expectations(
                 typed,
                 *base_type,
                 argument_owner,
-                root_owner_identity,
-                root_application_identity,
+                scope,
                 bound,
                 active_contracts,
                 found,
@@ -1252,8 +1277,7 @@ fn collect_nominal_expectations(
                 typed,
                 *referee,
                 argument_owner,
-                root_owner_identity,
-                root_application_identity,
+                scope,
                 bound,
                 active_contracts,
                 found,
@@ -1265,8 +1289,7 @@ fn collect_nominal_expectations(
                 typed,
                 *element_type,
                 argument_owner,
-                root_owner_identity,
-                root_application_identity,
+                scope,
                 bound,
                 active_contracts,
                 found,
@@ -1285,18 +1308,32 @@ pub fn describe_field(
     owner_case: SchemaNodeHandle,
     root_application_identity: Option<&str>,
 ) -> Result<(FieldDescription, Vec<NominalExpectation>), String> {
+    describe_field_in_scope(
+        typed,
+        field,
+        declaration_position,
+        owner_case,
+        FieldSchemaScope {
+            owner: owner_identity,
+            application: root_application_identity,
+            lifetimes: &[],
+        },
+    )
+}
+
+fn describe_field_in_scope(
+    typed: &TypedTrees,
+    field: &DataField,
+    declaration_position: u32,
+    owner_case: SchemaNodeHandle,
+    scope: FieldSchemaScope<'_>,
+) -> Result<(FieldDescription, Vec<NominalExpectation>), String> {
     let member_identity = if field.symbol.is_valid() {
         exact_symbol_identity(typed, field.symbol)?.0
     } else {
-        format!("{owner_identity}::{}", field.name.as_str())
+        format!("{}::{}", scope.owner, field.name.as_str())
     };
-    let expectations = nominal_expectations(
-        typed,
-        field.type_reference,
-        field.symbol,
-        owner_identity,
-        root_application_identity,
-    )?;
+    let expectations = nominal_expectations(typed, field.type_reference, field.symbol, scope)?;
     Ok((
         FieldDescription {
             member_identity,
@@ -1304,7 +1341,12 @@ pub fn describe_field(
             declaration_position,
             stable_number: field.identity,
             erased: field.relevance.is_erased(),
-            qualified_type: schema_type_identity(typed, field.type_reference, field.symbol)?,
+            qualified_type: schema_type_identity_with_lifetimes(
+                typed,
+                field.type_reference,
+                field.symbol,
+                scope.lifetimes,
+            )?,
             nominal_references: Vec::new(),
             owner_case,
         },
@@ -1596,6 +1638,30 @@ fn construct_data_schema_graph(
             handle
         })
         .collect();
+    let mut lifetimes = Vec::new();
+    if let Some(reference) = reference.or(data.generic_instance) {
+        for (ordinal, &actual) in typed
+            .type_reference_table
+            .operand_lifetimes(reference)
+            .iter()
+            .enumerate()
+        {
+            if actual.declaration.is_valid() {
+                lifetimes.push((
+                    LifetimeParameterIdentity {
+                        declaration: data.symbol,
+                        ordinal,
+                    },
+                    actual,
+                ));
+            }
+        }
+    }
+    let scope = FieldSchemaScope {
+        owner: &owner_identity,
+        application: application_identity.as_deref(),
+        lifetimes: &lifetimes,
+    };
     let mut member_handles = Vec::new();
     for (position, member) in typed.data_members(data).iter().enumerate() {
         match member {
@@ -1603,10 +1669,9 @@ fn construct_data_schema_graph(
                 let handle = push_field_node(
                     typed,
                     field,
-                    &owner_identity,
                     position as u32,
                     SchemaNodeHandle::INVALID,
-                    application_identity.as_deref(),
+                    scope,
                     root,
                     &mut interned,
                     &mut nodes,
@@ -1624,10 +1689,9 @@ fn construct_data_schema_graph(
                     payload_handles.push(push_field_node(
                         typed,
                         payload_field,
-                        &owner_identity,
                         payload_position as u32,
                         case_handle,
-                        application_identity.as_deref(),
+                        scope,
                         root,
                         &mut interned,
                         &mut nodes,
@@ -1695,22 +1759,15 @@ fn construct_data_schema_graph(
 fn push_field_node(
     typed: &TypedTrees,
     field: &DataField,
-    owner_identity: &str,
     declaration_position: u32,
     owner_case: SchemaNodeHandle,
-    root_application_identity: Option<&str>,
+    scope: FieldSchemaScope<'_>,
     root: SchemaNodeHandle,
     interned: &mut Vec<(String, String, SchemaNodeHandle)>,
     nodes: &mut Vec<SchemaNode>,
 ) -> Result<SchemaNodeHandle, String> {
-    let (mut description, expectations) = describe_field(
-        typed,
-        field,
-        owner_identity,
-        declaration_position,
-        owner_case,
-        root_application_identity,
-    )?;
+    let (mut description, expectations) =
+        describe_field_in_scope(typed, field, declaration_position, owner_case, scope)?;
     description.nominal_references = expectations
         .iter()
         .map(|expectation| intern_reference(expectation, root, interned, nodes))

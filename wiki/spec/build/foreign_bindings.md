@@ -193,6 +193,16 @@ binding description supplies none of those facts. Firmware-entry adapters may
 establish the declared entry environment; table dispatch does not recognize
 UEFI type names or give operation names special lifecycle effects.
 
+An admitted physical entry, handoff or foreign export contract may establish
+provenance for the table borrowed on that invocation. The platform or foreign
+caller supplies a live table with the agreed layout and guarantees that the
+selected field implements the named boundary requirement under its calling
+plan and behavior contract. Omega may rely on that guarantee when checking
+a call through the borrow, including when a helper forwards it. The guarantee
+follows the supplied table for the duration of its loan. An independent table
+with the same type, layout or address bits needs its own justification. Each
+call still requires the operation’s declared reach and resource authority.
+
 Resolve the formal and field once and retain their exact identities and the
 normalized argument correspondence before ABI placement. Provider planning,
 native realization, package/artifact validation and supported interpreter routes
@@ -471,7 +481,10 @@ obligations. Because a foreign host invokes the export without an Omega caller,
 the boundary must not unwind an Omega crash into foreign frames (`crashes none`
 or an explicit boundary abort policy), must establish canonical floating
 control state on entry, and must treat host-supplied pointer arguments under
-[foreign-storage custody](foreign_storage.md).
+[foreign-storage custody](foreign_storage.md). An export that guarantees a callable
+in a borrowed table specifies in its admitted inbound contract which field
+implements which boundary requirement. The foreign caller must supply a table
+that satisfies that contract. [Function-table bindings](#function-table-bindings)
 
 Exported immutable data uses an ordinary immutable `CLayout<T>` or
 `LayoutStorage<T, Policy>` declaration ([layout plans](../layouts/plans.md#representation-applications)),

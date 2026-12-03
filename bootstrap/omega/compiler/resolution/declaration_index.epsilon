@@ -3,9 +3,9 @@
 // source inventory and uses the ordinary scan while this index is inactive.
 data OmegaDeclarationIndex {
     active: i32;
-    heads: [i32; 1024];
-    links: [i32; 16384];
-    used: [i32; 1024];
+    heads: [i32; 1280];
+    links: [i32; 20480];
+    used: [i32; 1280];
     used_count: i32;
 }
 
@@ -15,6 +15,7 @@ machine omega_indexed_declaration_group(kind: OmegaDeclarationKind) -> i32 {
         OmegaDeclarationKind::Data -> return 1
         OmegaDeclarationKind::Service -> return 2
         OmegaDeclarationKind::Const -> return 3
+        OmegaDeclarationKind::Alias -> return 4
         _ -> return -1
     }
 }
@@ -51,6 +52,7 @@ machine OmegaScalarCompiler::index_product_declarations(@mutable self, source: @
             1 -> rows(number, OmegaDeclarationKind::Data, self.parser.data_count)
             2 -> rows(number, OmegaDeclarationKind::Service, self.parser.boundary_trait_count)
             3 -> rows(number, OmegaDeclarationKind::Const, self.parser.const_count)
+            4 -> rows(number, OmegaDeclarationKind::Alias, self.parser.type_alias_count)
             _ -> ready()
         }
     }
