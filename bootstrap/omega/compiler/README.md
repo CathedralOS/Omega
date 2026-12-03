@@ -125,10 +125,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,526,910 bytes with SHA-256
-`fdb4e2d6994179930678a8063c4ec06462ff21d394bf6287fce30f5b615e00d1`.
+The manifest materializes 1,531,368 bytes with SHA-256
+`31c2134a064097eabca78c8af9f9bfcc6001047a0ea1a52d81d17f06d5b98743`.
 The manifest itself is 3,249 bytes, SHA-256
-`8c453b8af225bd5f73f1144f2f49f20c17e347e2a9231d04e144efac265d13ec`;
+`c2d930174e4b9fafe221135d8f1923626efd44d0ae2e2d98aca643f3e321f220`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -170,6 +170,13 @@ The declaration directory retains names, visibility, owner files and disjoint
 ranges for data declarations, fields, sum cases, payloads, machines, states
 and parameters. Up to 16,384 state labels can span a construction request.
 Each file still parses at most 4,096 states.
+
+When the pooled syntax arena fills, the directory can retain each file's
+leading imports. Reloading a file restores their syntax rows and resumes
+parsing after the last retained semicolon. The ordinary resolver checks the
+whole file, including aliases on either side of that point. The cache holds
+up to 8,192 imports and 32,768 member spans across the request. Once it fills,
+the parser reads the remaining source on each visit.
 The parser admits at most 16,384 parameters in one file. A multi-file request
 can exceed that total. Machine roots keep permanent argument slots across
 files, and nested machines reuse the remaining slots while their file is

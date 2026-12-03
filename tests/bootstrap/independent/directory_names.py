@@ -384,6 +384,15 @@ def construction_unit_cases(encode):
     data, _, _, _ = encode(packages, dependency, sources, 0, b"main", paths=paths)
     yield "imports-fit-one-unit-at-a-time", data, 42
 
+    # A declaration ends the retained prefix. An import in the reparsed
+    # suffix still shares its file's alias scope with the first import.
+    declaration = b"machine main()->u8{42}"
+    first = imports[0] + declaration
+    duplicate = first + imports[0] + b"".join(imports[2:32])
+    data, _, _, rows = encode(packages, dependency, [(0, duplicate), *sources[1:]],
+                              0, b"main", paths=paths)
+    yield "duplicate-alias-after-declaration", data, struct.pack("<BII", 0, 1, rows[0][1] + len(first))
+
     combined = b"".join(imports)
     sources = [(0, combined + b"machine main()->u8{42}"), (1, provider)]
     data, _, _, rows = encode(packages, dependency, sources, 0, b"main", paths=["main.omg", "answer.omg"])
