@@ -116,7 +116,27 @@ def main():
         forwarded = released.replace("machine main()", "\n".join([*helpers, "machine main()"]))
         forwarded = forwarded.replace("acquire(@flag);", f"{callee}(@flag);")
         check(rust, omega, directory, forwarded, False)
+        run_single_worker(rust, omega, directory)
         check(rust, omega, directory, forwarded.replace(release, ""), True)
+
+        # Observe the old and new flag values and the neighboring cell so an
+        # interpreter that skips the atomic operations cannot pass on exit alone.
+        expect = """machine expect(actual: u32, wanted: u32) crashes? Trap {
+    transition actual == wanted { true -> done(), _ -> failed() }
+    machine done() {}
+    machine failed() crashes Trap { crash Trap; }
+}"""
+        observed = released.replace("held: AtomicU32;", "held: AtomicU32; neighbor: AtomicU32;")
+        observed = observed.replace("machine main() terminates? {", f"{expect}\n\nmachine main() terminates? crashes? Trap {{")
+        observed = observed.replace("let mutable flag: Flag;", "let mutable flag: Flag;\n    flag.neighbor.store(11, Publish);")
+        observed = observed.replace(release, """let prior: u32 = flag.held.swap(0, ReceivePublish);
+    expect(prior, 1);
+    let current: u32 = flag.held.load(Receive);
+    expect(current, 0);
+    let neighbor: u32 = flag.neighbor.load(Receive);
+    expect(neighbor, 11);""")
+        check(rust, omega, directory, observed, False)
+        run_single_worker(rust, omega, directory)
 
 
 if __name__ == "__main__":
