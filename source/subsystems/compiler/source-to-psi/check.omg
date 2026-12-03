@@ -277,6 +277,9 @@ data NllUses {
 // (slot 0 = branch scratch, slots 1..=15 = active pending blocks across up to 255 CFG blocks)
 // keeps CfgStates ~340 KiB so Windows worker threads stay well under stack limits.
 data CfgStates {
+    // Later lock checks use the same branch facts as the ordinary checker.
+    // Bit 0 rules out the true edge and bit 1 rules out the false edge.
+    dead_branch_edges: [u8; 256];
     block_slot: [u8; 256];          // blk_id -> 0 (unreached) or active pool slot 1..=15
     slot_used: [u8; 16];            // 1 iff pool slot s (1..=15) is assigned to a pending future block
     place_flags: [u8; 2048];        // slot * 128 + p (bit0=live, bit1=lo_neg, bit2=hi_neg, bits4..5=place_state)
@@ -10277,31 +10280,34 @@ requires blk_id < 256 terminates? {
             _ -> true
         }
     }
-    machine do_branch(ir: @|fir|::FlatIR, blk_id: u64, br: BlockOutcome, cs: @mutable CheckState) -> bool terminates? {
+    machine do_branch(ir: @|fir|::FlatIR, blk_id: u64, br: BlockOutcome, cs: @mutable CheckState) -> bool
+    requires blk_id < 256 terminates? {
         let t_ok: bool = br.true_blk > blk_id && br.true_blk <= ir.block_count && br.true_blk < 128;
         let f_ok: bool = br.false_blk > blk_id && br.false_blk <= ir.block_count && br.false_blk < 128;
         transition t_ok && f_ok {
-            true -> commit_branch(ir, br.cond_val, br.true_blk, br.false_blk, cs),
+            true -> commit_branch(ir, blk_id, br.cond_val, br.true_blk, br.false_blk, cs),
             _ -> reject(cs, CHK_BAD_IR, 0, 0)
         }
     }
-    machine commit_branch(ir: @|fir|::FlatIR, cond_v: u64, t_blk: u64, f_blk: u64, cs: @mutable CheckState) -> bool
-    requires t_blk < 128, f_blk < 128 terminates? {
+    machine commit_branch(ir: @|fir|::FlatIR, blk_id: u64, cond_v: u64, t_blk: u64, f_blk: u64, cs: @mutable CheckState) -> bool
+    requires blk_id < 256, t_blk < 128, f_blk < 128 terminates? {
         // Save pre-branch state into unused slot 0 of cs.cfg instead of stack-allocating a 25 KiB CheckState copy.
         let saved_dead: u8 = cs.blk_dead;
         store_cfg_state(ir, 0, cs);
         tighten_branch(ir, cond_v, true, cs);
+        cs.cfg.dead_branch_edges[blk_id] = cs.blk_dead;
         let ok_t: bool = commit_jump(ir, t_blk, cs);
         transition ok_t {
-            true -> commit_false(ir, cond_v, f_blk, saved_dead, cs),
+            true -> commit_false(ir, blk_id, cond_v, f_blk, saved_dead, cs),
             _ -> false
         }
     }
-    machine commit_false(ir: @|fir|::FlatIR, cond_v: u64, f_blk: u64, saved_dead: u8, cs: @mutable CheckState) -> bool
-    requires f_blk < 128 terminates? {
+    machine commit_false(ir: @|fir|::FlatIR, blk_id: u64, cond_v: u64, f_blk: u64, saved_dead: u8, cs: @mutable CheckState) -> bool
+    requires blk_id < 256, f_blk < 128 terminates? {
         load_cfg_state(ir, 0, cs);
         cs.blk_dead = saved_dead;
         tighten_branch(ir, cond_v, false, cs);
+        match cs.blk_dead != 0 { true -> { cs.cfg.dead_branch_edges[blk_id] = cs.cfg.dead_branch_edges[blk_id] | 2; }, _ -> {} };
         commit_jump(ir, f_blk, cs)
     }
 }
@@ -10325,6 +10331,7 @@ machine run_cfg_blocks(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, uses: @
     machine clr_one(cs: @mutable CheckState, b: u64, lim: u64)
     requires b < 256 terminates? {
         cs.cfg.block_slot[b] = 0;
+        cs.cfg.dead_branch_edges[b] = 0;
         transition { _ -> clear_block_slots(cs, b + 1, lim) }
     }
 
@@ -11056,7 +11063,7 @@ requires blk < 128 terminates? {
             174 -> do_callback(ir, g, blk, idx, end_i, ins, held, try_val, try_bit, try_lid, try_rank, cs),
             175 -> do_irq_use(ir, g, blk, idx, end_i, ins, held, try_val, try_bit, try_lid, try_rank, cs),
             176 -> do_try_lock(ir, g, blk, idx, end_i, ins, held, cs),
-            11  -> finish_br(g, blk, ins.arg0, ins.arg1, ins.imm, held, try_val, try_bit, try_lid, try_rank),
+            11  -> finish_br(g, blk, cs.cfg.dead_branch_edges[blk], ins.arg0, ins.arg1, ins.imm, held, try_val, try_bit, try_lid, try_rank),
             12  -> finish_jmp(g, blk, ins.arg0, held),
             _   -> walk_i(ir, g, blk, idx + 1, end_i, held, try_val, try_bit, try_lid, try_rank, cs)
         }
@@ -11206,16 +11213,16 @@ requires blk < 128 terminates? {
         walk_i(ir, g, blk, idx + 1, end_i, held, try_val, try_bit, try_lid, try_rank, cs)
     }
 
-    machine finish_br(g: @mutable |arena|::DeadlockGraph, blk: u64, cond: u64, t_blk: u64, f_blk: u64, held: u16, try_val: u64, try_bit: u16, try_lid: u64, try_rank: u64) -> DlScanRes
+    machine finish_br(g: @mutable |arena|::DeadlockGraph, blk: u64, dead_edges: u8, cond: u64, t_blk: u64, f_blk: u64, held: u16, try_val: u64, try_bit: u16, try_lid: u64, try_rank: u64) -> DlScanRes
     requires blk < 128 terminates? {
-        let is_try_br: bool = try_val > 0 && cond == try_val;
+        let is_try_br: bool = (dead_edges & 1) == 0 && try_val > 0 && cond == try_val;
         let t_held: u16 = match is_try_br { true -> held | try_bit, _ -> held };
         match is_try_br && try_lid >= 1 && try_lid <= 15 && (held & try_bit) == 0 {
             true -> set_held_rank(g, try_lid, try_rank),
             _ -> {}
         };
-        let c1: bool = dl_prop_succ(g, t_blk, t_held);
-        let c2: bool = dl_prop_succ(g, f_blk, held);
+        let c1: bool = (dead_edges & 1) == 0 && dl_prop_succ(g, t_blk, t_held);
+        let c2: bool = (dead_edges & 2) == 0 && dl_prop_succ(g, f_blk, held);
         finish_blk(g, blk, held, c1 || c2)
     }
 
@@ -11334,7 +11341,7 @@ public machine verify_deadlock_graph(prog: @mutable |arena|::ProgramArena, cs: @
     }
 }
 
-public machine check_deadlock_soundness(prog: @mutable |arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @mutable CheckState) -> bool terminates? {
+machine check_deadlock_soundness(prog: @mutable |arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @mutable CheckState) -> bool terminates? {
     transition ir.has_sync_ops == 0 {
         true -> true,
         _ -> run_dl(prog, ir, cs)
