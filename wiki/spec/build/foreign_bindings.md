@@ -481,8 +481,8 @@ obligations. Because a foreign host invokes the export without an Omega caller,
 the boundary must not unwind an Omega crash into foreign frames (`crashes none`
 or an explicit boundary abort policy), must establish canonical floating
 control state on entry, and must treat host-supplied pointer arguments under
-[foreign-storage custody](foreign_storage.md). When a parameter borrows a
-function table, the export’s admitted inbound contract specifies which field
+[foreign-storage custody](foreign_storage.md). An export that guarantees a callable
+in a borrowed table specifies in its admitted inbound contract which field
 implements which boundary requirement. The foreign caller must supply a table
 that satisfies that contract. [Function-table bindings](#function-table-bindings)
 
