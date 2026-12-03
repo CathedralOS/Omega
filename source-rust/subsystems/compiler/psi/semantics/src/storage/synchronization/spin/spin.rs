@@ -283,7 +283,8 @@ fn bind<K: Ord, V: Eq>(bindings: &mut Facts<K, V>, key: K, value: V) -> Option<(
     Some(())
 }
 
-/// Only a checked empty unit entry can disappear from a wait predicate.
+/// Scalar arguments are already evaluated. Lending an argument to a checked
+/// empty body leaves the observed cell unchanged when the call returns.
 fn inert_unit_call(module: &TerminalModule, operation: &Operation) -> bool {
     let Some(call) = operation.declared_invocation() else {
         return false;
@@ -296,8 +297,12 @@ fn inert_unit_call(module: &TerminalModule, operation: &Operation) -> bool {
         return false;
     }
     if let TargetMachineCallable::Machine(callee) = call.callee
-        && call.structural_arguments.is_empty()
-        && call.arguments.is_empty()
+        && call.structural_arguments.iter().all(|argument| {
+            matches!(
+                argument.access,
+                terminal_psi::reading_borrow_pair_pattern!()
+            )
+        })
         && let Some(callee) = module.machine(callee)
         && let Some(entry) = callee.block(&callee.entry)
         && entry.operations.is_empty()

@@ -239,9 +239,13 @@ machine returns_directly(b: @Bodies, did: u64, pc: u64, fuel: u64) -> bool termi
     requires fuel > 0, pc < 2048 terminates? {
         transition {
             op.op == |fir|::OP_RETURN -> true,
-            op.op == |fir|::OP_NOP -> returns_directly(b, did, pc + 1, fuel - 1),
             op.op == |fir|::OP_JUMP -> returns_directly(b, did, op.arg0, fuel - 1),
-            op.op == |fir|::OP_CALL && op.imm == 0 && op.arg0 < 512 && b.entry[op.arg0] > 0 && b.entry[op.arg0] < 2048 && b.code[b.entry[op.arg0]].op == |fir|::OP_RETURN -> returns_directly(b, did, pc + 1, fuel - 1),
+            // Computing a scalar or reading an argument for the success helper
+            // cannot change the flag or prevent that helper from returning.
+            op.op == |fir|::OP_NOP || op.op == |fir|::OP_CONST_INT || op.op == |fir|::OP_READ -> returns_directly(b, did, pc + 1, fuel - 1),
+            op.op == |fir|::OP_CALL && op.type_id == |fir|::TY_UNIT && op.arg0 > 0 && op.arg0 < 512 && op.imm == b.params[op.arg0]
+                && b.entry[op.arg0] > 0 && b.entry[op.arg0] < 2048 && b.code[b.entry[op.arg0]].op == |fir|::OP_RETURN
+                && b.code[b.entry[op.arg0]].arg0 == 0 -> returns_directly(b, did, pc + 1, fuel - 1),
             _ -> false
         }
     }
