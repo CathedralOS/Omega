@@ -84,10 +84,11 @@ fn load_segments_start_on_their_own_64_kib_page_for_every_elf_target() {
         let text_end = field(text_header + 16) + field(text_header + 32);
         let (data_offset, data_address) = (field(data_header + 8), field(data_header + 16));
 
-        let text_offset = field(text_header + 8) as usize;
+        let text_offset = field(text_header + 8)
+            + (output.final_image_layout.text_address - field(text_header + 16));
         assert_eq!(
             output.final_text_bytes.as_ptr(),
-            bytes[text_offset..].as_ptr()
+            bytes[text_offset as usize..].as_ptr()
         );
         assert_eq!(
             output.final_data_bytes.as_ptr(),
