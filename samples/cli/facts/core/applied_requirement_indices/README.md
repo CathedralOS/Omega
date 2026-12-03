@@ -127,3 +127,16 @@ Completing the nine-place row exposed and fixed three checking gaps in `omega-ru
 6. **Provider settlement, layout geometry, and ABI calling plans (`Omega 00–02`):** Build companion rows (`ProgramEntry` for all four hosted targets, `accept_boundary<Identity>`, `select_provider<Identity, Provider>`) join each closed boundary requirement (`Identity<Word>::identity`, `compound`, `paired<Other>`, `paired<Word>`, `stated`) to `Provider`'s concrete specializations without reopening source, evaluate `Payload` and `Holder` layouts, and lower calls into validated `CallPlan` and `StatePlan` placements ([provider selection](../../../../../wiki/spec/build/provider_selection.md), [assumed binding contracts](../../../../../wiki/spec/build/assumed_binding_contracts.md), [foreign bindings](../../../../../wiki/spec/build/foreign_bindings.md), [private callbacks](../../../../../wiki/spec/build/private_callbacks.md), [layout plans](../../../../../wiki/spec/layouts/plans.md), [recasts](../../../../../wiki/spec/layouts/recasts.md), [codecs](../../../../../wiki/spec/layouts/codecs.md), [calling plans](../../../../../wiki/spec/build/calling_plans.md), [byte views](../../../../../wiki/spec/terminal-psi/byte_views.md)).
 7. **Instruction selection, register homes, and activation frame realization (`Omega 03–06`):** Backend lowering selects target ISA instructions for 64-bit payload transport, equality comparisons, and conditional branches across `forward`, `field`, `forward_pair`, `later`, `Relay::relay`, and `Provider` states, assigns register homes and spill slots, and composes bounded worst-case stack usage (WCSU) ([storage](../../../../../wiki/spec/resources/storage.md), [activation storage](../../../../../wiki/spec/resources/activation_storage.md), [machine-state evidence](../../../../../wiki/spec/build/machine_state_evidence.md), [checked assembly](../../../../../wiki/spec/language/assembly.md)).
 8. **Form encoding, branch relaxation, relocations, and native image emission (`Omega 07–09` + emission):** Final encoding resolves stack displacements and basic-block branch offsets, validates machine-state footprint evidence, and emits native executables that exit `0` and agree with Terminal Psi across the root witness and all nine transport places ([machine-state evidence](../../../../../wiki/spec/build/machine_state_evidence.md), [executable installation](../../../../../wiki/spec/build/executable_installation.md), [calling plans](../../../../../wiki/spec/build/calling_plans.md)).
+
+## Current status
+
+The sources follow the ratified rules: reach rows name the applied service
+(`reaches Identity<Value>`, per
+[applied boundary service reach](../../../../../wiki/spec/language/effects.md#boundary-services-with-parameters)),
+payloads enter `Tagged`/`Pair` only through `as +Domain<...>` casts, and each
+Build accepts the providers it selects. The checker still refuses every place
+for two compiler gaps: a generic call does not substitute its type arguments
+into the callee's applied reach row (`field` sees `forward`'s
+`Identity<forward::Value>` instead of `Identity<field::Value>`), and stage 05
+does not read a requirement call with its own static machine arguments
+(`Identity::<Outer>::paired::<Inner>`).
