@@ -25,39 +25,39 @@ Provider satisfies Identity<Word> {
     { value }
 }
 machine forward<Value>(value: Payload in Tagged<Value>) -> Payload in Tagged<Value>
-reaches Identity
+reaches Identity<Value>
 {
     let result: Payload in Tagged<Value> = Identity::<Value>::identity(value);
     Identity::<Value>::identity(result)
 }
 machine field<Value>(holder: Holder<Value>) -> Payload in Tagged<Value>
-reaches Identity
+reaches Identity<Value>
 {
     forward::<Value>(holder.value)
 }
 machine forward_pair<Outer, Inner>(value: Payload in Pair<Outer, Inner>) -> Payload in Pair<Outer, Inner>
-reaches Identity
+reaches Identity<Outer>
 {
     Identity::<Outer>::paired::<Inner>(Identity::<Outer>::paired::<Inner>(value))
 }
 machine later<Value, Alt>(value: Payload in Tagged<Value>) -> Payload in Tagged<Value>
-reaches Identity
+reaches Identity<Value>
 {
     transition { _ -> selected(value) }
     machine selected(value: Payload in Tagged<Alt>) -> Payload in Tagged<Value> {
         Identity::<Value>::stated(value)
     }
 }
-machine main() reaches Identity crashes? Trap {
-    let value: Payload in Tagged<Word> = Payload { value: 29 };
+machine main() reaches Identity<Word> crashes? Trap {
+    let value: Payload in Tagged<Word> = Payload { value: 29 } as +Tagged<Word>;
     let holder: Holder<Word> = Holder { value: value };
     let result: Payload in Tagged<Word> = field::<Word>(holder);
     let from_state: Payload in Tagged<Word> = later::<Word, Other>(result);
-    let compound_value: Payload in Tagged<Box<Word>> = Payload { value: 37 };
+    let compound_value: Payload in Tagged<Box<Word>> = Payload { value: 37 } as +Tagged<Box<Word>>;
     let from_compound: Payload in Tagged<Box<Word>> = Identity::<Word>::compound(compound_value);
-    let pair_value: Payload in Pair<Word, Other> = Payload { value: 43 };
+    let pair_value: Payload in Pair<Word, Other> = Payload { value: 43 } as +Pair<Word, Other>;
     let from_pair: Payload in Pair<Word, Other> = forward_pair::<Word, Other>(pair_value);
-    let other_pair: Payload in Pair<Word, Word> = Payload { value: 47 };
+    let other_pair: Payload in Pair<Word, Word> = Payload { value: 47 } as +Pair<Word, Word>;
     let from_other_pair: Payload in Pair<Word, Word> = forward_pair::<Word, Word>(other_pair);
     transition from_state.value == 29 && from_compound.value == 37
         && from_pair.value == 43 && from_other_pair.value == 47 {
