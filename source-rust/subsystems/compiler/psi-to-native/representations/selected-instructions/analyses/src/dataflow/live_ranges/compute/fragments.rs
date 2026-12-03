@@ -65,95 +65,63 @@ pub(super) fn register_fragments(
             let after_end = after
                 .checked_add(1)
                 .ok_or(LiveRangeError::PointOverflow { function })?;
-            if instruction.virtual_defs.is_empty() && instruction.virtual_uses.is_empty() {
-                let ops = liveness
-                    .operand_positions
-                    .span_or_empty(instruction.operands);
-                for (op_idx, op) in ops.iter().enumerate() {
-                    if !matches!(
-                        op.access,
-                        RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
-                    ) {
-                        continue;
+            let ops = liveness
+                .operand_positions
+                .span_or_empty(instruction.operands);
+            for (op_idx, op) in ops.iter().enumerate() {
+                if !matches!(
+                    op.access,
+                    RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+                ) {
+                    continue;
+                }
+                let register = op.virtual_register;
+                if ops[..op_idx].iter().any(|prev| {
+                    prev.virtual_register == register
+                        && matches!(
+                            prev.access,
+                            RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+                        )
+                }) {
+                    continue;
+                }
+                if let Some(&idx) = register_index.get(register.0 as usize)
+                    && idx != u32::MAX
+                {
+                    if open_end[idx as usize] == u32::MAX {
+                        open_end[idx as usize] = after_end;
                     }
-                    let register = op.virtual_register;
-                    if ops[..op_idx].iter().any(|prev| {
-                        prev.virtual_register == register
-                            && matches!(
-                                prev.access,
-                                RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
-                            )
-                    }) {
-                        continue;
-                    }
-                    if let Some(&idx) = register_index.get(register.0 as usize)
-                        && idx != u32::MAX
-                    {
-                        if open_end[idx as usize] == u32::MAX {
-                            open_end[idx as usize] = after_end;
+                    let also_used = op.access == RegisterOperandAccess::UseDef
+                        || ops.iter().any(|other| {
+                            other.virtual_register == register
+                                && matches!(
+                                    other.access,
+                                    RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
+                                )
+                        });
+                    if !also_used {
+                        let slot = &mut fragments[idx as usize];
+                        if slot.last().map(|f| f.block) != Some(block.block) {
+                            touched_in_block.push((idx, slot.len() as u32));
                         }
-                        let also_used = op.access == RegisterOperandAccess::UseDef
-                            || ops.iter().any(|other| {
-                                other.virtual_register == register
-                                    && matches!(
-                                        other.access,
-                                        RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
-                                    )
-                            });
-                        if !also_used {
-                            let slot = &mut fragments[idx as usize];
-                            if slot.last().map(|f| f.block) != Some(block.block) {
-                                touched_in_block.push((idx, slot.len() as u32));
-                            }
-                            slot.push(LiveRangeFragment {
-                                block: block.block,
-                                start: LiveRangePoint(after),
-                                end: LiveRangePoint(open_end[idx as usize]),
-                            });
-                            open_end[idx as usize] = u32::MAX;
-                        }
+                        slot.push(LiveRangeFragment {
+                            block: block.block,
+                            start: LiveRangePoint(after),
+                            end: LiveRangePoint(open_end[idx as usize]),
+                        });
+                        open_end[idx as usize] = u32::MAX;
                     }
                 }
-                for op in ops {
-                    if matches!(
-                        op.access,
-                        RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
-                    ) && let Some(&idx) = register_index.get(op.virtual_register.0 as usize)
-                        && idx != u32::MAX
-                        && open_end[idx as usize] == u32::MAX
-                    {
-                        open_end[idx as usize] = after;
-                    }
-                }
-            } else {
-                for &register in &instruction.virtual_defs {
-                    if let Some(&idx) = register_index.get(register.0 as usize)
-                        && idx != u32::MAX
-                    {
-                        if open_end[idx as usize] == u32::MAX {
-                            open_end[idx as usize] = after_end;
-                        }
-                        if !instruction.virtual_uses.contains(&register) {
-                            let slot = &mut fragments[idx as usize];
-                            if slot.last().map(|f| f.block) != Some(block.block) {
-                                touched_in_block.push((idx, slot.len() as u32));
-                            }
-                            slot.push(LiveRangeFragment {
-                                block: block.block,
-                                start: LiveRangePoint(after),
-                                end: LiveRangePoint(open_end[idx as usize]),
-                            });
-                            open_end[idx as usize] = u32::MAX;
-                        }
-                    }
-                }
-                for &register in &instruction.virtual_uses {
-                    if let Some(&idx) = register_index.get(register.0 as usize)
-                        && idx != u32::MAX
-                        && open_end[idx as usize] == u32::MAX
-                    {
-                        open_end[idx as usize] = after;
-                    }
+            }
+            for op in ops {
+                if matches!(
+                    op.access,
+                    RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
+                ) && let Some(&idx) = register_index.get(op.virtual_register.0 as usize)
+                    && idx != u32::MAX
+                    && open_end[idx as usize] == u32::MAX
+                {
+                    open_end[idx as usize] = after;
                 }
             }
         }

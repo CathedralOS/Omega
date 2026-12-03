@@ -189,17 +189,14 @@ impl<'a> SpillValues<'a> {
                 .blocks
                 .block_slot_summary(block_index)
                 .ok_or("spill block has no access roster")?;
-            non_load_bits.resize(
-                non_load_bits
-                    .len()
-                    .max(summary.non_load_register_bits().len()),
-                0,
-            );
-            for (all, block) in non_load_bits
-                .iter_mut()
-                .zip(summary.non_load_register_bits())
-            {
-                *all |= block;
+            if let Some(&(last_word, _)) = summary.non_load_register_words().last() {
+                let needed = last_word as usize + 1;
+                if non_load_bits.len() < needed {
+                    non_load_bits.resize(needed, 0);
+                }
+                for &(word, mask) in summary.non_load_register_words() {
+                    non_load_bits[word as usize] |= mask;
+                }
             }
             for event in &summary.events {
                 match *event {

@@ -483,13 +483,6 @@ fn materialize_block(
             position: LivenessPosition(pos),
             instruction: instruction.id,
             operands: operand_spans[pos as usize],
-            virtual_uses: Vec::new(),
-            virtual_defs: Vec::new(),
-            unit_uses: Vec::new(),
-            unit_defs: Vec::new(),
-            unit_clobbers: Vec::new(),
-            unit_live_in: Vec::new(),
-            unit_live_out: Vec::new(),
         });
     }
     let terminator = selected_instructions::terminator_instruction(&block.terminator);

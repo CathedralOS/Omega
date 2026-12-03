@@ -23,7 +23,9 @@ pub use optimization_output::{
 };
 pub use selected_rewrites::{StructuralRewriteError, StructuralRewriteValidationError};
 
-use crate::selected_rewrites::structural_rewrites::{is_structural, run_structural_rewrites};
+use crate::selected_rewrites::structural_rewrites::{
+    is_structural, run_structural_rewrites, run_structural_rewrites_without_replay,
+};
 use crate::selected_rewrites::{
     SELECTED_STAGE_RULE_CATALOG, SelectedOptimizationInput, SelectedProgramView,
     SelectedStageRuleRows, run_pre_allocation_optimizations, run_selected_lowering_optimizations,
@@ -64,17 +66,44 @@ pub fn optimize_selected_instructions(
         selections,
         budget_per_pass,
     } = selected.into_parts();
-    let structural = run_structural_rewrites(&program, custody, &register_environment, &selections)
+    let (structural, program, record) = if body.retains_stage_inputs() {
+        let structural =
+            run_structural_rewrites(&program, custody, &register_environment, &selections)
+                .map_err(SelectedInstructionOptimizationError::StructuralRewrite)?;
+        let (program, record) = match &structural {
+            Some(run) => (
+                run.output_program(&program),
+                SelectedOptimizationRecord {
+                    selected_lowering_output: Some(std::sync::Arc::clone(run.output())),
+                    ..SelectedOptimizationRecord::default()
+                },
+            ),
+            None => (program, SelectedOptimizationRecord::default()),
+        };
+        (structural, program, record)
+    } else {
+        let output = run_structural_rewrites_without_replay(
+            &program,
+            custody,
+            &register_environment,
+            &selections,
+        )
         .map_err(SelectedInstructionOptimizationError::StructuralRewrite)?;
-    let (program, record) = match &structural {
-        Some(run) => (
-            run.output_program(&program),
-            SelectedOptimizationRecord {
-                selected_lowering_output: Some(std::sync::Arc::clone(run.output())),
-                ..SelectedOptimizationRecord::default()
-            },
-        ),
-        None => (program, SelectedOptimizationRecord::default()),
+        let (program, record) = match output {
+            Some(plan) => (
+                SelectedProgram {
+                    plan: std::sync::Arc::clone(&plan),
+                    optimization_unit: program.optimization_unit,
+                    work_schedule: program.work_schedule,
+                },
+                SelectedOptimizationRecord {
+                    selected_lowering_output: Some(plan),
+                    ..SelectedOptimizationRecord::default()
+                },
+            ),
+            None => (program, SelectedOptimizationRecord::default()),
+        };
+        (None, program, record)
     };
     let input = SelectedOptimizationInput {
         program,

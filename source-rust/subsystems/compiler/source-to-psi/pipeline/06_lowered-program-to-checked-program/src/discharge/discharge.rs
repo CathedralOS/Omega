@@ -288,7 +288,7 @@ impl MachineDischarge {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Discharge {
     pub(crate) inferred_calls: entry_inputs::InferredCalls,
     pub(crate) inferred_results: Vec<(MachineId, u32, terminal_psi::ContractClause)>,
@@ -296,6 +296,26 @@ pub struct Discharge {
 }
 
 impl Discharge {
+    /// Release proved obligation verdicts, storage/window checks, conflicts and
+    /// counterexamples once a closure is accepted and its operation seals have
+    /// been extracted. Only deferred branch-warning inputs remain for
+    /// `AcceptedAdvisories`.
+    pub(crate) fn release_accepted_proofs(&mut self) {
+        self.inferred_calls = entry_inputs::InferredCalls::default();
+        self.inferred_results = Vec::new();
+        for (_, machine) in self.machines.iter_mut() {
+            machine.verdicts = IdTable::default();
+            machine.uses = Vec::new();
+            machine.windows = Vec::new();
+            #[cfg(any(test, feature = "test-support"))]
+            {
+                machine.weakened_joins = Vec::new();
+            }
+            machine.conflicts = Vec::new();
+            machine.counterexamples = Vec::new();
+        }
+    }
+
     /// One seal per discharged `OperationSafety` obligation and per discharged
     /// `CollectionRequirement` that owns a Terminal Psi indexing/range
     /// obligation (`terminal_obligation == Some(obligation)`). Publication
