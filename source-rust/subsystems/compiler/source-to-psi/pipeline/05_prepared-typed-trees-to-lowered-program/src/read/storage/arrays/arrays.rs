@@ -1093,14 +1093,15 @@ impl Program<'_> {
                 Unserved::Typing("array index is not a fixed integer"),
             ));
         }
-        if stored_length
-            && index.result.and_then(ValueType::scalar) != Some(ScalarType::Integer(index_type))
-        {
-            return Err(refuse_at(
+        let index = if stored_length {
+            self.exact_collection_count(
                 machine,
-                Unserved::Typing("slice index that is not a u64"),
-            ));
-        }
+                index,
+                "slice index that is not a plain fixed integer",
+            )?
+        } else {
+            index
+        };
         let index_scalar = index.result.and_then(ValueType::scalar).ok_or_else(|| {
             refuse_at(
                 machine,
