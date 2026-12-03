@@ -1,6 +1,6 @@
 //! The ordinary bounds proof admits an array selection; the waiting resource
 //! depends on the selected index and the values written to the array.
-use super::{execute_with_input, expect_unproved_progress, reject_deadlock};
+use super::{AWAIT_CHANGE, execute_with_input, expect_unproved_progress, reject_deadlock};
 
 const INDEXED: &str = r#"
     data Flag { word: AtomicU32; }
@@ -103,4 +103,49 @@ fn two_observations_of_one_index_cannot_disagree() {
         );
     execute_with_input(&source, 0);
     execute_with_input(&source, 1);
+}
+
+#[test]
+fn only_the_backing_element_written_through_the_slice_can_release_the_wait() {
+    let bytes = include_str!(
+        "../../../../tests/fixtures/synchronization/positive/overlapping_views/build.omg"
+    );
+    for source in [bytes.to_owned(), bytes.replace("u8", "u32")] {
+        super::execute_unit(&source);
+        reject_deadlock(&source.replace("notify(@bytes[2u64", "notify(@bytes[3u64"));
+    }
+}
+
+#[test]
+fn a_private_wait_after_a_literal_observation_still_requires_a_publisher() {
+    let source = format!(
+        r#"{AWAIT_CHANGE}
+        machine inspect_literal() -> u64 {{
+            let text: @[u8] = "check";
+            text.length
+        }}
+        machine build_entry() terminates? {{
+            let _: u64 = inspect_literal();
+            let mutable signal: Signal;
+            signal.word.store(1, Publish);
+            await_change(@signal);
+        }}"#
+    );
+    let super::RouteVerdict::Rejected {
+        violations,
+        unproved,
+        ..
+    } = super::judge_build(&source).unwrap()
+    else {
+        panic!("the literal observation cannot release the private signal");
+    };
+    assert!(
+        violations
+            .iter()
+            .any(|v| v.statement.contains("synchronization deadlock"))
+            || unproved.iter().any(|item| matches!(
+                item.source,
+                crate::ObligationSource::SynchronizationProgress(_)
+            ))
+    );
 }

@@ -32,7 +32,7 @@ pub enum ProgressFailure {
     UnprovedExternal,
     /// This receiving call did not establish the selected supplier's progress condition.
     UnprovedImport,
-    /// A preceding opaque call left the inputs of a reachable wait unproved.
+    /// The unfinished execution path lacks the facts needed to discharge a reachable wait.
     UnprovedContinuation,
     /// Strict lock acquisition constraints form a cycle across concurrent participants.
     LockOrderCycle,
@@ -52,7 +52,7 @@ impl ProgressFailure {
                 "the observed values may keep the wait blocked and no other participant can change the deciding private storage"
             }
             Self::UnprovedContinuation => {
-                "the checker cannot establish what lets this wait finish across an unresolved call"
+                "the state after the preceding operations does not establish what lets this wait finish"
             }
             Self::UnprovedImport => {
                 "the receiving call has no checked discharge of the selected supplier's progress condition"

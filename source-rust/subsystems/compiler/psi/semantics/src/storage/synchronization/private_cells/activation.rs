@@ -1,6 +1,8 @@
 //! Bind a machine's formals to their actual storage and evaluate the checked
 //! operations that can affect the private cells or the control leading to a wait.
 
+mod scalar_access;
+
 use super::super::facts::BranchFacts;
 use super::super::progress::ScalarFact;
 use super::super::spin::{AtomicWordUpdate, constant};
@@ -214,6 +216,9 @@ impl<'m> Frame<'m> {
         {
             bindings.predicates.insert(result.id, test);
         }
+        if let Some(access) = scalar_access::resolve(bindings, memory, &op.kind) {
+            return access.apply(bindings, memory, op);
+        }
         match &op.kind {
             OperationKind::EstablishZeroedStructural {}
             | OperationKind::EstablishStructuralLocal {} => {
@@ -278,18 +283,6 @@ impl<'m> Frame<'m> {
                 });
                 bindings.places.insert(op.result.structural()?.place, view);
             }
-            OperationKind::ByteSequenceLength { source }
-            | OperationKind::ElementViewLength { source } => {
-                let location = memory.locate(bindings, source.place, &source.path)?;
-                if let Stored::View { start, end, .. } = memory.get(&location) {
-                    let result = op.result.scalar()?;
-                    let value = semantic_vocabulary::IntegerValue::Unsigned((end - start).into());
-                    bindings.values.insert(
-                        result.id,
-                        ScalarFact::from_integer(result.scalar_type, value)?,
-                    );
-                }
-            }
             OperationKind::EstablishReference {
                 source,
                 storage: None,
@@ -334,24 +327,6 @@ impl<'m> Frame<'m> {
                         op.result.scalar()?.id,
                         ScalarFact::Literal(Scalar::Boolean(answer)),
                     );
-                }
-            }
-            OperationKind::WriteOnlyPrimitiveStore {
-                destination,
-                path,
-                value,
-                ..
-            } => {
-                let location = memory.locate(bindings, *destination, path)?;
-                memory.set(&location, bindings.values.get(value).copied().into());
-            }
-            OperationKind::PrimitiveScalarRead { source, path } => {
-                let result = op.result.scalar()?;
-                if let Some(location) = memory.locate(bindings, *source, path)
-                    && !location.includes_shared()
-                    && let Some(value) = memory.get(&location).scalar(result.scalar_type)
-                {
-                    bindings.values.insert(result.id, value);
                 }
             }
             OperationKind::StructuralLeafCopy { source, path } => {
@@ -413,23 +388,16 @@ impl<'m> Frame<'m> {
                 let moved = memory.allocate(memory.get(&location));
                 bindings.places.insert(op.result.structural()?.place, moved);
             }
-            OperationKind::StructuralScalarFieldStore {
-                destination,
-                path,
-                field,
-                value,
+            OperationKind::RegisterAccess {
+                event: terminal_psi::RegisterAccessEvent::InterruptControl { .. },
                 ..
-            } => {
-                let dest = field_location(
-                    module,
-                    self.machine,
-                    bindings,
-                    memory,
-                    *destination,
-                    path,
-                    Some(*field),
-                )?;
-                memory.set(&dest, bindings.values.get(value).copied().into());
+            } if module
+                .interfaces
+                .installed_interrupt_registrations
+                .is_empty() =>
+            {
+                // Without an installed handler, a mask change cannot touch the
+                // caller's storage. Installed handlers require preemption checks.
             }
             OperationKind::DecomposeStructuralValue { .. } => {
                 // The checked operation transfers custody of the existing fields.

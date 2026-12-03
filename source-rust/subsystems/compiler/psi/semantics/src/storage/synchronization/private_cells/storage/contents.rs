@@ -234,24 +234,12 @@ impl Stored {
     pub(super) fn field(&self, key: &Segment) -> &Self {
         match self {
             Self::Uniform(_) => self,
-            Self::Aggregate(record) => {
-                let exact = |key: &Segment| {
-                    record
-                        .fields
-                        .iter()
-                        .find(|(field, _)| field == key)
-                        .map(|(_, value)| value)
-                };
-                exact(key)
-                    .or_else(|| {
-                        if matches!(key, Segment::FixedIndex(_)) {
-                            exact(&Segment::AllElements)
-                        } else {
-                            None
-                        }
-                    })
-                    .unwrap_or(record.fill.contents())
-            }
+            Self::Aggregate(record) => record
+                .fields
+                .iter()
+                .find(|(field, _)| field == key)
+                .map(|(_, value)| value)
+                .unwrap_or_else(|| record.default_for(key)),
             _ => self.fill().contents(),
         }
     }
@@ -275,16 +263,7 @@ impl Stored {
             Some(index) => index,
             None => {
                 let index = record.fields.len();
-                let initial = if matches!(key, Segment::FixedIndex(_)) {
-                    record
-                        .fields
-                        .iter()
-                        .find(|(id, _)| *id == Segment::AllElements)
-                        .map(|(_, value)| value)
-                } else {
-                    None
-                };
-                let value = initial.unwrap_or(record.fill.contents()).clone();
+                let value = record.default_for(key).clone();
                 record.fields.push((key.clone(), value));
                 index
             }

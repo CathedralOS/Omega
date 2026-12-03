@@ -15,7 +15,6 @@ pub(super) fn unproved(
     boundary: &impl Fn(BoundaryMachineId) -> Option<SelectedCall>,
     computed: &super::computed::Invocations,
     summaries: &mut Summaries,
-    local_waits: bool,
     imported_obligations: bool,
     from_readiness: bool,
 ) -> Option<PrivateWaitFailure> {
@@ -33,8 +32,7 @@ pub(super) fn unproved(
         *start = first;
         let machine = module.machine(machine_id)?;
         let block = machine.block(&block_id)?;
-        if local_waits
-            && let Some((site, wait)) = summaries.leading_retry(module, machine)
+        if let Some((site, wait)) = summaries.leading_retry(module, machine)
             && block.operations.iter().skip(first).any(|op| op.id == *site)
             && (from_readiness || wait.can_block_without_inputs())
         {
@@ -50,7 +48,7 @@ pub(super) fn unproved(
             }
         };
         let mut visit = |id: MachineId, site| {
-            if local_waits && let Some(wait) = summaries.get(module, id, boundary) {
+            if let Some(wait) = summaries.get(module, id, boundary) {
                 return (from_readiness || wait.can_block_without_inputs()).then_some(
                     PrivateWaitFailure {
                         machine: machine_id,
