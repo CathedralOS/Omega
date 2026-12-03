@@ -4558,7 +4558,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine machine_shape(index: i32) {
         let item: OmegaMachineSyntax = self.parser.machine_items[index];
         self.diagnostic_offset = item.start;
-        transition (item.path_member_count == 1) && (item.state_count >= 1) &&
+        transition (item.bound_operator.end == 0) && (item.file_qualifier.end == 0) && (item.path_member_count == 1) && (item.state_count >= 1) &&
             (item.is_bodyless == 0) &&
             (item.has_target == 0) {
             true -> machine_clauses(index, item.first_clause, item.first_clause + item.clause_count)

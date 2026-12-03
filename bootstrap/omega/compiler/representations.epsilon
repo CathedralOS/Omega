@@ -1021,6 +1021,9 @@ data OmegaMachineStateSyntax {
 }
 
 data OmegaMachineSyntax {
+    // Empty for an ordinary declaration. The lexical span selects a fixed operator.
+    bound_operator: OmegaRelativeSpan;
+    file_qualifier: OmegaRelativeSpan;
     first_path_member: i32;
     path_member_count: i32;
     first_state: i32;
@@ -1456,6 +1459,8 @@ data OmegaParser {
     machine_parameter_has_more: i32;
     machine_path_member_count: i32;
     machine_is_public: i32;
+    machine_operator: OmegaRelativeSpan;
+    machine_file_qualifier: OmegaRelativeSpan;
     machine_has_target: i32;
     machine_target_start: i32;
     machine_target_end: i32;
