@@ -414,7 +414,7 @@ fn arm64_refuses_invalid_epilogue_offsets_and_reserved_bits() {
     let row = file_offset(&valid.bytes, directory);
     let xdata = file_offset(&valid.bytes, u32_at(&valid.bytes, row + 4));
 
-    let mut reserved_scope = valid.bytes.clone();
+    let mut reserved_scope = valid.bytes.to_vec();
     let scope0 = u32_at(&reserved_scope, xdata + 4) | (1 << 18);
     reserved_scope[xdata + 4..xdata + 8].copy_from_slice(&scope0.to_le_bytes());
     assert!(
@@ -423,7 +423,7 @@ fn arm64_refuses_invalid_epilogue_offsets_and_reserved_bits() {
             .contains("reserved bits")
     );
 
-    let mut swapped_scopes = valid.bytes.clone();
+    let mut swapped_scopes = valid.bytes.to_vec();
     let first = u32_at(&swapped_scopes, xdata + 4);
     let second = u32_at(&swapped_scopes, xdata + 8);
     swapped_scopes[xdata + 4..xdata + 8].copy_from_slice(&second.to_le_bytes());
