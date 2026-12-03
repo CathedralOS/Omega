@@ -12,6 +12,7 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 - **STATIC-MACHINE-MIGRATION.** (covers **NAMED-IMPLEMENTATION-CONFORMANCE-MIGRATION**, **TRAIT-IMPLEMENTATION-SOURCE-MIGRATION**) Finish static machines, implementations and `dropped by`.
   - On `linux_arm64` and `windows_arm64`, run all six families under `samples/cli/facts/core/`: `positional_implementation_binder`, `open_const_implementation`, `open_record_const_implementation`, `named_conformance_dispatch`, `generic_calling_policy`, and `domain_selected_cleanup`. Use `mbx xtask sample-gate --filter <family-path>` on each matching host. Record native/Psi agreement for each positive and the specified diagnostic for each negative.
+  - Investigate the [1,800-second package-review timeouts](https://github.com/CathedralOS/Omega/pull/8234) for `generic_calling_policy` and its `const_name` project on Linux x86-64. Re-run each with `mbx xtask sample-gate --jobs 1 --exact --filter <project-path>` and compare with the [earlier full Linux run](https://github.com/CathedralOS/Omega/pull/8139).
   - Finish `generic_calling_policy` on Windows x86-64 and macOS x86-64. On macOS x86-64, [the previous run](https://github.com/CathedralOS/Omega/pull/7893) left 21 of 33 cases outstanding.
   - Run `domain_selected_cleanup` on macOS ARM64. For the Windows x86-64 open-const and cleanup families and the macOS ARM64 named-dispatch family, match the older run records to the current target-body pair and negative diagnostics. Run the cases those records do not cover.
 
