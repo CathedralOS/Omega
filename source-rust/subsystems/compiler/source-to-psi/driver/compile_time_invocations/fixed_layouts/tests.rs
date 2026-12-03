@@ -262,6 +262,46 @@ fn an_applied_policy_must_supply_the_record_callers_exact_lifetime() {
 }
 
 #[test]
+fn a_fresh_record_literal_constructs_its_selected_storage() {
+    let source = AUTHORED.replace(
+        "let mutable value: |layout|::LayoutStorage<Pair, PairLayout>;",
+        "let mutable value: |layout|::LayoutStorage<Pair, PairLayout> = Pair { .. };",
+    );
+    let typed = with_reflection(&source).unwrap();
+    let machine = typed
+        .machine_by_symbol(query_machine(&typed, "make"))
+        .unwrap();
+    let local = typed
+        .machine_states(machine)
+        .iter()
+        .flat_map(|state| typed.body_statement_handles(state.statement_nodes))
+        .find_map(
+            |statement| match typed.statement_table.statement(statement) {
+                crate::source_state::statement::StatementNode::LocalData(local) => Some(local),
+                _ => None,
+            },
+        )
+        .expect("make constructs the local value");
+    let handle = local.initial_value;
+    let crate::source_state::expression::ExpressionNode::StructLiteral(literal) =
+        typed.expression_table.expression(handle)
+    else {
+        panic!("the local constructs Pair");
+    };
+    let storage = typed
+        .layout_storage_arguments(literal.application_type)
+        .expect("the literal constructs the policy-selected layout");
+    assert_eq!(
+        typed.normalized_type_identity(storage.application),
+        typed.normalized_type_identity(
+            typed
+                .expression_table
+                .construction_required_type_reference(handle)
+        )
+    );
+}
+
+#[test]
 fn a_closed_record_in_a_generic_consumer_demands_only_its_closed_policy() {
     let authored = AUTHORED
         .replace(

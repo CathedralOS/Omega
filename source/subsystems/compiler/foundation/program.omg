@@ -533,7 +533,7 @@ public data LayoutPlanTable {
     entry_kind: [u8; 256];        // FPLAN_*
     entry_offset: [u64; 256];     // Byte offset (At) or container offset (Bits)
     entry_width: [u16; 256];      // Bit width (Bits)
-    entry_aux: [u64; 256];        // Bits: (container_w<<32)|(dst_lsb<<16)|src_lsb; IntAt: signed; Wire: tag
+    entry_aux: [u64; 256];        // Bits: (container_w<<32)|(dst_lsb<<16)|src_lsb; Wire: tag
 
     // Parallel Member/Decl layout metadata (zero bloat on Member/Decl struct literals):
     member_stable_id: [u64; 512];    // Stable #N identity per MemberId
