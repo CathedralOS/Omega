@@ -1,4 +1,5 @@
 //! Replay every feasible returned alternative over the caller's actual cells.
+use super::super::operands;
 use super::super::storage::Arrivals;
 use super::{
     Bindings, Effect, NormalEffects, NormalReturn, ProgressFailure, ProgressScope, ReturnedScalar,
@@ -134,7 +135,14 @@ impl NormalReturn {
                             .any(Effect::requires_progress)
                             .then_some(Err(ProgressFailure::UnprovedImport));
                     };
-                    let prior = memory.get(&place);
+                    let prior = operands::update_word(
+                        bindings,
+                        memory,
+                        &place,
+                        *scalar_type,
+                        *update,
+                        |operand, lookup| operands::actual(operand, argument, lookup),
+                    );
                     if self.scalar_result
                         == Some(ReturnedScalar::Observation {
                             ordinal,
@@ -145,11 +153,6 @@ impl NormalReturn {
                         observed_result = prior.scalar(*scalar_type);
                     }
                     ordinal += 1;
-                    if let Some(next) = prior
-                        .after_observation(*scalar_type, *update, |operand| operand.binding(scalar))
-                    {
-                        memory.set(&place, next);
-                    }
                 }
                 Effect::Wait(wait) => {
                     if let Err(cause) = super::super::wait::apply(

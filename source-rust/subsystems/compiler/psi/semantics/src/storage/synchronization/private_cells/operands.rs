@@ -1,17 +1,28 @@
-//! A wait receives the same scalar throughout a retry, including when two
-//! formals name one actual. Check the feasible choices against the storage
-//! on the branch that supplied each word, and join the returning writes.
-use super::{Bindings, Operand, ProgressFailure, ScalarFact, Storage, Stored};
-use crate::synchronization::private_cells::storage::Arrivals;
-use semantic_vocabulary::ValueId;
+//! Private atomic operations and waits read a single value per operand on each
+//! execution. Evaluate branch-selected operands with the storage and other
+//! operands that can coexist on that path, then join the returning writes.
+use super::activation::Bindings;
+use super::storage::{Arrivals, Location, Storage, Stored};
+use crate::synchronization::progress::{ProgressFailure, ScalarFact};
+use crate::synchronization::spin::{AtomicWordUpdate, Operand};
+use semantic_vocabulary::{ScalarType, ValueId};
 use std::cell::Cell;
 
-pub(super) fn check(
+pub(super) type Lookup<'a> = dyn Fn(ValueId, ScalarType) -> Option<ScalarFact> + 'a;
+
+pub(super) fn actual(
+    operand: Operand,
+    argument: &impl Fn(usize) -> Option<ValueId>,
+    lookup: &Lookup<'_>,
+) -> Option<ScalarFact> {
+    operand.binding(&|index| lookup(argument(index)?, operand.scalar_type()))
+}
+
+pub(super) fn apply(
     bindings: &Bindings,
     memory: &mut Storage,
-    argument: impl Fn(usize) -> Option<ValueId>,
     read_only: bool,
-    assess: impl Fn(&mut Storage, &dyn Fn(Operand) -> Option<ScalarFact>) -> Result<(), ProgressFailure>,
+    assess: impl Fn(&mut Storage, &Lookup<'_>) -> Result<(), ProgressFailure>,
 ) -> Result<(), ProgressFailure> {
     let mut pending = Vec::new();
     let mut current = (memory.clone(), Vec::<(ValueId, ScalarFact)>::new());
@@ -21,15 +32,7 @@ pub(super) fn check(
         let (before, choices) = current;
         let mut branch = before.clone();
         let needed = Cell::new(None);
-        let resolve = |operand: Operand| {
-            let Operand::Parameter {
-                position,
-                scalar_type,
-            } = operand
-            else {
-                return operand.literal().map(ScalarFact::Literal);
-            };
-            let actual = argument(position)?;
+        let resolve = |actual: ValueId, scalar_type: ScalarType| {
             if let Some((_, value)) = choices.iter().find(|(id, _)| *id == actual) {
                 return (value.ty() == scalar_type).then_some(*value);
             }
@@ -97,4 +100,35 @@ pub(super) fn check(
         *memory = returned.ok_or(ProgressFailure::Unproved)?;
     }
     Ok(())
+}
+
+/// Each possible operand updates the word present on the path that supplied it.
+/// Keep the displaced word available to the caller before applying the write.
+pub(super) fn update_word<V: Copy>(
+    bindings: &Bindings<'_>,
+    memory: &mut Storage,
+    location: &Location,
+    ty: ScalarType,
+    update: AtomicWordUpdate<V>,
+    value: impl Fn(V, &Lookup<'_>) -> Option<ScalarFact>,
+) -> Stored {
+    let displaced = memory.get(location);
+    let known = |id: ValueId, ty| bindings.fact(&id).copied().filter(|word| word.ty() == ty);
+    if let Some(bound) = update.try_map(|operand| value(operand, &known)) {
+        if let Some(next) = displaced.after_observation(ty, bound, Some) {
+            memory.set(location, next);
+        }
+        return displaced;
+    }
+    let replay = apply(bindings, memory, false, |branch, lookup| {
+        let prior = branch.get(location);
+        if let Some(next) = prior.after_observation(ty, update, |operand| value(operand, lookup)) {
+            branch.set(location, next);
+        }
+        Ok(())
+    });
+    if replay.is_err() {
+        memory.set(location, Stored::Unknown);
+    }
+    displaced
 }

@@ -250,3 +250,23 @@ fn wait_checks_each_possible_comparison_argument() {
     let blocked = source.replace("false -> 2u32", "false -> 1u32");
     expect_unproved_progress_at(&blocked, "wait");
 }
+
+#[test]
+fn a_private_atomic_update_reads_the_word_supplied_on_its_branch() {
+    let safe = format!(
+        "{CELL} {AWAIT_CLEAR}
+        machine build_entry(input: u32) terminates? {{
+            let mutable cell: Cell;
+            let enabled: bool = input == 0;
+            let prior: u32 = match enabled {{ true -> 0u32, false -> 1u32 }};
+            let operand: u32 = match enabled {{ true -> 0u32, false -> 3u32 }};
+            cell.word.store(prior, Publish);
+            let _: u32 = cell.word.fetch_xor(operand, ReceivePublish);
+            await_clear(@cell);
+        }}"
+    );
+    super::execute_with_input(&safe, 0);
+    super::execute_with_input(&safe, 1);
+    let blocked = safe.replace("false -> 3u32", "false -> 0u32");
+    expect_unproved_progress_at(&blocked, "await_clear");
+}

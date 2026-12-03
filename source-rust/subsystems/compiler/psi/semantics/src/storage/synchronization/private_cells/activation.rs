@@ -476,17 +476,19 @@ impl<'m> Frame<'m> {
                     return Some(());
                 }
                 let result = op.result.scalar()?;
-                let prior = memory.get(&location);
+                let update = AtomicWordUpdate::from_observation(event, Some)?;
+                let prior = super::operands::update_word(
+                    bindings,
+                    memory,
+                    &location,
+                    result.scalar_type,
+                    update,
+                    |id, lookup| lookup(id, result.scalar_type),
+                );
                 if !location.includes_shared()
                     && let Some(value) = prior.scalar_snapshot(result.scalar_type)
                 {
                     bindings.values.insert(result.id, value);
-                }
-                let update = AtomicWordUpdate::from_observation(event, Some)?;
-                if let Some(next) = prior
-                    .after_observation(result.scalar_type, update, |id| bindings.fact(&id).copied())
-                {
-                    memory.set(&location, next);
                 }
             }
             _ => {
