@@ -134,10 +134,6 @@ distributed merge obligations remain customer-driven work. They should enter
 `TASKS.md` only when a concrete Cathedral slice supplies semantics and
 acceptance tests.
 
-Independent minimal-kernel replay of Terminal Psi checks (analogous to
-`nanoda` replaying Lean proofs) remains a worthwhile future hardening step for
-Cathedral's TCB.
-
 When either repository changes the boundary, update this ownership/dependency
 map and the owning task or design page. Do not append milestone history here.
 
