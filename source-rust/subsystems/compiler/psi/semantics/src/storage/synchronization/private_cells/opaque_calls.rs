@@ -10,6 +10,7 @@ use terminal_psi::{
 };
 
 fn returns_without_new_storage(
+    module: &TerminalModule,
     row: &BoundaryMachineDeclaration,
     operation: &Operation,
     call: &ModuleInvocationInputs<'_, TargetMachineCallable>,
@@ -22,21 +23,30 @@ fn returns_without_new_storage(
         && call.required_contract.is_none()
         && call.arguments.len() == row.scalar_parameters.len()
         && call.structural_arguments.len() == row.structural_parameters.len()
-        && matches!(
-            operation.result,
-            OperationResult::Unit | OperationResult::Scalar(_)
-        )
+        && match &operation.result {
+            OperationResult::Unit | OperationResult::Scalar(_) => true,
+            OperationResult::Structural(result) => {
+                result.is_unrestricted_plain()
+                    && row.result_reference_regions.is_empty()
+                    && module.structural_type(result.structural_type).is_some()
+                    && !terminal_psi::structural_type_has_borrowed_storage_by(
+                        |id| module.structural_type(id),
+                        result.structural_type,
+                    )
+            }
+        }
         && row.reference_outputs.is_empty()
         && row.program_local_root_introductions.is_empty()
         && row.published_synchronous_entries.is_empty()
 }
 
 pub(super) fn returns_without_new_authority(
+    module: &TerminalModule,
     row: &BoundaryMachineDeclaration,
     operation: &Operation,
     call: &ModuleInvocationInputs<'_, TargetMachineCallable>,
 ) -> bool {
-    returns_without_new_storage(row, operation, call)
+    returns_without_new_storage(module, row, operation, call)
         && row.fixed_service_reach.is_empty()
         && row.published_service_ceiling.is_empty()
 }
@@ -54,9 +64,9 @@ pub(super) fn normal_return(
     // the installed provider even when its contract reaches another service.
     // The closed receipt must still judge that service composition.
     let modeled = if pending_provider {
-        returns_without_new_storage(row, operation, call)
+        returns_without_new_storage(module, row, operation, call)
     } else {
-        returns_without_new_authority(row, operation, call)
+        returns_without_new_authority(module, row, operation, call)
     };
     if !modeled {
         return None;

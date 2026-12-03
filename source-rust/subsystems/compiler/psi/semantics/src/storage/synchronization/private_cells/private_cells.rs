@@ -504,6 +504,13 @@ fn advance<'m>(
                             .bindings
                             .values
                             .insert(result.id, memory.observation(result.scalar_type, pending));
+                    } else if let Some(result) = op.result.structural() {
+                        // The caller receives a fresh value. Its tag and fields
+                        // are unknown, and its checked type carries no borrowed storage.
+                        frame
+                            .bindings
+                            .places
+                            .insert(result.place, memory.allocate(storage::Stored::Unknown));
                     }
                     return Some(Advance::Continue);
                 }

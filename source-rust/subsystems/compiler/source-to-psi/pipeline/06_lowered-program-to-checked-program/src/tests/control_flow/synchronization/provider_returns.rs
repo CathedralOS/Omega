@@ -110,3 +110,20 @@ fn the_provider_alternative_cannot_erase_the_other_arms_wait() {
     assert_eq!(selected(&source), Some(ProgressFailure::Unproved));
     expect_unproved_progress(&source.replace("store(0", "store(1"));
 }
+
+#[test]
+fn an_owned_provider_result_leaves_a_fresh_private_signal_under_the_callers_control() {
+    let source = format!(
+        "{AWAIT_CHANGE}
+        data Reply {{ number: u32; }}
+        boundary trait Gate {{ machine read_value() -> Reply reaches none; }}
+        machine build_entry() reaches Gate terminates? {{
+            let _: Reply = Gate::read_value();
+            let mutable signal: Signal;
+            signal.word.store(0, Publish);
+            await_change(@signal);
+        }}"
+    );
+    assert_eq!(selected(&source), None);
+    reject_deadlock(&source.replace("store(0", "store(1"));
+}
