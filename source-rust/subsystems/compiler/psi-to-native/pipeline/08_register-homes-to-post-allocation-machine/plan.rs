@@ -141,7 +141,7 @@ pub(crate) fn compute_post_allocation_machine_plan(
     // `validate_roots` proved the effects plan names this selected program.
     Ok(PostAllocationMachinePlan {
         selected: Arc::clone(&allocation.effects.selected),
-        homes: Arc::clone(allocation.homes),
+        homes: register_homes::RegisterHomePlanHandle::of(allocation.homes),
         post_allocation_manifest: Arc::clone(allocation.publication.record()),
         target: selected_plan.target,
         register_environment: sources.register_environment,
@@ -172,8 +172,6 @@ fn validate_roots(sources: &PlanSources<'_>) -> Result<(), PostAllocationMachine
     let same_arc = |a: &Arc<SelectedInstructionPlan>, b: &SelectedInstructionPlan| {
         std::ptr::eq(Arc::as_ptr(a), b) || **a == *b
     };
-    let same_homes =
-        |a: &Arc<RegisterHomePlan>, b: &Arc<RegisterHomePlan>| Arc::ptr_eq(a, b) || **a == **b;
     if !same_arc(&effects.selected, selected.plan) || !same_arc(&ranges.selected, selected.plan) {
         return Err(PostAllocationMachineError::SelectedRootMismatch);
     }
@@ -202,15 +200,15 @@ fn validate_roots(sources: &PlanSources<'_>) -> Result<(), PostAllocationMachine
         return Err(PostAllocationMachineError::RegisterEnvironmentMismatch);
     }
     if manifest.target != selected.plan.target
-        || !same_arc(&manifest.selected, selected.plan)
-        || !same_homes(&manifest.homes, homes)
+        || !manifest.selected.names(selected.plan)
+        || !manifest.homes.names(homes)
         || manifest.register_environment != register_environment
     {
         return Err(PostAllocationMachineError::PostAllocationManifestMismatch);
     }
     let preservation = allocation.preservation;
-    if !same_arc(&preservation.selected, selected.plan)
-        || !same_homes(&preservation.homes, homes)
+    if !preservation.selected.names(selected.plan)
+        || !preservation.homes.names(homes)
         || (!Arc::ptr_eq(&preservation.post_allocation_manifest, manifest)
             && *preservation.post_allocation_manifest != **manifest)
         || preservation.register_environment != register_environment

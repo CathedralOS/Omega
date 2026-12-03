@@ -17,8 +17,14 @@ use crate::{
     TargetFrameLayoutPlan, TargetFrameLayoutPolicy,
 };
 
+pub fn placeholder_machine() -> &'static Arc<post_allocation_machine::PostAllocationMachinePlan> {
+    static MACHINE: std::sync::OnceLock<Arc<post_allocation_machine::PostAllocationMachinePlan>> =
+        std::sync::OnceLock::new();
+    MACHINE.get_or_init(post_allocation_machine::test_support::placeholder_plan)
+}
+
 pub fn placeholder_frame_plan(functions: Vec<FunctionTargetFrameLayout>) -> TargetFrameLayoutPlan {
-    let machine = post_allocation_machine::test_support::placeholder_plan();
+    let machine = placeholder_machine();
     let register_environment = TargetRegisterEnvironmentIdentity::from_bytes([4; 32]);
     let physical_register_model = PhysicalRegisterModelIdentity::from_bytes([5; 32]);
     let target = NativeTarget::linux_x64();
@@ -26,8 +32,8 @@ pub fn placeholder_frame_plan(functions: Vec<FunctionTargetFrameLayout>) -> Targ
     let budget = optimization_core::OptimizationWorkBudget::new(1, 1, 1, 1, 1)
         .expect("placeholder budget is valid");
     let requirements = Arc::new(AllocatedCalleeSavedRequirementPlan {
-        selected: Arc::clone(&machine.selected),
-        homes: Arc::clone(&machine.homes),
+        selected: selected_instructions::SelectedInstructionPlanHandle::of(&machine.selected),
+        homes: machine.homes.clone(),
         post_allocation_manifest: Arc::clone(&machine.post_allocation_manifest),
         register_environment,
         physical_register_model,
@@ -54,7 +60,9 @@ pub fn placeholder_frame_plan(functions: Vec<FunctionTargetFrameLayout>) -> Targ
         functions: Vec::new(),
     });
     TargetFrameLayoutPlan {
-        post_allocation_machine: machine,
+        post_allocation_machine: post_allocation_machine::PostAllocationMachinePlanHandle::of(
+            machine,
+        ),
         callee_saved_requirements: requirements,
         callee_save_storage: storage,
         register_environment,
@@ -73,7 +81,9 @@ pub fn placeholder_encoding() -> SelectedFormEncodingHandle {
     static ENCODING: std::sync::OnceLock<Arc<SelectedFormEncoding>> = std::sync::OnceLock::new();
     SelectedFormEncodingHandle::of(ENCODING.get_or_init(|| {
         Arc::new(SelectedFormEncoding {
-            machine: post_allocation_machine::test_support::placeholder_plan(),
+            machine: post_allocation_machine::PostAllocationMachinePlanHandle::of(
+                placeholder_machine(),
+            ),
             rows: Vec::new(),
             encoded: Default::default(),
             frame: None,

@@ -249,11 +249,11 @@ impl StagedPreAllocationOptimizationRun {
         let source = self.source.record();
         selected_instruction_analyses::SelectedOptimizationRecord {
             selected_lowering_output: source.selected_lowering_output.clone(),
-            pre_allocation_output: Some(
-                crate::selected_rewrites::SelectedProgramView::shared_selected_plan(
+            pre_allocation_output: Some(selected_instructions::SelectedInstructionPlanHandle::of(
+                &crate::selected_rewrites::SelectedProgramView::shared_selected_plan(
                     &self.current(),
                 ),
-            ),
+            )),
             transformations: source.followed_by(&applied),
         }
     }

@@ -34,7 +34,10 @@ impl RetainedPhysicalInputs {
         let program = &layout.program;
         self.machine.current_identity() == program.context.identity
             && self.allocation.publication() == &program.context.publication
-            && self.machine.machine().shared_plan() == program.context.plan
+            && program
+                .context
+                .plan
+                .names(&self.machine.machine().shared_plan())
             && program.bindings == self.encoding.bindings
             && program.bindings == self.baseline_layout.bindings
             && program.protocol == self.encoding.protocol

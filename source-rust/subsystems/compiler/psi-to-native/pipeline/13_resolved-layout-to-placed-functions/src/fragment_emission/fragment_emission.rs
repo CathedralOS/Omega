@@ -24,7 +24,6 @@ use machine_code::{
     ResolvedSelectedBlockLayout, ResolvedSelectedFormRow, ResolvedSelectedFunctionLayout,
     SelectedFormInternalMachineFixupState, SelectedFormNormalizedForeignCallFixupState,
 };
-use std::sync::Arc;
 
 pub(crate) use machine_code::fragment_origins::ResolvedFragmentEmissionError;
 
@@ -58,10 +57,10 @@ pub(super) fn emit_functions(
     let selected = &program.fragment_origins;
     let layout = &program.layout;
     if selected.target != layout.target
-        || layout.machine.selected != selected.selected
+        || layout.selected != selected.selected
         || selected.functions.len() != layout.functions.len()
         || program.context.publication.record().selected != selected.selected
-        || program.context.machine.plan.selected != selected.selected
+        || program.context.machine.selected != selected.selected
     {
         return Err(ResolvedFragmentEmissionError::RootMismatch.into());
     }
@@ -157,7 +156,7 @@ pub(super) fn emit_functions(
     let mut fragments = FunctionFragmentEmissionPlan {
         psi: selected.psi,
         work_schedule: selected.work_schedule,
-        selected: Arc::clone(&selected.selected),
+        selected: selected.selected.clone(),
         target: selected.target,
         entry: selected.entry,
         functions: Vec::with_capacity(selected.functions.len()),
@@ -239,7 +238,7 @@ fn emit_block(
         if writer.source_offset != row.offset {
             return Err(ResolvedFragmentEmissionError::RootMismatch.into());
         }
-        let control = instruction.control.as_ref().map_err(Clone::clone)?;
+        let control = instruction.control()?;
         let offset = writer.write(
             resolved.block,
             row.instruction,
@@ -272,9 +271,9 @@ fn emit_instruction(
             row.instruction,
         ));
     }
-    let control = instruction.control.clone()?;
+    let control = instruction.control()?.clone();
     let internal_machine_fixup = translate_fixup(row, instruction, offset)?;
-    let import_free = instruction.import_free.clone()?;
+    let import_free = instruction.import_free()?;
     let normalized_foreign_call_fixup =
         translate_foreign_fixup(row, instruction, import_free, offset)?;
     let image_address_fixup = translate_byte_literal_fixup(row, instruction, offset)?;
@@ -287,7 +286,7 @@ fn emit_instruction(
         internal_machine_fixup: internal_machine_fixup.map(Box::new),
         normalized_foreign_call_fixup: normalized_foreign_call_fixup.map(Box::new),
         image_address_fixup: image_address_fixup.map(Box::new),
-        provenance: instruction.provenance.clone(),
+        provenance: instruction.provenance_clone(),
         control,
     })
 }
@@ -298,7 +297,7 @@ fn translate_byte_literal_fixup(
     offset: u64,
 ) -> Result<Option<machine_code::FunctionFragmentImageAddressFixup>, ResolvedFragmentEmissionError>
 {
-    let reference = instruction.image_reference;
+    let reference = instruction.image_reference();
     match (row.image_address_fixup(), reference) {
         (None, None) => Ok(None),
         (Some(fixup), Some(reference)) if fixup.reference == reference && row.branch.is_none() => {
@@ -320,13 +319,13 @@ fn translate_fixup(
     offset: u64,
 ) -> Result<Option<FunctionFragmentInternalMachineFixup>, ResolvedFragmentEmissionError> {
     let Some(fixup) = row.internal_machine_fixup() else {
-        if instruction.callee.is_some() {
+        if instruction.callee().is_some() {
             return Err(ResolvedFragmentEmissionError::RootMismatch);
         }
         return Ok(None);
     };
     let callee = instruction
-        .callee
+        .callee()
         .ok_or(ResolvedFragmentEmissionError::RootMismatch)?;
     if fixup.state != SelectedFormInternalMachineFixupState::UnresolvedZeroFieldV1
         || fixup.callee != callee
@@ -367,12 +366,12 @@ fn translate_foreign_fixup(
         return Ok(None);
     }
     let Some(fixup) = row.normalized_foreign_call_fixup.clone() else {
-        if instruction.foreign.is_some() {
+        if instruction.foreign().is_some() {
             return Err(ResolvedFragmentEmissionError::RootMismatch);
         }
         return Ok(None);
     };
-    let Some((boundary, ordinal)) = instruction.foreign else {
+    let Some((boundary, ordinal)) = instruction.foreign() else {
         return Err(ResolvedFragmentEmissionError::RootMismatch);
     };
     if fixup.boundary != boundary

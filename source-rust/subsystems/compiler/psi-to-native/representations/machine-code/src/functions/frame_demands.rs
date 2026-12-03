@@ -3,7 +3,11 @@
 //! `plan` shares the machine plan so later records can be compared against it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MachineFrameDemands {
-    pub plan: std::sync::Arc<post_allocation_machine::PostAllocationMachinePlan>,
+    pub plan: post_allocation_machine::PostAllocationMachinePlanHandle,
+    pub selected: selected_instructions::SelectedInstructionPlanHandle,
+    pub homes: register_homes::RegisterHomePlanHandle,
+    pub post_allocation_manifest:
+        std::sync::Arc<register_homes::PostAllocationOptimizationManifest>,
     pub target: target::NativeTarget,
     pub register_environment: register_model::TargetRegisterEnvironmentIdentity,
     pub physical_register_model: register_model::PhysicalRegisterModelIdentity,

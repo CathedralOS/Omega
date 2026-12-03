@@ -74,7 +74,9 @@ pub fn optimize_selected_instructions(
             Some(run) => (
                 run.output_program(&program),
                 SelectedOptimizationRecord {
-                    selected_lowering_output: Some(std::sync::Arc::clone(run.output())),
+                    selected_lowering_output: Some(
+                        selected_instructions::SelectedInstructionPlanHandle::of(run.output()),
+                    ),
                     ..SelectedOptimizationRecord::default()
                 },
             ),
@@ -97,7 +99,9 @@ pub fn optimize_selected_instructions(
                     work_schedule: program.work_schedule,
                 },
                 SelectedOptimizationRecord {
-                    selected_lowering_output: Some(plan),
+                    selected_lowering_output: Some(
+                        selected_instructions::SelectedInstructionPlanHandle::of(&plan),
+                    ),
                     ..SelectedOptimizationRecord::default()
                 },
             ),

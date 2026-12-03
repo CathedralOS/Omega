@@ -214,7 +214,9 @@ fn contract_with_custody(
     layout_custody: WholeFunctionExitLayoutCustody,
 ) -> WholeFunctionExitContract {
     WholeFunctionExitContract {
-        post_allocation_machine: post_allocation_machine::test_support::placeholder_plan(),
+        post_allocation_machine: post_allocation_machine::PostAllocationMachinePlanHandle::of(
+            machine_code::test_support::placeholder_machine(),
+        ),
         register_environment: register_model::TargetRegisterEnvironmentIdentity::from_bytes(
             [4; 32],
         ),

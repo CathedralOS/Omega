@@ -111,26 +111,41 @@ pub fn prepare_exit_requirements(
                         ),
                         _ => Err(Error::NonReturnControlEffect(instruction.id)),
                     };
+                    let comparison_branch = match instruction.kind {
+                        SelectedInstructionKind::ConditionalBranchU64LessThan => {
+                            Some(MachineAlternativeFamily::ConditionalBranchU64LessThan)
+                        }
+                        SelectedInstructionKind::ConditionalBranchI64LessThan => {
+                            Some(MachineAlternativeFamily::ConditionalBranchI64LessThan)
+                        }
+                        _ => None,
+                    };
+                    let call = instruction.kind.call_target();
+                    let foreign = matches!(
+                        instruction.kind,
+                        SelectedInstructionKind::NormalizedForeignCall { .. }
+                    )
+                    .then_some(instruction.constraint);
+                    let trap = prepare_trap(physical, instruction, machine);
+                    let default_err = Error::NonReturnControlEffect(instruction.id);
+                    let special = (comparison_branch.is_some()
+                        || call.is_some()
+                        || foreign.is_some()
+                        || returned.as_ref().err() != Some(&default_err)
+                        || trap.as_ref().err() != Some(&default_err)
+                        || process_exit.as_ref().err() != Some(&default_err))
+                    .then(|| {
+                        Box::new(ExitSpecialSourceRequirements {
+                            comparison_branch,
+                            call,
+                            foreign,
+                            returned,
+                            trap,
+                            process_exit,
+                        })
+                    });
                     let source = ExitSourceRequirements {
                         id: instruction.id,
-                        comparison_branch: match instruction.kind {
-                            SelectedInstructionKind::ConditionalBranchU64LessThan => {
-                                Some(MachineAlternativeFamily::ConditionalBranchU64LessThan)
-                            }
-                            SelectedInstructionKind::ConditionalBranchI64LessThan => {
-                                Some(MachineAlternativeFamily::ConditionalBranchI64LessThan)
-                            }
-                            _ => None,
-                        },
-                        call: instruction.kind.call_target(),
-                        foreign: matches!(
-                            instruction.kind,
-                            SelectedInstructionKind::NormalizedForeignCall { .. }
-                        )
-                        .then_some(instruction.constraint),
-                        returned,
-                        trap: prepare_trap(physical, instruction, machine),
-                        process_exit,
                         non_return: prepare_non_return(
                             program.target.architecture,
                             instruction.id,
@@ -138,14 +153,15 @@ pub fn prepare_exit_requirements(
                             row,
                             encoding.encoded(),
                         ),
+                        special,
                     };
                     instructions.push(ExitRowRequirements {
                         encoding: ExitInstructionEncoding::from_row(row),
                         instruction: instruction.id,
                         alternative: crate::layout_requirements::prepare_alternative(machine)
                             .alternative,
-                        unit_defs: machine.unit_defs.clone(),
-                        unit_clobbers: machine.unit_clobbers.clone(),
+                        unit_defs: machine.unit_defs.as_slice().into(),
+                        unit_clobbers: machine.unit_clobbers.as_slice().into(),
                         source,
                     });
                 }
@@ -178,7 +194,7 @@ pub fn prepare_exit_requirements(
     Ok(EncodedExitRequirements {
         abi,
         encoding: ExitEncoding {
-            machine: std::sync::Arc::clone(encoding.machine()),
+            machine: encoding.machine().clone(),
             pre_layout: machine_code::SelectedFormEncodingHandle::of(encoding),
             frame: encoding.frame.clone(),
             decoded: std::sync::Arc::clone(&encoding.encoded),
@@ -194,19 +210,25 @@ pub fn prepare_non_return(
     row: &SelectedFormEncodingRow,
     encoded: &SelectedFormEncodedRowStore,
 ) -> Result<NonReturnRequirements, WholeFunctionExitContractError> {
-    let effects = if let Some((_, footprint)) = encoded.encoded(row) {
-        &footprint.encoded
+    let expected = if let Some(footprint) = encoded.share_footprint(row.footprint) {
+        NonReturnExpectedEffects::Shared(footprint)
     } else if let SelectedFormEncodingState::DeferredControl { alternatives, .. } = &row.state {
-        &alternatives.baseline.footprint.encoded
+        NonReturnExpectedEffects::Inline(Box::new(alternatives.baseline.footprint.encoded.clone()))
     } else {
         return Err(WholeFunctionExitContractError::InstructionRosterMismatch(
             instruction,
         ));
     };
-    validate_non_return_effects(architecture, instruction, kind, effects, row.address())?;
+    validate_non_return_effects(
+        architecture,
+        instruction,
+        kind,
+        expected.encoded(),
+        row.address(),
+    )?;
     Ok(NonReturnRequirements {
-        effects: effects.clone(),
-        address: row.address(),
+        effects: expected,
+        address: row.address.clone(),
     })
 }
 

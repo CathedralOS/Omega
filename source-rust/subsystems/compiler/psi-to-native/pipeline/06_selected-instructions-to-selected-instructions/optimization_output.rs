@@ -81,7 +81,11 @@ impl SelectedOptimizationReplay {
                     .structural
                     .as_ref()
                     .map(|structural| SelectedOptimizationRecord {
-                        selected_lowering_output: Some(std::sync::Arc::clone(structural.output())),
+                        selected_lowering_output: Some(
+                            selected_instructions::SelectedInstructionPlanHandle::of(
+                                structural.output(),
+                            ),
+                        ),
                         ..SelectedOptimizationRecord::default()
                     });
                 if named.as_ref() != Some(record) {
@@ -130,7 +134,7 @@ impl SelectedOptimizationReplay {
             )),
             Some(structural) => {
                 let start = source.selected().shared_selected_plan();
-                if named != Some(structural.output())
+                if !named.is_some_and(|handle| handle.names(structural.output()))
                     || structural.selections() != source.selections()
                     || !std::sync::Arc::ptr_eq(structural.output(), &start)
                         && **structural.output() != *start

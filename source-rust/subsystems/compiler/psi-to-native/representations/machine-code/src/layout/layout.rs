@@ -22,7 +22,7 @@ pub use relaxation_record::{X86BranchRelaxationAudit, X86BranchRelaxationRecord}
 
 use std::sync::Arc;
 
-use post_allocation_machine::PostAllocationMachinePlan;
+use post_allocation_machine::PostAllocationMachinePlanHandle;
 use selected_instructions::{
     MachineAlternativeKey, MachineEncodedEffects, SelectedBlockId, SelectedInstructionId,
 };
@@ -59,7 +59,7 @@ pub use text_section::{
 /// Retains the exact input joins for a layout without retaining its earlier rows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedLayoutRoots {
-    pub machine: Arc<PostAllocationMachinePlan>,
+    pub machine: PostAllocationMachinePlanHandle,
     pub pre_layout: SelectedFormEncodingHandle,
 }
 
@@ -171,7 +171,8 @@ pub struct ResolvedSelectedFunctionLayout {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedMachineLayout {
-    pub machine: Arc<PostAllocationMachinePlan>,
+    pub machine: PostAllocationMachinePlanHandle,
+    pub selected: selected_instructions::SelectedInstructionPlanHandle,
     pub pre_layout: SelectedFormEncodingHandle,
     pub target: NativeTarget,
     pub policy: SelectedFunctionLayoutPolicy,
@@ -181,12 +182,12 @@ pub struct ResolvedMachineLayout {
 impl ResolvedMachineLayout {
     pub fn roots(&self) -> ResolvedLayoutRoots {
         ResolvedLayoutRoots {
-            machine: Arc::clone(&self.machine),
+            machine: self.machine.clone(),
             pre_layout: self.pre_layout.clone(),
         }
     }
 
-    pub fn machine(&self) -> &Arc<PostAllocationMachinePlan> {
+    pub fn machine(&self) -> &PostAllocationMachinePlanHandle {
         &self.machine
     }
 
@@ -416,7 +417,7 @@ impl<Contracts> EncodedBodyPublication<Contracts> {
     ) -> Result<Self, &'static str> {
         if physical.as_ref().is_some_and(|original| {
             original.identity != program.context.identity
-                || original.machine != program.context.plan
+                || !program.context.plan.names(&original.machine)
         }) {
             return Err("original physical instructions differ from the encoded program");
         }

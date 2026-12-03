@@ -90,7 +90,7 @@ pub(crate) fn stage_optimized_x86_branch_relaxation(
         })
     });
     Ok(X86BranchRelaxationRecord {
-        machine: Arc::clone(source.machine()),
+        machine: source.machine().clone(),
         pre_layout: source.pre_layout().clone(),
         target: source.target(),
         policy,
@@ -98,7 +98,8 @@ pub(crate) fn stage_optimized_x86_branch_relaxation(
         usage,
         audit,
         layout: Arc::new(ResolvedMachineLayout {
-            machine: Arc::clone(source.machine()),
+            machine: source.machine().clone(),
+            selected: source.selected.clone(),
             pre_layout: source.pre_layout().clone(),
             target: source.target(),
             policy: source.policy,

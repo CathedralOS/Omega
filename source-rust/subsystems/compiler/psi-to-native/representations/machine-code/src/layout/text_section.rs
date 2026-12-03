@@ -34,7 +34,7 @@ pub enum TextSectionRelocationRequirements {
 pub struct RelocationFreeTextSectionPlacement {
     pub psi: TerminalPsiIdentity,
     pub work_schedule: WorkScheduleIdentity,
-    pub selected: std::sync::Arc<selected_instructions::SelectedInstructionPlan>,
+    pub selected: selected_instructions::SelectedInstructionPlanHandle,
     pub target: NativeTarget,
     pub semantic_entry: MachineId,
     pub semantic_entry_offset: u64,

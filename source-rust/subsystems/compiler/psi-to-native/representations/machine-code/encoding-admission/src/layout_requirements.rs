@@ -38,7 +38,10 @@ pub fn prepare_layout_requirements(
                 .collect()
         };
     EncodedLayoutRequirements {
-        machine: std::sync::Arc::clone(&program.machine),
+        machine: post_allocation_machine::PostAllocationMachinePlanHandle::of(&program.machine),
+        selected: selected_instructions::SelectedInstructionPlanHandle::of(
+            &program.machine.selected,
+        ),
         target: program.target,
         functions,
         alternatives,

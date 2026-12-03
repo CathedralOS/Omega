@@ -9,8 +9,8 @@ pub(crate) fn validate_resolved_function_fragments(
     require(
         fragments.psi == selected.psi
             && fragments.work_schedule == selected.work_schedule
-            && fragments.selected == layout.machine.selected
-            && layout.machine.selected == selected.selected
+            && fragments.selected == layout.selected
+            && layout.selected == selected.selected
             && fragments.target == selected.target
             && layout.target == selected.target
             && fragments.entry == selected.entry,
@@ -105,7 +105,7 @@ fn check_foreign_call_fixup(
     row: &ResolvedSelectedFormRow,
     span: &FunctionFragmentInstructionSpan,
 ) -> Result<(), ResolvedFragmentEmissionError> {
-    let import_free = *selected.import_free.as_ref().map_err(Clone::clone)?;
+    let import_free = selected.import_free()?;
     let (source, placed) = match (
         &row.normalized_foreign_call_fixup,
         &span.normalized_foreign_call_fixup,
@@ -113,7 +113,7 @@ fn check_foreign_call_fixup(
         (None, None) if import_free => {
             return require(row.branch.is_none() && row.internal_machine_fixup.is_none());
         }
-        (None, None) => return require(selected.foreign.is_none()),
+        (None, None) => return require(selected.foreign().is_none()),
         (Some(source), Some(placed)) if !import_free => (source, placed),
         _ => return Err(ResolvedFragmentEmissionError::ArtifactMismatch),
     };
@@ -122,7 +122,7 @@ fn check_foreign_call_fixup(
         absolute.checked_sub(row.offset) == Some(u64::from(relative))
     };
     require(
-        selected.foreign == Some((source.boundary, source.ordinal))
+        selected.foreign() == Some((source.boundary, source.ordinal))
             && row.branch.is_none()
             && row.internal_machine_fixup.is_none()
             && placed.boundary == source.boundary
@@ -188,11 +188,11 @@ pub(super) fn check_instruction_span(
             && span.alternative == row.alternative
             && span.offset == row.offset
             && span.bytes == row.bytes
-            && span.provenance == selected.provenance,
+            && selected.provenance_matches(&span.provenance),
     )?;
-    require(selected.control.as_ref().map_err(Clone::clone)? == &span.control)?;
+    require(selected.control()? == &span.control)?;
     check_foreign_call_fixup(selected, row, span)?;
-    let reference = selected.image_reference;
+    let reference = selected.image_reference();
     match (
         row.image_address_fixup(),
         span.image_address_fixup(),
@@ -210,7 +210,7 @@ pub(super) fn check_instruction_span(
     match (
         &row.internal_machine_fixup,
         &span.internal_machine_fixup,
-        selected.callee,
+        selected.callee(),
     ) {
         (Some(source), Some(actual), Some(callee)) => require(
             row.branch.is_none()

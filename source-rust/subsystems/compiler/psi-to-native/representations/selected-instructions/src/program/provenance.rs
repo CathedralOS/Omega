@@ -22,6 +22,14 @@ pub struct SelectedInstructionProvenance {
 }
 
 impl SelectedInstructionProvenance {
+    pub fn is_empty(&self) -> bool {
+        self.operations.is_empty()
+            && self.values.is_empty()
+            && self.edges.is_empty()
+            && self.obligations.is_empty()
+            && self.work.is_empty()
+    }
+
     pub fn work_settles_only_claimed_sites(&self) -> bool {
         let mut settled = std::collections::BTreeSet::new();
         self.work.iter().all(|settlement| {

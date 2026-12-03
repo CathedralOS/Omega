@@ -86,7 +86,7 @@ pub(super) fn validate_internal_call(
     let control_matches = match (call_target, &encoding.form) {
         (SelectedCallTarget::Machine(callee), ExitInstructionForm::InternalCall(fixup)) => {
             fixup.callee == callee
-                && layout.internal_machine_fixup() == Some(*fixup)
+                && layout.internal_machine_fixup() == Some(**fixup)
                 && footprint.encoded.control == MachineEncodedControlEffect::DirectRelativeCallV1
         }
         (SelectedCallTarget::Callable { .. }, ExitInstructionForm::Encoded) => {
@@ -272,9 +272,7 @@ pub(super) fn validate_process_exit(
     encoded: &machine_code::SelectedFormEncodedRowStore,
 ) -> Result<(), WholeFunctionExitContractError> {
     use WholeFunctionExitContractError as Error;
-    if let ProcessExitRequirements::Trap(trap) =
-        instruction.process_exit.as_ref().map_err(Clone::clone)?
-    {
+    if let ProcessExitRequirements::Trap(trap) = instruction.process_exit()? {
         return validate_trap_bytes(instruction.id, trap, encoding, layout, block_end, encoded);
     }
     if !matches!(encoding.form, ExitInstructionForm::Encoded) {
@@ -310,7 +308,7 @@ pub(super) fn validate_trap(
     block_end: u64,
     encoded: &machine_code::SelectedFormEncodedRowStore,
 ) -> Result<(), WholeFunctionExitContractError> {
-    let requirement = instruction.trap.as_ref().map_err(Clone::clone)?;
+    let requirement = instruction.trap()?;
     validate_trap_bytes(
         instruction.id,
         requirement,
@@ -482,7 +480,8 @@ pub(super) fn validate_current_non_return(
         NonReturnStackEffect,
     };
     let expected = obligation.as_ref().map_err(Clone::clone)?;
-    let expected_control = expected.effects.control;
+    let expected_effects = expected.effects.encoded();
+    let expected_control = expected_effects.control;
     let branch_terminator = matches!(
         expected_control,
         MachineEncodedControlEffect::ConditionalRelativeBranchV1
@@ -516,18 +515,18 @@ pub(super) fn validate_current_non_return(
                 .ok_or(InstructionRosterMismatch(instruction))?
         }
     };
-    if effects.stack != expected.effects.stack {
+    if effects.stack != expected_effects.stack {
         return Err(NonReturnStackEffect(instruction));
     }
-    if effects.memory != expected.effects.memory
-        || encoding.address.as_deref().copied() != expected.address
+    if effects.memory != expected_effects.memory
+        || encoding.address.as_deref() != expected.address.as_deref()
     {
         return Err(NonReturnMemoryEffect(instruction));
     }
     if effects.control != expected_control {
         return Err(NonReturnControlEffect(instruction));
     }
-    if effects != &expected.effects {
+    if effects != expected_effects {
         return Err(InstructionRosterMismatch(instruction));
     }
     Ok(())
@@ -550,7 +549,7 @@ pub(super) fn validate_return(
     use WholeFunctionExitContractError::{
         OffsetOverflow, ReturnEffectsMismatch, ReturnEncodingMismatch, ReturnPlacementMismatch,
     };
-    let value = selected.returned.clone()?;
+    let value = selected.returned()?.clone();
     let (bytes, effects): (&[u8], &MachineEncodedEffects) =
         match (&encoding.form, encoding.decoded(encoded)) {
             (ExitInstructionForm::Encoded, Some((bytes, footprint))) => (bytes, &footprint.encoded),
