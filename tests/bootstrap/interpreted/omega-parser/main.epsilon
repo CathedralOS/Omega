@@ -11,6 +11,7 @@ data Main {
 }
 
 machine Main::main(@mutable self) {
+    self.check_signed_transition("machine choose(n:i32)->u8{transition n {- /* gap */ 0x10 -> 1, 3 -> 2, _ -> 0}}");
     self.check_float_nodes("machine f(a:f32)->f32{a - 16.0 + 2.5e-2f32}");
     self.parser.parse_view("machine f()->f64{.5f64}");
     self.check_complete();
@@ -903,7 +904,7 @@ machine Main::check_machine_rows(@mutable self) {
     assert self.parser.assignment_statement_count == 3;
     assert self.parser.transition_statement_count == 1;
     assert self.parser.statement_count == 4;
-    assert self.parser.expression_count == 9;
+    assert self.parser.expression_count == 10;
     assert self.parser.struct_literal_count == 1;
     assert self.parser.struct_literal_field_count == 1;
     assert self.parser.cast_expression_count == 1;
@@ -2159,4 +2160,35 @@ machine Main::check_float_node(@mutable self, source: @[u8], row: OmegaExpressio
     machine has_suffix() {
         assert self.parser.scan.span_equals(source, row.payload2, row.payload1, suffix) == 1;
     }
+}
+
+machine Main::check_signed_transition(@mutable self, source: @[u8]) {
+    self.parser.parse_view(source);
+    self.check_complete();
+    let negative: OmegaTransitionStatementSyntax = self.parser.transition_statements[0];
+    let positive: OmegaTransitionStatementSyntax = self.parser.transition_statements[1];
+    self.check_span_bounds(source, negative.guard_start, negative.guard_end, "- /* gap */ 0x10");
+    self.check_integer_pattern_span(source, positive.guard_expression, "3");
+    let expression: OmegaExpressionSyntax = self.parser.expressions[negative.guard_expression];
+    transition expression.kind {
+        OmegaExpressionKind::Unary -> inspect(self.parser.unary_expressions[expression.payload0])
+        _ -> self.console.exit_process(1)
+    }
+    machine inspect(row: OmegaUnaryExpressionSyntax) {
+        self.check_span_bounds(source, row.operator_start, row.operator_end, "-");
+        self.check_integer_pattern_span(source, row.operand, "0x10");
+        transition row.operator { OmegaUnaryOperatorKind::Negate -> return _ -> self.console.exit_process(1) }
+    }
+}
+
+machine Main::check_integer_pattern_span(@mutable self, source: @[u8], index: i32, spelling: @[u8]) {
+    let row: OmegaExpressionSyntax = self.parser.expressions[index];
+    transition row.kind {
+        OmegaExpressionKind::Integer -> self.check_span_bounds(source, row.payload0, row.payload1, spelling)
+        _ -> self.console.exit_process(1)
+    }
+}
+
+machine Main::check_span_bounds(@mutable self, source: @[u8], start: i32, end: i32, spelling: @[u8]) {
+    assert self.parser.scan.span_equals(source, start, end, spelling) == 1;
 }

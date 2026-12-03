@@ -751,6 +751,16 @@ data OmegaLocalDataStatementSyntax {
     end: i32;
 }
 
+data OmegaIntegerPatternSite {
+    case Transition;
+    case Match;
+}
+
+data OmegaPatternSign {
+    case UnsignedSpelling;
+    case Minus(start: i32, end: i32);
+}
+
 data OmegaTransitionGuardKind {
     case Always;
     case Boolean;
