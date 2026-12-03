@@ -22,12 +22,12 @@ use target_vocabulary::NormalizedForeignCallBinding;
 #[cfg(target_os = "macos")]
 use terminal_interpreter::{
     TerminalAggregateValue, TerminalReferencePayload, TerminalReferenceResult,
-    TerminalReferenceScalarBacking, TerminalScalarBacking,
+    TerminalReferenceScalarBacking, TerminalScalarBacking, TerminalScalarValue,
 };
 use terminal_interpreter::{
     TerminalBoundaryByteBuffer, TerminalBoundaryStorageBuffer, TerminalEffect,
     TerminalEffectHandler, TerminalEffectRejection, TerminalEffectResult, TerminalImportAdapter,
-    TerminalImportSignature, TerminalProgram, TerminalScalarValue,
+    TerminalImportSignature, TerminalProgram,
 };
 use terminal_psi::BoundaryMachineDeclaration;
 #[cfg(target_os = "macos")]
