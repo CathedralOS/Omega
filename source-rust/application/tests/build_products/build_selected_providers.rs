@@ -163,15 +163,12 @@ public boundary trait BufferAccess {
     machine [] index(items: @Buffer, index: u32) -> u8 reaches none;
     machine [] index(items: @Buffer, index: u64) -> u8 reaches none;
 }
-public trait One { machine narrow(items: @Buffer, index: u32) -> u8; }
-public trait Two {
-    machine narrow(items: @Buffer, index: u32) -> u8;
-    machine wide(items: @Buffer, index: u64) -> u8;
-}
 machine narrow_impl(items: @Buffer, index: u32) -> u8 satisfies BufferAccess::index { items.byte }
 machine wide_impl(items: @Buffer, index: u64) -> u8 satisfies BufferAccess::index { 43u8 }
-public Narrow satisfies One { One::narrow = narrow_impl; }
-public Both satisfies Two { Two::wide = wide_impl; Two::narrow = narrow_impl; }
+public Both satisfies BufferAccess {
+    BufferAccess::index = wide_impl;
+    BufferAccess::index = narrow_impl;
+}
 machine entry() crashes? Trap {
     let buffer: Buffer = Buffer { byte: 17u8 };
     transition BufferAccess::index(@buffer, 0u32) == 17u8 && BufferAccess::index(@buffer, 0u64) == 43u8 {
@@ -195,11 +192,15 @@ machine build(builder: @mutable BuildPlan) {{
             run_fixture(invocation, "operator_family", program, &build),
         );
     }
+    let partial_program = format!(
+        "{program}\npublic trait One {{ machine narrow(items: @Buffer, index: u32) -> u8; }}\n\
+         public Narrow satisfies One {{ One::narrow = narrow_impl; }}"
+    );
     let missing = build.replace("|app|::Both>", "|app|::Narrow>");
     let (status, report) = run_fixture(
         Invocation::Interpret,
         "partial_operator_family",
-        program,
+        &partial_program,
         &missing,
     );
     assert!(
