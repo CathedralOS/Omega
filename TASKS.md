@@ -17,9 +17,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 ## Immediate product closure
 
-- **ENTRY-TABLE-PROVENANCE.** Extend [native function-field verification](source-rust/subsystems/compiler/psi-to-native/verification/native-bindings/function_field.rs) to admit table provenance from a physical entry, handoff or foreign export under the [function-table contract](wiki/spec/build/foreign_bindings.md#function-table-bindings). Exercise a startup-supplied table forwarded to a helper and admission from saved Psi. Reject a lookalike table, a field without the promised signature, and a call missing the operation’s authority. Preserve the admitted import and syscall routes.
-
-
 - **SAMPLE-CORPUS.** (covers **CANARY-CORPUS**, **SQUALR-HEADLESS**, **MACOS-APPLICATION-PUBLICATION**) Run the release programs, [Squalr](samples/apps/README.md) and [macOS application bundles](wiki/spec/build/macos_application.md) under the [release matrix](wiki/drafts/reference/rust_compiler_completion.md#release-matrix).
   - Build [Hollow](samples/gui/dungeon_crawler/README.md) on Windows x86-64. With the game window focused, capture the player’s position or framebuffer pixels before and after a movement key and verify that they change. [Earlier Windows build and desktop checks](https://github.com/CathedralOS/Omega/pull/7785)
 
