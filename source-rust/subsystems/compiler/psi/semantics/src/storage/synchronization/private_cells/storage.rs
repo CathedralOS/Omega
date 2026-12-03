@@ -6,6 +6,7 @@ mod contents;
 mod join;
 mod location;
 mod views;
+use conditions::ActiveConditions;
 pub(super) use join::Arrivals;
 use location::Allocation;
 pub(super) use location::Location;
@@ -24,7 +25,7 @@ pub(super) struct Storage {
     // Shared by forked executions. This supplier of fresh names is excluded
     // from joins and worklist keys; frame/control visitation bounds the calls.
     next_identity: Rc<Cell<usize>>,
-    pub(super) conditions: Rc<Vec<Assumption>>,
+    pub(super) conditions: ActiveConditions,
     contents: BranchFacts<usize, Stored>,
     pub(super) after_opaque_return: bool,
     /// A write through a selected reference establishes its value even
@@ -48,14 +49,12 @@ impl Storage {
     pub(super) fn forget_storage(&mut self) {
         self.contents = BranchFacts::default();
         self.selected = Rc::default();
-        self.conditions = Rc::default();
+        self.conditions = ActiveConditions::default();
         self.after_opaque_return = true;
     }
 
     pub(super) fn assume(&mut self, condition: Assumption) {
-        if !self.conditions.contains(&condition) {
-            Rc::make_mut(&mut self.conditions).push(condition);
-        }
+        self.conditions.assume(condition);
     }
 
     pub(super) fn join(&mut self, other: &Self, mut arrivals: Arrivals<'_>) {
@@ -73,10 +72,7 @@ impl Storage {
         self.contents
             .union(&other.contents, |left, right| arrivals.value(left, right));
         arrivals.record(self);
-        if !Rc::ptr_eq(&self.conditions, &other.conditions) {
-            Rc::make_mut(&mut self.conditions)
-                .retain(|condition| other.conditions.contains(condition));
-        }
+        self.conditions.join(&other.conditions);
     }
 
     pub(super) fn allocate(&mut self, contents: Stored) -> Location {

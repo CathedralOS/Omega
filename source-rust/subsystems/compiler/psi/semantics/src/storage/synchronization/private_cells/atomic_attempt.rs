@@ -185,7 +185,8 @@ mod tests {
     fn a_conditional_exchange_keeps_each_word_on_its_original_branch() {
         use crate::synchronization::progress::condition::Assumption;
         let ty = ScalarType::Boolean;
-        let branch = Assumption::boolean(Storage::default().observation(ty, false)).unwrap();
+        let mut written = Storage::default();
+        let branch = Assumption::boolean(written.observation(ty, false)).unwrap();
         let clear = ScalarFact::Literal(Scalar::Boolean(false));
         let set = ScalarFact::Literal(Scalar::Boolean(true));
         let mut prior = Stored::scalar_when(clear, &[branch]);
@@ -194,11 +195,12 @@ mod tests {
         let (matching, different) = compare(&prior, ty, Some(set));
         let mut resident = matching.unwrap().after_update(CellUpdate::Replace(set));
         resident.join(&different.unwrap());
-        assert_eq!(resident.clone().under(&[branch]).scalar(ty), Some(clear));
-        assert_eq!(
-            resident.under(&[branch.selected(false)]).scalar(ty),
-            Some(set)
-        );
+        let location = written.allocate(resident);
+        let mut skipped = written.clone();
+        written.assume(branch);
+        skipped.assume(branch.selected(false));
+        assert_eq!(written.get(&location).scalar(ty), Some(clear));
+        assert_eq!(skipped.get(&location).scalar(ty), Some(set));
     }
 
     #[test]
