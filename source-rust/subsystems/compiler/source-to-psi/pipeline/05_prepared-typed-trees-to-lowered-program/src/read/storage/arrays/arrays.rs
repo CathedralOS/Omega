@@ -832,10 +832,20 @@ impl Program<'_> {
                     self.storage_value_type(machine, element, qualification)?,
                     element_regions,
                 );
+                // A literal's length is its element count, so a destination
+                // with another fixed length cannot receive it.
                 if let CollectionExtent::Fixed(extent) = extent
                     && u64::try_from(supplied.len()).ok() != Some(extent)
                 {
-                    return Err(refuse_at(machine, Unserved::Typing("array literal extent")));
+                    return Err(crate::reject(
+                        machine,
+                        source,
+                        format!(
+                            "the destination of this array literal expects an array with \
+                             {extent} elements but the supplied array has {}",
+                            supplied.len()
+                        ),
+                    ));
                 }
                 (
                     array,

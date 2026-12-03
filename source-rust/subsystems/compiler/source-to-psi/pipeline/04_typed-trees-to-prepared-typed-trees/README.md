@@ -101,6 +101,14 @@ copied private machine. An unused map parameter still contributes to the
 identity of every copy. An ordinary named call still refuses map lifetimes,
 non-type map parameters and installation-bound reach rows.
 
+A copied implementation member with static parameters of its own, such as a
+default `forward<const Count: u64>` called as `forward::<17u64>`, stays a
+template copy. The call's own arguments then close it through a second
+application of that copy, which keeps the call's lexical owner and is served
+like any other specialization. `CapturedMachineApplication::closed_members`
+records each closed copy under the call's application, so stage 05 targets
+the closed machine rather than the open copy.
+
 When a Build chooses a generic provider, the same copier prepares each method
 the implementation supplies. For example, the type and value arguments in
 `FirstReading<[Holder<u64>; 2], 17>` become the bindings for its methods.
