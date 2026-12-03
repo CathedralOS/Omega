@@ -253,3 +253,114 @@ fn public_cli_isolates_locks_targets_and_acceptance_per_root() {
         String::from_utf8_lossy(&run_b.stderr),
     );
 }
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn offline_local_packages_supply_each_roots_native_output() {
+    use super::project;
+
+    let temp = TemporaryDirectory::create("local-package-roots", false).unwrap();
+    let first = temp.path().join("first");
+    let second = temp.path().join("second");
+    let check_args = [
+        "--check",
+        "--offline",
+        "--target",
+        "linux_x86_64",
+        "build.omg",
+    ];
+    for (root, marker) in [(&first, b'A'), (&second, b'B')] {
+        project::write(
+            root,
+            &[
+                (
+                    "build.omg",
+                    r#"use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/process_authority.omg;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "consumer" };
+    let mutable local: DependencyDescription = |dependency|::from_source(Source::Path { location: "dep" });
+    |dependency|::with_alias(@mutable local, "kit");
+    _ = Build::dependency(builder, local);
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let allowed: [BoundaryServiceReference; 1] = [Build::service::<|process_authority|::StandardOutput>(builder)];
+    _ = |dependency|::add(builder, system, @allowed[..]);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+}"#,
+                ),
+                (
+                    "main.omg",
+                    r#"use {kit}/main.omg as kit;
+use {system}/console.omg;
+use {omega}/language/core/process_authority.omg;
+machine main() reaches |process_authority|::StandardOutput {
+    |console|::Console::write_byte(|kit|::value());
+}"#,
+                ),
+                (
+                    "dep/build.omg",
+                    r#"machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "marker" };
+}"#,
+                ),
+                (
+                    "dep/main.omg",
+                    &format!("public machine value() -> i32 {{ {marker} }}"),
+                ),
+            ],
+        );
+        let update = run_omega(
+            root,
+            &[
+                "packages",
+                "update",
+                "--project",
+                ".",
+                "--offline",
+                "--target",
+                "linux_x86_64",
+                "--dangerously-accept-all",
+            ],
+        );
+        assert!(update.status.success(), "{root:?}: {update:?}");
+        assert!(root.join("omega.lock").is_file());
+    }
+
+    for (root, expected) in [(&first, b"A"), (&second, b"B")] {
+        let check = run_omega(root, &check_args);
+        assert!(check.status.success(), "{root:?}: {check:?}");
+        let native = project::build_and_run_command(
+            Command::new(env!("CARGO_BIN_EXE_omega"))
+                .args([
+                    "build",
+                    "--offline",
+                    "--target",
+                    "linux_x86_64",
+                    "build.omg",
+                ])
+                .env(
+                    "OMEGA_LIBRARY_ROOT",
+                    support::repository_root().join("source/library"),
+                )
+                .current_dir(root)
+                .stdin(std::process::Stdio::null()),
+        );
+        assert!(native.compiler.status.success(), "{:?}", native.compiler);
+        let run = native.execution.unwrap();
+        assert_eq!(run.status.code(), Some(0), "{root:?}: {run:?}");
+        assert_eq!(run.stdout, expected, "{root:?}");
+        assert!(run.stderr.is_empty(), "{root:?}: {run:?}");
+    }
+
+    fs::copy(first.join("omega.lock"), second.join("omega.lock")).unwrap();
+    let rejected = run_omega(&second, &check_args);
+    assert_eq!(rejected.status.code(), Some(1), "{rejected:?}");
+    assert!(
+        String::from_utf8_lossy(&rejected.stderr)
+            .contains("accepted Git pins belong to another root request"),
+        "{rejected:?}",
+    );
+    let intact = run_omega(&first, &check_args);
+    assert!(intact.status.success(), "{intact:?}");
+}
