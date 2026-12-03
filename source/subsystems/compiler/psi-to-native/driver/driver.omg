@@ -13,11 +13,14 @@ public machine emit_body(
     cs: @|chk|::CheckState,
     out: @mutable |x64|::OutputBuffer
 ) -> bool terminates? {
-    let abi: u8 = target_abi(target);
-    transition {
-        abi == 0 -> false,
-        is_x64(abi) -> |x64|::emit_x64_append(prog, ir, cs, abi, out),
-        _ -> |arm64|::emit_arm64_append(prog, ir, cs, abi, out)
+    // These are the target IDs in the hosted CLI's BuildConfig.
+    transition target {
+        1 -> |x64|::emit_x64_append(prog, ir, cs, |x64|::ABI_SYSV64, out),
+        2 -> |arm64|::emit_arm64_append(prog, ir, cs, |arm64|::ABI_AAPCS64, out),
+        3 -> |arm64|::emit_arm64_append(prog, ir, cs, |arm64|::ABI_MACOS_ARM64, out),
+        4 -> |x64|::emit_x64_append(prog, ir, cs, |x64|::ABI_WIN64, out),
+        5 -> |arm64|::emit_arm64_append(prog, ir, cs, |arm64|::ABI_WIN_ARM64, out),
+        _ -> false
     }
 }
 
@@ -29,24 +32,9 @@ public machine finish_program(target: u8, main_id: u64, out: @mutable |x64|::Out
 }
 
 public machine patch_calls(target: u8, out: @mutable |x64|::OutputBuffer) -> bool terminates? {
-    transition is_x64(target_abi(target)) {
+    // Linux x86-64 (1) and Windows x86-64 (4) share the x86 call encoding.
+    transition target == 1 || target == 4 {
         true -> |x64|::patch_call_fixups(out),
         _ -> |arm64|::patch_arm64_fixups(out)
     }
-}
-
-// Target numbers are the IDs in the hosted CLI's BuildConfig.
-machine target_abi(target: u8) -> u8 {
-    match target {
-        1 -> |x64|::ABI_SYSV64,
-        2 -> |arm64|::ABI_AAPCS64,
-        3 -> |arm64|::ABI_MACOS_ARM64,
-        4 -> |x64|::ABI_WIN64,
-        5 -> |arm64|::ABI_WIN_ARM64,
-        _ -> 0
-    }
-}
-
-machine is_x64(abi: u8) -> bool {
-    abi == |x64|::ABI_SYSV64 || abi == |x64|::ABI_WIN64
 }
