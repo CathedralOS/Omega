@@ -28,6 +28,7 @@ pub(super) enum Named {
     Input(PlaceId),
     /// A projected scalar place passed by reference to a proof-only relation.
     BorrowedPlace(PlaceId, Vec<CanonicalStructuralPathSegment>),
+    IndexedBorrow(semantic_vocabulary::ProjectedClauseInput),
     /// A field of an input whose entry value no clause observed: one opaque
     /// value of its carrier.
     Field(PlaceId, Vec<CanonicalStructuralPathSegment>),
@@ -1063,6 +1064,34 @@ impl<'a> Declarations<'a> {
         for value in &clause.values {
             let ty = self.carrier(value.carrier)?;
             let term = match &value.operand {
+                ClauseOperand::ProjectedInput(input) => {
+                    let ClauseCarrier::Structural(storage) = value.carrier else {
+                        return Err("indexed borrow has no structural carrier");
+                    };
+                    let root_type = self
+                        .machine
+                        .structural_place_type(input.root)
+                        .ok_or("indexed borrow has no structural root")?;
+                    let expected = self
+                        .module
+                        .structural_type(storage)
+                        .ok_or("indexed borrow has no declared storage type")?;
+                    let terminal_psi::StructuralTypeShape::PrimitiveScalar(scalar) = expected.shape
+                    else {
+                        return Err("indexed borrow needs the declared type of its endpoint");
+                    };
+                    if !binders.is_empty()
+                        || terminal_semantics::structural_read_scalar_type(
+                            self.module.types.structural_types.iter(),
+                            root_type,
+                            &input.path,
+                        ) != Some(scalar)
+                    {
+                        return Err("indexed borrow has no matching endpoint");
+                    }
+                    let ty = self.carrier(value.carrier)?;
+                    self.entry(Named::IndexedBorrow(input.clone()), ty)?
+                }
                 ClauseOperand::Input(input) => {
                     self.input(input.root(), input.path(), value.carrier, binders)?
                 }

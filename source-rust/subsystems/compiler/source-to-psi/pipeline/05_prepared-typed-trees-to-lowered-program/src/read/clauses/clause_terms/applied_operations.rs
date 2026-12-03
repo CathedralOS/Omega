@@ -520,7 +520,7 @@ impl Program<'_> {
             for (position, (ty, actual)) in expected.into_iter().zip(actuals).enumerate() {
                 let operand = if req_sig.borrowed(position).is_some() {
                     let (_, (root, path)) =
-                        self.bind_shared_borrowed_clause_argument(id, scope, target, ty, actual)?;
+                        self.shared_borrowed_clause_projection(id, scope, target, ty, actual)?;
                     let ValueType::Record(record, ..) =
                         self.callback_subject_type(id, &req_sig, position, ty)?
                     else {
@@ -530,9 +530,7 @@ impl Program<'_> {
                         .map_err(|_| unavailable("clause term table overflow"))?;
                     values.push(ClauseValue {
                         carrier: ClauseCarrier::Structural(record),
-                        operand: ClauseOperand::Input(
-                            semantic_vocabulary::StructuralCaseSubject::new(root, path),
-                        ),
+                        operand: semantic_vocabulary::ProjectedClauseInput { root, path }.operand(),
                     });
                     index
                 } else {

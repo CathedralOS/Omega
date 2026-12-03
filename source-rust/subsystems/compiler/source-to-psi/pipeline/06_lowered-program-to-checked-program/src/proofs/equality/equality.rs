@@ -360,16 +360,18 @@ pub(crate) fn discharge(
         // A repeated comparison relates the values the call read, which are
         // the entry values only if nothing in the machine writes them, a
         // structural parameter declared `mutable` included.
-        let fresh = actual.values.iter().all(|value| match &value.operand {
-            ClauseOperand::Input(subject) => {
-                (!congruence && machine.structural_parameter(subject.root()).is_some())
-                    || matches!(
-                        call.site,
-                        terminal_check_tables::InvocationSite::Operation(operation)
-                            if storage.unmodified_since(subject.root(), operation)
-                    )
-            }
-            _ => true,
+        let fresh = actual.values.iter().all(|value| {
+            let root = match &value.operand {
+                ClauseOperand::Input(subject) => subject.root(),
+                ClauseOperand::ProjectedInput(subject) => subject.root,
+                _ => return true,
+            };
+            (!congruence && machine.structural_parameter(root).is_some())
+                || matches!(
+                    call.site,
+                    terminal_check_tables::InvocationSite::Operation(operation)
+                        if storage.unmodified_since(root, operation)
+                )
         });
         if !fresh {
             continue;

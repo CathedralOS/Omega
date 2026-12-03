@@ -48,6 +48,20 @@ pub struct ProjectedClauseInput {
 }
 
 impl ProjectedClauseInput {
+    pub fn operand(self) -> ClauseOperand {
+        match self.static_subject() {
+            Some(subject) => ClauseOperand::Input(subject),
+            None => ClauseOperand::ProjectedInput(self),
+        }
+    }
+
+    pub fn indices(&self) -> impl DoubleEndedIterator<Item = &ScalarTerm> {
+        self.path.iter().filter_map(|projection| match projection {
+            ScalarReadProjection::Index(term) => Some(term.as_ref()),
+            _ => None,
+        })
+    }
+
     pub fn static_subject(&self) -> Option<StructuralCaseSubject> {
         let path = self
             .path
@@ -71,6 +85,9 @@ impl From<StructuralCaseSubject> for ProjectedClauseInput {
 pub enum ClauseOperand {
     Scalar(ScalarTerm),
     Input(StructuralCaseSubject),
+    /// The exact element passed to an opaque binder relation while checking
+    /// its generic body. Closed callbacks substitute their ordinary guarantees.
+    ProjectedInput(ProjectedClauseInput),
     Formal(u32),
     Application {
         declaration: ClauseDeclaration,
@@ -197,6 +214,29 @@ impl ClauseIdentity {
         }
         for (position, value) in self.values.iter().enumerate() {
             match &value.operand {
+                ClauseOperand::ProjectedInput(subject) => {
+                    if !matches!(value.carrier, ClauseCarrier::Structural(_))
+                        || !subject
+                            .path
+                            .iter()
+                            .any(|step| matches!(step, ScalarReadProjection::Index(_)))
+                        || subject.path.iter().any(|step| {
+                            matches!(
+                                step,
+                                ScalarReadProjection::Extent | ScalarReadProjection::Alignment
+                            )
+                        })
+                    {
+                        return Err(invalid());
+                    }
+                    for index in subject.indices() {
+                        index.validate()?;
+                        if !matches!(index.scalar_type(), ScalarType::Integer(ty) if !ty.is_address())
+                        {
+                            return Err(invalid());
+                        }
+                    }
+                }
                 ClauseOperand::Scalar(term) => {
                     term.validate()?;
                     if value.carrier != ClauseCarrier::Scalar(term.scalar_type()) {

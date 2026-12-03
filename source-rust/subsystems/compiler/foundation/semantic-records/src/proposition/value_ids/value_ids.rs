@@ -209,12 +209,24 @@ fn walk_prop_bounded(
             for value in &clause.values {
                 if matches!(
                     value.operand,
-                    crate::ClauseOperand::Input(_) | crate::ClauseOperand::Formal(_)
+                    crate::ClauseOperand::Input(_)
+                        | crate::ClauseOperand::ProjectedInput(_)
+                        | crate::ClauseOperand::Formal(_)
                 ) {
                     *complete = false;
                 }
             }
             for value in &clause.values {
+                if let crate::ClauseOperand::ProjectedInput(subject) = &value.operand {
+                    for index in subject.indices() {
+                        let outcome = walk_scalar_bounded(
+                            index, next_depth, complete, visit, step, scalar, math,
+                        );
+                        if outcome != WalkOutcome::Continue {
+                            return outcome;
+                        }
+                    }
+                }
                 if let crate::ClauseOperand::Scalar(source) = &value.operand {
                     let outcome = walk_scalar_bounded(
                         source, next_depth, complete, visit, step, scalar, math,
@@ -482,6 +494,10 @@ fn walk_iterative(
                         match &value.operand {
                             crate::ClauseOperand::Scalar(source) => {
                                 pending.push(Pending::Scalar(source))
+                            }
+                            crate::ClauseOperand::ProjectedInput(subject) => {
+                                *complete = false;
+                                pending.extend(subject.indices().rev().map(Pending::Scalar));
                             }
                             crate::ClauseOperand::Input(_) | crate::ClauseOperand::Formal(_) => {
                                 *complete = false

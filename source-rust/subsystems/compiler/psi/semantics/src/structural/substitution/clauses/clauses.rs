@@ -85,6 +85,15 @@ pub trait ClauseBindings {
         Err(Self::Error::from("no whole-value input correspondence"))
     }
     /// The caller's input and exact field path that supplied an identity operand.
+    fn projected_identity(
+        &mut self,
+        subject: &semantic_vocabulary::ProjectedClauseInput,
+    ) -> Result<semantic_vocabulary::ProjectedClauseInput, Self::Error> {
+        let subject = subject
+            .static_subject()
+            .ok_or_else(|| Self::Error::from("no indexed input correspondence"))?;
+        self.identity_input(&subject).map(Into::into)
+    }
     fn identity_input(
         &mut self,
         subject: &semantic_vocabulary::StructuralCaseSubject,
@@ -473,7 +482,18 @@ pub fn substitute_clause_with_computation_names<Error: From<&'static str>>(
                     // The input that supplied the whole value supplied each
                     // of its fields, at the same path.
                     semantic_vocabulary::ClauseOperand::Input(subject) => {
-                        *subject = bindings.identity_input(subject)?;
+                        value.operand = bindings
+                            .projected_identity(&subject.clone().into())?
+                            .operand();
+                    }
+                    semantic_vocabulary::ClauseOperand::ProjectedInput(subject) => {
+                        let mut mapped = subject.clone();
+                        for step in &mut mapped.path {
+                            if let ScalarReadProjection::Index(index) = step {
+                                **index = bound_term(index, bindings, computation_names)?;
+                            }
+                        }
+                        value.operand = bindings.projected_identity(&mapped)?.operand();
                     }
                     semantic_vocabulary::ClauseOperand::Scalar(term) => {
                         *term = bound_term(term, bindings, computation_names)?

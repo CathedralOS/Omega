@@ -171,6 +171,23 @@ impl<'a, Inputs: InputPlaces<'a>> crate::Bindings for Returned<'_, 'a, Inputs> {
         self.formal_access(subject.root())?;
         self.inputs.identity_input(subject)
     }
+    fn projected_identity(
+        &mut self,
+        subject: &semantic_vocabulary::ProjectedClauseInput,
+    ) -> Result<semantic_vocabulary::ProjectedClauseInput, Self::Error> {
+        if self
+            .structural
+            .as_ref()
+            .is_some_and(|(result, _, _)| *result == subject.root)
+        {
+            let fixed = subject.static_subject().ok_or(crate::Unbound::Unproved(
+                "no indexed correspondence on the returned storage",
+            ))?;
+            return self.identity_input(&fixed).map(Into::into);
+        }
+        self.formal_access(subject.root)?;
+        self.inputs.projected_identity(subject)
+    }
     fn whole_input(&mut self, root: PlaceId) -> Result<PlaceId, Self::Error> {
         if let Some((declared, _, actual)) = self.structural.clone()
             && declared == root

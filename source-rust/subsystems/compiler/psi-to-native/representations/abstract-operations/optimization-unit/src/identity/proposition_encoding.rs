@@ -7,6 +7,28 @@ use super::{
     IeeeFloatFormat, IeeeFloatStructuralField, IntegerMathTerm, IntegerType, Proposition,
     ScalarTerm, StructuralCaseSubject,
 };
+fn encode_read_path(
+    bytes: &mut CanonicalBytes,
+    path: &[semantic_vocabulary::ScalarReadProjection],
+) {
+    bytes.len(path.len());
+    for projection in path {
+        match projection {
+            semantic_vocabulary::ScalarReadProjection::Referent => bytes.u8(3),
+            semantic_vocabulary::ScalarReadProjection::Extent => bytes.u8(4),
+            semantic_vocabulary::ScalarReadProjection::Alignment => bytes.u8(5),
+            semantic_vocabulary::ScalarReadProjection::Static(segment) => {
+                bytes.u8(1);
+                encode_canonical_path(bytes, std::slice::from_ref(segment));
+            }
+            semantic_vocabulary::ScalarReadProjection::Index(index) => {
+                bytes.u8(2);
+                encode_scalar_term(bytes, index);
+            }
+        }
+    }
+}
+
 pub(super) fn encode_proposition(bytes: &mut CanonicalBytes, proposition: &Proposition) {
     match proposition {
         Proposition::Truth => bytes.u8(1),
@@ -169,6 +191,11 @@ pub(super) fn encode_proposition(bytes: &mut CanonicalBytes, proposition: &Propo
                     ClauseOperand::Scalar(term) => {
                         bytes.u8(0);
                         encode_scalar_term(bytes, term);
+                    }
+                    ClauseOperand::ProjectedInput(subject) => {
+                        bytes.u8(6);
+                        bytes.id(subject.root);
+                        encode_read_path(bytes, &subject.path);
                     }
                     ClauseOperand::Input(subject) => {
                         bytes.u8(1);
@@ -571,22 +598,7 @@ pub(super) fn encode_scalar_term(bytes: &mut CanonicalBytes, term: &ScalarTerm) 
             bytes.u8(40);
             bytes.id(*root);
             encode_scalar_type(bytes, *scalar_type);
-            bytes.len(path.len());
-            for projection in path {
-                match projection {
-                    semantic_vocabulary::ScalarReadProjection::Referent => bytes.u8(3),
-                    semantic_vocabulary::ScalarReadProjection::Extent => bytes.u8(4),
-                    semantic_vocabulary::ScalarReadProjection::Alignment => bytes.u8(5),
-                    semantic_vocabulary::ScalarReadProjection::Static(segment) => {
-                        bytes.u8(1);
-                        encode_canonical_path(bytes, std::slice::from_ref(segment));
-                    }
-                    semantic_vocabulary::ScalarReadProjection::Index(index) => {
-                        bytes.u8(2);
-                        encode_scalar_term(bytes, index);
-                    }
-                }
-            }
+            encode_read_path(bytes, path);
         }
         S::ViewExtent {
             root,

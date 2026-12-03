@@ -108,6 +108,7 @@ pub(crate) fn scalar_clause_value(
                 }
             }
             ClauseOperand::Input(_)
+            | ClauseOperand::ProjectedInput(_)
             | ClauseOperand::Formal(_)
             | ClauseOperand::MathematicalApplication { .. }
             | ClauseOperand::FloatMeaning(_) => {
