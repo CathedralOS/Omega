@@ -17,10 +17,10 @@
 # bytes being materialized are the bound ones; it is not a proof that D
 # implements Omega. Changing a member or the manifest invalidates the
 # dependent evidence and must update every record.
-OMEGA_COMPILER_MANIFEST_SIZE=9340
-OMEGA_COMPILER_MANIFEST_SHA256=b1f55a02f1a51b50b8c1a29747fc9468551b34c0fa43abc6ede94e24efdd8eaf
-OMEGA_COMPILER_PACKED_SIZE=1651296
-OMEGA_COMPILER_PACKED_SHA256=ce81abf472dc77c49902a7c04d950ebca173c4ada8e0f7fbcc7e92c41ecb975a
+OMEGA_COMPILER_MANIFEST_SIZE=9519
+OMEGA_COMPILER_MANIFEST_SHA256=d57ec39c71791952eb6426a152651996595947bf32ca1f53c257749f354d917d
+OMEGA_COMPILER_PACKED_SIZE=1665624
+OMEGA_COMPILER_PACKED_SHA256=540f366795b3107fd2d163fd0862e192e0321d37881a868b9a4e4a4742fcb89f
 
 # Bound gate-local entries packed on top of the bound member bytes. Each
 # omega-* gate appends its own customer entry after the packed D closure —
