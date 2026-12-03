@@ -160,13 +160,13 @@ fn a_selected_boundary_index_family_runs_both_overloads() {
     let program = r#"
 public data Buffer { byte: u8; }
 public boundary trait BufferAccess {
-    machine index<T>(value: u8) -> u8 reaches none;
+    machine index<First, Second>(value: First, other: Second, last: First) -> First reaches none;
     machine [] index(items: @Buffer, index: u32) -> u8 reaches none;
     machine [] index(items: @Buffer, index: u64) -> u8 reaches none;
 }
 machine narrow_impl(items: @Buffer, index: u32) -> u8 satisfies BufferAccess::index { items.byte }
 machine wide_impl(items: @Buffer, index: u64) -> u8 satisfies BufferAccess::index { 43u8 }
-machine generic_impl<T>(value: u8) -> u8 satisfies BufferAccess::index { value }
+machine generic_impl<Item, Extra>(value: Item, other: Extra, last: Item) -> Item satisfies BufferAccess::index { value }
 public Both satisfies BufferAccess {
     BufferAccess::index = generic_impl;
     BufferAccess::index = wide_impl;
@@ -195,6 +195,20 @@ machine build(builder: @mutable BuildPlan) {{
             run_fixture(invocation, "operator_family", program, &build),
         );
     }
+    let swapped = program.replace(
+        "generic_impl<Item, Extra>(value: Item, other: Extra, last: Item) -> Item",
+        "generic_impl<Item, Extra>(value: Extra, other: Item, last: Extra) -> Extra",
+    );
+    let (status, report) = run_fixture(
+        Invocation::Interpret,
+        "swapped_generic_binders",
+        &swapped,
+        &build,
+    );
+    assert!(
+        !status.success() && report.contains("does not identify one exact inherited overload"),
+        "{report}"
+    );
     let partial_program = format!(
         "{program}\npublic trait One {{ machine narrow(items: @Buffer, index: u32) -> u8; }}\n\
          public Narrow satisfies One {{ One::narrow = narrow_impl; }}"
