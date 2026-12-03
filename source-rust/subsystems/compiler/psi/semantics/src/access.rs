@@ -3,6 +3,7 @@ Semantic judgments for access views, lifecycle transitions, RAM origins, and str
 formation in `TerminalModule`.
 */
 
+#[path = "access/access_lifecycles/access_lifecycles.rs"]
 pub(crate) mod access_lifecycles;
 pub(crate) mod access_ram_correspondence;
 pub(crate) mod access_ram_origins;

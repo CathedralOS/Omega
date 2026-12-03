@@ -37,6 +37,7 @@ mod canonical_artifact;
 mod closed_module;
 mod observation;
 pub use closed_module::ClosedTerminalModule;
+#[path = "entry_receipt/entry_receipt.rs"]
 pub mod entry_receipt;
 pub(crate) use canonical_artifact::execution_code;
 #[cfg(test)]

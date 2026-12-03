@@ -13,10 +13,13 @@ pub(crate) use input_contents::{retained_input_debts, retained_parameter_debts};
 mod location_map;
 use location_map::LocationMap;
 
+#[path = "analysis/analysis.rs"]
 pub(crate) mod analysis;
+#[path = "case_flow/case_flow.rs"]
 pub(crate) mod case_flow;
 pub(crate) mod contents_queries;
 pub(crate) mod dispatch;
+#[path = "engine/engine.rs"]
 pub(crate) mod engine;
 pub(crate) mod module_summaries;
 pub(crate) mod provider;

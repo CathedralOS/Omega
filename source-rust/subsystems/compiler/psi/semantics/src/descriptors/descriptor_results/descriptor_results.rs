@@ -25,16 +25,20 @@ pub(crate) use semantic_vocabulary::Proposition;
 pub(crate) use semantic_vocabulary::PropositionContext;
 pub(crate) use semantic_vocabulary::ScalarTerm;
 pub(crate) use semantic_vocabulary::ValueId;
+#[path = "contents/contents.rs"]
 pub(crate) mod contents;
+#[path = "payload_entry/payload_entry.rs"]
 pub(crate) mod payload_entry;
 mod prepared_owner;
 pub(crate) use payload_entry::prove as prove_payload_predicate;
+#[path = "payload_history/payload_history.rs"]
 pub(crate) mod payload_history;
 pub(crate) use payload_history::completed_payload_contract;
 pub(crate) mod payload_predicates;
 pub(crate) mod payload_reachability;
 pub(crate) mod payload_versions;
 pub(crate) mod scalar_captures;
+#[path = "value_identity/value_identity.rs"]
 pub(crate) mod value_identity;
 pub use value_identity::{ValueIdentityAnalysis, ValueIdentitySeed};
 pub(crate) mod scalar_contracts;
@@ -89,6 +93,7 @@ pub(crate) use provider_invocation::{
     provider_invocation_with_write_effect, provider_outputs_cover_writable_slots,
 };
 mod definitions;
+#[path = "terminal_flow/terminal_flow.rs"]
 pub(crate) mod terminal_flow;
 pub use invocation::{
     DescriptorMachineSignature, machine_invocation_for_signature, public_invocation,

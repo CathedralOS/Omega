@@ -24,6 +24,7 @@ mod returned;
 pub(crate) use returned::{ReturnedReferences, returned_referents};
 mod store;
 mod subjects;
+#[path = "substitution/substitution.rs"]
 mod substitution;
 mod versions;
 mod witnesses;

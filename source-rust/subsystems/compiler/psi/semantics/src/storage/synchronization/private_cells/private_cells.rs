@@ -7,6 +7,7 @@ mod atomic_attempt;
 mod computed;
 mod continuation;
 mod control;
+#[path = "effects/effects.rs"]
 mod effects;
 pub use effects::NormalEffects;
 pub(super) use effects::{guard_locks, normal_effects};

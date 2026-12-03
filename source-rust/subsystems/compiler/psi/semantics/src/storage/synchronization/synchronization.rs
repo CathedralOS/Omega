@@ -5,10 +5,14 @@
 mod component;
 mod composition;
 mod facts;
+#[path = "lock_order/lock_order.rs"]
 mod lock_order;
+#[path = "private_cells/private_cells.rs"]
 mod private_cells;
+#[path = "progress/progress.rs"]
 mod progress;
 mod selected;
+#[path = "spin/spin.rs"]
 mod spin;
 
 pub use component::{component_lock_order, component_normal_effects, component_spin_wait};

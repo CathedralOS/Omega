@@ -5,6 +5,7 @@ places, and callable boundaries.
 
 use std::collections::BTreeMap;
 
+#[path = "clauses/clauses.rs"]
 pub mod clauses;
 
 use semantic_vocabulary::ScalarReadProjection;

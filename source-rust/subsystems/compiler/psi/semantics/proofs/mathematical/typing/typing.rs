@@ -389,6 +389,7 @@ pub(crate) fn box_body_type(
     arena.insert(row!(Pi => payload => body_codomain))
 }
 
+#[path = "judgments/judgments.rs"]
 mod judgments;
 
 pub(crate) use judgments::{

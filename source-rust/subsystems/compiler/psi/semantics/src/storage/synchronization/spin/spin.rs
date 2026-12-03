@@ -4,6 +4,7 @@
 
 mod cases;
 mod condition;
+#[path = "observations/observations.rs"]
 mod observations;
 mod orbit;
 mod returned;

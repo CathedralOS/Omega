@@ -1,7 +1,148 @@
+//! Infer, check and compare mathematical terms in the supplied context.
+
+mod compared;
+mod comparison;
+mod driver;
+mod inferred_frames;
+mod operations;
+
 use super::{Context, CoreError, box_body_type, infer_leaf_type, inferred_sort};
 use crate::conversion::{Budget, weak_head_normalize};
 use crate::substitution::{FastHashMap, shift, substitute};
 use crate::term::{Sort, Term, TermArena, TermHandle};
+use driver::drive_in_context;
+
+pub(super) fn infer(
+    arena: &mut TermArena,
+    context: &Context,
+    term: TermHandle,
+    budget: &mut Budget,
+) -> Result<TermHandle, CoreError> {
+    drive(arena, context, Operation::Infer(term), budget).map(JudgmentValue::require_inferred)
+}
+
+pub(super) fn check(
+    arena: &mut TermArena,
+    context: &Context,
+    term: TermHandle,
+    expected: TermHandle,
+    budget: &mut Budget,
+) -> Result<(), CoreError> {
+    drive(arena, context, Operation::Check { term, expected }, budget)
+        .map(JudgmentValue::require_checked)
+}
+
+pub(super) fn convert(
+    arena: &mut TermArena,
+    context: &Context,
+    left: TermHandle,
+    right: TermHandle,
+    shared_type: TermHandle,
+    budget: &mut Budget,
+    retained: &dyn Fn(u32) -> bool,
+) -> Result<bool, CoreError> {
+    let query = comparison::Query {
+        terms: comparison::Terms { left, right },
+        shared_type,
+        retained,
+    };
+    // A public conversion question owns both operand judgments. Internal
+    // comparisons already have their premises from typing continuations.
+    drive(arena, context, Operation::CheckConversion(query), budget)
+        .map(JudgmentValue::require_converted)
+}
+
+fn drive<'a>(
+    arena: &mut TermArena,
+    context: &Context,
+    operation: Operation<'a>,
+    budget: &mut Budget,
+) -> Result<JudgmentValue, CoreError> {
+    drive_in_context(
+        arena,
+        context,
+        operation,
+        budget,
+        &mut InferredTypes::under(context),
+    )
+}
+
+pub(crate) fn infer_sort_cached(
+    arena: &mut TermArena,
+    context: &Context,
+    term: TermHandle,
+    budget: &mut Budget,
+    inferred: &mut InferredTypes,
+) -> Result<Sort, CoreError> {
+    let ty = drive_in_context(arena, context, Operation::Infer(term), budget, inferred)?
+        .require_inferred();
+    inferred_sort(arena, context, term, ty, budget)
+}
+
+pub(crate) fn check_cached(
+    arena: &mut TermArena,
+    context: &Context,
+    term: TermHandle,
+    expected: TermHandle,
+    budget: &mut Budget,
+    inferred: &mut InferredTypes,
+) -> Result<(), CoreError> {
+    drive_in_context(
+        arena,
+        context,
+        Operation::Check { term, expected },
+        budget,
+        inferred,
+    )
+    .map(JudgmentValue::require_checked)
+}
+
+pub(crate) fn check_certificate_context(
+    arena: &mut TermArena,
+    context: Context,
+    bindings: &[TermHandle],
+    term: TermHandle,
+    expected: TermHandle,
+    budget: &mut Budget,
+) -> Result<(), CoreError> {
+    let mut inferred = InferredTypes::under(&context);
+    check_certificate_context_with_cache(
+        arena,
+        context,
+        bindings,
+        term,
+        expected,
+        budget,
+        &mut inferred,
+    )
+}
+
+pub(crate) fn check_certificate_context_with_cache(
+    arena: &mut TermArena,
+    mut context: Context,
+    bindings: &[TermHandle],
+    term: TermHandle,
+    expected: TermHandle,
+    budget: &mut Budget,
+    inferred: &mut InferredTypes,
+) -> Result<(), CoreError> {
+    // Each binding and the final proof use the same checked signature.
+    // The scope key distinguishes terms under different binder prefixes.
+    for &binding in bindings {
+        let ty = drive_in_context(arena, &context, Operation::Infer(binding), budget, inferred)?
+            .require_inferred();
+        inferred_sort(arena, &context, binding, ty, budget)?;
+        context.bindings.push(binding);
+    }
+    drive_in_context(
+        arena,
+        &context,
+        Operation::Check { term, expected },
+        budget,
+        inferred,
+    )
+    .map(JudgmentValue::require_checked)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct InferenceScope(usize);
@@ -143,8 +284,6 @@ enum MotiveUse {
         scrutinee: TermHandle,
     },
 }
-
-mod comparison;
 
 enum Compared {
     Endpoint {
@@ -440,142 +579,3 @@ impl JudgmentValue {
         }
     }
 }
-
-pub(super) fn infer(
-    arena: &mut TermArena,
-    context: &Context,
-    term: TermHandle,
-    budget: &mut Budget,
-) -> Result<TermHandle, CoreError> {
-    drive(arena, context, Operation::Infer(term), budget).map(JudgmentValue::require_inferred)
-}
-
-pub(super) fn check(
-    arena: &mut TermArena,
-    context: &Context,
-    term: TermHandle,
-    expected: TermHandle,
-    budget: &mut Budget,
-) -> Result<(), CoreError> {
-    drive(arena, context, Operation::Check { term, expected }, budget)
-        .map(JudgmentValue::require_checked)
-}
-
-pub(super) fn convert(
-    arena: &mut TermArena,
-    context: &Context,
-    left: TermHandle,
-    right: TermHandle,
-    shared_type: TermHandle,
-    budget: &mut Budget,
-    retained: &dyn Fn(u32) -> bool,
-) -> Result<bool, CoreError> {
-    let query = comparison::Query {
-        terms: comparison::Terms { left, right },
-        shared_type,
-        retained,
-    };
-    // A public conversion question owns both operand judgments. Internal
-    // comparisons already have their premises from typing continuations.
-    drive(arena, context, Operation::CheckConversion(query), budget)
-        .map(JudgmentValue::require_converted)
-}
-
-fn drive<'a>(
-    arena: &mut TermArena,
-    context: &Context,
-    operation: Operation<'a>,
-    budget: &mut Budget,
-) -> Result<JudgmentValue, CoreError> {
-    drive_in_context(
-        arena,
-        context,
-        operation,
-        budget,
-        &mut InferredTypes::under(context),
-    )
-}
-
-pub(crate) fn infer_sort_cached(
-    arena: &mut TermArena,
-    context: &Context,
-    term: TermHandle,
-    budget: &mut Budget,
-    inferred: &mut InferredTypes,
-) -> Result<Sort, CoreError> {
-    let ty = drive_in_context(arena, context, Operation::Infer(term), budget, inferred)?
-        .require_inferred();
-    inferred_sort(arena, context, term, ty, budget)
-}
-
-pub(crate) fn check_cached(
-    arena: &mut TermArena,
-    context: &Context,
-    term: TermHandle,
-    expected: TermHandle,
-    budget: &mut Budget,
-    inferred: &mut InferredTypes,
-) -> Result<(), CoreError> {
-    drive_in_context(
-        arena,
-        context,
-        Operation::Check { term, expected },
-        budget,
-        inferred,
-    )
-    .map(JudgmentValue::require_checked)
-}
-
-pub(crate) fn check_certificate_context(
-    arena: &mut TermArena,
-    context: Context,
-    bindings: &[TermHandle],
-    term: TermHandle,
-    expected: TermHandle,
-    budget: &mut Budget,
-) -> Result<(), CoreError> {
-    let mut inferred = InferredTypes::under(&context);
-    check_certificate_context_with_cache(
-        arena,
-        context,
-        bindings,
-        term,
-        expected,
-        budget,
-        &mut inferred,
-    )
-}
-
-pub(crate) fn check_certificate_context_with_cache(
-    arena: &mut TermArena,
-    mut context: Context,
-    bindings: &[TermHandle],
-    term: TermHandle,
-    expected: TermHandle,
-    budget: &mut Budget,
-    inferred: &mut InferredTypes,
-) -> Result<(), CoreError> {
-    // Each binding and the final proof use the same checked signature.
-    // The scope key distinguishes terms under different binder prefixes.
-    for &binding in bindings {
-        let ty = drive_in_context(arena, &context, Operation::Infer(binding), budget, inferred)?
-            .require_inferred();
-        inferred_sort(arena, &context, binding, ty, budget)?;
-        context.bindings.push(binding);
-    }
-    drive_in_context(
-        arena,
-        &context,
-        Operation::Check { term, expected },
-        budget,
-        inferred,
-    )
-    .map(JudgmentValue::require_checked)
-}
-
-mod compared;
-mod driver;
-mod inferred_frames;
-mod operations;
-
-use driver::drive_in_context;

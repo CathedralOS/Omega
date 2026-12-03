@@ -59,5 +59,5 @@ For native compilation, stage 07 publishes the checked provider demand and compl
 
 Source publication binds no application roots and issues no entry receipt.
 Native preparation [attaches application roots](../../../psi/artifact/codec/src/entry_receipt/application.rs)
-and checks the [entry receipt](../../../psi/artifact/codec/src/entry_receipt.rs)
+and checks the [entry receipt](../../../psi/artifact/codec/src/entry_receipt/entry_receipt.rs)
 against its own execution view.

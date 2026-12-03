@@ -413,6 +413,7 @@ mod default_requirements;
 mod machine_validation;
 // Access rules follow the value and its live storage. Check every possible
 // backing and carry each exact argument relationship through its callers.
+#[path = "operation_permissions/operation_permissions.rs"]
 mod operation_permissions;
 
 use access_policies::validate_access_policies;

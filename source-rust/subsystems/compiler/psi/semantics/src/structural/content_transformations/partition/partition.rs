@@ -1,5 +1,6 @@
 //! Obligations retained when a consuming pattern opens a content-bearing record.
 mod intervals;
+#[path = "returns/returns.rs"]
 mod returns;
 
 use semantic_vocabulary::{

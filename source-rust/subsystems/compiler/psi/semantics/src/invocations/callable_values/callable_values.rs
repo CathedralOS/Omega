@@ -20,6 +20,7 @@ pub use private_inputs::UnexposedCallInputs;
 mod packages;
 pub use packages::{PackageCallableSites, opened_stored_callable_definition};
 mod reachable;
+#[path = "terminal/terminal.rs"]
 mod terminal;
 pub use reachable::{
     CallableInvocationRoot, CallableInvocationRoots, reachable_callable_invocations,

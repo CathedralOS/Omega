@@ -4,9 +4,11 @@
 //! selection also checks the receiving catalog against the supplying artifact.
 #![forbid(unsafe_code)]
 
+#[path = "dependency_reach/dependency_reach.rs"]
 pub mod dependency_reach;
 pub mod logical_reach;
 
+#[path = "component/component.rs"]
 mod component;
 pub use component::{
     AdmittedComponentProvider, admit_component_provider, invocation_progress_failure,

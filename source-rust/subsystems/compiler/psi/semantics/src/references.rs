@@ -6,6 +6,7 @@ reference access capabilities.
 */
 
 mod boundary_results;
+#[path = "references/declared_results/declared_results.rs"]
 mod declared_results;
 pub(crate) use boundary_results::provider_lifetime_debts;
 pub use boundary_results::{
@@ -21,7 +22,9 @@ pub use declared_results::{
 };
 pub(crate) use declared_results::{public_reference_result, requirement_reference_result};
 
+#[path = "references/reference_completion/reference_completion.rs"]
 pub(crate) mod reference_completion;
+#[path = "references/reference_origins/reference_origins.rs"]
 pub(crate) mod reference_origins;
 pub(crate) mod reference_storage_geometry;
 pub(crate) mod reference_views;

@@ -16,12 +16,14 @@ use terminal_psi::{
     StructuralPathSegment, StructuralTypeDeclaration, TerminalIdentityTable,
 };
 
+#[path = "ancestry/ancestry.rs"]
 pub(crate) mod ancestry;
 pub mod boundary_calls;
 pub(crate) mod boundary_correspondence;
 pub mod declarations;
 pub mod entry_claims;
 pub mod forwarding;
+#[path = "partition/partition.rs"]
 pub(crate) mod partition;
 
 /// A refusal to accept the ownership or conservation of a returned value.
@@ -500,4 +502,5 @@ pub fn validate_memberships(
 
 pub mod domain_preservation;
 
+#[path = "quotients/quotients.rs"]
 pub mod quotients;
