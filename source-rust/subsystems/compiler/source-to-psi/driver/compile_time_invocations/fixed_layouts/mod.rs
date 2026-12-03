@@ -5,6 +5,7 @@
 use checked_program_to_psi as production;
 use std::sync::Arc;
 
+use crate::source_state::layout_storage::LayoutStorageArguments;
 use crate::source_state::references::{
     ComputationDependencyRows, DeclarationSelection, collect_layout_type_occurrences,
     collect_type_symbol_dependencies,
@@ -83,7 +84,7 @@ struct Demand {
     /// The first demanded declaration that writes the application. The
     /// policy runs as its request.
     requester: SymbolHandle,
-    storage: crate::source_state::layout_storage::LayoutStorageArguments,
+    storage: LayoutStorageArguments,
     /// Every declaration that writes the application, sorted. Each stores
     /// through the plan once it is installed.
     holders: Vec<SymbolHandle>,
@@ -97,6 +98,13 @@ struct Demand {
 pub(super) struct Layouts<'scope> {
     scopes: &'scope [FixedLayoutTargetScope],
     demands: Vec<Demand>,
+}
+
+fn storage_is_closed(typed: &TypedTrees, storage: LayoutStorageArguments) -> bool {
+    typed
+        .closed_data_definition(storage.semantic_type)
+        .is_some_and(|data| data.type_parameters.is_empty())
+        && crate::source_state::domain::index_argument_is_closed(typed, storage.policy)
 }
 
 impl<'scope> Layouts<'scope> {
@@ -163,9 +171,9 @@ impl<'scope> Layouts<'scope> {
         // Open library templates remain requests of their declarations.
         // Their concrete applications are judged when actually demanded.
         let closed_storage = |typed: &TypedTrees, reference| {
-            let storage = typed.layout_storage_arguments(reference)?;
-            let data = typed.closed_data_definition(storage.semantic_type)?;
-            data.type_parameters.is_empty().then_some(storage)
+            typed
+                .layout_storage_arguments(reference)
+                .filter(|storage| storage_is_closed(typed, *storage))
         };
         // Whether an occurrence names a closed storage application does not
         // depend on the deployment. Fast-check the flat tables before running
@@ -486,7 +494,7 @@ fn layout_call(
     typed: &TypedTrees,
     program: &PreparedBuildMachineProgram,
     requester: SymbolHandle,
-    storage: crate::source_state::layout_storage::LayoutStorageArguments,
+    storage: LayoutStorageArguments,
     facts: &layout_plans::LayoutTargetFacts,
 ) -> Result<LayoutCall, String> {
     let policy = typed.static_operand_from_type_reference(storage.policy)?;
@@ -528,7 +536,7 @@ fn evaluate_application(
     planned: Option<LayoutCall>,
     judged: Option<JudgedCall<'_>>,
     requester: SymbolHandle,
-    storage: crate::source_state::layout_storage::LayoutStorageArguments,
+    storage: LayoutStorageArguments,
     scope: &FixedLayoutTargetScope,
     accounting: &mut SourceCompletionAccounting,
 ) -> Result<(), String> {

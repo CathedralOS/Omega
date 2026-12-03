@@ -239,6 +239,67 @@ fn generic_layout_policy_retains_its_declared_machine_and_observed_geometry() {
 }
 
 #[test]
+fn an_applied_policy_must_supply_the_record_callers_exact_lifetime() {
+    let source = r#"
+        use {omega}/language/core/layout.omg;
+        data Cell<'item> [copy] { value: @'item u64; }
+        Policy<'slot> satisfies |layout|::FixedLayout<Cell<'slot>> {
+            machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
+                let mutable entries: [|layout|::FieldEntry; 64];
+                entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
+                |layout|::LayoutPlan { entries: entries, entry_count: 1, size_fixed: 8, size_is_dynamic: false, align: 8 }
+            }
+        }
+        machine inspect<'first, 'second>(record: @|layout|::LayoutStorage<Cell<'first>, Policy<'first>>, other: @'second u64) {}
+    "#;
+    with_reflection(source).expect("the selected policy uses the record's supplying lifetime");
+    let other = source.replace("Policy<'first>", "Policy<'second>");
+    let refusal = with_reflection(&other).expect_err("independent caller lifetimes must differ");
+    assert!(
+        refusal.contains("does not supply the declared `FixedLayout` application"),
+        "{refusal}"
+    );
+}
+
+#[test]
+fn a_closed_record_in_a_generic_consumer_demands_only_its_closed_policy() {
+    let authored = AUTHORED
+        .replace(
+            "PairLayout satisfies",
+            "PairLayout<const Marker: u64> satisfies",
+        )
+        .replace(
+            "LayoutStorage<Pair, PairLayout>",
+            "LayoutStorage<Pair, PairLayout<7u64>>",
+        )
+        .replace("value.hi == 9u64", "high::<7u64>(@value) == 9u64");
+    let mut source = with_reflection(&format!(
+        "{authored}\nmachine high<const Marker: u64>(pair: @|layout|::LayoutStorage<Pair, PairLayout<Marker>>) -> u64 {{ pair.hi }}"
+    ))
+    .unwrap();
+    let root = query_machine(&source, "main");
+    let scope = FixedLayoutTargetScope {
+        target: "linux_x86_64".into(),
+        facts: Some(layout_plans::LayoutTargetFacts {
+            profile: "linux_x86_64".into(),
+            pointer_size: 8,
+            pointer_alignment: 8,
+            case_tag_size: 4,
+            case_tag_alignment: 4,
+            little_endian: true,
+        }),
+        checks_subject: false,
+        entry_declarations: vec![root],
+        provider_declarations: Vec::new(),
+    };
+    let mut accounting = SourceCompletionAccounting::default();
+    evaluate(&mut source, &[scope], &mut accounting)
+        .unwrap_or_else(|diagnostics| panic!("{}", diagnostics::join_messages(&diagnostics)));
+    assert_eq!(source.plan_laid_layouts.len(), 1);
+    assert_eq!(accounting.receipts().len(), 1);
+}
+
+#[test]
 fn authored_policy_observes_only_its_invocations_issued_target() {
     // The two targets use the same carriers. Only the profile bytes issued to
     // this invocation distinguish their two legitimate placement sizes.
