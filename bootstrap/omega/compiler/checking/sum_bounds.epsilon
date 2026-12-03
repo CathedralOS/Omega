@@ -19,8 +19,28 @@ machine OmegaScalarCompiler::decode_sum_bound(@mutable self, source: @[u8], stat
     }
     machine sum(low: i32, high: i32, strict: i32, reversible: i32, operation: OmegaBinaryExpressionSyntax) {
         transition operation.operator {
-            OmegaBinaryOperatorKind::Add -> formals(strict, operation.left, operation.right, high)
+            OmegaBinaryOperatorKind::Add -> add(low, high, strict, operation)
+            OmegaBinaryOperatorKind::Multiply -> tree(low, high, strict)
             _ -> upper(low, high, strict, reversible)
+        }
+    }
+    // Keep the two-parameter form for its unsigned-width and residual-capacity rules.
+    machine add(low: i32, high: i32, strict: i32, operation: OmegaBinaryExpressionSyntax) {
+        transition self.parser.expressions[operation.left].kind {
+            OmegaExpressionKind::Path -> add_right(low, high, strict, operation)
+            _ -> tree(low, high, strict)
+        }
+    }
+    machine add_right(low: i32, high: i32, strict: i32, operation: OmegaBinaryExpressionSyntax) {
+        transition self.parser.expressions[operation.right].kind {
+            OmegaExpressionKind::Path -> formals(strict, operation.left, operation.right, high)
+            _ -> tree(low, high, strict)
+        }
+    }
+    machine tree(low: i32, high: i32, strict: i32) {
+        transition self.parser.expressions[high].kind {
+            OmegaExpressionKind::Integer -> return self.decode_term_ceiling(source, state, low, self.parser.expressions[high], strict, row.operator_start)
+            _ -> unsupported()
         }
     }
     machine upper(low: i32, high: i32, strict: i32, reversible: i32) {

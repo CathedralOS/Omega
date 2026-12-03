@@ -135,10 +135,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,673,150 bytes with SHA-256
-`97c3d1a3b159232a64bd3d6e2735bfecb2644281441b7d50ae358d101a5ba7f1`.
+The manifest materializes 1,677,976 bytes with SHA-256
+`a2ea638306d03ba4fd8beb8e5e4d6318e64e05672a5f535627e14a336bf2f801`.
 The manifest itself is 3,249 bytes, SHA-256
-`744efa6e2c18b1cd1f684d9597869c72c502467ee68497fd20387e3bcfc549fe`;
+`3d61a2fcd3202886f1a74f4c640765f208c99c4c6c2500876bdfe2074720b727`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -397,6 +397,13 @@ to one ceiling. Callers can supply a checked sum guard, forward the same bound,
 or substitute a smaller operand with a proved order. Reassigning either upper
 bound invalidates its entry evidence. The sum and both comparison operands use
 plain Exact arithmetic.
+
+Longer expressions such as `used + machines + cases < 64` retain the exact
+unsigned term and its inclusive upper limit. A call can discharge the bound
+with constant arguments, a branch guard, or the caller’s bound after argument
+substitution. A write to a participating parameter invalidates the evidence.
+[Literal term ceilings](checking/term_ceilings.epsilon) ·
+[Call and mutation tests](../../../tests/bootstrap/independent/term_ceilings.py)
 
 A guard `a <= limit - b` proves `a + b` fits the unsigned carrier of
 `limit` after the subtraction has passed its own check. The universe-level

@@ -358,6 +358,18 @@ machine OmegaScalarCompiler::prove_call_bounds(
         let offset: i32 = bound.root - self.state_first_parameter(target);
         transition (offset >= 0) && (offset < count) {
             true -> argument(index, bound, self.parser.call_arguments[first_argument + offset])
+            _ -> whole_term(index, bound)
+        }
+    }
+    machine whole_term(index: i32, bound: OmegaEntryBound) {
+        transition bound.kind {
+            OmegaEntryBoundKind::TermCeiling{term} -> term_ceiling(index, term, bound.maximum)
+            _ -> unsupported()
+        }
+    }
+    machine term_ceiling(index: i32, term: i32, maximum: i32) {
+        transition stable_only {
+            0 -> proved_order(index, self.prove_term_ceiling(state_index, term, maximum, first_argument, count, target, guard, truth))
             _ -> unsupported()
         }
     }
@@ -377,6 +389,7 @@ machine OmegaScalarCompiler::prove_call_bounds(
             OmegaEntryBoundKind::Equation{term} -> proved_order(index,
                 self.prove_equation(state_index, term, argument, first_argument, count, target, stable_only))
             OmegaEntryBoundKind::SumCeiling -> sum(index, bound, argument)
+            OmegaEntryBoundKind::TermCeiling{term} -> unsupported()
             OmegaEntryBoundKind::StrictOrder -> pair(index, bound, argument, 1)
             OmegaEntryBoundKind::InclusiveOrder -> pair(index, bound, argument, 0)
         }

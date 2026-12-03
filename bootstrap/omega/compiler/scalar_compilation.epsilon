@@ -75,6 +75,7 @@ data OmegaEntryBoundKind {
     case UnsignedCeiling;
     case Equation(term: i32);
     case SumCeiling;
+    case TermCeiling(term: i32);
     case VariableSum(limit: i32, relation: OmegaSumRelation);
     case SliceExtent(term: i32, relation: OmegaSumRelation);
 }
