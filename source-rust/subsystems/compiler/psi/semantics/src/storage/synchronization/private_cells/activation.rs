@@ -130,6 +130,7 @@ fn field_location(
 
 #[derive(Clone, Copy)]
 pub(super) enum Destination {
+    NoReturn,
     Unit,
     Scalar(ValueId),
     Structural(PlaceId),
@@ -232,6 +233,63 @@ impl<'m> Frame<'m> {
                     .places
                     .insert(op.result.structural()?.place, memory.allocate(value));
             }
+            terminal_psi::element_view_establish_pair_pattern!(
+                source, region: terminal_psi::ElementViewRegion::WholeCollection, ..
+            ) => {
+                let backing = memory.locate(bindings, source.place, &source.path)?;
+                let end = super::super::spin::fixed_extent(
+                    module,
+                    self.machine.structural_place_type(source.place)?,
+                    &source.path,
+                )?;
+                let view = Stored::View {
+                    backing,
+                    start: 0,
+                    end,
+                };
+                bindings
+                    .places
+                    .insert(op.result.structural()?.place, memory.allocate(view));
+            }
+            OperationKind::ByteSequenceSubslice {
+                source, start, end, ..
+            }
+            | OperationKind::ElementViewSubslice {
+                source, start, end, ..
+            } => {
+                let location = memory.locate(bindings, source.place, &source.path)?;
+                let Stored::View {
+                    backing,
+                    start: base,
+                    end: limit,
+                } = memory.get(&location)
+                else {
+                    return None;
+                };
+                let start = base.checked_add(bindings.values.get(start)?.index()?)?;
+                let end = base.checked_add(bindings.values.get(end)?.index()?)?;
+                if start > end || end > limit {
+                    return None;
+                }
+                let view = memory.allocate(Stored::View {
+                    backing,
+                    start,
+                    end,
+                });
+                bindings.places.insert(op.result.structural()?.place, view);
+            }
+            OperationKind::ByteSequenceLength { source }
+            | OperationKind::ElementViewLength { source } => {
+                let location = memory.locate(bindings, source.place, &source.path)?;
+                if let Stored::View { start, end, .. } = memory.get(&location) {
+                    let result = op.result.scalar()?;
+                    let value = semantic_vocabulary::IntegerValue::Unsigned((end - start).into());
+                    bindings.values.insert(
+                        result.id,
+                        ScalarFact::from_integer(result.scalar_type, value)?,
+                    );
+                }
+            }
             OperationKind::EstablishReference {
                 source,
                 storage: None,
@@ -245,7 +303,10 @@ impl<'m> Frame<'m> {
             }
             OperationKind::ReleaseReference { source, path } => {
                 if let Some(slot) = memory.locate(bindings, *source, path)
-                    && matches!(memory.get(&slot), Stored::Reference(_))
+                    && matches!(
+                        memory.get(&slot),
+                        Stored::Reference(_) | Stored::View { .. }
+                    )
                 {
                     memory.set(&slot, Stored::Unknown);
                 }
@@ -273,6 +334,24 @@ impl<'m> Frame<'m> {
                         op.result.scalar()?.id,
                         ScalarFact::Literal(Scalar::Boolean(answer)),
                     );
+                }
+            }
+            OperationKind::WriteOnlyPrimitiveStore {
+                destination,
+                path,
+                value,
+                ..
+            } => {
+                let location = memory.locate(bindings, *destination, path)?;
+                memory.set(&location, bindings.values.get(value).copied().into());
+            }
+            OperationKind::PrimitiveScalarRead { source, path } => {
+                let result = op.result.scalar()?;
+                if let Some(location) = memory.locate(bindings, *source, path)
+                    && !location.includes_shared()
+                    && let Some(value) = memory.get(&location).scalar(result.scalar_type)
+                {
+                    bindings.values.insert(result.id, value);
                 }
             }
             OperationKind::StructuralLeafCopy { source, path } => {

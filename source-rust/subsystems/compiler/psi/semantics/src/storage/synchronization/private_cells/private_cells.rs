@@ -81,6 +81,11 @@ pub fn private_wait_failure<'a>(
             });
         }
     };
+    let has_steps = module
+        .interfaces
+        .boundary_machines
+        .iter()
+        .any(owned_steps::is_step);
     let mut paths = Frontier::default();
     if let Some((callers, parked, boundary)) = paused {
         match readiness::continuation(module, entry, callers, parked, boundary) {
@@ -140,6 +145,20 @@ pub fn private_wait_failure<'a>(
     let mut summaries = Summaries::default();
     let computed = computed::Invocations::new(selected_entry.id);
     let mut unproved = None;
+    // A complete synchronous traversal has already checked each worker with the
+    // storage left by the preceding step. A scheduled task can overlap a step.
+    let mut serial = scope == ProgressScope::Executable
+        && paused.is_none()
+        && !module
+            .execution
+            .task_activation_demands
+            .iter()
+            .any(|demand| {
+                matches!(
+                    demand.origin,
+                    terminal_psi::TerminalActivationOrigin::TaskRuntime(_)
+                )
+            });
     let mut bailed_out = false;
     let mut bailed_spin_site = None;
     let record_unmodeled_spin = |stack: &[Rc<Frame<'_>>],
@@ -173,6 +192,7 @@ pub fn private_wait_failure<'a>(
             &mut summaries,
             &computed,
             &mut path,
+            &mut serial,
             requirements,
             scope,
             paused.is_some(),
@@ -180,12 +200,14 @@ pub fn private_wait_failure<'a>(
             Some(Advance::Continue) => {
                 let stack = path.stack.clone();
                 if !paths.queue(path) {
+                    serial = false;
                     record_unmodeled_spin(&stack, &mut bailed_spin_site);
                 }
             }
             Some(Advance::Fork(arms)) => path.fork(&arms, |arm| {
                 let stack = arm.stack.clone();
                 if !paths.queue(arm) {
+                    serial = false;
                     record_unmodeled_spin(&stack, &mut bailed_spin_site);
                 }
             }),
@@ -197,12 +219,15 @@ pub fn private_wait_failure<'a>(
             }
             Some(Advance::Terminated) => {}
             outcome @ (Some(Advance::OpaqueReturn) | None) => {
+                if !path.stack.is_empty() {
+                    serial = false;
+                }
                 let opaque_return = matches!(outcome, Some(Advance::OpaqueReturn));
                 if !opaque_return && !path.stack.is_empty() {
                     bailed_out = true;
                     record_unmodeled_spin(&path.stack, &mut bailed_spin_site);
                 }
-                if !opaque_return && !imported_obligations && paused.is_none() {
+                if !opaque_return && !imported_obligations && !has_steps && paused.is_none() {
                     continue;
                 }
                 if let Some(failure) = continuation::unproved(
@@ -211,7 +236,7 @@ pub fn private_wait_failure<'a>(
                     &boundary,
                     &computed,
                     &mut summaries,
-                    opaque_return || paused.is_some(),
+                    opaque_return || has_steps || paused.is_some(),
                     imported_obligations,
                     paused.is_some(),
                 ) {
@@ -221,11 +246,12 @@ pub fn private_wait_failure<'a>(
         }
     }
     if unproved.is_none() {
-        if let Some(failure) = super::lock_order::check_lock_order(
+        if let Some(failure) = super::lock_order::check_execution_order(
             module,
             entry,
             &boundary,
             bailed_out || paused.is_some(),
+            serial,
         ) {
             return Some(failure);
         }
@@ -285,6 +311,7 @@ fn advance<'m>(
     summaries: &mut Summaries,
     computed: &computed::Invocations,
     path: &mut Execution<'m>,
+    serial: &mut bool,
     requirements: &[semantic_vocabulary::Proposition],
     scope: ProgressScope,
     from_readiness: bool,
@@ -320,7 +347,7 @@ fn advance<'m>(
                 && let Some(transfer) = owned_steps::transfer(module, row, &call, op, frame, memory)
             {
                 match transfer {
-                    Ok(Some(child)) => {
+                    Ok(owned_steps::Transfer::Enter(child)) => {
                         if stack
                             .iter()
                             .any(|active| active.machine.id == child.machine.id)
@@ -331,12 +358,25 @@ fn advance<'m>(
                                 ProgressFailure::Unproved,
                             ));
                         }
-                        stack.push(Rc::new(child));
+                        stack.push(child);
                     }
-                    Ok(None) => {}
+                    Ok(owned_steps::Transfer::Continue) => {}
+                    Ok(owned_steps::Transfer::Split) => {
+                        return Some(Advance::Fork(std::borrow::Cow::Borrowed(&[0, 1])));
+                    }
                     Err(cause) => return Some(blocked(frame.machine.id, op.id, cause)),
                 }
                 return Some(Advance::Continue);
+            }
+            // A call through an unmodeled boundary can hand off execution.
+            // Keep the cross-worker checks whenever its behavior is unresolved.
+            if op.declared_invocation().is_some_and(|call| {
+                matches!(
+                    call.callee,
+                    terminal_psi::TargetMachineCallable::Boundary(_)
+                )
+            }) {
+                *serial = false;
             }
             let (selected, arguments, structural_arguments) =
                 if let Some(call) = op.declared_invocation() {
@@ -485,16 +525,34 @@ fn advance<'m>(
             frame.position += 1;
             continue;
         }
-        if from_readiness
+        if let Some(call) = frame.block.terminator.module_invocation() {
+            let callee = module.machine(call.callee)?;
+            let arguments = frame.bindings.arguments(
+                memory,
+                &callee.parameters,
+                &callee.structural_parameters,
+                ScalarArguments::Values(call.arguments),
+                call.structural_arguments,
+            )?;
+            let child = Frame::enter(callee, arguments, Destination::NoReturn)?;
+            if stack.iter().any(|active| active.machine.id == callee.id) {
+                return None;
+            }
+            // This terminator has no normal continuation in the caller.
+            stack.push(Rc::new(child));
+            continue;
+        }
+        if matches!(
+            frame.block.terminator,
+            Terminator::Crash { .. } | Terminator::EliminateEmpty { .. }
+        ) || (from_readiness
             && matches!(
                 frame.block.terminator,
-                Terminator::Crash { .. }
-                    | Terminator::EliminateEmpty { .. }
-                    | Terminator::ExternalCompletion {
-                        kind: semantic_vocabulary::ExternalCompletionKind::ProcessExit,
-                        ..
-                    }
-            )
+                Terminator::ExternalCompletion {
+                    kind: semantic_vocabulary::ExternalCompletionKind::ProcessExit,
+                    ..
+                }
+            ))
         {
             return Some(Advance::Terminated);
         }

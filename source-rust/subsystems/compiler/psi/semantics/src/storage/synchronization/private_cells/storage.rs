@@ -26,6 +26,9 @@ pub(super) struct Storage {
     /// A write through a selected reference establishes its value even
     /// when the individual candidate allocations only receive weak updates.
     selected: Rc<Vec<(Location, Stored)>>,
+    // Until the caller observes the step result, a rejected step has the old
+    // storage and a returned step has the worker's writes.
+    pub(super) step_alternatives: Rc<Vec<usize>>,
 }
 
 #[derive(Clone)]
@@ -119,7 +122,18 @@ impl Storage {
         self.allocate(outcome)
     }
 
+    pub(super) fn step_variant(&mut self, case: StructuralCaseId) -> Stored {
+        let alternative = self.fresh_identity();
+        Rc::make_mut(&mut self.step_alternatives).push(alternative);
+        Stored::step_variant(case, alternative)
+    }
+
     pub(super) fn select_outcome(&mut self, outcome: &Stored, tag: StructuralCaseId) {
+        if let Some(id) = outcome.step_alternative()
+            && let Ok(index) = self.step_alternatives.binary_search(&id)
+        {
+            Rc::make_mut(&mut self.step_alternatives).remove(index);
+        }
         let Some(effect) = outcome.observation() else {
             return;
         };
