@@ -7,8 +7,8 @@ dispatch.
 
 **Fact: Selected satisfies Arithmetic<i32> and inline combine preserves result == left + right.**
 
-`Selected` is code, not a data subject. `apply` takes an evidence binder
-`Operations satisfies Arithmetic<i32>` and returns `Operations::combine`.
+`Selected` is code, not a data subject. `apply` takes the typed static parameter
+`const Operations: Arithmetic<i32>` and calls `Operations::combine(left, right)`.
 Specialization substitutes `Selected`. The caller's ensures is the member's
 public ensures after that substitution. Both operands stay in `0..=50`, and
 the runtime oracle is `20 + 22 = 42`.
@@ -109,4 +109,4 @@ separate witness.
 
 ## Build-owned target-body migration
 
-The `target_body` place and its twins carry no source target prefix. Build-owned target selection replaces the prefixed family with ordinary named implementations (`X86...` and `Arm...`) of a boundary-trait requirement, selected by explicit target-keyed Build rows. The operation, inputs, contracts and exit oracle are unchanged. The entry wrapper and each implementation check a tag (17 for x86-64, 29 for AArch64), so a wrong Build row traps. The generic `apply<Operations satisfies Arithmetic<i32>>` stays an ordinary machine that each implementation calls; the entries acknowledge the blocking `main`. Observed on macOS x86-64 with optimized producers for base 4f87c9e08b1 and for the #1378 head: the migrated positive exits 0 under the native/Psi comparison (native and Terminal Psi agree) and every twin and control in the place still rejects with its authored fragment. No compiler change was needed. The other hosted targets keep their authored rows, unexecuted here.
+The `target_body` place and its twins carry no source target prefix. Build-owned target selection replaces the prefixed family with ordinary named implementations (`X86...` and `Arm...`) of a boundary-trait requirement, selected by explicit target-keyed Build rows. The operation, inputs, contracts and exit oracle are unchanged. The entry wrapper and each implementation check a tag (17 for x86-64, 29 for AArch64), so a wrong Build row traps. The generic `apply<const Operations: Arithmetic<i32>>` stays an ordinary machine that each implementation calls; the entries acknowledge the blocking `main`. Observed on macOS x86-64 with optimized producers for base 4f87c9e08b1 and for the #1378 head: the migrated positive exits 0 under the native/Psi comparison (native and Terminal Psi agree) and every twin and control in the place still rejects with its authored fragment. No compiler change was needed. The other hosted targets keep their authored rows, unexecuted here.
