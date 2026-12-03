@@ -7,26 +7,27 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 public data Reader {
     value: i64 in |numeric_policy|::Wrapping;
     status: i32;
-    consumed: i32 in |numeric_policy|::Wrapping;
-    digits: i32 in |numeric_policy|::Wrapping;
+    consumed: i32;
+    digits: i32;
 }
 
 public machine next(reader: @mutable Reader) reaches |process_authority|::StandardInput
 invokes |console|::Console
 blocks?
+terminates?
 crashes? Trap
 {
     reader.value = 0i64 as + |numeric_policy|::Wrapping;
     reader.status = 0;
-    reader.digits = 0i32 as + |numeric_policy|::Wrapping;
+    reader.digits = 0;
     transition { _ -> blocks? scan(reader) }
-    machine scan(reader: @mutable Reader) blocks? {
-        transition reader.consumed < 4096 {
+    machine scan(reader: @mutable Reader) blocks? terminates? {
+        transition reader.consumed >= 0 && reader.consumed < 4096 {
             true -> blocks? read(reader),
             false -> invalid(reader)
         }
     }
-    machine read(reader: @mutable Reader) blocks? {
+    machine read(reader: @mutable Reader) requires reader.consumed >= 0 && reader.consumed < 4096 blocks? terminates? {
         let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         reader.consumed = reader.consumed + 1;
         transition observed {
@@ -35,25 +36,25 @@ crashes? Trap
             |console|::ByteRead::Byte { value } -> blocks? classify(reader, value)
         }
     }
-    machine classify(reader: @mutable Reader, value: i32) blocks? {
+    machine classify(reader: @mutable Reader, value: i32) blocks? terminates? {
         transition value == 32 || value == 9 || value == 10 || value == 13 {
             true -> blocks? delimiter(reader),
             false -> blocks? numeral(reader, value)
         }
     }
-    machine delimiter(reader: @mutable Reader) blocks? {
+    machine delimiter(reader: @mutable Reader) blocks? terminates? {
         transition reader.digits > 0 {
             true -> finish(reader),
             false -> blocks? scan(reader)
         }
     }
-    machine numeral(reader: @mutable Reader, value: i32) blocks? {
-        transition value >= 48 && value <= 57 && reader.digits < 6 {
+    machine numeral(reader: @mutable Reader, value: i32) blocks? terminates? {
+        transition value >= 48 && value <= 57 && reader.digits >= 0 && reader.digits < 6 {
             true -> blocks? append(reader, value),
             false -> invalid(reader)
         }
     }
-    machine append(reader: @mutable Reader, value: i32) blocks? {
+    machine append(reader: @mutable Reader, value: i32) requires reader.digits >= 0 && reader.digits < 6 blocks? terminates? {
         reader.value = reader.value * 10 + ((value as i64 + |numeric_policy|::Wrapping) - 48);
         reader.digits = reader.digits + 1;
         transition { _ -> blocks? scan(reader) }

@@ -300,12 +300,15 @@ impl PolicySource<'_> {
             .accepted()
             .requirement_review(signature.symbol)
             .map_err(|reason| unavailable(&reason))?;
-        if signature.is_default
+        // A default realization is checked against this same contract; the
+        // record keeps only that it exists. A boundary default would also
+        // need its foreign realization, which review does not yet retain.
+        if (signature.is_default && declaration.is_boundary)
             || !signature.conformance_bounds.is_empty()
             || (!signature.native_callback_parameters.is_empty() && !declaration.is_boundary)
         {
             return Err(unavailable(
-                "the requirement's complete conformance, default, or callback contract",
+                "the requirement's complete conformance, boundary default, or callback contract",
             ));
         }
         let exposure = if declaration.is_public {
@@ -373,7 +376,7 @@ impl PolicySource<'_> {
         Ok(PackagePolicyTraitRequirement {
             identity: self.nominal(signature.symbol)?,
             spelling: signature.spelling,
-            has_default_realization: false,
+            has_default_realization: signature.is_default,
             lifetime_parameter_count: metadata.lifetime_parameter_count,
             type_parameters,
             conformance_bounds: Vec::new(),

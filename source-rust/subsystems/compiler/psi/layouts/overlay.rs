@@ -1,0 +1,187 @@
+//! Keep the correspondence between a scalar's logical bits and the storage
+//! they occupy. Sparse placements cost space proportional to the fields read.
+use crate::{StructuralFieldType, StructuralTypeDeclaration, TargetLayoutRealization};
+use semantic_vocabulary::{AuthoredFieldStorage, ScalarType, StructuralFieldId, StructuralTypeId};
+use std::sync::Arc;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OverlayField {
+    pub record: StructuralTypeId,
+    pub field: StructuralFieldId,
+    pub scalar: ScalarType,
+    pub bits: Arc<[usize]>,
+}
+
+#[derive(Default, Clone, Debug, PartialEq, Eq)]
+pub struct OverlayFields {
+    groups: Vec<Vec<OverlayField>>,
+    members: Vec<((StructuralTypeId, StructuralFieldId), usize)>,
+}
+
+impl OverlayFields {
+    pub fn add(
+        &mut self,
+        record: &StructuralTypeDeclaration,
+        layout: &TargetLayoutRealization,
+    ) -> Result<(), &'static str> {
+        if layout.overlay_members.is_empty() {
+            return Ok(());
+        }
+        if !record.requires.is_empty() {
+            return Err("overlay writes need proof of the record requirements");
+        }
+        let mut members = layout.overlay_members.clone();
+        members.sort_unstable_by_key(|m| (m.group, m.field));
+        for group in members.chunk_by(|a, b| a.group == b.group) {
+            let mut coordinates = Vec::new();
+            let mut fields = Vec::new();
+            for member in group {
+                let field = record
+                    .shape
+                    .fields()
+                    .find(|f| f.id == member.field)
+                    .ok_or("missing overlay field")?;
+                let StructuralFieldType::Scalar(ScalarType::Integer(integer)) = field.field_type
+                else {
+                    return Err("overlay access needs proof of the member's scalar validity");
+                };
+                let width = integer
+                    .bits()
+                    .filter(|width| *width <= 128 && !integer.is_address())
+                    .ok_or("unsupported overlay integer width")?;
+                let storage = layout
+                    .fields
+                    .binary_search_by_key(&field.id, |placement| placement.field)
+                    .ok()
+                    .and_then(|i| {
+                        layout.fields[i]
+                            .storage
+                            .for_target_byte_order(layout.little_endian)
+                    })
+                    .ok_or("missing overlay field placement")?;
+                let mut addresses = Vec::with_capacity(usize::from(width));
+                for bit in 0..u64::from(width) {
+                    let (byte, shift) = match &storage {
+                        AuthoredFieldStorage::Direct { byte_offset } => {
+                            let index = if layout.little_endian {
+                                bit / 8
+                            } else {
+                                u64::from(width).div_ceil(8) - 1 - bit / 8
+                            };
+                            (byte_offset.checked_add(index), bit % 8)
+                        }
+                        AuthoredFieldStorage::Fragmented(recipe) => {
+                            // Installation has translated big-endian fragments to physical bytes.
+                            let f = recipe
+                                .fragments()
+                                .iter()
+                                .find(|f| {
+                                    bit.checked_sub(f.source_lsb).is_some_and(|i| i < f.width)
+                                })
+                                .ok_or("overlay field has an unmapped source bit")?;
+                            let destination = f
+                                .destination_lsb
+                                .checked_add(bit - f.source_lsb)
+                                .ok_or("overlay bit offset overflows")?;
+                            (
+                                f.container_byte_offset.checked_add(destination / 8),
+                                destination % 8,
+                            )
+                        }
+                        _ => return Err("overlay member has no scalar bit placement"),
+                    };
+                    let address = u128::from(byte.ok_or("overlay byte offset overflows")?) * 8
+                        + u128::from(shift);
+                    coordinates.push(address);
+                    addresses.push(address);
+                }
+                fields.push((member.field, ScalarType::Integer(integer), addresses));
+            }
+            coordinates.sort_unstable();
+            coordinates.dedup();
+            let index = self.groups.len();
+            let mut placed = Vec::with_capacity(fields.len());
+            for (field, scalar, addresses) in fields {
+                let bits = addresses
+                    .into_iter()
+                    .map(|bit| {
+                        coordinates
+                            .binary_search(&bit)
+                            .map_err(|_| "overlay bit missing from its group")
+                    })
+                    .collect::<Result<_, _>>()?;
+                self.members.push(((record.id, field), index));
+                placed.push(OverlayField {
+                    record: record.id,
+                    field,
+                    scalar,
+                    bits,
+                });
+            }
+            self.groups.push(placed);
+        }
+        Ok(())
+    }
+
+    pub fn finish(&mut self) -> Result<(), &'static str> {
+        self.members.sort_unstable();
+        if self.members.windows(2).any(|p| p[0].0 == p[1].0) {
+            return Err("overlay field belongs to multiple groups");
+        }
+        Ok(())
+    }
+
+    /// A constructor must supply identical values for each bit requested by
+    /// several fields. Bits with only one owner impose no extra premise.
+    pub fn check_values(
+        &self,
+        mut value: impl FnMut(StructuralFieldId) -> Option<u128>,
+    ) -> Result<(), &'static str> {
+        for group in &self.groups {
+            let mut uses: Vec<_> = group
+                .iter()
+                .flat_map(|field| {
+                    field
+                        .bits
+                        .iter()
+                        .enumerate()
+                        .map(move |(i, &bit)| (bit, field.field, i))
+                })
+                .collect();
+            uses.sort_unstable();
+            for owners in uses
+                .chunk_by(|a, b| a.0 == b.0)
+                .filter(|owners| owners.len() > 1)
+            {
+                let mut expected = None;
+                for &(_, field, i) in owners {
+                    let bit = value(field)
+                        .ok_or("cannot prove that overlay field values agree on shared bits")?
+                        >> i
+                        & 1;
+                    if expected.is_some_and(|other| other != bit) {
+                        return Err("requested overlay field values disagree on shared bits");
+                    }
+                    expected = Some(bit);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn group(
+        &self,
+        record: StructuralTypeId,
+        field: StructuralFieldId,
+    ) -> Option<&[OverlayField]> {
+        let i = self
+            .members
+            .binary_search_by_key(&(record, field), |m| m.0)
+            .ok()?;
+        Some(&self.groups[self.members[i].1])
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.members.is_empty()
+    }
+}

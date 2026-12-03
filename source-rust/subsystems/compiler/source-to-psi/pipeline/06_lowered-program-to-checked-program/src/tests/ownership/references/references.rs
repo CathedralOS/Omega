@@ -49,7 +49,7 @@ fn records() -> IdTable<StructuralTypeId, RecordType> {
     };
     let mut records = IdTable::default();
     records.push(RecordType {
-        authored_layout: false,
+        authored_layout: None,
         has_erased_lifetimes: false,
         erased: Vec::new(),
         multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,

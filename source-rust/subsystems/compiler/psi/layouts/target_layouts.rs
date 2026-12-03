@@ -141,6 +141,12 @@ pub struct TargetTaggedLayout {
     pub cases: Vec<TargetSumCase>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TargetOverlayMember {
+    pub field: StructuralFieldId,
+    pub group: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TargetLayoutRealization {
     pub schema_argument: TargetLayoutSchemaArgument,
@@ -153,6 +159,7 @@ pub struct TargetLayoutRealization {
     pub storage: AuthoredRecordStorage,
     pub fields: Vec<TargetLayoutFieldStorage>,
     pub tagged: Option<TargetTaggedLayout>,
+    pub overlay_members: Vec<TargetOverlayMember>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -161,7 +168,87 @@ pub struct TargetLayoutFieldStorage {
     pub storage: AuthoredFieldStorage,
 }
 
+/// Physical intersections of distinct fields under any target selected by
+/// the program. A proof that relies on disjointness must hold on each target.
+#[derive(Debug, Default)]
+pub struct OverlappingFields(Vec<(StructuralFieldId, StructuralFieldId)>);
+
+impl OverlappingFields {
+    pub fn from_applications(
+        applications: &[TargetLayoutApplication],
+    ) -> Result<Self, &'static str> {
+        let mut pairs = Vec::new();
+        for layout in applications
+            .iter()
+            .flat_map(|application| &application.realizations)
+        {
+            if layout.overlay_members.is_empty() {
+                continue;
+            }
+            let mut bits = Vec::new();
+            for member in &layout.overlay_members {
+                let field = layout
+                    .fields
+                    .iter()
+                    .find(|placed| placed.field == member.field)
+                    .ok_or("overlay member lost its placement")?;
+                let input = layout
+                    .schema_argument
+                    .fields
+                    .iter()
+                    .find(|input| input.record_field == member.field)
+                    .ok_or("overlay member lost its schema field")?;
+                for (start, end) in field
+                    .storage
+                    .occupied_bits(input.byte_size, layout.little_endian)?
+                {
+                    bits.push((start, end, member.field));
+                }
+            }
+            bits.sort_unstable();
+            for (index, &(_, end, a)) in bits.iter().enumerate() {
+                for &(_, _, b) in bits[index + 1..].iter().take_while(|b| b.0 < end) {
+                    if a != b {
+                        pairs.push((a, b));
+                        pairs.push((b, a));
+                    }
+                }
+            }
+        }
+        pairs.sort_unstable();
+        pairs.dedup();
+        Ok(Self(pairs))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn siblings(
+        &self,
+        field: StructuralFieldId,
+    ) -> impl Iterator<Item = StructuralFieldId> + '_ {
+        let start = self.0.partition_point(|(a, _)| *a < field);
+        self.0[start..]
+            .iter()
+            .take_while(move |(a, _)| *a == field)
+            .map(|(_, b)| *b)
+    }
+
+    pub fn intersects(&self, a: StructuralFieldId, b: StructuralFieldId) -> bool {
+        self.0.binary_search(&(a, b)).is_ok()
+    }
+}
+
 impl TargetLayoutRealization {
+    pub fn overlay_group(&self, field: StructuralFieldId) -> Option<u64> {
+        let index = self
+            .overlay_members
+            .binary_search_by_key(&field, |member| member.field)
+            .ok()?;
+        Some(self.overlay_members[index].group)
+    }
+
     /// Join source field coordinates and case membership with the placements
     /// returned for this target. Byte offsets alone cannot identify a field
     /// in two payloads that use the same storage.

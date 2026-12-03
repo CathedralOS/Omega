@@ -104,6 +104,9 @@ public data FieldPlan {
     // A case key maps to an unsigned tag stored at this byte offset.
     // Every case in the same sum names the same tag location and width.
     case CaseTag(offset: u64, width: u64, value: u64);
+    // An additional entry for a field. Fields in this group may share the
+    // physical bits placed by their At or Bits entries in this record.
+    case Overlay(group: u64);
 }
 
 public data FieldEntry {
@@ -112,7 +115,7 @@ public data FieldEntry {
 }
 
 // A validated layout plan. Entries may appear in any order; `key` names
-// the schema field and may repeat only for `Bits` fragments. Positions past
+// the schema field and may repeat for fragments or overlay membership. Positions past
 // `entry_count` are meaningless. The compiler checks field coverage, exact
 // source tiling for fragments, destination bounds/overlap, and fixed-plan
 // size/alignment before anything trusts the plan. Native layout evaluation

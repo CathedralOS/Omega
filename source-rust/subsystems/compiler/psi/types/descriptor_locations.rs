@@ -40,7 +40,7 @@ impl DescriptorLocation {
         }
     }
     pub fn overlaps(&self, other: &Self) -> bool {
-        self.root == other.root && may_overlap(&self.path, &other.path)
+        self.root == other.root && may_overlap(&Default::default(), &self.path, &other.path)
     }
     pub fn contains(&self, other: &Self) -> bool {
         self.root == other.root && other.path.starts_with(&self.path)
@@ -58,10 +58,17 @@ impl DescriptorLocation {
     }
 }
 
-pub fn may_overlap(left: &[DescriptorPathSegment], right: &[DescriptorPathSegment]) -> bool {
+pub fn may_overlap(
+    fields: &crate::OverlappingFields,
+    left: &[DescriptorPathSegment],
+    right: &[DescriptorPathSegment],
+) -> bool {
     for (left, right) in left.iter().zip(right) {
         if left == right {
             continue;
+        }
+        if let (DescriptorPathSegment::Field(a), DescriptorPathSegment::Field(b)) = (left, right) {
+            return fields.intersects(*a, *b);
         }
         // Two indices into the same array may select the same element, so keep
         // comparing deeper projections inside that shared element type.
@@ -85,9 +92,6 @@ pub fn may_overlap(left: &[DescriptorPathSegment], right: &[DescriptorPathSegmen
         return !matches!(
             (left, right),
             (
-                DescriptorPathSegment::Field(_),
-                DescriptorPathSegment::Field(_)
-            ) | (
                 DescriptorPathSegment::FixedIndex(_),
                 DescriptorPathSegment::FixedIndex(_)
             ) | (
@@ -114,18 +118,27 @@ mod tests {
         };
         let extent = [DescriptorPathSegment::Extent];
         for element in [DescriptorPathSegment::FixedIndex(0), runtime] {
-            assert!(!may_overlap(&extent, std::slice::from_ref(&element)));
-            assert!(!may_overlap(std::slice::from_ref(&element), &extent));
+            assert!(!may_overlap(
+                &Default::default(),
+                &extent,
+                std::slice::from_ref(&element)
+            ));
+            assert!(!may_overlap(
+                &Default::default(),
+                std::slice::from_ref(&element),
+                &extent
+            ));
         }
     }
 
     #[test]
     fn an_extent_overlaps_itself_and_the_descriptor_holding_it() {
         let extent = [DescriptorPathSegment::Extent];
-        assert!(may_overlap(&extent, &extent));
-        assert!(may_overlap(&extent, &[]));
-        assert!(may_overlap(&[], &extent));
+        assert!(may_overlap(&Default::default(), &extent, &extent));
+        assert!(may_overlap(&Default::default(), &extent, &[]));
+        assert!(may_overlap(&Default::default(), &[], &extent));
         assert!(may_overlap(
+            &Default::default(),
             &extent,
             &[DescriptorPathSegment::UnknownContents]
         ));
@@ -141,12 +154,13 @@ mod tests {
         };
         let left = DescriptorPathSegment::Field(StructuralFieldId::new(1).unwrap());
         let right = DescriptorPathSegment::Field(StructuralFieldId::new(2).unwrap());
-        assert!(!may_overlap(&[i, left], &[j, right]));
+        assert!(!may_overlap(&Default::default(), &[i, left], &[j, right]));
         assert!(!may_overlap(
+            &Default::default(),
             &[i, left],
             &[DescriptorPathSegment::FixedIndex(0), right]
         ));
-        assert!(may_overlap(&[i, left], &[j, left]));
-        assert!(may_overlap(&[i, left], &[j]));
+        assert!(may_overlap(&Default::default(), &[i, left], &[j, left]));
+        assert!(may_overlap(&Default::default(), &[i, left], &[j]));
     }
 }

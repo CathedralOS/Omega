@@ -695,7 +695,7 @@ impl Program<'_> {
                 identity: identity.clone(),
                 shape: crate::StorageShape::Sum(Vec::new()),
                 requires: Vec::new(),
-                authored_layout: false,
+                authored_layout: None,
                 has_erased_lifetimes: false,
                 erased: Vec::new(),
             };
@@ -986,10 +986,23 @@ impl Program<'_> {
             identity,
             shape,
             requires: Vec::new(),
-            authored_layout: application.as_ref().is_some_and(|application| {
-                typed
-                    .layout_storage_arguments(application.reference)
-                    .is_some()
+            authored_layout: application.as_ref().and_then(|application| {
+                let storage = typed.layout_storage_arguments(application.reference)?;
+                let overlay = self
+                    .layout_plan(storage.application)
+                    .is_some_and(|(_, plan)| {
+                        plan.geometries(typed).any(|geometry| {
+                            matches!(
+                                geometry.validated_layout,
+                                crate::source_state::FixedStoragePlan::Overlay { .. }
+                            )
+                        })
+                    });
+                Some(if overlay {
+                    crate::body::AuthoredLayout::Overlay
+                } else {
+                    crate::body::AuthoredLayout::SeparateFields
+                })
             }),
             has_erased_lifetimes,
             erased: erased_fields,

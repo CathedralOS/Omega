@@ -1,10 +1,50 @@
+// Only modeled instructions can designate an output or enter value checking.
+// The parser preserves operand order for every mnemonic before this selection.
+machine OmegaScalarCompiler::select_packed_instruction(@mutable self, source: @[u8], expression: i32) -> i32 {
+    let row: OmegaExpressionSyntax = self.parser.expressions[expression];
+    transition self.span_equals(source, row.payload0, row.payload1, "vpcmpeqb") {
+        1 -> select(row, 3, OmegaCheckedValueKind::PackedByteEquality)
+        _ -> add(row)
+    }
+    machine add(row: OmegaExpressionSyntax) {
+        transition self.span_equals(source, row.payload0, row.payload1, "vpaddb") {
+            1 -> select(row, 3, OmegaCheckedValueKind::PackedByteAdd)
+            _ -> mask(row)
+        }
+    }
+    machine mask(row: OmegaExpressionSyntax) {
+        transition self.span_equals(source, row.payload0, row.payload1, "vpmovmskb") {
+            1 -> select(row, 2, OmegaCheckedValueKind::PackedByteMovemask)
+            _ -> missing(row.payload0)
+        }
+    }
+    machine select(row: OmegaExpressionSyntax, count: i32, operation: OmegaCheckedValueKind) {
+        transition row.payload3 == count { true -> retain(operation) _ -> wrong(row.payload0) }
+    }
+    machine retain(operation: OmegaCheckedValueKind) { self.value_kinds[expression] = operation; return 1; }
+    machine wrong(at: i32) { self.record_reject(-1, 4, at); return 0; }
+    machine missing(at: i32) { self.record_incomplete(4, at); return 0; }
+}
+
+machine OmegaScalarCompiler::check_packed_result(@mutable self, source: @[u8], owner: i32, state: i32,
+    before: i32, expression: i32, expected: i32, operation: OmegaCheckedValueKind) -> i32 {
+    transition operation {
+        OmegaCheckedValueKind::PackedByteMovemask -> return self.check_packed_bytes(source, owner, state, before,
+            expression, expected, 32, 1, operation)
+        OmegaCheckedValueKind::PackedByteAdd -> bytes()
+        OmegaCheckedValueKind::PackedByteEquality -> bytes()
+        _ -> return 0
+    }
+    machine bytes() { return self.check_packed_bytes(source, owner, state, before, expression, expected, 8, 16, operation); }
+}
+
 // Pure packed instructions consume fixed byte-array places. Assignment checks
 // destination access, while check_value checks each source read in its scope.
 machine OmegaScalarCompiler::check_packed_bytes(@mutable self, source: @[u8], owner: i32, state_index: i32,
-    before: i32, expression: i32, expected: i32, element: i32, lanes: i32, inputs: i32, operation: OmegaCheckedValueKind) -> i32 {
+    before: i32, expression: i32, expected: i32, element: i32, lanes: i32, operation: OmegaCheckedValueKind) -> i32 {
     let row: OmegaExpressionSyntax = self.parser.expressions[expression];
-    transition (row.payload3 == inputs) && (self.packed_array_matches(source, expected, element, lanes) == 1) {
-        true -> input(row.payload2, row.payload2 + inputs)
+    transition self.packed_array_matches(source, expected, element, lanes) == 1 {
+        true -> input(row.payload2 + 1, row.payload2 + row.payload3)
         _ -> reject(row.payload0)
     }
     machine input(cursor: i32, end: i32) {

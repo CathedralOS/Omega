@@ -23,6 +23,7 @@ pub(super) struct Storage {
     next_identity: Rc<Cell<usize>>,
     pub(super) conditions: Rc<Vec<Assumption>>,
     contents: BranchFacts<usize, Stored>,
+    pub(super) after_opaque_return: bool,
     /// A write through a selected reference establishes its value even
     /// when the individual candidate allocations only receive weak updates.
     selected: Rc<Vec<(Location, Stored)>>,
@@ -39,6 +40,15 @@ struct CaseEffect {
 }
 
 impl Storage {
+    /// Existing borrows no longer identify storage whose contents can be proved.
+    /// Keep the allocation counter shared across forks so new homes stay distinct.
+    pub(super) fn forget_storage(&mut self) {
+        self.contents = BranchFacts::default();
+        self.selected = Rc::default();
+        self.conditions = Rc::default();
+        self.after_opaque_return = true;
+    }
+
     pub(super) fn assume(&mut self, condition: Assumption) {
         if !self.conditions.contains(&condition) {
             Rc::make_mut(&mut self.conditions).push(condition);
@@ -46,6 +56,7 @@ impl Storage {
     }
 
     pub(super) fn join(&mut self, other: &Self, mut arrivals: Arrivals<'_>) {
+        self.after_opaque_return |= other.after_opaque_return;
         if !Rc::ptr_eq(&self.selected, &other.selected) {
             Rc::make_mut(&mut self.selected).retain_mut(|(place, value)| {
                 if let Some((_, incoming)) = other.selected.iter().find(|(home, _)| home == place) {

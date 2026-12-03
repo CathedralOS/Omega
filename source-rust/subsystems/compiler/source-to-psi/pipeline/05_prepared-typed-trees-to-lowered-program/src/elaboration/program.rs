@@ -93,6 +93,7 @@ fn lower_generic_for<'source>(
         std::iter::empty(),
         publication,
         entry,
+        &|_| None,
     )?;
     let signatures = body::Signatures {
         machines: &machine_signatures,
@@ -125,6 +126,7 @@ pub(crate) fn prepare_call_components<'a>(
     const_scopes: impl Iterator<Item = (MachineId, &'a [read::ConstBinding])>,
     publication: terminal_codec::TerminalPublication,
     runtime_entry: Option<MachineId>,
+    describe: &dyn Fn(MachineId) -> Option<(String, crate::SourceOrigin)>,
 ) -> Checked<components::Components> {
     for (machine, body) in bodies.iter() {
         lower::operational::positions(machine, body)?;
@@ -136,6 +138,7 @@ pub(crate) fn prepare_call_components<'a>(
         const_scopes,
         publication != terminal_codec::TerminalPublication::Portable,
         runtime_entry,
+        describe,
     )
 }
 
@@ -1126,6 +1129,7 @@ mod publication_scope_tests {
                 std::iter::empty(),
                 publication,
                 Some(entry),
+                &|_| None,
             )
             .unwrap();
             lower_program(

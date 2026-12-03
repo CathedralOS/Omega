@@ -188,3 +188,36 @@ fn a_private_wait_can_be_released_by_a_known_literal_byte() {
     execute_with_input(&branches, 1);
     reject_deadlock(&branches.replace("98u8", "99u8"));
 }
+
+#[test]
+fn borrowing_a_scalar_preserves_the_value_that_decides_a_wait() {
+    let source = format!(
+        "{AWAIT_CHANGE}
+        machine observe(cell: @mutable u32) -> u32 {{ $cell }}
+        machine build_entry() terminates? {{
+            let mutable marker: u32 = 0;
+            let observed: u32 = observe(@mutable marker);
+            let mutable signal: Signal;
+            signal.word.store(observed, Publish);
+            await_change(@signal);
+        }}"
+    );
+    super::execute_unit(&source);
+    reject_deadlock(&source.replace("marker: u32 = 0", "marker: u32 = 1"));
+}
+
+#[test]
+fn an_unknown_checked_cast_returns_before_a_later_private_wait() {
+    let source = format!(
+        "{AWAIT_CHANGE}
+        machine narrow(value: u32) -> u8 {{ (value & 255u32) as u8 }}
+        machine build_entry(value: u32) terminates? {{
+            let _: u8 = narrow(value);
+            let mutable signal: Signal;
+            signal.word.store(0, Publish);
+            await_change(@signal);
+        }}"
+    );
+    execute_with_input(&source, 256);
+    reject_deadlock(&source.replace("store(0", "store(1"));
+}

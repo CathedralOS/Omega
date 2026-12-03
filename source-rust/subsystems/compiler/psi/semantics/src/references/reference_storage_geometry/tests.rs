@@ -393,6 +393,7 @@ fn schema_geometry_source_keeps_arrays_and_selected_realizations_exact() {
     let mut selected = Selected {
         application,
         realization: TargetLayoutRealization {
+            overlay_members: Vec::new(),
             tagged: None,
             schema_argument: terminal_psi::TargetLayoutSchemaArgument {
                 abi_version: 4,
@@ -452,14 +453,7 @@ fn schema_geometry_source_keeps_arrays_and_selected_realizations_exact() {
         extent(&recipe(31), 4),
         Err("fragment source ranges do not tile the declaration representation")
     );
-    assert_eq!(
-        validate_storage_destination_intervals(vec![(0, 8), (8, 16)]),
-        Ok(())
-    );
-    assert_eq!(
-        validate_storage_destination_intervals(vec![(0, 8), (7, 16)]),
-        Err("authored field destination bits overlap")
-    );
+
     let array = StructuralFieldType::Structural(identity(5));
     assert_eq!(
         schema_field_layout_source(&module, &array, &selected),

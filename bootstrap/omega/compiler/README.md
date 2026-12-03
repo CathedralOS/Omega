@@ -131,10 +131,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,619,733 bytes with SHA-256
-`25d325b3f99d3888befd53a6d70ca1b0e15ca6c198a59e6e26d9c5f50007a181`.
+The manifest materializes 1,624,887 bytes with SHA-256
+`5564ac146243f886ac5ab8073a58d240a178b96fae2adad36afc7f1e68c46e6a`.
 The manifest itself is 3,249 bytes, SHA-256
-`4c81e3a42057193af08c375737a19d836c3c724f8fdc31715b9e003c3c200b77`;
+`3c4c4cb92e8274f097c98364046ee78afd97f7af798784d4d34b9d0dfa308b56`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -930,13 +930,21 @@ incomplete for those declarations and for operator-bearing trait rows.
 
 A named type can take type arguments. The parser records each application as
 a constructor and one argument, so `Pair<u8, List<@[u16]>>` retains the
-argument order and the reference to the inner slice. A leading lifetime list
+argument order and the reference to the inner slice. A numeric or Boolean
+literal argument points to its expression node. In `Lanes<f32, 4>` the first
+argument is a type, and the second retains the integer spelling and suffix.
+Cast targets use the same named-type grammar. Parentheses in `(x as u32) < y`
+separate the cast from the comparison. A leading lifetime list
 belongs to its named constructor. Both closers in `>>` keep their own positions
 in type syntax. Generic layout and substitution still require resolution.
 [Type syntax tests](../../../tests/bootstrap/interpreted/omega-parser/main.epsilon)
 
-A data declaration can bind lifetimes and forward them through a named field
-type. In `source/library/system/calling.omg`, the `Rejected` case of
+A data declaration or alias retains lifetime, type and typed constant
+parameters in the same ordered table used by machine signatures. In
+`Lanes<T, const N: u64>`, the array field `[T; N]` retains the element type
+and extent name in its declaring scope. Specialization is still required
+before layout or execution. A data declaration can forward lifetimes through
+a named field type. In `source/library/system/calling.omg`, the `Rejected` case of
 `BoundaryPlanResult<'reason>` stores a `CallingPolicyRejection<'reason>`.
 The parser retains each binder and argument in source order. The checker
 rejects duplicate binders, unbound field lifetimes and applications with the
@@ -1029,6 +1037,12 @@ returning Unit entry yields process status zero. An explicit `_ -> {}` (or
 a guarded `true -> {}`) completes a Unit state and returns to its caller.
 A state that owes a value rejects an empty-brace target. Entry selection grants no
 stream or exit service. [Product entry result](../../../source/subsystems/compiler/source_to_psi/pipeline/checked_trees_to_scalar_operations/scalar.omg)
+
+A conformance target uses the ordinary type-reference arena. For example,
+the Linux ARM64 filesystem provider's `|layout|::FixedLayout<LinuxArm64StatRecord>`
+retains its file-qualified trait and argument. The bootstrap service selector
+accepts plain service names and reports incomplete coverage for applied targets.
+[Provider resolution](resolution/providers.epsilon)
 
 A construction package can also include the authored core
 `ProcessExitPrimitive` and std `NativeProcessExit`. The checker resolves the
@@ -1618,13 +1632,17 @@ multi-unit compilation of `boundary trait` / `reaches` / `blocks?` /
 `terminates?` / `blocks? |h|::w()` with positive and negative twins on a
 seed-built Alpha Epsilon evaluator.
 
-The hosted CLI's `slice_eq` uses two checked packed instructions. The Epsilon
-compiler reads `vpcmpeqb` inputs as sixteen byte lanes and writes 255 or 0 per
-lane. `vpmovmskb` packs bit 7 of each lane into the corresponding bit of a
-single `u32`. The Alpha realization uses byte loads and a temporary result so
-a destination can also be an input. The normal assignment checker handles
-writability and field projection. The independent `packed_bytes.py` cases
-execute the emitted tapes and cover wrong element types, counts and arities.
+An inline assembly statement retains its mnemonic and operands in source order.
+The checker selects the instruction contract before assigning a destination.
+An unknown mnemonic reports incomplete coverage. A modeled instruction with
+the wrong arity, lane shape or destination reports a source error.
+
+The hosted CLI uses `vpcmpeqb` for sixteen byte comparisons and `vpmovmskb`
+to pack their high bits into a `u32`. The compiler also lowers `vpaddb` as
+sixteen wrapping byte additions. Alpha computes the result into temporary
+storage so either input can alias the output. All three use the same
+destination checks as source assignment. The independent `packed_bytes.py`
+suite executes the emitted tapes and checks operand refusals.
 
 ### Top-level scalar constants and `Console` / `ProcessExit` entry lowering
 

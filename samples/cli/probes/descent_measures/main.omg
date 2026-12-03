@@ -43,7 +43,7 @@ ensures
 }
 
 machine descent_measures() {
-    let down: u64 in |numeric_policy|::Wrapping = countdown(4, 0);
+    let down: u64 in |numeric_policy|::Wrapping = countdown(4 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping);
     transition down == 10 {
         true -> check_climb(),
         _ -> done(71)

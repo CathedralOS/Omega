@@ -4,6 +4,7 @@ mod target_context;
 pub use layout_plans::LayoutTargetFacts;
 use semantic_vocabulary::StructuralTypeId;
 pub use target_context::{TerminalEntryError, TerminalTargetContext, terminal_target_context};
+pub use terminal_psi::layouts::overlay::{OverlayField, OverlayFields};
 use terminal_psi::{
     LayoutApplicationId, StructuralRecordStorage, StructuralTypeDeclaration, StructuralTypeShape,
     TerminalIdentityIndex, TerminalPsiIdentity,
@@ -32,6 +33,7 @@ pub struct AdmittedTargetLayouts {
     terminal_psi: TerminalPsiIdentity,
     target: layout_plans::LayoutTargetFacts,
     closures: Vec<TargetLayoutClosure>,
+    pub overlay_fields: OverlayFields,
     records: Vec<StructuralTypeDeclaration>,
     lifecycles: Vec<terminal_psi::TerminalAccessLifecyclePlan>,
 }
@@ -167,6 +169,7 @@ pub fn admit_target_layouts<'artifact>(
     }
     let mut records = Vec::new();
     let mut closures = Vec::new();
+    let mut overlay_fields = OverlayFields::default();
     for application in &artifact.module().layouts.target_layout_applications {
         let stale = || TargetLayoutSelectionError::StaleApplication(application.id);
         let Some(realization) = application
@@ -227,6 +230,9 @@ pub fn admit_target_layouts<'artifact>(
                     .ok_or_else(stale)?,
             );
         }
+        overlay_fields
+            .add(&record, realization)
+            .map_err(|reason| TargetLayoutSelectionError::InvalidTargetInput(reason.into()))?;
         closures.push(TargetLayoutClosure {
             application: application.id,
             record: application.record,
@@ -234,6 +240,9 @@ pub fn admit_target_layouts<'artifact>(
         });
         records.push(record);
     }
+    overlay_fields
+        .finish()
+        .map_err(|reason| TargetLayoutSelectionError::InvalidTargetInput(reason.into()))?;
     records.sort_unstable_by_key(|record| record.id);
     let mut lifecycles = Vec::new();
     for plan in &artifact.module().access.access_lifecycle_plans {
@@ -264,6 +273,7 @@ pub fn admit_target_layouts<'artifact>(
         terminal_psi: artifact.identity(),
         target: target.clone(),
         closures,
+        overlay_fields,
         records,
         lifecycles,
     })

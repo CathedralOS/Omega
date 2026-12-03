@@ -123,22 +123,7 @@ impl<'a> Prover<'a> {
         let Ok(interval) = interval else {
             return Ok(related);
         };
-        let limit = |proof: &ProofNode| match (&proof.conclusion, direction) {
-            (Proposition::IntegerMathLessOrEqual(_, limit), Direction::Upper)
-            | (Proposition::IntegerMathLessOrEqual(limit, _), Direction::Lower) => {
-                Some(limit.clone())
-            }
-            _ => None,
-        };
-        let stronger = limit(&related)
-            .zip(limit(&interval))
-            .is_some_and(|(related, interval)| {
-                direction.prefers(
-                    compare_integer_math_terms(&related, &interval)
-                        .ok()
-                        .flatten(),
-                )
-            });
+        let stronger = direction.improves_image(&related, Some(&interval));
         Ok(if stronger { related } else { interval })
     }
 

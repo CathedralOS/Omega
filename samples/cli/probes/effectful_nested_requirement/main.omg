@@ -14,7 +14,7 @@ requires value <= 20 {
 }
 data Main { counter: Counter; }
 machine exercise(main: @mutable Main) {
-    main.counter = Counter { hits: 0 };
+    main.counter = Counter { hits: 0 as + |numeric_policy|::Wrapping };
     let observed: u32 = accept(produce(7, @mutable main.counter));
     transition observed == 7 && main.counter.hits == 1 {
         true -> done(),

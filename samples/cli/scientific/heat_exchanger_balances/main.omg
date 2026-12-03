@@ -9,30 +9,31 @@ use {system}/console.omg;
 // Expected output contains: INVALID bounded counterflow input
 // The generic sample harness supplies EOF; data/ covers the scientific workflows.
 
-data Main { }
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    let mutable raw: |input|::Raw;
-    let mutable input: |input|::Input;
-    let mutable solution: |stages|::Solution;
-    let parsed: bool = blocks? |input|::parse(@mutable raw);
+data Main {
+    raw: |input|::Raw;
+    input: |input|::Input;
+    solution: |stages|::Solution;
+}
+machine main(main: @mutable Main) blocks? terminates? crashes? Trap reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+    let parsed: bool = blocks? |input|::parse(@mutable main.raw);
     transition parsed {
-        true -> validate_input(@raw, @mutable input, @mutable solution),
+        true -> validate_input(main),
         false -> invalid()
     }
-    machine validate_input(raw: @|input|::Raw, input: @mutable |input|::Input, solution: @mutable |stages|::Solution) {
-        transition |input|::validate(raw, input) {
-            true -> calculate(input, solution),
+    machine validate_input(main: @mutable Main) terminates? crashes? Trap {
+        transition |input|::validate(@main.raw, @mutable main.input) {
+            true -> calculate(main),
             false -> invalid()
         }
     }
-    machine calculate(input: @|input|::Input, solution: @mutable |stages|::Solution) {
-        transition |stages|::solve(input, solution) {
-            true -> output(input, solution),
+    machine calculate(main: @mutable Main) terminates? crashes? Trap {
+        transition |stages|::solve(@main.input, @mutable main.solution) {
+            true -> output(main),
             false -> failed()
         }
     }
-    machine output(input: @|input|::Input, solution: @|stages|::Solution) {
-        |report|::emit(input, solution);
+    machine output(main: @mutable Main) terminates? crashes? Trap {
+        |report|::emit(@main.input, @main.solution);
         |process_exit|::ProcessExit::exit_process(0);
     }
     machine invalid() {
@@ -46,7 +47,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() blocks? terminates? crashes? Trap reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

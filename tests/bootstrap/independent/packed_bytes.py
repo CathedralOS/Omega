@@ -26,7 +26,23 @@ SEPARATE = 'asm { vpcmpeqb eq, left, right } asm { vpmovmskb mask, eq }'
 EXPECTED = f'mask[0] == {MASK}u32 && eq[0] == 255 && eq[1] == 0 && eq[15] == 255'
 MIXED = [0, 127, 128, 129, 250, 1, 0, 255, 128, 16, 96, 254, 0, 0, 0, 128]
 MIXED_MASK = sum((v >> 7) << i for i, v in enumerate(MIXED))
+def wrapping_add(output):
+    left = [249 - i for i in range(16)]
+    right = [i * i for i in range(16)]
+    expected = [(x + y) % 256 for x, y in zip(left, right)]
+    checks = " && ".join(f"{output}[{i}] == {value}u8" for i, value in enumerate(expected))
+    return f"""machine main()->u8 {{
+        let mutable left:[u8;16] = {array(left)};
+        let right:[u8;16] = {array(right)};
+        let mutable dest:[u8;16];
+        asm {{ vpaddb {output}, left, right }}
+        match {checks} {{ true -> 42, _ -> 7 }}
+    }}"""
+
+
 PROGRAMS = (
+    ('wrapping-byte-add', wrapping_add('dest'), 42),
+    ('wrapping-byte-add-in-place', wrapping_add('left'), 42),
     ('cli-instructions', comparison(SEPARATE, EXPECTED), 42),
     ('semicolon-list', comparison('asm { vpcmpeqb eq, left, right; vpmovmskb mask, eq; }', EXPECTED), 42),
     ('overlapping-destination', comparison(SEPARATE.replace('eq, left', 'left, left').replace('mask, eq', 'mask, left'),
@@ -44,6 +60,9 @@ PROGRAMS = (
         match buf.mask[0] == {MIXED_MASK}u32 && buf.saved == 99u32 {{true -> 42, _ -> 7}} }}""", 42),
 )
 REFUSALS = (
+    ('missing-instruction-operands', comparison('asm { vpaddb }', 'true'), 1),
+    ('unmodeled-zero-operand-instruction', comparison('asm { other }', 'true'), 2),
+    ('immutable-byte-add-destination', comparison('asm { vpaddb right, left, right }', 'true'), 1),
     ('immutable-output', comparison(SEPARATE.replace('eq, left', 'right, left'), 'true'), 1),
     ('wrong-input-lanes', comparison(SEPARATE, 'true').replace('right:[u8;16]', 'right:[u8;15]').replace(array(RIGHT), array(RIGHT[:15])), 1),
     ('wrong-output-element', comparison(SEPARATE, 'true').replace('mask:[u32;1]', 'mask:[u8;1]'), 1),

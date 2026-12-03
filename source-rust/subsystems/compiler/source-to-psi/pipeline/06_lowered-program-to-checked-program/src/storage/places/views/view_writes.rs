@@ -139,19 +139,22 @@ impl<'a> Storage<'a> {
                                 position,
                                 concerns,
                             )?;
-                            if affected
-                                .iter()
-                                .any(|region| super::super::overlap(region, &home))
-                            {
+                            if affected.iter().any(|region| {
+                                crate::places::overlap(&self.field_overlaps, region, &home)
+                            }) {
                                 descriptors.push(descriptor);
                                 continue;
                             }
                             let backing =
                                 self.payload_backings(references, &descriptor, at, concerns)?;
                             if affected.iter().any(|region| {
-                                backing
-                                    .iter()
-                                    .any(|source| super::super::overlap(region, source.place()))
+                                backing.iter().any(|source| {
+                                    crate::places::overlap(
+                                        &self.field_overlaps,
+                                        region,
+                                        source.place(),
+                                    )
+                                })
                             }) {
                                 descriptors.push(descriptor);
                             }
@@ -166,18 +169,17 @@ impl<'a> Storage<'a> {
                                 position,
                                 concerns,
                             )?;
-                            if affected
-                                .iter()
-                                .any(|region| super::super::overlap(region, &carrier))
-                            {
+                            if affected.iter().any(|region| {
+                                crate::places::overlap(&self.field_overlaps, region, &carrier)
+                            }) {
                                 written.push(pending);
                             }
                         }
                         inventory.unknown_contents = written;
                         inventory.descriptors.retain(|descriptor| {
-                            affected
-                                .iter()
-                                .any(|region| super::super::overlap(region, descriptor))
+                            affected.iter().any(|region| {
+                                crate::places::overlap(&self.field_overlaps, region, descriptor)
+                            })
                         });
                     }
                 } else {

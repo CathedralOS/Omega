@@ -13,7 +13,7 @@ use terminal_psi::{
     LayoutApplicationId, TargetLayoutApplication, TargetLayoutFieldLayoutSource,
     TargetLayoutFieldStorage, TargetLayoutInput, TargetLayoutRealization,
     TargetLayoutSchemaArgument, TargetLayoutSchemaField, TargetLayoutSchemaFieldKind,
-    TargetSumCase, TargetTaggedLayout,
+    TargetOverlayMember, TargetSumCase, TargetTaggedLayout,
 };
 
 wire_record! {
@@ -34,6 +34,7 @@ wire_record! {
         case_tag_alignment: U64,
         little_endian: Flag,
     }
+    OverlayMember: TargetOverlayMember { field: Id, group: U64 }
     Tagged: TargetTaggedLayout { tag_byte_offset: U64, tag_byte_size: U64, cases: List<Case> }
     Case: TargetSumCase {
         record_case: Id, schema_case: Id, key: U64, identity: Optional<U64>,
@@ -89,9 +90,14 @@ impl Field<TargetLayoutRealization> for Realization {
         Flag::write(writer, &value.little_endian)?;
         RecordStorage::write(writer, &value.storage)?;
         List::<FieldStorage>::write(writer, &value.fields)?;
-        match (value.schema_argument.abi_version, &value.tagged) {
-            (4, None) => Ok(()),
-            (5, Some(layout)) => Tagged::write(writer, layout),
+        match (
+            value.schema_argument.abi_version,
+            &value.tagged,
+            value.overlay_members.is_empty(),
+        ) {
+            (4, None, true) => Ok(()),
+            (5, Some(layout), true) => Tagged::write(writer, layout),
+            (6, None, false) => List::<OverlayMember>::write(writer, &value.overlay_members),
             _ => Err(CodecError::MalformedStructuralFoundation(
                 "fixed layout schema ABI and case table disagree",
             )),
@@ -108,9 +114,10 @@ impl Field<TargetLayoutRealization> for Realization {
         let little_endian = Flag::read(reader)?;
         let storage = RecordStorage::read(reader)?;
         let fields = List::<FieldStorage>::read(reader)?;
-        let tagged = match schema_argument.abi_version {
-            4 => None,
-            5 => Some(Tagged::read(reader)?),
+        let (tagged, overlay_members) = match schema_argument.abi_version {
+            4 => (None, Vec::new()),
+            5 => (Some(Tagged::read(reader)?), Vec::new()),
+            6 => (None, List::<OverlayMember>::read(reader)?),
             _ => {
                 return Err(CodecError::MalformedStructuralFoundation(
                     "unknown fixed layout schema ABI",
@@ -128,6 +135,7 @@ impl Field<TargetLayoutRealization> for Realization {
             storage,
             fields,
             tagged,
+            overlay_members,
         })
     }
 }

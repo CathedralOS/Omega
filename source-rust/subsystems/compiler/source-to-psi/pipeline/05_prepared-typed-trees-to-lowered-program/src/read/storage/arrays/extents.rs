@@ -148,15 +148,26 @@ impl Program<'_> {
         &self,
         state: &crate::source_state::state::State,
     ) -> Vec<(String, TypeReferenceHandle)> {
+        self.open_extent_identities_in(
+            self.typed
+                .state_parameters(state)
+                .iter()
+                .map(|formal| formal.type_reference)
+                .chain([state.return_type]),
+        )
+    }
+
+    /// `open_extent_identities` over these formal and result types. A type
+    /// parameter reads as the type its application supplies, as the
+    /// requirement a conformance witness reads at `Value = [u8; Count + Bias]`.
+    pub(in crate::read) fn open_extent_identities_in(
+        &self,
+        types: impl Iterator<Item = TypeReferenceHandle>,
+    ) -> Vec<(String, TypeReferenceHandle)> {
         use crate::source_state::types::TypeReferenceNode;
         let typed = self.typed;
-        let mut pending: Vec<TypeReferenceHandle> = typed
-            .state_parameters(state)
-            .iter()
-            .map(|formal| formal.type_reference)
-            .chain([state.return_type])
-            .rev()
-            .collect();
+        let mut pending: Vec<TypeReferenceHandle> = types.collect();
+        pending.reverse();
         let mut identities = Vec::new();
         while let Some(reference) = pending.pop() {
             if !reference.is_valid() || !typed.contains_type_reference(reference) {
@@ -177,6 +188,16 @@ impl Program<'_> {
                     pending.push(*element_type);
                 }
                 TypeReferenceNode::FixedArray { element_type, .. } => pending.push(*element_type),
+                TypeReferenceNode::Named { symbol, .. } => {
+                    if let Some(argument) = self.source_scope.argument_for_parameter(*symbol)
+                        && let Ok(supplied) = argument
+                            .scope
+                            .supplied_type_reference(typed, argument.reference)
+                        && supplied.reference != reference
+                    {
+                        pending.push(supplied.reference);
+                    }
+                }
                 _ => {}
             }
         }

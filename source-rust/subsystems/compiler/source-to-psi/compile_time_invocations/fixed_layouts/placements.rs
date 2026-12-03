@@ -320,11 +320,7 @@ pub(super) fn validate(
     let mut occupied = Vec::new();
     for field in fields {
         let storage = field.record_storage(layout, typed.symbols.name(field.schema_field))?;
-        occupied.extend(super::validation::occupied_bits(
-            &storage,
-            field.byte_size,
-            target.little_endian,
-        )?);
+        occupied.extend(storage.occupied_bits(field.byte_size, target.little_endian)?);
     }
     for demand in &geometry.private_callback_demands {
         let mut physical = Vec::new();

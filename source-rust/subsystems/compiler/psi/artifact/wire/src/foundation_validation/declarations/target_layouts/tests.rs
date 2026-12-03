@@ -64,6 +64,7 @@ fn tagged_module() -> TerminalModule {
         },
         fields: vec![],
         tagged: Some(tagged),
+        overlay_members: Vec::new(),
     };
     let mut module = TerminalModule::declarations();
     module.identities = identity_table(6);

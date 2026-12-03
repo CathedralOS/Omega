@@ -786,7 +786,11 @@ impl Touches<'_> {
         self.lent.iter().any(|lent| {
             lent.slot == slot
                 && (lent.mutable || changes)
-                && terminal_semantics::storage::place_paths::may_overlap(&lent.path, path)
+                && terminal_semantics::storage::place_paths::may_overlap(
+                    &Default::default(),
+                    &lent.path,
+                    path,
+                )
         })
     }
 

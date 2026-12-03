@@ -817,20 +817,17 @@ impl Program<'_> {
             if matches!(
                 envelope.termination,
                 TerminalCallableTermination::Terminates { .. }
-            ) && calls
+            ) && let Some(invocation) = calls
                 .get(id)
                 .ok_or_else(|| unavailable(id, "termination subject has no invocations"))?
                 .sites
                 .iter()
-                .any(|invocation| {
+                .find(|invocation| {
                     !call_terminates(self, invocation, &local_termination)
                         && !is_binder_termination_premise(id, invocation)
                 })
             {
-                return Err(unavailable(
-                    id,
-                    "termination promise invokes a callable without a termination guarantee",
-                ));
+                return Err(self.nonterminating_call(id, invocation));
             }
             let complete = *known
                 .get(id)
@@ -991,6 +988,47 @@ fn compute_reaches_unranked_cycle(
     }
 
     unranked.map(|id, _| scc_reaches[scc_id[(id.get() - 1) as usize] as usize])
+}
+
+impl Program<'_> {
+    /// Names the promising machine and the callee that may not terminate,
+    /// and points at the promising machine, so the author knows which header
+    /// needs `terminates?` (`wiki/spec/language/termination.md`: a callee
+    /// with `terminates?` must be "covered by the caller's `terminates?`").
+    fn nonterminating_call(
+        &self,
+        caller: MachineId,
+        invocation: &Use<'_>,
+    ) -> terminal_check_tables::Refusal {
+        const RULE: &str = "termination promise invokes a callable without a termination guarantee";
+        let name = |machine: MachineId| {
+            self.symbols
+                .get(machine)
+                .copied()
+                .filter(|symbol| symbol.is_valid())
+                .map(|symbol| (symbol, self.typed.symbols.display_path(symbol, "::")))
+        };
+        let Some((symbol, promising)) = name(caller) else {
+            return unavailable(caller, RULE);
+        };
+        let callee = match invocation.target {
+            CallTarget::Machine(machine) => name(*machine).map_or_else(
+                || String::from("a machine"),
+                |(_, callee)| format!("`{callee}`"),
+            ),
+            CallTarget::Selected { .. } => String::from("a selected implementation"),
+            CallTarget::Boundary { .. } => String::from("a boundary service"),
+        };
+        let mut refusal = unavailable(
+            caller,
+            format!(
+                "{RULE}: machine `{promising}` guarantees termination but calls {callee}, \
+                 which does not; declare `terminates?` on `{promising}`"
+            ),
+        );
+        refusal.source_span = self.declared_at(symbol).span();
+        refusal
+    }
 }
 
 #[cfg(test)]

@@ -1,0 +1,71 @@
+//! A record may share bits only between different fields of one explicit
+//! overlay group. Coordinates here are physical, half-open bit intervals.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FieldBits<F> {
+    pub start: u128,
+    pub end: u128,
+    pub field: F,
+    pub group: Option<u64>,
+}
+
+/// Return the owners of the first unintended overlap. An allowed intersection
+/// can sit inside a wider field, so adjacent entries alone cannot decide this.
+pub fn conflicting_fields<F: Copy + Eq>(bits: &mut [FieldBits<F>]) -> Option<(F, F)> {
+    bits.sort_unstable_by_key(|span| (span.start, span.end));
+    for (index, a) in bits.iter().enumerate() {
+        for b in bits[index + 1..].iter().take_while(|b| b.start < a.end) {
+            if b.start < b.end && (a.field == b.field || a.group.is_none() || a.group != b.group) {
+                return Some((a.field, b.field));
+            }
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nested_intersections_check_both_owners_and_allow_empty_fields() {
+        let span = |start, end, field, group| FieldBits {
+            start,
+            end,
+            field,
+            group,
+        };
+        let wide = span(0, 32, 1, Some(0));
+        let low = span(0, 8, 2, Some(0));
+        let high = span(16, 24, 3, Some(0));
+        assert_eq!(
+            conflicting_fields(&mut [high, wide, low, span(2, 2, 4, None)]),
+            None
+        );
+        assert_eq!(
+            conflicting_fields(&mut [
+                high,
+                low,
+                FieldBits {
+                    group: None,
+                    ..wide
+                }
+            ]),
+            Some((2, 1))
+        );
+        assert_eq!(
+            conflicting_fields(&mut [
+                wide,
+                low,
+                FieldBits {
+                    group: Some(1),
+                    ..high
+                }
+            ]),
+            Some((1, 3))
+        );
+        assert_eq!(
+            conflicting_fields(&mut [wide, FieldBits { field: 1, ..high }]),
+            Some((1, 1))
+        );
+    }
+}

@@ -538,7 +538,7 @@ impl<'a> Storage<'a> {
                         budget.scanned_rows += 1;
                     }
                     let effective = asked.observed_storage(budget.initialization);
-                    let ended = effective.ended_by(resolved, row, &budget.crossed_entries)
+                    let ended = effective.ended_by(self, resolved, row, &budget.crossed_entries)
                         || matches!(
                             effective,
                             Asked::Window { by, .. }

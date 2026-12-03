@@ -87,20 +87,100 @@ pub(crate) fn compute_function_from_flow(
     };
 
     let register_count = selected.virtual_registers.len();
-    let max_reg_id = selected
-        .virtual_registers
-        .iter()
-        .map(|register| register.id.0 as usize)
-        .max()
-        .unwrap_or(0);
-    let mut register_index = vec![u32::MAX; max_reg_id + 1];
-    let mut has_duplicate_register_ids = false;
+    let mut regs_identity = true;
+    let mut max_reg_id = 0usize;
     for (idx, register) in selected.virtual_registers.iter().enumerate() {
-        let slot = &mut register_index[register.id.0 as usize];
-        if *slot == u32::MAX {
-            *slot = idx as u32;
+        let id = register.id.0 as usize;
+        if id != idx {
+            regs_identity = false;
+        }
+        if id > max_reg_id {
+            max_reg_id = id;
+        }
+    }
+    let mut register_index = if regs_identity {
+        Vec::new()
+    } else {
+        vec![u32::MAX; max_reg_id + 1]
+    };
+    let mut has_duplicate_register_ids = false;
+    if !regs_identity {
+        for (idx, register) in selected.virtual_registers.iter().enumerate() {
+            let slot = &mut register_index[register.id.0 as usize];
+            if *slot == u32::MAX {
+                *slot = idx as u32;
+            } else {
+                has_duplicate_register_ids = true;
+            }
+        }
+    }
+    let lookup_reg = |reg: VirtualRegisterId| -> Option<usize> {
+        let id = reg.0 as usize;
+        if regs_identity {
+            (id < register_count).then_some(id)
         } else {
-            has_duplicate_register_ids = true;
+            register_index
+                .get(id)
+                .copied()
+                .filter(|&idx| idx != u32::MAX)
+                .map(|idx| idx as usize)
+        }
+    };
+
+    let has_edges = selected
+        .blocks
+        .iter()
+        .any(|block| !terminator_successors(&block.terminator).is_empty());
+
+    let mut operand_counts = vec![0u32; register_count];
+    let mut frag_counts = vec![0u32; register_count];
+    for block in &selected.blocks {
+        for instruction in block_instructions(block) {
+            for operand in &instruction.operands {
+                if let Some(idx) = lookup_reg(operand.virtual_register) {
+                    operand_counts[idx] += 1;
+                    if matches!(
+                        operand.access,
+                        RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+                    ) {
+                        frag_counts[idx] += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    let mut edge_counts = if has_edges {
+        vec![0u32; register_count]
+    } else {
+        Vec::new()
+    };
+    if has_edges {
+        let mut plain_in_degree = vec![0u32; selected.blocks.len()];
+        for (block_index, block) in selected.blocks.iter().enumerate() {
+            let succ_count = terminator_successors(&block.terminator).len();
+            for ordinal in 0..succ_count {
+                let (target, substitutions) = flow.edge_target_and_subs(block_index, ordinal);
+                if substitutions.is_empty() {
+                    plain_in_degree[target] += 1;
+                }
+            }
+        }
+        for (block_index, &deg) in plain_in_degree.iter().enumerate() {
+            flow.for_each_virtual_entry(block_index, |register| {
+                if let Some(idx) = lookup_reg(register) {
+                    frag_counts[idx] += 1;
+                    edge_counts[idx] += deg;
+                }
+            });
+        }
+    } else {
+        for block_index in 0..selected.blocks.len() {
+            flow.for_each_virtual_entry(block_index, |register| {
+                if let Some(idx) = lookup_reg(register) {
+                    frag_counts[idx] += 1;
+                }
+            });
         }
     }
 
@@ -111,7 +191,9 @@ pub(crate) fn compute_function_from_flow(
         &block_first_pos,
         &block_domains,
         register_count,
+        regs_identity,
         &register_index,
+        &frag_counts,
     )?;
 
     let entry_block_idx = selected
@@ -121,20 +203,6 @@ pub(crate) fn compute_function_from_flow(
         .ok_or(LiveRangeError::FunctionMismatch {
             function: function_index,
         })?;
-    let entry_live_in = &flow.blocks[entry_block_idx].virtual_entry;
-
-    let mut operand_counts = vec![0u32; register_count];
-    for block in &selected.blocks {
-        for instruction in block_instructions(block) {
-            for operand in &instruction.operands {
-                if let Some(&idx) = register_index.get(operand.virtual_register.0 as usize)
-                    && idx != u32::MAX
-                {
-                    operand_counts[idx as usize] += 1;
-                }
-            }
-        }
-    }
 
     let mut observed_definitions: Vec<Option<selected_instructions::SelectedInstructionId>> =
         if assembly_view.is_some() {
@@ -161,10 +229,14 @@ pub(crate) fn compute_function_from_flow(
         (0..register_count).map(|_| Vec::new()).collect();
 
     for (pos, register) in selected.virtual_registers.iter().enumerate() {
-        let canonical_idx = register_index[register.id.0 as usize] as usize;
+        let canonical_idx = if regs_identity {
+            pos
+        } else {
+            register_index[register.id.0 as usize] as usize
+        };
         if pos == canonical_idx
             && let Some(view) = register.entry_fixed_view
-            && entry_live_in.binary_search(&register.id).is_ok()
+            && flow.virtual_entry_contains(entry_block_idx, register.id)
         {
             fixed_rows[canonical_idx].push(VirtualFixedConstraint {
                 site: VirtualFixedConstraintSite::Entry,
@@ -178,13 +250,9 @@ pub(crate) fn compute_function_from_flow(
         for (inst_idx, instruction) in block_instructions(block).enumerate() {
             let position = LivenessPosition(first_pos + inst_idx as u32);
             for operand in &instruction.operands {
-                let Some(&idx_u32) = register_index.get(operand.virtual_register.0 as usize) else {
+                let Some(idx) = lookup_reg(operand.virtual_register) else {
                     continue;
                 };
-                if idx_u32 == u32::MAX {
-                    continue;
-                }
-                let idx = idx_u32 as usize;
                 let point = operand_point(function_index, position, operand.access)?;
                 occurrence_rows[idx].push(VirtualOccurrence {
                     position,
@@ -228,12 +296,11 @@ pub(crate) fn compute_function_from_flow(
     }
     observed_definitions.clear();
 
-    let has_edges = selected
-        .blocks
-        .iter()
-        .any(|block| !terminator_successors(&block.terminator).is_empty());
     let mut edge_rows = if has_edges {
-        vec![Vec::new(); register_count]
+        edge_counts
+            .iter()
+            .map(|&count| Vec::with_capacity(count as usize))
+            .collect::<Vec<_>>()
     } else {
         Vec::new()
     };
@@ -244,22 +311,6 @@ pub(crate) fn compute_function_from_flow(
             for (ordinal, successor) in terminator_successors(&block.terminator).iter().enumerate()
             {
                 let (target, substitutions) = flow.edge_target_and_subs(block_index, ordinal);
-                let target_entry = &flow.blocks[target].virtual_entry;
-                let live_slice: &[VirtualRegisterId] = if substitutions.is_empty() {
-                    target_entry.as_slice()
-                } else {
-                    scratch_live.clear();
-                    scratch_live.reserve(target_entry.len());
-                    for &register in target_entry {
-                        scratch_live.push(
-                            flow.incoming_argument(function_index, substitutions, register)
-                                .map_err(LiveRangeError::LivenessRevalidation)?,
-                        );
-                    }
-                    scratch_live.sort_unstable();
-                    scratch_live.dedup();
-                    scratch_live.as_slice()
-                };
                 let conn = LiveRangeEdgeConnector {
                     source: block.id,
                     terminator: term.id,
@@ -267,11 +318,44 @@ pub(crate) fn compute_function_from_flow(
                     psi_edge: successor.psi_edge,
                     target: successor.block,
                 };
-                for &register in live_slice {
-                    if let Some(&idx) = register_index.get(register.0 as usize)
-                        && idx != u32::MAX
-                    {
-                        edge_rows[idx as usize].push(conn);
+                if substitutions.is_empty() {
+                    if regs_identity {
+                        flow.for_each_virtual_entry(target, |register| {
+                            let idx = register.0 as usize;
+                            if idx < register_count {
+                                edge_rows[idx].push(conn);
+                            }
+                        });
+                    } else {
+                        flow.for_each_virtual_entry(target, |register| {
+                            if let Some(&idx) = register_index.get(register.0 as usize)
+                                && idx != u32::MAX
+                            {
+                                edge_rows[idx as usize].push(conn);
+                            }
+                        });
+                    }
+                } else {
+                    scratch_live.clear();
+                    let mut sub_err = None;
+                    flow.for_each_virtual_entry(target, |register| {
+                        if sub_err.is_some() {
+                            return;
+                        }
+                        match flow.incoming_argument(function_index, substitutions, register) {
+                            Ok(arg) => scratch_live.push(arg),
+                            Err(err) => sub_err = Some(err),
+                        }
+                    });
+                    if let Some(err) = sub_err {
+                        return Err(LiveRangeError::LivenessRevalidation(err));
+                    }
+                    scratch_live.sort_unstable();
+                    scratch_live.dedup();
+                    for &register in &scratch_live {
+                        if let Some(idx) = lookup_reg(register) {
+                            edge_rows[idx].push(conn);
+                        }
                     }
                 }
             }
@@ -280,7 +364,11 @@ pub(crate) fn compute_function_from_flow(
 
     let mut virtual_rows = Vec::with_capacity(register_count);
     for (pos, register) in selected.virtual_registers.iter().enumerate() {
-        let canonical_idx = register_index[register.id.0 as usize] as usize;
+        let canonical_idx = if regs_identity {
+            pos
+        } else {
+            register_index[register.id.0 as usize] as usize
+        };
         let (occurrences, fixed_constraints, fragments, edge_connectors) = if pos == canonical_idx {
             let occ = if !has_duplicate_register_ids {
                 std::mem::take(&mut occurrence_rows[canonical_idx])
@@ -307,7 +395,7 @@ pub(crate) fn compute_function_from_flow(
             let occ = occurrence_rows[canonical_idx].clone();
             let mut fix = Vec::new();
             if let Some(view) = register.entry_fixed_view
-                && entry_live_in.binary_search(&register.id).is_ok()
+                && flow.virtual_entry_contains(entry_block_idx, register.id)
             {
                 fix.push(VirtualFixedConstraint {
                     site: VirtualFixedConstraintSite::Entry,
@@ -344,7 +432,7 @@ pub(crate) fn compute_function_from_flow(
         &block_domains,
     )?;
 
-    let interference = super::interference(&virtual_rows);
+    let interference = super::interference_with_domains(&virtual_rows, &block_domains);
     Ok(FunctionLiveRanges {
         machine: selected.machine,
         block_domains,
@@ -591,10 +679,9 @@ fn derive_edge_transfers_from_flow(
                     .ok_or(LiveRangeError::FunctionMismatch {
                         function: function_index,
                     })?;
-            let target_entry = &flow.blocks[target_idx].virtual_entry;
             for parameter in index
                 .parameters_of(edge.block)
-                .filter(|register| target_entry.binary_search(&register.id).is_ok())
+                .filter(|register| flow.virtual_entry_contains(target_idx, register.id))
             {
                 let argument = crate::liveness::edge_values::incoming_argument(
                     function_index,
@@ -620,6 +707,7 @@ fn derive_edge_transfers_from_flow(
     Ok(rows)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn register_fragments_from_flow(
     function: usize,
     selected: &SelectedFunction,
@@ -627,23 +715,45 @@ fn register_fragments_from_flow(
     block_first_pos: &[u32],
     block_domains: &[BlockPointDomain],
     register_count: usize,
+    regs_identity: bool,
     register_index: &[u32],
+    frag_counts: &[u32],
 ) -> Result<Vec<Vec<LiveRangeFragment>>, LiveRangeError> {
-    let mut fragments = vec![Vec::<LiveRangeFragment>::new(); register_count];
+    let lookup_reg = |reg: VirtualRegisterId| -> Option<usize> {
+        let id = reg.0 as usize;
+        if regs_identity {
+            (id < register_count).then_some(id)
+        } else {
+            register_index
+                .get(id)
+                .copied()
+                .filter(|&idx| idx != u32::MAX)
+                .map(|idx| idx as usize)
+        }
+    };
+    let mut fragments: Vec<Vec<LiveRangeFragment>> = frag_counts
+        .iter()
+        .map(|&count| Vec::with_capacity(count as usize))
+        .collect();
     let mut open_end = vec![u32::MAX; register_count];
     let mut touched_in_block = Vec::<(u32, u32)>::new();
+    let word_count = flow.word_count();
+    let mut scratch_exit = vec![0u64; word_count];
+    let mut scratch_param = vec![0u64; word_count];
     for (block_index, block) in selected.blocks.iter().enumerate() {
         let block_start = block_domains[block_index].start.0;
         let block_end = block_domains[block_index].end.0;
         let first_pos = block_first_pos[block_index];
-        let state = &flow.blocks[block_index];
-        for &register in &state.virtual_exit {
-            if let Some(&idx) = register_index.get(register.0 as usize)
-                && idx != u32::MAX
-            {
-                open_end[idx as usize] = block_end;
-            }
-        }
+        flow.for_each_virtual_exit(
+            block_index,
+            &mut scratch_exit,
+            &mut scratch_param,
+            |register| {
+                if let Some(idx) = lookup_reg(register) {
+                    open_end[idx] = block_end;
+                }
+            },
+        );
         let term = terminator_instruction(&block.terminator);
         let term_idx = block.instructions.len();
         let mut visit_inst =
@@ -671,11 +781,9 @@ fn register_fragments_from_flow(
                     }) {
                         continue;
                     }
-                    if let Some(&idx) = register_index.get(register.0 as usize)
-                        && idx != u32::MAX
-                    {
-                        if open_end[idx as usize] == u32::MAX {
-                            open_end[idx as usize] = after_end;
+                    if let Some(idx) = lookup_reg(register) {
+                        if open_end[idx] == u32::MAX {
+                            open_end[idx] = after_end;
                         }
                         let also_used = op.access == RegisterOperandAccess::UseDef
                             || ops.iter().any(|other| {
@@ -686,16 +794,16 @@ fn register_fragments_from_flow(
                                     )
                             });
                         if !also_used {
-                            let slot = &mut fragments[idx as usize];
+                            let slot = &mut fragments[idx];
                             if slot.last().map(|f| f.block) != Some(block.id) {
-                                touched_in_block.push((idx, slot.len() as u32));
+                                touched_in_block.push((idx as u32, slot.len() as u32));
                             }
                             slot.push(LiveRangeFragment {
                                 block: block.id,
                                 start: LiveRangePoint(after),
-                                end: LiveRangePoint(open_end[idx as usize]),
+                                end: LiveRangePoint(open_end[idx]),
                             });
-                            open_end[idx as usize] = u32::MAX;
+                            open_end[idx] = u32::MAX;
                         }
                     }
                 }
@@ -703,11 +811,10 @@ fn register_fragments_from_flow(
                     if matches!(
                         op.access,
                         RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
-                    ) && let Some(&idx) = register_index.get(op.virtual_register.0 as usize)
-                        && idx != u32::MAX
-                        && open_end[idx as usize] == u32::MAX
+                    ) && let Some(idx) = lookup_reg(op.virtual_register)
+                        && open_end[idx] == u32::MAX
                     {
-                        open_end[idx as usize] = after;
+                        open_end[idx] = after;
                     }
                 }
                 Ok(())
@@ -716,23 +823,22 @@ fn register_fragments_from_flow(
         for (inst_idx, instruction) in block.instructions.iter().enumerate().rev() {
             visit_inst(inst_idx, instruction)?;
         }
-        for &register in &state.virtual_entry {
-            if let Some(&idx) = register_index.get(register.0 as usize)
-                && idx != u32::MAX
-                && open_end[idx as usize] != u32::MAX
+        flow.for_each_virtual_entry(block_index, |register| {
+            if let Some(idx) = lookup_reg(register)
+                && open_end[idx] != u32::MAX
             {
-                let slot = &mut fragments[idx as usize];
+                let slot = &mut fragments[idx];
                 if slot.last().map(|f| f.block) != Some(block.id) {
-                    touched_in_block.push((idx, slot.len() as u32));
+                    touched_in_block.push((idx as u32, slot.len() as u32));
                 }
                 slot.push(LiveRangeFragment {
                     block: block.id,
                     start: LiveRangePoint(block_start),
-                    end: LiveRangePoint(open_end[idx as usize]),
+                    end: LiveRangePoint(open_end[idx]),
                 });
-                open_end[idx as usize] = u32::MAX;
+                open_end[idx] = u32::MAX;
             }
-        }
+        });
         for (idx, first_frag) in touched_in_block.drain(..) {
             fragments[idx as usize][first_frag as usize..].reverse();
         }

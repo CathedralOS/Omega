@@ -217,7 +217,11 @@ impl<'a> Lowering<'a> {
         let (subject_root, subject_path) = self.lineage(subject)?;
         let (root, path) = self.lineage(place)?;
         Ok(subject_root == root
-            && terminal_semantics::storage::place_paths::may_overlap(&subject_path, &path))
+            && terminal_semantics::storage::place_paths::may_overlap(
+                &Default::default(),
+                &subject_path,
+                &path,
+            ))
     }
 
     /// Register a demanded scalar leaf. Logical identities are allocated in
