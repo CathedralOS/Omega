@@ -9208,6 +9208,15 @@ requires i < 4094 terminates? {
     }
 }
 
+machine field_call_statement(ts: @|lex|::TokenStream, dot: u64) -> bool terminates? {
+    transition dot < 4092 && tok_kind(ts, dot) == |lex|::TOK_DOT && tok_kind(ts, dot + 1) == |lex|::TOK_IDENT {
+        true -> match tok_kind(ts, dot + 2) == |lex|::TOK_LPAREN {
+            true -> is_stmt_call_tok(ts, dot + 1), _ -> field_call_statement(ts, dot + 2)
+        },
+        _ -> false
+    }
+}
+
 machine is_qual_stmt_call_tok(ts: @|lex|::TokenStream, i: u64) -> bool
 requires i < 4088 terminates? {
     transition tok_kind(ts, i + 1) == |lex|::TOK_IDENT
@@ -9283,10 +9292,19 @@ requires lb_i < 4094 terminates? {
                 -> do_fasgn_b(src, prog, mono, prov, ts, cur, pos, base, expected_ty, ir),
             k == |lex|::TOK_IDENT && cur < 4090 && k1 == |lex|::TOK_LBRACKET && is_index_assign_tok(ts, cur)
                 -> do_iasgn_b(src, prog, mono, prov, ts, cur, pos, base, expected_ty, ir),
-            (k == |lex|::TOK_PIPE && cur < 4088 && is_qual_stmt_call_tok(ts, cur))
-                || (k == |lex|::TOK_IDENT && cur < 4094 && k1 == |lex|::TOK_LPAREN && is_stmt_call_tok(ts, cur))
+            cur < 4094 && is_call_statement(ts, cur, k, k1)
                 -> do_cstmt(src, prog, mono, prov, ts, cur, pos, base, expected_ty, ir),
             _ -> do_tail(src, prog, mono, prov, ts, cur, pos, base, expected_ty, ir)
+        }
+    }
+
+    machine is_call_statement(ts: @|lex|::TokenStream, cur: u64, kind: u16, next: u16) -> bool
+    requires cur < 4094 terminates? {
+        transition {
+            kind == |lex|::TOK_PIPE && cur < 4088 -> is_qual_stmt_call_tok(ts, cur),
+            kind == |lex|::TOK_IDENT && next == |lex|::TOK_LPAREN -> is_stmt_call_tok(ts, cur),
+            kind == |lex|::TOK_IDENT && cur < 4093 && next == |lex|::TOK_DOT -> field_call_statement(ts, cur + 1),
+            _ -> false
         }
     }
 
@@ -11922,9 +11940,9 @@ public machine lower_machine_mono_prov(
                 -> do_void_qual_call(src, prog, mono, prov, ts, i, base, ir),
             k == |lex|::TOK_IDENT && i < 4088 && k1 == |lex|::TOK_COLON2 && tok_kind(ts, i + 2) == |lex|::TOK_LT && is_tf_stmt_call(ts, i + 2, base)
                 -> do_void_tf_call(src, prog, mono, prov, ts, i, base, ir),
-            k == |lex|::TOK_IDENT && i < 4091 && k1 == |lex|::TOK_COLON2 && tok_kind(ts, i + 2) == |lex|::TOK_IDENT && tok_kind(ts, i + 3) == |lex|::TOK_LPAREN && is_stmt_call(ts, i + 2)
+            k == |lex|::TOK_IDENT && i < 4091 && k1 == |lex|::TOK_COLON2 && tok_kind(ts, i + 2) == |lex|::TOK_IDENT && tok_kind(ts, i + 3) == |lex|::TOK_LPAREN && is_stmt_call_tok(ts, i + 2)
                 -> do_void_call(src, prog, mono, prov, ts, i, base, ir),
-            k == |lex|::TOK_IDENT && i < 4094 && k1 == |lex|::TOK_LPAREN && is_stmt_call(ts, i)
+            k == |lex|::TOK_IDENT && i < 4094 && k1 == |lex|::TOK_LPAREN && is_stmt_call_tok(ts, i)
                 -> do_void_call(src, prog, mono, prov, ts, i, base, ir),
             k == |lex|::TOK_MATCH && i < 4088 && is_stmt_match_tok(ts, i)
                 -> do_match_stmt(src, prog, mono, prov, ts, i, base, ir),
@@ -12000,14 +12018,6 @@ public machine lower_machine_mono_prov(
         }
     }
 
-    machine field_call_statement(ts: @|lex|::TokenStream, dot: u64) -> bool terminates? {
-        transition dot < 4092 && tok_kind(ts, dot) == |lex|::TOK_DOT && tok_kind(ts, dot + 1) == |lex|::TOK_IDENT {
-            true -> match tok_kind(ts, dot + 2) == |lex|::TOK_LPAREN {
-                true -> is_stmt_call(ts, dot + 1), _ -> field_call_statement(ts, dot + 2)
-            },
-            _ -> false
-        }
-    }
     machine do_field_call(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, i: u64, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> bool
     requires i < 4093 terminates? {
         let res: ExprResult = lower_field_read(src, prog, ts, i, base, |fir|::TY_UNIT, ir);
@@ -12036,21 +12046,6 @@ public machine lower_machine_mono_prov(
         }
     }
 
-    // Check if `ident(...)` is followed by `;` (statement call) rather than end-of-body (return expr).
-    machine is_stmt_call(ts: @|lex|::TokenStream, i: u64) -> bool terminates? {
-        scan_rp(ts, i + 2, 1)
-        machine scan_rp(ts: @|lex|::TokenStream, cur: u64, d: u64) -> bool terminates? {
-            let k: u16 = tok_kind(ts, cur);
-            transition {
-                cur > ts.count || cur >= 4094 -> false,
-                k == |lex|::TOK_LPAREN && d < 32 -> scan_rp(ts, cur + 1, d + 1),
-                k == |lex|::TOK_RPAREN && d > 1 -> scan_rp(ts, cur + 1, d - 1),
-                k == |lex|::TOK_RPAREN -> (tok_kind(ts, cur + 1) == |lex|::TOK_SEMI),
-                _ -> scan_rp(ts, cur + 1, d)
-            }
-        }
-    }
-
     // Check if `|alias|::...(...)` is followed by `;` (qualified statement call).
     machine is_qual_stmt_call(ts: @|lex|::TokenStream, i: u64) -> bool
     requires i < 4088 terminates? {
@@ -12065,9 +12060,9 @@ public machine lower_machine_mono_prov(
         machine chk_q_lp(ts: @|lex|::TokenStream, i: u64) -> bool
         requires i < 4088 terminates? {
             transition {
-                tok_kind(ts, i + 5) == |lex|::TOK_LPAREN -> is_stmt_call(ts, i + 4),
+                tok_kind(ts, i + 5) == |lex|::TOK_LPAREN -> is_stmt_call_tok(ts, i + 4),
                 i < 4086 && tok_kind(ts, i + 5) == |lex|::TOK_COLON2 && tok_kind(ts, i + 6) == |lex|::TOK_IDENT && tok_kind(ts, i + 7) == |lex|::TOK_LPAREN
-                    -> is_stmt_call(ts, i + 6),
+                    -> is_stmt_call_tok(ts, i + 6),
                 _ -> false
             }
         }
@@ -12088,7 +12083,7 @@ public machine lower_machine_mono_prov(
         let ac: AngleCloseRes = scan_angle_close(ts, lt_i, base);
         ac.next_tok > lt_i && ac.next_tok > 0 && ac.next_tok < 4094
             && tok_kind(ts, ac.next_tok) == |lex|::TOK_LPAREN
-            && is_stmt_call(ts, ac.next_tok - 1)
+            && is_stmt_call_tok(ts, ac.next_tok - 1)
     }
 
     machine do_void_tf_call(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, i: u64, base: u64, ir: @mutable |fir|::FlatIR) -> bool
