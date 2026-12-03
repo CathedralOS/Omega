@@ -1,9 +1,11 @@
-"""Check two_point and empty captures. Each directory holds NAME.{stdout,stderr,exit}."""
+"""Run the native kriging image and compare with omega run --input/--outputs captures."""
 
 import argparse
+import csv
 from decimal import Decimal, localcontext
 import json
 from pathlib import Path
+import subprocess
 
 
 SAMPLE = Path(__file__).resolve().parents[1]
@@ -42,22 +44,18 @@ def close(actual, expected):
             f"expected {expected}, observed {actual}")
 
 
-def check_capture(directory, case, expected):
-    def read(ext):
-        return (directory / f"{case}.{ext}").read_bytes()
-
-    stdout = read("stdout")
-    require(read("stderr") == b"", f"{directory}/{case}: expected empty stderr")
-    require(int(read("exit")) == (64 if case == "empty" else 0), f"{directory}/{case}: exit")
+def check_capture(case, stdout, stderr, exit_code, expected):
+    require(stderr == b"", f"{case}: expected empty stderr, observed {stderr!r}")
+    require(exit_code == (64 if case == "empty" else 0), f"{case}: unexpected exit {exit_code}")
     if case == "empty":
-        require(stdout == b"error invalid input\n", f"{directory}/{case}: invalid-input text")
+        require(stdout == b"error invalid input\n", f"{case}: invalid-input text")
         return stdout
     lines = stdout.decode("ascii").splitlines()
-    require(len(lines) == 1 + 2*len(expected)
+    require(len(lines) == 1 + 2 * len(expected)
             and lines[0] == "status ordinary-kriging; decimal scientific tokens", "unexpected rows")
     for index, reference in enumerate(expected):
-        query = lines[1 + 2*index].split()
-        weights = lines[2 + 2*index].split()
+        query = lines[1 + 2 * index].split()
+        weights = lines[2 + 2 * index].split()
         require(len(query) == 5 and query[0] == "query" and len(weights) == 3
                 and weights[0] == "weights", f"malformed query {index}")
         prediction, variance, residual, bias = map(Decimal, query[1:])
@@ -80,10 +78,18 @@ def main():
     for reference, row in zip(expected, rows, strict=True):
         for observed, number in zip(reference, [row["prediction"], row["variance"], *row["weights"]], strict=True):
             close(observed, Decimal(number))
-    for case in ("two_point", "empty"):
-        native = check_capture(args.native, case, expected)
-        psi = check_capture(args.psi, case, expected)
-        require(native == psi, f"{case}: native and Psi stdout differ")
+    with (args.psi / "results.tsv").open(newline="") as results:
+        cases = sorted(csv.DictReader(results, delimiter="\t"), key=lambda row: row["case"])
+    require([row["case"] for row in cases] == ["empty", "two_point"], "expected two Psi cases")
+    for row in cases:
+        case = row["case"]
+        require(row["termination"] == "exit", f"{case}: Psi termination {row['termination']}")
+        psi = check_capture(case, (args.psi / f"{case}.stdout").read_bytes(),
+                            (args.psi / f"{case}.stderr").read_bytes(), int(row["detail"]), expected)
+        native = subprocess.run([args.native.resolve()], input=(SAMPLE / f"data/{case}.stdin").read_bytes(),
+                                capture_output=True, timeout=30)
+        check_capture(case, native.stdout, native.stderr, native.returncode, expected)
+        require(native.stdout == psi, f"{case}: native and Psi stdout differ")
 
 
 if __name__ == "__main__":
