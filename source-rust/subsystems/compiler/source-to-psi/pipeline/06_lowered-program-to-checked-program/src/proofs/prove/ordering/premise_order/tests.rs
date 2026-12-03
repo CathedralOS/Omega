@@ -95,7 +95,7 @@ fn incompatible_literal_bounds_prove_an_unrelated_order() {
     let by_contradiction = |prover: &Prover<'_>| prover.inconsistent_orders(&goal);
     let facts = |bound| {
         [
-            eq(a.clone(), limit.clone()),
+            eq(limit.clone(), a.clone()),
             le(a.clone(), b.clone()),
             bound,
         ]
