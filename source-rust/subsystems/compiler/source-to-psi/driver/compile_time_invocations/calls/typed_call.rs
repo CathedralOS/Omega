@@ -122,18 +122,22 @@ pub(super) fn prepare_into(
         } else {
             probe.static_operand_type_reference_in_scope(&selection, selection_owner)?
         };
+        selection.type_reference = application;
+        let supplier = probe.static_operand_region_supplier(&selection, selection_owner)?;
         call.requirement_application = application;
         let mut path = arguments::name_path(probe, selection.symbol, name);
         path.static_application = probe.expression_table.insert_static_member(selection);
         call.receiver = probe.expression_table.insert(ExpressionNode::Name(path));
         *probe.expression_table.expression_mut(concrete) = ExpressionNode::Call(call);
-        probe.retain_call_static_argument_context(concrete, caller.symbol)?;
+        // The call runs in the generated machine, but the explicit selection
+        // was supplied by the declaration that requested this invocation.
+        probe.retain_call_static_argument_context(concrete, supplier)?;
         call = probe
             .expression_table
             .call_node(concrete)
             .cloned()
             .ok_or("selected invocation lost its retained source call")?;
-        probe.prepare_applied_callable_signatures_for_application(caller.symbol, application)?;
+        probe.prepare_applied_callable_signatures_for_application(supplier, application)?;
         Some(
             probe
                 .named_conformance_call_member(&call)?

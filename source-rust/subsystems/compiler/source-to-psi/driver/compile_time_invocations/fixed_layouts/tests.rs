@@ -242,18 +242,41 @@ fn generic_layout_policy_retains_its_declared_machine_and_observed_geometry() {
 fn an_applied_policy_must_supply_the_record_callers_exact_lifetime() {
     let source = r#"
         use {omega}/language/core/layout.omg;
-        data Cell<'item> [copy] { value: @'item u64; }
-        Policy<'slot> satisfies |layout|::FixedLayout<Cell<'slot>> {
+        data Payload [copy] { value: u64; }
+        data Cell<'item, T> [copy] { value: @'item T; }
+        Policy<'slot, T> satisfies |layout|::FixedLayout<Cell<'slot, T>> {
             machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
                 let mutable entries: [|layout|::FieldEntry; 64];
                 entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
                 |layout|::LayoutPlan { entries: entries, entry_count: 1, size_fixed: 8, size_is_dynamic: false, align: 8 }
             }
         }
-        machine inspect<'first, 'second>(record: @|layout|::LayoutStorage<Cell<'first>, Policy<'first>>, other: @'second u64) {}
+        machine inspect<'first, 'second>(record: @|layout|::LayoutStorage<Cell<'first, Payload>, Policy<'first, Payload>>, other: @'second u64) {}
     "#;
-    with_reflection(source).expect("the selected policy uses the record's supplying lifetime");
-    let other = source.replace("Policy<'first>", "Policy<'second>");
+    let mut typed =
+        with_reflection(source).expect("the selected policy uses the record's supplying lifetime");
+    let entry = query_machine(&typed, "inspect");
+    let scope = FixedLayoutTargetScope {
+        checks_subject: false,
+        target: "linux_x86_64".into(),
+        facts: Some(layout_plans::LayoutTargetFacts {
+            profile: "linux_x86_64".into(),
+            pointer_size: 8,
+            pointer_alignment: 8,
+            case_tag_size: 4,
+            case_tag_alignment: 4,
+            little_endian: true,
+        }),
+        entry_declarations: vec![entry],
+        provider_declarations: vec![],
+    };
+    let mut accounting = SourceCompletionAccounting::default();
+    evaluate(&mut typed, &[scope], &mut accounting)
+        .unwrap_or_else(|diagnostics| panic!("{}", diagnostics::join_messages(&diagnostics)));
+    assert_eq!(typed.plan_laid_layouts.len(), 1);
+    assert_eq!(typed.plan_laid_target_layouts.len(), 1);
+    assert_eq!(accounting.receipts().len(), 1);
+    let other = source.replace("Policy<'first, Payload>", "Policy<'second, Payload>");
     let refusal = with_reflection(&other).expect_err("independent caller lifetimes must differ");
     assert!(
         refusal.contains("does not supply the declared `FixedLayout` application"),

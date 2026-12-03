@@ -1070,9 +1070,14 @@ impl PreparedBuildMachineProgram {
             .source
             .trait_machine_signature(requirement)
             .ok_or("selected source invocation needs a public requirement declaration")?;
-        if selection.application.as_ref().is_some_and(|application| {
-            application.member.is_valid() || !application.lifetime_arguments.is_empty()
-        }) || selection.const_literal.is_some()
+        // Region arguments belong to the selected implementation's original
+        // supplier. Its checked, complete operand is copied into the typed
+        // caller, where the public requirement and captured member are joined.
+        if selection
+            .application
+            .as_ref()
+            .is_some_and(|application| application.member.is_valid())
+            || selection.const_literal.is_some()
             || selection.evidence_projection.is_some()
         {
             return Err(

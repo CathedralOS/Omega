@@ -233,12 +233,31 @@ impl NamedConformanceCaptureIndex {
                 return Err("named capture changed its actual requirement row");
             }
         }
+        let lifetimes = program.static_machine_application_lifetimes(capture.binding_application());
+        let recorded = &capture.conformance_application.lifetime_arguments;
+        if implementation.lifetime_parameters.len() != lifetimes.len()
+            || recorded.len() != lifetimes.len()
+            || (!lifetimes.is_empty() && source.lifetime_binding_declaration != declaration)
+            || implementation
+                .lifetime_parameters
+                .iter()
+                .zip(lifetimes)
+                .zip(recorded)
+                .any(|((parameter, binding), argument)| {
+                    binding.parameter != *parameter || binding.argument.as_str() != argument
+                })
+        {
+            return Err("named capture changed its actual constructor lifetime bindings");
+        }
         let identity = |arguments: &[StaticMachineArgument]| {
             let selected = StaticMachineArgument {
                 symbol: declaration,
                 application: Some(Box::new(StaticSymbolApplication {
                     member: arena::Handle::invalid(),
-                    lifetime_arguments: Box::new([]),
+                    lifetime_arguments: lifetimes
+                        .iter()
+                        .map(|binding| binding.argument.clone())
+                        .collect(),
                     arguments: arguments.into(),
                 })),
                 ..Default::default()
