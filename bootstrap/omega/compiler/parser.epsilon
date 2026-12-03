@@ -4740,6 +4740,19 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         self.expression_pending_precedence = precedence;
         self.expression_pending_operator_start = self.scan.token_start;
         self.expression_pending_operator_end = self.scan.token_end;
+        transition (omega_policy_operator_width(operator) > 0) && (self.scan.token_end < source.len) {
+            true -> policy_suffix(source[self.scan.token_end])
+            _ -> reduce_expression_for_pending()
+        }
+    }
+    machine policy_suffix(ch: i32) {
+        transition (ch == '%') || (ch == '|') || (ch == '!') {
+            true -> include_policy_suffix()
+            _ -> reduce_expression_for_pending()
+        }
+    }
+    machine include_policy_suffix() {
+        self.expression_pending_operator_end = self.scan.token_end + 1;
         transition true { true -> reduce_expression_for_pending() }
     }
 
@@ -4802,7 +4815,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         ] = self.expression_pending_operator_end;
         self.expression_frame_operator_count =
             self.expression_frame_operator_count + 1;
-        self.cursor = self.scan.next_cursor;
+        self.cursor = self.expression_pending_operator_end;
         transition true { true -> scan_next_framed_operand() }
     }
 
@@ -4945,7 +4958,8 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
             self.expression_frame_values[
                 self.expression_frame_value_count - 1
             ];
-        self.expressions[self.expression_count].kind = OmegaExpressionKind::Binary;
+        self.expressions[self.expression_count].kind =
+            omega_binary_expression_kind(source, self.binary_expressions[self.binary_expression_count]);
         self.expressions[self.expression_count].path_kind =
             OmegaPathExpressionKind::Name;
         self.expressions[self.expression_count].payload0 =
@@ -9181,6 +9195,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
 
     machine assignment_value_punctuation() {
         transition self.scan.punctuation {
+            OmegaPunctuationKind::Percent -> syntax_failure(OmegaParseDiagnosticCode::ExpectedAssignmentValue, self.scan.token_start, self.scan.token_end)
             OmegaPunctuationKind::LeftBracket -> nested_call_capacity(OmegaCallParseContext::ArrayLiteral)
             OmegaPunctuationKind::LeftParen -> begin_expression_group()
             OmegaPunctuationKind::At -> begin_borrow_expression()
@@ -13370,6 +13385,34 @@ machine OmegaParser::machine_predicate_keyword(@mutable self, source: @[u8]) -> 
         transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "ensures") {
             1 -> return 2
             _ -> return 0
+        }
+    }
+}
+
+machine omega_policy_operator_width(operator: OmegaBinaryOperatorKind) -> i32 {
+    transition operator {
+        OmegaBinaryOperatorKind::Add -> return 1
+        OmegaBinaryOperatorKind::Subtract -> return 1
+        OmegaBinaryOperatorKind::Multiply -> return 1
+        OmegaBinaryOperatorKind::Divide -> return 1
+        OmegaBinaryOperatorKind::Modulo -> return 1
+        OmegaBinaryOperatorKind::ShiftLeft -> return 2
+        OmegaBinaryOperatorKind::ShiftRight -> return 2
+        _ -> return 0
+    }
+}
+
+machine omega_binary_expression_kind(source: @[u8], row: OmegaBinaryExpressionSyntax) -> OmegaExpressionKind {
+    let width: i32 = omega_policy_operator_width(row.operator);
+    transition (width > 0) && (row.operator_end - row.operator_start == width + 1) {
+        true -> policy(source[row.operator_end - 1])
+        _ -> return OmegaExpressionKind::Binary
+    }
+    machine policy(ch: i32) {
+        transition ch {
+            '%' -> return OmegaExpressionKind::PolicyBinary(OmegaIntegerPolicy::Wrapping)
+            '|' -> return OmegaExpressionKind::PolicyBinary(OmegaIntegerPolicy::Saturating)
+            _ -> return OmegaExpressionKind::PolicyBinary(OmegaIntegerPolicy::Trapping)
         }
     }
 }

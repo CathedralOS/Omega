@@ -128,10 +128,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,545,270 bytes with SHA-256
-`d98cd20c2e34b7228010c8e3e200ccc960fffb878d64aff270fa16f0f93c302e`.
+The manifest materializes 1,551,877 bytes with SHA-256
+`93dccf624ba6f152dce0079fd7c2ab5e0564e834bea7a56a52cad85345f77ce5`.
 The manifest itself is 3,249 bytes, SHA-256
-`1c7fe2efa69f475e2ce8f98643336a5b0ba2bbd324f1bdc981c8116a8147a40e`;
+`039da30a58d5c840502559bd95600b18cb796949b1c1ab4e88094527938ab8ca`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -518,6 +518,13 @@ core operator checks overflow or underflow and realizes an abnormal Alpha Trap.
 For unsigned subtraction by a nonnegative literal, a checked lower bound on the
 left operand can discharge the underflow route. Both operands still contribute
 their own effects and Alpha still performs the runtime check.
+The explicit `+%`, `-%`, and `*%` operators accept unqualified unsigned
+operands of width 1 through 32 or 64. At least one operand establishes the
+carrier. Both operands evaluate once, left to right, and the result is the
+bare carrier reduced modulo its width. An enclosing Exact operation must
+establish its own bounds. The [wrapping operator gate](../../../tests/bootstrap/independent/wrapping_operators.py)
+exercises word overflow, narrow underflow, precedence and carrier mismatches.
+
 Qualified `u64 in Wrapping` supports addition, subtraction and multiplication
 modulo 2^64. These operations introduce no crash effect and retain the policy
 on the result. The qualified operand selects the family; a same-carrier plain peer is allowed,
