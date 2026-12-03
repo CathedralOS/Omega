@@ -622,6 +622,26 @@ machine OmegaScalarCompiler::order_base(@mutable self, expression: i32) -> i32 {
     }
 }
 
+// Strip a checked one-unit shift when comparing unsigned expressions.
+// Offsets are mathematical here because each arithmetic node already
+// discharged its own overflow or underflow obligation.
+machine OmegaScalarCompiler::shifted_order_base(@mutable self, expression: i32) -> i32 {
+    transition self.value_kinds[expression] {
+        OmegaCheckedValueKind::ExactSubtraction -> difference(self.parser.binary_expressions[self.value_payloads[expression]])
+        _ -> return self.order_base(expression)
+    }
+    machine difference(row: OmegaBinaryExpressionSyntax) {
+        transition self.interval_literal(row.right) == 1 { true -> return row.left _ -> return expression }
+    }
+}
+
+machine OmegaScalarCompiler::order_shift(@mutable self, expression: i32, base: i32) -> i32 {
+    transition base == expression { true -> return 0 _ -> shifted() }
+    machine shifted() {
+        transition self.value_kinds[expression] { OmegaCheckedValueKind::ExactSubtraction -> return -1 _ -> return 1 }
+    }
+}
+
 machine OmegaScalarCompiler::prove_actual_scalar_order(
     @mutable self, source: @[u8], state_index: i32, before: i32,
     left: i32, right: i32, guard: i32, truth: i32, strict: i32
@@ -642,7 +662,7 @@ machine OmegaScalarCompiler::prove_actual_scalar_order(
         transition self.value_kinds[right] {
             OmegaCheckedValueKind::WideLiteral -> literal_ceiling(self.value_payloads[right], self.wide_literal_highs[right])
             OmegaCheckedValueKind::Literal -> literal_ceiling(self.value_payloads[right], 0)
-            _ -> bases(self.order_base(left), self.order_base(right))
+            _ -> bases(self.shifted_order_base(left), self.shifted_order_base(right))
         }
     }
     machine literal_ceiling(low: i32, high: i32) {
@@ -655,7 +675,7 @@ machine OmegaScalarCompiler::prove_actual_scalar_order(
     machine bases(a: i32, b: i32) {
         // Subtract the two unit shifts from the requested order. One strict
         // comparison proves one unit of separation; it cannot prove two.
-        let needed: i32 = strict + (a != left) - (b != right);
+        let needed: i32 = strict + self.order_shift(left, a) - self.order_shift(right, b);
         transition needed <= 1 {
             true -> return self.parameter_order(source, state_index, before,
                 self.ordered_scalar_cell(source, state_index, before, a, 1, 1),

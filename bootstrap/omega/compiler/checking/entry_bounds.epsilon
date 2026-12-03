@@ -510,3 +510,32 @@ machine OmegaScalarCompiler::prove_call_bounds(
     }
     machine unsupported() { self.record_incomplete(4, self.diagnostic_offset); return 0; }
 }
+
+// Both facts describe the same entry. Only the indexed operand has to keep
+// its entry value: later writes to the upper endpoint cannot change what
+// the two facts already proved about the index at entry.
+machine OmegaScalarCompiler::entry_order_ceiling(
+    @mutable self, state_index: i32, order: OmegaEntryBound, maximum: i32, strict: i32
+) -> i32 {
+    transition true { true -> next(0) }
+    machine next(index: i32) {
+        transition index < self.bound_count[state_index] {
+            true -> fact(index, self.entry_bounds[self.bound_first[state_index] + index])
+            _ -> return 0
+        }
+    }
+    machine fact(index: i32, bound: OmegaEntryBound) {
+        transition bound.kind {
+            OmegaEntryBoundKind::Interval -> endpoint(index, bound)
+            _ -> next(index + 1)
+        }
+    }
+    machine endpoint(index: i32, bound: OmegaEntryBound) {
+        transition (bound.root == order.right) && (bound.offset == order.right_offset) &&
+            (bound.field == order.right_field) && (bound.maximum >= 0) &&
+            (bound.maximum - strict <= maximum) {
+            true -> return 1
+            _ -> next(index + 1)
+        }
+    }
+}
