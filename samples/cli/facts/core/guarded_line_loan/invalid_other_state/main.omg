@@ -26,8 +26,9 @@ machine main() crashes? Trap {
         ReadOutcome::Full { count } -> done(),
         ReadOutcome::Invalid -> done()
     }
-    machine later(line: @[u8; 64], count: u64) {
-        transition observe(line, count) == 42 {
+    machine later(line: @[u8; 64], count: u64) crashes? Trap {
+        let observed: u64 in |numeric_policy|::Wrapping = observe(line, count);
+        transition observed == 42 {
             true -> done(),
             false -> wrong()
         }
