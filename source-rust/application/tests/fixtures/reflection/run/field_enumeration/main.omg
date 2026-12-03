@@ -90,6 +90,10 @@ machine optional_value<Payload>() -> |reflect|::FieldInfo crashes? Trap {
     |reflect|::field(|option|::Optional::<Payload>::Some::value)
 }
 
+machine case_of(value: |option|::Optional<u32>) -> bool {
+    value in |option|::Optional::None
+}
+
 machine optional_some<Payload>() -> |reflect|::CaseInfo crashes? Trap {
     |reflect|::case_of(|option|::Optional::<Payload>::Some)
 }
@@ -124,8 +128,7 @@ machine main() crashes? Trap {
     require_true(payload.case_identity.length > 0u64 && same_field(@payload, @concrete_payload));
     let some: |reflect|::CaseInfo = optional_some::<u32>();
     let none: |reflect|::CaseInfo = |reflect|::case_of(|option|::Optional::<u32>::None);
-    let empty_optional: |option|::Optional<u32> = |option|::Optional::<u32>::None;
-    require_true(empty_optional in |option|::Optional::None);
+    require_true(case_of(|option|::Optional::<u32>::None));
     let other: |reflect|::CaseInfo = optional_some::<bool>();
     require_true(equal_bytes(some.member_identity, payload.case_identity));
     require_true(equal_bytes(some.owner_application, payload.owner_application));
