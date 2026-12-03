@@ -6,6 +6,7 @@ use super::aggregate;
 use super::storage::Storage;
 use crate::synchronization::Scalar;
 use crate::synchronization::progress::ScalarFact;
+use semantic_vocabulary::ScalarType;
 use std::borrow::Cow;
 use terminal_psi::{TerminalAffineCleanupAction, TerminalModule, Terminator};
 
@@ -42,8 +43,12 @@ pub(super) fn prepare<'m>(
             when_true,
             when_false,
         } => {
-            let answer = match frame.bindings.fact(condition) {
-                Some(ScalarFact::Literal(Scalar::Boolean(value))) => *value,
+            let words = frame.bindings.contents(condition).under(&memory.conditions);
+            let answer = match words
+                .scalar(ScalarType::Boolean)
+                .and_then(ScalarFact::literal)
+            {
+                Some(Scalar::Boolean(value)) => value,
                 _ => match frame.selected_arm {
                     Some(arm) => {
                         let value = arm == 0;
@@ -61,6 +66,7 @@ pub(super) fn prepare<'m>(
                     }
                 },
             };
+            words.assume_boolean(answer, memory);
             let edge = if answer { when_true } else { when_false };
             (
                 edge.edge,

@@ -7,6 +7,7 @@ use super::super::facts::BranchFacts;
 use super::super::progress::ScalarFact;
 use super::super::spin::{AtomicWordUpdate, constant};
 use super::storage::{Location, Storage, Stored, Views};
+use crate::ValueTypes;
 use crate::synchronization::Scalar;
 use crate::synchronization::progress::condition::Assumption;
 use semantic_vocabulary::{BlockId, EdgeId, PlaceId, ValueId};
@@ -499,14 +500,22 @@ impl<'m> Frame<'m> {
                 let crate::ScalarConstantOrigin::Computed(term) = origin else {
                     return None;
                 };
-                let known = crate::inhabitation::known_scalar_value_with(&term, |id| {
-                    bindings.fact(&id)?.known_integer()
-                });
+                let word = super::operands::result(
+                    bindings,
+                    memory,
+                    |_, lookup| {
+                        let (ty, bits) =
+                            crate::inhabitation::known_scalar_value_with(&term, |id| {
+                                lookup(id, types.value_type(id)?)?.known_integer()
+                            })?;
+                        ScalarFact::from_integer(ty, bits).map(Stored::Scalar)
+                    },
+                    |left, right, arrivals| arrivals.value(left, &right),
+                );
                 // A checked arithmetic obligation establishes that the operation
                 // returns. Its scalar value may still depend on external input.
-                if let Some(fact) = known.and_then(|(ty, bits)| ScalarFact::from_integer(ty, bits))
-                {
-                    bindings.bind_fact(result.id, fact);
+                if let Some(word) = word {
+                    bindings.values.insert(result.id, word);
                 } else if crate::goal_free_scalar_leaf_semantics(op, types)
                     .ok()?
                     .is_none()

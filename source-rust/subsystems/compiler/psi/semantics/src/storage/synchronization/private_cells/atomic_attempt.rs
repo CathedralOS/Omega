@@ -4,10 +4,7 @@
 use super::activation::Bindings;
 use super::operands;
 use super::storage::{Arrivals, Location, Storage, Stored};
-use crate::synchronization::{
-    progress::{ProgressFailure, ScalarFact},
-    spin::CellUpdate,
-};
+use crate::synchronization::{progress::ScalarFact, spin::CellUpdate};
 use language_core::atomic::{
     AtomicCompareExchangeOnceResultCustody, AtomicCompareExchangeOutcomeCase as Outcome,
     AtomicCompareExchangeOutcomePayload as Payload,
@@ -86,30 +83,21 @@ pub(super) fn evaluate(
         return None;
     };
     let cases = atomic_once_outcome_cases(declaration, ty, custody)?;
-    let evaluate = |prior: &Stored, expected, proposal| {
-        Attempt::from_operands(cases, custody, ty, prior, expected, proposal)
-    };
-    let attempt = if let (Some(expected), Some(proposal)) =
-        (bindings.fact(&expected), bindings.fact(&proposal))
-    {
-        evaluate(&storage.get(&target), Some(*expected), Some(*proposal))?
-    } else {
-        operands::evaluate(
-            bindings,
-            storage,
-            false,
-            |branch, lookup| {
-                evaluate(
-                    &branch.get(&target),
-                    lookup(expected, ty),
-                    lookup(proposal, ty),
-                )
-                .ok_or(ProgressFailure::Unproved)
-            },
-            Attempt::join,
-        )
-        .ok()?
-    };
+    let attempt = operands::result(
+        bindings,
+        storage,
+        |branch, lookup| {
+            Attempt::from_operands(
+                cases,
+                custody,
+                ty,
+                &branch.get(&target),
+                lookup(expected, ty),
+                lookup(proposal, ty),
+            )
+        },
+        Attempt::join,
+    )?;
     Some(storage.allocate_outcome(attempt.result, target, attempt.resident, attempt.effects))
 }
 

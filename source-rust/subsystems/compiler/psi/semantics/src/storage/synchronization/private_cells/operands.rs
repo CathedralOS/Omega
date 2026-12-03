@@ -18,22 +18,80 @@ pub(super) fn actual(
     operand.binding(&|index| lookup(argument(index)?, operand.scalar_type()))
 }
 
+fn resolve_operand(
+    bindings: &Bindings,
+    choices: &[(ValueId, ScalarFact)],
+    needed: &Cell<Option<(ValueId, ScalarType)>>,
+    actual: ValueId,
+    scalar_type: ScalarType,
+) -> Option<ScalarFact> {
+    if let Some((_, value)) = choices.iter().find(|(id, _)| *id == actual) {
+        return (value.ty() == scalar_type).then_some(*value);
+    }
+    let stored = bindings.values.get(&actual)?;
+    if let Some(value) = stored.scalar(scalar_type) {
+        return Some(value);
+    }
+    if needed.get().is_none()
+        && matches!(
+            stored,
+            Stored::Alternatives {
+                pending_provider: false,
+                ..
+            }
+        )
+    {
+        needed.set(Some((actual, scalar_type)));
+    }
+    None
+}
+
+/// A calculation with one known value per operand needs no storage fork.
+/// Otherwise each incoming path must supply a result before the values can join.
+pub(super) fn result<T>(
+    bindings: &Bindings,
+    memory: &Storage,
+    compute: impl Fn(&Storage, &Lookup<'_>) -> Option<T>,
+    join: impl Fn(&mut T, T, &mut Arrivals<'_>),
+) -> Option<T> {
+    let needed = Cell::new(None);
+    let value = compute(memory, &|id, ty| {
+        resolve_operand(bindings, &[], &needed, id, ty)
+    });
+    if needed.get().is_none() {
+        return value;
+    }
+    evaluate(
+        bindings,
+        memory,
+        false,
+        |branch, lookup| compute(branch, lookup).ok_or(ProgressFailure::Unproved),
+        join,
+    )
+    .ok()
+    .map(|(_, value)| value)
+}
+
 pub(super) fn apply(
     bindings: &Bindings,
     memory: &mut Storage,
     read_only: bool,
     assess: impl Fn(&mut Storage, &Lookup<'_>) -> Result<(), ProgressFailure>,
 ) -> Result<(), ProgressFailure> {
-    evaluate(bindings, memory, read_only, assess, |(), (), _| {})
+    let (state, ()) = evaluate(bindings, memory, read_only, assess, |(), (), _| {})?;
+    if !read_only {
+        *memory = state;
+    }
+    Ok(())
 }
 
-pub(super) fn evaluate<T>(
+fn evaluate<T>(
     bindings: &Bindings,
-    memory: &mut Storage,
+    memory: &Storage,
     read_only: bool,
     assess: impl Fn(&mut Storage, &Lookup<'_>) -> Result<T, ProgressFailure>,
     join: impl Fn(&mut T, T, &mut Arrivals<'_>),
-) -> Result<T, ProgressFailure> {
+) -> Result<(Storage, T), ProgressFailure> {
     let mut pending = Vec::new();
     let mut current = (memory.clone(), Vec::<(ValueId, ScalarFact)>::new());
     let mut returned: Option<(Storage, T)> = None;
@@ -42,27 +100,7 @@ pub(super) fn evaluate<T>(
         let (before, choices) = current;
         let mut branch = before.clone();
         let needed = Cell::new(None);
-        let resolve = |actual: ValueId, scalar_type: ScalarType| {
-            if let Some((_, value)) = choices.iter().find(|(id, _)| *id == actual) {
-                return (value.ty() == scalar_type).then_some(*value);
-            }
-            let stored = bindings.values.get(&actual)?;
-            if let Some(value) = stored.scalar(scalar_type) {
-                return Some(value);
-            }
-            if needed.get().is_none()
-                && matches!(
-                    stored,
-                    Stored::Alternatives {
-                        pending_provider: false,
-                        ..
-                    }
-                )
-            {
-                needed.set(Some((actual, scalar_type)));
-            }
-            None
-        };
+        let resolve = |id, ty| resolve_operand(bindings, &choices, &needed, id, ty);
         let result = assess(&mut branch, &resolve);
         // If an observation already proves progress with an unknown operand,
         // choosing its value cannot change that result or any later storage.
@@ -108,11 +146,7 @@ pub(super) fn evaluate<T>(
     if blocked {
         return Err(ProgressFailure::Deadlock);
     }
-    let (state, value) = returned.ok_or(ProgressFailure::Unproved)?;
-    if !read_only {
-        *memory = state;
-    }
-    Ok(value)
+    returned.ok_or(ProgressFailure::Unproved)
 }
 
 /// Each possible operand updates the word present on the path that supplied it.

@@ -297,3 +297,44 @@ fn a_single_exchange_joins_the_possible_residents_of_each_outcome() {
         "await_clear",
     );
 }
+
+#[test]
+fn computing_a_private_flag_preserves_feasible_operand_pairs() {
+    let source = format!(
+        "{CELL} {AWAIT_CLEAR}
+        machine build_entry(input: u32) terminates? {{
+            let mutable cell: Cell;
+            let enabled: bool = input == 0;
+            let left: u32 = match enabled {{ true -> 0u32, false -> 1u32 }};
+            let right: u32 = match enabled {{ true -> 0u32, false -> 3u32 }};
+            cell.word.store(left ^ right, Publish);
+            await_clear(@cell);
+        }}"
+    );
+    super::execute_with_input(&source, 0);
+    super::execute_with_input(&source, 1);
+    let blocked = source.replace("false -> 3u32", "false -> 0u32");
+    expect_unproved_progress_at(&blocked, "await_clear");
+}
+
+#[test]
+fn a_computed_branch_releases_the_flag_on_its_blocking_path() {
+    let safe = format!(
+        "{CELL} {AWAIT_CLEAR}
+        machine build_entry(input: u32) terminates? {{
+            let mutable cell: Cell;
+            let enabled: bool = input == 0;
+            let flag: u32 = match enabled {{ true -> 1u32, false -> 0u32 }};
+            let mask: u32 = match enabled {{ true -> 1u32, false -> 2u32 }};
+            cell.word.store(flag, Publish);
+            match (flag ^ mask) == 0u32 {{
+                true -> {{ cell.word.store(0u32, Publish); }}, false -> {{}},
+            }};
+            await_clear(@cell);
+        }}"
+    );
+    super::execute_with_input(&safe, 0);
+    super::execute_with_input(&safe, 1);
+    let blocked = safe.replace("(flag ^ mask) == 0u32", "(flag ^ mask) == 2u32");
+    expect_unproved_progress_at(&blocked, "await_clear");
+}

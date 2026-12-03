@@ -687,6 +687,29 @@ impl Stored {
         self
     }
 
+    /// Taking a boolean edge establishes only guards shared by every value
+    /// that could select it. A symbolic boolean can select either edge.
+    pub(in super::super) fn assume_boolean(&self, answer: bool, memory: &mut Storage) {
+        let Self::Alternatives {
+            pending_provider: false,
+            values,
+        } = self
+        else {
+            return;
+        };
+        let mut possible = values.iter().filter(|word| {
+            !matches!(word.value.scalar(ScalarType::Boolean).and_then(ScalarFact::literal),
+                Some(Scalar::Boolean(value)) if value != answer)
+        });
+        if let Some(first) = possible.next() {
+            for &guard in &first.when {
+                if possible.clone().all(|word| word.when.contains(&guard)) {
+                    memory.assume(guard);
+                }
+            }
+        }
+    }
+
     /// A scalar read copies every possible word and detaches it from later writes.
     pub(in super::super) fn scalar_snapshot(&self, ty: ScalarType) -> Option<Self> {
         if let Some(value) = self.scalar(ty) {
