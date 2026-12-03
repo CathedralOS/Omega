@@ -10,6 +10,7 @@ use symbol_resolved_trees_to_typed_trees as typing;
 use syntax_trees_to_symbol_resolved_trees as resolution;
 
 mod activation;
+mod stage_source;
 use activation::SourceContext;
 
 mod authored_completion;

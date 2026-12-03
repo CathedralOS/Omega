@@ -450,7 +450,7 @@ fn judge_activation(
 
 #[test]
 fn a_static_callback_can_change_a_sibling_of_owned_protected_storage() {
-    let source = include_str!("../../../tests/fixtures/access/run/isolated_callback/main.omg");
+    let source = include_str!("../../tests/fixtures/access/run/isolated_callback/main.omg");
     let separate = "Op::inspect(input.key, input.endpoint);";
     let twice = source.replace(separate, &format!("{separate} {separate}"));
     judge_activation(&twice, &["main"]).expect("both calls can change the independent cell");
@@ -839,7 +839,7 @@ fn a_prepared_execution_owner_cannot_escape_its_backing() {
 
 #[test]
 fn a_helper_can_write_the_storage_returned_by_a_worker() {
-    let source = include_str!("../../../tests/fixtures/access/run/returned_worker_slice/main.omg");
+    let source = include_str!("../../tests/fixtures/access/run/returned_worker_slice/main.omg");
     judge_activation(source, &["main"])
         .expect("a helper may write the original backing returned by the worker");
 }
@@ -1788,7 +1788,7 @@ fn with_selected_access_module(
 #[test]
 fn a_selected_writer_obeys_the_policy_of_the_referenced_field() {
     let open =
-        include_str!("../../../tests/fixtures/access/run/retained_reference_field_writer/main.omg");
+        include_str!("../../tests/fixtures/access/run/retained_reference_field_writer/main.omg");
     let denied = open.replace("cell.open.store", "cell.protected.store");
     for (source, permitted) in [(open, true), (denied.as_str(), false)] {
         with_selected_access_module(source, "send", |module| {

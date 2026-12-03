@@ -25,7 +25,7 @@ remain distinct; these trees do not claim that names, types or proofs are valid.
 
 ## Ownership
 
-Generic handle/span arithmetic belongs to [foundation/arena](../../../../../foundation/arena/src/arena.rs).
+Generic handle/span arithmetic belongs to [foundation/arena](../../../../../foundation/arena/src/arena/arena.rs).
 Both individual and whole-span appends use its contiguous-span checks. Parser
 code accesses the public table fields directly; it has no private span builder
 or table-access wrapper layer. Tree copying belongs here and keeps the meaning

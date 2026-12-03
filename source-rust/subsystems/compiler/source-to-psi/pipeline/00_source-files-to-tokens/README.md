@@ -1,7 +1,7 @@
 # Lexical scanning
 
 Start at [src/lexer.rs](src/lexer.rs). It turns loaded UTF-8 source into ordered token
-streams. The [streaming parser](../../driver/parse_source_batch.rs) calls
+streams. The [streaming parser](../../driver/parse_source_batch/parse_source_batch.rs) calls
 `lex_file` for each file and recycles token buffers between files.
 `lex_unit_reusing` scans one borrowed text slice for source-editing callers.
 The [source-files representation](../../representations/source-files/source_files.rs) carries the captured text, origin and scope.

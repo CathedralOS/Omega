@@ -1,61 +1,8 @@
-//! Run one requested source compilation. Parse batches stream through 00â€“01.
-//! Build can pause the 02â€“03 resolver and typer to query declarations or extend
-//! the package scope. Product and Build both prepare typed source and use the
-//! same 05â€“06 judgment before publishing through 07.
-//! Compile-time calls run checked invocations and return their values to preparation.
+//! Select the source files and declarations needed to resolve a Product request.
 
-pub(crate) mod compile_build;
-pub mod compile_product;
-pub mod compile_time_invocations;
-pub(crate) mod declaration_usage;
-pub(crate) mod judge_lowered_source;
-pub(crate) mod package_handoff;
-pub(crate) mod parse_source_batch;
-pub(crate) mod prepare_typed_source;
-pub mod registered_tests;
-pub(crate) mod resolve_and_type;
-pub(crate) mod stage_sources;
-
-use crate::{
-    CompileTimings, PublishedPsi, PublishedTargetProgram, RuntimePermissionDeclarations,
-    SourceTypingCheckpoint, StageSource,
-};
-use artifacts::compile_timings::source as stages;
-use compile_product::{
-    CompletedProductSource, ProductEntry, ProductSourceInputs, prepare_lower_and_check,
-};
+use super::{BodyDemandRequest, ResolveAndTypeRequest, SourceTypingCheckpoint};
+use crate::{CompileTimings, StageSource, compile_product::ProductSourceInputs};
 use diagnostics::{Diagnostic, DriverRefusalKind};
-
-pub(crate) fn publish_stage(
-    source: StageSource<'_>,
-    entry: ProductEntry<'_>,
-    advisories: Option<&mut Vec<Diagnostic>>,
-    declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
-    accounting: &mut crate::compile_time_invocations::SourceCompletionAccounting,
-    timings: &mut CompileTimings,
-) -> Result<(PublishedPsi, CompletedProductSource), Vec<Diagnostic>> {
-    let (product, continuation) =
-        timings.record_scope(stages::RESOLVE_SOURCE, |timings| source.resolve(timings))?;
-    let checked = timings.record_scope(stages::JUDGE_SOURCE, |timings| {
-        product.judge(continuation, entry, accounting, timings)
-    })?;
-    let psi = timings.record_scope(stages::EMIT_PSI, |timings| {
-        product.publish(&checked, timings)
-    })?;
-    if let Some(declaration_usage) = declaration_usage {
-        declaration_usage.extend(&checked.declaration_usage);
-    }
-    if let Some(advisories) = advisories {
-        // The checker searches for its advisories only when they are read,
-        // so their cost is recorded here rather than in Psi 06.
-        let found = timings
-            .record_result(artifacts::compile_timings::source::ADVISORIES, || {
-                Ok::<_, Vec<Diagnostic>>(checked.terminal_publication.advisories())
-            })?;
-        advisories.extend_from_slice(found);
-    }
-    Ok((psi, checked))
-}
 
 impl<'a> StageSource<'a> {
     pub(crate) fn resolve(
@@ -151,7 +98,7 @@ impl<'a> StageSource<'a> {
                 extra_files.push(id);
             }
         }
-        let demand = resolve_and_type::BodyDemandRequest::ProductDemand {
+        let demand = BodyDemandRequest::ProductDemand {
             subject_files,
             extra_files,
             provider_conformances,
@@ -193,7 +140,7 @@ impl<'a> StageSource<'a> {
                 entry_files.push(id);
             }
         }
-        let demand = resolve_and_type::BodyDemandRequest::DeclarationEntryFiles(entry_files);
+        let demand = BodyDemandRequest::DeclarationEntryFiles(entry_files);
         self.resolve_with(timings, move |mut request, timings| {
             request.body_demand = demand;
             request.prepare_declarations(timings)
@@ -204,7 +151,7 @@ impl<'a> StageSource<'a> {
         self,
         timings: &mut CompileTimings,
         prepare: impl FnOnce(
-            resolve_and_type::ResolveAndTypeRequest,
+            ResolveAndTypeRequest,
             &mut CompileTimings,
         ) -> Result<SourceTypingCheckpoint, Vec<Diagnostic>>,
     ) -> Result<(ProductSourceInputs<'a>, SourceTypingCheckpoint), Vec<Diagnostic>> {
@@ -226,51 +173,4 @@ impl<'a> StageSource<'a> {
         )?;
         Ok((self.product, continuation))
     }
-}
-
-impl ProductSourceInputs<'_> {
-    pub(crate) fn judge(
-        &self,
-        continuation: SourceTypingCheckpoint,
-        entry: ProductEntry<'_>,
-        accounting: &mut crate::compile_time_invocations::SourceCompletionAccounting,
-        timings: &mut CompileTimings,
-    ) -> Result<CompletedProductSource, Vec<Diagnostic>> {
-        prepare_lower_and_check(continuation, self.clone(), entry, accounting, timings)
-    }
-
-    pub(crate) fn publish(
-        &self,
-        checked: &CompletedProductSource,
-        timings: &mut CompileTimings,
-    ) -> Result<PublishedPsi, Vec<Diagnostic>> {
-        checked.terminal_publication.publish(
-            &self.optimizations,
-            self.declaration_scope.as_deref().map(|scope| scope as _),
-            timings,
-        )
-    }
-}
-
-/// One deployment of a checked source judgment. Several deployments of the
-/// same judgment share its artifact and differ only in their provider supply.
-pub(crate) fn published_target(
-    artifact: PublishedPsi,
-    checked: &compile_product::CompletedProductSource,
-    target: &str,
-    subject: Option<semantic_vocabulary::PackageKeyIdentity>,
-) -> Result<PublishedTargetProgram, Vec<Diagnostic>> {
-    let providers = checked
-        .prepare_provider_demand(target)?
-        .for_published_target(checked.terminal_publication(), target)?;
-    Ok(PublishedTargetProgram {
-        subject,
-        artifact,
-        providers,
-        exclusions: checked.exclusions.iter().map(Into::into).collect(),
-        runtime_declarations: RuntimePermissionDeclarations::from_checked(
-            &checked.program,
-            &checked.grants,
-        ),
-    })
 }

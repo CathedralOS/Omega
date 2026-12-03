@@ -35,7 +35,10 @@ fn operation_owner(relative: &str, name: &str) -> Option<&'static str> {
                 )
             }
             "prepare_lower_and_check" => {
-                matches!(module, Some("driver.rs" | "driver/compile_product.rs"))
+                matches!(
+                    module,
+                    Some("driver/driver.rs" | "driver/compile_product/compile_product.rs")
+                )
             }
             _ => {
                 under(relative, &[source])
@@ -146,7 +149,8 @@ mod tests {
 
     #[test]
     fn compile_time_helpers_cannot_bypass_the_shared_source_judgment() {
-        let nested = "source-rust/subsystems/compiler/source-to-psi/driver/compile_time_invocations/calls.rs";
+        let nested =
+            "source-rust/subsystems/compiler/source-to-psi/compile_time_invocations/calls/calls.rs";
         assert!(operation_owner(nested, "judge_terminal_source").is_some());
         assert!(operation_owner(nested, "prepare_lower_and_check").is_some());
         assert!(
@@ -161,7 +165,10 @@ mod tests {
     #[test]
     fn only_the_product_driver_can_request_a_whole_product_judgment() {
         let root = super::super::linear_pipeline::SOURCE_DRIVER;
-        for owner in ["driver.rs", "driver/compile_product.rs"] {
+        for owner in [
+            "driver/driver.rs",
+            "driver/compile_product/compile_product.rs",
+        ] {
             assert!(
                 operation_owner(&format!("{root}/{owner}"), "prepare_lower_and_check").is_none()
             );

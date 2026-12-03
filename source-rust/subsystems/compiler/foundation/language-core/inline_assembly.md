@@ -1,7 +1,7 @@
 # Checked instruction catalog
 
 [Assembly](../../../../../wiki/spec/language/assembly.md) defines the language.
-[inline_assembly.rs](src/inline_assembly.rs) is the closed, shared catalog of
+[inline_assembly.rs](src/inline_assembly/inline_assembly.rs) is the closed, shared catalog of
 source instructions: shape, availability, target, authority, ordered operand
 constraints, ordering, flag data flow and realized clobbers. A row does not
 show that every stage from source to native code supports it.
