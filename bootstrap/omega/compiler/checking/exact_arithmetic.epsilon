@@ -67,7 +67,7 @@ machine OmegaScalarCompiler::check_exact_wide(
         transition bits <= 64 { true -> proved(bits) _ -> unsupported() }
     }
     machine proved(bits: i32) {
-        self.value_kinds[expression] = OmegaCheckedValueKind::ExactWideArithmetic;
+        self.value_kinds[expression] = OmegaCheckedValueKind::WidthBoundArithmetic;
         self.value_payloads[expression] = bits;
         return 1;
     }
@@ -88,7 +88,7 @@ machine OmegaScalarCompiler::wide_bits(@mutable self, expression: i32) -> i32 {
     transition self.value_kinds[expression] {
         OmegaCheckedValueKind::Literal -> return omega_unsigned_word_bits(self.value_payloads[expression])
         OmegaCheckedValueKind::WideLiteral -> return 32 + omega_unsigned_word_bits(self.wide_literal_highs[expression])
-        OmegaCheckedValueKind::ExactWideArithmetic -> return self.value_payloads[expression]
+        OmegaCheckedValueKind::WidthBoundArithmetic -> return self.value_payloads[expression]
         OmegaCheckedValueKind::RepresentationCast -> return self.wide_bits(self.value_payloads[expression])
         OmegaCheckedValueKind::WordOperation -> word(self.parser.binary_expressions[self.parser.expressions[expression].payload0])
         OmegaCheckedValueKind::Place -> place(self.place_roots[expression])
