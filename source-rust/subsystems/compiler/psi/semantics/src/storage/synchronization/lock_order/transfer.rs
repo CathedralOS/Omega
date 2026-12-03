@@ -56,13 +56,94 @@ pub(super) fn substitute_in_bindings(
         .targets_at(&subject.path)
 }
 
+/// Keep the possible backing regions flat when one provider receives another
+/// provider's result, or when a worker passes through a helper.
+fn input_regions(
+    targets: impl IntoIterator<Item = Option<LockTargets>>,
+) -> Option<std::sync::Arc<[LockResource]>> {
+    let mut regions = Vec::new();
+    for target in targets {
+        for resource in target?.resources() {
+            regions.extend_from_slice(resource.input_regions());
+        }
+    }
+    regions.sort_unstable();
+    regions.dedup();
+    (!regions.is_empty()).then(|| regions.into())
+}
+
+pub(super) fn bind_pending_result(
+    machine: MachineId,
+    op: &Operation,
+    actuals: &[StructuralArgument],
+    groups: &[terminal_psi::DeclaredResultLifetime],
+    places: &mut Facts<PlaceId, LockBinding>,
+) {
+    let Some(result) = op.result.structural() else {
+        return;
+    };
+    let mut fields = Vec::new();
+    for group in groups {
+        let regions = input_regions(group.inputs.iter().map(|dependency| {
+            let (index, path) = match dependency {
+                terminal_psi::BoundaryLifetimeDependency::Referent { argument_index, .. } => {
+                    (*argument_index, &[][..])
+                }
+                terminal_psi::BoundaryLifetimeDependency::Stored {
+                    argument_index,
+                    path,
+                    ..
+                } => (*argument_index, path.as_slice()),
+            };
+            let binding = capture_argument_binding(places, actuals.get(index as usize)?)?;
+            binding.targets_at(path)
+        }));
+        let Some(regions) = regions else { continue };
+        for field in &group.results {
+            let resource = LockResource::ProviderResult {
+                machine,
+                operation: op.id,
+                path: field.clone(),
+                input_regions: regions.clone(),
+            };
+            fields.push((field.clone(), LockTargets::One(resource)));
+        }
+    }
+    places.insert(
+        result.place,
+        LockBinding::Record {
+            fields,
+            guard: None,
+        },
+    );
+}
+
 pub(super) fn substitute_binding(
     binding: &LockBinding,
     caller_actuals: &[Option<LockBinding>],
 ) -> Option<LockBinding> {
-    let resolve = |target: &LockResource| match target {
+    let concrete = |target: &LockResource| match target {
         LockResource::Formal(subject) => substitute_in_bindings(subject, caller_actuals),
-        local @ LockResource::Local { .. } => Some(LockTargets::One(local.clone())),
+        LockResource::Local { .. } => Some(LockTargets::One(target.clone())),
+        LockResource::ProviderResult { .. } => None,
+    };
+    let resolve = |target: &LockResource| {
+        if let LockResource::ProviderResult {
+            machine,
+            operation,
+            path,
+            input_regions: regions,
+        } = target
+        {
+            Some(LockTargets::One(LockResource::ProviderResult {
+                machine: *machine,
+                operation: *operation,
+                path: path.clone(),
+                input_regions: input_regions(regions.iter().map(concrete))?,
+            }))
+        } else {
+            concrete(target)
+        }
     };
     Some(match binding {
         LockBinding::Resource(targets) => LockBinding::Resource(targets.remap(resolve)?),
@@ -271,11 +352,19 @@ fn apply_atomic_store(
 ) {
     // Release `target` if the written literal satisfies the lock's non-blocking condition.
     held.retain(|(resource, cond)| {
-        if resource != target {
+        // A cycle that depends on this store missing a provider's borrow is
+        // an obligation for composition. Once selected, only exact equality
+        // can remove a hold, and a disjoint release still witnesses the cycle.
+        if resource != target && !resource.alias_needs_provider(target) {
             return true;
         }
         cond.matches(scalar) != Some(false)
     });
+    if matches!(target, LockResource::ProviderResult { .. }) {
+        def_stores
+            .retain(|(resource, prior)| *prior == scalar || !resource.alias_needs_provider(target));
+        return;
+    }
     match def_stores.binary_search_by(|(r, _)| r.cmp(target)) {
         Ok(i) => def_stores[i].1 = scalar,
         Err(i) => def_stores.insert(i, (target.clone(), scalar)),

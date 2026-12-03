@@ -1057,7 +1057,26 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             Some(SelectedCall::ImportedEffects(_, None)) => {
                 // Imported NormalEffects without lock-order or protocol events.
             }
-            Some(SelectedCall::PendingProvider) => {}
+            Some(SelectedCall::PendingProvider) => {
+                // Only declared result borrows depend on the future selection.
+                // The lifetime group identifies the field but cannot name its backing lock.
+                if let TargetMachineCallable::Boundary(slot) = call.callee
+                    && let Some(row) = self.module.boundary_machine(slot)
+                    && row
+                        .declaration
+                        .as_ref()
+                        .is_some_and(|decl| decl.execution == CheckedBoundaryExecution::Provider)
+                    && let Some(groups) = &row.result_lifetimes
+                {
+                    super::transfer::bind_pending_result(
+                        machine.id,
+                        op,
+                        call.structural_arguments,
+                        groups,
+                        places,
+                    );
+                }
+            }
             Some(SelectedCall::UnresolvedImport) | None => {
                 if !held.is_empty() {
                     // Ignore inert boundary calls that cannot touch any lock.

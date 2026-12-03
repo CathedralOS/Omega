@@ -113,11 +113,11 @@ pub fn component_normal_effects(
     candidate: MachineId,
 ) -> Option<NormalEffects> {
     let body = producer.machine(candidate)?;
-    let mut effects = if let Some(result) = body.result.structural() {
+    let mut effects = normal_effects(producer, candidate, |_| None)?;
+    if let Some(result) = body.result.structural() {
         let terminal_psi::BoundaryMachineResult::Structural(target) = &receiving.result else {
             return None;
         };
-        let mut effects = NormalEffects::returned_guard(producer, body)?;
         for reference in &mut effects.references {
             let source = reference.source.fixed_path()?;
             let formal = body.structural_parameters.get(reference.source.parameter)?;
@@ -158,10 +158,7 @@ pub fn component_normal_effects(
                 &reference.source.path,
             )?;
         }
-        effects
-    } else {
-        normal_effects(producer, candidate, |_| None)?
-    };
+    }
     effects.map_operands(|operand| {
         if let Operand::Parameter {
             position,

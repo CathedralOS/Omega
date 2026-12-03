@@ -295,6 +295,12 @@ atomic stores to a guest-owned atomic field. Two arguments that borrow that
 field observe the same updates, including after a nested call. Host-backed
 atomic storage needs a host operation that preserves atomicity.
 
+A selected component can return a reference into a borrowed argument, either
+directly or in a record of references. On return, the interpreter checks which
+input and field each descriptor names. It establishes the borrow from the
+corresponding caller storage before closing the component. Releasing an atomic
+lock through that reference updates the original lock.
+
 `poll_host_computation` returns `HostComputationPending` when a synchronous
 host operation needs executor work before it can return. The invocation, its
 prepared arguments and borrowed storage stay live; polling neither repeats

@@ -23,6 +23,36 @@ impl TerminalExecution<'_> {
             .map(|(path, _, _)| path)
     }
 
+    pub(super) fn component_result_path(
+        &self,
+        child: &TerminalExecution<'_>,
+        source: StructuralTypeId,
+        destination: StructuralTypeId,
+        path: &[terminal_psi::StructuralPathSegment],
+    ) -> Result<(Vec<terminal_psi::StructuralPathSegment>, StructuralTypeId), TerminalInterpretError>
+    {
+        let mapping = ComponentContentsMapping {
+            source_types: child.structural_types(),
+            source_identities: &child.program.catalogs.identities,
+            destination_types: self.structural_types(),
+            destination_identities: &self.program.catalogs.identities,
+        };
+        let (path, _) = terminal_semantics::canonical_static_projection(
+            child.structural_types().values(),
+            source,
+            path,
+        )
+        .ok_or(malformed())?;
+        let (path, _, leaf) = mapping.rehome_path(source, destination, &path)?;
+        let storage = terminal_semantics::canonical_structural_storage_path(
+            self.structural_types().values(),
+            destination,
+            &path,
+        )
+        .ok_or(malformed())?;
+        Ok((storage, leaf))
+    }
+
     fn component_contents_mapping<'source, 'destination>(
         &'source self,
         provider: &'destination TerminalProgram<'_>,

@@ -11,6 +11,7 @@ pub(crate) mod boundary_calls;
 pub(crate) mod component_calls;
 pub(crate) mod component_contents;
 pub(crate) mod component_empty_arguments;
+mod component_references;
 pub(crate) mod component_scalar_arguments;
 pub(crate) mod frames;
 #[cfg(test)]
