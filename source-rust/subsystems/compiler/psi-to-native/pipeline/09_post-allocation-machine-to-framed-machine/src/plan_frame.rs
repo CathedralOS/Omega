@@ -41,13 +41,17 @@
 pub struct FrameRecipeOrigin(());
 
 mod assembly_returns;
+#[path = "origins/boundary_settlements/boundary_settlements.rs"]
 mod boundary_settlements;
+#[path = "origins/call_origins/call_origins.rs"]
 mod call_origins;
 #[path = "foreign_call_plans/foreign_call_plans.rs"]
 mod foreign_call_plans;
 #[path = "frame_layout/frame_layout.rs"]
 mod frame_layout;
+#[path = "frame_protocol/frame_protocol.rs"]
 mod frame_protocol;
+#[path = "origins/image_origins.rs"]
 mod image_origins;
 mod instruction_roster;
 #[path = "internal_call_plans/internal_call_plans.rs"]

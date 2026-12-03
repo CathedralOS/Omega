@@ -244,6 +244,7 @@ impl<'a> super::super::Storage<'a> {
                 argument
                     .from
                     .as_ref()
+                    .and_then(terminal_semantics::descriptor_results::DescriptorContentsQuery::exact_location)
                     .is_some_and(|slot| slot.root == place.root && slot.path == before)
                     && self.borrows_stored_input_through(references, argument, loan)
                     && matches!(&argument.lineage, LoanRegion::Storage(target)
@@ -290,9 +291,13 @@ impl<'a> super::super::Storage<'a> {
         let terminal_psi::Terminator::ReturnStructural { source, .. } = terminator else {
             return false;
         };
-        let (Some(carrier), LoanRegion::Storage(lent), LoanRegion::Storage(cleaned)) =
-            (&loan.from, &loan.lineage, &effects.cleaned)
-        else {
+        let (Some(carrier), LoanRegion::Storage(lent), LoanRegion::Storage(cleaned)) = (
+            loan.from.as_ref().and_then(
+                terminal_semantics::descriptor_results::DescriptorContentsQuery::exact_location,
+            ),
+            &loan.lineage,
+            &effects.cleaned,
+        ) else {
             return false;
         };
         let (Some(lent), Some(cleaned)) = (lent.single_place(), cleaned.single_place()) else {
@@ -751,7 +756,7 @@ impl<'a> super::super::Storage<'a> {
                     if let Some(descriptor) = from {
                         // Forwarding checks every input permission; it does not
                         // select one immediate parent for a new loan.
-                        terminal_semantics::borrowed_loan_sources(
+                        terminal_semantics::borrowed_contents_loan_sources(
                             self.module,
                             self.lowered,
                             references,

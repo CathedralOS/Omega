@@ -56,14 +56,19 @@
 mod calling_policy_plans;
 mod execution;
 mod folded_entry;
+#[path = "native_bindings/mod.rs"]
 mod native_bindings;
 #[path = "native_execution/native_execution.rs"]
 mod native_execution;
+#[path = "providers/package_review.rs"]
 mod package_review;
 #[path = "program_entry/program_entry.rs"]
 mod program_entry;
+#[path = "providers/provider_execution_inputs.rs"]
 mod provider_execution_inputs;
+#[path = "providers/provider_rows.rs"]
 mod provider_rows;
+#[path = "providers/provider_selection.rs"]
 mod provider_selection;
 #[path = "published_application/published_application.rs"]
 mod published_application;

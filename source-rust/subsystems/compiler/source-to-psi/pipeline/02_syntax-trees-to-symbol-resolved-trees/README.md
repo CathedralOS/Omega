@@ -1,6 +1,6 @@
 # Resolving names in parsed Omega source
 
-Start at [lib.rs](src/lib.rs) (`resolve`) and [resolver.rs](src/resolver.rs). A spelling such as `kit::pick` becomes a reference to a specific declaration. The source compiler can index declarations now and request a machine's implementation later.
+Start at [resolve.rs](resolve.rs). Its `resolve` entry accepts requests to index declarations, complete entry files, or extend a previously resolved forest. A spelling such as `kit::pick` becomes a reference to a specific declaration. The source compiler can index declarations now and request a machine's implementation later.
 
 Each dependent arrow declares a local symbol whose scope is its codomain. Mathematical application arguments and result types see the symbols bound earlier in their telescope.
 

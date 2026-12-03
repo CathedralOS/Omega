@@ -10,7 +10,7 @@ resolution and typing loop for deferred bodies. [Source driver](../driver/driver
 | Operation | Input and output |
 | --- | --- |
 | [Lex and parse one file](../driver/parse_source_batch/parse_source_batch.rs) | The [lexer](00_source-files-to-tokens/src/lexer.rs) produces tokens. The [parser](01_tokens-to-syntax-trees/src/parser.rs) consumes that file's tokens and returns a syntax page before the worker reuses its scratch space. |
-| [Resolve names](02_syntax-trees-to-symbol-resolved-trees/src/resolver.rs) | Syntax pages become source-owned [resolved trees](../representations/symbol-resolved-trees/symbol_resolved_trees.rs). |
+| [Resolve names](02_syntax-trees-to-symbol-resolved-trees/resolve.rs) | Syntax pages become source-owned [resolved trees](../representations/symbol-resolved-trees/symbol_resolved_trees.rs). |
 | [Type declarations and bodies](03_symbol-resolved-trees-to-typed-trees/src/lowerer/lowerer.rs) | The resolved program becomes [typed source](../representations/typed-trees/typed_trees.rs). |
 | [Prepare typed source](04_typed-trees-to-prepared-typed-trees/src/preparation.rs) | After [compile-time evaluation](../compile_time_invocations/compile_time_invocations.rs), the ordered passes produce the prepared trees that stage 05 accepts. |
 | [Lower to Terminal](05_prepared-typed-trees-to-lowered-program/src/compilation/compilation.rs) | Typed source becomes the [complete checker input](../representations/lowered-program/lowered_program.rs), including demanded generic bodies and witnesses. |
@@ -716,7 +716,7 @@ also inspected with `--machine combat::damage`), `qualified_constant_indices`,
 `comparison_machine_indices`, `boolean_equality_indices` and
 `aggregate_machine_indices`.
 
-[Resolution](02_syntax-trees-to-symbol-resolved-trees/src/resolver.rs) owns declaration
+[Resolution](02_syntax-trees-to-symbol-resolved-trees/resolve.rs) owns declaration
 identity and exact lexical lookup, not type compatibility, borrow legality,
 proof discharge or runtime support. Its private
 [generic-data normalization](02_syntax-trees-to-symbol-resolved-trees/src/declarations/generic_data/generic_data.rs)

@@ -363,7 +363,7 @@ machine OmegaScalarCompiler::check_data_lifetimes(@mutable self, source: @[u8]) 
         }
     }
     machine direct_type(index: i32, owner: OmegaDataSyntax, offset: i32) {
-        transition self.check_field_lifetimes(source, owner, self.parser.data_fields[owner.first_field + offset].type_reference) {
+        transition self.check_type_lifetimes(source, owner.first_lifetime, owner.lifetime_count, self.parser.data_fields[owner.first_field + offset].type_reference) {
             1 -> direct(index, owner, offset + 1)
             _ -> return 0
         }
@@ -381,15 +381,15 @@ machine OmegaScalarCompiler::check_data_lifetimes(@mutable self, source: @[u8]) 
         }
     }
     machine payload_type(index: i32, owner: OmegaDataSyntax, offset: i32, row: OmegaDataCaseSyntax, field: i32) {
-        transition self.check_field_lifetimes(source, owner, self.parser.data_payload_fields[row.first_payload_field + field].type_reference) {
+        transition self.check_type_lifetimes(source, owner.first_lifetime, owner.lifetime_count, self.parser.data_payload_fields[row.first_payload_field + field].type_reference) {
             1 -> payload(index, owner, offset, row, field + 1)
             _ -> return 0
         }
     }
 }
 
-machine OmegaScalarCompiler::check_field_lifetimes(
-    @mutable self, source: @[u8], owner: OmegaDataSyntax, type_index: i32
+machine OmegaScalarCompiler::check_type_lifetimes(
+    @mutable self, source: @[u8], first: i32, count: i32, type_index: i32
 ) -> i32 {
     transition true { true -> visit(self.parser.type_references[type_index]) }
     machine visit(row: OmegaTypeReferenceSyntax) {
@@ -413,7 +413,7 @@ machine OmegaScalarCompiler::check_field_lifetimes(
         }
     }
     machine reference_name(row: OmegaTypeReferenceSyntax) {
-        transition self.field_lifetime_bound(source, owner, row.payload3, row.payload4) {
+        transition self.lifetime_in_scope(source, first, count, row.payload3, row.payload4) {
             1 -> inner(row)
             _ -> return 0
         }
@@ -425,7 +425,7 @@ machine OmegaScalarCompiler::check_field_lifetimes(
         }
     }
     machine argument(row: OmegaTypeReferenceSyntax, offset: i32, name: OmegaRelativeSpan) {
-        transition self.field_lifetime_bound(source, owner, name.start, name.end) {
+        transition self.lifetime_in_scope(source, first, count, name.start, name.end) {
             1 -> arguments(row, offset + 1)
             _ -> return 0
         }
@@ -458,13 +458,13 @@ machine OmegaScalarCompiler::check_field_lifetimes(
     machine unsupported(coordinate: i32) { self.record_incomplete(4, coordinate); return 0; }
 }
 
-machine OmegaScalarCompiler::field_lifetime_bound(
-    @mutable self, source: @[u8], owner: OmegaDataSyntax, start: i32, end: i32
+machine OmegaScalarCompiler::lifetime_in_scope(
+    @mutable self, source: @[u8], first: i32, count: i32, start: i32, end: i32
 ) -> i32 {
     transition true { true -> binder(0) }
     machine binder(offset: i32) {
-        transition offset < owner.lifetime_count {
-            true -> compare(offset, self.parser.members[owner.first_lifetime + offset])
+        transition offset < count {
+            true -> compare(offset, self.parser.members[first + offset])
             _ -> invalid()
         }
     }
@@ -475,4 +475,26 @@ machine OmegaScalarCompiler::field_lifetime_bound(
         }
     }
     machine invalid() { self.record_reject(-1, 4, start); return 0; }
+}
+
+machine OmegaScalarCompiler::check_requirement_lifetimes(@mutable self, source: @[u8], req: OmegaBoundaryRequirementSyntax) -> i32 {
+    transition true { true -> parameter(0) }
+    machine parameter(offset: i32) {
+        transition offset < req.parameter_count {
+            true -> check(offset, self.parser.machine_parameters[req.first_parameter + offset])
+            _ -> result()
+        }
+    }
+    machine check(offset: i32, row: OmegaMachineParameterSyntax) {
+        transition self.check_type_lifetimes(source, req.first_lifetime, req.lifetime_count, row.type_reference) {
+            1 -> parameter(offset + 1)
+            _ -> return 0
+        }
+    }
+    machine result() {
+        transition req.has_return_type {
+            1 -> return self.check_type_lifetimes(source, req.first_lifetime, req.lifetime_count, req.return_type)
+            _ -> return 1
+        }
+    }
 }

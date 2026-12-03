@@ -1,3 +1,4 @@
+use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
 use {omega}/language/core/numeric_conversion.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
@@ -13,13 +14,13 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 domain [u8]::Utf8
 requires
-    valid_utf8(self);
+    |bytes|::valid_utf8(@self[..]);
 domain [u8; 11]::Utf8
 requires
-    valid_utf8(self);
+    |bytes|::valid_utf8(@self[..]);
 domain [u8; 3]::Utf8
 requires
-    valid_utf8(self);
+    |bytes|::valid_utf8(@self[..]);
 
 data Main {
     text: [u8; 11] in Utf8;
@@ -33,65 +34,76 @@ data Main {
     pause: [u8; 256];
 }
 
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
     |console|::Console::write_line("substring_search: naive search finds cad inside abracadabra");
-    main.text = "abracadabra";
-    main.pat = "cad";
-    main.i = 0;
-    main.found = 0 - 1;
+    main.text = "abracadabra" as +Utf8;
+    main.pat = "cad" as +Utf8;
+    main.i = 0 as + |numeric_policy|::Wrapping;
+    main.found = (0 - 1) as + |numeric_policy|::Wrapping;
     transition { _ -> blocks? outer(main) }
 
-    machine outer(main: @mutable Main) blocks? {
-        transition main.found < 0 {
+    machine outer(main: @mutable Main) terminates? blocks? crashes? Trap {
+        transition (main.found as - |numeric_policy|::Wrapping) < 0 {
             true -> blocks? outer_pos(main),
             false -> blocks? done(main)
         }
     }
-    machine outer_pos(main: @mutable Main) blocks? {
-        transition main.i < main.text.length {
+    machine outer_pos(main: @mutable Main) terminates? blocks? crashes? Trap {
+        transition (main.i as - |numeric_policy|::Wrapping) < main.text.length {
             true -> blocks? start_inner(main),
             false -> blocks? done(main)
         }
     }
-    machine start_inner(main: @mutable Main) blocks? {
-        main.j = 0;
+    machine start_inner(main: @mutable Main) terminates? blocks? crashes? Trap {
+        main.j = 0 as + |numeric_policy|::Wrapping;
         main.k = main.i;
         transition { _ -> blocks? inner(main) }
     }
-    machine inner(main: @mutable Main) blocks? {
-        transition main.j < main.pat.length {
+    machine inner(main: @mutable Main) terminates? blocks? crashes? Trap {
+        transition (main.j as - |numeric_policy|::Wrapping) < main.pat.length {
             true -> blocks? check_bound(main),
             false -> blocks? matched(main)
         }
     }
-    machine check_bound(main: @mutable Main) blocks? {
-        transition main.k < main.text.length {
+    machine check_bound(main: @mutable Main) terminates? blocks? crashes? Trap {
+        transition (main.k as - |numeric_policy|::Wrapping) < main.text.length {
             true -> blocks? compare(main),
             false -> blocks? mismatch(main)
         }
     }
-    machine compare(main: @mutable Main) blocks? {
-        main.tb = main.text[main.k] as u8 + |numeric_policy|::Wrapping;
-        main.pb = main.pat[main.j] as u8 + |numeric_policy|::Wrapping;
-        transition main.tb == main.pb {
+    machine compare(main: @mutable Main) terminates? blocks? crashes? Trap {
+        let k: u32 = main.k as - |numeric_policy|::Wrapping;
+        let j: u32 = main.j as - |numeric_policy|::Wrapping;
+        transition k < main.text.length && j < main.pat.length {
+            true -> blocks? compare_in_bounds(main, k, j),
+            _ -> blocks? mismatch(main)
+        }
+    }
+    machine compare_in_bounds(main: @mutable Main, k: u32, j: u32)
+    requires k < main.text.length && j < main.pat.length
+    terminates? blocks? crashes? Trap
+    {
+        main.tb = (main.text as -Utf8)[k] as u8 + |numeric_policy|::Wrapping;
+        main.pb = (main.pat as -Utf8)[j] as u8 + |numeric_policy|::Wrapping;
+        transition (main.tb as - |numeric_policy|::Wrapping) == (main.pb as - |numeric_policy|::Wrapping) {
             true -> blocks? adv_inner(main),
             false -> blocks? mismatch(main)
         }
     }
-    machine adv_inner(main: @mutable Main) blocks? {
+    machine adv_inner(main: @mutable Main) terminates? blocks? crashes? Trap {
         main.k = main.k + 1;
         main.j = main.j + 1;
         transition { _ -> blocks? inner(main) }
     }
-    machine matched(main: @mutable Main) blocks? {
+    machine matched(main: @mutable Main) terminates? blocks? crashes? Trap {
         main.found = |numeric_conversion|::narrow_u32_to_i32_trapping(main.i as - |numeric_policy|::Wrapping) as i32 + |numeric_policy|::Wrapping;
         transition { _ -> blocks? done(main) }
     }
-    machine mismatch(main: @mutable Main) blocks? {
+    machine mismatch(main: @mutable Main) terminates? blocks? crashes? Trap {
         main.i = main.i + 1;
         transition { _ -> blocks? outer(main) }
     }
-    machine done(main: @mutable Main) blocks? {
+    machine done(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("result: the match index, 4 for cad in abracadabra (the exit code)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -100,7 +112,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

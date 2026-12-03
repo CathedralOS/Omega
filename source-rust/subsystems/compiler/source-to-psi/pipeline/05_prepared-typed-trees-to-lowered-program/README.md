@@ -64,7 +64,7 @@ declared universe levels, carrier types and erased value. Executable machines
 still require an available value for a dispatch.
 
 Data that contains itself by value has no storage, so a machine over it never
-runs. Such declarations take a second route: [mathematics.rs](src/mathematics.rs)
+runs. Such declarations take a second route: [mathematics.rs](src/compilation/mathematics.rs)
 reads them with the same reader, in a reader of its own so none of them is
 lowered, and [read/typing/signature/signature.rs](src/read/typing/signature/signature.rs) turns what was read
 into the compilation's
@@ -111,7 +111,7 @@ what the body has cited. A mathematical machine may be generic over other
 machines (`cauchy_at<machine Sequence, machine Modulus>`). Nothing
 instantiates it: it is read once, each machine parameter becomes one more
 formal of the definition or law, of that machine's function type, and a call
-of the parameter is an application of that formal (`read/typing/templates.rs`). Its
+of the parameter is an application of that formal (`read/typing/generics/templates.rs`). Its
 body is not lowered. A body of `let`s, citations and one value is read with
 the machine's contract, through the clause reader, each `let` standing for
 its value; any other body is refused. A clause that calls a machine with a
@@ -125,7 +125,7 @@ premises are then owed at those machines. A generic machine whose body
 dispatches is lowered instead, with every machine declared inside it: a call
 of a machine parameter, or of a generic machine at some machines, is an
 `ExpressionKind::Applied` the signature reader applies to the parameter's
-variable or to the passed definitions (`read/typing/templates.rs`,
+variable or to the passed definitions (`read/typing/generics/templates.rs`,
 `mathematical_application`). So is a generic machine that states nothing,
 which a law reads in place, and any other generic body the clause reader
 cannot read as terms. A generic machine's machine parameters are arguments
@@ -372,7 +372,7 @@ and the conformance witnesses through [elaboration/elaboration.rs](src/elaborati
 `terminal-check-tables`; the mapping back to source records and Build
 operands stays in the driver's publication envelope.
 [read/read.rs](src/read/read.rs) resolves a
-machine's typed trees into the closed body of [body.rs](src/body.rs);
+machine's typed trees into the closed body of [body.rs](src/body/body.rs);
 [body/outcome.rs](src/body/outcome.rs) then works out, callees first, whether each
 machine can complete normally and which crash routes it publishes;
 [lower.rs](src/lower/lower.rs) turns each body into blocks, values, operations,

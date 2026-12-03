@@ -371,8 +371,17 @@ data OmegaTraitParentSyntax {
     argument_count: i32;
 }
 
-// Inline provider members use ordinary machine syntax under the exact
-// declaring implementation. They never enter the free machine namespace.
+// Every binding owns one member name in the parser path table. Inline bodies
+// keep their declaration identity. A selection names an existing realization.
+data OmegaImplementationBinding {
+    slot: i32;
+    realization: OmegaMemberRealization;
+}
+data OmegaMemberRealization {
+    case Inline(machine_index: i32);
+    case Selected(owner: OmegaRelativeSpan, target: OmegaRelativeSpan);
+}
+
 data OmegaImplementationSyntax {
     name: OmegaRelativeSpan;
     trait_name: OmegaRelativeSpan;
@@ -383,8 +392,16 @@ data OmegaImplementationSyntax {
     end: i32;
 }
 
+data OmegaLifetimeListOwner {
+    case DataDeclaration;
+    case BoundaryRequirement;
+    case TypeApplication;
+}
+
 data OmegaBoundaryRequirementSyntax {
     name: OmegaRelativeSpan;
+    first_lifetime: i32;
+    lifetime_count: i32;
     first_parameter: i32;
     parameter_count: i32;
     first_predicate: i32;
@@ -400,6 +417,7 @@ data OmegaBoundaryRequirementSyntax {
 data OmegaDataMultiplicity {
     case Affine;
     case Unrestricted;
+    case Linear;
 }
 
 data OmegaDataMemberKind {
@@ -509,6 +527,7 @@ data OmegaDataSyntax {
     first_case: i32;
     case_count: i32;
     multiplicity: OmegaDataMultiplicity;
+    is_opaque: i32;
     is_public: i32;
     start: i32;
     end: i32;
@@ -1243,8 +1262,12 @@ data OmegaParser {
     boundary_requirement_count: i32;
     in_trait: i32;
     implementations: [OmegaImplementationSyntax; 4096];
-    // Every owned machine consumes a state row. Inline implementation
-    // members form a contiguous range. A boundary root names one ordinal.
+    implementation_bindings: [OmegaImplementationBinding; 16384];
+    implementation_binding_count: i32;
+    pending_binding_owner: OmegaRelativeSpan;
+    pending_binding_slot: i32;
+    pending_binding_target: OmegaRelativeSpan;
+    // Every owned machine consumes a state row. A boundary root names one ordinal.
     owned_machines: [OmegaMachineSyntax; 4096];
     owned_machine_count: i32;
     boundary_machines: [i32; 4096];
@@ -1355,11 +1378,11 @@ data OmegaParser {
     item_start: i32;
     first_member: i32;
     first_data_lifetime: i32;
-    data_first_lifetime: i32;
-    data_lifetime_count: i32;
+    binder_first: i32;
+    binder_count: i32;
     type_first_lifetime: i32;
     type_lifetime_count: i32;
-    lifetime_list_is_declaration: i32;
+    lifetime_list_owner: OmegaLifetimeListOwner;
     data_name_start: i32;
     data_name_end: i32;
     data_first_member: i32;
@@ -1370,6 +1393,7 @@ data OmegaParser {
     requirement_owner: OmegaRequirementOwner;
     predicate_direction: OmegaPredicateDirection;
     data_is_public: i32;
+    data_is_opaque: i32;
     data_multiplicity: OmegaDataMultiplicity;
     type_subject_start: i32;
     type_subject_name_start: i32;
