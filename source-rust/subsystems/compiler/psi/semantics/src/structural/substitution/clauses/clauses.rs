@@ -249,11 +249,11 @@ pub trait ClauseBindings {
 pub fn substitute_callback_ensures(
     clauses: &[Proposition],
     scalars: &[ScalarTerm],
-    places: &[semantic_vocabulary::StructuralCaseSubject],
+    places: &[semantic_vocabulary::ProjectedClauseInput],
 ) -> Result<Vec<Proposition>, &'static str> {
     struct CallbackRelationBindings<'a> {
         scalars: &'a [ScalarTerm],
-        places: &'a [semantic_vocabulary::StructuralCaseSubject],
+        places: &'a [semantic_vocabulary::ProjectedClauseInput],
     }
     impl ClauseBindings for CallbackRelationBindings<'_> {
         type Error = &'static str;
@@ -262,10 +262,10 @@ pub fn substitute_callback_ensures(
                 .places
                 .get(root.get().saturating_sub(1) as usize)
                 .ok_or("callback result relation structural subject out of range")?;
-            if !subject.path().is_empty() {
+            if !subject.path.is_empty() {
                 return Err("callback result relation nested structural subject");
             }
-            Ok(subject.root())
+            Ok(subject.root)
         }
         fn identity_input(
             &mut self,
@@ -275,6 +275,9 @@ pub fn substitute_callback_ensures(
                 .places
                 .get(subject.root().get().saturating_sub(1) as usize)
                 .ok_or("callback result relation structural subject out of range")?;
+            let actual = actual
+                .static_subject()
+                .ok_or("callback result relation needs a statically selected structural subject")?;
             let mut path = actual.path().to_vec();
             path.extend_from_slice(subject.path());
             Ok(semantic_vocabulary::StructuralCaseSubject::new(
@@ -338,22 +341,14 @@ pub fn substitute_callback_ensures(
             path: &[ScalarReadProjection],
             ty: ScalarType,
         ) -> Result<ScalarTerm, Self::Error> {
-            let actual = self.identity_input(&semantic_vocabulary::StructuralCaseSubject::new(
-                root,
-                Vec::new(),
-            ))?;
-            let mut combined: Vec<ScalarReadProjection> = actual
-                .path()
-                .iter()
-                .copied()
-                .map(|step| match step {
-                    CanonicalStructuralPathSegment::Referent => ScalarReadProjection::Referent,
-                    other => ScalarReadProjection::Static(other),
-                })
-                .collect();
+            let actual = self
+                .places
+                .get(root.get().saturating_sub(1) as usize)
+                .ok_or("callback result relation structural subject out of range")?;
+            let mut combined = actual.path.clone();
             combined.extend_from_slice(path);
             Ok(ScalarTerm::StructuralRead {
-                root: actual.root(),
+                root: actual.root,
                 path: combined,
                 scalar_type: ty,
             })

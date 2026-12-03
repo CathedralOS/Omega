@@ -728,7 +728,7 @@ mod sufficient_goal_tests {
         let substituted = substitute_callback_ensures(
             &clauses,
             std::slice::from_ref(&result_actual),
-            &[actual_place],
+            &[actual_place.into()],
         )
         .unwrap();
 

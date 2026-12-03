@@ -1,8 +1,8 @@
 //! Typed values on either side of a source Identity. Applications refer to
 //! the selected declaration and, for a requirement, its supplying record.
 use crate::{
-    FloatMeaningClauseValue, IeeeFloatFormat, ScalarTerm, ScalarType, StructuralCaseSubject,
-    StructuralTypeId,
+    FloatMeaningClauseValue, IeeeFloatFormat, PlaceId, ScalarReadProjection, ScalarTerm,
+    ScalarType, StructuralCaseSubject, StructuralTypeId,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
@@ -36,6 +36,34 @@ impl ClauseDeclaration {
         identity.string(requirement);
         identity.string(realization);
         Self::Selected(identity.finish())
+    }
+}
+
+/// A structural argument in the caller's coordinates. An index is a term in
+/// that caller, so forwarding the borrow must preserve both root and selector.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
+pub struct ProjectedClauseInput {
+    pub root: PlaceId,
+    pub path: Vec<ScalarReadProjection>,
+}
+
+impl ProjectedClauseInput {
+    pub fn static_subject(&self) -> Option<StructuralCaseSubject> {
+        let path = self
+            .path
+            .iter()
+            .map(ScalarReadProjection::static_segment)
+            .collect::<Option<_>>()?;
+        Some(StructuralCaseSubject::new(self.root, path))
+    }
+}
+
+impl From<StructuralCaseSubject> for ProjectedClauseInput {
+    fn from(subject: StructuralCaseSubject) -> Self {
+        Self {
+            root: subject.root(),
+            path: subject.path().iter().copied().map(Into::into).collect(),
+        }
     }
 }
 

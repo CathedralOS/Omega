@@ -430,12 +430,6 @@ pub(in crate::read) fn static_read_path(
     path: &[ScalarReadProjection],
 ) -> Option<Vec<CanonicalStructuralPathSegment>> {
     path.iter()
-        .map(|step| match step {
-            ScalarReadProjection::Referent => Some(CanonicalStructuralPathSegment::Referent),
-            ScalarReadProjection::Static(segment) => Some(*segment),
-            ScalarReadProjection::Index(_)
-            | ScalarReadProjection::Extent
-            | ScalarReadProjection::Alignment => None,
-        })
+        .map(ScalarReadProjection::static_segment)
         .collect()
 }

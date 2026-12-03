@@ -504,6 +504,28 @@ impl Program<'_> {
         crate::read::Slot,
         (PlaceId, Vec<CanonicalStructuralPathSegment>),
     )> {
+        let (slot, (root, projections)) =
+            self.shared_borrowed_clause_projection(id, scope, symbol, formal_type, argument)?;
+        let path = crate::read::contracts::static_read_path(&projections).ok_or_else(|| {
+            refuse_at(
+                id,
+                Unserved::Contract("dynamic selection used as a static structural subject"),
+            )
+        })?;
+        Ok((slot, (root, path)))
+    }
+
+    pub(in crate::read) fn shared_borrowed_clause_projection(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        symbol: symbols::SymbolHandle,
+        formal_type: ValueType,
+        argument: crate::source_state::expression::ExpressionHandle,
+    ) -> Checked<(
+        crate::read::Slot,
+        (PlaceId, Vec<semantic_vocabulary::ScalarReadProjection>),
+    )> {
         use crate::source_state::expression::ExpressionNode;
         let unserved = |what| refuse_at(id, Unserved::Contract(what));
         let typed = self.typed;
@@ -577,7 +599,7 @@ impl Program<'_> {
                 unserved("borrowed slice argument in a clause call requires a whole shared view")
             })?;
             let Some((actual_root, actual_path, actual_type)) =
-                self.projected(id, scope, subject)?
+                self.read_projection(id, scope, subject, None)?
             else {
                 return Err(unserved(
                     "borrowed argument in a clause call must name a formal or domain subject",
@@ -678,7 +700,7 @@ impl Program<'_> {
             ));
         }
         let Some((actual_root, actual_path, actual_type)) =
-            self.projected(id, scope, borrow.target)?
+            self.read_projection(id, scope, borrow.target, None)?
         else {
             return Err(unserved(
                 "borrowed argument in a clause call must name a formal or domain subject",
