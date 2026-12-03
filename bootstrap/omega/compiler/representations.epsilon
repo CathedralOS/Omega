@@ -786,6 +786,12 @@ data OmegaTransitionStatementSyntax {
     end: i32;
 }
 
+data OmegaIntegerPolicy {
+    case Wrapping;
+    case Saturating;
+    case Trapping;
+}
+
 data OmegaExpressionKind {
     case Path;
     case Boolean;
@@ -793,6 +799,7 @@ data OmegaExpressionKind {
     case String;
     case StructLiteral;
     case Binary;
+    case PolicyBinary(rule: OmegaIntegerPolicy);
     case Indexed;
     case Range;
     case Call;

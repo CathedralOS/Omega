@@ -21,6 +21,7 @@ data OmegaCheckedValueKind {
     case WidthBoundArithmetic;
     case TrappingArithmetic;
     case WrappingArithmetic;
+    case WrappingPrimitive;
     case NullaryCase;
     case CaseLiteral;
     case ProjectedRead;
@@ -1514,6 +1515,7 @@ machine OmegaScalarCompiler::expression_type(
         OmegaExpressionKind::StructLiteral -> literal(self.parser.struct_literals[row.payload0])
         OmegaExpressionKind::Path -> path(row)
         OmegaExpressionKind::Call -> call(self.parser.call_expressions[row.payload0])
+        OmegaExpressionKind::PolicyBinary{rule} -> arithmetic(self.parser.binary_expressions[row.payload0])
         OmegaExpressionKind::Binary -> binary(self.parser.binary_expressions[row.payload0])
         OmegaExpressionKind::Unary -> unary(self.parser.unary_expressions[row.payload0])
         OmegaExpressionKind::Cast -> cast(self.parser.cast_expressions[row.payload0])
@@ -1782,6 +1784,8 @@ machine OmegaScalarCompiler::check_value(
         OmegaExpressionKind::Call -> call(self.parser.call_expressions[row.payload0])
         OmegaExpressionKind::Integer -> integer(row)
         OmegaExpressionKind::Boolean -> boolean(row)
+        OmegaExpressionKind::PolicyBinary{rule} -> return self.check_policy_operator(source, owner, state_index, before,
+            expression, expected, rule, self.parser.binary_expressions[row.payload0])
         OmegaExpressionKind::Binary -> binary(self.parser.binary_expressions[row.payload0])
         OmegaExpressionKind::Unary -> unary(self.parser.unary_expressions[row.payload0])
         OmegaExpressionKind::Cast -> cast(self.parser.cast_expressions[row.payload0])
@@ -3303,6 +3307,8 @@ machine OmegaScalarCompiler::emit_value(@mutable self, expression: i32) -> i32 {
         OmegaCheckedValueKind::ExactWordArithmetic -> word(self.parser.binary_expressions[self.parser.expressions[expression].payload0])
         OmegaCheckedValueKind::WidthBoundArithmetic -> word(self.parser.binary_expressions[self.parser.expressions[expression].payload0])
         OmegaCheckedValueKind::WrappingArithmetic -> word(self.parser.binary_expressions[self.parser.expressions[expression].payload0])
+        OmegaCheckedValueKind::WrappingPrimitive -> return self.emit_wrapping_primitive(expression,
+            self.parser.binary_expressions[self.parser.expressions[expression].payload0])
         OmegaCheckedValueKind::ExactAddition -> addition(self.parser.binary_expressions[self.value_payloads[expression]])
         OmegaCheckedValueKind::TrappingArithmetic -> return self.emit_trapping_arithmetic(expression,
             self.parser.binary_expressions[self.value_payloads[expression]])
