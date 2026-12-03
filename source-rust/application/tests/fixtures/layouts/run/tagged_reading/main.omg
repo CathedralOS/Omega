@@ -1,8 +1,9 @@
 use {omega}/language/core/layout.omg;
 
-public data Reading {
-    #3 case Temperature(#1 degrees: i8);
+public data Reading [copy] {
+    // The policy enumerates by number; semantic matching follows declaration order.
     #9 case DeviceError(#1 code: u8);
+    #3 case Temperature(#1 degrees: i8);
 }
 
 public ReadingLayout satisfies |layout|::FixedLayout<Reading> {

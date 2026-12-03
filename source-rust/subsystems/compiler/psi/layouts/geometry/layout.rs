@@ -19,8 +19,8 @@ macro_rules! numbered_constructor {
 }
 
 mod geometry;
-pub mod tagged;
 pub mod packing;
+pub mod tagged;
 
 mod layout_reports;
 mod materialization_records;
@@ -333,6 +333,7 @@ mod private_callback_placements {
 }
 pub use geometry::{
     AggregateGeometryError, ConventionalSumGeometry, StorageGeometry, SumDiscriminantEncoding,
+    TagImageError,
 };
 pub use layout_reports::{
     CONVENTIONAL_RECORD_PATH_DEPTH_LIMIT, ConventionalNestedRecordSumOccurrenceLayoutReport,

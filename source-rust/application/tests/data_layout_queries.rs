@@ -59,6 +59,39 @@ fn layout_queries_observe_the_selected_c_layout_in_native_and_psi() {
 }
 
 #[test]
+fn tagged_layouts_refuse_colliding_values_and_simultaneously_live_fields() {
+    let source = include_str!("fixtures/layouts/run/tagged_reading/main.omg");
+    let build = include_str!("fixtures/layouts/run/tagged_reading/build.omg");
+    let inputs = [
+        ("value: 42", "value: 7", "layout cases share a tag value"),
+        (
+            "value: 42",
+            "value: 256",
+            "layout case value exceeds the tag width",
+        ),
+        (
+            "At { offset: 1 }",
+            "At { offset: 0 }",
+            "simultaneously live layout placements overlap",
+        ),
+        ("entry_count: 4", "entry_count: 3", "layout omits field key"),
+    ];
+    for (before, after, expected) in inputs {
+        let twin = source.replacen(before, after, 1);
+        assert_ne!(twin, source);
+        let project = project::stage(
+            "tagged-layout-negative",
+            &[("main.omg", &twin), ("build.omg", build)],
+        );
+        let (output, report) = check(project.path(), "build.omg");
+        assert!(
+            !output.status.success() && report.contains(expected),
+            "{report}"
+        );
+    }
+}
+
+#[test]
 fn a_layout_query_of_a_record_the_policy_cannot_lay_out_is_refused() {
     let project = fixture(
         "source-rust/application/tests/fixtures/layouts/fail/c_layout_unsupported_size_query",

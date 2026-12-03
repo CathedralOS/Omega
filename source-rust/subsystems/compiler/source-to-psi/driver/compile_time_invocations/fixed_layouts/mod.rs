@@ -10,8 +10,9 @@ use crate::source_state::references::{
     collect_type_symbol_dependencies,
 };
 use crate::source_state::{
-    PlanLaidGeometry, PlanLaidLayout, PlanLaidRealizations, PlanLaidRetiredFieldIdentity,
-    PlanLaidSchemaArgument, PlanLaidTargetLayout, TypedTrees,
+    FixedStoragePlan, PlanLaidGeometry, PlanLaidLayout, PlanLaidRealizations,
+    PlanLaidRetiredIdentity, PlanLaidSchemaArgument, PlanLaidSchemaCase, PlanLaidTargetLayout,
+    TypedTrees,
 };
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use symbols::SymbolHandle;
@@ -570,14 +571,21 @@ fn evaluate_application(
         accounting,
     )?;
     let returned = validation::returned_plan(&result.value)?;
-    if !schema.cases.is_empty() {
-        let _placement = tagged::placement(&schema, &returned)?;
-        return Err("checked tagged placements require a sum storage consumer".into());
-    }
+    let validated_layout = if schema.cases.is_empty() {
+        FixedStoragePlan::Record(validation::record_plan(
+            typed,
+            data,
+            &schema.fields,
+            returned,
+        )?)
+    } else {
+        FixedStoragePlan::Tagged(tagged::placement(&schema, &returned)?)
+    };
     let reflection::LayoutSchema {
-        fields, retired, ..
+        fields,
+        cases,
+        retired,
     } = schema;
-    let validated_layout = validation::record_plan(typed, data, &fields, returned)?;
     let data_symbol = data.symbol;
     let data_name = data.name.to_string();
     let geometry = PlanLaidGeometry {
@@ -593,10 +601,21 @@ fn evaluate_application(
         )?,
     };
     placements::validate(&geometry, &fields, facts)?;
-    let retired = retired
-        .into_iter()
-        .map(|identity| PlanLaidRetiredFieldIdentity { identity })
-        .collect::<Vec<_>>();
+    let mut case_rows = Vec::with_capacity(cases.len());
+    for case in cases {
+        case_rows.push(PlanLaidSchemaCase {
+            symbol: case.symbol,
+            key: case.key,
+            identity: case.identity,
+            ordinal: case.ordinal,
+            fields: typed.plan_laid_schema_fields.insert_many(case.fields),
+            retired: typed.plan_laid_retired_identities.insert_many(
+                case.retired
+                    .into_iter()
+                    .map(|identity| PlanLaidRetiredIdentity { identity }),
+            ),
+        });
+    }
     let field_symbols = fields
         .iter()
         .map(|field| field.schema_field)
@@ -604,9 +623,12 @@ fn evaluate_application(
     let schema_argument = PlanLaidSchemaArgument {
         abi_version: 4,
         fields: typed.plan_laid_schema_fields.insert_many(fields),
-        retired_field_identities: typed
-            .plan_laid_retired_field_identities
-            .insert_many(retired),
+        cases: typed.plan_laid_schema_cases.insert_many(case_rows),
+        retired_identities: typed.plan_laid_retired_identities.insert_many(
+            retired
+                .into_iter()
+                .map(|identity| PlanLaidRetiredIdentity { identity }),
+        ),
     };
     let target_layout = PlanLaidTargetLayout {
         schema_argument: Some(schema_argument),

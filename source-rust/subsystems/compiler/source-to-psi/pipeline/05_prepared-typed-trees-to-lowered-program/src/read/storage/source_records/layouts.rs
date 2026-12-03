@@ -27,6 +27,22 @@ impl Program<'_> {
         module: &mut TerminalModule,
     ) -> Checked<()> {
         let typed = self.typed;
+        for (_, source) in self.record_sources.iter() {
+            if let Some(application) = &source.application
+                && let Some(plan) = typed.plan_laid_layout_for_type(application.reference)
+                && plan.geometries(typed).any(|geometry| {
+                    matches!(
+                        &geometry.validated_layout,
+                        crate::source_state::FixedStoragePlan::Tagged(_)
+                    )
+                })
+            {
+                return Err(unavailable(
+                    machine,
+                    "runtime tagged layout requires the selected case and payload placements",
+                ));
+            }
+        }
         if typed.plan_laid_layouts.is_empty()
             && !self
                 .records
@@ -347,7 +363,10 @@ fn target_geometry(
         )?);
         reports.push(NativeLayoutRealization {
             target: Some(input.clone()),
-            report: member.geometry.native_layout_report(),
+            report: member
+                .geometry
+                .native_layout_report()
+                .map_err(|reason| unavailable(machine, reason))?,
         });
     }
     Ok(TargetGeometry {
@@ -409,12 +428,14 @@ fn realization(
         .span(schema.fields)
         .ok_or_else(|| malformed(machine, "layout schema fields are unavailable"))?;
     let retired = typed
-        .plan_laid_retired_field_identities
-        .span(schema.retired_field_identities)
+        .plan_laid_retired_identities
+        .span(schema.retired_identities)
         .ok_or_else(|| malformed(machine, "layout retired identities are unavailable"))?;
     let offsets = member
         .geometry
         .validated_layout
+        .record()
+        .map_err(|reason| unavailable(machine, reason))?
         .offsets
         .as_ref()
         .ok_or_else(|| unavailable(machine, "layout has no complete fixed field placements"))?;
@@ -505,9 +526,16 @@ fn realization(
             byte_size: member
                 .geometry
                 .validated_layout
+                .record()
+                .map_err(|reason| unavailable(machine, reason))?
                 .size
                 .ok_or_else(|| unavailable(machine, "layout has no fixed complete extent"))?,
-            byte_alignment: member.geometry.validated_layout.align,
+            byte_alignment: member
+                .geometry
+                .validated_layout
+                .record()
+                .map_err(|reason| unavailable(machine, reason))?
+                .align,
         },
         fields: placements,
     })

@@ -661,13 +661,13 @@ fn encode_exported_constant(
     let size = target_layout
         .geometry
         .validated_layout
-        .size
+        .extent()
         .ok_or_else(|| {
             refuse(format!(
                 "native export constant `{declaration_path}` has a dynamic layout size; exported shared-library data requires a fixed size"
             ))
         })?;
-    let byte_len = usize::try_from(size).map_err(|_| {
+    let byte_len = usize::try_from(size.byte_size).map_err(|_| {
         refuse(format!(
             "native export constant `{declaration_path}` size overflows host address space"
         ))
@@ -677,7 +677,7 @@ fn encode_exported_constant(
             "native export constant `{declaration_path}` has zero size and cannot be exported as a shared-library data symbol"
         )));
     }
-    let align = target_layout.geometry.validated_layout.align.max(1);
+    let align = size.byte_alignment;
     let mut bytes = vec![0u8; byte_len];
     let mut relocations = Vec::new();
     let mut encoder = LayoutByteEncoder {
@@ -811,7 +811,10 @@ impl LayoutByteEncoder<'_> {
                     self.target_name
                 )
             })?;
-        let layout = &geometry.validated_layout;
+        if let typed_trees::FixedStoragePlan::Tagged(sum) = &geometry.validated_layout {
+            return self.encode_data(base_offset, data, value, depth, Some(sum));
+        }
+        let layout = geometry.validated_layout.record()?;
         let size = layout
             .size
             .ok_or("exported layout storage has no fixed extent")?;
@@ -1034,18 +1037,19 @@ impl LayoutByteEncoder<'_> {
                 if data.quotient.is_some() {
                     return Err("exported field needs its selected quotient representation".into());
                 }
-                self.encode_conventional_data(offset, data, value, depth + 1)
+                self.encode_data(offset, data, value, depth + 1, None)
             }
             _ => Err("exported field type has no fixed constant byte representation".into()),
         }
     }
 
-    fn encode_conventional_data(
+    fn encode_data(
         &mut self,
         base_offset: u64,
         data: &typed_trees::source_state::data::DataDefinition,
         value: &DecodedCanonicalConstValue,
         depth: usize,
+        tagged: Option<&layout_plans::tagged::TaggedSumLayout>,
     ) -> Result<(), String> {
         let mut common_fields = Vec::new();
         let mut variants = Vec::new();
@@ -1090,29 +1094,40 @@ impl LayoutByteEncoder<'_> {
             else {
                 return Err("exported sum field is not a variant constant".into());
             };
-            let common_geometries = common_fields
-                .iter()
-                .map(|field| self.value_geometry(field.type_reference, depth))
-                .collect::<Result<Vec<_>, _>>()?;
-            let mut case_geometries = Vec::with_capacity(variants.len());
-            for variant in &variants {
-                let mut payload_geoms = Vec::new();
-                for field in self.typed.data_payload_fields(variant) {
-                    if !field.relevance.is_erased() {
-                        payload_geoms.push(self.value_geometry(field.type_reference, depth)?);
-                    }
+            let sum_geometry = if let Some(placement) = tagged {
+                if placement.common.len() != common_fields.len()
+                    || placement.cases.len() != variants.len()
+                {
+                    return Err(
+                        "exported tagged sum geometry differs from its semantic declaration".into(),
+                    );
                 }
-                case_geometries.push(payload_geoms);
-            }
-            let sum_geometry = layout_plans::packing::conventional_sum_geometry(
-                StorageGeometry {
-                    byte_size: self.target_facts.case_tag_size,
-                    byte_alignment: self.target_facts.case_tag_alignment,
-                },
-                common_geometries,
-                case_geometries,
-            )
-            .map_err(|error| format!("conventional sum geometry: {error:?}"))?;
+                placement.sum_geometry()
+            } else {
+                let common_geometries = common_fields
+                    .iter()
+                    .map(|field| self.value_geometry(field.type_reference, depth))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let mut case_geometries = Vec::with_capacity(variants.len());
+                for variant in &variants {
+                    let mut payload_geoms = Vec::new();
+                    for field in self.typed.data_payload_fields(variant) {
+                        if !field.relevance.is_erased() {
+                            payload_geoms.push(self.value_geometry(field.type_reference, depth)?);
+                        }
+                    }
+                    case_geometries.push(payload_geoms);
+                }
+                layout_plans::packing::conventional_sum_geometry(
+                    StorageGeometry {
+                        byte_size: self.target_facts.case_tag_size,
+                        byte_alignment: self.target_facts.case_tag_alignment,
+                    },
+                    common_geometries,
+                    case_geometries,
+                )
+                .map_err(|error| format!("conventional sum geometry: {error:?}"))?
+            };
             let (case_index, variant) = variants
                 .iter()
                 .enumerate()
@@ -1128,7 +1143,11 @@ impl LayoutByteEncoder<'_> {
                     self.write_unsigned(
                         tag_offset,
                         sum_geometry.tag.byte_size,
-                        u128::try_from(case_index).map_err(|_| "variant tag overflows")?,
+                        u128::from(
+                            sum_geometry
+                                .tag_for_case(case_index)
+                                .ok_or("case has no represented tag")?,
+                        ),
                     )?;
                 }
                 layout_plans::SumDiscriminantEncoding::ZeroSentinel => {
@@ -1158,6 +1177,9 @@ impl LayoutByteEncoder<'_> {
                 .iter()
                 .filter(|field| !field.relevance.is_erased())
                 .collect::<Vec<_>>();
+            if payload_fields.len() != sum_geometry.case_field_offsets[case_index].len() {
+                return Err("exported case payload differs from its selected layout".into());
+            }
             for (field, rel_offset) in payload_fields
                 .iter()
                 .zip(&sum_geometry.case_field_offsets[case_index])
@@ -1226,16 +1248,12 @@ impl LayoutByteEncoder<'_> {
             .unwrapped_type_reference(reference)
             .ok_or("exported field lost its carrier type")?;
         if let Some(plan) = self.typed.plan_laid_layout_for_type(underlying) {
-            let layout = &plan
+            return plan
                 .geometry_for_target(self.typed, Some(self.target_name))
                 .ok_or("nested layout is unavailable for this exact target")?
-                .validated_layout;
-            return Ok(StorageGeometry {
-                byte_size: layout
-                    .size
-                    .ok_or("dynamic nested layout has no fixed extent")?,
-                byte_alignment: layout.align,
-            });
+                .validated_layout
+                .extent()
+                .ok_or_else(|| "dynamic nested layout has no fixed extent".into());
         }
         match self.typed.type_reference_table.type_reference(underlying) {
             TypeReferenceNode::Unit => Ok(StorageGeometry {

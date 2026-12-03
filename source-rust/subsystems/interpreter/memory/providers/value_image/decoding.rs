@@ -252,16 +252,17 @@ impl ValueImageDecoder<'_, '_> {
         let layout = self.geometry.sum_layout(root)?;
         match layout.discriminant {
             layout_plans::SumDiscriminantEncoding::Tagged => {
-                let width = self.geometry.tag_width()?;
-                let mut tag = [0_u8; 8];
-                tag[..width].copy_from_slice(bytes.get(..width).ok_or(malformed())?);
-                let case_position =
-                    usize::try_from(u64::from_le_bytes(tag)).map_err(|_| malformed())?;
-                let case = cases.get(case_position).ok_or(
-                    TerminalInterpretError::ContentTransformationMismatch(
-                        "resident image contains an invalid case tag",
-                    ),
+                let case_position = layout.read_tag(bytes, ByteOrder::LittleEndian).map_err(
+                    |error| match error {
+                        layout_plans::TagImageError::UnknownCase => {
+                            TerminalInterpretError::ContentTransformationMismatch(
+                                "resident image contains an invalid case tag",
+                            )
+                        }
+                        layout_plans::TagImageError::InvalidPlacement => malformed(),
+                    },
                 )?;
+                let case = cases.get(case_position).ok_or(malformed())?;
                 self.storage.stage_case(self.home.clone(), root, case.id)?;
                 self.sum_fields(common, &layout.common_field_offsets, bytes, None)?;
                 self.sum_fields(

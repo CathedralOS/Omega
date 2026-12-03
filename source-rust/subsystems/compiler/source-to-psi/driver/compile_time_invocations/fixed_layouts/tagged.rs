@@ -5,13 +5,13 @@ use super::validation::{ReturnedPlan, count, field};
 use crate::compile_time_invocations::BuildTimeValue as Value;
 use crate::source_state::PlanLaidSchemaField;
 use layout_plans::StorageGeometry;
-use layout_plans::tagged::{PlacedCase, PlacedField, TaggedSumPlacement};
+use layout_plans::tagged::{CaseLayout, FieldRegion, TaggedSumLayout};
 use std::collections::BTreeMap;
 
 pub(super) fn placement(
     schema: &LayoutSchema,
     plan: &ReturnedPlan<'_>,
-) -> Result<TaggedSumPlacement, String> {
+) -> Result<TaggedSumLayout, String> {
     let mut offsets = BTreeMap::new();
     let mut tags = BTreeMap::new();
     let mut tag_location = None;
@@ -58,15 +58,15 @@ pub(super) fn placement(
         }
     }
     let (tag_offset, tag_bytes) = tag_location.ok_or("layout omits the case tag")?;
-    let mut placed_fields = |fields: &[PlanLaidSchemaField]| -> Result<Vec<PlacedField>, String> {
-        // Schema enumeration may be sorted by stable number. Keys were
-        // issued in source order, the order of structural field coordinates.
+    let mut placed_fields = |fields: &[PlanLaidSchemaField]| -> Result<Vec<FieldRegion>, String> {
+        // Geometry follows the semantic declaration order even when schema
+        // enumeration follows stable numbers.
         let mut ordered = fields.iter().collect::<Vec<_>>();
-        ordered.sort_unstable_by_key(|field| field.key);
+        ordered.sort_unstable_by_key(|field| field.declaration_position);
         ordered
             .into_iter()
             .map(|field| {
-                Ok(PlacedField {
+                Ok(FieldRegion {
                     offset: offsets
                         .remove(&field.key)
                         .ok_or_else(|| format!("layout omits field key {}", field.key))?,
@@ -84,7 +84,7 @@ pub(super) fn placement(
     let cases = cases
         .into_iter()
         .map(|case| {
-            Ok::<_, String>(PlacedCase {
+            Ok::<_, String>(CaseLayout {
                 tag: tags
                     .remove(&case.key)
                     .ok_or_else(|| format!("layout omits tag for case key {}", case.key))?,
@@ -102,13 +102,13 @@ pub(super) fn placement(
             "layout field key {key} does not name a field of this schema"
         ));
     }
-    let placement = TaggedSumPlacement {
+    let placement = TaggedSumLayout {
         storage: StorageGeometry {
             byte_size: plan.size,
             byte_alignment: plan.align,
         },
         // A physical tag is transferred as bytes; the plan can place it at any byte.
-        tag: PlacedField {
+        tag: FieldRegion {
             offset: tag_offset,
             geometry: StorageGeometry {
                 byte_size: tag_bytes,

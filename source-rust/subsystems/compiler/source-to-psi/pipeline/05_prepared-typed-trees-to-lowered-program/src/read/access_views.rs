@@ -366,7 +366,11 @@ impl Program<'_> {
                 .all(|geometry| geometry == Some(first))
                 .then_some(first)
         };
-        let layout_report = geometry.validated_layout;
+        let layout_report = geometry
+            .validated_layout
+            .record()
+            .map_err(unavailable)?
+            .clone();
         let layout_size = layout_report
             .size
             .ok_or_else(|| unavailable("placed access view layout has no fixed byte size"))?;

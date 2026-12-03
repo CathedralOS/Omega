@@ -264,24 +264,9 @@ impl ValueImageReader<'_, '_, '_> {
         let mut bytes = zeroed(layout.storage.byte_size, self.execution.account.as_ref())?;
         match layout.discriminant {
             layout_plans::SumDiscriminantEncoding::Tagged => {
-                let width = self.geometry.tag_width()?;
-                let tag = u64::try_from(case_position).map_err(|_| malformed())?;
-                if width < 8 && tag >= (1_u64 << (width * 8)) {
-                    return Err(malformed());
-                }
-                let encoded = match self.byte_order {
-                    ByteOrder::LittleEndian => tag.to_le_bytes(),
-                    ByteOrder::BigEndian => tag.to_be_bytes(),
-                };
-                let encoded = match self.byte_order {
-                    ByteOrder::LittleEndian => &encoded[..width],
-                    ByteOrder::BigEndian => &encoded[8 - width..],
-                };
-                bytes
-                    .bytes_mut()
-                    .get_mut(..width)
-                    .ok_or(malformed())?
-                    .copy_from_slice(encoded);
+                layout
+                    .write_tag(bytes.bytes_mut(), self.byte_order, case_position)
+                    .map_err(|_| malformed())?;
                 self.sum_fields(common, &layout.common_field_offsets, &mut bytes)?;
                 self.path.push(StructuralPathSegment::Case(case.id));
                 self.sum_fields(

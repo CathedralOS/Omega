@@ -14,9 +14,10 @@ pub(super) struct LayoutSchema {
 }
 
 pub(super) struct LayoutCase {
+    pub symbol: symbols::SymbolHandle,
     pub key: u64,
     pub identity: Option<u64>,
-    pub ordinal: usize,
+    pub ordinal: u32,
     pub fields: Vec<PlanLaidSchemaField>,
     pub retired: Vec<u64>,
 }
@@ -42,29 +43,32 @@ pub(super) fn layout_schema(
         retired: retirements(&data.retired_identities)?,
         ..LayoutSchema::default()
     };
-    for member in typed.data_members(data) {
+    for (position, member) in typed.data_members(data).iter().enumerate() {
         match member {
             DataMember::Field(field) if !field.relevance.is_erased() => {
                 schema
                     .fields
-                    .push(schema_field(typed, field, target, next_key()?)?);
+                    .push(schema_field(typed, field, target, next_key()?, position)?);
             }
             DataMember::Variant(variant) => {
                 let key = next_key()?;
                 let mut fields = Vec::new();
-                for field in typed
+                for (position, field) in typed
                     .data_payload_fields(variant)
                     .iter()
-                    .filter(|f| !f.relevance.is_erased())
+                    .enumerate()
+                    .filter(|(_, f)| !f.relevance.is_erased())
                 {
-                    fields.push(schema_field(typed, field, target, next_key()?)?);
+                    fields.push(schema_field(typed, field, target, next_key()?, position)?);
                 }
                 let retired = retirements(&variant.retired_payload_identities)?;
                 canonical_order(&mut fields, |f| f.identity, &retired)?;
                 schema.cases.push(LayoutCase {
+                    symbol: variant.symbol,
                     key,
                     identity: variant.identity,
-                    ordinal: schema.cases.len(),
+                    ordinal: u32::try_from(schema.cases.len())
+                        .map_err(|_| "layout case position exceeds u32")?,
                     fields,
                     retired,
                 });
@@ -119,6 +123,7 @@ fn schema_field(
     field: &DataField,
     target: &LayoutTargetFacts,
     key: u64,
+    position: usize,
 ) -> Result<PlanLaidSchemaField, String> {
     let geometry = field_geometry(typed, field.type_reference, target, 0)?;
     let reference = typed
@@ -131,6 +136,8 @@ fn schema_field(
     };
     Ok(PlanLaidSchemaField {
         schema_field: field.symbol,
+        declaration_position: u32::try_from(position)
+            .map_err(|_| "layout field position exceeds u32")?,
         key,
         identity: field.identity,
         byte_size: geometry.byte_size,
@@ -184,16 +191,12 @@ fn field_geometry(
         .type_reference_table
         .unconstrained_type_reference(reference);
     if let Some(plan) = typed.plan_laid_layout_for_type(reference) {
-        let layout = &plan
+        return plan
             .geometry_for_target(typed, Some(&target.profile))
             .ok_or("nested layout is unavailable for this exact target")?
-            .validated_layout;
-        return Ok(StorageGeometry {
-            byte_size: layout
-                .size
-                .ok_or("dynamic nested layout has no fixed field extent")?,
-            byte_alignment: layout.align,
-        });
+            .validated_layout
+            .extent()
+            .ok_or_else(|| "dynamic nested layout has no fixed field extent".into());
     }
     if typed.layout_storage_arguments(reference).is_some() {
         return Err("nested layout policy must finish before its containing schema".into());
