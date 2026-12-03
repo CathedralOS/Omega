@@ -59,11 +59,11 @@ machine OmegaScalarCompiler::check_terminal_suppliers(@mutable self, source: @[u
     machine named(index: i32, row: OmegaBoundaryTraitSyntax) {
         transition (row.is_public == 1) && (row.requirement_count == 1) &&
             (self.core_root_name(source, row.name, "ProcessExit") == 1) {
-            true -> operation(index, self.parser.boundary_requirements[row.first_requirement])
+            true -> operation(index, self.parser.callable_signatures[row.first_requirement])
             _ -> service(index + 1)
         }
     }
-    machine operation(index: i32, row: OmegaBoundaryRequirementSyntax) {
+    machine operation(index: i32, row: OmegaCallableSignatureSyntax) {
         transition self.span_equals(source, row.name.start, row.name.end, "exit_process") {
             1 -> result(index, self.terminal_signature(source, row.first_parameter, row.parameter_count,
                 row.has_return_type, row.return_type, row.predicate_count, 1))
@@ -170,7 +170,7 @@ machine OmegaScalarCompiler::check_terminal_suppliers(@mutable self, source: @[u
     }
     machine selected_slot(index: i32, slot: OmegaRelativeSpan, target: OmegaRelativeSpan) {
         let service: OmegaBoundaryTraitSyntax = self.parser.boundary_traits[self.exit_service];
-        transition self.parser.sources.equal_name(source, slot, self.parser.boundary_requirements[service.first_requirement].name) {
+        transition self.parser.sources.equal_name(source, slot, self.parser.callable_signatures[service.first_requirement].name) {
             1 -> selected_target(index, target)
             _ -> rejected(slot.start)
         }

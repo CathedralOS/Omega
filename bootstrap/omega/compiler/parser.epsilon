@@ -59,9 +59,10 @@ machine OmegaParser::reset_syntax(@mutable self) {
     self.ordinary_trait_count = 0;
     self.static_parameter_count = 0;
     self.trait_parent_count = 0;
-    self.boundary_requirement_count = 0;
+    self.callable_signature_count = 0;
     self.native_callback_count = 0;
     self.in_trait = 0;
+    self.callable_alias_start = -1;
     self.member_count = 0;
     self.use_count = 0;
     self.data_count = 0;
@@ -684,6 +685,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
             18 -> type_domain_end_token()
             240 -> type_domain_member_token()
             241 -> finish_type_domain()
+            242 -> alias_target_token()
             19 -> requirement_token()
             23 -> type_constraint_end_token()
             24 -> array_element_token()
@@ -788,7 +790,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
             125 -> trait_body()
             126 -> trait_member()
             127 -> boundary_requirement_name()
-            128 -> boundary_requirement_parameters()
+            128 -> signature_parameters()
             140 -> public_implementation_satisfies()
             141 -> implementation_trait_name()
             143 -> implementation_member()
@@ -947,6 +949,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
             18 -> type_end_at_view_end()
             240 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedTypeDomain, source.len, source.len)
             241 -> type_end_at_view_end()
+            242 -> type_missing_at_view_end()
             19 -> requirement_failure(source.len, source.len)
             23 -> type_end_at_view_end()
             24 -> syntax_failure(
@@ -1901,7 +1904,10 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         self.state_has_return_type = 0;
         self.state_return_type = 0;
         self.cursor = self.scan.next_cursor;
-        transition true { true -> scan_semantic(202) }
+        transition self.callable_alias_start >= 0 {
+            true -> scan_semantic(128)
+            _ -> scan_semantic(202)
+        }
     }
     machine machine_operator_or_name() {
         transition self.scan.token_kind {
@@ -2039,23 +2045,23 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         self.cursor = self.scan.next_cursor;
         transition true { true -> scan_semantic(128) }
     }
-    machine boundary_requirement_parameters() {
+    machine signature_parameters() {
         transition self.scan.token_kind {
-            OmegaTokenKind::Punctuation -> boundary_requirement_parameters_punctuation()
+            OmegaTokenKind::Punctuation -> signature_parameters_punctuation()
             _ -> incomplete_root()
         }
     }
-    machine boundary_requirement_parameters_punctuation() {
+    machine signature_parameters_punctuation() {
         transition self.scan.punctuation {
             OmegaPunctuationKind::LeftParen -> begin_machine_parameters()
-            OmegaPunctuationKind::Less -> boundary_requirement_binders()
+            OmegaPunctuationKind::Less -> signature_binders()
             _ -> incomplete_root()
         }
     }
 
-    machine boundary_requirement_binders() {
+    machine signature_binders() {
         transition self.static_parameter_count == self.state_first_static_parameter {
-            true -> start_static_list(OmegaStaticParameterOwner::BoundaryRequirement)
+            true -> start_static_list(OmegaStaticParameterOwner::Signature)
             _ -> lifetime_separator_failure()
         }
     }
@@ -2691,7 +2697,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
 
     machine requirement_effect_end(kind: OmegaMachineClauseKind) {
-        transition (self.in_trait == 1) || (self.machine_is_boundary == 1) {
+        transition (self.callable_alias_start >= 0) || (self.in_trait == 1) || (self.machine_is_boundary == 1) {
             true -> retain_effect_clause(kind)
             _ -> incomplete_root()
         }
@@ -2754,8 +2760,8 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
 
     machine begin_initial_satisfies_clause() {
         self.machine_clause_start = self.scan.token_start;
-        transition self.in_trait {
-            1 -> incomplete_root()
+        transition (self.in_trait == 1) || (self.callable_alias_start >= 0) {
+            true -> incomplete_root()
             _ -> begin_satisfies_clause()
         }
     }
@@ -3099,7 +3105,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
 
     machine begin_termination_clause() {
-        transition (self.in_trait == 1) || (self.machine_is_boundary == 1) || (self.in_implementation == 1) {
+        transition (self.callable_alias_start >= 0) || (self.in_trait == 1) || (self.machine_is_boundary == 1) || (self.in_implementation == 1) {
             true -> requirement_termination_clause()
             _ -> begin_private_termination_clause()
         }
@@ -3492,14 +3498,20 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
 
     machine machine_body_or_requirement() {
         self.machine_clause_end = self.machine_clause_count;
-        transition (self.in_trait == 1) || (self.machine_is_boundary == 1) {
+        transition (self.callable_alias_start >= 0) || (self.in_trait == 1) || (self.machine_is_boundary == 1) {
             true -> incomplete_root()
             _ -> enter_current_state_body()
         }
     }
     machine finish_machine_declaration() {
+        transition self.callable_alias_start >= 0 {
+            true -> admit_callable_signature()
+            _ -> finish_named_declaration()
+        }
+    }
+    machine finish_named_declaration() {
         transition self.in_trait {
-            1 -> retain_boundary_requirement()
+            1 -> admit_callable_signature()
             _ -> bodyless_declaration()
         }
     }
@@ -3509,24 +3521,52 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
             _ -> incomplete_root()
         }
     }
-    machine retain_boundary_requirement() {
-        self.boundary_requirements[self.boundary_requirement_count].first_callback = self.requirement_first_callback;
-        self.boundary_requirements[self.boundary_requirement_count].callback_count = self.native_callback_count - self.requirement_first_callback;
-        self.boundary_requirements[self.boundary_requirement_count].name = self.members[self.first_member];
-        self.boundary_requirements[self.boundary_requirement_count].first_static_parameter = self.state_first_static_parameter;
-        self.boundary_requirements[self.boundary_requirement_count].static_parameter_count = self.static_parameter_count - self.state_first_static_parameter;
-        self.boundary_requirements[self.boundary_requirement_count].first_parameter = self.state_first_parameter;
-        self.boundary_requirements[self.boundary_requirement_count].parameter_count = self.machine_parameter_count - self.state_first_parameter;
-        self.boundary_requirements[self.boundary_requirement_count].first_predicate = self.state_first_requirement;
-        self.boundary_requirements[self.boundary_requirement_count].predicate_count = self.requirement_count - self.state_first_requirement;
-        self.boundary_requirements[self.boundary_requirement_count].first_clause = self.machine_first_clause;
-        self.boundary_requirements[self.boundary_requirement_count].clause_count = self.machine_clause_count - self.machine_first_clause;
-        self.boundary_requirements[self.boundary_requirement_count].has_return_type = self.state_has_return_type;
-        self.boundary_requirements[self.boundary_requirement_count].return_type = self.state_return_type;
-        self.boundary_requirements[self.boundary_requirement_count].start = self.item_start;
-        self.boundary_requirements[self.boundary_requirement_count].end = self.scan.token_end;
-        self.boundary_requirement_count = self.boundary_requirement_count + 1;
+    machine admit_callable_signature() {
+        transition self.callable_signature_count < 16384 {
+            true -> retain_callable_signature()
+            _ -> resource_failure(OmegaParserResource::TypeNodes, 16384, self.callable_signature_count + 1)
+        }
+    }
+    machine retain_callable_signature() {
+        self.callable_signatures[self.callable_signature_count].first_callback = self.requirement_first_callback;
+        self.callable_signatures[self.callable_signature_count].callback_count = self.native_callback_count - self.requirement_first_callback;
+        self.callable_signatures[self.callable_signature_count].first_static_parameter = self.state_first_static_parameter;
+        self.callable_signatures[self.callable_signature_count].static_parameter_count = self.static_parameter_count - self.state_first_static_parameter;
+        self.callable_signatures[self.callable_signature_count].first_parameter = self.state_first_parameter;
+        self.callable_signatures[self.callable_signature_count].parameter_count = self.machine_parameter_count - self.state_first_parameter;
+        self.callable_signatures[self.callable_signature_count].first_predicate = self.state_first_requirement;
+        self.callable_signatures[self.callable_signature_count].predicate_count = self.requirement_count - self.state_first_requirement;
+        self.callable_signatures[self.callable_signature_count].first_clause = self.machine_first_clause;
+        self.callable_signatures[self.callable_signature_count].clause_count = self.machine_clause_count - self.machine_first_clause;
+        self.callable_signatures[self.callable_signature_count].has_return_type = self.state_has_return_type;
+        self.callable_signatures[self.callable_signature_count].return_type = self.state_return_type;
+        self.callable_signatures[self.callable_signature_count].end = self.scan.token_end;
+        self.callable_signature_count = self.callable_signature_count + 1;
+        transition self.callable_alias_start >= 0 {
+            true -> callable_alias_type(self.callable_signature_count - 1)
+            _ -> named_requirement(self.callable_signature_count - 1)
+        }
+    }
+    machine named_requirement(signature: i32) {
+        self.callable_signatures[signature].start = self.item_start;
+        self.callable_signatures[signature].name = self.members[self.first_member];
         transition true { true -> next_trait_member() }
+    }
+    machine callable_alias_type(signature: i32) {
+        transition self.type_reference_count < 16384 {
+            true -> retain_callable_type(signature)
+            _ -> resource_failure(OmegaParserResource::TypeNodes, 16384, self.type_reference_count + 1)
+        }
+    }
+    machine retain_callable_type(signature: i32) {
+        self.callable_signatures[signature].start = self.callable_alias_start;
+        self.callable_signatures[signature].name.start = self.callable_alias_start;
+        self.callable_signatures[signature].name.end = self.callable_alias_start;
+        self.type_root = self.type_reference_count;
+        self.type_references[self.type_root].kind = OmegaTypeReferenceKind::Callable;
+        self.type_references[self.type_root].payload0 = signature;
+        self.type_reference_count = self.type_root + 1;
+        transition true { true -> retain_alias_with_parameters(self.state_first_static_parameter - self.data_first_parameter) }
     }
     machine begin_machine_return_type() {
         self.type_consumer = OmegaTypeConsumer::MachineReturn;
@@ -4737,7 +4777,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
 
     machine finish_bodyless_predicate() {
-        transition (self.in_trait == 1) || (self.machine_is_boundary == 1) {
+        transition (self.callable_alias_start >= 0) || (self.in_trait == 1) || (self.machine_is_boundary == 1) {
             true -> finish_framed_expression()
             _ -> finish_domain_predicate()
         }
@@ -10453,7 +10493,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         self.pending_trait.keyword.start = start;
         self.pending_trait.keyword.end = end;
         self.pending_trait.is_public = is_public;
-        self.pending_trait.first_requirement = self.boundary_requirement_count;
+        self.pending_trait.first_requirement = self.callable_signature_count;
         self.pending_trait.first_parent = self.trait_parent_count;
         self.pending_trait.parent_count = 0;
         self.pending_trait.first_static_parameter = self.static_parameter_count;
@@ -10646,7 +10686,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
     machine lifetime_parameter_owner() {
         transition self.static_list_owner {
-            OmegaStaticParameterOwner::BoundaryRequirement -> after_lifetime_marker()
+            OmegaStaticParameterOwner::Signature -> after_lifetime_marker()
             OmegaStaticParameterOwner::Data -> after_lifetime_marker()
             OmegaStaticParameterOwner::Machine -> after_lifetime_marker()
             _ -> incomplete_root()
@@ -10813,7 +10853,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         transition self.static_list_owner {
             OmegaStaticParameterOwner::Data -> finish_data_parameters()
             OmegaStaticParameterOwner::Trait -> finish_trait_static_parameters()
-            OmegaStaticParameterOwner::BoundaryRequirement -> scan_semantic(128)
+            OmegaStaticParameterOwner::Signature -> scan_semantic(128)
             OmegaStaticParameterOwner::Machine -> scan_semantic(195)
             OmegaStaticParameterOwner::Domain -> finish_domain_static_parameters()
         }
@@ -10850,7 +10890,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         }
     }
     machine retain_trait() {
-        self.pending_trait.requirement_count = self.boundary_requirement_count - self.pending_trait.first_requirement;
+        self.pending_trait.requirement_count = self.callable_signature_count - self.pending_trait.first_requirement;
         self.pending_trait.end = self.scan.token_end;
         transition self.pending_trait_is_boundary {
             1 -> boundary_root(self.pending_trait)
@@ -11390,7 +11430,24 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
     machine alias_target() {
         self.type_consumer = OmegaTypeConsumer::AliasTarget;
-        transition true { true -> begin_type() }
+        transition true { true -> begin_type_for(242) }
+    }
+    machine alias_target_token() {
+        transition self.scan.token_kind {
+            OmegaTokenKind::Keyword -> alias_target_keyword()
+            _ -> type_token()
+        }
+    }
+    machine alias_target_keyword() {
+        transition self.scan.keyword {
+            OmegaKeywordKind::Machine -> begin_callable_alias()
+            _ -> type_token()
+        }
+    }
+    machine begin_callable_alias() {
+        self.callable_alias_start = self.scan.token_start;
+        self.requirement_first_callback = self.native_callback_count;
+        transition true { true -> begin_unscoped_machine(self.data_is_public) }
     }
 
     // Applications retain lifetime arguments as source names. Declarations
@@ -13234,7 +13291,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
 
     machine check_machine_return_position() {
-        transition ((self.in_trait == 0) || (self.machine_clause_count == self.machine_first_clause)) &&
+        transition (((self.in_trait == 0) && (self.callable_alias_start < 0)) || (self.machine_clause_count == self.machine_first_clause)) &&
             (self.state_has_return_type == 0) && (self.state_block_bound < 0) &&
             (self.state_may_diverge == 0) &&
             (self.requirement_count == self.state_first_requirement) {
@@ -13782,11 +13839,15 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         }
     }
     machine retain_type_alias() {
+        transition true { true -> retain_alias_with_parameters(self.static_parameter_count - self.data_first_parameter) }
+    }
+    machine retain_alias_with_parameters(parameters: i32) {
+        self.callable_alias_start = -1;
         let index: i32 = self.type_alias_count;
         self.type_aliases[index].name.start = self.data_name_start;
         self.type_aliases[index].name.end = self.data_name_end;
         self.type_aliases[index].first_static_parameter = self.data_first_parameter;
-        self.type_aliases[index].static_parameter_count = self.static_parameter_count - self.data_first_parameter;
+        self.type_aliases[index].static_parameter_count = parameters;
         self.type_aliases[index].target = self.type_root;
         self.type_aliases[index].start = self.item_start;
         self.type_aliases[index].end = self.scan.token_end;

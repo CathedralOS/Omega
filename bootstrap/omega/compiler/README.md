@@ -135,10 +135,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,692,285 bytes with SHA-256
-`23401e19ae7fbda8b8564c10d7e15791f70df711b9f781a8c98023c724543a56`.
-The manifest itself is 3,249 bytes, SHA-256
-`a145c5740b5c931e42791407fb90ce5e6cea2260edda9a4747a53ea13519e8ba`;
+The manifest materializes 1,695,058 bytes with SHA-256
+`897423e6b5d60d8a94ce7fee1be03b09feea5692ae2e96e0a6ae3db0bbb60a00`.
+The manifest itself is 9,874 bytes, SHA-256
+`0bbf3d25b68158836eeba736cfe67ba82eed52facdd3695ca055ea69c908c448`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -211,6 +211,13 @@ bounds survive the release of the file.
 A state body, its lexical scope, and its checked terminal instructions belong
 to the current file. Calls across files resolve a machine root; nested states
 remain visible through their lexical owner.
+
+A structural callable alias stores the signature on the right of `= machine`.
+The parser uses the same signature record for trait requirements. Parameters,
+result, predicates, and effect rows belong to that signature. An outer alias
+binder and a static parameter of the signature have separate ranges. Executable
+construction with these callable types still reports `Incomplete`.
+[Callable contracts](../../../wiki/spec/language/machine_values.md)
 
 A transparent type alias owns its target type expression. Scalar and nominal
 aliases resolve in the file that declares each target, including through a
