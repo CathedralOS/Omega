@@ -158,3 +158,7 @@ oracle are unchanged. The entry wrapper and each implementation check a tag
 empty service contract, explicit provider selection and actual exit-zero
 agreements. Historical mask-control refusal is preserved as a conservative
 proof limitation; the current rejection controls test invalid establishment.
+
+## Open owner question
+
+Whether `requires value <= 100` over an `AtomicU32` field bounds the cell's resident value is [owner question 2](../../../../../OWNER_QUESTIONS.md#open-questions). Until it is ruled, the checker refuses these programs as unsupported.
