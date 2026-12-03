@@ -131,10 +131,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,606,524 bytes with SHA-256
-`eb6bb8260a1cb12ecc7053dfeeba5737beb06f5276267dbe9252592c2b083bd5`.
+The manifest materializes 1,607,903 bytes with SHA-256
+`10cbe0058f0db458ccf63f656a4889407e4ba844ac5a31cf46b361e780a342c1`.
 The manifest itself is 3,249 bytes, SHA-256
-`8010c7dcdcb79513ad1bf32f39547d44a5fd14d93f841b40dbd0fec1d2802df4`;
+`46c56b0e2e3921fc44df20b4526b44b4d1efcaf2ad8a7bb0b319e4f15511df08`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -1072,7 +1072,7 @@ plus a restricted canonical transition core.
 Each call owns a flattened receiver-member span, an exact target
 member, and a contiguous span of argument expression handles. Its current
 value arguments are exact name/self paths, booleans, nonnegative
-decimal integers, or string tokens represented by tagged expression nodes;
+integer literals, decimal float literals, or string tokens represented by tagged expression nodes;
 the same lane accepts shallow named struct literals over those primary field
 values. Zero arguments and trailing commas are supported. Calls may also own a
 separate nonempty `::<...>` list of path-only static operands. Each call keeps
@@ -1088,7 +1088,10 @@ self-member paths, qualified-name paths, booleans, nonnegative
 integer literals, or strings. Integer
 nodes retain the complete source span and the start of any explicit carrier suffix;
 strings retain the exact token span and scanner-proven decoded byte length
-without a decoded-byte mirror. Assignment values, local initializers, ordinary
+without a decoded-byte mirror. Float nodes retain the decimal spelling and its optional
+`f32` or `f64` suffix. An empty exponent or unknown float suffix is a syntax
+rejection. Floating-point value checking and emission are still incomplete.
+Assignment values, local initializers, ordinary
 call arguments, and transition subjects share one bounded precedence reducer
 over `||`, `&&`, equality, comparison, single-domain contextual `in`, `|`, `^`,
 `&`, `<<`, `>>`, `+`, `-`, `*`, `/`, and `%`. Every ordinary operator
