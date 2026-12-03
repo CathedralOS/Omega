@@ -478,6 +478,7 @@ fn specialize_conformance(
                     supplying_application,
                     supplying_call: Default::default(),
                     conformance_application: capture,
+                    closed_members: Vec::new(),
                 });
         }
 

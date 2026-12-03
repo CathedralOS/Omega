@@ -85,7 +85,7 @@ pub use access_views::{
 pub use calls::{signature, static_applications};
 pub use commitments::{
     CapturedMachineApplication, CapturedMachineDeclaration, CapturedMachineState,
-    ClosedConformanceApplication, ClosedConformanceApplicationCommitment,
+    CapturedMemberClosure, ClosedConformanceApplication, ClosedConformanceApplicationCommitment,
     ClosedConformanceApplicationSite, ClosedConformanceConstArgument, ClosedConformanceRowIdentity,
     DataImplementationApplication, MachineSpecialization, StaticRequirementDispatch,
     TraitImplementationApplication,

@@ -122,6 +122,24 @@ impl Program<'_> {
                 }
                 // A generic check form reads a computed length it leaves
                 // open through the input `signature` reserved for it.
+                // A computed length whose operands a closed application
+                // supplied (`3u64 + Bias` in a member copy closed at
+                // `Selected::<3u64>`) is that literal, as in its type identity.
+                None if let FixedArrayLength::Expression(value) = extent
+                    && let crate::source_state::types::TypeReferenceNode::ConstExpression(
+                        expression,
+                    ) = self.typed.type_reference_table.type_reference(*value)
+                    && let Ok(owner) = self.machine_symbol(machine)
+                    && let Some(closed) =
+                        self.typed.closed_integer_value_in(*expression, owner)
+                    && let Some(symbols::PrimitiveType::Integer(carrier)) = closed.primitive
+                    && !carrier.is_signed()
+                    && carrier.width() <= 64 =>
+                {
+                    ArrayExtent::Literal(u64::try_from(&closed.value).map_err(|_| {
+                        unserved("array length does not fit an unsigned 64-bit extent")
+                    })?)
+                }
                 None => {
                     let identity = self.typed.normalized_type_identity_text(reference);
                     let Some(open) = self
