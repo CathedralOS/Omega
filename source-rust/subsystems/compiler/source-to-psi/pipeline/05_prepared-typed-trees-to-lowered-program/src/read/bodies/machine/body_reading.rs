@@ -212,6 +212,11 @@ impl<'t> Program<'t> {
         // false here (`threshold<u32>` still holds the arm that returns a
         // `u64`).
         let mut statically_completed = false;
+        // Set when a runtime-unconditional arm completed the machine. A later
+        // arm is an unreachable branch: accepted with a warning and never
+        // executed (state_contracts.md, "Unreachable branches"), so it is
+        // left unread like a statically completed one.
+        let mut unconditional_arm = None;
         self.static_truths.clear();
         let mut position = 0;
         while let Some(statement) = statements.get(position) {
@@ -244,6 +249,22 @@ impl<'t> Program<'t> {
                 };
                 self.completed_operators
                     .record_transition(machine.symbol, handle, read);
+                position += 1;
+                continue;
+            }
+            if let (Some(earlier), StatementNode::Transition(transition)) =
+                (unconditional_arm, statement)
+            {
+                self.completed_operators.record_transition(
+                    machine.symbol,
+                    handle,
+                    TransitionRead::None,
+                );
+                if let Some(names) = self.machine_names_mut(id) {
+                    names
+                        .shadowed_patterns
+                        .push((transition.source_span, earlier));
+                }
                 position += 1;
                 continue;
             }
@@ -456,6 +477,9 @@ impl<'t> Program<'t> {
                         (_, Some(condition)) => ArmGuard::When(condition),
                     };
                     completed = guard.closes_dispatch();
+                    if matches!(guard, ArmGuard::Always) && !statically_completed {
+                        unconditional_arm = Some(transition.source_span);
+                    }
                     Statement::Arm {
                         guard,
                         target,

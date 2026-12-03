@@ -402,6 +402,30 @@ impl Program<'_> {
                     Some(case)
                 }
                 (TransitionGuardNode::Always, [], Some(_)) => None,
+                // A final domain arm with no wildcard before it closes a
+                // dispatch whose coverage typing has already established
+                // (patterns.md, "Coverage and domain tests": "Finite case
+                // coverage includes ... pure case-union domains"). Every
+                // value that reaches it lies in the domain, so it is the
+                // dispatch's default.
+                (TransitionGuardNode::When(_), [pattern], Some(known))
+                    if transition.ends_dispatch
+                        && wildcard.is_none()
+                        && !transition.has_row_guard
+                        && self.names_domain(&pattern.pattern)
+                        && !pattern.pattern.guard.is_valid()
+                        && self
+                            .typed
+                            .expression_table
+                            .match_fields(pattern.pattern.fields)
+                            .is_empty() =>
+                {
+                    let read = self.expression(id, slots, pattern.subject, None)?;
+                    if !same_computation(known, &read) {
+                        break;
+                    }
+                    None
+                }
                 (TransitionGuardNode::Always | TransitionGuardNode::When(_), _, _) => break,
             };
             if transition.continuation.is_valid() {
