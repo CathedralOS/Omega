@@ -1052,10 +1052,12 @@ fn normalize_one(
                         state.return_type.clone().unwrap_or(TypeReference::Unit),
                     ))
                     .collect();
-                if super::callable_inference::same_type_values(
+                if super::callable_inference::same_type_values_in_binders(
                     program,
                     expected,
                     supplied,
+                    program.data_type_parameters(requirement.signature.type_parameters),
+                    program.data_type_parameters(program.machines[machine.ordinal].type_parameters),
                     authored.requirement_name.source_span(),
                 )? {
                     complete.push((requirement, machine, state));
