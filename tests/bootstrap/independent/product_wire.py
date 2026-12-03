@@ -34,32 +34,20 @@ def declarations(file, signatures):
 
 
 def byte_writer_input(encode):
-    emitter = ROOT / "source/subsystems/compiler/alpha/emit.omg"
-    cases = ROOT / "tests/bootstrap/independent/fixtures/alpha/byte_writer.omg"
-    parts = declarations(emitter, ("public data AlphaEmitter ", "machine alpha_byte("))
+    emitter = ROOT / "source/subsystems/compiler/psi-to-native/emit.omg"
+    cases = ROOT / "tests/bootstrap/independent/fixtures/native/byte_writer.omg"
+    parts = declarations(emitter, ("public data Fixup ", "public data OutputBuffer ", "machine push_u8("))
     source = b"\n\n".join([*parts, cases.read_bytes()])
     return encode([("app", 0)], [], [(0, source)], 0, b"main", paths=["main.omg"])[0]
 
 
 def signed_mask_checker_input(encode):
-    compiler = ROOT / "source/subsystems/compiler/source_to_psi"
-    checker = compiler / "pipeline/typed_trees_to_checked_trees"
-    files = [
-        (compiler / "foundation/integers.omg", b"",
-         ("public data ExactInteger ", "public machine exact_integer_negate(", "public machine exact_integer_at_most(")),
-        (checker / "zone.omg", b"use integers.omg;",
-         ("public data Bound ", "public machine bound_at_most(")),
-        (checker / "evaluation.omg", b"use integers.omg;\nuse zone.omg;",
-         ("public data Value ", "public machine value_unknown(", "public machine value_constant(",
-          "public machine value_nonnegative(", "machine pick(", "public machine value_conjunction(")),
-    ]
-    cases = ROOT / "tests/bootstrap/independent/fixtures/interval/signed_mask.omg"
-    sources = [(0, cases.read_bytes())]
-    paths = ["main.omg"]
-    for file, imports, signatures in files:
-        sources.append((0, b"\n".join((imports, *declarations(file, signatures)))))
-        paths.append(file.name)
-    return encode([("app", 0)], [], sources, 0, b"main", paths=paths)[0]
+    # The signed-mask regression is a closed four-file program. Its checker
+    # declarations originated in the retired Alpha prototype.
+    fixtures = ROOT / "tests/bootstrap/independent/fixtures/interval"
+    names = ("signed_mask.omg", "integers.omg", "zone.omg", "evaluation.omg")
+    units = [(0, (fixtures / name).read_bytes()) for name in names]
+    return encode([("app", 0)], [], units, 0, b"main", paths=["main.omg", *names[1:]])[0]
 
 
 def core_low_bytes_input(encode):
@@ -129,7 +117,7 @@ def main():
 
     inputs = {"linked": linked, "missing-edge": unlinked, "trailing-byte": linked + b"\0"}
     if args.constructor or args.evaluator:
-        inputs["alpha-byte-writer"] = byte_writer_input(encode)
+        inputs["native-byte-writer"] = byte_writer_input(encode)
         inputs["signed-mask-fact"] = signed_mask_checker_input(encode)
     # Each truncated packet keeps the declared arena length. Sweep through
     # the partial final group and a preceding full group in the native entry.
@@ -242,7 +230,7 @@ def main():
         raise SystemExit(f"wire compilation failed: {linked_output[:40].hex()}")
     check_tape(work, linked_output[5:], args.seconds)
 
-    for name in ("signed-mask-fact", "alpha-byte-writer"):
+    for name in ("signed-mask-fact", "native-byte-writer"):
         output = evaluate(name)
         if output[:5] != bytes(5) or len(output) <= 5:
             raise SystemExit(f"{name} compilation failed: {output[:40].hex()}")
