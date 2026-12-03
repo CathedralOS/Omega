@@ -18,11 +18,27 @@ pub(crate) mod geometry;
 pub(crate) use decoding::restore;
 use geometry::ImageGeometry;
 
+pub(super) fn byte_order(
+    execution: &TerminalExecution<'_>,
+    target: Option<&terminal_psi::TargetLayoutInput>,
+) -> ByteOrder {
+    let little_endian = target.map(|input| input.little_endian).or_else(|| {
+        execution
+            .program
+            .target_layouts
+            .as_ref()
+            .map(|layout| layout.target_facts().little_endian)
+    });
+    match little_endian {
+        Some(false) => ByteOrder::BigEndian,
+        _ => ByteOrder::LittleEndian,
+    }
+}
+
 pub(crate) fn prepare(
     execution: &TerminalExecution<'_>,
     plan: &TerminalAccessLifecyclePlan,
     source: &StructuralArgument,
-    byte_order: ByteOrder,
 ) -> Result<ByteSequenceStorage, TerminalInterpretError> {
     let value = execution.resolve_live_projection(source.place, &source.path, source.access)?;
     if source.access != terminal_psi::StructuralAccess::Owned
@@ -39,6 +55,7 @@ pub(crate) fn prepare(
     else {
         return Err(malformed());
     };
+    let byte_order = byte_order(execution, plan.target.as_ref());
     let geometry = ImageGeometry::new(execution, plan.target.as_ref())?;
     require_runtime_fields(&geometry, fields)?;
     let mut reader = ValueImageReader {
@@ -93,7 +110,7 @@ pub(super) fn prepare_structure(
     ValueImageReader {
         execution,
         source,
-        byte_order: ByteOrder::LittleEndian,
+        byte_order: byte_order(execution, target),
         path: source.path.clone(),
         active: Vec::new(),
         geometry: ImageGeometry::new(execution, target)?,
