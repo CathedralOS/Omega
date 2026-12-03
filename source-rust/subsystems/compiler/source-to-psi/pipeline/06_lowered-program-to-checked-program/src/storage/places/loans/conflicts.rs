@@ -577,11 +577,12 @@ impl<'a> super::super::Storage<'a> {
             .segments
             .iter()
             .rposition(|step| *step == terminal_check_tables::bindings::Segment::Referent);
-        let descriptor = if let Some(crossing) = crossing {
-            super::super::Lineage {
+        let mut candidates_places = Vec::with_capacity(2);
+        if let Some(crossing) = crossing {
+            candidates_places.push(super::super::Lineage {
                 root: place.root,
                 segments: place.segments[..crossing].to_vec(),
-            }
+            });
         } else if let Some(crossing) =
             terminal_semantics::descriptor_lifetimes::view_element_descriptor_prefix(
                 self.types,
@@ -590,103 +591,119 @@ impl<'a> super::super::Storage<'a> {
             )
             .map_err(|reason| self.unsupported(Construct::Machine, reason))?
         {
-            super::super::Lineage {
+            candidates_places.push(super::super::Lineage {
                 root: place.root,
                 segments: place.segments[..crossing].to_vec(),
-            }
-        } else if matches!(
-            self.shape(place, Construct::Machine)?,
-            super::super::Shape::View
-        ) || matches!(self.shape(place, Construct::Machine)?, super::super::Shape::Typed(ty)
-                if terminal_semantics::descriptor_results::is_descriptor(self.types.iter(), ty))
-        {
-            place.clone()
-        } else if self.incoming(place.root).is_some()
-            && matches!(
-                self.root_kind(place.root, Construct::Machine)?,
-                StructuralPlaceKind::BlockParameter { .. }
-            )
-        {
-            super::super::Lineage {
-                root: place.root,
-                segments: Vec::new(),
-            }
+            });
         } else {
-            return Ok(false);
-        };
-        let descriptor = descriptor.descriptor_location().ok_or_else(|| {
-            self.unsupported(
-                Construct::Obligation(loan.obligation),
-                "reference authorization has no exact descriptor path",
-            )
-        })?;
-        let holding = post_loans.holding_at(at);
-        for &candidate_idx in holding {
-            let candidate = &formed[candidate_idx];
-            if exclusive_descendant && !candidate.access.is_exclusive() {
-                continue;
+            let is_view_descriptor = matches!(
+                self.shape(place, Construct::Machine)?,
+                super::super::Shape::View
+            ) || matches!(self.shape(place, Construct::Machine)?, super::super::Shape::Typed(ty)
+                if terminal_semantics::descriptor_results::is_descriptor(self.types.iter(), ty));
+            if is_view_descriptor {
+                candidates_places.push(place.clone());
             }
-            if candidate.lifetime.as_ref().is_some_and(|life| {
+            if self.incoming(place.root).is_some()
+                && matches!(
+                    self.root_kind(place.root, Construct::Machine)?,
+                    StructuralPlaceKind::BlockParameter { .. }
+                )
+            {
+                let root_place = super::super::Lineage {
+                    root: place.root,
+                    segments: Vec::new(),
+                };
+                if !candidates_places.contains(&root_place) {
+                    candidates_places.push(root_place);
+                }
+            }
+        }
+        if candidates_places.is_empty() {
+            return Ok(false);
+        }
+        let holding = post_loans.holding_at(at);
+        let concerns = Construct::Obligation(loan.obligation);
+        for candidate_place in candidates_places {
+            let descriptor = candidate_place.descriptor_location().ok_or_else(|| {
+                self.unsupported(
+                    concerns,
+                    "reference authorization has no exact descriptor path",
+                )
+            })?;
+            for &candidate_idx in holding {
+                let candidate = &formed[candidate_idx];
+                if exclusive_descendant && !candidate.access.is_exclusive() {
+                    continue;
+                }
+                if candidate.lifetime.as_ref().is_some_and(|life| {
+                    life.surviving
+                        .get(&at)
+                        .is_some_and(|names| !names.is_empty())
+                        && life
+                            .authorized
+                            .get(&at)
+                            .is_some_and(|names| names.contains(&descriptor))
+                }) && (candidate.obligation == loan.obligation
+                    || self.descends(candidate, loan, formed, post_loans.by_obligation)?)
+                {
+                    return Ok(true);
+                }
+            }
+            let candidates = holding.iter().filter_map(|&idx| {
+                let loan = &formed[idx];
+                loan.lifetime.as_ref().map(|life| (loan.obligation, life))
+            });
+            // Most accesses have one loan authorized on every incoming edge.
+            // Ask which borrow the value carries only when those edges differ.
+            if !candidates.clone().any(|(_, life)| {
                 life.surviving
                     .get(&at)
-                    .is_some_and(|names| !names.is_empty())
-                    && life
-                        .authorized
-                        .get(&at)
-                        .is_some_and(|names| names.contains(&descriptor))
-            }) && (candidate.obligation == loan.obligation
-                || self.descends(candidate, loan, formed, post_loans.by_obligation)?)
-            {
+                    .is_some_and(|names| names.contains(&descriptor))
+            }) {
+                continue;
+            }
+            let Ok(terminal_semantics::BorrowedLoanSources::Selected(choice)) =
+                terminal_semantics::borrowed_loan_sources(
+                    self.module,
+                    self.lowered,
+                    references,
+                    at,
+                    &descriptor,
+                    candidates,
+                )
+            else {
+                continue;
+            };
+            let mut relevant = false;
+            let mut all_governed = true;
+            for identity in choice.loans() {
+                let candidate =
+                    self.loan_parent(identity, formed, post_loans.by_obligation, concerns)?;
+                if choice.includes_incoming() && candidate.lender != Lender::Incoming {
+                    all_governed = false;
+                    break;
+                }
+                if !candidate.can_govern_same_use(loan) {
+                    continue;
+                }
+                if exclusive_descendant && !candidate.access.is_exclusive() {
+                    all_governed = false;
+                    break;
+                }
+                relevant = true;
+                if candidate.obligation != loan.obligation
+                    && !self.descends(candidate, loan, formed, post_loans.by_obligation)?
+                {
+                    all_governed = false;
+                    break;
+                }
+            }
+            if relevant && all_governed {
                 return Ok(true);
             }
         }
-        let candidates = holding.iter().filter_map(|&idx| {
-            let loan = &formed[idx];
-            loan.lifetime.as_ref().map(|life| (loan.obligation, life))
-        });
-        // Most accesses have one loan authorized on every incoming edge.
-        // Ask which borrow the value carries only when those edges differ.
-        if !candidates.clone().any(|(_, life)| {
-            life.surviving
-                .get(&at)
-                .is_some_and(|names| names.contains(&descriptor))
-        }) {
-            return Ok(false);
-        }
-        let Ok(terminal_semantics::BorrowedLoanSources::Selected(choice)) =
-            terminal_semantics::borrowed_loan_sources(
-                self.module,
-                self.lowered,
-                references,
-                at,
-                &descriptor,
-                candidates,
-            )
-        else {
-            return Ok(false);
-        };
-        let concerns = Construct::Obligation(loan.obligation);
-        let mut relevant = false;
-        for identity in choice.loans() {
-            let candidate =
-                self.loan_parent(identity, formed, post_loans.by_obligation, concerns)?;
-            if choice.includes_incoming() && candidate.lender != Lender::Incoming {
-                return Ok(false);
-            }
-            if !candidate.can_govern_same_use(loan) {
-                continue;
-            }
-            if exclusive_descendant && !candidate.access.is_exclusive() {
-                return Ok(false);
-            }
-            relevant = true;
-            if candidate.obligation != loan.obligation
-                && !self.descends(candidate, loan, formed, post_loans.by_obligation)?
-            {
-                return Ok(false);
-            }
-        }
-        Ok(relevant)
+        Ok(false)
     }
 
     pub(super) fn successor_conflict(&self, at: Construct, conflict: LoanConflict) -> Refusal {

@@ -198,14 +198,132 @@ machine build_entry{binders}(holder: @mutable View{holder}, cell: @{cell}Cell) {
         verdict(&stashed("", "", "")),
         "this view is of the region of another lifetime of the machine than the place it is assigned to names: nothing relates two lifetimes of one machine while reading the body of `build_entry`"
     );
-    // Stated as one region the store is typed; what stops it then is the
-    // checker's own question about a reference kept in storage the caller
-    // lent, which no slice answers yet.
-    assert_eq!(
-        verdict(&stashed("<'s>", "<'s>", "'s ")),
-        "a reference retained in caller storage needs its checked output-loan correspondence \
-         in machine `build_entry`"
+    // Stated as one region the store is typed and checked through the
+    // callee's verified output-loan correspondence.
+    assert_eq!(verdict(&stashed("<'s>", "<'s>", "'s ")), "accepted");
+}
+
+#[test]
+fn caller_storage_stored_effects_retain_borrowed_inputs() {
+    let stash_base = format!(
+        r#"{CELLS}
+data MutView<'a> {{ cell: @'a mutable Cell; }}
+data Outer {{ cell: Cell; other: u64; }}
+machine stash<'s>(holder: @mutable View<'s>, cell: @'s Cell) {{
+    holder.cell = cell;
+}}
+machine relay<'s>(holder: @mutable View<'s>, cell: @'s Cell) {{
+    stash(holder, cell);
+}}
+machine stash_mut<'s>(holder: @mutable MutView<'s>, cell: @'s mutable Cell) {{
+    holder.cell = cell;
+}}
+machine stash_field<'s>(holder: @mutable View<'s>, outer: @'s Outer) {{
+    holder.cell = @outer.cell;
+}}
+machine build_entry() -> u64 {{
+    let mutable c1: Cell = Cell {{ before: 1, value: 10, after: 2 }};
+    let mutable c2: Cell = Cell {{ before: 3, value: 20, after: 4 }};
+    let mutable holder: View = View {{ cell: @c1 }};
+    relay(@mutable holder, @c2);
+    c1.value = 99;
+    holder.cell.value + c1.value
+}}
+"#
     );
+    assert_eq!(verdict(&stash_base), "accepted");
+
+    // Negative twin 1: mutating `c2` while `holder.cell` retains it through `relay`/`stash`.
+    let conflict_c2 = stash_base.replace("    c1.value = 99;", "    c2.value = 99;");
+    let result = judge_build(&conflict_c2);
+    assert!(
+        matches!(
+            &result,
+            Ok(RouteVerdict::Rejected { conflicts, .. }) if !conflicts.is_empty()
+        ),
+        "mutating a cell retained in caller storage must conflict: {result:?}"
+    );
+
+    // Positive + negative twin 2: mutable reference stored into caller storage
+    // authorizes writes through `holder.cell` and forbids bypassing through `c2`.
+    let mut_ok = format!(
+        r#"{CELLS}
+data MutView<'a> {{ cell: @'a mutable Cell; }}
+machine stash_mut<'s>(holder: @mutable MutView<'s>, cell: @'s mutable Cell) {{
+    holder.cell = cell;
+}}
+machine build_entry() -> u64 {{
+    let mutable c1: Cell = Cell {{ before: 1, value: 10, after: 2 }};
+    let mutable c2: Cell = Cell {{ before: 3, value: 20, after: 4 }};
+    let mutable holder: MutView = MutView {{ cell: @mutable c1 }};
+    stash_mut(@mutable holder, @mutable c2);
+    c1.value = 7;
+    holder.cell.value = 42;
+    holder.cell.value + c1.value
+}}
+"#
+    );
+    assert_eq!(verdict(&mut_ok), "accepted");
+    let mut_bypass = mut_ok.replace(
+        "    holder.cell.value = 42;",
+        "    c2.value = 42;\n    holder.cell.value = 43;",
+    );
+    let result = judge_build(&mut_bypass);
+    assert!(
+        matches!(
+            &result,
+            Ok(RouteVerdict::Rejected { conflicts, .. }) if !conflicts.is_empty()
+        ),
+        "bypassing a stored mutable reference in caller storage must conflict: {result:?}"
+    );
+
+    // Positive + negative twin 3: narrower field stored into caller storage
+    // keeps `outer.cell` borrowed while allowing writes to sibling `outer.other`.
+    let field_ok = format!(
+        r#"{CELLS}
+data Outer {{ cell: Cell; other: u64; }}
+machine stash_field<'s>(holder: @mutable View<'s>, outer: @'s Outer) {{
+    holder.cell = @outer.cell;
+}}
+machine build_entry() -> u64 {{
+    let mutable c1: Cell = Cell {{ before: 1, value: 10, after: 2 }};
+    let mutable outer: Outer = Outer {{ cell: Cell {{ before: 3, value: 20, after: 4 }}, other: 5 }};
+    let mutable holder: View = View {{ cell: @c1 }};
+    stash_field(@mutable holder, @outer);
+    outer.other = 8;
+    holder.cell.value + outer.other
+}}
+"#
+    );
+    assert_eq!(verdict(&field_ok), "accepted");
+    let field_conflict = field_ok.replace("    outer.other = 8;", "    outer.cell.value = 8;");
+    let result = judge_build(&field_conflict);
+    assert!(
+        matches!(
+            &result,
+            Ok(RouteVerdict::Rejected { conflicts, .. }) if !conflicts.is_empty()
+        ),
+        "mutating a narrower field retained in caller storage must conflict: {result:?}"
+    );
+
+    // Positive twin 4: passing an intermediate local reference `r2` into a
+    // unit-returning stored-effect call delays releasing `r2` until `holder` ends.
+    let parent_release = format!(
+        r#"{CELLS}
+machine stash<'s>(holder: @mutable View<'s>, cell: @'s Cell) {{
+    holder.cell = cell;
+}}
+machine build_entry() -> u64 {{
+    let mutable c1: Cell = Cell {{ before: 1, value: 10, after: 2 }};
+    let mutable c2: Cell = Cell {{ before: 3, value: 20, after: 4 }};
+    let r2: @Cell = @c2;
+    let mutable holder: View = View {{ cell: @c1 }};
+    stash(@mutable holder, r2);
+    holder.cell.value
+}}
+"#
+    );
+    assert_eq!(verdict(&parent_release), "accepted");
 }
 
 /// What the shared region is not: it is no named lifetime of the machine. A

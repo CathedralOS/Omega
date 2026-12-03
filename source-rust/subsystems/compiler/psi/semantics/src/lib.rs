@@ -113,9 +113,10 @@ pub use domain_preservation::{
 pub use references::reference_completion::{
     BorrowedLoanSource, BorrowedLoanSources, CallLifetimeIndex, ReferenceCompletionError,
     ReferenceCompletionOccurrence, RetainedCallLoan, borrowed_contents_loan_sources,
-    borrowed_loan_source, borrowed_loan_sources, disposed_reference_on_return,
-    incoming_view_occurrence, incoming_view_query, reference_call_lifetimes,
-    reference_call_lifetimes_indexed, validate_reference_result_completion,
+    borrowed_loan_source, borrowed_loan_sources, callee_may_store_references,
+    disposed_reference_on_return, incoming_view_occurrence, incoming_view_query,
+    reference_call_lifetimes, reference_call_lifetimes_indexed,
+    validate_reference_result_completion,
 };
 pub use references::reference_origins::{
     BorrowedResultLeaf, BorrowedResultLeafKind, ReferenceCallContract, ReferenceCallOrigin,

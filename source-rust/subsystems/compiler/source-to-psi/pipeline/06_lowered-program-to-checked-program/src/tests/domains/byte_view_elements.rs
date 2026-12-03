@@ -2438,3 +2438,130 @@ machine entry() -> bool {
         "proved slot 1 whole-element store must keep original borrowed: {verdict:?}"
     );
 }
+
+#[test]
+fn caller_storage_view_replacement_enforces_stored_effect_loans() {
+    let base = r#"
+data Cell [copy] { value: u32; }
+data Window<'input> { values: @'input mutable [Cell]; }
+machine replace<'carrier, 'input>(
+    windows: @'carrier mutable [Window<'input>],
+    slot: i32,
+    replacement: @'input mutable [Cell]
+) requires windows.length == 2 && slot == 0 {
+    windows[slot].values = replacement;
+}
+machine inspect(values: @[Cell]) -> u32 {
+    transition values.length == 1 {
+        true -> read(values),
+        false -> 0u32
+    }
+    machine read(values: @[Cell]) -> u32 requires values.length == 1 {
+        values[0].value
+    }
+}
+machine inspect_windows(windows: @mutable [Window]) -> bool
+requires windows.length == 2
+{
+    let first: u32 = inspect(windows[0].values);
+    let second: u32 = inspect(windows[1].values);
+    first == 3u32 && second == 2u32
+}
+machine entry() -> bool {
+    let mutable original: [Cell; 1] = [Cell { value: 1u32 }];
+    let mutable neighbor: [Cell; 1] = [Cell { value: 2u32 }];
+    let mutable replacement: [Cell; 1] = [Cell { value: 3u32 }];
+    let mutable windows: [Window; 2] = [Window { values: @mutable original[..] }, Window { values: @mutable neighbor[..] }];
+    replace(@mutable windows[..], 0, @mutable replacement[..]);
+    inspect_windows(@mutable windows[..])
+}
+"#;
+    let check = |text: &str| {
+        crate::tests::entryless::judged_typed_result(
+            &crate::tests::boundary_calls::typed(text),
+            false,
+        )
+    };
+    let verdict = check(base);
+    assert!(
+        matches!(verdict, Ok(RouteVerdict::Accepted(_))),
+        "calling replace through a view parameter should pass with checked stored effects: {verdict:?}"
+    );
+
+    // Negative twin 1: mutating replacement while windows holds it via `replace`.
+    let mutate_replacement = base.replace(
+        "    inspect_windows(@mutable windows[..])",
+        "    replacement[0].value = 5u32;\n    inspect_windows(@mutable windows[..])",
+    );
+    let verdict = check(&mutate_replacement);
+    assert!(
+        matches!(
+            &verdict,
+            Ok(RouteVerdict::Rejected { conflicts, .. }) if !conflicts.is_empty()
+        ),
+        "replacement stored via callee must stay borrowed while windows is live: {verdict:?}"
+    );
+
+    // Negative twin 2: incoming mutable view passed into `replace` cannot be
+    // aliased by direct writes while `windows` still holds it.
+    let incoming_alias = base.replace(
+        r#"machine entry() -> bool {
+    let mutable original: [Cell; 1] = [Cell { value: 1u32 }];
+    let mutable neighbor: [Cell; 1] = [Cell { value: 2u32 }];
+    let mutable replacement: [Cell; 1] = [Cell { value: 3u32 }];
+    let mutable windows: [Window; 2] = [Window { values: @mutable original[..] }, Window { values: @mutable neighbor[..] }];
+    replace(@mutable windows[..], 0, @mutable replacement[..]);
+    inspect_windows(@mutable windows[..])
+}"#,
+        r#"machine entry<'a>(ext1: @'a mutable [Cell], ext2: @'a mutable [Cell], ext3: @'a mutable [Cell]) -> bool
+requires ext1.length == 1 && ext2.length == 1 && ext3.length == 1
+{
+    let mutable windows: [Window<'a>; 2] = [Window { values: ext1 }, Window { values: ext2 }];
+    replace(@mutable windows[..], 0, ext3);
+    ext3[0].value = 5u32;
+    inspect_windows(@mutable windows[..])
+}"#,
+    );
+    let verdict = check(&incoming_alias);
+    assert!(
+        matches!(
+            &verdict,
+            Ok(RouteVerdict::Rejected { conflicts, .. }) if !conflicts.is_empty()
+        ),
+        "incoming mutable view stored via callee must conflict with direct writes: {verdict:?}"
+    );
+
+    // Negative twin 3: view-parameter replacement is a weak element update,
+    // so `original` must stay conservatively borrowed while `windows` is live.
+    let mutate_original = base.replace(
+        "    inspect_windows(@mutable windows[..])",
+        "    original[0].value = 9u32;\n    inspect_windows(@mutable windows[..])",
+    );
+    let verdict = check(&mutate_original);
+    assert!(
+        matches!(
+            &verdict,
+            Ok(RouteVerdict::Rejected { conflicts, .. }) if !conflicts.is_empty()
+        ),
+        "view-parameter replacement must conservatively keep original borrowed: {verdict:?}"
+    );
+
+    // Negative twin 4: storing a local array view into caller window storage
+    // must be rejected (cannot escape local storage through caller view).
+    let local_escape = r#"
+data Cell [copy] { value: u32; }
+data Window<'input> { values: @'input mutable [Cell]; }
+machine bad_replace<'carrier, 'input>(
+    windows: @'carrier mutable [Window<'input>],
+    slot: i32
+) requires windows.length == 2 && slot == 0 {
+    let mutable local_cells: [Cell; 1] = [Cell { value: 9u32 }];
+    windows[slot].values = @mutable local_cells[..];
+}
+"#;
+    let verdict = check(local_escape);
+    assert!(
+        !matches!(verdict, Ok(RouteVerdict::Accepted(_))),
+        "storing local storage into caller window element must be rejected: {verdict:?}"
+    );
+}
