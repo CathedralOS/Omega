@@ -1,6 +1,3 @@
-use crate::integer_rules::fixed_integer::{
-    fixed_integer_as_i128, fixed_integer_term, integer_value_as_i128,
-};
 use crate::integer_rules::integer_affine::CheckedIntegerAffineForm;
 use crate::integer_rules::integer_affine::witness_checking::CheckedIntegerEndpointStep;
 use bignum::BigInt;
@@ -113,7 +110,7 @@ fn bound_route(form: &CheckedIntegerAffineForm) -> BoundRoute {
 }
 
 struct ChainWalk {
-    mapped: i128,
+    mapped: BigInt,
     reverses_order: bool,
     required_evidence: Vec<Proposition>,
 }
@@ -125,7 +122,9 @@ fn walk_endpoint_steps(
     bound: &ScalarTerm,
     remainder_upper_bound: RemainderUpperBound,
 ) -> Result<ChainWalk, IntegerAffineBoundConversionError> {
-    let mut mapped = fixed_integer_as_i128(bound, form.integer_type())
+    let (integer, mut mapped) = bound
+        .integer_big()
+        .filter(|(integer, _)| *integer == form.integer_type())
         .ok_or(IntegerAffineBoundConversionError::RootBoundNotTypedLiteral)?;
     let mut reverses_order = false;
     let mut required_evidence = Vec::new();
@@ -135,87 +134,71 @@ fn walk_endpoint_steps(
             return Err(IntegerAffineBoundConversionError::StrictBoundNotTranslation);
         }
         mapped = match step {
-            CheckedIntegerEndpointStep::Add(value) => mapped.checked_add(*value),
+            CheckedIntegerEndpointStep::Add(value) => mapped.add(&BigInt::from_i128(*value)),
             CheckedIntegerEndpointStep::SaturatingAdd(value) => {
-                let minimum = form
-                    .integer_type()
-                    .minimum_value()
-                    .and_then(integer_value_as_i128)
-                    .ok_or(IntegerAffineBoundConversionError::MappedBoundOutsideCarrier)?;
-                let maximum = form
-                    .integer_type()
-                    .maximum_value()
-                    .and_then(integer_value_as_i128)
-                    .ok_or(IntegerAffineBoundConversionError::MappedBoundOutsideCarrier)?;
-                mapped
-                    .checked_add(*value)
-                    .map(|endpoint| endpoint.clamp(minimum, maximum))
-            }
-            CheckedIntegerEndpointStep::Subtract(value) => mapped.checked_sub(*value),
-            CheckedIntegerEndpointStep::Multiply(value) => {
-                if *value < 0 {
-                    reverses_order = !reverses_order;
-                }
-                mapped.checked_mul(*value)
-            }
-            CheckedIntegerEndpointStep::Divide(value) => {
-                if *value < 0 {
-                    reverses_order = !reverses_order;
-                }
-                mapped.checked_div(*value)
-            }
-            CheckedIntegerEndpointStep::Remainder(value) => {
-                let magnitude = value
-                    .checked_abs()
-                    .ok_or(IntegerAffineBoundConversionError::MappedBoundOverflow)?;
-                Some(
-                    if current_is_lower && form.integer_type().sign() == IntegerSign::Signed {
-                        if mapped >= 0 {
-                            0
-                        } else {
-                            1_i128
-                                .checked_sub(magnitude)
-                                .ok_or(IntegerAffineBoundConversionError::MappedBoundOverflow)?
-                        }
-                    } else if current_is_lower
-                        || (form.integer_type().sign() == IntegerSign::Signed && mapped <= 0)
-                    {
-                        0
-                    } else {
-                        let image_maximum = magnitude
-                            .checked_sub(1)
-                            .ok_or(IntegerAffineBoundConversionError::MappedBoundOverflow)?;
-                        if form.integer_type().sign() == IntegerSign::Unsigned
-                            && matches!(
-                                remainder_upper_bound,
-                                RemainderUpperBound::DividendIntersection
-                            )
-                        {
-                            mapped.min(image_maximum)
-                        } else {
-                            image_maximum
-                        }
-                    },
+                mapped.add(&BigInt::from_i128(*value)).clamp(
+                    integer
+                        .minimum_big()
+                        .ok_or(IntegerAffineBoundConversionError::MappedBoundOutsideCarrier)?,
+                    integer
+                        .maximum_big()
+                        .ok_or(IntegerAffineBoundConversionError::MappedBoundOutsideCarrier)?,
                 )
             }
-            CheckedIntegerEndpointStep::ShiftLeft(count) => mapped.checked_mul(
-                1_i128
-                    .checked_shl(*count)
-                    .ok_or(IntegerAffineBoundConversionError::MappedBoundOverflow)?,
-            ),
-            CheckedIntegerEndpointStep::ShiftRight(count) => Some(mapped >> count),
+            CheckedIntegerEndpointStep::Subtract(value) => mapped.sub(&BigInt::from_i128(*value)),
+            CheckedIntegerEndpointStep::Multiply(value) => {
+                reverses_order ^= *value < 0;
+                mapped.mul(&BigInt::from_i128(*value))
+            }
+            CheckedIntegerEndpointStep::Divide(value) => {
+                reverses_order ^= *value < 0;
+                mapped
+                    .div_rem(&BigInt::from_i128(*value))
+                    .ok_or(IntegerAffineBoundConversionError::MappedBoundOverflow)?
+                    .0
+            }
+            CheckedIntegerEndpointStep::Remainder(value) => {
+                let maximum = BigInt::from_i128(*value).abs().sub(&BigInt::from_i64(1));
+                if current_is_lower {
+                    if integer.sign() == IntegerSign::Signed && mapped.is_negative() {
+                        maximum.negate()
+                    } else {
+                        BigInt::zero()
+                    }
+                } else if integer.sign() == IntegerSign::Signed && mapped <= BigInt::zero() {
+                    BigInt::zero()
+                } else if integer.sign() == IntegerSign::Unsigned
+                    && matches!(
+                        remainder_upper_bound,
+                        RemainderUpperBound::DividendIntersection
+                    )
+                {
+                    mapped.min(maximum)
+                } else {
+                    maximum
+                }
+            }
+            CheckedIntegerEndpointStep::ShiftLeft(count) => mapped.shl_bits(*count as usize),
+            CheckedIntegerEndpointStep::ShiftRight(count) => mapped.shr_bits(*count as usize),
             CheckedIntegerEndpointStep::BitwiseAndMask(mask) => {
-                Some(if current_is_lower { 0 } else { *mask })
+                if current_is_lower {
+                    BigInt::zero()
+                } else {
+                    BigInt::from_i128(*mask)
+                }
             }
             CheckedIntegerEndpointStep::BitwiseOrLiteralImage(literal) => {
-                Some(if current_is_lower {
+                if current_is_lower {
                     mapped
-                } else if mapped < 0 {
-                    -1
+                } else if mapped.is_negative() {
+                    BigInt::from_i64(-1)
                 } else {
-                    bitwise_or_image_maximum(mapped, *literal)
-                        .ok_or(IntegerAffineBoundConversionError::MappedBoundOverflow)?
-                })
+                    let width = mapped
+                        .bit_length()
+                        .max(BigInt::from_i128(*literal).bit_length());
+                    let one = BigInt::from_i64(1);
+                    one.shl_bits(width).sub(&one)
+                }
             }
             CheckedIntegerEndpointStep::WrappingAdd { operand, literal } => {
                 if wrapping_side_needs_evidence(current_is_lower, *literal) {
@@ -226,7 +209,7 @@ fn walk_endpoint_steps(
                         *literal,
                     )?;
                 }
-                mapped.checked_add(*literal)
+                mapped.add(&BigInt::from_i128(*literal))
             }
             CheckedIntegerEndpointStep::WrappingAddBackward { operand, literal } => {
                 if wrapping_side_needs_evidence(!current_is_lower, *literal) {
@@ -237,7 +220,7 @@ fn walk_endpoint_steps(
                         *literal,
                     )?;
                 }
-                mapped.checked_sub(*literal)
+                mapped.sub(&BigInt::from_i128(*literal))
             }
             CheckedIntegerEndpointStep::CorrelatedAdd { .. }
             | CheckedIntegerEndpointStep::CorrelatedSubtractLower
@@ -252,8 +235,7 @@ fn walk_endpoint_steps(
             | CheckedIntegerEndpointStep::CorrelatedMultiplyMaximum => {
                 return Err(IntegerAffineBoundConversionError::DirectAddEvidenceMismatch);
             }
-        }
-        .ok_or(IntegerAffineBoundConversionError::MappedBoundOverflow)?;
+        };
     }
     Ok(ChainWalk {
         mapped,
@@ -321,8 +303,8 @@ fn map_integer_affine_bound_with_remainder_policy(
     if !walk.required_evidence.is_empty() {
         return Err(IntegerAffineBoundConversionError::WrappingEvidenceMissing);
     }
-    let mapped = fixed_integer_term(form.integer_type(), walk.mapped)
-        .ok_or(IntegerAffineBoundConversionError::MappedBoundOutsideCarrier)?;
+    let mapped = ScalarTerm::integer_literal(form.integer_type(), walk.mapped)
+        .map_err(|_| IntegerAffineBoundConversionError::MappedBoundOutsideCarrier)?;
 
     let target_is_left = if walk.reverses_order {
         root_is_lower_endpoint
@@ -416,47 +398,21 @@ fn push_wrapping_evidence(
     operand: &ScalarTerm,
     literal: i128,
 ) -> Result<(), IntegerAffineBoundConversionError> {
-    let maximum = integer_type
-        .maximum_value()
-        .ok_or(IntegerAffineBoundConversionError::MappedBoundOutsideCarrier)?;
-    let evidence = match maximum {
-        IntegerValue::Unsigned(_) if literal < 0 => {
-            let floor =
-                ScalarTerm::integer(integer_type, IntegerValue::Unsigned(literal.unsigned_abs()))
-                    .map_err(|_| IntegerAffineBoundConversionError::MappedBoundOutsideCarrier)?;
-            Proposition::LessOrEqual(floor, operand.clone())
-        }
-        IntegerValue::Unsigned(maximum) => {
-            let headroom = maximum
-                .checked_sub(u128::try_from(literal).unwrap_or(u128::MAX))
-                .ok_or(IntegerAffineBoundConversionError::MappedBoundOutsideCarrier)?;
-            let bound = ScalarTerm::integer(integer_type, IntegerValue::Unsigned(headroom))
-                .map_err(|_| IntegerAffineBoundConversionError::MappedBoundOutsideCarrier)?;
-            Proposition::LessOrEqual(operand.clone(), bound)
-        }
-        IntegerValue::Signed(maximum) => {
-            let Some(IntegerValue::Signed(minimum)) = integer_type.minimum_value() else {
-                return Err(IntegerAffineBoundConversionError::MappedBoundOutsideCarrier);
-            };
-            let signed_bound = |value: Option<i128>| {
-                value
-                    .and_then(|value| {
-                        ScalarTerm::integer(integer_type, IntegerValue::Signed(value)).ok()
-                    })
-                    .ok_or(IntegerAffineBoundConversionError::MappedBoundOutsideCarrier)
-            };
-            if literal > 0 {
-                Proposition::LessOrEqual(
-                    operand.clone(),
-                    signed_bound(maximum.checked_sub(literal))?,
-                )
-            } else {
-                Proposition::LessOrEqual(
-                    signed_bound(minimum.checked_sub(literal))?,
-                    operand.clone(),
-                )
-            }
-        }
+    // Existing unsigned zero-add certificates cite the upper carrier bound.
+    let upper = literal > 0 || (literal == 0 && integer_type.sign() == IntegerSign::Unsigned);
+    let endpoint = if upper {
+        integer_type.maximum_big()
+    } else {
+        integer_type.minimum_big()
+    }
+    .ok_or(IntegerAffineBoundConversionError::MappedBoundOutsideCarrier)?;
+    let headroom =
+        ScalarTerm::integer_literal(integer_type, endpoint.sub(&BigInt::from_i128(literal)))
+            .map_err(|_| IntegerAffineBoundConversionError::MappedBoundOutsideCarrier)?;
+    let evidence = if upper {
+        Proposition::LessOrEqual(operand.clone(), headroom)
+    } else {
+        Proposition::LessOrEqual(headroom, operand.clone())
     };
     if !required_evidence.contains(&evidence) {
         required_evidence.push(evidence);
@@ -1436,15 +1392,6 @@ fn integer_value_to_u128(value: IntegerValue) -> Option<u128> {
         IntegerValue::Signed(value) => u128::try_from(value).ok(),
         IntegerValue::Unsigned(value) => Some(value),
     }
-}
-
-fn bitwise_or_image_maximum(left_upper: i128, right_upper: i128) -> Option<i128> {
-    let wider = left_upper.max(right_upper);
-    if wider < 0 {
-        return None;
-    }
-    let width = 128 - (wider as u128).leading_zeros();
-    i128::try_from((1_u128 << width) - 1).ok()
 }
 
 fn shift_math_literal(

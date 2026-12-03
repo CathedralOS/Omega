@@ -1168,7 +1168,7 @@ fn affine_bound_mapping_rejects_shape_direction_and_arithmetic_drift() {
             &Proposition::LessOrEqual(root, literal(2)),
             &Proposition::LessOrEqual(target, literal(1)),
         ),
-        Err(IntegerAffineBoundConversionError::MappedBoundOverflow),
+        Err(IntegerAffineBoundConversionError::MappedBoundOutsideCarrier),
     );
     assert_eq!(
         check_integer_affine_bound_conversion(
@@ -1187,6 +1187,43 @@ fn affine_bound_mapping_rejects_shape_direction_and_arithmetic_drift() {
             &Proposition::LessOrEqual(value(2, integer_type), literal(127)),
         ),
         Err(IntegerAffineBoundConversionError::MappedBoundOutsideCarrier),
+    );
+}
+
+#[test]
+fn a_wide_signed_shift_rounds_negative_endpoints_down() {
+    use bignum::BigInt;
+    let ty = IntegerType::new(IntegerSign::Signed, 257).unwrap();
+    let root = value(1, ty);
+    let target = value(2, ty);
+    let lit = |n| ScalarTerm::integer_literal(ty, n).unwrap();
+    let expression =
+        ScalarTerm::exact_integer_shift_right(ty, ty, root.clone(), lit(BigInt::from_i64(129)))
+            .unwrap();
+    let witness = affine_witness(root.clone(), target.clone(), vec![0], vec![None]);
+    let form = check_integer_affine_witness(
+        &value_context(ScalarType::Integer(ty), 2),
+        &[Proposition::Equal(target.clone(), expression)],
+        &witness,
+    )
+    .unwrap();
+    let one = BigInt::from_i64(1);
+    let limit = lit(one.shl_bits(130).negate().sub(&one));
+    let premise = Proposition::LessOrEqual(root, limit);
+    let result_at_most = |n| Proposition::LessOrEqual(target.clone(), lit(BigInt::from_i64(n)));
+    assert_eq!(
+        map_integer_affine_bound(&form, &premise),
+        Ok(result_at_most(-3))
+    );
+    assert!(check_integer_affine_bound_conversion(&form, &premise, &result_at_most(-4)).is_err());
+
+    let image = integer_affine_truth_bounds(&form).unwrap();
+    assert_eq!(
+        image,
+        vec![
+            Proposition::LessOrEqual(lit(one.shl_bits(127).negate()), target.clone()),
+            Proposition::LessOrEqual(target, lit(one.shl_bits(127).sub(&one))),
+        ]
     );
 }
 
