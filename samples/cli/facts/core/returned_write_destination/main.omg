@@ -1,5 +1,5 @@
 // Expected exit: 0.
-machine lend_write(destination: @write i32) -> @write i32 { @write destination }
+machine lend_write(destination: @write i32) -> @write i32 { destination }
 machine main() crashes? Trap {
  let mutable value: i32 = 7;
  let neighbor: i32 = 19;

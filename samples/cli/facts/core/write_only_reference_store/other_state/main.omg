@@ -8,7 +8,7 @@ data Cell { value: i64; }
 data Held<'view> { target: @'view Cell; stamp: i64; }
 
 machine transport(held: @mutable Held, incoming: @Cell) {
-    transition { _ -> later(@write held, incoming) }
+    transition { _ -> later(held, incoming) }
     machine later(slot: @write Held, incoming: @Cell) {
         slot.target = incoming;
     }
