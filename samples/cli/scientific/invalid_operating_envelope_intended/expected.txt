@@ -1,1 +1,2 @@
-violates required fact `radius >= 1 && radius <= 100`
+cannot prove requires contract for call positive_radius
+needs fact `radius >= 1 && radius <= 100`
