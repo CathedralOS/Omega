@@ -77,3 +77,51 @@ impl<'a> Paths<'a> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::synchronization::progress::ScalarFact;
+    use semantic_vocabulary::ScalarType;
+
+    #[test]
+    fn combining_paths_preserves_every_three_condition_truth_table() {
+        let conditions = [0, 1, 2].map(|occurrence| {
+            Assumption::boolean(ScalarFact::Observation {
+                occurrence,
+                scalar_type: ScalarType::Boolean,
+                pending_provider: false,
+            })
+            .unwrap()
+        });
+        let assignments: Vec<_> = (0u8..8)
+            .map(|bits| {
+                conditions
+                    .iter()
+                    .enumerate()
+                    .map(|(index, guard)| guard.selected(bits & (1 << index) != 0))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        for table in 0u16..256 {
+            for order in [[0usize, 1, 2, 3, 4, 5, 6, 7], [5, 2, 6, 1, 3, 7, 0, 4]] {
+                let mut rows = Vec::new();
+                for index in order {
+                    if table & (1 << index) != 0 {
+                        Witness::include(&mut rows, (), assignments[index].clone());
+                    }
+                }
+                for (index, assignment) in assignments.iter().enumerate() {
+                    let covered = rows
+                        .iter()
+                        .any(|row| row.when.iter().all(|guard| assignment.contains(guard)));
+                    assert_eq!(
+                        covered,
+                        table & (1 << index) != 0,
+                        "table {table}, input {index}"
+                    );
+                }
+            }
+        }
+    }
+}
