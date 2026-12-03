@@ -356,9 +356,10 @@ The implementation may use an in-memory tree or confined disk backing, provided
 paths, metadata, reads, writes, and failure behavior have the same contract.
 Unsupported access returns a checked error; a no-op filesystem must not report
 successful writes or fabricate empty files. Path traversal, implicit symlink following,
-host-handle fabrication, and concurrent host-path substitution must not escape
-the delegated views. Disk backing needs a race-safe implementation or an
-explicitly adequate isolation premise, not canonicalization alone.
+and host-handle fabrication must not give Build code access outside its
+delegated views. A disk-backed provider must keep each access within its grant
+even if a pathname changes during the operation. The host may supply isolation
+that enforces this property.
 
 Package input membership comes from the exact captured source inventory; no
 implicit reads of parent directories or mutable host files are permitted. A

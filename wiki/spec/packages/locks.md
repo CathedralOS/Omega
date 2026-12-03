@@ -67,8 +67,8 @@ Resolution-only updates cannot add or widen approval. Unchanged accepted request
 need no recurring approval, while source changes remain visible in the audit.
 
 Host resources and credentials are supplied separately at invocation. The lock
-contains no secrets, machine-specific absolute grant paths, or temporary host
-capabilities. Logical resource names are reviewable request data, not authority
+writer omits host credentials, machine-specific absolute grant paths, and
+temporary host capabilities. Logical resource names are reviewable request data, not authority
 to resolve an arbitrary host path. See
 [restricted-build acceptance](acceptance.md#restricted-build-acceptance).
 

@@ -27,7 +27,7 @@ tree or helper-produced claim.
 
 The resolver is responsible for:
 
-- validating source locators and rejecting embedded credentials and secrets;
+- validating source locators and rejecting credential-bearing locator forms;
 - preventing source-controlled protocol, redirect, hook, filter, submodule,
   and repository-configuration substitution during a fetch;
 - binding the requested locator and revision to the resolved commit, root tree,
@@ -44,8 +44,10 @@ The resolver is responsible for:
   immutable snapshot identity, and concrete limits that produced a successful
   source result.
 
-Secrets never enter source declarations, `omega.lock`, resolved-source
-custody, review evidence, or build inputs.
+Host credentials used for transport stay with the host's authentication tools.
+The resolver must keep them out of source records, `omega.lock`, logs, review
+evidence, and Build inputs. A caller who supplies source bytes containing a
+secret makes those bytes readable within the granted source view.
 
 A resolver control belongs in the universal contract only when it validates
 package-derived material, directly enforces a concrete resource/lifecycle
@@ -264,11 +266,12 @@ handle's identity, length, permissions and modification time before and after
 reading; Unix also compares change time. The final name is checked without
 following links through the retained parent directory, not an ambient path.
 Those host observations detect drift but never enter canonical source identity.
-The capture closes with a comparison of every recorded member and directory
-observation, rejecting detected ordinary drift even in already-visited
-subtrees. This assumes a quiescent input during capture; it does not establish
-whole-tree atomicity or detect every edit that restores the compared host
-observations. Later phases read retained bytes, so later host edits cannot
+At the close of capture, recheck selected files, directory identities and the
+included names in each enumerated directory, including already-visited subtrees.
+An excluded child's creation or removal may change its parent's metadata.
+Capture tolerates that change. The drift checks assume quiescent selected inputs
+and cannot establish whole-tree atomicity or detect every edit that restores
+the observed metadata. Later phases read retained bytes, so later host edits cannot
 combine a captured declaration with different imported source. Persistent
 publication retains its separate final live-tree and snapshot comparisons.
 
@@ -324,10 +327,10 @@ transport/helper identity graph, or endpoint/transfer receipt fields.
 
 ## Package and build separation
 
-A dependency declaration chooses source location and revision only. It cannot
-embed secrets or choose which secret store, key, agent, or credential broker the
-host uses. `build.omg` receives compiler-owned build facets, not resolver
-environment, credentials, transport handles, or an ambient filesystem. Package
+A dependency declaration chooses the source location and revision. The host
+chooses its secret store, key, agent, or credential broker. `build.omg` receives
+compiler-owned build facets, not resolver environment, credentials, transport
+handles, or an ambient filesystem. Package
 review uses that exact resolved source. The install/update transaction records
 the project's acceptance in the lock; acquisition alone does not accept the
 package's capabilities or claims.

@@ -108,9 +108,12 @@ in [locks](locks.md#source-and-control-state) are omitted as well. Nested
 directories of those names, and nested control-named files, remain ordinary
 source.
 
-Omission narrows captured rows, not observed membership: an excluded member
-appearing or vanishing during capture is drift under the quiescent-tree
-premise and rejects. Symlink targets must resolve inside the root; under the
+Compare directory membership over the names eligible for capture. For example,
+another build can create the excluded output directory while this build reads
+its sources. If only excluded entries change, capture succeeds with the same
+source identity. A change to a selected file, its directory identity, or the
+included membership of an enumerated directory still rejects when detected.
+Symlink targets must resolve inside the root; under the
 package policy a target carrying any `.git` component, entering a root control
 file, or entering the root build output rejects rather than smuggling omitted
 state back into the source.

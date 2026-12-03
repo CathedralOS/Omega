@@ -6,17 +6,8 @@ The [construction contract](../../../bootstrap/CONTRACT.md#source-subjects) defi
 which sources the bootstrap compiler must be able to build. The tables below
 define the wire encoding independently of Rust compiler objects.
 
-**Incomplete physical specification:** the outer framing, semantic contents,
-commitment preimage, validation order, publication rules, outcome frame
-layout, coordinate spaces, diagnostic phases, scalar-resource table, the
-subject/invocation field/tag tables for named packages,
-the assigned `Reject` inventory
-below — including the syntax distinction granularity and the checking codes —
-and the named `Incomplete` coverage provisions are settled. Refusals publish
-frames only once producers record the assigned codes. Neither implementation may
-claim a complete interoperable V1 boundary before it implements the semantic
-phases over the decoded fields. The [bootstrap board](../../../TASKS_BOOTSTRAP.md#interpreted-variant-and-omega-self-hosting)
-tracks work on the two compilers.
+Both compilers must apply the semantic validation phases to the decoded fields.
+A refusal frame must carry the assigned diagnostic code for the failed check.
 
 ## Logical inputs
 
@@ -30,9 +21,8 @@ filename, host, or first discovered entry. Its product tag does not require the
 Rust reference compiler to implement Alpha compilation; the
 [bootstrap contract](../../../bootstrap/CONTRACT.md#selected-execution-chain)
 places that obligation on the bootstrap compiler and the Omega compiler for the Alpha route. Package instances, locks, and source
-resolution do not certify compiler artifacts. V1 accepts resolved source, not
-preaccepted compiled dependency instances; adding the latter requires an explicit
-request-format change, not a zero or omitted row interpreted as acceptance.
+resolution do not certify compiler artifacts. The request carries resolved source. An empty or
+omitted row cannot convey acceptance of a compiled dependency.
 
 [Default builds and anonymous owners](declarations.md#default-builds-and-anonymous-owner-identity)
 are part of this logical contract. Source preparation closes and deduplicates
@@ -42,7 +32,7 @@ compilations. Missing build source must remain distinguishable from a malformed
 authored build declaration. Default configuration cannot add ambient dependencies,
 authority or executable-entry discovery.
 
-The physical OCREQ v1 package rows below encode only named name/lineage owners;
+The package rows encode owners identified by name and lineage;
 they do not encode the anonymous-owner record and default-build provenance.
 Both compilers require an explicit request extension to support that logical input.
 A fabricated name, host-path lineage or repurposed tag cannot identify an anonymous owner.
@@ -90,7 +80,7 @@ collection of live half-compiled checkpoints.
 
 There is one flat version. Sections have no independent nested versions.
 Before release, format changes update request producers, both compilers and
-shared request vectors together. Each revision uses a single encoding. The v1 label is not a pre-release stability promise.
+shared request vectors together.
 Once released, incompatible representation changes revise the outer version
 atomically. Variable bytes are length-framed; tables have explicit counts;
 graph indices are zero-based;
@@ -102,7 +92,7 @@ report fingerprints, and private re-encodings cannot define wire bytes.
 
 ## Canonical subject
 
-In OCREQ v1, package rows are strictly ordered by recomputed
+Order package rows strictly by recomputed
 `PackageKeyIdentity`. A row contains structural name/lineage, separate exact revision/tree/content
 resolution, role, and snapshot. Recompute key identities from structural fields;
 a supplied digest does not establish them. Graph references index the validated
@@ -261,10 +251,9 @@ The invocation section is likewise one positional field sequence:
 | 3 | `admissions` | `u32` count, then that many admission rows |
 | 4 | `subject_commitment` | exactly 32 bytes, the binding below |
 
-Each admission row is a `u32` `kind` tag then `bytes` `data`. No admission
-kind is assigned yet, so a canonical V1 request's admission table is empty
-until this contract gains entries; a present row's unassigned kind rejects at
-phase 6 like every other unassigned tag.
+Each admission row is a `u32` `kind` tag then `bytes` `data`. The set of
+assigned admission kinds is empty. Encode a zero count. The reader rejects an
+unassigned admission kind at phase 6.
 
 Field/tag shape checking is phases 2 and 6: extents, counts, `u32` bounds,
 variant/tag membership, and the exact section end. Content rules — name and
@@ -279,8 +268,11 @@ BLAKE3("omega.ocreq.subject.blake3.v1\0" || exact subject-section bytes)
 ```
 
 Validate outer framing and subject canonicality before checking this binding.
-It remains mandatory when the two sections share a frame, and does not replace
-local package-key checks. Hashing a reconstructed object is not equivalent.
+The reader recomputes the digest over the received subject bytes and rejects
+an invocation paired with a different subject, even within one frame. This
+checks that the sections agree. A sender can construct both, so agreement
+alone establishes neither who sent the request nor permission to execute it.
+Package-key validation still applies.
 
 ## Outcomes
 
