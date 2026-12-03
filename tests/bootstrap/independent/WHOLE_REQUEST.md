@@ -74,7 +74,23 @@ bytes for the evaluator in `entry-unit.eereq`. Both construction
 requests select Delta profile 2, which admits the combined source and product
 input and can publish a generated module larger than 4 MiB.
 
-## Observed on the current application sources
+## Construction progress
+
+At `789a7dab71c`, the seed-built Epsilon constructor read the complete
+256-file construction application as a v1 source set. Its 2,106,243-byte
+request has SHA-256
+`66964065c58c771db3046c807f4fe509ccb796ba30b223ecae84536fdd5f2f06`.
+It returned Incomplete at canonical source byte 1,387,704, the semicolon in
+`requires Kind == [Element; N]` at `core/CompactBinary/compact_binary.omg:666`.
+That run produced zero tape bytes. A self-rebuild requires the successive
+compiler executions described below.
+
+The same bootstrap chain already builds the production kernel typechecker,
+normalizer, substitution, term and universe-level modules together. Their
+test entry exits 42 on the Linux seed and independent Alpha.
+[Kernel replay](kernel_typing.py) · [Typechecker build](https://github.com/CathedralOS/Omega/pull/8298)
+
+## Earlier application runs
 
 On Linux x86-64 at `f1a146b07b5`, the seed-built Epsilon compiler produced
 Alpha tapes that exited 42 and 43 for two small programs. A wrong return type
