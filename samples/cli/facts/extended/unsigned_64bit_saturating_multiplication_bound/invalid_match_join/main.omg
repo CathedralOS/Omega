@@ -11,8 +11,8 @@ machine multiply_match_join(lhs: u64, rhs: u64, choose: bool) -> i32
     let a: u64 in |numeric_policy|::Saturating = lhs as + |numeric_policy|::Saturating;
     let b: u64 in |numeric_policy|::Saturating = rhs as + |numeric_policy|::Saturating;
     let prod: u64 = match choose {
-        true -> (a * b) as u64,
-        false -> (a * b) as u64
+        true -> (a * b) as - |numeric_policy|::Saturating,
+        false -> (a * b) as - |numeric_policy|::Saturating
     };
     let headroom: u64 = 200u64 - prod;
     let margin: u64 = prod - 50u64;
