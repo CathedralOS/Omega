@@ -3581,7 +3581,7 @@ machine append_direct_parents(prog: @ProgramArena, tdid: u64, tas: u64, tal: u64
 
 public const MAX_STREAM_DECLS: u64 = 8192;
 public const STREAM_DECL_BUCKETS: u64 = 8192;
-public const MAX_STREAM_FIELDS: u64 = 4096;
+public const MAX_STREAM_FIELDS: u64 = 16384;
 public const MAX_STREAM_PARAMS: u64 = 16384;
 public const MAX_STREAM_ALIASES: u64 = 64;
 
@@ -3620,12 +3620,12 @@ public data StreamDeclIndex {
     entries: [StreamDeclSummary; 8192]; // Slot 0 = ZII sentinel; live 1..=count.
     buckets: [u16; 8192];               // Hash head indexed by (name_hash & 8191); 0 = empty.
     next_chain: [u16; 8192];            // Chained next 1-based entry index; 0 = end.
-    fields: [StreamFieldSummary; 4096]; // Flattened DECL_DATA field summaries.
+    fields: [StreamFieldSummary; 16384]; // Flattened DECL_DATA field summaries.
     param_tys: [u16; 16384];            // Flattened DECL_MACHINE parameter scalar/borrow types.
     cur_aliases: [StreamAliasEntry; 64];// Current file's `use` aliases persisted across batches.
     cur_alias_count: u64;               // Always <= 64.
     count: u64;                         // Always <= 8191.
-    field_count: u64;                   // Always <= 4096.
+    field_count: u64;                   // Always <= 16384.
     param_ty_count: u64;                // Always <= 16384.
     overflow_count: u64;                // Declarations skipped after hitting 8191.
     cur_file_hash: u32;                 // Active file path hash during streaming.
@@ -3863,12 +3863,19 @@ public machine stream_decl_record_batch(
         }
     }
     machine record_data_fields(src: @[u8], prog: @ProgramArena, fm: u64, mc: u64, sidx: @mutable StreamDeclIndex, k: u64, acc: u16) -> u16 terminates? {
-        transition k < mc && k < 256 && fm < 512 && fm + k < 512 && sidx.field_count < 4096 {
-            true -> step_f(src, prog, fm, mc, sidx, k, fm + k, acc),
+        transition {
+            k < mc && k < 256 && fm < 512 && fm + k < 512 && sidx.field_count < 16384 -> step_f(src, prog, fm, mc, sidx, k, fm + k, acc),
+            k < mc && k < 256 && fm < 512 && fm + k < 512 -> {
+                match sidx.overflow_count < 1000000000 {
+                    true -> { sidx.overflow_count = sidx.overflow_count + 1; },
+                    _ -> {}
+                };
+                acc
+            },
             _ -> acc
         }
         machine step_f(src: @[u8], prog: @ProgramArena, fm: u64, mc: u64, sidx: @mutable StreamDeclIndex, k: u64, mslot: u64, acc: u16) -> u16
-        requires k < 256, mslot < 512, sidx.field_count < 4096 terminates? {
+        requires k < 256, mslot < 512, sidx.field_count < 16384 terminates? {
             let m: Member = prog.members[mslot];
             let fnh: u64 = match m.name_len > 0 { true -> fnv1a_span(src, m.name_start, m.name_len), _ -> m.name_start };
             let rty: u16 = match m.type_len > 0 {
@@ -3955,8 +3962,15 @@ public machine stream_decl_record_batch(
         }
     }
     machine record_mach_params(src: @[u8], prog: @ProgramArena, fp: u64, pc: u64, sidx: @mutable StreamDeclIndex, k: u64, acc: u16) -> u16 terminates? {
-        transition k < pc && k < 64 && fp < 1024 && fp + k < 1024 && sidx.param_ty_count < 16384 {
-            true -> step_p(src, prog, fp, pc, sidx, k, fp + k, acc),
+        transition {
+            k < pc && k < 64 && fp < 1024 && fp + k < 1024 && sidx.param_ty_count < 16384 -> step_p(src, prog, fp, pc, sidx, k, fp + k, acc),
+            k < pc && k < 64 && fp < 1024 && fp + k < 1024 -> {
+                match sidx.overflow_count < 1000000000 {
+                    true -> { sidx.overflow_count = sidx.overflow_count + 1; },
+                    _ -> {}
+                };
+                acc
+            },
             _ -> acc
         }
         machine step_p(src: @[u8], prog: @ProgramArena, fp: u64, pc: u64, sidx: @mutable StreamDeclIndex, k: u64, pslot: u64, acc: u16) -> u16
