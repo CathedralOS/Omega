@@ -6,7 +6,7 @@ machine read_kept(items: @[u64; 2], marker: @mutable u64) -> u64
 requires items[0] == 7
 ensures result == items[0] && result == 7
 {
-    capture::<@u64>(@items[0], marker, 11)
+    $capture::<@u64>(@items[0], marker, 11)
 }
 
 machine agree(observed: u64, current: u64) -> u64
