@@ -167,6 +167,19 @@ fn returned_cell_and_its_input_share_the_same_lock_state() {
             "    let mutable sibling: |cells|::Cell;\n    let borrowed:",
         )
         .replace("lend(@first)", "lend(@first, @sibling)");
+    let distinct_fields = choose_input
+        .replace(
+            "cell: @'storage Cell; }",
+            "cell: @'storage Cell; other: @'storage Cell; }",
+        )
+        .replace(
+            "BorrowedCell { cell: cell }",
+            "BorrowedCell { cell: cell, other: sibling }",
+        );
+    let shared_fields = distinct_fields.replace("other: sibling", "other: cell");
+    let release_first_field = two_inputs
+        .replace("acquire(borrowed.cell);", "acquire(borrowed.other);")
+        .replace("first.word.store", "borrowed.cell.word.store");
     for (name, provider, consumer, stuck) in [
         ("release through input", SOURCE, LOCK_USER, false),
         (
@@ -192,6 +205,18 @@ fn returned_cell_and_its_input_share_the_same_lock_state() {
             "provider returns held sibling",
             choose_sibling.as_str(),
             two_inputs.as_str(),
+            true,
+        ),
+        (
+            "returned fields name the same lock",
+            shared_fields.as_str(),
+            release_first_field.as_str(),
+            false,
+        ),
+        (
+            "release through a different returned lock",
+            distinct_fields.as_str(),
+            release_first_field.as_str(),
             true,
         ),
         ("missing release", SOURCE, missing_release.as_str(), true),
