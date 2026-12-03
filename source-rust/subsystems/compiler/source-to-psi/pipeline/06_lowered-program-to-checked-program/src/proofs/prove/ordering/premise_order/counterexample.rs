@@ -735,8 +735,14 @@ impl Prover<'_> {
         if eval_proposition(goal, &lookup_scalar, &lookup_value, &lookup_read) != Some(false) {
             return None;
         }
-        // Compute the subjects connected to the goal through any premise or axiom
-        // so we verify every non-order premise touching the goal's variables.
+        // Even an unrelated premise can make the path impossible. Only report
+        // a witness after the same assignment satisfies every assumption and axiom.
+        if !self.assumptions.iter().chain(self.axioms).all(|premise| {
+            eval_proposition(premise, &lookup_scalar, &lookup_value, &lookup_read) == Some(true)
+        }) {
+            return None;
+        }
+        // Show the checked values connected to the goal.
         let mut connected_values = Vec::new();
         let mut connected_reads = Vec::new();
         for endpoint in [&goal_atom.left, &goal_atom.right] {
@@ -772,26 +778,6 @@ impl Prover<'_> {
             }
             if connected_values.len() + connected_reads.len() == before {
                 break;
-            }
-        }
-        // Validate every assumption and axiom in scope. Any premise that
-        // evaluates to false (such as `2 * i <= n`), or any non-order premise
-        // touching the goal's connected component that cannot be confirmed true,
-        // disqualifies this candidate counterexample.
-        for proposition in self.assumptions.iter().chain(self.axioms) {
-            match eval_proposition(proposition, &lookup_scalar, &lookup_value, &lookup_read) {
-                Some(true) => {}
-                Some(false) => return None,
-                None => {
-                    if parse_atom(proposition, false).is_some() {
-                        continue;
-                    }
-                    if proposition_mentions_any_value(proposition, &connected_values)
-                        || proposition_mentions_any_read(proposition, &connected_reads)
-                    {
-                        return None;
-                    }
-                }
             }
         }
         // Keep only subjects connected to the goal, excluding internal values

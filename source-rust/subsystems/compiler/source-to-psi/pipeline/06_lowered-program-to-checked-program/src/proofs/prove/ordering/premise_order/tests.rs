@@ -295,6 +295,19 @@ fn order_counterexample_refutes_missing_link_and_strict_gap_but_skips_halves() {
         prover.order_counterexample(&goal).is_none(),
         "halves must not receive a false counterexample"
     );
+
+    // Twice an integer cannot be one, even when the exit guarantee names other values.
+    let facts = [Proposition::IntegerMathEqual(
+        Term::literal(IntegerValue::Unsigned(1)),
+        Term::Multiply(
+            Box::new(Term::literal(IntegerValue::Unsigned(2))),
+            Box::new(mv(3)),
+        ),
+    )];
+    let goal = Proposition::LessThan(v(1), v(2));
+    let mut activity = ProofSearchActivity::default();
+    let prover = Prover::new(&context, &facts, &[], &values, &mut activity);
+    assert!(prover.order_counterexample(&goal).is_none());
 }
 
 #[test]
