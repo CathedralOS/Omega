@@ -445,6 +445,7 @@ data OmegaDataMemberKind {
 }
 
 data OmegaTypeConsumer {
+    case StaticCallOperand;
     case ExpressionOperand;
     case ImplementationTrait;
     case AliasTarget;
@@ -733,6 +734,7 @@ data OmegaCastExpressionSyntax {
 }
 
 data OmegaStaticMachineArgumentKind {
+    case Application(root: i32);
     case Path(first: i32, count: i32);
     case Literal(expression: i32);
 }
