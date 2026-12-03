@@ -317,6 +317,7 @@ data OmegaScalarCompiler {
     call_order_count: i32;
     // An omitted ceiling is -1; an authored ceiling records its first reach_members slot.
     reach_clauses: [i32; 4096];
+    service_parents: OmegaServiceParents;
     reach_counts: [i32; 4096];
     reach_members: [i32; 16384];
     reach_member_count: i32;

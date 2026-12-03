@@ -15,6 +15,7 @@ machine OmegaScalarCompiler::is_empty_record(@mutable self, index: i32) -> i32 {
 // A memberless boundary is a service identity. The source unit and declaration,
 // including its package, determine that identity. No provider is needed to name it.
 machine OmegaScalarCompiler::check_service_declarations(@mutable self, source: @[u8]) -> i32 {
+    self.service_parents.reset(self.parser.boundary_trait_count);
     self.stdin_service = -1;
     self.stdout_service = -1;
     self.console_service = -1;
@@ -25,8 +26,11 @@ machine OmegaScalarCompiler::check_service_declarations(@mutable self, source: @
     machine item(index: i32) {
         transition index < self.parser.boundary_trait_count {
             true -> item_mode(index)
-            _ -> return 1
+            _ -> finished(self.service_parents.cycle(self.parser.boundary_trait_count))
         }
+    }
+    machine finished(blocked: i32) {
+        transition blocked < 0 { true -> return 1 _ -> rejected(self.service_boundary_start(blocked)) }
     }
     machine item_mode(index: i32) {
         transition self.construction.active {
@@ -35,8 +39,8 @@ machine OmegaScalarCompiler::check_service_declarations(@mutable self, source: @
         }
     }
     machine construction_item(index: i32) {
-        transition self.construction.service_kinds[index] {
-            0 -> stream_marker(index, self.declaration_name(OmegaDeclarationKind::Service, index))
+        transition (self.construction.service_kinds[index] == 0) && (self.construction.service_has_parents[index] == 0) {
+            true -> stream_marker(index, self.declaration_name(OmegaDeclarationKind::Service, index))
             _ -> load_service(index)
         }
     }
@@ -47,6 +51,12 @@ machine OmegaScalarCompiler::check_service_declarations(@mutable self, source: @
         }
     }
     machine shape(index: i32, row: OmegaBoundaryTraitSyntax) {
+        transition (row.parent_count == 0) || (self.check_service_parents(source, index, row) == 1) {
+            true -> local_requirements(index, row)
+            _ -> return 0
+        }
+    }
+    machine local_requirements(index: i32, row: OmegaBoundaryTraitSyntax) {
         transition row.requirement_count {
             0 -> stream_marker(index, row.name)
             _ -> operation_service(index, row)
@@ -234,7 +244,7 @@ machine OmegaScalarCompiler::check_reach_clause(
 
 // -1 means infer from calls. An authored clause publishes its upper bound
 // even when this implementation uses fewer services.
-machine OmegaScalarCompiler::authored_reach(@mutable self, owner: i32, service: i32) -> i32 {
+machine OmegaScalarCompiler::authored_reach(@mutable self, owner: i32) -> i32 {
     let first: i32 = self.reach_clauses[owner];
     transition first >= 0 {
         true -> member(first, first + self.reach_counts[owner])
@@ -247,7 +257,7 @@ machine OmegaScalarCompiler::authored_reach(@mutable self, owner: i32, service: 
         }
     }
     machine compare(cursor: i32, limit: i32) {
-        transition self.reach_members[cursor] == service {
+        transition self.service_parents.contributes(self.reach_members[cursor]) == 1 {
             true -> return 1
             _ -> member(cursor + 1, limit)
         }
@@ -258,12 +268,17 @@ machine OmegaScalarCompiler::authored_reach(@mutable self, owner: i32, service: 
 // per machine, visiting callees before callers. Keeping just the current
 // service uses linear storage regardless of the number of service identities.
 machine OmegaScalarCompiler::check_service_calls(@mutable self) -> i32 {
+    self.service_parents.begin_queries(self.parser.boundary_trait_count);
     transition true { true -> service(0) }
     machine service(index: i32) {
         transition index < self.parser.boundary_trait_count {
-            true -> machine_at(index, 0)
+            true -> select_service(index)
             _ -> return 1
         }
+    }
+    machine select_service(index: i32) {
+        self.service_parents.select_ancestor(index);
+        transition true { true -> machine_at(index, 0) }
     }
     machine machine_at(index: i32, position: i32) {
         transition position < self.call_order_count {
@@ -272,26 +287,26 @@ machine OmegaScalarCompiler::check_service_calls(@mutable self) -> i32 {
         }
     }
     machine owner(index: i32, position: i32, owner: i32) {
-        let authored: i32 = self.authored_reach(owner, index);
+        let authored: i32 = self.authored_reach(owner);
         transition authored == 1 {
             true -> publish(index, position, owner, 1)
             _ -> direct(index, position, owner, authored)
         }
     }
     machine direct(index: i32, position: i32, owner: i32, authored: i32) {
-        transition (index == self.exit_service) && (self.terminal_calls[owner] >= 0) {
+        transition (self.service_parents.contributes(self.exit_service) == 1) && (self.terminal_calls[owner] >= 0) {
             true -> allowed(index, position, owner, authored, self.terminal_calls[owner])
             _ -> direct_stdin(index, position, owner, authored)
         }
     }
     machine direct_stdin(index: i32, position: i32, owner: i32, authored: i32) {
-        transition (index == self.stdin_service) && (self.stdin_calls[owner] >= 0) {
+        transition (self.service_parents.contributes(self.stdin_service) == 1) && (self.stdin_calls[owner] >= 0) {
             true -> allowed(index, position, owner, authored, self.stdin_calls[owner])
             _ -> direct_stdout(index, position, owner, authored)
         }
     }
     machine direct_stdout(index: i32, position: i32, owner: i32, authored: i32) {
-        transition (index == self.stdout_service) && (self.stdout_calls[owner] >= 0) {
+        transition (self.service_parents.contributes(self.stdout_service) == 1) && (self.stdout_calls[owner] >= 0) {
             true -> allowed(index, position, owner, authored, self.stdout_calls[owner])
             _ -> call(index, position, owner, authored, self.call_edge_heads[owner])
         }

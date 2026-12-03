@@ -324,6 +324,8 @@ data OmegaDomainSyntax {
 // Each boundary requirement belongs to exactly one trait. Its parameter,
 // predicate, type and clause handles use the ordinary signature arenas.
 data OmegaBoundaryTraitSyntax {
+    first_parent: i32;
+    parent_count: i32;
     name: OmegaRelativeSpan;
     boundary_keyword: OmegaRelativeSpan;
     first_requirement: i32;
@@ -336,6 +338,8 @@ data OmegaBoundaryTraitSyntax {
 // An ordinary trait never enters the boundary-service directory. Its signatures
 // share the parser's requirement arena and retain their source-owned range.
 data OmegaTraitSyntax {
+    first_parent: i32;
+    parent_count: i32;
     name: OmegaRelativeSpan;
     first_static_parameter: i32;
     static_parameter_count: i32;
@@ -352,6 +356,14 @@ data OmegaTraitSyntax {
 data OmegaTraitStaticParameterSyntax {
     name: OmegaRelativeSpan;
     type_reference: i32;
+}
+
+// A parent application belongs to its declaring trait. An exact file-qualified
+// name and each named argument retain their complete source spans.
+data OmegaTraitParentSyntax {
+    name: OmegaRelativeSpan;
+    first_argument: i32;
+    argument_count: i32;
 }
 
 // Inline provider members use ordinary machine syntax under the exact
@@ -1073,6 +1085,8 @@ data OmegaParseDiagnosticCode {
     case RetiredModuleHeader;
     case ExpectedTraitName;
     case ExpectedTraitBody;
+    case ExpectedTraitParent;
+    case ExpectedParentArgument;
     case ExpectedTraitMemberOrEnd;
     case ExpectedTraitRequirementEnd;
     case ExpectedDomainCarrier;
@@ -1201,6 +1215,8 @@ data OmegaParser {
     ordinary_traits: [OmegaTraitSyntax; 4096];
     ordinary_trait_count: i32;
     // Each retained static parameter owns at least one type node.
+    trait_parents: [OmegaTraitParentSyntax; 16384];
+    trait_parent_count: i32;
     trait_static_parameters: [OmegaTraitStaticParameterSyntax; 16384];
     trait_static_parameter_count: i32;
     // Both trait kinds publish one distinct root, after the whole body closes.

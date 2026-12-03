@@ -113,10 +113,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,365,695 bytes with SHA-256
-`058e31e519bdcd981194c29304119db5e77d55d41025163d576eeb795cfc9d79`.
+The manifest materializes 1,379,495 bytes with SHA-256
+`a353b265dad05faf8aa07637c57e54984663c9003ced6f8ae05af7ab504bb1c1`.
 The manifest itself is 3,249 bytes, SHA-256
-`5f7feb8ef34fa6e810b76900c3e67217cc6f39885d7c525dcf8da04b8860d825`;
+`c90674e5535c34ba2de3576311623986777f830397018f869edb5bc0205d5127`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -773,7 +773,14 @@ on a free machine or trait requirement owns a distinct binding-name span. The
 rows preserve source order. Checking an entry ceiling needs the binding and
 its direction, so this compiler currently returns `Incomplete` on such contracts. Bare `terminates` on a
 requirement retains the public eventual-termination guarantee. The checker resolves a memberless service to its exact declaration, including
-its package and module. An ordinary call contributes its callee's published
+its package and module. A boundary can inherit marker services from its own file
+or an explicitly imported file. The checker closes each reach over the exact
+parent graph and rejects inheritance cycles. The parser also retains named
+arguments on parent applications. Checking an ordinary applied parent such as
+`Calling<Policy>` or inheriting an operation-bearing service remains incomplete.
+[Boundary parent checks](../../../tests/bootstrap/independent/service_parents.py)
+
+An ordinary call contributes its callee's published
 reach. An omitted ceiling infers that reach through every checked call. An
 explicit ceiling publishes its authored set and rejects an excess at the
 contributing call. The construction suite uses the actual core process service
