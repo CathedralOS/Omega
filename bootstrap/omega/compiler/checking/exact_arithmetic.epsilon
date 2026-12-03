@@ -43,13 +43,7 @@ machine OmegaScalarCompiler::check_exact_wide(
         _ -> unsupported()
     }
     machine sum(left: i32, right: i32) {
-        transition (left == 0) || (right == 0) {
-            true -> retain(left + right)
-            _ -> larger(left, right)
-        }
-    }
-    machine larger(left: i32, right: i32) {
-        transition left >= right { true -> retain(left + 1) _ -> retain(right + 1) }
+        transition true { true -> retain(omega_unsigned_sum_bits(left, right)) }
     }
     // A one-bit unsigned factor is zero or one, so cannot grow the product.
     machine product(left: i32, right: i32) {
@@ -75,6 +69,15 @@ machine OmegaScalarCompiler::check_exact_wide(
     machine unsupported() { self.record_incomplete(4, row.operator_start); return 0; }
 }
 
+// At most one carry bit can extend the larger operand. Adding zero preserves
+// the other operand's width, including a full-width value.
+machine omega_unsigned_sum_bits(left: i32, right: i32) -> i32 {
+    transition (left == 0) || (right == 0) { true -> return left + right _ -> nonzero() }
+    machine nonzero() {
+        transition left >= right { true -> return left + 1 _ -> return right + 1 }
+    }
+}
+
 machine OmegaScalarCompiler::bounded_wide_bits(
     @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32
 ) -> i32 {
@@ -90,6 +93,7 @@ machine OmegaScalarCompiler::wide_bits(@mutable self, expression: i32) -> i32 {
         OmegaCheckedValueKind::Literal -> return omega_unsigned_word_bits(self.value_payloads[expression])
         OmegaCheckedValueKind::WideLiteral -> return 32 + omega_unsigned_word_bits(self.wide_literal_highs[expression])
         OmegaCheckedValueKind::WidthBoundArithmetic -> return self.value_payloads[expression]
+        OmegaCheckedValueKind::ExactWordArithmetic -> return omega_unsigned_word_bits(self.value_payloads[expression])
         OmegaCheckedValueKind::RepresentationCast -> return self.wide_bits(self.value_payloads[expression])
         OmegaCheckedValueKind::WordOperation -> word(self.parser.binary_expressions[self.parser.expressions[expression].payload0])
         OmegaCheckedValueKind::Place -> place(self.place_roots[expression])
