@@ -113,10 +113,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,431,723 bytes with SHA-256
-`0be03f9e6ac5027d6470147562868aa383a3cca567fc776a60a93c16a6021e84`.
+The manifest materializes 1,441,468 bytes with SHA-256
+`f1c33378ca4f5f7b5eefa1e7358aca8727f54fdcfd80d3b4a1ebbe326f212821`.
 The manifest itself is 3,249 bytes, SHA-256
-`662c992542949fa4cc882fdc0903ee23debcb229dbbe7d0f855bc63fddadacb0`;
+`d7c87de6058f37290db01d3a6fb355a514c2af935024e11cb1912758fe557474`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -328,6 +328,12 @@ failed predicate. The checker scopes this fact to evaluation of the arm and
 requires its predicate and operands to preserve the compared values.
 [Branch checking](checking/branch_facts.epsilon) ·
 [Production universe-level walk](../../../tests/bootstrap/independent/branch_facts.py)
+
+A requirement such as `start + count <= 4096` binds both unsigned parameters
+to one ceiling. Callers can supply a checked sum guard, forward the same bound,
+or substitute a smaller operand with a proved order. Reassigning either upper
+bound invalidates its entry evidence. The sum and both comparison operands use
+plain Exact arithmetic.
 
 A guard `a <= limit - b` proves `a + b` fits the unsigned carrier of
 `limit` after the subtraction has passed its own check. The universe-level
