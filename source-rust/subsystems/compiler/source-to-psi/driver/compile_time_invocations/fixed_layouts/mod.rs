@@ -591,7 +591,7 @@ fn evaluate_application(
             program.exact_toolchain_sources(),
         )?,
     };
-    placements::validate(&geometry, &fields, facts)?;
+    placements::validate(typed, &geometry, &fields, facts)?;
     let retired = retired
         .into_iter()
         .map(|identity| PlanLaidRetiredFieldIdentity { identity })

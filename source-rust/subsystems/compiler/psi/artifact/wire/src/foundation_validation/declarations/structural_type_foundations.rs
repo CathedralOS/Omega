@@ -178,9 +178,7 @@ pub(crate) fn validate_catalog_type_shape(
                         let extent = extent!(module => field => field_storage => record.byte_size)?;
                         if let AuthoredFieldStorage::Fragmented(recipe) = field_storage {
                             for fragment in recipe.fragments() {
-                                let start = u128::from(fragment.container_byte_offset) * 8
-                                    + u128::from(fragment.destination_lsb);
-                                destinations.push((start, start + u128::from(fragment.width)));
+                                destinations.push(fragment.destination_interval());
                             }
                         } else if let Some((offset, extent)) = extent
                             && extent != 0

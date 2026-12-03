@@ -268,46 +268,7 @@ fn validate_storage_fragments<'types>(
 ) -> Result<(), &'static str> {
     let source_width = reference_field_representation_width(types, &field.field_type)
         .ok_or("fragmented field requires a known scalar representation width")?;
-    if recipe.fragments().is_empty() {
-        return Err("fragmented field requires a complete recipe");
-    }
-    let mut source_intervals = Vec::with_capacity(recipe.fragments().len());
-    for fragment in recipe.fragments() {
-        if fragment.container_width_bits == 0
-            || !fragment.container_width_bits.is_multiple_of(8)
-            || fragment.width == 0
-            || fragment
-                .container_byte_offset
-                .checked_add(fragment.container_width_bits / 8)
-                .is_none_or(|end| end > record_size)
-            || fragment
-                .destination_lsb
-                .checked_add(fragment.width)
-                .is_none_or(|end| end > fragment.container_width_bits)
-        {
-            return Err("fragmented field has an invalid transfer container or destination");
-        }
-        let end = fragment
-            .source_lsb
-            .checked_add(fragment.width)
-            .ok_or("fragment source range overflows")?;
-        if end > source_width {
-            return Err("fragment source range exceeds its declaration representation");
-        }
-        source_intervals.push((fragment.source_lsb, end));
-    }
-    source_intervals.sort_unstable();
-    let mut cursor = 0;
-    for (start, end) in source_intervals {
-        if start != cursor {
-            return Err("fragment source ranges have a gap or overlap");
-        }
-        cursor = end;
-    }
-    if cursor != source_width {
-        return Err("fragment source ranges do not tile the declaration representation");
-    }
-    Ok(())
+    recipe.validate(source_width, record_size)
 }
 
 /// Check occupied destination bits after all recipes are computed. Scratch

@@ -14,6 +14,13 @@ pub struct AuthoredBitFragment {
     pub width: u64,
 }
 
+impl AuthoredBitFragment {
+    pub fn destination_interval(&self) -> (u128, u128) {
+        let start = u128::from(self.container_byte_offset) * 8 + u128::from(self.destination_lsb);
+        (start, start + u128::from(self.width))
+    }
+}
+
 #[derive(Debug, Clone, record_storage::Record)]
 pub struct AuthoredBitFragments {
     storage: Arena<AuthoredBitFragment>,
@@ -31,6 +38,50 @@ impl AuthoredBitFragments {
 
     pub fn fragments(&self) -> &[AuthoredBitFragment] {
         self.storage.span_or_empty(self.fragments)
+    }
+
+    /// Each bit of the declared scalar is supplied once. Neighbors may share a container.
+    pub fn validate(&self, source_width: u64, record_size: u64) -> Result<(), &'static str> {
+        if self.fragments().is_empty() {
+            return Err("fragmented field requires a complete recipe");
+        }
+        let mut source_intervals = Vec::with_capacity(self.fragments().len());
+        for fragment in self.fragments() {
+            if fragment.container_width_bits == 0
+                || !fragment.container_width_bits.is_multiple_of(8)
+                || fragment.width == 0
+                || fragment
+                    .container_byte_offset
+                    .checked_add(fragment.container_width_bits / 8)
+                    .is_none_or(|end| end > record_size)
+                || fragment
+                    .destination_lsb
+                    .checked_add(fragment.width)
+                    .is_none_or(|end| end > fragment.container_width_bits)
+            {
+                return Err("fragmented field has an invalid transfer container or destination");
+            }
+            let end = fragment
+                .source_lsb
+                .checked_add(fragment.width)
+                .ok_or("fragment source range overflows")?;
+            if end > source_width {
+                return Err("fragment source range exceeds its declaration representation");
+            }
+            source_intervals.push((fragment.source_lsb, end));
+        }
+        source_intervals.sort_unstable();
+        let mut cursor = 0;
+        for (start, end) in source_intervals {
+            if start != cursor {
+                return Err("fragment source ranges have a gap or overlap");
+            }
+            cursor = end;
+        }
+        if cursor != source_width {
+            return Err("fragment source ranges do not tile the declaration representation");
+        }
+        Ok(())
     }
 
     pub fn byte_envelope(&self) -> Option<(u64, u64)> {
