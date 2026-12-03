@@ -12,7 +12,7 @@ from compiled import ROOT, add_invocation_budget, execute, stamp
 
 
 def cases():
-    encode = runpy.run_path(str(ROOT / "source/application/construction/construct.py"))["encode"]
+    encode = runpy.run_path(str(ROOT / "tests/bootstrap/independent/construct.py"))["encode"]
     # Only the selected file can supply answer. A sibling with the same name
     # remains present when the selected declaration is renamed.
     file_caller = b"use two.omg;machine main()->u8{|two|::answer()}"

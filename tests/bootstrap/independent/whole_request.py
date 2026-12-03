@@ -27,7 +27,7 @@ def constructor_source(work):
 
 
 def small_constructor_case(root):
-    builder = runpy.run_path(str(root / "source/application/construction/construct.py"))
+    builder = runpy.run_path(str(root / "tests/bootstrap/independent/construct.py"))
     source = b"machine main() -> u8 { 42 }\n"
     stdin, _, _, _ = builder["encode"]([("app", 0)], [], [(0, source)], 0, b"main", paths=["main.omg"])
     with tempfile.TemporaryDirectory() as temp:
@@ -59,7 +59,7 @@ def main():
         return
     work.mkdir(parents=True)
     product = work / "product.bin"
-    constructor = ROOT / "source/application/construction/construct.py"
+    constructor = ROOT / "tests/bootstrap/independent/construct.py"
     subprocess.run([sys.executable, constructor, "--input", product], check=True)
     guest = constructor_source(work)
     evaluator = pack("bootstrap/epsilon/interpreter/epsilon_compiler.delta.sources",
