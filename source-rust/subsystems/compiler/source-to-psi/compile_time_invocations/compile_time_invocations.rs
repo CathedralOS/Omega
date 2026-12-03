@@ -37,6 +37,7 @@ pub(crate) use calls::invocation_error;
 use crate::source_state::{TypedTrees, references::ComputationDependencyRows};
 use demanded_values::{DemandedValues, settle_in_demand_order};
 use diagnostics::{Diagnostic, DriverRefusalKind};
+use symbols::SymbolHandle;
 
 /// Evaluates everything `demand` asks of `program`.
 #[cfg(test)]
