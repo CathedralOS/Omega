@@ -70,6 +70,18 @@ def cases():
     ]:
         yield name, packet(sources, paths)[0], 42
 
+    # Each file can assign the same alias to a different declaration.
+    main = (b"use first/x.omg as api; use helper.omg; machine main()->u8 {"
+            b"match |api|::score()==42 && |helper|::score()==7 {true->42,_->1}}")
+    helper = b"use second/x.omg as api; public machine score()->u8 {|api|::score()}"
+    paths = ["main.omg", "helper.omg", "first/x.omg", "second/x.omg"]
+    wire, _ = packet([main, helper, score, other], paths)
+    yield "same-alias-independent-files", wire, 42
+    duplicate = b"use first/x.omg as api; " + helper
+    wire, rows = packet([main, duplicate, score, other], paths)
+    yield "repeated-alias-in-second-file", wire, struct.pack(
+        "<BII", 0, 1, rows[1][1] + duplicate.index(b"use second"))
+
     imported = select.replace(b"first/x.omg", b"{lib}/first/x.omg")
     data, _, _, _ = encode([("app", 0), ("dep", 0)], [(0, 1, "lib")],
                            [(0, imported), (1, score), (1, other)],

@@ -151,34 +151,41 @@ machine OmegaScalarCompiler::resolve_declaration(
 }
 
 machine OmegaScalarCompiler::validate_imports(@mutable self, source: @[u8], build_unit: i32) -> i32 {
-    transition true { true -> import(0) }
-    machine import(index: i32) {
+    transition true { true -> import(0, -1, 0) }
+    // Each parsed file contributes one contiguous run of imports, in both
+    // pooled and per-unit construction. A new owner starts a fresh alias scope.
+    machine import(index: i32, previous_owner: i32, first: i32) {
         transition index < self.parser.use_count {
-            true -> address(index, self.parser.uses[index])
+            true -> address(index, previous_owner, first, self.parser.uses[index])
             _ -> return 1
         }
     }
-    machine address(index: i32, row: OmegaUseSyntax) {
+    machine address(index: i32, previous_owner: i32, first: i32, row: OmegaUseSyntax) {
         let owner: i32 = self.parser.sources.unit_at(row.start);
         transition (owner >= 0) && ((self.imported_file(source, row, owner) >= 0) ||
             ((owner == build_unit) && (self.build_dependency_import(source, row) == 1))) {
-            true -> prior(index, row, 0)
+            true -> scope(index, row, previous_owner, owner, first)
             _ -> fail(row.start)
         }
     }
-    machine prior(index: i32, row: OmegaUseSyntax, previous: i32) {
-        transition previous < index {
-            true -> prior_name(index, row, previous, self.parser.uses[previous])
-            _ -> import(index + 1)
+    machine scope(index: i32, row: OmegaUseSyntax, previous_owner: i32, owner: i32, first: i32) {
+        transition owner == previous_owner {
+            true -> prior(index, row, owner, first, first)
+            _ -> import(index + 1, owner, index)
         }
     }
-    machine prior_name(index: i32, row: OmegaUseSyntax, previous: i32, other: OmegaUseSyntax) {
-        transition (self.parser.sources.unit_at(row.start) == self.parser.sources.unit_at(other.start)) &&
-            (self.parser.sources.equal_name(source,
-                self.parser.members[row.first_member + row.member_count - 1],
-                self.parser.members[other.first_member + other.member_count - 1]) == 1) {
-            true -> fail(row.start)
-            _ -> prior(index, row, previous + 1)
+    machine prior(index: i32, row: OmegaUseSyntax, owner: i32, first: i32, previous: i32) {
+        transition previous < index {
+            true -> prior_name(index, row, owner, first, previous, self.parser.uses[previous])
+            _ -> import(index + 1, owner, first)
+        }
+    }
+    machine prior_name(index: i32, row: OmegaUseSyntax, owner: i32, first: i32, previous: i32, other: OmegaUseSyntax) {
+        transition self.parser.sources.equal_name(source,
+            self.parser.members[row.first_member + row.member_count - 1],
+            self.parser.members[other.first_member + other.member_count - 1]) {
+            1 -> fail(row.start)
+            _ -> prior(index, row, owner, first, previous + 1)
         }
     }
     machine fail(offset: i32) { self.record_reject(-1, 4, offset); return 0; }
