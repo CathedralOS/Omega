@@ -194,7 +194,7 @@ machine OmegaScalarCompiler::terminal_signature(
         _ -> return -1
     }
     machine parameter(row: OmegaMachineParameterSyntax) {
-        transition (row.is_const == 0) && (row.is_mutable == 0) && (row.is_self == 0) {
+        transition (row.is_const == 0) && (row.is_mutable == 0) {
             true -> parameter_type(self.parser.type_references[row.type_reference])
             _ -> return -1
         }
@@ -435,7 +435,7 @@ machine OmegaScalarCompiler::declares_console_service(
         }
     }
     machine write_byte_param(cursor: i32, limit: i32, seen: i32, byte_read: i32, item: OmegaBoundaryRequirementSyntax, p: OmegaMachineParameterSyntax) {
-        transition (p.is_const == 0) && (p.is_mutable == 0) && (p.is_self == 0) {
+        transition (p.is_const == 0) && (p.is_mutable == 0) {
             true -> write_byte_ptype(cursor, limit, seen, byte_read, item, self.parser.type_references[p.type_reference])
             _ -> return 0
         }

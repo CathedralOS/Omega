@@ -1062,7 +1062,7 @@ machine OmegaScalarCompiler::parameter_type(
     // The parser's legacy mutable flag also marks exclusive reference access.
     // Referent authority comes from the Reference type, not carrier mutability;
     // rebinding a reference carrier remains unsupported by place checking.
-    transition (parameter.is_const == 0) && (parameter.is_self == 0) &&
+    transition (parameter.is_const == 0) &&
         ((parameter.is_mutable == 0) || ((kind >= 400000) && (kind < 504096)) ||
             (omega_array_reference_row(kind) >= 0)) {
         true -> retain(kind)
@@ -3712,17 +3712,27 @@ machine OmegaScalarCompiler::check_signatures(@mutable self, source: @[u8], owne
     transition true { true -> next(self.parser.machine_items[owner].first_state) }
     machine next(index: i32) {
         transition index < self.parser.machine_items[owner].first_state + self.parser.machine_items[owner].state_count {
-            true -> reach(index, self.parser.machine_states[self.local_state_row(index)])
+            true -> signature(index, self.parser.machine_states[self.local_state_row(index)])
             _ -> return 1
         }
     }
-    machine reach(index: i32, row: OmegaMachineStateSyntax) {
-        transition true { true -> clause(index, row.first_reach_clause, row.first_reach_clause + row.reach_clause_count) }
+    machine signature(index: i32, row: OmegaMachineStateSyntax) {
+        transition row.static_parameter_count == 0 {
+            true -> clause(index, row.first_header_clause, row.first_header_clause + row.header_clause_count)
+            _ -> unsupported(self.parser.static_parameters[row.first_static_parameter].name.start)
+        }
     }
     machine clause(index: i32, cursor: i32, end: i32) {
         transition cursor < end { true -> nested_bound(index, cursor, end) _ -> result(index) }
     }
     machine nested_bound(index: i32, cursor: i32, end: i32) {
+        transition self.parser.machine_clauses[cursor].kind {
+            OmegaMachineClauseKind::Reaches -> nested_reach(index, cursor, end)
+            OmegaMachineClauseKind::EventualTermination -> clause(index, cursor + 1, end)
+            _ -> unsupported(self.parser.machine_clauses[cursor].start)
+        }
+    }
+    machine nested_reach(index: i32, cursor: i32, end: i32) {
         transition self.check_reach_clause(source, index, 0, cursor) {
             1 -> clause(index, cursor + 1, end)
             _ -> return 0

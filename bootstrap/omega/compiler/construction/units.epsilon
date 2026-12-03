@@ -344,6 +344,12 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
         }
     }
     machine signature(unit: i32, index: i32, row: OmegaMachineStateSyntax) {
+        transition row.static_parameter_count == 0 {
+            true -> result_signature(unit, index, row)
+            _ -> mark_ineligible(unit, self.parser.static_parameters[row.first_static_parameter].name.start)
+        }
+    }
+    machine result_signature(unit: i32, index: i32, row: OmegaMachineStateSyntax) {
         transition (row.has_return_type == 0) || (self.construction_value_type(source, row.return_type) == 1) {
             true -> retain_state(unit, index, self.construction.total.state_count + index, row)
             _ -> mark_ineligible(unit, row.name.start)
