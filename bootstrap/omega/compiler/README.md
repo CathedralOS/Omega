@@ -131,10 +131,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,613,163 bytes with SHA-256
-`dc8fddf0193f050d6c2022d9d5841195134dfb567c81c2766960949b062bebe0`.
+The manifest materializes 1,616,722 bytes with SHA-256
+`4eb55fadee75babcbc401ced69961554bbfbe47e9a8530d5fcf500804776807b`.
 The manifest itself is 3,249 bytes, SHA-256
-`271fafd8ab317609b33217e8e890462ade506d74111a5279f5b2008370171479`;
+`abcbc9a4a0dcee621ea561b860e4254b3c9a23562e1642ab996a3f95218f9c9a`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -751,7 +751,11 @@ result by 102. The caller must first establish that the addition fits its carrie
 [Record-field order contracts](../../../tests/bootstrap/independent/record_order.py)
 can compare an unsigned parameter with a field of a shared record parameter.
 A caller must prove the inequality for the actual record and field it supplies.
-A strict bound also proves the index’s next value fits its integer type.
+A comparison can use an immutable copy of a shared parameter’s field. The
+checker follows the copy to the original field and record. With a checked
+`index + 1` and `index < context.size`, it can prove the subtraction
+`context.size - (index + 1)` fits. If the successor was saved in a local,
+the index must still have its original value.
 
 Each retained entry bound records an inclusive minimum and an optional inclusive maximum. Every call and transfer must discharge the exact target
 requirements; unsupported predicates cannot disappear. A selected Boolean guard can establish bounds at a nested call or transfer.

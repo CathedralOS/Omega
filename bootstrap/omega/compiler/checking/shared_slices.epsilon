@@ -632,6 +632,22 @@ machine OmegaScalarCompiler::order_shift(@mutable self, expression: i32, base: i
     }
 }
 
+// A checked scalar expression can end at the same record projection as an
+// entry obligation. If it is a local snapshot of x + 1, x must still denote
+// the value it had when the snapshot was taken.
+machine OmegaScalarCompiler::checked_field_upper(@mutable self, source: @[u8], state: i32, before: i32,
+    left: i32, right: i32, guard: i32, truth: i32, strict: i32) -> i32 {
+    transition self.value_kinds[right] {
+        OmegaCheckedValueKind::Place -> projection(self.place_fields[right])
+        _ -> return 0
+    }
+    machine projection(field: i32) {
+        return (field >= 0) && (self.place_extent[right] == 8) &&
+            (self.scalar_field_order(source, state, before, left, self.place_roots[right],
+                self.place_offsets[right], field, guard, truth, strict) == 1);
+    }
+}
+
 machine OmegaScalarCompiler::prove_actual_scalar_order(
     @mutable self, source: @[u8], state_index: i32, before: i32,
     left: i32, right: i32, guard: i32, truth: i32, strict: i32
@@ -670,6 +686,7 @@ machine OmegaScalarCompiler::prove_actual_scalar_order(
             true -> return self.parameter_order(source, state_index, before,
                 self.ordered_scalar_cell(source, state_index, before, a, 1, 1),
                 self.ordered_scalar_cell(source, state_index, before, b, 1, 1), 0, guard, truth, needed > 0) ||
+                (self.checked_field_upper(source, state_index, before, left, right, guard, truth, strict) == 1) ||
                 (self.sum_implies_scalar_order(state_index, left, right, strict, guard, truth) == 1)
             _ -> return 0
         }
