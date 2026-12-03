@@ -399,10 +399,14 @@ impl<'t> Program<'t> {
                 self.with_member_conformance(machine.symbol, |program| {
                     program.with_boundary_provider_requirement(requirement.symbol, |program| {
                         program.with_conformer_source_scope(sources, |program| {
-                            if rigid_map_member {
-                                let outer_view =
-                                    program.signature_view_owner.replace(machine.symbol);
-                                let read = program.with_method_parameters(
+                            let view_owner = program
+                                .unapplied_map_body(machine.symbol)
+                                .then_some(machine.symbol)
+                                .or(program.signature_view_owner);
+                            let outer_view =
+                                std::mem::replace(&mut program.signature_view_owner, view_owner);
+                            let read = if rigid_map_member {
+                                program.with_method_parameters(
                                     id,
                                     machine,
                                     requirement,
@@ -423,12 +427,12 @@ impl<'t> Program<'t> {
                                             values,
                                         )
                                     },
-                                );
-                                program.signature_view_owner = outer_view;
-                                read
+                                )
                             } else {
                                 program.requirement_signature(id, requirement, &arguments)
-                            }
+                            };
+                            program.signature_view_owner = outer_view;
+                            read
                         })
                     })
                 })?;

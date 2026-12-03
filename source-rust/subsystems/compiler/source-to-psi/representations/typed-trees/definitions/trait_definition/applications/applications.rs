@@ -713,16 +713,20 @@ impl<'program> AppliedTraitScope<'program> {
         let parameters = program.trait_type_parameters(self.declaration);
         let mut differences = Vec::new();
         for parameter in parameters {
-            let left_id = self.parameter_identity(
-                program,
-                parameter.symbol,
-                TypeIdentityQualification::Ordinary,
-            );
-            let right_id = other.parameter_identity(
-                program,
-                parameter.symbol,
-                TypeIdentityQualification::Ordinary,
-            );
+            // Compare region-preserving applied identities rather than
+            // lifetime-erased `parameter_identity`, so distinct lifetimes in
+            // non-index type arguments (`Frame<'a>` vs `Frame<'b>`) are never
+            // mistaken for equal applications.
+            let left_id = if self.parameter_application(parameter.symbol).is_some() {
+                self.argument_identity(program, parameter.symbol)?
+            } else {
+                program.normalized_nominal_type_identity(parameter.symbol)?
+            };
+            let right_id = if other.parameter_application(parameter.symbol).is_some() {
+                other.argument_identity(program, parameter.symbol)?
+            } else {
+                program.normalized_nominal_type_identity(parameter.symbol)?
+            };
             if !left_id.is_valid() || !right_id.is_valid() {
                 return None;
             }
@@ -759,7 +763,7 @@ impl<'program> AppliedTraitScope<'program> {
                 carrier: primitive,
             });
         }
-        Some(differences)
+        (!differences.is_empty()).then_some(differences)
     }
 
     /// Nominate the closed operation record supplied to this exact

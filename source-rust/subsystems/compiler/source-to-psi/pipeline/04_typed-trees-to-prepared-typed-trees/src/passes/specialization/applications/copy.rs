@@ -480,7 +480,7 @@ fn copy_declarations_with_region_binders(
     program: &mut TypedTrees,
     template_symbol: SymbolHandle,
     operands: &[Operand],
-    region_supplier: Option<SymbolHandle>,
+    specialization_application: Option<StaticMachineApplicationHandle>,
 ) -> Served<CopiedDeclarations> {
     let parts = template(program, template_symbol)?;
     let mut bound_parameters = operands
@@ -636,19 +636,48 @@ fn copy_declarations_with_region_binders(
     let symbols = renamed.rebinding();
     let mut substitutions = Vec::with_capacity(operands.len());
     let mut lifetimes = parts[0].0.lifetime_parameters.clone();
+    let (generalized_refs, operand_region_formals) =
+        if let Some(application) = specialization_application {
+            let supplier = program
+                .expression_table
+                .static_machine_application(application)
+                .lexical_owner;
+            let region_operands = operands
+                .iter()
+                .filter_map(|operand| match &operand.value {
+                    StaticMachineBindingValue::Type(actual) => {
+                        Some((operand.parameter, *actual, false))
+                    }
+                    StaticMachineBindingValue::Const(actual)
+                        if program.is_applied_conformance_reference(*actual) =>
+                    {
+                        Some((operand.parameter, *actual, true))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            program
+                .generalize_specialization_operands(
+                    template_symbol,
+                    supplier,
+                    machine_symbol,
+                    &mut lifetimes,
+                    &region_operands,
+                )
+                .map_err(unserved)?
+        } else {
+            (Vec::new(), Vec::new())
+        };
+    let mut generalized_iter = generalized_refs.into_iter();
     for operand in operands {
         let reference = match &operand.value {
             StaticMachineBindingValue::Type(actual) => {
-                let reference = match region_supplier {
-                    Some(supplier) => program
-                        .generalize_static_type_regions(
-                            *actual,
-                            supplier,
-                            machine_symbol,
-                            &mut lifetimes,
-                        )
-                        .map_err(unserved)?,
-                    None => *actual,
+                let reference = if specialization_application.is_some() {
+                    generalized_iter.next().ok_or(Stop::Defect(
+                        "generalized specialization lost a type operand",
+                    ))?
+                } else {
+                    *actual
                 };
                 reference_with_declared_lifetime(
                     program,
@@ -657,7 +686,17 @@ fn copy_declarations_with_region_binders(
                     reference,
                 )?
             }
-            StaticMachineBindingValue::Const(actual) => *actual,
+            StaticMachineBindingValue::Const(actual) => {
+                if specialization_application.is_some()
+                    && program.is_applied_conformance_reference(*actual)
+                {
+                    generalized_iter.next().ok_or(Stop::Defect(
+                        "generalized specialization lost a conformance operand",
+                    ))?
+                } else {
+                    *actual
+                }
+            }
             StaticMachineBindingValue::RuntimeValue { .. } => {
                 let fresh = copied_symbol(&renamed, operand.parameter)?;
                 let name = Identifier::generated(program.symbols.name(fresh));
@@ -776,8 +815,14 @@ fn copy_declarations_with_region_binders(
         };
         copied.push((machine, state, body));
     }
-    let record_receivers =
-        copied_record_receivers(program, copied.iter().map(|(_, _, body)| body), operands);
+    let record_receivers = copied_record_receivers(
+        program,
+        copied
+            .iter()
+            .map(|(machine, _, body)| (machine.symbol, body)),
+        operands,
+        &substitutions,
+    );
     // Forward the complete operand while the call still names its binder. Applying
     // a machine as a type keeps its declaration, while a call also needs the
     // selected entry and the source occurrence that authorized it.
@@ -785,21 +830,70 @@ fn copy_declarations_with_region_binders(
         select_requirements(program, body, &selections);
         substitute_arguments(program, body, machine.symbol, operands, &substitutions)?;
     }
-    let entries = copied
+    let header_entries = copied
         .iter_mut()
         .zip(&parts)
-        .map(|((machine, state, body), (source, _))| (source.symbol, machine, state, &*body));
+        .map(|((machine, state, _), (source, _))| (source.symbol, machine, state));
     program
-        .apply_copied_callable_interface(entries, symbols, &substitutions)
+        .apply_copied_callable_headers(header_entries, symbols, &substitutions)
+        .map_err(Stop::Defect)?;
+    let mut bodies = Vec::with_capacity(copied.len());
+    for ((mut machine, state, body), (source, _)) in copied.into_iter().zip(&parts) {
+        let copied_machine = machine.symbol;
+        program.push_machine_state(&mut machine, state);
+        program.push_machine(machine);
+        bodies.push((source.symbol, copied_machine, body));
+    }
+    if let Some(application) = specialization_application {
+        // Each nested declaration is specialized by the actual enclosing
+        // application's bindings, not by an invented call or runtime capture.
+        let bound_count = parts[0].0.type_parameters.count();
+        for (source, state) in &parts {
+            // The application consumes the same declaring binders, but a child's
+            // copied signature owns its carrier references. Retain that exact
+            // prefix so receiving source correspondence can check it strictly.
+            if source.type_parameters.count() < bound_count {
+                return Err(Stop::Defect("a copied child lost its enclosing binders"));
+            }
+            let template_parameters =
+                HandleSpan::from_parts_or_empty(source.type_parameters.start(), bound_count);
+            program.machine_specializations.push(MachineSpecialization {
+                template: source.symbol,
+                instance: copied_symbol(&renamed, source.symbol)?,
+                template_parameters,
+                binding_application: application,
+                states: program.captured_machine_states.insert_many([
+                    crate::source_state::CapturedMachineState {
+                        template: state.symbol,
+                        instance: copied_symbol(&renamed, state.symbol)?,
+                    },
+                ]),
+                conformance_arguments: operands
+                    .iter()
+                    .filter(|operand| {
+                        matches!(operand.value, StaticMachineBindingValue::Conformance(_))
+                    })
+                    .filter_map(Operand::declaration)
+                    .collect(),
+                operand_region_formals: if source.symbol == template_symbol {
+                    operand_region_formals.clone()
+                } else {
+                    Vec::new()
+                },
+                ..MachineSpecialization::default()
+            });
+        }
+    }
+    let body_entries = bodies
+        .iter()
+        .map(|(source, copied_machine, body)| (*source, *copied_machine, body));
+    program
+        .apply_copied_callable_bodies(body_entries, symbols, &substitutions)
         .map_err(Stop::Defect)?;
     substitute_record_receivers(program, &record_receivers)?;
     substitute_widths(program, type_start, operands)?;
     substitute_values(program, expression_start, operands)?;
     settle_const_expressions(program, type_start, operands)?;
-    for (mut machine, state, _) in copied {
-        program.push_machine_state(&mut machine, state);
-        program.push_machine(machine);
-    }
     // Copied references are new receiving occurrences, even when their
     // canonical identity equals an existing application. Retain their own
     // substituted data views before a later reader asks about their fields or
@@ -860,45 +954,12 @@ pub(super) fn generate(
             None,
         )?;
     }
-    let supplier = program
-        .expression_table
-        .static_machine_application(application)
-        .lexical_owner;
-    let copied =
-        copy_declarations_with_region_binders(program, template_symbol, operands, Some(supplier))?;
-    // Each nested declaration is specialized by the actual enclosing
-    // application's bindings, not by an invented call or runtime capture.
-    for (source, state) in &copied.originals {
-        // The application consumes the same declaring binders, but a child's
-        // copied signature owns its carrier references. Retain that exact
-        // prefix so receiving source correspondence can check it strictly.
-        let bound_count = copied.originals[0].0.type_parameters.count();
-        if source.type_parameters.count() < bound_count {
-            return Err(Stop::Defect("a copied child lost its enclosing binders"));
-        }
-        let template_parameters =
-            HandleSpan::from_parts_or_empty(source.type_parameters.start(), bound_count);
-        program.machine_specializations.push(MachineSpecialization {
-            template: source.symbol,
-            instance: copied_symbol(&copied.symbols, source.symbol)?,
-            template_parameters,
-            binding_application: application,
-            states: program.captured_machine_states.insert_many([
-                crate::source_state::CapturedMachineState {
-                    template: state.symbol,
-                    instance: copied_symbol(&copied.symbols, state.symbol)?,
-                },
-            ]),
-            conformance_arguments: operands
-                .iter()
-                .filter(|operand| {
-                    matches!(operand.value, StaticMachineBindingValue::Conformance(_))
-                })
-                .filter_map(Operand::declaration)
-                .collect(),
-            ..MachineSpecialization::default()
-        });
-    }
+    let copied = copy_declarations_with_region_binders(
+        program,
+        template_symbol,
+        operands,
+        Some(application),
+    )?;
     Ok(Generated {
         machine: copied.machine,
         state: copied.state,

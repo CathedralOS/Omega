@@ -438,19 +438,11 @@ impl TypedTrees {
     /// Header targets, local annotations, patterns, static operands and expression
     /// metadata all use the same declaration map; applying a domain also rebuilds
     /// its semantic identity from the substituted arguments.
-    pub fn apply_copied_callable_interface<'state>(
-        &mut self,
-        entries: impl IntoIterator<
-            Item = (
-                SymbolHandle,
-                &'state mut crate::source_state::machine::Machine,
-                &'state mut crate::source_state::state::State,
-                &'state CopiedCallableBody,
-            ),
-        >,
+    fn copied_callable_application(
+        &self,
         symbols: crate::source_state::SymbolRebinding<'_>,
         substitutions: &[(SymbolHandle, types::TypeReferenceHandle)],
-    ) -> Result<(), &'static str> {
+    ) -> CallableApplication {
         let source_binders = substitutions
             .iter()
             .filter(|(symbol, _)| {
@@ -473,7 +465,23 @@ impl TypedTrees {
                 .declaration_symbols
                 .insert_execution(source, target);
         }
-        for (declaration, machine, state, body) in entries {
+        application
+    }
+
+    pub fn apply_copied_callable_headers<'state>(
+        &mut self,
+        entries: impl IntoIterator<
+            Item = (
+                SymbolHandle,
+                &'state mut crate::source_state::machine::Machine,
+                &'state mut crate::source_state::state::State,
+            ),
+        >,
+        symbols: crate::source_state::SymbolRebinding<'_>,
+        substitutions: &[(SymbolHandle, types::TypeReferenceHandle)],
+    ) -> Result<(), &'static str> {
+        let mut application = self.copied_callable_application(symbols, substitutions);
+        for (declaration, machine, state) in entries {
             application.region_scope = declaration;
             machine.service_reach_row =
                 application.applied_reach_row(self, machine.service_reach_row)?;
@@ -518,18 +526,36 @@ impl TypedTrees {
                 machine.declared_type_equations =
                     self.declared_type_equations.insert_many(equations);
             }
-            let rows = self
-                .expression_table
-                .iter_expressions_from(body.first_expression)
-                .take(body.expression_count)
-                .map(|(handle, _)| handle)
-                .collect::<Vec<_>>();
             state.return_type = application.type_reference(self, state.return_type)?;
             for parameter in state.parameters.handles() {
                 let original = self.state_parameters.get(parameter).type_reference;
                 let applied = application.type_reference(self, original)?;
                 self.state_parameters.get_mut(parameter).type_reference = applied;
             }
+        }
+        Ok(())
+    }
+
+    pub fn apply_copied_callable_bodies<'state>(
+        &mut self,
+        entries: impl IntoIterator<Item = (SymbolHandle, SymbolHandle, &'state CopiedCallableBody)>,
+        symbols: crate::source_state::SymbolRebinding<'_>,
+        substitutions: &[(SymbolHandle, types::TypeReferenceHandle)],
+    ) -> Result<(), &'static str> {
+        let mut application = self.copied_callable_application(symbols, substitutions);
+        for (declaration, copied_machine, body) in entries {
+            application.region_scope = declaration;
+            application.owned_signature = if self.machine_specialization(copied_machine).is_some() {
+                copied_machine
+            } else {
+                SymbolHandle::invalid()
+            };
+            let rows = self
+                .expression_table
+                .iter_expressions_from(body.first_expression)
+                .take(body.expression_count)
+                .map(|(handle, _)| handle)
+                .collect::<Vec<_>>();
             for &handle in &body.statements {
                 match self.statement_table.statement(handle).clone() {
                     crate::source_state::statement::StatementNode::LocalData(mut local) => {

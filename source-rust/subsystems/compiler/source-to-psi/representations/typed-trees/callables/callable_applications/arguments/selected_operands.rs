@@ -434,7 +434,10 @@ impl CallableApplication {
                             program, record,
                         )
                         .ok_or("callable record value lost its complete schema application")?;
-                    if !required.same_application(program, &actual) {
+                    if actual
+                        .matched_schema_scope(program, &required, true)
+                        .is_none()
+                    {
                         return Err("callable record value has another declared schema");
                     }
                     // Keep the exact named value. Member refinement and
@@ -510,11 +513,10 @@ impl CallableApplication {
                         lexical_owner,
                     )
                     .ok_or("callable record value lost its complete schema application")?;
-                let matches = required.same_application(program, &actual)
-                    || required
-                        .same_family_index_differences(program, &actual)
-                        .is_some();
-                if !matches {
+                if actual
+                    .matched_schema_scope(program, &required, true)
+                    .is_none()
+                {
                     return Err("callable record value has another declared schema");
                 }
                 Ok(program.expression_table.insert_name_path(

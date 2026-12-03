@@ -169,11 +169,22 @@ impl<'t> Program<'t> {
                     )
                 })?;
             // The two headers can introduce distinct names for the same
-            // lifetime parameters. Substitution must preserve both signatures
-            // in either direction before we compare the rest of the contract.
+            // lifetime parameters (including lifetimes supplied by the caller
+            // or enclosing conformance to a closed requirement application).
+            // Bidirectional substitution enforces a 1-to-1 renaming before we
+            // compare the rest of the contract.
+            let expected_free = self.closed_requirement_lifetimes(expected_source.symbol);
+            let mut declared_free = self.closed_requirement_lifetimes(declared.symbol);
+            if let Some(conformance) = self.witness_conformance {
+                for identity in self.machine_lifetimes(conformance) {
+                    if !declared_free.contains(&identity) {
+                        declared_free.push(identity);
+                    }
+                }
+            }
             if expected != signature
-                && self.same_signature(id, &signature, &expected, expected_source.symbol)?
-                && self.same_signature(id, &expected, &signature, declared.symbol)?
+                && self.same_signature_with_free(id, &signature, &expected, &expected_free)?
+                && self.same_signature_with_free(id, &expected, &signature, &declared_free)?
             {
                 expected.parameters.clone_from(&signature.parameters);
                 expected.result = signature.result;
@@ -239,11 +250,26 @@ impl<'t> Program<'t> {
     /// Read a template requirement as a bodyless machine with rigid inputs
     /// so the checker judges its contract for every admitted application.
     pub(crate) fn generic_requirement(&mut self, declared: &StateSignature) -> Checked<MachineId> {
+        let owner_parameters = self
+            .typed
+            .trait_machine_signature(declared.symbol)
+            .map(|(owner, _)| self.typed.trait_type_parameters(owner));
         let parameters = self.typed.state_signature_type_parameters(declared);
-        self.scope = crate::read::type_parameters::rigid_type_scope(parameters);
+        self.scope = crate::read::type_parameters::rigid_type_scope(
+            owner_parameters
+                .into_iter()
+                .flatten()
+                .chain(parameters.iter()),
+        );
         std::sync::Arc::make_mut(&mut self.source_scope)
             .rigid_parameters
-            .extend(parameters.iter().map(|parameter| parameter.symbol));
+            .extend(
+                owner_parameters
+                    .into_iter()
+                    .flatten()
+                    .chain(parameters.iter())
+                    .map(|parameter| parameter.symbol),
+            );
         self.rigid_requirement_header(declared)
     }
 

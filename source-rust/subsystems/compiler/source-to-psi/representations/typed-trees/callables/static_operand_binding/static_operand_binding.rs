@@ -158,6 +158,19 @@ impl Operand {
         supplying_owner: SymbolHandle,
         earlier: &[Operand],
     ) -> Served<Self> {
+        Self::read_after_with_lifetimes(program, binder, argument, supplying_owner, earlier, &[])
+    }
+
+    /// [`Operand::read_after`], also carrying any explicit invocation lifetime
+    /// bindings declared on the enclosing static application.
+    pub fn read_after_with_lifetimes(
+        program: &mut TypedTrees,
+        binder: &crate::source_state::data::TypeParameter,
+        argument: &StaticMachineArgument,
+        supplying_owner: SymbolHandle,
+        earlier: &[Operand],
+        explicit_lifetimes: &[crate::source_state::static_applications::StaticMachineLifetimeBinding],
+    ) -> Served<Self> {
         use crate::source_state::data::TypeParameterKind;
         let parameter = binder.symbol;
         let kind = &binder.kind;
@@ -206,6 +219,7 @@ impl Operand {
                     reference,
                     supplying_owner,
                     earlier,
+                    explicit_lifetimes,
                 )?;
                 let identity = match selected {
                     StaticRecordSelection::Parameter(parameter) => Identity::Declaration(parameter),
@@ -517,6 +531,22 @@ impl Operand {
         operands: &[Operand],
         supplying_owner: SymbolHandle,
     ) -> Served<()> {
+        Self::require_nominal_callbacks_with_lifetimes(
+            program,
+            parameters,
+            operands,
+            supplying_owner,
+            &[],
+        )
+    }
+
+    pub fn require_nominal_callbacks_with_lifetimes(
+        program: &mut TypedTrees,
+        parameters: &[crate::source_state::data::TypeParameter],
+        operands: &[Operand],
+        supplying_owner: SymbolHandle,
+        explicit_lifetimes: &[crate::source_state::static_applications::StaticMachineLifetimeBinding],
+    ) -> Served<()> {
         let bindings = Self::operand_type_bindings(program, operands)?;
         for operand in operands {
             let Some(binder) = parameters
@@ -564,7 +594,13 @@ impl Operand {
                 &bindings,
             )?;
         }
-        Self::require_static_records(program, parameters, operands, supplying_owner)
+        Self::require_static_records_with_lifetimes(
+            program,
+            parameters,
+            operands,
+            supplying_owner,
+            explicit_lifetimes,
+        )
     }
 
     /// Judge every static record operand against its declared schema after all
@@ -577,7 +613,126 @@ impl Operand {
         operands: &[Operand],
         supplying_owner: SymbolHandle,
     ) -> Served<()> {
+        Self::require_static_records_with_lifetimes(
+            program,
+            parameters,
+            operands,
+            supplying_owner,
+            &[],
+        )
+    }
+
+    pub fn require_static_records_with_lifetimes(
+        program: &mut TypedTrees,
+        parameters: &[crate::source_state::data::TypeParameter],
+        operands: &[Operand],
+        supplying_owner: SymbolHandle,
+        explicit_lifetimes: &[crate::source_state::static_applications::StaticMachineLifetimeBinding],
+    ) -> Served<()> {
+        use crate::source_state::type_identity::lifetime_parameter_identity;
+
         let bindings = Self::operand_type_bindings(program, operands)?;
+        let mut unified_lifetimes = explicit_lifetimes.to_vec();
+        if explicit_lifetimes.is_empty() {
+            for operand in operands {
+                let Some(binder) = parameters
+                    .iter()
+                    .find(|binder| binder.symbol == operand.parameter)
+                else {
+                    return Err(Stop::Defect("an operand lost its declared parameter"));
+                };
+                let TypeParameterKind::Const { type_reference } = binder.kind else {
+                    continue;
+                };
+                let owner = program.symbols.get(operand.parameter).parent;
+                let Some(raw_required) = program.static_record_schema(type_reference, owner) else {
+                    continue;
+                };
+                let inferred = if let Some(conformance) =
+                    applied_implementation(program, &operand.argument)
+                    && !program.implementation_is_closed_value(conformance.symbol)
+                {
+                    let StaticMachineBindingValue::Const(reference) = operand.value else {
+                        return Err(Stop::Defect(
+                            "an applied static record operand lost its retained type reference",
+                        ));
+                    };
+                    let Some(actual) = crate::source_state::trait_definition::AppliedTraitScope::from_conformance_type_reference(
+                        program,
+                        reference,
+                        supplying_owner,
+                    ) else {
+                        continue;
+                    };
+                    let Some(inferred) = infer_owner_lifetime_bindings(
+                        program,
+                        owner,
+                        supplying_owner,
+                        &raw_required,
+                        &actual,
+                    ) else {
+                        return Err(Stop::Rejected(conformance_schema_mismatch_message(
+                            program,
+                            operand.parameter,
+                            conformance.symbol,
+                            &raw_required,
+                        )));
+                    };
+                    inferred
+                } else if program.symbols.get(operand.argument.symbol).kind
+                    == SymbolKind::TypeParameter
+                    && let Some(declaration) =
+                        program.data_type_parameter_by_symbol(operand.argument.symbol)
+                    && let TypeParameterKind::Const {
+                        type_reference: actual_type,
+                    } = declaration.kind
+                    && let Some(actual) = program.static_record_schema(
+                        actual_type,
+                        program.symbols.get(operand.argument.symbol).parent,
+                    )
+                {
+                    infer_owner_lifetime_bindings(
+                        program,
+                        owner,
+                        supplying_owner,
+                        &raw_required,
+                        &actual,
+                    )
+                    .unwrap_or_default()
+                } else {
+                    continue;
+                };
+                for binding in inferred {
+                    let Some(new_region) = lifetime_parameter_identity(
+                        program,
+                        supplying_owner,
+                        binding.argument.as_str(),
+                    ) else {
+                        continue;
+                    };
+                    if let Some(existing) = unified_lifetimes
+                        .iter()
+                        .find(|existing| existing.parameter == binding.parameter)
+                    {
+                        let existing_region = lifetime_parameter_identity(
+                            program,
+                            supplying_owner,
+                            existing.argument.as_str(),
+                        );
+                        if existing_region != Some(new_region) {
+                            return Err(Stop::Rejected(conformance_schema_mismatch_message(
+                                program,
+                                operand.parameter,
+                                operand.argument.symbol,
+                                &raw_required,
+                            )));
+                        }
+                    } else {
+                        unified_lifetimes.push(binding);
+                    }
+                }
+            }
+        }
         for operand in operands {
             let Some(binder) = parameters
                 .iter()
@@ -589,14 +744,9 @@ impl Operand {
                 continue;
             };
             let owner = program.symbols.get(operand.parameter).parent;
-            let Some(required) = program.static_record_schema(type_reference, owner) else {
+            let Some(raw_required) = program.static_record_schema(type_reference, owner) else {
                 continue;
             };
-            let required = required
-                .under_invocation(program, owner, supplying_owner, &bindings, &[])
-                .ok_or(unserved(
-                    "a static record binder needs its call's static arguments",
-                ))?;
             if let Some(conformance) = applied_implementation(program, &operand.argument)
                 && !program.implementation_is_closed_value(conformance.symbol)
             {
@@ -607,13 +757,27 @@ impl Operand {
                 };
                 require_applied_implementation_schema(
                     program,
+                    owner,
                     operand.parameter,
                     conformance.symbol,
                     reference,
                     supplying_owner,
-                    &required,
+                    &raw_required,
+                    &bindings,
+                    &unified_lifetimes,
                 )?;
             } else {
+                let required = raw_required
+                    .under_invocation(
+                        program,
+                        owner,
+                        supplying_owner,
+                        &bindings,
+                        &unified_lifetimes,
+                    )
+                    .ok_or(unserved(
+                        "a static record binder needs its call's static arguments",
+                    ))?;
                 require_static_record_schema(program, &required, operand.argument.symbol)?;
             }
         }
@@ -1371,13 +1535,344 @@ fn conformance_schema_mismatch_message(
     )
 }
 
-fn require_applied_implementation_schema(
-    program: &TypedTrees,
+pub fn infer_owner_lifetime_bindings<'program>(
+    program: &'program TypedTrees,
+    owner: SymbolHandle,
+    supplying_owner: SymbolHandle,
+    required: &crate::source_state::trait_definition::AppliedTraitScope<'program>,
+    actual: &crate::source_state::trait_definition::AppliedTraitScope<'program>,
+) -> Option<Vec<crate::source_state::static_applications::StaticMachineLifetimeBinding>> {
+    use crate::source_state::static_applications::StaticMachineLifetimeBinding;
+    use crate::source_state::type_identity::{
+        AppliedTypeIdentityScope, LifetimeParameterIdentity,
+        applied_lifetime_parameter_identity_with_supplier,
+        apply_resolved_lifetime_parameter_identity, lifetime_parameter_identity,
+        lifetime_parameter_name,
+    };
+
+    let projected_actual;
+    let actual = if actual.declaration.symbol == required.declaration.symbol {
+        actual
+    } else if let Some(inherited) = actual.declaring_scope(program, required.declaration.symbol) {
+        projected_actual = inherited;
+        &projected_actual
+    } else {
+        return Some(Vec::new());
+    };
+    let owner_declaration = program.lifetime_declaration_owner(owner);
+    let mut bindings: Vec<(
+        LifetimeParameterIdentity,
+        LifetimeParameterIdentity,
+        StaticMachineLifetimeBinding,
+    )> = Vec::new();
+
+    let mut record_match = |req_region: LifetimeParameterIdentity,
+                            act_region: LifetimeParameterIdentity|
+     -> Option<()> {
+        if req_region.declaration != owner_declaration {
+            return Some(());
+        }
+        let formal = lifetime_parameter_name(program, req_region)?.clone();
+        let argument = lifetime_parameter_name(program, act_region)?.clone();
+        if lifetime_parameter_identity(program, supplying_owner, argument.as_str())
+            != Some(act_region)
+        {
+            return None;
+        }
+        if let Some((_, previous, _)) = bindings
+            .iter()
+            .find(|(existing, _, _)| *existing == req_region)
+        {
+            return (*previous == act_region).then_some(());
+        }
+        bindings.push((
+            req_region,
+            act_region,
+            StaticMachineLifetimeBinding {
+                parameter: formal,
+                argument,
+            },
+        ));
+        Some(())
+    };
+
+    fn resolve_reference_lifetime(
+        program: &TypedTrees,
+        reference: TypeReferenceHandle,
+        slot: usize,
+        name: &str,
+        fallback_owner: SymbolHandle,
+        scopes: &[AppliedTypeIdentityScope<'_>],
+    ) -> Option<LifetimeParameterIdentity> {
+        let table = &program.type_reference_table;
+        if let Some(region) = table
+            .operand_lifetimes(reference)
+            .get(slot)
+            .copied()
+            .filter(|region| region.declaration.is_valid())
+        {
+            return apply_resolved_lifetime_parameter_identity(program, region, scopes)
+                .map(|(resolved, _)| resolved);
+        }
+        let operand_owner = table.operand_lifetime_owner(reference);
+        let owner = if operand_owner.is_valid() {
+            operand_owner
+        } else {
+            fallback_owner
+        };
+        applied_lifetime_parameter_identity_with_supplier(program, owner, name, scopes)
+            .map(|(resolved, _)| resolved)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn walk_type_pair(
+        program: &TypedTrees,
+        req_ref: TypeReferenceHandle,
+        req_owner: SymbolHandle,
+        req_scopes: &[AppliedTypeIdentityScope<'_>],
+        act_ref: TypeReferenceHandle,
+        act_owner: SymbolHandle,
+        act_scopes: &[AppliedTypeIdentityScope<'_>],
+        depth: usize,
+        record: &mut impl FnMut(LifetimeParameterIdentity, LifetimeParameterIdentity) -> Option<()>,
+    ) -> Option<()> {
+        if depth >= 64
+            || !program
+                .type_reference_table
+                .contains_type_reference(req_ref)
+            || !program
+                .type_reference_table
+                .contains_type_reference(act_ref)
+        {
+            return Some(());
+        }
+        let req_node = program.type_reference_table.type_reference(req_ref);
+        let act_node = program.type_reference_table.type_reference(act_ref);
+        if let TypeReferenceNode::Constrained { base_type, .. } = req_node {
+            return walk_type_pair(
+                program,
+                *base_type,
+                req_owner,
+                req_scopes,
+                act_ref,
+                act_owner,
+                act_scopes,
+                depth + 1,
+                record,
+            );
+        }
+        if let TypeReferenceNode::Constrained { base_type, .. } = act_node {
+            return walk_type_pair(
+                program,
+                req_ref,
+                req_owner,
+                req_scopes,
+                *base_type,
+                act_owner,
+                act_scopes,
+                depth + 1,
+                record,
+            );
+        }
+        match (req_node, act_node) {
+            (
+                TypeReferenceNode::Reference {
+                    lifetime: req_lt,
+                    referee: req_inner,
+                    ..
+                },
+                TypeReferenceNode::Reference {
+                    lifetime: act_lt,
+                    referee: act_inner,
+                    ..
+                },
+            ) => {
+                if let (Some(req_name), Some(act_name)) = (req_lt, act_lt)
+                    && let Some(req_region) = resolve_reference_lifetime(
+                        program,
+                        req_ref,
+                        0,
+                        req_name.as_str(),
+                        req_owner,
+                        req_scopes,
+                    )
+                    && let Some(act_region) = resolve_reference_lifetime(
+                        program,
+                        act_ref,
+                        0,
+                        act_name.as_str(),
+                        act_owner,
+                        act_scopes,
+                    )
+                {
+                    record(req_region, act_region)?;
+                }
+                walk_type_pair(
+                    program,
+                    *req_inner,
+                    req_owner,
+                    req_scopes,
+                    *act_inner,
+                    act_owner,
+                    act_scopes,
+                    depth + 1,
+                    record,
+                )
+            }
+            (
+                TypeReferenceNode::Generic {
+                    base_symbol: req_base,
+                    lifetime_arguments: req_lts,
+                    arguments: req_args,
+                    ..
+                },
+                TypeReferenceNode::Generic {
+                    base_symbol: act_base,
+                    lifetime_arguments: act_lts,
+                    arguments: act_args,
+                    ..
+                },
+            ) if req_base == act_base && req_lts.len() == act_lts.len() => {
+                for (slot, (req_name, act_name)) in req_lts.iter().zip(act_lts.iter()).enumerate() {
+                    if let Some(req_region) = resolve_reference_lifetime(
+                        program,
+                        req_ref,
+                        slot,
+                        req_name.as_str(),
+                        req_owner,
+                        req_scopes,
+                    ) && let Some(act_region) = resolve_reference_lifetime(
+                        program,
+                        act_ref,
+                        slot,
+                        act_name.as_str(),
+                        act_owner,
+                        act_scopes,
+                    ) {
+                        record(req_region, act_region)?;
+                    }
+                }
+                let req_children = program
+                    .type_reference_table
+                    .type_reference_handles(*req_args);
+                let act_children = program
+                    .type_reference_table
+                    .type_reference_handles(*act_args);
+                if req_children.len() == act_children.len() {
+                    for (&req_child, &act_child) in req_children.iter().zip(act_children.iter()) {
+                        walk_type_pair(
+                            program,
+                            req_child,
+                            req_owner,
+                            req_scopes,
+                            act_child,
+                            act_owner,
+                            act_scopes,
+                            depth + 1,
+                            record,
+                        )?;
+                    }
+                }
+                Some(())
+            }
+            (
+                TypeReferenceNode::Slice {
+                    element_type: req_el,
+                },
+                TypeReferenceNode::Slice {
+                    element_type: act_el,
+                },
+            )
+            | (
+                TypeReferenceNode::FixedArray {
+                    element_type: req_el,
+                    ..
+                },
+                TypeReferenceNode::FixedArray {
+                    element_type: act_el,
+                    ..
+                },
+            ) => walk_type_pair(
+                program,
+                *req_el,
+                req_owner,
+                req_scopes,
+                *act_el,
+                act_owner,
+                act_scopes,
+                depth + 1,
+                record,
+            ),
+            _ => Some(()),
+        }
+    }
+
+    let ok = required.with_identity_scopes(program, |req_scopes| {
+        actual.with_identity_scopes(program, |act_scopes| {
+            for parameter in &required.declaration.lifetime_parameters {
+                let (req_region, _) = applied_lifetime_parameter_identity_with_supplier(
+                    program,
+                    required.declaration.symbol,
+                    parameter.as_str(),
+                    req_scopes,
+                )?;
+                let (act_region, _) = applied_lifetime_parameter_identity_with_supplier(
+                    program,
+                    actual.declaration.symbol,
+                    parameter.as_str(),
+                    act_scopes,
+                )?;
+                record_match(req_region, act_region)?;
+            }
+            for parameter in program.trait_type_parameters(required.declaration) {
+                let Some((req_ref, req_outer)) =
+                    required.supplied_parameter_application(program, parameter.symbol)
+                else {
+                    continue;
+                };
+                if program.trait_argument_uses_index_value(&parameter.kind, req_ref) {
+                    continue;
+                }
+                let Some((act_ref, act_outer)) =
+                    actual.supplied_parameter_application(program, parameter.symbol)
+                else {
+                    continue;
+                };
+                walk_type_pair(
+                    program,
+                    req_ref,
+                    required.argument_owner,
+                    &req_scopes[..req_outer],
+                    act_ref,
+                    actual.argument_owner,
+                    &act_scopes[..act_outer],
+                    0,
+                    &mut record_match,
+                )?;
+            }
+            Some(())
+        })
+    });
+    ok?;
+    Some(
+        bindings
+            .into_iter()
+            .map(|(_, _, binding)| binding)
+            .collect(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn require_applied_implementation_schema<'program>(
+    program: &'program TypedTrees,
+    owner: SymbolHandle,
     parameter: SymbolHandle,
     conformance_symbol: SymbolHandle,
     reference: TypeReferenceHandle,
     supplying_owner: SymbolHandle,
-    required: &crate::source_state::trait_definition::AppliedTraitScope<'_>,
+    raw_required: &crate::source_state::trait_definition::AppliedTraitScope<'program>,
+    earlier_bindings: &[(SymbolHandle, TypeReferenceHandle)],
+    explicit_lifetimes: &[crate::source_state::static_applications::StaticMachineLifetimeBinding],
 ) -> Served<()> {
     let actual =
         crate::source_state::trait_definition::AppliedTraitScope::from_conformance_type_reference(
@@ -1386,21 +1881,59 @@ fn require_applied_implementation_schema(
             supplying_owner,
         )
         .ok_or_else(|| unserved("a static record operand lost its complete schema application"))?;
-    let matches = required.same_application(program, &actual)
-        || required
-            .same_family_index_differences(program, &actual)
-            .is_some();
-    if !matches {
+    let inferred_lifetimes;
+    let lifetime_bindings = if explicit_lifetimes.is_empty() {
+        let Some(inferred) =
+            infer_owner_lifetime_bindings(program, owner, supplying_owner, raw_required, &actual)
+        else {
+            return Err(Stop::Rejected(conformance_schema_mismatch_message(
+                program,
+                parameter,
+                conformance_symbol,
+                raw_required,
+            )));
+        };
+        inferred_lifetimes = inferred;
+        inferred_lifetimes.as_slice()
+    } else {
+        explicit_lifetimes
+    };
+    let required = if !earlier_bindings.is_empty() || !lifetime_bindings.is_empty() {
+        raw_required
+            .clone()
+            .under_invocation(
+                program,
+                owner,
+                supplying_owner,
+                earlier_bindings,
+                lifetime_bindings,
+            )
+            .ok_or_else(|| {
+                Stop::Rejected(conformance_schema_mismatch_message(
+                    program,
+                    parameter,
+                    conformance_symbol,
+                    raw_required,
+                ))
+            })?
+    } else {
+        raw_required.clone()
+    };
+    if actual
+        .matched_schema_scope(program, &required, true)
+        .is_none()
+    {
         return Err(Stop::Rejected(conformance_schema_mismatch_message(
             program,
             parameter,
             conformance_symbol,
-            required,
+            &required,
         )));
     }
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn named_static_record(
     program: &TypedTrees,
     parameter: SymbolHandle,
@@ -1409,6 +1942,7 @@ fn named_static_record(
     reference: TypeReferenceHandle,
     supplying_owner: SymbolHandle,
     earlier: &[Operand],
+    explicit_lifetimes: &[crate::source_state::static_applications::StaticMachineLifetimeBinding],
 ) -> Served<StaticRecordSelection> {
     let applied = applied_implementation(program, argument);
     if (!only_a_name(program, argument) && applied.is_none())
@@ -1420,7 +1954,7 @@ fn named_static_record(
         ));
     }
     let owner = program.symbols.get(parameter).parent;
-    let required = program
+    let raw_required = program
         .static_record_schema(declared_type, owner)
         .ok_or(unserved(
             "a static record parameter lost its exact declared schema",
@@ -1440,27 +1974,54 @@ fn named_static_record(
         declared_type,
         &earlier_bindings,
     );
-    let required = if !earlier_bindings.is_empty() {
-        required
-            .clone()
-            .under_invocation(program, owner, supplying_owner, &earlier_bindings, &[])
-            .unwrap_or(required)
-    } else {
-        required
-    };
     if let Some(conformance) = applied
         && !program.implementation_is_closed_value(conformance.symbol)
     {
         require_applied_implementation_schema(
             program,
+            owner,
             parameter,
             conformance.symbol,
             reference,
             supplying_owner,
-            &required,
+            &raw_required,
+            &earlier_bindings,
+            explicit_lifetimes,
         )?;
         return Ok(StaticRecordSelection::AppliedImplementation);
     }
+    let inferred_lifetimes = if explicit_lifetimes.is_empty()
+        && program.symbols.get(argument.symbol).kind == SymbolKind::TypeParameter
+        && let Some(declaration) = program.data_type_parameter_by_symbol(argument.symbol)
+        && let crate::source_state::data::TypeParameterKind::Const { type_reference } =
+            declaration.kind
+        && let Some(actual) = program
+            .static_record_schema(type_reference, program.symbols.get(argument.symbol).parent)
+    {
+        infer_owner_lifetime_bindings(program, owner, supplying_owner, &raw_required, &actual)
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let lifetime_bindings = if explicit_lifetimes.is_empty() {
+        inferred_lifetimes.as_slice()
+    } else {
+        explicit_lifetimes
+    };
+    let required = if !earlier_bindings.is_empty() || !lifetime_bindings.is_empty() {
+        raw_required
+            .clone()
+            .under_invocation(
+                program,
+                owner,
+                supplying_owner,
+                &earlier_bindings,
+                lifetime_bindings,
+            )
+            .unwrap_or(raw_required)
+    } else {
+        raw_required
+    };
     selected_static_record(program, &required, argument.symbol, closed_schema).map_err(|stop| {
         match stop {
             Stop::Rejected(reason)

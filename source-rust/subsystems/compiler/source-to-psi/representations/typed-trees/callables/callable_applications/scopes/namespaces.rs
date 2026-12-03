@@ -195,7 +195,19 @@ impl TypedTrees {
             .conformance_by_symbol(receiver.symbol)
             .ok_or("named application lost its implementation")?;
         let parameters = self.conformance_type_parameters(selected);
+        let duplicate_lifetime =
+            selected
+                .lifetime_parameters
+                .iter()
+                .enumerate()
+                .any(|(index, name)| {
+                    name.as_str().is_empty()
+                        || selected.lifetime_parameters[..index]
+                            .iter()
+                            .any(|earlier| earlier.as_str() == name.as_str())
+                });
         if parameters.is_empty() != selected.type_parameters.is_empty()
+            || duplicate_lifetime
             || parameters.iter().any(|parameter| {
                 !matches!(
                     parameter.kind,
