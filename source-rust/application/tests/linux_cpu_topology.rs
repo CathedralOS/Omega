@@ -16,12 +16,14 @@ fn online_threads_on_the_same_core_are_counted_once() {
                 r#"use main.omg as app;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/wait_wake.omg as wait;
+use {omega}/language/core/filesystem_authority.omg as filesystem;
 use {omega}/language/core/process_exit.omg;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "topology" };
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
-    let allowed: [BoundaryServiceReference; 2] = [
-        Build::service::<|wait|::WaitWake>(builder), Build::service::<|process_exit|::ProcessExit>(builder)
+    let allowed: [BoundaryServiceReference; 3] = [
+        Build::service::<|wait|::WaitWake>(builder), Build::service::<|filesystem|::FilesystemContentRead>(builder),
+        Build::service::<|process_exit|::ProcessExit>(builder)
     ];
     _ = |dependency|::add(builder, system, @allowed[..]);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
@@ -32,8 +34,9 @@ machine build(builder: @mutable BuildPlan) {
                 "main.omg",
                 r#"use {system}/cpu_topology.omg;
 use {omega}/language/core/wait_wake.omg as wait;
+use {omega}/language/core/filesystem_authority.omg as filesystem;
 use {omega}/language/core/process_exit.omg;
-public machine main() reaches |wait|::WaitWake + |process_exit|::ProcessExit crashes? Trap crashes? Abort {
+public machine main() reaches |wait|::WaitWake + |filesystem|::FilesystemContentRead + |process_exit|::ProcessExit crashes? Trap crashes? Abort {
     let topology: |cpu_topology|::CpuTopology = |cpu_topology|::query();
     transition topology.logical_cores == 4u64 && topology.physical_cores <= 4u64 {
         true -> finish(topology.physical_cores as i32),
@@ -115,5 +118,50 @@ int __open_2(const char *path, int flags) {
         query(),
         Some(4),
         "a partial snapshot uses the documented fallback"
+    );
+}
+
+#[test]
+fn linux_topology_requires_filesystem_content_read_in_the_package_ceiling() {
+    let dir = project::stage(
+        "topology-reach",
+        &[
+            (
+                "build.omg",
+                r#"use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/wait_wake.omg as wait;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "topology_reach" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let allowed: [BoundaryServiceReference; 1] = [Build::service::<|wait|::WaitWake>(builder)];
+    _ = |dependency|::add(builder, system, @allowed[..]);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+}"#,
+            ),
+            (
+                "main.omg",
+                r#"use {system}/worker_pool.omg;
+use {omega}/language/core/wait_wake.omg as wait;
+use {omega}/language/core/filesystem_authority.omg as filesystem;
+public machine main() reaches |wait|::WaitWake + |filesystem|::FilesystemContentRead crashes? Trap crashes? Abort {
+    _ = |worker_pool|::physical_concurrency();
+}"#,
+            ),
+        ],
+    );
+    let output = project::omega(
+        dir.path(),
+        &["--check", "--target", "linux_x86_64", "build.omg"],
+    );
+    let reason = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success(),
+        "the dependency silently read sysfs"
+    );
+    assert!(
+        reason.contains("dependency `system` exceeds its reach ceiling")
+            && reason.contains("FilesystemContentRead"),
+        "{reason}"
     );
 }
