@@ -78,13 +78,7 @@ impl Prover<'_> {
         let Some(ScalarType::Integer(integer)) = self.values.scalar_type(value) else {
             return false;
         };
-        let Some(lower) = self.bound_endpoint(value, Direction::Lower) else {
-            return false;
-        };
-        let Some(upper) = self.bound_endpoint(value, Direction::Upper) else {
-            return false;
-        };
-        lower.compare(integer, &upper) == Some(std::cmp::Ordering::Equal)
+        self.landed_literal(value, integer).is_some()
     }
 
     fn any_beyond_rules(

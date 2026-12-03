@@ -296,6 +296,16 @@ impl<'a> Prover<'a> {
         self.settle_bound_slot(value, direction)
     }
 
+    pub(in crate::proofs::prove) fn landed_literal(
+        &mut self,
+        value: ValueId,
+        integer: IntegerType,
+    ) -> Option<BoundLiteral> {
+        let lower = self.bound_endpoint(value, Direction::Lower)?;
+        let upper = self.bound_endpoint(value, Direction::Upper)?;
+        (lower.compare(integer, &upper) == Some(Ordering::Equal)).then_some(lower)
+    }
+
     fn settle_bound_slot(&mut self, value: ValueId, direction: Direction) -> Option<BoundLiteral> {
         self.bounds.get_mut(value)?[direction.index()] = Slot::InProgress(None);
         let best = self.search(value, direction);
@@ -1417,51 +1427,29 @@ impl<'a> Prover<'a> {
         integer: IntegerType,
         direction: Direction,
     ) -> Option<Bound> {
-        let mut landed_values = Vec::new();
-        let mut all_landed = true;
+        let mut values = Vec::new();
         expression.visit_value_ids(|id| {
-            if !all_landed {
-                return false;
-            }
-            if landed_values.iter().any(|&(seen, _, _)| seen == id) {
-                return true;
-            }
-            let Some(ScalarType::Integer(ty)) = self.values.scalar_type(id) else {
-                all_landed = false;
-                return false;
-            };
-            let Some(lower) = self.bound_literal(id, Direction::Lower) else {
-                all_landed = false;
-                return false;
-            };
-            let Some(upper) = self.bound_literal(id, Direction::Upper) else {
-                all_landed = false;
-                return false;
-            };
-            if ty.compare(lower, upper) != Some(Ordering::Equal) {
-                all_landed = false;
-                return false;
-            }
-            landed_values.push((id, ScalarType::Integer(ty), lower));
+            values.push(id);
             true
         });
-        if !all_landed {
-            return None;
+        values.sort_unstable();
+        values.dedup();
+        let mut bindings = Vec::with_capacity(values.len());
+        for id in values {
+            let ty = self.values.scalar_type(id)?.as_integer()?;
+            let literal = self.landed_literal(id, ty)?.scalar(ty)?;
+            bindings.push((id, literal));
         }
-        let (_, evaluated) =
-            terminal_semantics::inhabitation::known_scalar_value_with(expression, |id| {
-                landed_values
-                    .iter()
-                    .find(|&&(seen, _, _)| seen == id)
-                    .map(|&(_, ty, value)| (ty, value))
-            })?;
-        let literal = ScalarTerm::integer(integer, evaluated).ok()?;
+        let closed =
+            terminal_semantics::substitution::substitute_bound_scalar_term(expression, &bindings)?;
+        let evaluated = BoundLiteral::from_scalar(&closed)?;
+        let literal = evaluated.scalar(integer)?;
         let goal = Self::oriented(expression, literal, direction);
         let proof = self
             .closed(goal.clone())
             .or_else(|| self.landed_transport(&goal, true))?;
         Some(Bound {
-            literal: evaluated.into(),
+            literal: evaluated,
             proof,
         })
     }
