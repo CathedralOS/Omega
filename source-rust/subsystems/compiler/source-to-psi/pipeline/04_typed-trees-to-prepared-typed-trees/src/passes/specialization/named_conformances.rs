@@ -25,8 +25,18 @@ pub(super) fn serve(
         && program.conformance_by_symbol(receiver.symbol).is_some()
     {
         let qualifier = written.requirement_application;
+        let application = written.authored_machine_application;
+        if !program
+            .expression_table
+            .static_machine_application_is_valid(application)
+        {
+            return Err(unserved("named application lost its supplying call"));
+        }
+        let supplier = program
+            .static_machine_application(application)
+            .lexical_owner;
         program
-            .prepare_applied_callable_signatures_for_application(holder, qualifier)
+            .prepare_applied_callable_signatures_for_application(supplier, qualifier)
             .map_err(unserved)?;
         !crate::source_state::domain::index_argument_is_closed_with_substitutions(
             program,
