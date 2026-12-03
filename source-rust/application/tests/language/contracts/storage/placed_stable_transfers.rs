@@ -338,7 +338,25 @@ machine main() crashes? Trap {
         "{report}"
     );
 
-    let linear_array = r#"use {omega}/language/core/access/access.omg;
+    program::assert_silent_return(PLACED_LINEAR_ARRAY);
+
+    let refill0 = "|layout|::write::<|layout|::Accessor<Token>, Token>(@mutable view.tokens[0], Token { id: 53, guard: 404 });";
+    let duplicate0 = format!(
+        "let duplicate0: Token = |layout|::take::<|layout|::Accessor<Token>, Token>(@mutable view.tokens[0]);\n    consume_token(duplicate0);\n    {refill0}"
+    );
+    let (output, report) = program::invoke(
+        &PLACED_LINEAR_ARRAY.replace(refill0, &duplicate0),
+        &["--check"],
+    );
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("owned storage is used after its value was transferred or consumed")
+            && !report.contains("defect of the checker"),
+        "{report}"
+    );
+}
+
+const PLACED_LINEAR_ARRAY: &str = r#"use {omega}/language/core/access/access.omg;
 use {omega}/language/core/layout.omg;
 use {omega}/language/core/reflect/reflect.omg;
 
@@ -391,18 +409,44 @@ machine main() crashes? Trap {
     machine wrong() crashes Trap { crash Trap; }
 }
 "#;
-    program::assert_silent_return(linear_array);
 
-    let refill0 = "|layout|::write::<|layout|::Accessor<Token>, Token>(@mutable view.tokens[0], Token { id: 53, guard: 404 });";
-    let duplicate0 = format!(
-        "let duplicate0: Token = |layout|::take::<|layout|::Accessor<Token>, Token>(@mutable view.tokens[0]);\n    consume_token(duplicate0);\n    {refill0}"
+#[test]
+fn placed_linear_transfers_restore_the_runtime_selected_element() {
+    let (declarations, _) = PLACED_LINEAR_ARRAY.split_once("machine main()").unwrap();
+    let body = r#"machine examine(index: u64, wanted: u64, guard: u64) requires index < 2u64 crashes? Trap {
+    let mutable pair: Pair = Pair { tokens: [Token { id: 17, guard: 101 }, Token { id: 31, guard: 202 }] };
+    let view: @mutable PairStorage in Pair::Placed = |access|::view_mut::<Pair, PairStorage in Pair::Placed>(@mutable pair);
+    let taken: Token = |layout|::take::<|layout|::Accessor<Token>, Token>(@mutable view.tokens[index]);
+    |layout|::write::<|layout|::Accessor<Token>, Token>(@mutable view.tokens[index], Token { id: 47, guard: 303 });
+    let swapped: Token = |layout|::swap::<|layout|::Accessor<Token>, Token>(@mutable view.tokens[index], Token { id: 53, guard: 404 });
+    let Pair { tokens } = move pair;
+    let a: Token = move tokens[0];
+    let b: Token = move tokens[1];
+    let correct: bool = taken.id == wanted && taken.guard == guard && swapped.id == 47 && swapped.guard == 303 && ((index == 0u64 && a.id == 53 && a.guard == 404 && b.id == 31 && b.guard == 202)
+        || (index == 1u64 && b.id == 53 && b.guard == 404 && a.id == 17 && a.guard == 101));
+    consume_token(taken);
+    consume_token(swapped); consume_token(a); consume_token(b);
+    transition correct { true -> done(), false -> bad() }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+machine main() crashes? Trap { examine(0u64, 17u64, 101u64); examine(1u64, 31u64, 202u64); }
+"#;
+    let source = [declarations, body].concat();
+    program::assert_silent_return(&source);
+
+    let take = "let taken: Token = |layout|::take::<|layout|::Accessor<Token>, Token>(@mutable view.tokens[index]);";
+    let twice = source.replace(
+        take,
+        &format!(
+            "{take}\n    {}\n    consume_token(duplicate);",
+            take.replace("let taken:", "let duplicate:")
+        ),
     );
-    let (output, report) =
-        program::invoke(&linear_array.replace(refill0, &duplicate0), &["--check"]);
-    assert!(!output.status.success(), "{report}");
+    let (output, report) = program::invoke(&twice, &["--check"]);
     assert!(
-        report.contains("owned storage is used after its value was transferred or consumed")
-            && !report.contains("defect of the checker"),
+        !output.status.success()
+            && report.contains("owned storage is used after its value was transferred or consumed"),
         "{report}"
     );
 }

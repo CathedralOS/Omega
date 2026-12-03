@@ -132,11 +132,17 @@ impl ClaimsState {
         if argument.access != StructuralAccess::Owned {
             return Ok(Vec::new());
         }
-        if argument
-            .path
-            .iter()
-            .any(|part| !matches!(part, Path::Field(_) | Path::Case(_) | Path::FixedIndex(_)))
-        {
+        // An inline array element cannot carry a logical claim when its entire
+        // place has none. The availability walk still checks the indexed move.
+        let inline = argument.path.iter().all(|part| match part {
+            Path::Field(_) | Path::Case(_) | Path::FixedIndex(_) => true,
+            Path::RuntimeIndex { .. } => self
+                .place_ids
+                .binary_search(&argument.place)
+                .is_ok_and(|position| self.at_place[position].is_empty()),
+            _ => false,
+        });
+        if !inline {
             return Err(Error::unsupported(
                 "owned claim transport requires an exact inline path",
             ));
