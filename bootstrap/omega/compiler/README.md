@@ -135,10 +135,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,640,579 bytes with SHA-256
-`012b2a6645e6a5a20af55eb3788e8e8c32c607a70540b75faf81221b2c568559`.
+The manifest materializes 1,642,004 bytes with SHA-256
+`10fd9054e8a69b3b596e0600a7892d2f9379e5b447673b18ff0dff89476c18f8`.
 The manifest itself is 3,249 bytes, SHA-256
-`cb4652e94fa5b045ac72fdcb7decb26670d4f760b124555070d82195cbb85b35`;
+`fac211187093446fd0b05393d04664ca09766f02bdd18469fa66fca003ebe8e9`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -1070,6 +1070,9 @@ A conformance target uses the ordinary type-reference arena. For example,
 the Linux ARM64 filesystem provider's `|layout|::FixedLayout<LinuxArm64StatRecord>`
 retains its file-qualified trait and argument. The bootstrap service selector
 accepts plain service names and reports incomplete coverage for applied targets.
+An inline provider machine owns its type and constant parameters in the same
+state header as a free machine. The concrete console and process-exit checks
+report an unspecialized member at its binder.
 [Provider resolution](resolution/providers.epsilon)
 
 A construction package can also include the authored core
