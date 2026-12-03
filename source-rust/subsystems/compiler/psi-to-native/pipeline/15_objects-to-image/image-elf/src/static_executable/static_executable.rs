@@ -73,32 +73,33 @@ pub fn emit_elf_executable(mut image: FinalImage) -> Result<ExecutableImageOutpu
     let executable_regions = place_executable_regions(&image, layout)?;
     let data_regions = place_data_regions(&image, layout)?;
 
-    let mut bytes = Vec::with_capacity(sections.data_offset + image.memory.data.len());
+    let text = sections.text_offset..sections.text_offset + image.memory.text.len();
+    let data = sections.data_offset..sections.data_offset + image.memory.data.len();
+    let mut header = Vec::with_capacity(sections.text_offset);
     write_elf_header(
-        &mut bytes,
+        &mut header,
         machine,
         entry_address,
         sections.text_offset,
         sections.data_offset,
     );
-    write_text_program_header(&mut bytes, sections.text_offset, image.memory.text.len());
+    write_text_program_header(&mut header, sections.text_offset, text.len());
     write_data_program_header(
-        &mut bytes,
+        &mut header,
         sections.data_offset,
-        image.memory.data.len(),
+        data.len(),
         sections.data_memory_size,
     );
-    bytes.resize(sections.text_offset, 0);
-    let text_start = bytes.len();
-    bytes.extend_from_slice(&image.memory.text);
-    let text = text_start..bytes.len();
-    drop(image.memory.text);
-    bytes.resize(sections.data_offset, 0);
-    let data_start = bytes.len();
-    bytes.extend_from_slice(&image.memory.data);
-    let data = data_start..bytes.len();
-    let bytes = image::ImageBytes::from(bytes);
+    header.resize(sections.text_offset, 0);
 
+    // Reuse the relocated code allocation for the file. The header and code
+    // share the first load segment, followed by page padding and data.
+    let mut bytes = image.memory.text;
+    bytes.reserve_exact(data.end - bytes.len());
+    bytes.splice(..0, header);
+    bytes.resize(data.start, 0);
+    bytes.extend_from_slice(&image.memory.data);
+    let bytes = image::ImageBytes::from(bytes);
     let text_bytes = text.len();
     let data_bytes = data.len();
     Ok(ExecutableImageOutput {
