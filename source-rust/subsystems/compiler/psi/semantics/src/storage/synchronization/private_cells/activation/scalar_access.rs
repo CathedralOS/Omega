@@ -133,8 +133,7 @@ impl Access {
                 if let Some(location) = location
                     && let Stored::View(views) = memory.get(&location)
                 {
-                    let (min, max) = views.lengths();
-                    let length = memory.unsigned_extent(result.scalar_type, min, max)?;
+                    let length = memory.unsigned_extent(result.scalar_type, &views)?;
                     bindings.values.insert(result.id, length);
                 }
             }

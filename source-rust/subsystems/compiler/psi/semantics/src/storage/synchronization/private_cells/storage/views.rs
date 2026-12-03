@@ -14,7 +14,12 @@ pub(in super::super) struct Window {
 #[derive(Clone)]
 pub(in super::super) enum Views {
     One(Window),
-    Several(Rc<[Window]>),
+    Several {
+        windows: Rc<[Window]>,
+        /// A control-flow choice fixes one length for all copies of the descriptor.
+        /// A summary of possibly different cells carries only the bounds.
+        length_identity: Option<usize>,
+    },
 }
 
 impl Views {
@@ -25,18 +30,24 @@ impl Views {
     fn windows(&self) -> &[Window] {
         match self {
             Self::One(window) => std::slice::from_ref(window),
-            Self::Several(windows) => windows,
+            Self::Several { windows, .. } => windows,
         }
     }
 
-    pub(super) fn join(&mut self, other: &Self, borrow: &mut impl FnMut(&mut Location, &Location)) {
+    pub(super) fn join(
+        &mut self,
+        other: &Self,
+        borrow: &mut impl FnMut(&mut Location, &Location),
+        arrival: Option<&Storage>,
+    ) {
         if let (Self::One(left), Self::One(right)) = (&mut *self, other)
             && left.range == right.range
         {
             borrow(&mut left.backing, &right.backing);
             return;
         }
-        if let (Self::Several(left), Self::Several(right)) = (&*self, other)
+        if let (Self::Several { windows: left, .. }, Self::Several { windows: right, .. }) =
+            (&*self, other)
             && Rc::ptr_eq(left, right)
         {
             return;
@@ -47,10 +58,33 @@ impl Views {
                 candidates.push(window.clone());
             }
         }
-        *self = Self::Several(candidates.into());
+        let length_identity = arrival
+            .filter(|_| self.has_single_length_value() && other.has_single_length_value())
+            .map(Storage::fresh_identity);
+        *self = Self::Several {
+            windows: candidates.into(),
+            length_identity,
+        };
     }
 
-    pub(in super::super) fn lengths(&self) -> (u64, u64) {
+    fn has_single_length_value(&self) -> bool {
+        if self.length_identity().is_some() {
+            return true;
+        }
+        let (min, max) = self.lengths();
+        min == max
+    }
+
+    pub(super) fn length_identity(&self) -> Option<usize> {
+        match self {
+            Self::One(_) => None,
+            Self::Several {
+                length_identity, ..
+            } => *length_identity,
+        }
+    }
+
+    pub(super) fn lengths(&self) -> (u64, u64) {
         self.windows().iter().fold((u64::MAX, 0), |(min, max), w| {
             let length = w.range.end - w.range.start;
             (min.min(length), max.max(length))
@@ -68,9 +102,10 @@ impl Views {
         };
         Some(match self {
             Self::One(window) => Self::One(narrow(window)?),
-            Self::Several(windows) => {
-                Self::Several(windows.iter().map(narrow).collect::<Option<_>>()?)
-            }
+            Self::Several { windows, .. } => Self::Several {
+                windows: windows.iter().map(narrow).collect::<Option<_>>()?,
+                length_identity: None,
+            },
         })
     }
 
