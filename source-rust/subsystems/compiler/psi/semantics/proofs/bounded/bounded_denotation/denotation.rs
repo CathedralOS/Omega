@@ -1249,13 +1249,12 @@ impl Denotation {
         }
         let (mut pending, mut cur) = (Vec::new(), term);
         'enter: loop {
-            let mut val = if let Some((_, v)) = cur.integer_value() {
-                self.math_term(&IntegerMathTerm::literal(v))?
+            // An embedded closed scalar must denote the same numeral as its
+            // value in mathematical integer arithmetic, at every width.
+            let mut val = if let Some((_, value)) = cur.integer_big() {
+                self.math_literal(value)?
             } else {
                 match cur {
-                    ScalarTerm::WideInteger { value, .. } => {
-                        self.math_literal(value.as_ref().clone())?
-                    }
                     ScalarTerm::Value {
                         id,
                         scalar_type: ScalarType::Integer(src),
