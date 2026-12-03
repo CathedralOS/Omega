@@ -65,6 +65,34 @@ def check_pair_lifetimes(work, compiler):
     assert (result.returncode, result.stdout, result.stderr) == (0, b"*", b""), result
 
 
+def check_old_pairs(work, compiler):
+    # Each list survives a nursery refill and dies before the next batch ends.
+    # The shared tree and its scalar lookalike stay live across full collections.
+    source = b"""(def share ((depth Int) (node Int)) Int
+  (if depth (share (- depth 1) (pair node node)) node))
+(def leaf ((depth Int) (node Int)) Int
+  (if depth (leaf (- depth 1) (if (% depth 2) (first node) (second node))) node))
+(def fill ((n Int) (tail Int)) Int
+  (if n (fill (- n 1) (pair n tail)) tail))
+(def end_of ((n Int) (list Int)) Int
+  (if n (end_of (- n 1) (second list)) list))
+(def batches ((n Int) (tree Int)) Int
+  (if n
+    (let ((list Int (fill 290000 tree)) (saved Int (end_of 290000 list)))
+      (if (eq (first list) 1) (batches (- n 1) saved) 0))
+    (let ((left Int (leaf 16 (first tree))) (right Int (leaf 16 (second tree))))
+      (if (eq (second left) 805306368) (first right) 0))))
+(def main () Int (batches 32 (share 17 (pair (read 0) 805306368))))
+"""
+    made = invoke([compiler], source)
+    assert made.returncode == 0 and not made.stderr, made
+    program = work / "old-pairs"
+    program.write_bytes(made.stdout)
+    program.chmod(0o700)
+    result = invoke([program], b"*")
+    assert (result.returncode, result.stdout, result.stderr) == (0, b"*", b""), result
+
+
 def check_pair_capacity(work, compiler, compiler_source):
     # Four pairs per young area, sixteen allocations in total. Hold the entire
     # list live so every collection must preserve all of its previous nodes.
@@ -301,6 +329,7 @@ def check(work, alpha, delta):
     invalid = invoke([compiler], b"(def main () Int undefined)")
     assert (invalid.returncode, invalid.stdout) == (249, b""), invalid
     check_pair_lifetimes(work, compiler)
+    check_old_pairs(work, compiler)
     check_pair_capacity(work, compiler, (out / "compiler.gamma").read_bytes())
     check_source_producer(work, source, compiler)
 
