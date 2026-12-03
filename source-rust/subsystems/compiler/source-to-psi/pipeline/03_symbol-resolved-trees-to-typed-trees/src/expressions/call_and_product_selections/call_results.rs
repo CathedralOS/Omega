@@ -38,8 +38,25 @@ pub(crate) fn declared_call_return(
                         .and_then(|signature| signature.return_type.as_ref())
                 })
             }),
-        _ => None,
+        _ => machine_parameter_return(program, target),
     }
+}
+
+/// A call through a static machine parameter (`<P: machine(..) -> R>`)
+/// returns the result its structural contract declares.
+fn machine_parameter_return(
+    program: &resolved::SymbolResolvedTrees,
+    target: SymbolHandle,
+) -> Option<&TypeReference> {
+    let owner = program.machine(program.symbols.get(target).parent)?;
+    let parameter = program
+        .machine_type_parameters(owner)
+        .iter()
+        .find(|parameter| parameter.symbol == target)?;
+    let resolved::data::TypeParameterKind::Machine { contract } = &parameter.kind else {
+        return None;
+    };
+    contract.structural()?.return_type.as_ref()
 }
 
 pub(crate) fn declared_call_type_parameters(
