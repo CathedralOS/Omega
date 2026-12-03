@@ -86,6 +86,7 @@ impl TerminalExecution<'_> {
             }
             PrimitiveStorageEndpoint::OwnedArrayElement { .. } => None,
             PrimitiveStorageEndpoint::RepresentationByte(_)
+            | PrimitiveStorageEndpoint::CaseTagByte { .. }
             | PrimitiveStorageEndpoint::ViewByte { .. } => return Err(malformed()),
         };
         let physical = match self.array_cell(storage)? {

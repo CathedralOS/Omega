@@ -538,6 +538,7 @@ pub(crate) fn scalar_qualification_owner(
         }
         PrimitiveStorageEndpoint::OwnedArrayElement { .. }
         | PrimitiveStorageEndpoint::RepresentationByte(_)
+        | PrimitiveStorageEndpoint::CaseTagByte { .. }
         | PrimitiveStorageEndpoint::ViewByte { .. } => None,
     }
 }

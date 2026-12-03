@@ -1045,3 +1045,72 @@ fn inline_scalar_field_storage_view_admits_matching_byte_and_rejects_wider_field
     assert!(!geometry.view_source_compatible(identity(4), &path, identity(2), Some(u16_scalar)));
     assert!(!geometry.view_source_compatible(identity(5), &path, identity(2), Some(i8_scalar)));
 }
+
+#[test]
+fn a_byte_view_of_a_sum_requires_initialized_bytes_in_every_case() {
+    use layout_plans::{ConventionalSumGeometry, StorageGeometry, SumDiscriminantEncoding};
+    use terminal_psi::{StructuralCaseDeclaration, StructuralSumStorage};
+    let byte = StorageGeometry {
+        byte_size: 1,
+        byte_alignment: 1,
+    };
+    let ty = identity(1);
+    let layout = ConventionalSumGeometry {
+        storage: StorageGeometry {
+            byte_size: 2,
+            byte_alignment: 1,
+        },
+        tag: byte,
+        tag_byte_offset: 0,
+        payload_byte_offset: 1,
+        common_field_offsets: vec![],
+        case_field_offsets: vec![vec![1], vec![1]],
+        case_tag_values: Some(vec![7, 42]),
+        discriminant: SumDiscriminantEncoding::Tagged,
+    };
+    let cases = (1..=2)
+        .map(|ordinal| StructuralCaseDeclaration {
+            id: semantic_vocabulary::StructuralCaseId::new(ordinal).unwrap(),
+            identity: TerminalIdentityIndex(ordinal as u32),
+            declaration_identity: Default::default(),
+            fields: vec![field(ordinal, StructuralFieldType::Scalar(scalar(8)), None)],
+        })
+        .collect::<Vec<_>>();
+    let mut types = [StructuralTypeDeclaration {
+        declaration_identity: Default::default(),
+        requires: vec![],
+        quotient_carrier: None,
+        owns_linear_claim: false,
+        no_code_affine_cleanup: true,
+        multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+        descriptor_cleanup: false,
+        has_erased_lifetimes: false,
+        nominal_cleanup: None,
+        scalar_restriction: None,
+        id: ty,
+        identity: TerminalIdentityIndex(1),
+        shape: StructuralTypeShape::TargetSum {
+            fields: vec![],
+            cases,
+            storage: StructuralSumStorage::Resolved(Box::new(layout)),
+        },
+    }];
+    let covers = |types: &[StructuralTypeDeclaration]| {
+        ReferenceStorageGeometry::new(types.iter(), |application| {
+            Err(StorageGeometryError::UnresolvedExtent(application))
+        })
+        .sum_bytes_are_initialized(ty)
+    };
+    assert_eq!(covers(&types), Some(true));
+    let StructuralTypeShape::TargetSum {
+        cases,
+        storage: StructuralSumStorage::Resolved(layout),
+        ..
+    } = &mut types[0].shape
+    else {
+        unreachable!()
+    };
+    cases[1].fields.clear();
+    layout.case_field_offsets[1].clear();
+    assert_eq!(covers(&types), Some(false));
+}

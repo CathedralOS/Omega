@@ -355,6 +355,22 @@ impl TerminalExecution<'_> {
                 )?;
                 return self.endpoint_identity(endpoint);
             }
+            PrimitiveStorageEndpoint::CaseTagByte { home, owner, index } => {
+                let layout = crate::storage::provider_storage::value_image::geometry::ImageGeometry::for_execution(self).sum_layout(owner)?;
+                if u64::from(index) >= layout.tag.byte_size {
+                    return Err(malformed());
+                }
+                let offset = layout
+                    .tag_byte_offset
+                    .checked_add(u64::from(index))
+                    .ok_or_else(exhausted)?;
+                let mut address =
+                    self.scalar_storage_address(&ScalarStorageAddressKey::Scalar(home))?;
+                if offset != 0 {
+                    address.path.push((0, offset));
+                }
+                return Ok((Some(address.namespace), address.root, address.path));
+            }
             PrimitiveStorageEndpoint::Scalar(place) => {
                 let address =
                     self.scalar_storage_address(&ScalarStorageAddressKey::Scalar(place))?;
@@ -447,7 +463,7 @@ impl TerminalExecution<'_> {
     ) -> Result<u64, TerminalInterpretError> {
         use crate::boundary::values::StructuralFieldNamespace;
         use crate::storage::provider_storage::value_image::geometry::ImageGeometry;
-        use terminal_psi::{StructuralPathSegment as Step, StructuralTypeShape as Shape};
+        use terminal_psi::StructuralPathSegment as Step;
         let missing = || {
             TerminalInterpretError::UnsupportedSemanticVariant(
                 "location alignment needs the original selected storage geometry",
@@ -495,7 +511,7 @@ impl TerminalExecution<'_> {
                             StructuralFieldNamespace::Member,
                         ) => fields,
                         (
-                            Shape::Sum { cases } | Shape::Mixed { cases, .. },
+                            terminal_psi::sum_or_mixed_shape_pattern!(cases),
                             StructuralFieldNamespace::CasePayload,
                         ) => {
                             let tag = self.require_case(place)?;
@@ -551,6 +567,7 @@ impl TerminalExecution<'_> {
                     array_element(structural_type, ordinal)
                 }
             },
+            PrimitiveStorageEndpoint::CaseTagByte { .. } => Ok(1),
             PrimitiveStorageEndpoint::ViewByte { bytes, index } if index < bytes.len() => Ok(1),
             PrimitiveStorageEndpoint::RepresentationByte(byte) if byte.index < byte.view.len() => {
                 Ok(1)
