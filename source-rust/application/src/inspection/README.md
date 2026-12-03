@@ -20,7 +20,7 @@ work ceiling; the
 owns quantitative analysis.
 
 CLI regressions live in
-[named_psi_inspection.rs](../../tests/psi/named_psi_inspection.rs).
+[named_psi_inspection.rs](../../tests/commands/psi/named_psi_inspection.rs).
 
 `--artifact <file>` reads an external canonical envelope through the same
 public decoder that Terminal installation uses. It reports malformed semantics

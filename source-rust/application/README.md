@@ -43,12 +43,12 @@ test. A project with no selected tests reports zero comparisons.
 [Build test comparison](../../wiki/spec/build/testing.md#comparing-native-and-psi-tests)
 
 Find CLI integration tests under the behavior they exercise in [tests/](tests/).
-For example, [registered tests](tests/build_testing/) cover Build’s test groups
-and provider selection, and [Psi tests](tests/psi/) cover opening, inspecting
+For example, [registered tests](tests/build/testing/) cover Build’s test groups
+and provider selection, and [Psi tests](tests/commands/psi/) cover opening, inspecting
 and running saved programs. Run a suite with `mbx test -p omega --test build_testing`
 or a standalone target with `mbx test -p omega --test named_psi_inspection`.
-Cargo discovers suite directories with a `main.rs`. The [manifest](Cargo.toml)
-lists standalone targets by name and path.
+The [manifest](Cargo.toml) maps each test target to its source file. Grouped
+suites use a `main.rs` that lists their test modules.
 
 For repository samples with application entry points, run
 `mbx xtask sample-gate --filter samples/cli/basics/cli_mvp`. To inspect an
