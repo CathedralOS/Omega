@@ -398,7 +398,7 @@ data OmegaMemberRealization {
 
 data OmegaImplementationSyntax {
     name: OmegaRelativeSpan;
-    trait_name: OmegaRelativeSpan;
+    trait_type: i32;
     first_member: i32;
     member_count: i32;
     is_public: i32;
@@ -434,6 +434,7 @@ data OmegaDataMemberKind {
 }
 
 data OmegaTypeConsumer {
+    case ImplementationTrait;
     case AliasTarget;
     case Argument;
     case ArrayElement;

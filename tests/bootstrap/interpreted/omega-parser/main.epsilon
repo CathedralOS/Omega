@@ -11,6 +11,9 @@ data Main {
 }
 
 machine Main::main(@mutable self) {
+    self.check_conformance_target("Layout satisfies |layout|::FixedLayout<Box<Text>, 4> { }");
+    self.parser.parse_view("Bad satisfies Layout<Text,> {}");
+    self.check_syntax_refused(26, 27);
     self.check_argument_vector("machine send(arguments:@[@[u8]], tail:u32) {}");
     self.check_borrowed_elements("data Packet<'a> { entries: [@'a mutable Box<u8>; 4]; }");
     self.parser.parse_view("data Bad { bytes: [@u8, u8]; }");
@@ -2310,4 +2313,26 @@ machine Main::check_data_parameters(@mutable self, source: @[u8]) {
     let array: OmegaTypeReferenceSyntax = self.parser.type_references[self.parser.data_fields[data_row.first_field].type_reference];
     self.check_type_name(source, array.payload0, "T");
     assert self.parser.scan.span_equals(source, array.payload1, array.payload2, "N") == 1;
+}
+
+machine Main::check_conformance_target(@mutable self, source: @[u8]) {
+    self.parser.parse_view(source);
+    self.check_complete();
+    assert self.parser.implementation_count == 1;
+    let target: i32 = self.parser.implementations[0].trait_type;
+    let applied: OmegaTypeReferenceSyntax = self.parser.type_references[target];
+    transition applied.kind {
+        OmegaTypeReferenceKind::AppliedValue -> value(applied)
+        _ -> fail()
+    }
+    machine value(row: OmegaTypeReferenceSyntax) {
+        let first: OmegaTypeReferenceSyntax = self.parser.type_references[row.payload0];
+        let head: OmegaTypeReferenceSyntax = self.parser.type_references[first.payload0];
+        let inner: OmegaTypeReferenceSyntax = self.parser.type_references[first.payload1];
+        assert self.parser.scan.span_equals(source, head.payload0, head.payload1, "|layout|::FixedLayout") == 1;
+        self.check_application_node(row.payload0, first.payload0, first.payload1);
+        self.check_application_node(first.payload1, inner.payload0, inner.payload1);
+        self.check_integer_pattern_span(source, row.payload1, "4");
+    }
+    machine fail() { assert false; }
 }

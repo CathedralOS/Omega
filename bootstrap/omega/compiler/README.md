@@ -131,10 +131,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,625,683 bytes with SHA-256
-`7b28105d07428136ac6fbae7a2f5c324e59664bd32cd80519ad4000401b1ad50`.
+The manifest materializes 1,624,887 bytes with SHA-256
+`5564ac146243f886ac5ab8073a58d240a178b96fae2adad36afc7f1e68c46e6a`.
 The manifest itself is 3,249 bytes, SHA-256
-`93ef422008a17135227e307eb8ca7ba0e6747b68789d5a371b6d1f3fae8b61ab`;
+`3c4c4cb92e8274f097c98364046ee78afd97f7af798784d4d34b9d0dfa308b56`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -1037,6 +1037,12 @@ returning Unit entry yields process status zero. An explicit `_ -> {}` (or
 a guarded `true -> {}`) completes a Unit state and returns to its caller.
 A state that owes a value rejects an empty-brace target. Entry selection grants no
 stream or exit service. [Product entry result](../../../source/subsystems/compiler/source_to_psi/pipeline/checked_trees_to_scalar_operations/scalar.omg)
+
+A conformance target uses the ordinary type-reference arena. For example,
+the Linux ARM64 filesystem provider's `|layout|::FixedLayout<LinuxArm64StatRecord>`
+retains its file-qualified trait and argument. The bootstrap service selector
+accepts plain service names and reports incomplete coverage for applied targets.
+[Provider resolution](resolution/providers.epsilon)
 
 A construction package can also include the authored core
 `ProcessExitPrimitive` and std `NativeProcessExit`. The checker resolves the

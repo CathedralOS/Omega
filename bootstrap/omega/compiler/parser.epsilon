@@ -790,7 +790,6 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
             128 -> boundary_requirement_parameters()
             140 -> public_implementation_satisfies()
             141 -> implementation_trait_name()
-            142 -> implementation_body()
             143 -> implementation_member()
             144 -> statement_after_double_colon()
             145 -> expression_after_double_colon()
@@ -1325,7 +1324,6 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
             128 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedMachineParameterOrEnd, source.len, source.len)
             140 -> unsupported_implementation_name()
             141 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedTraitName, source.len, source.len)
-            142 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedTraitBody, source.len, source.len)
             143 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedTraitMemberOrEnd, source.len, source.len)
             144 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedPathMember, source.len, source.len)
             145 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedExpressionPathMember, source.len, source.len)
@@ -1575,6 +1573,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
 
     machine type_end_at_view_end() {
         transition self.type_consumer {
+            OmegaTypeConsumer::ImplementationTrait -> syntax_failure(OmegaParseDiagnosticCode::ExpectedTraitBody, source.len, source.len)
             OmegaTypeConsumer::AliasTarget -> syntax_failure(OmegaParseDiagnosticCode::ExpectedAliasEnd, source.len, source.len)
             OmegaTypeConsumer::ArrayElement -> syntax_failure(OmegaParseDiagnosticCode::ExpectedArraySeparatorOrEnd, source.len, source.len)
             OmegaTypeConsumer::Argument -> syntax_failure(OmegaParseDiagnosticCode::ExpectedStaticArgumentEnd, source.len, source.len)
@@ -10148,31 +10147,24 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         self.implementations[self.implementation_count].is_public = is_public;
         self.implementations[self.implementation_count].first_member = self.implementation_binding_count;
         self.cursor = self.scan.next_cursor;
-        transition true { true -> scan_semantic(141) }
+        self.type_consumer = OmegaTypeConsumer::ImplementationTrait;
+        transition true { true -> initialize_type(141) }
     }
     machine implementation_trait_name() {
         transition self.reference_token(source) {
-            OmegaTokenKind::Identifier -> retain_implementation_trait()
+            OmegaTokenKind::Identifier -> retain_type_name()
             _ -> syntax_failure(OmegaParseDiagnosticCode::ExpectedTraitName, self.scan.token_start, self.scan.token_end)
         }
     }
-    machine retain_implementation_trait() {
-        self.implementations[self.implementation_count].trait_name.start = self.scan.token_start;
-        self.implementations[self.implementation_count].trait_name.end = self.scan.token_end;
-        self.cursor = self.scan.next_cursor;
-        transition true { true -> scan_semantic(142) }
-    }
-    machine implementation_body() {
-        transition self.scan.token_kind {
-            OmegaTokenKind::Punctuation -> implementation_open()
-            _ -> incomplete_root()
-        }
-    }
-    machine implementation_open() {
+    machine implementation_trait_end() {
         transition self.scan.punctuation {
-            OmegaPunctuationKind::LeftBrace -> inside_implementation()
+            OmegaPunctuationKind::LeftBrace -> retain_type_for_consumer(self.type_end, self.scan.next_cursor)
             _ -> incomplete_root()
         }
+    }
+    machine retain_implementation_trait() {
+        self.implementations[self.implementation_count].trait_type = self.type_root;
+        transition true { true -> inside_implementation() }
     }
     machine inside_implementation() {
         self.in_implementation = 1;
@@ -12757,6 +12749,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
 
     machine type_consumer_punctuation() {
         transition self.type_consumer {
+            OmegaTypeConsumer::ImplementationTrait -> implementation_trait_end()
             OmegaTypeConsumer::DirectDataField -> direct_data_field_end()
             OmegaTypeConsumer::CasePayloadField -> case_payload_field_end()
             OmegaTypeConsumer::MachineParameter -> machine_parameter_end()
@@ -13146,32 +13139,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
                 member_end,
                 next_cursor
             )
-            OmegaTypeConsumer::CasePayloadField -> retain_type_nodes(
-                member_end,
-                next_cursor
-            )
-            OmegaTypeConsumer::MachineParameter -> retain_type_nodes(
-                member_end,
-                next_cursor
-            )
-            OmegaTypeConsumer::MachineReturn -> retain_type_nodes(
-                member_end,
-                next_cursor
-            )
-            OmegaTypeConsumer::LocalData -> retain_type_nodes(
-                member_end,
-                next_cursor
-            )
-            OmegaTypeConsumer::DomainCarrier -> retain_type_nodes(member_end, next_cursor)
-            OmegaTypeConsumer::StaticParameter -> retain_type_nodes(member_end, next_cursor)
-            OmegaTypeConsumer::AliasTarget -> retain_type_nodes(member_end, next_cursor)
-            OmegaTypeConsumer::ArrayElement -> retain_type_nodes(member_end, next_cursor)
-            OmegaTypeConsumer::Argument -> retain_type_nodes(member_end, next_cursor)
-            OmegaTypeConsumer::ConstValue -> retain_type_nodes(member_end, next_cursor)
-            OmegaTypeConsumer::Cast -> retain_type_nodes(
-                member_end,
-                next_cursor
-            )
+            _ -> retain_type_nodes(member_end, next_cursor)
         }
     }
 
@@ -13455,6 +13423,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
 
     machine retain_type_consumer_row(member_end: i32, next_cursor: i32) {
         transition self.type_consumer {
+            OmegaTypeConsumer::ImplementationTrait -> retain_implementation_trait()
             OmegaTypeConsumer::DirectDataField -> retain_direct_data_field_bounded(
                 member_end,
                 next_cursor

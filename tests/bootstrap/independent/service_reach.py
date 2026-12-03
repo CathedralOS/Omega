@@ -232,6 +232,10 @@ def provider_cases():
                 boundary=primitive.replace(b'satisfies |process_exit|::ProcessExit::exit_process', b'satisfies |process_exit|::ProcessExit::other'))
     yield trial('wrong-provider-result', outcome=(1, 4, b'exit_process(return_code'),
                 wrapper=provider.replace(b') -> |never|::Never', b') -> u8'))
+    # The provider's head names ProcessExit, but its type application differs.
+    yield trial('applied-provider-is-distinct', outcome=(2, 4, b'NativeProcessExit satisfies'),
+                wrapper=provider.replace(b'satisfies |process_exit|::ProcessExit {',
+                                         b'satisfies |process_exit|::ProcessExit<u8> {'))
     yield trial('wrong-provider-owner', outcome=(2, 4, b'NativeProcessExit satisfies'),
                 wrapper=provider.replace(b'public NativeProcessExit satisfies |process_exit|::ProcessExit',
                                          b'boundary trait Other {} public NativeProcessExit satisfies Other'))
