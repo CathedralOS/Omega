@@ -26,6 +26,20 @@ PROGRAMS = (
      "machine main()->u8{match relay(19,23)==42u32 {true->42,_->7}}", 42),
     ("smaller-arrival", add("a+b") + "machine relay(a:u32,b:u32,i:u32)->u32 requires a+b<=42,i<=b {add(a,i)} "
      "machine main()->u8{match relay(30,12,5)==35u32 {true->42,_->7}}", 42),
+    ("match-before-store", """data Cell { value:u32; }
+        machine change(cell:@mutable Cell)->u32 { cell.value=1; 1 }
+        machine set(cell:@mutable Cell,a:u32,b:u32)->u32 requires a+b<=42 {
+            let old:u32=cell.value;
+            let changed:u32=change(cell);
+            match cell.value>old {true->{cell.value=a+b;},_->{}};
+            cell.value
+        }
+        machine main()->u8 {
+            let mutable cell:Cell;
+            let first:u32=set(@mutable cell,30,12);
+            let second:u32=set(@mutable cell,30,12);
+            match first==42 && second==1 {true->42,_->7}
+        }""", 42),
     ("u64-sum", add("a+b", ty="u64") + caller(result="42u64"), 42),
 )
 REFUSALS = (
