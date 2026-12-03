@@ -476,7 +476,7 @@ machine OmegaScalarCompiler::unsigned_formal(
     }
     machine carrier(cell: i32, removed: i32, kind: i32) {
         transition (kind == 320) || ((removed == 0) && ((kind == 64) ||
-            ((allow_narrow == 1) && ((kind == 8) || (kind == 32))))) {
+            ((allow_narrow == 1) && (omega_unsigned_width(kind) > 0)))) {
             true -> return cell
             _ -> return -1
         }

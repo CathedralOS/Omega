@@ -2250,6 +2250,12 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine plain_operator(row: OmegaBinaryExpressionSyntax, left: i32, right: i32) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Subtract -> subtraction(row, left, right)
+            _ -> plain_sum_or_product(row, left, right)
+        }
+    }
+    machine plain_sum_or_product(row: OmegaBinaryExpressionSyntax, left: i32, right: i32) {
         transition (expected == 32) && ((left == 32) || (right == 32)) &&
             ((left == 0) || (left == 32)) && ((right == 0) || (right == 32)) {
             true -> word_operator(row)
@@ -2286,14 +2292,13 @@ machine OmegaScalarCompiler::check_value(
     machine exact_operator(row: OmegaBinaryExpressionSyntax, left: i32, right: i32) {
         transition expected == 64 {
             true -> wide_operator(row)
-            _ -> exact_operator_strict(row, left, right)
+            _ -> exact_operator_strict(row)
         }
     }
     machine wide_operator(row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
             OmegaBinaryOperatorKind::Add -> wide_operands(row)
             OmegaBinaryOperatorKind::Multiply -> wide_operands(row)
-            OmegaBinaryOperatorKind::Subtract -> subtract_operands(row)
             _ -> constant()
         }
     }
@@ -2317,10 +2322,9 @@ machine OmegaScalarCompiler::check_value(
             _ -> return self.check_exact_wide(source, state_index, before, expression, row)
         }
     }
-    machine exact_operator_strict(row: OmegaBinaryExpressionSyntax, left: i32, right: i32) {
+    machine exact_operator_strict(row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
             OmegaBinaryOperatorKind::Add -> addition(row)
-            OmegaBinaryOperatorKind::Subtract -> subtraction(row, left, right)
             _ -> constant()
         }
     }
@@ -2404,26 +2408,25 @@ machine OmegaScalarCompiler::check_value(
     machine checked_arithmetic() {
         transition true { true -> retain(OmegaCheckedValueKind::TrappingArithmetic, self.parser.expressions[expression].payload0) }
     }
-    // A plain unsigned difference needs evidence that its right operand
-    // cannot exceed its left operand. Only a small checked constant can
-    // become an endpoint in the interval proof.
+    // Subtraction fits any unsigned carrier exactly when right <= left.
+    // The same checked argument-order facts discharge that obligation at all widths.
     machine subtraction(row: OmegaBinaryExpressionSyntax, left: i32, right: i32) {
-        transition (expected == 64) && ((left == 64) || (right == 64)) {
+        transition (omega_unsigned_width(expected) > 0) && ((left == expected) || (right == expected) ||
+            ((expected == 64) && (left == 0) && (right == 0))) {
             true -> subtract_operands(row)
             _ -> constant()
         }
     }
     machine subtract_operands(row: OmegaBinaryExpressionSyntax) {
-        transition (self.check_value(source, owner, state_index, before, row.left, 64) == 1) &&
-            (self.check_value(source, owner, state_index, before, row.right, 64) == 1) {
-            true -> subtract_bounds(row, self.interval_literal(row.left), self.interval_literal(row.right))
+        transition (self.check_value(source, owner, state_index, before, row.left, expected) == 1) &&
+            (self.check_value(source, owner, state_index, before, row.right, expected) == 1) {
+            true -> subtract_bounds(row)
             _ -> return 0
         }
     }
-    machine subtract_bounds(row: OmegaBinaryExpressionSyntax, left: i32, right: i32) {
-        transition ((left >= 0) && (self.prove_ceiling(source, state_index, before, row.right, left) == 1)) ||
-            ((right >= 0) && ((right == 0) ||
-                (self.prove_bound(source, state_index, before, row.left, right, -1, -1, 0) == 1))) {
+    machine subtract_bounds(row: OmegaBinaryExpressionSyntax) {
+        transition (self.interval_literal(row.right) == 0) ||
+            (self.prove_actual_scalar_order(source, state_index, before, row.right, row.left, -1, 0, 0) == 1) {
             true -> retain(OmegaCheckedValueKind::ExactSubtraction, self.parser.expressions[expression].payload0)
             _ -> unsupported(row.operator_start)
         }
@@ -8533,7 +8536,7 @@ machine OmegaScalarCompiler::decode_entry_predicate(
     }
     machine scalar_pair(left: i32, right: i32, kind: OmegaEntryBoundKind) {
         transition (left >= 0) && (right >= 0) && (self.parameter_types[left] == self.parameter_types[right]) &&
-            ((self.parameter_types[left] == 8) || (self.parameter_types[left] == 32) || (self.parameter_types[left] == 64)) {
+            (omega_unsigned_width(self.parameter_types[left]) > 0) {
             true -> retain_order(left, right, 0, kind)
             _ -> unsupported()
         }
