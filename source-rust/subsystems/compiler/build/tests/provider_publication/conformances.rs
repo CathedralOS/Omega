@@ -582,3 +582,44 @@ public Reader satisfies Read<u32> { machine read(value: u32) -> u32 { value } }
     assert!(!read.has_default_realization);
     assert!(read.returned_borrow_origins.is_empty());
 }
+
+#[test]
+fn public_trait_review_keeps_a_type_parameter_result_beside_a_place_parameter() {
+    let temp = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "review-type-parameter-result",
+        false,
+    )
+    .unwrap();
+    let root = temp.path();
+    std::fs::write(
+        root.join("build.omg"),
+        r#"machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: "lasts" }; }"#,
+    )
+    .unwrap();
+    // `last` reads through a borrowed place but returns its own type
+    // parameter. The place's region is elided, so no type argument can name
+    // it and the result borrows nothing from `bytes`.
+    std::fs::write(
+        root.join("main.omg"),
+        r#"
+public trait Last {
+    machine last<const Count: u64, T [copy]>(bytes: @[T; Count]) -> T requires Count > 0;
+}
+public Selected satisfies Last {
+    machine last<const Count: u64, T [copy]>(bytes: @[T; Count]) -> T requires Count > 0 { bytes[Count - 1] }
+}
+"#,
+    )
+    .unwrap();
+    let review = reviewed_policy(&root.join("build.omg"), TargetProfile::LinuxX64);
+    let bytes = review.policy.canonical_bytes().unwrap();
+    let saved = PackagePolicyBaseline::recover_canonical(&bytes, Default::default()).unwrap();
+    let last = saved
+        .public_api
+        .traits
+        .iter()
+        .flat_map(|row| &row.requirements)
+        .find(|row| row.identity.path == "main.omg::Last::last")
+        .unwrap();
+    assert!(last.returned_borrow_origins.is_empty());
+}
