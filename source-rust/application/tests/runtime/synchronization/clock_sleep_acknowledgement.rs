@@ -1,7 +1,8 @@
 //! `Clock::sleep` holds the caller's worker for the whole wait, so the standard
-//! library declares it `blocks` and every caller must write `block` at the
-//! call (wiki/spec/language/effects.md, call-site acknowledgements). Before
-//! the declaration, system published the wait as never blocking and the checker
+//! library declares it `blocks` and every caller must declare `blocks?` (or
+//! `blocks`) and write `blocks?` (or `blocks`) at the call
+//! (wiki/spec/language/effects.md, call-site acknowledgements). Before the
+//! declaration, system published the wait as never blocking and the checker
 //! accepted an unmarked call.
 //!
 //! The twins differ only in that marker. The positive still stops later, at a
@@ -15,7 +16,7 @@ mod support;
 
 use std::path::{Path, PathBuf};
 
-const MISSING_BLOCK: &str = "call may block and requires a block acknowledgement";
+const MISSING_BLOCK: &str = "call may block and requires a `blocks?` or `blocks` acknowledgement";
 
 fn fixture(relative: &str) -> PathBuf {
     support::repository_root().join(relative)
