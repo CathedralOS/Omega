@@ -883,10 +883,10 @@ fn canonical_parent_keeps_authored_child_width_and_codec() {
 
 #[test]
 fn explicit_fragments_tile_the_declared_integer_even_when_its_values_are_bounded() {
+    let unsigned = |width| IntegerType::new(IntegerSign::Unsigned, width).expect("integer width");
     let bounded = StructuralFieldType::BoundedInteger(
         semantic_vocabulary::BoundedIntegerType::new(
-            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 8)
-                .expect("u8"),
+            unsigned(8),
             semantic_vocabulary::IntegerValue::Unsigned(0),
             semantic_vocabulary::IntegerValue::Unsigned(7),
         )
@@ -911,7 +911,13 @@ fn explicit_fragments_tile_the_declared_integer_even_when_its_values_are_bounded
             |_| None,
         )
     };
-    assert_eq!(extent(StructuralFieldType::Scalar(scalar(3)), 3), Ok(None));
+    assert_eq!(
+        extent(
+            StructuralFieldType::Scalar(ScalarType::Integer(unsigned(3))),
+            3
+        ),
+        Ok(None)
+    );
     assert_eq!(
         extent(bounded.clone(), 3),
         Err("fragment source ranges do not tile the declaration representation")
