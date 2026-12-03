@@ -4,10 +4,7 @@
 use super::ScalarFact;
 use super::comparison::Evidence;
 use crate::synchronization::Scalar;
-use crate::synchronization::{
-    facts::BranchFacts,
-    spin::{CellUpdate, Comparison, Operand, SpinCondition},
-};
+use crate::synchronization::spin::{CellUpdate, Comparison, Operand, SpinCondition};
 use semantic_vocabulary::{Proposition, ScalarType, ValueId};
 use std::cmp::Ordering;
 use terminal_psi::OperationKind;
@@ -110,14 +107,9 @@ impl Assumption {
     pub(in crate::storage::synchronization) fn of_operation(
         kind: &OperationKind,
         value: impl Fn(&ValueId) -> Option<ScalarFact>,
-        predicates: &BranchFacts<ValueId, Self>,
+        predicate: impl Fn(&ValueId) -> Option<Self>,
     ) -> Option<Self> {
-        let boolean_test = |id| {
-            predicates
-                .get(id)
-                .copied()
-                .or_else(|| Self::boolean(value(id)?))
-        };
+        let boolean_test = |id| predicate(id).or_else(|| Self::boolean(value(id)?));
         match kind {
             OperationKind::BooleanNot { operand } => {
                 return boolean_test(operand).map(|test| test.selected(false));

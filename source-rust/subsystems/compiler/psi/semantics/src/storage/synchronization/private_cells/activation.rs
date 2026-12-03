@@ -25,7 +25,6 @@ pub(super) struct Bindings<'m> {
     pub(super) machine: &'m TerminalMachine,
     pub(super) places: BranchFacts<PlaceId, Location>,
     pub(super) values: BranchFacts<ValueId, Stored>,
-    pub(super) predicates: BranchFacts<ValueId, Assumption>,
 }
 
 pub(super) enum ScalarArguments<'a> {
@@ -40,7 +39,6 @@ impl<'m> Bindings<'m> {
             machine,
             places: BranchFacts::default(),
             values: BranchFacts::default(),
-            predicates: BranchFacts::default(),
         }
     }
 
@@ -74,10 +72,7 @@ impl<'m> Bindings<'m> {
     }
 
     pub(super) fn predicate(&self, value: ValueId) -> Option<Assumption> {
-        self.predicates
-            .get(&value)
-            .copied()
-            .or_else(|| Assumption::boolean(*self.fact(&value)?))
+        self.values.get(&value)?.predicate()
     }
 
     pub(super) fn join(&mut self, other: &Self, arrivals: &mut super::storage::Arrivals<'_>) {
@@ -85,7 +80,6 @@ impl<'m> Bindings<'m> {
             arrivals.value(left, right);
             true
         });
-        self.predicates.retain_equal(&other.predicates);
         self.places.intersect(&other.places, |place, incoming| {
             arrivals.place(place, incoming);
             true
@@ -113,11 +107,6 @@ impl<'m> Bindings<'m> {
                 ScalarArguments::Values(values) => self.values.get(&values[index]).cloned(),
                 ScalarArguments::Payload(fields) => fields[index].clone(),
             };
-            if let ScalarArguments::Values(values) = &arguments
-                && let Some(test) = self.predicates.get(&values[index])
-            {
-                bindings.predicates.insert(formal.id, *test);
-            }
             if let Some(value) = value {
                 bindings.values.insert(formal.id, value);
             }
@@ -247,18 +236,6 @@ impl<'m> Frame<'m> {
         if let Some(value) = constant(op) {
             bindings.bind_fact(op.result.scalar()?.id, ScalarFact::Literal(value));
             return Some(());
-        }
-        if let Some(result) = op.result.scalar()
-            && let Some(test) = Assumption::of_operation(
-                &op.kind,
-                |id| bindings.fact(id).copied(),
-                &bindings.predicates,
-            )
-        {
-            if let Some(answer) = test.known_answer() {
-                bindings.bind_fact(result.id, ScalarFact::Literal(Scalar::Boolean(answer)));
-            }
-            bindings.predicates.insert(result.id, test);
         }
         if let Some(access) = scalar_access::resolve(bindings, memory, &op.kind) {
             return access.apply(bindings, memory, op);
@@ -504,9 +481,15 @@ impl<'m> Frame<'m> {
                     bindings,
                     memory,
                     |_, lookup| {
+                        let value = |id: &ValueId| lookup(*id, types.value_type(*id)?);
+                        if let Some(test) =
+                            Assumption::of_operation(&op.kind, value, |id| bindings.predicate(*id))
+                        {
+                            return Some(Stored::from_test(test));
+                        }
                         let (ty, bits) =
                             crate::inhabitation::known_scalar_value_with(&term, |id| {
-                                lookup(id, types.value_type(id)?)?.known_integer()
+                                value(&id)?.known_integer()
                             })?;
                         ScalarFact::from_integer(ty, bits).map(Stored::Scalar)
                     },
@@ -567,13 +550,11 @@ impl<'m> Frame<'m> {
         }
         for formal in &block.parameters {
             self.bindings.values.remove(&formal.id);
-            self.bindings.predicates.remove(&formal.id);
         }
         for formal in &block.structural_parameters {
             self.bindings.places.remove(&formal.place);
         }
         self.bindings.values.extend(binding.values);
-        self.bindings.predicates.extend(binding.predicates);
         self.bindings.places.extend(binding.places);
         self.block = block;
         self.position = 0;

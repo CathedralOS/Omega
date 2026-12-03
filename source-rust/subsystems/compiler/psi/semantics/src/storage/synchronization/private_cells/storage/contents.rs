@@ -536,6 +536,51 @@ impl Stored {
         Some(next)
     }
 
+    pub(in super::super) fn from_test(test: Assumption) -> Self {
+        let word = |answer| ScalarFact::Literal(Scalar::Boolean(answer));
+        if let Some(answer) = test.known_answer() {
+            return Self::Scalar(word(answer));
+        }
+        Self::Alternatives {
+            pending_provider: false,
+            values: [false, true]
+                .into_iter()
+                .map(|answer| ScalarWitness {
+                    value: Resident::Value(word(answer)),
+                    when: vec![test.selected(answer)],
+                })
+                .collect(),
+        }
+    }
+
+    /// A provider can publish a single comparison for this boolean when both
+    /// answers establish opposite sides of that comparison.
+    pub(in super::super) fn predicate(&self) -> Option<Assumption> {
+        if let Some(word) = self.scalar(ScalarType::Boolean) {
+            return Assumption::boolean(word);
+        }
+        let Self::Alternatives {
+            pending_provider: false,
+            values,
+        } = self
+        else {
+            return None;
+        };
+        let [a, b] = values.as_slice() else {
+            return None;
+        };
+        let literal = |w: &ScalarWitness| w.value.scalar(ScalarType::Boolean)?.literal();
+        let (yes, no) = match (literal(a)?, literal(b)?) {
+            (Scalar::Boolean(true), Scalar::Boolean(false)) => (a, b),
+            (Scalar::Boolean(false), Scalar::Boolean(true)) => (b, a),
+            _ => return None,
+        };
+        yes.when
+            .iter()
+            .copied()
+            .find(|guard| no.when.contains(&guard.selected(false)))
+    }
+
     pub(in super::super) fn scalar_when(value: ScalarFact, when: &[Assumption]) -> Self {
         if when.is_empty() {
             return Self::Scalar(value);
