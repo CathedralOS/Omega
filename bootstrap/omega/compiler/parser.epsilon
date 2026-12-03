@@ -7806,6 +7806,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
             OmegaExpressionConsumer::ExpressionStatement -> retain_path_cast_value()
             OmegaExpressionConsumer::TransitionHead -> retain_path_cast_value()
             OmegaExpressionConsumer::IndexedIndex -> retain_path_cast_value()
+            OmegaExpressionConsumer::Requirement -> retain_path_cast_value()
             _ -> incomplete_root()
         }
     }
@@ -9274,6 +9275,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
             OmegaExpressionConsumer::ExpressionStatement -> retain_completed_expression_cast_value()
             OmegaExpressionConsumer::TransitionHead -> retain_completed_expression_cast_value()
             OmegaExpressionConsumer::IndexedIndex -> retain_completed_expression_cast_value()
+            OmegaExpressionConsumer::Requirement -> retain_completed_expression_cast_value()
             _ -> incomplete_root()
         }
     }
