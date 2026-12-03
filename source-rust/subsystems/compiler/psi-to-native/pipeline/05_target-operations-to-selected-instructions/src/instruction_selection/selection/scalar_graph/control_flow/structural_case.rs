@@ -44,7 +44,7 @@ pub(crate) fn build(
     };
     let tag_byte_size = match layout.discriminant {
         calling_conventions::SumDiscriminantEncoding::Tagged => {
-            if !matches!(layout.tag_shape.byte_size, 1 | 2 | 4 | 8)
+            if !(1..=8).contains(&layout.tag_shape.byte_size)
                 || layout
                     .tag_byte_offset
                     .checked_add(layout.tag_shape.byte_size)
@@ -227,58 +227,15 @@ pub(crate) fn build(
     let tag_byte_offset = byte_offset
         .checked_add(layout.tag_byte_offset)
         .ok_or_else(invalid)?;
-    let (pointer, displacement) = super::super::structural::displaced_memory_pointer(
-        builder,
-        subject.place(),
-        pointer,
-        tag_byte_offset,
-        tag_byte_size,
-        Default::default(),
-    )?;
-    let tag_bits = u16::try_from(tag_byte_size * 8).map_err(|_| invalid())?;
-    let tag = register(builder, subject.place(), tag_byte_offset, tag_bits, true)?;
-    super::super::structural::runtime_address::footprint_at_origin(
-        builder,
-        SelectedMemoryAccessOrigin::Block(*psi_block),
-        subject.place(),
-        tag_byte_offset,
-        tag_byte_size,
+    let tag = super::super::structural::aggregates::tag_storage::TagRead {
+        place: subject.place(),
+        offset: tag_byte_offset,
+        width: tag_byte_size,
         indices,
-        super::super::structural::runtime_address::Written::None,
-    )?;
-    let (load_kind, load_key) = match tag_byte_size {
-        1 => (
-            SelectedInstructionKind::Load8 {
-                byte_offset: displacement,
-            },
-            builder.constraints.keys.load8,
-        ),
-        2 => (
-            SelectedInstructionKind::Load16 {
-                byte_offset: displacement,
-            },
-            builder.constraints.keys.load16,
-        ),
-        4 => (
-            SelectedInstructionKind::Load32 {
-                byte_offset: displacement,
-            },
-            builder.constraints.keys.load32,
-        ),
-        8 => (
-            SelectedInstructionKind::Load64 {
-                byte_offset: displacement,
-            },
-            builder.constraints.keys.load64,
-        ),
-        _ => return Err(invalid()),
-    };
-    builder.emit(
-        load_kind,
-        load_key.ok_or_else(|| invalid())?,
-        &[pointer, tag],
-        Default::default(),
-    )?;
+        origin: SelectedMemoryAccessOrigin::Block(*psi_block),
+        provenance: Default::default(),
+    }
+    .read_memory(builder, pointer, true)?;
     let extra_base = builder.next_block as usize;
     builder.next_block = builder
         .next_block

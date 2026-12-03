@@ -132,22 +132,16 @@ pub(crate) fn storage(
                     return None;
                 }
                 let carrier_declaration = find_structural_type(declarations, carrier)?;
-                let cases = carrier_declaration.shape.sum_cases()?;
-                let ordinal = terminal_psi::structural_case_position(cases, *case)?;
+                let (zero, tag_type) = carrier_declaration.shape.zero_case()?;
+                if zero.id != *case || tag_type != *scalar_type || !elements.is_empty() {
+                    return None;
+                }
                 let layout = case_layout(carrier, declarations)?;
-                if layout.case_selector(ordinal)? != 0 {
-                    return None;
+                let offset = base.checked_add(layout.tag_byte_offset)?;
+                for (start, width) in crate::instruction_selection::selection::construction::scalar_graph::structural::aggregates::tag_storage::chunks(layout.tag_shape.byte_size).ok()? {
+                    stores.push((offset.checked_add(start)?, u8::try_from(width).ok()?));
                 }
-                if layout.discriminant == calling_conventions::SumDiscriminantEncoding::Tagged
-                    && scalar_shape(*scalar_type)?.byte_size != layout.tag_shape.byte_size
-                {
-                    return None;
-                }
-                (
-                    base.checked_add(layout.tag_byte_offset)?,
-                    layout.tag_shape.byte_size,
-                    elements,
-                )
+                continue;
             }
         };
         if !elements.is_empty() {

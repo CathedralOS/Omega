@@ -33,63 +33,23 @@ pub(crate) fn observe(
         return Err(invalid());
     }
     let width = u32::from(*tag_byte_size);
-    if !matches!(width, 1 | 2 | 4 | 8) {
-        return Err(invalid());
-    }
     let place = *place;
-    let tag = transport_register(builder, place, *tag_byte_offset)?;
-    let provenance = operation_provenance(row, vec![result.value]);
+    let read = super::tag_storage::TagRead {
+        place,
+        offset: *tag_byte_offset,
+        width,
+        indices,
+        origin: selected_instructions::SelectedMemoryAccessOrigin::Operation(row.operation),
+        provenance: operation_provenance(row, vec![result.value]),
+    };
     let (pointer, pointer_slots) =
         projection_origin(source, builder, row, place, *tag_byte_offset, pointer_slots)?;
-    if let Some(pointer) = pointer {
+    let tag = if let Some(pointer) = pointer {
         let (pointer, leaf_index) =
             cross_references(builder, row, place, pointer, indices, pointer_slots)?;
         let indices = indices.get(leaf_index..).ok_or(invalid())?;
         let pointer = scale(builder, row, place, *tag_byte_offset, pointer, indices)?;
-        let (pointer, displacement) =
-            super::super::memory_pointer(builder, row, place, pointer, *tag_byte_offset, width)?;
-        super::super::runtime_address::footprint(
-            builder,
-            row,
-            place,
-            *tag_byte_offset,
-            width,
-            indices,
-            super::super::runtime_address::Written::None,
-        )?;
-        let (load_kind, load_key) = match width {
-            1 => (
-                SelectedInstructionKind::Load8 {
-                    byte_offset: displacement,
-                },
-                builder.constraints.keys.load8,
-            ),
-            2 => (
-                SelectedInstructionKind::Load16 {
-                    byte_offset: displacement,
-                },
-                builder.constraints.keys.load16,
-            ),
-            4 => (
-                SelectedInstructionKind::Load32 {
-                    byte_offset: displacement,
-                },
-                builder.constraints.keys.load32,
-            ),
-            8 => (
-                SelectedInstructionKind::Load64 {
-                    byte_offset: displacement,
-                },
-                builder.constraints.keys.load64,
-            ),
-            _ => return Err(invalid()),
-        };
-        builder.emit(
-            load_kind,
-            load_key.ok_or_else(|| invalid())?,
-            &[pointer, tag],
-            provenance,
-        )?;
+        super::tag_storage::TagRead { indices, ..read }.read_memory(builder, pointer, false)?
     } else {
         if !path.is_empty() || *tag_byte_offset != 0 || !indices.is_empty() {
             return Err(invalid());
@@ -101,20 +61,8 @@ pub(crate) fn observe(
             .find(|(stored, offset, _)| *stored == place && *offset == 0)
             .map(|(_, _, register)| *register)
             .ok_or_else(|| invalid())?;
-        let extend_kind = match width {
-            1 => SelectedInstructionKind::ZeroExtendU8,
-            2 => SelectedInstructionKind::ZeroExtendU16,
-            4 => SelectedInstructionKind::ZeroExtendU32,
-            8 => SelectedInstructionKind::CopyI64,
-            _ => return Err(invalid()),
-        };
-        builder.emit(
-            extend_kind,
-            builder.constraints.keys.copy_i64,
-            &[fragment, tag],
-            provenance,
-        )?;
-    }
+        read.low_bits(builder, fragment)?
+    };
     let output = builder.register(
         result.value,
         result.definition_site,

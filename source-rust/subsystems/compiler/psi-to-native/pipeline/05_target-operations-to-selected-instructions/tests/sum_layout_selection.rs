@@ -74,6 +74,103 @@ fn a_returned_sum_keeps_its_tag_and_payload_locations() {
     assert_eq!(accepts(TargetStructuralHomeLayout::Sum(moved_field)), None);
 }
 
+#[test]
+fn authored_dispatch_uses_the_declared_bytes_and_case_values() {
+    for (width, offset, tags) in [
+        (1, 0, [7, 42]),
+        (3, 1, [0x01_02_03, 0xff_ff_fe]),
+        (8, 0, [1 << 63, u64::MAX]),
+    ] {
+        let (mut names, sum) = authored_tag(width, offset, tags);
+        let extent = offset + width;
+        let reference = reference_type(2, names.intern("ReadingRef"), ty(1));
+        let selected = dispatch(
+            "authored tag",
+            names,
+            vec![sum, reference],
+            ty(2),
+            vec![StructuralPathSegment::Referent],
+        );
+        for tag in tags {
+            assert!(
+                selected.contains(&format!("case tag={tag} size={extent}")),
+                "{selected}"
+            );
+        }
+        assert!(
+            selected.contains(&format!("MaterializeI64 Unsigned({})", tags[0])),
+            "{selected}"
+        );
+        match width {
+            1 => assert!(selected.contains("Load8 { byte_offset: 0 }")),
+            3 => {
+                assert!(selected.contains("Load16 { byte_offset: 1 }"), "{selected}");
+                assert!(selected.contains("Load8 { byte_offset: 3 }"), "{selected}");
+                assert!(selected.contains("BitwiseOrI64"), "{selected}");
+            }
+            8 => assert!(selected.contains("Load64 { byte_offset: 0 }")),
+            _ => unreachable!(),
+        }
+    }
+}
+
+fn authored_tag(
+    width: u64,
+    offset: u64,
+    tags: [u64; 2],
+) -> (TerminalIdentityTableBuilder, StructuralTypeDeclaration) {
+    let mut names = TerminalIdentityTableBuilder::default();
+    let mut sum = sum_type(1, names.intern("Reading"), &mut names, &[]);
+    let StructuralTypeShape::Sum { cases } = sum.shape else {
+        unreachable!()
+    };
+    let extent = offset + width;
+    sum.shape = StructuralTypeShape::TargetSum {
+        fields: Vec::new(),
+        cases,
+        storage: terminal_psi::StructuralSumStorage::Resolved(Box::new(
+            layout_plans::ConventionalSumGeometry {
+                storage: layout_plans::StorageGeometry {
+                    byte_size: extent,
+                    byte_alignment: 1,
+                },
+                tag: layout_plans::StorageGeometry {
+                    byte_size: width,
+                    byte_alignment: 1,
+                },
+                tag_byte_offset: offset,
+                common_field_offsets: Vec::new(),
+                payload_byte_offset: extent,
+                case_field_offsets: vec![vec![], vec![]],
+                discriminant: layout_plans::SumDiscriminantEncoding::Tagged,
+                case_tag_values: Some(tags.to_vec()),
+            },
+        )),
+    };
+    (names, sum)
+}
+
+#[test]
+fn authored_case_construction_writes_only_the_selected_tag_bytes() {
+    for (width, offset, tags) in [
+        (1, 0, [42, 7]),
+        (3, 1, [0x010203, 0x040506]),
+        (8, 0, [1 << 63, 7]),
+    ] {
+        let (names, sum) = authored_tag(width, offset, tags);
+        let selected = establish(names, sum);
+        match width {
+            1 => assert!(selected.contains("MaterializeI64 Unsigned(42)\n  Store { byte_offset: 0, byte_size: 1 }"), "{selected}"),
+            3 => {
+                assert!(selected.contains("MaterializeI64 Unsigned(515)\n  Store { byte_offset: 1, byte_size: 2 }"), "{selected}");
+                assert!(selected.contains("MaterializeI64 Unsigned(1)\n  Store { byte_offset: 3, byte_size: 1 }"), "{selected}");
+            }
+            8 => assert!(selected.contains("MaterializeI64 Unsigned(9223372036854775808)\n  Store { byte_offset: 0, byte_size: 8 }"), "{selected}"),
+            _ => unreachable!(),
+        }
+    }
+}
+
 fn tag_only() -> String {
     let mut names = TerminalIdentityTableBuilder::default();
     let sum = sum_type(1, names.intern("TagOnly"), &mut names, &[]);
@@ -210,6 +307,10 @@ fn membership_behind_pointer() -> String {
 fn establish_case() -> String {
     let mut names = TerminalIdentityTableBuilder::default();
     let sum = sum_type(1, names.intern("Established"), &mut names, &[]);
+    establish(names, sum)
+}
+
+fn establish(names: TerminalIdentityTableBuilder, sum: StructuralTypeDeclaration) -> String {
     let result = structural_result(place(1), ty(1));
     let plan = plan(
         names,
@@ -419,7 +520,7 @@ fn dispatch(
             .map(|(ordinal, arm)| TargetControlCaseSuccessor {
                 psi_edge: arm.psi_edge,
                 case: arm.case,
-                case_tag: u64::try_from(ordinal).unwrap(),
+                case_tag: selected.case_selector(ordinal).unwrap(),
                 target: arm.target,
                 payloads: Vec::new(),
                 structural_bindings: Vec::new(),
