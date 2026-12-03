@@ -710,7 +710,11 @@ fn map_direct_add_bound(
         IntegerAffineBoundConversionError::DirectAddEvidenceMismatch,
         |left, right| IntegerMathTerm::Add(Box::new(left), Box::new(right)),
     )?;
-    Ok(literal_endpoint_image(sum, bound, lower))
+    Ok(literal_endpoint_image(
+        sum,
+        IntegerMathTerm::IntegerLiteral(bound),
+        lower,
+    ))
 }
 
 fn map_direct_subtract_bound(
@@ -819,7 +823,11 @@ fn map_direct_subtract_bound(
         IntegerAffineBoundConversionError::DirectSubtractEvidenceMismatch,
         |left, right| IntegerMathTerm::Subtract(Box::new(left), Box::new(right)),
     )?;
-    Ok(literal_endpoint_image(difference, bound, lower))
+    Ok(literal_endpoint_image(
+        difference,
+        IntegerMathTerm::IntegerLiteral(bound),
+        lower,
+    ))
 }
 
 fn map_direct_multiply_bound(
@@ -889,12 +897,11 @@ fn map_direct_multiply_bound(
         IntegerAffineBoundConversionError::DirectMultiplyEvidenceMismatch,
         |left, right| IntegerMathTerm::Multiply(Box::new(left), Box::new(right)),
     )?;
-    let bound = IntegerMathTerm::big_literal(&endpoint);
-    Ok(if lower {
-        Proposition::IntegerMathLessOrEqual(bound, product)
-    } else {
-        Proposition::IntegerMathLessOrEqual(product, bound)
-    })
+    Ok(literal_endpoint_image(
+        product,
+        IntegerMathTerm::big_literal(&endpoint),
+        lower,
+    ))
 }
 
 fn map_direct_divide_bound(
@@ -1231,13 +1238,13 @@ fn carrier_endpoint_image(
 
 fn literal_endpoint_image(
     term: IntegerMathTerm,
-    literal: IntegerMathLiteral,
+    literal: IntegerMathTerm,
     lower: bool,
 ) -> Proposition {
     if lower {
-        Proposition::IntegerMathLessOrEqual(IntegerMathTerm::IntegerLiteral(literal), term)
+        Proposition::IntegerMathLessOrEqual(literal, term)
     } else {
-        Proposition::IntegerMathLessOrEqual(term, IntegerMathTerm::IntegerLiteral(literal))
+        Proposition::IntegerMathLessOrEqual(term, literal)
     }
 }
 
@@ -1365,17 +1372,17 @@ fn map_direct_shift_left_bound(
         return Err(IntegerAffineBoundConversionError::RootBoundMismatch);
     };
     let (actual_type, bound) = bound
-        .integer_value()
+        .integer_big()
         .ok_or(IntegerAffineBoundConversionError::RootBoundNotTypedLiteral)?;
     if actual_type != form.integer_type() {
         return Err(IntegerAffineBoundConversionError::RootBoundNotTypedLiteral);
     }
-    let negative = matches!(bound, IntegerValue::Signed(value) if value < 0);
+    let negative = bound.is_negative();
     let count = match (root_is_lower_endpoint, negative) {
         (true, true) | (false, false) => maximum_count,
         (true, false) | (false, true) => minimum_count,
     };
-    let shifted_bound = shift_math_literal(bound, count)?;
+    let shifted_bound = IntegerMathTerm::big_literal(&bound.shl_bits(count as usize));
     let shifted = IntegerMathTerm::ShiftLeft {
         value: Box::new(shifted_operand),
         count: Box::new(shifted_count),
@@ -1392,19 +1399,6 @@ fn integer_value_to_u128(value: IntegerValue) -> Option<u128> {
         IntegerValue::Signed(value) => u128::try_from(value).ok(),
         IntegerValue::Unsigned(value) => Some(value),
     }
-}
-
-fn shift_math_literal(
-    value: IntegerValue,
-    count: u32,
-) -> Result<IntegerMathLiteral, IntegerAffineBoundConversionError> {
-    let literal = IntegerMathLiteral::from_integer_value(value);
-    let magnitude = literal
-        .magnitude()
-        .checked_shl(count)
-        .ok_or(IntegerAffineBoundConversionError::MappedBoundOverflow)?;
-    IntegerMathLiteral::new(literal.negative(), magnitude)
-        .map_err(|_| IntegerAffineBoundConversionError::MappedBoundOverflow)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

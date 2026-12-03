@@ -512,3 +512,40 @@ machine main() { _ = half(2u257, 2u257); }";
         "{refusal:?}"
     );
 }
+
+#[test]
+fn a_wide_left_shift_proves_safety_before_using_its_result() {
+    let source = "machine double(x: u257, limit: u257) -> u257
+requires x <= limit
+requires limit <= 1361129467683753853853498429727072845824u257
+ensures result <= 2722258935367507707706996859454145691648u257
+{ x << 1u257 }
+machine main() { _ = double(2u257, 2u257); }";
+    Program::of(source).judged_floor_only().accepted();
+    let loose = source.replace("7072845824u257", "7072845825u257");
+    let refusal = Program::of(&loose).judged_floor_only().rejected();
+    assert_eq!(refusal.unproved.len(), 1, "{refusal:?}");
+    assert!(
+        refusal.unproved[0].starts_with("NormalGuarantee"),
+        "{refusal:?}"
+    );
+}
+
+#[test]
+fn a_left_shift_that_crosses_bit_128_requires_an_overflow_proof() {
+    let source = "machine doubled(x: u128) -> u128
+requires x <= 170141183460469231731687303715884105728u128
+{ x << 1u128 }
+machine main() { _ = doubled(2u128); }";
+    let refusal = Program::of(source).judged_floor_only().rejected();
+    assert_eq!(refusal.unproved.len(), 1, "{refusal:?}");
+    assert!(
+        refusal.unproved[0].starts_with("OperationSafety"),
+        "{refusal:?}"
+    );
+    let tight = source.replace(
+        "170141183460469231731687303715884105728",
+        "170141183460469231731687303715884105727",
+    );
+    Program::of(&tight).judged_floor_only().accepted();
+}
