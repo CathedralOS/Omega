@@ -18,6 +18,39 @@ mod worker_capacity;
 use crate::RouteVerdict;
 use crate::tests::build_purpose::{execute_unit, judge_build};
 
+fn judge_with_atomic_layout(source: &str) -> RouteVerdict {
+    use crate::tests::build_purpose::judge_build_published;
+    macro_rules! core {
+        ($file:literal) => {
+            (
+                $file,
+                "",
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../../../../../source/library/core/",
+                    $file
+                )),
+            )
+        };
+    }
+    let core = [
+        core!("access/access.omg"),
+        core!("algebra.omg"),
+        core!("assembly.omg"),
+        core!("content.omg"),
+        core!("conversion.omg"),
+        core!("device.omg"),
+        core!("extent.omg"),
+        core!("foundation.omg"),
+        core!("layout.omg"),
+        core!("nat.omg"),
+        core!("option.omg"),
+        core!("reflect/reflect.omg"),
+        core!("run.omg"),
+    ];
+    judge_build_published(source, &core, terminal_codec::TerminalPublication::Portable).unwrap()
+}
+
 fn reject_deadlock(source: &str) {
     let verdict = judge_build(source).unwrap();
     let RouteVerdict::Rejected { violations, .. } = verdict else {
@@ -177,7 +210,10 @@ fn expect_unproved_progress(source: &str) {
 }
 
 fn expect_unproved_progress_at(source: &str, callee: &str) {
-    let verdict = judge_build(source).unwrap();
+    assert_unproved_progress_at(judge_build(source).unwrap(), source, callee);
+}
+
+fn assert_unproved_progress_at(verdict: RouteVerdict, source: &str, callee: &str) {
     let RouteVerdict::Rejected {
         unproved,
         violations,
@@ -218,6 +254,10 @@ fn execute_with_input(source: &str, input: u32) {
         terminal_codec::TerminalPublication::Portable,
     )
     .unwrap();
+    execute_published_with_input(verdict, input);
+}
+
+fn execute_published_with_input(verdict: RouteVerdict, input: u32) {
     let RouteVerdict::Accepted(accepted) = verdict else {
         panic!("{verdict:?}");
     };

@@ -287,8 +287,13 @@ fn a_single_exchange_joins_the_possible_residents_of_each_outcome() {
             await_clear(@cell);
         }}"
     );
-    super::execute_with_input(&safe, 0);
-    super::execute_with_input(&safe, 1);
+    for input in [0, 1] {
+        super::execute_published_with_input(super::judge_with_atomic_layout(&safe), input);
+    }
     let blocked = safe.replace("true -> 2u32", "true -> 1u32");
-    expect_unproved_progress_at(&blocked, "await_clear");
+    super::assert_unproved_progress_at(
+        super::judge_with_atomic_layout(&blocked),
+        &blocked,
+        "await_clear",
+    );
 }
