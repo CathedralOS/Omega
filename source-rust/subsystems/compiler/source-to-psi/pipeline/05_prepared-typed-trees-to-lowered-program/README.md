@@ -379,6 +379,14 @@ machine can complete normally and which crash routes it publishes;
 edges and invocations. [canonical.rs](src/canonical.rs) holds the one route to
 Terminal Psi's canonical form for every proposition the crate builds.
 
+A generic machine's universal check can prove the entry conditions of a
+private nested helper from all calls to it. A helper whose static parameters
+all come from that machine keeps its own template contract for specialization.
+When every form of the owner checks the helper with its complete set of
+callers, those forms also discharge the helper's body. A use as a callable,
+an explicit entry requirement, or a helper missing from an owner's form keeps
+the independent body check.
+
 Find declaration and provider rows under [`declare/`](src/declare), and
 callable headers and formation checks under [`callables/`](src/callables).
 [`components/`](src/components) owns the call graph and ranking propagation.
@@ -1399,7 +1407,7 @@ refuses, by name, what the slice does not serve:
 | a borrow anywhere but the argument for a borrowed formal | `expression borrow` |
 | an owned argument that requires an explicit loan, a borrow with another access than its formal's, of a value that is not a place, of a case payload | `call argument for a borrowed formal that is not a borrow`, `call borrow whose access differs from its formal's`, `call borrow of a value that is not a place`, `call borrow of a case payload` |
 | `@mutable` of a binding that is not `mutable` (an exclusive reborrow of a shared reference is the checker's conflict) | `call exclusive loan of an immutable binding` |
-| another argument of the same call that names a lent slot (`f(@mutable a, a)`): the lowered form forms every loan at the call, so it does not say that the read runs while the loan is live. A shared loan beside a shared loan is not refused: a nested call's `@a` in `f(g(@a), @a)` reborrows and moves nothing | `call argument that names storage another argument lends` |
+| another argument of the same call that names a lent slot (`f(@mutable a, a)`): Lowering copies an earlier region-free owned argument to its own home before the next loan forms. An overlapping read after an exclusive loan still refuses. A shared loan beside a shared loan is not refused: a nested call's `@a` in `f(g(@a), @a)` reborrows and moves nothing | `call argument that names storage another argument lends` |
 | a loan that would give an SSA local a home inside the right of `&&` or `||` or a value `match` arm, so on some paths only | `call loan of a value local on some paths only` |
 | `let r = reference;` without a declared type | `statement local bound to a reference without a declared type` |
 | whole assignment to a slice formal | `statement whole assignment through a reference` |

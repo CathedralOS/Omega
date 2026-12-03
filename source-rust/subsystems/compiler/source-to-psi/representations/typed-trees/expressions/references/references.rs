@@ -170,6 +170,12 @@ pub trait TypedReferences: Extend<SymbolHandle> {
     /// declared schema even before the caller supplies a concrete record.
     fn static_parameter_type(&mut self, _program: &TypedTrees, _reference: TypeReferenceHandle) {}
 
+    /// A generated specialization retains its originating declaration even
+    /// when its body contains no call or value reference to that declaration.
+    fn specialization_origin(&mut self, template: SymbolHandle) {
+        self.extend([template]);
+    }
+
     fn callable_use(&mut self, _: SymbolHandle) {}
     fn code_selection(&mut self, symbol: SymbolHandle) {
         self.extend([symbol]);
