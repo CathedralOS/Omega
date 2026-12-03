@@ -238,6 +238,12 @@ impl<'m> Frame<'m> {
                     .places
                     .insert(op.result.structural()?.place, memory.allocate(value));
             }
+            OperationKind::EstablishPrimitiveLocal { value, .. } => {
+                let contents = bindings.values.get(value).copied().into();
+                bindings
+                    .places
+                    .insert(op.result.structural()?.place, memory.allocate(contents));
+            }
             OperationKind::EstablishByteSequenceLiteral {
                 destination, bytes, ..
             } => {
