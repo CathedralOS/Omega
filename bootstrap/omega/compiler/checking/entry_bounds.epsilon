@@ -117,6 +117,7 @@ machine OmegaScalarCompiler::decode_entry_predicate(
         transition right.kind {
             OmegaExpressionKind::Integer -> scan(row, kind, right)
             OmegaExpressionKind::Path -> path_bound(row, kind, right)
+            OmegaExpressionKind::Binary -> return self.decode_sum_bound(source, state_index, row)
             _ -> unsupported()
         }
     }
