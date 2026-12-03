@@ -687,6 +687,23 @@ impl Stored {
         self
     }
 
+    /// A scalar read copies every possible word and detaches it from later writes.
+    pub(in super::super) fn scalar_snapshot(&self, ty: ScalarType) -> Option<Self> {
+        if let Some(value) = self.scalar(ty) {
+            return Some(Self::Scalar(value));
+        }
+        match self {
+            Self::Observed { value, .. } => value.scalar_snapshot(ty),
+            Self::Alternatives {
+                pending_provider: false,
+                values,
+            } if !values.is_empty() && values.iter().all(|w| w.value.scalar(ty).is_some()) => {
+                Some(self.clone())
+            }
+            _ => None,
+        }
+    }
+
     pub(in super::super) fn scalar(&self, ty: ScalarType) -> Option<ScalarFact> {
         match self {
             Self::Uniform(FieldDefault::Zero) => Scalar::zero(ty).map(ScalarFact::Literal),

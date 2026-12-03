@@ -208,3 +208,22 @@ fn atomic_updates_keep_the_condition_that_supplied_each_word() {
     let blocked = source.replace("fetch_xor(1u32", "fetch_xor(0u32");
     expect_unproved_progress_at(&blocked, "await_clear");
 }
+
+#[test]
+fn wait_checks_each_word_returned_by_a_branch() {
+    let source = format!(
+        "{CELL} {AWAIT_CLEAR}
+        machine choose(enabled: bool) -> u32 {{
+            match enabled {{ true -> 0u32, false -> 2u32 }}
+        }}
+        machine build_entry(input: u32) terminates? {{
+            let mutable cell: Cell;
+            cell.word.store(choose(input == 0), Publish);
+            await_clear(@cell);
+        }}"
+    );
+    super::execute_with_input(&source, 0);
+    super::execute_with_input(&source, 1);
+    let blocked = source.replace("false -> 2u32", "false -> 1u32");
+    expect_unproved_progress_at(&blocked, "await_clear");
+}

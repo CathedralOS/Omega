@@ -42,7 +42,7 @@ pub(super) fn prepare<'m>(
             when_true,
             when_false,
         } => {
-            let answer = match frame.bindings.values.get(condition) {
+            let answer = match frame.bindings.fact(condition) {
                 Some(ScalarFact::Literal(Scalar::Boolean(value))) => *value,
                 _ => match frame.selected_arm {
                     Some(arm) => {
@@ -53,8 +53,7 @@ pub(super) fn prepare<'m>(
                         }
                         frame
                             .bindings
-                            .values
-                            .insert(*condition, ScalarFact::Literal(Scalar::Boolean(value)));
+                            .bind_fact(*condition, ScalarFact::Literal(Scalar::Boolean(value)));
                         value
                     }
                     None => {

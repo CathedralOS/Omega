@@ -201,7 +201,7 @@ impl Storage {
         let mut location = bindings.places.get(&root)?.clone();
         for (i, segment) in path.iter().enumerate() {
             if let Segment::RuntimeIndex { index, .. } = segment {
-                let operand = bindings.values.get(index).copied();
+                let operand = bindings.fact(index).copied();
                 location = if let Stored::View(views) = self.get(&location) {
                     views.element(operand)?
                 } else {

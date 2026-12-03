@@ -5,7 +5,6 @@
 pub(super) mod comparison;
 pub(super) mod condition;
 
-use super::facts::BranchFacts;
 use super::spin::{CellUpdate, Operand, SpinCondition};
 use crate::synchronization::Scalar;
 use semantic_vocabulary::{
@@ -210,25 +209,7 @@ impl ScalarFact {
     }
 }
 
-/// Seed direct equalities on actual entry formals. This also makes ordinary
-/// checked scalar evaluation available for computations on constrained inputs.
-pub(super) fn entry_scalars(
-    machine: &terminal_psi::TerminalMachine,
-) -> BranchFacts<semantic_vocabulary::ValueId, ScalarFact> {
-    let mut values = BranchFacts::default();
-    for formal in &machine.parameters {
-        values.insert(formal.id, ScalarFact::EntryInput(*formal));
-    }
-    scalar_equalities(&machine.requires, |input, literal| {
-        if matches!(values.get(&input), Some(ScalarFact::EntryInput(formal)) if formal.scalar_type == literal.ty())
-        {
-            values.insert(input, literal);
-        }
-    });
-    values
-}
-
-fn scalar_equalities(
+pub(super) fn scalar_equalities(
     requires: &[Proposition],
     mut visit: impl FnMut(semantic_vocabulary::ValueId, ScalarFact),
 ) {
@@ -321,7 +302,7 @@ impl SpinCondition {
             return false;
         };
         // When every value except the literal blocks, a checked equality to
-        // that literal has already been substituted in entry_scalars.
+        // that literal has already been substituted when binding the entry parameters.
         crate::inhabitation::predicates_are_false_with(requires, |id| {
             (id == input.id).then_some(candidate)
         })

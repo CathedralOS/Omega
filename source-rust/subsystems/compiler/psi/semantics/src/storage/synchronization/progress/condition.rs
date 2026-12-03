@@ -109,14 +109,14 @@ impl Assumption {
 
     pub(in crate::storage::synchronization) fn of_operation(
         kind: &OperationKind,
-        values: &BranchFacts<ValueId, ScalarFact>,
+        value: impl Fn(&ValueId) -> Option<ScalarFact>,
         predicates: &BranchFacts<ValueId, Self>,
     ) -> Option<Self> {
         let boolean_test = |id| {
             predicates
                 .get(id)
                 .copied()
-                .or_else(|| Self::boolean(*values.get(id)?))
+                .or_else(|| Self::boolean(value(id)?))
         };
         match kind {
             OperationKind::BooleanNot { operand } => {
@@ -126,11 +126,10 @@ impl Assumption {
                 // A boolean match compares its subject with the arm literal.
                 // The result still tests the predicate that produced the subject.
                 for (subject, literal) in [(left, right), (right, left)] {
-                    if let Some(ScalarFact::Literal(Scalar::Boolean(expected))) =
-                        values.get(literal)
+                    if let Some(ScalarFact::Literal(Scalar::Boolean(expected))) = value(literal)
                         && let Some(test) = boolean_test(subject)
                     {
-                        return Some(test.selected(*expected));
+                        return Some(test.selected(expected));
                     }
                 }
             }
@@ -138,8 +137,8 @@ impl Assumption {
         }
         let (left, right, order, positive) = Comparison::operands(kind)?;
         Some(Self {
-            left: *values.get(&left)?,
-            right: *values.get(&right)?,
+            left: value(&left)?,
+            right: value(&right)?,
             order,
             positive,
         })
