@@ -22,6 +22,7 @@ mod constructor_aliases;
 pub(crate) mod declaration_selection;
 pub(crate) mod declared_types;
 pub(super) mod dispatches;
+#[path = "generic_data/generic_data.rs"]
 pub(crate) mod generic_data;
 pub(crate) mod integer_widths;
 #[path = "machine_equations/machine_equations.rs"]

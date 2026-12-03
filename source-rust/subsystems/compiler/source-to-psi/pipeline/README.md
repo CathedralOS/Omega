@@ -719,7 +719,7 @@ also inspected with `--machine combat::damage`), `qualified_constant_indices`,
 [Resolution](02_syntax-trees-to-symbol-resolved-trees/src/resolver.rs) owns declaration
 identity and exact lexical lookup, not type compatibility, borrow legality,
 proof discharge or runtime support. Its private
-[generic-data normalization](02_syntax-trees-to-symbol-resolved-trees/src/declarations/generic_data/mod.rs)
+[generic-data normalization](02_syntax-trees-to-symbol-resolved-trees/src/declarations/generic_data/generic_data.rs)
 closes eligible data applications before stamping names. Templates, pending
 substitutions and evaluation scratch are not new public representations.
 Known-builtin anonymous remainder formation is checked before reduction; an

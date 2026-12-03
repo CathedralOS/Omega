@@ -156,7 +156,7 @@ stores its length directly.
 The Product driver forms Build-selected operands against the authored typed
 declarations before specializing the program. Source calls and applied Product
 requirements share the same static argument binding and closed requirement header.
-[Product policy](../../driver/compile_product/product_policy.rs) · [Static operand binding](../../representations/typed-trees/callables/static_operand_binding/mod.rs)
+[Product policy](../../driver/compile_product/product_policy.rs) · [Static operand binding](../../representations/typed-trees/callables/static_operand_binding/static_operand_binding.rs)
 
 This stage sees the program together with the whole bundled library and
 does not know what an entry needs. So a pass that refuses refuses every
