@@ -125,23 +125,7 @@ pub fn reference_view_compatible(
     if *access == terminal_psi::StructuralAccess::Owned {
         return Err("a reference view cannot own its backing");
     }
-    let total = |ty| {
-        all_bit_patterns_are_valid(
-            &module.types.structural_types,
-            &module.types.scalar_qualifications,
-            ty,
-        )
-    };
-    let proof_gated_boolean = is_proof_gated_boolean_view(module, reference, stored).is_some();
-    let deferred_target = *access != terminal_psi::StructuralAccess::SharedBorrow
-        && all_field_bit_patterns_are_valid(
-            &module.types.structural_types,
-            &module.types.scalar_qualifications,
-            *referent,
-        )?;
-    if !proof_gated_boolean && !deferred_target && !total(*referent)? {
-        return Err("reference view requires target validity not established by its source bits");
-    }
+    validate_reference_view_target(module, reference, stored)?;
     if *access != terminal_psi::StructuralAccess::SharedBorrow
         && !viewed_source_is_total(module, source, path)?
     {
@@ -197,6 +181,37 @@ pub fn reference_view_compatible(
         }
     }
     Ok(true)
+}
+
+/// Checks whether a storage recast can establish its destination's validity.
+pub fn validate_reference_view_target(
+    module: &TerminalModule,
+    reference: StructuralTypeId,
+    stored: Option<ScalarType>,
+) -> Result<(), &'static str> {
+    let Some(StructuralTypeShape::Reference { referent, access }) =
+        module.structural_type(reference).map(|row| &row.shape)
+    else {
+        return Ok(());
+    };
+    let total = |ty| {
+        all_bit_patterns_are_valid(
+            &module.types.structural_types,
+            &module.types.scalar_qualifications,
+            ty,
+        )
+    };
+    let proof_gated_boolean = is_proof_gated_boolean_view(module, reference, stored).is_some();
+    let deferred_target = *access != terminal_psi::StructuralAccess::SharedBorrow
+        && all_field_bit_patterns_are_valid(
+            &module.types.structural_types,
+            &module.types.scalar_qualifications,
+            *referent,
+        )?;
+    if !proof_gated_boolean && !deferred_target && !total(*referent)? {
+        return Err("reference view requires target validity not established by its source bits");
+    }
+    Ok(())
 }
 
 struct ViewLayouts<'a> {
