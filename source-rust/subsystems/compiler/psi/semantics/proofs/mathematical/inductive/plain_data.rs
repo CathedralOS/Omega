@@ -1399,4 +1399,5 @@ fn hedberg(
 }
 
 #[cfg(test)]
+#[path = "tests/plain_data.rs"]
 mod tests;

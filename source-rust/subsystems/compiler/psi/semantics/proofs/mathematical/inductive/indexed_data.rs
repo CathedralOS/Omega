@@ -996,4 +996,5 @@ impl IndexedInstance<'_> {
 }
 
 #[cfg(test)]
+#[path = "tests/indexed_data.rs"]
 mod tests;

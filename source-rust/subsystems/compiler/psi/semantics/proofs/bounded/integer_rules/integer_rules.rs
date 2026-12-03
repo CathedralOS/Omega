@@ -14,11 +14,15 @@ pub(crate) mod closed_integer;
 
 pub(crate) mod fixed_integer;
 pub(crate) use crate::integer_affine;
-#[path = "integer_rules/integer_cast/integer_cast.rs"]
+#[path = "integer_cast/integer_cast.rs"]
 pub(crate) mod integer_cast;
+#[path = "integer_forbidden_root/integer_forbidden_root.rs"]
 pub(crate) mod integer_forbidden_root;
+#[path = "integer_shift/integer_shift.rs"]
 pub(crate) mod integer_shift;
+#[path = "open_terms/open_terms.rs"]
 pub(crate) mod open_terms;
+#[path = "wrapping_equality/wrapping_equality.rs"]
 pub(crate) mod wrapping_equality;
 
 #[cfg(test)]

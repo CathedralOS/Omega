@@ -17,7 +17,7 @@ The checker and the interpreter evaluate closed signed mathematical integers
 with the same [bounded integer evaluator](../../closed-predicates/integer.rs).
 It preserves arbitrary precision and returns an unknown relation for open values
 and undefined negative shifts. Resource exhaustion reports an incomplete
-evaluation. The [integer proof rules](integer_rules.rs) also check relationships
+evaluation. The [integer proof rules](integer_rules/integer_rules.rs) also check relationships
 between open terms. A false closed relation can establish
 `relation => Falsehood`. Contradiction search retains that certificate and
 the exact value equalities that closed its operands.
@@ -82,10 +82,10 @@ requires this in both directions.
 
 ## Normalization is not authority
 
-[integer_affine.rs](integer_affine.rs),
-[integer_cast](integer_rules.rs),
-[integer_shift](integer_rules.rs), and
-[integer_forbidden_root](integer_rules.rs) each replay the exact witness
+[affine integer rules](integer_rules/affine/affine.rs),
+[integer_cast](integer_rules/integer_rules.rs),
+[integer_shift](integer_rules/integer_rules.rs), and
+[integer_forbidden_root](integer_rules/integer_rules.rs) each replay the exact witness
 coordinates themselves. A checked normalization result is not a bound to
 assume. Only its specified proof rule, checked child evidence and accepted
 premises establish the conclusion.

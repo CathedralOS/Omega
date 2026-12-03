@@ -97,4 +97,5 @@ impl AcceptedProofRule {
 }
 
 #[cfg(test)]
+#[path = "tests/classicality.rs"]
 mod tests;

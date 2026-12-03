@@ -8,6 +8,7 @@ use semantic_vocabulary::{
     ScalarTerm, ScalarType,
 };
 
+#[path = "relative_translation/relative_translation.rs"]
 mod relative_translation;
 
 pub fn check_integer_affine_bound_conversion(

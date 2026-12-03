@@ -7,6 +7,7 @@ mod identity_and_w_types;
 mod level_worklists;
 mod levels_and_declarations;
 mod normalization_worklists;
+#[path = "schemes_and_quotients/schemes_and_quotients.rs"]
 mod schemes_and_quotients;
 mod spine_chains;
 mod strict_layer;

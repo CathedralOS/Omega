@@ -6,11 +6,12 @@
     affine combinations and verify affine bound conversions without search.
 */
 
-#[path = "integer_affine/bound_mapping/bound_mapping.rs"]
+#[path = "bound_mapping/bound_mapping.rs"]
 mod bound_mapping;
+#[path = "remainder/remainder.rs"]
 mod remainder;
 mod truth_bounds;
-#[path = "integer_affine/witness_checking/witness_checking.rs"]
+#[path = "witness_checking/witness_checking.rs"]
 mod witness_checking;
 
 pub use bound_mapping::{
@@ -24,4 +25,5 @@ pub use witness_checking::{
 };
 
 #[cfg(test)]
+#[path = "tests/tests.rs"]
 mod tests;
