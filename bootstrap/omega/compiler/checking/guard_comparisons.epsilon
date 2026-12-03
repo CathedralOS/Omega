@@ -2,6 +2,7 @@
 // that selected this arm. Each goal interprets the same directed comparison.
 data OmegaGuardGoal {
     case Interval(root: i32, offset: i32, minimum: i32, maximum: i32);
+    case IndexedCeiling(expression: i32, maximum: i32);
     case WordCeiling(root: i32, offset: i32, low: i32, high: i32);
     case SumCeiling(left: i32, right: i32, maximum: i32);
     case SumWithinCarrier(left: i32, right: i32, width: i32);
@@ -105,6 +106,8 @@ machine OmegaScalarCompiler::comparison_implies(@mutable self, goal: OmegaGuardG
     transition goal {
         OmegaGuardGoal::Interval{root, offset, minimum, maximum} ->
             return self.guard_bound_pair(root, offset, minimum, maximum, subject, other, strict)
+        OmegaGuardGoal::IndexedCeiling{expression, maximum} ->
+            return (self.same_index_read(expression, subject) == 1) && (self.literal_below_ceiling(other, maximum, 0, strict) == 1)
         OmegaGuardGoal::WordCeiling{root, offset, low, high} ->
             return (self.guard_place(subject, root, offset) == 1) && (self.literal_below_ceiling(other, low, high, strict) == 1)
         OmegaGuardGoal::SumCeiling{left, right, maximum} ->
@@ -141,5 +144,37 @@ machine OmegaScalarCompiler::same_scalar_place(@mutable self, left: i32, right: 
     transition self.value_kinds[left] {
         OmegaCheckedValueKind::Place -> return self.guard_place(right, self.place_roots[left], self.place_offsets[left])
         _ -> return 0
+    }
+}
+
+// Checked fixed-array reads can recur at distinct source positions on a pure
+// edge. Retain both the backing field and the selected element's identity.
+machine OmegaScalarCompiler::same_index_read(@mutable self, expression: i32, other: i32) -> i32 {
+    transition self.value_kinds[other] {
+        OmegaCheckedValueKind::IndexedRead -> plans(self.index_plans[expression], self.index_plans[other])
+        _ -> return 0
+    }
+    machine plans(a: OmegaFixedIndexPlan, b: OmegaFixedIndexPlan) {
+        transition (a.schema == 1) && (b.schema == 1) && (a.owner_state == b.owner_state) &&
+            (a.array_type == b.array_type) && (a.element_type == b.element_type) &&
+            (a.parent_root == b.parent_root) && (a.parent_offset == b.parent_offset) &&
+            (self.place_indirect[a.collection] == self.place_indirect[b.collection]) {
+            true -> selector(a.selector, b.selector)
+            _ -> return 0
+        }
+    }
+    machine selector(a: i32, b: i32) {
+        transition self.value_kinds[a] {
+            OmegaCheckedValueKind::Place -> return self.same_scalar_place(a, b)
+            OmegaCheckedValueKind::IndexedRead -> return self.same_index_read(a, b)
+            OmegaCheckedValueKind::Literal -> literal(a, b)
+            _ -> return 0
+        }
+    }
+    machine literal(a: i32, b: i32) {
+        transition self.value_kinds[b] {
+            OmegaCheckedValueKind::Literal -> return self.value_payloads[a] == self.value_payloads[b]
+            _ -> return 0
+        }
     }
 }

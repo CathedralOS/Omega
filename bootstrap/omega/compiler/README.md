@@ -26,6 +26,12 @@ The stable artifact names and task IDs `D` and `C` in older records identify the
 bootstrap compiler and Omega compiler respectively. Implementation and remaining
 closure work are tracked in [`../../TASKS_BOOTSTRAP.md`](../../../TASKS_BOOTSTRAP.md).
 
+The [kernel arena regression](../../../tests/bootstrap/independent/kernel_arena_reset.py)
+builds the production term insertion and lookup machines with the complete
+universe-level module. Its Alpha program checks distinct nodes that collide in
+the hash table and reuses a constant whose level arguments occupy a different
+array span.
+
 ## Compiler stages
 
 The parser asks `scan_significant_token` for the next grammar token. The method
@@ -113,10 +119,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,465,029 bytes with SHA-256
-`d9953bde34508acc6ad3cac8524e61a3de36d861ce4a2b667a6fe512f89b3859`.
+The manifest materializes 1,468,074 bytes with SHA-256
+`752836d7fa672f24c8e9eb61b9a7c6fdeda5fed12751386aefdb2287aca85722`.
 The manifest itself is 3,249 bytes, SHA-256
-`fd33164a5d2c7db02cbef816932e755a64e44ffb631860c4150b4dc0af2395b2`;
+`a32700315d67171c887c05026f9af94df90aeec67c8b4e2b09d05598fb54220f`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
