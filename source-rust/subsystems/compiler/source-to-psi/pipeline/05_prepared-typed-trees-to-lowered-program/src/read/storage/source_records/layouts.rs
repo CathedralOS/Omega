@@ -279,6 +279,13 @@ impl Program<'_> {
                         cases: std::mem::take(cases),
                     };
                 }
+                StructuralTypeShape::Mixed { fields, cases } => {
+                    declaration.shape = StructuralTypeShape::TargetSum {
+                        storage: terminal_psi::StructuralSumStorage::Target(id),
+                        fields: std::mem::take(fields),
+                        cases: std::mem::take(cases),
+                    };
+                }
                 _ => {
                     return Err(malformed(
                         machine,

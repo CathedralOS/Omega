@@ -214,50 +214,46 @@ fn view_layouts(
         let declaration = module
             .structural_type(carrier)
             .ok_or("reference geometry lost its declaration")?;
-        let (fields, cases) = match &declaration.shape {
-            StructuralTypeShape::FixedArray { element, .. } => {
-                pending.push((*element, outer));
-                continue;
+        let application_id = match &declaration.shape {
+            StructuralTypeShape::Record {
+                storage: StructuralRecordStorage::TargetLayout(id),
+                ..
             }
-            StructuralTypeShape::Reference { referent, .. } => {
-                pending.push((*referent, outer));
-                continue;
-            }
-            StructuralTypeShape::Record { fields, storage } => {
-                if let StructuralRecordStorage::TargetLayout(id) = storage {
-                    let application = module
-                        .layouts
-                        .target_layout_applications
-                        .iter()
-                        .find(|row| row.id == *id && row.record == carrier)
-                        .ok_or("reference geometry lost its exact layout application")?;
-                    if application.target_inputs.is_empty() {
-                        return Err(
-                            "reference view requires target facts for a deferred record layout",
-                        );
-                    }
-                    if outer {
-                        let targets = application.target_inputs.as_slice();
-                        if inputs.is_some_and(|expected| expected != targets) {
-                            return Err(
-                                "reference view layouts were prepared for different target inputs",
-                            );
-                        }
-                        inputs = Some(targets);
-                        outer = false;
-                    }
-                    applications.push(application);
-                }
-                (fields.as_slice(), &[][..])
-            }
-            StructuralTypeShape::Sum { cases } => (&[][..], cases.as_slice()),
-            StructuralTypeShape::Mixed { fields, cases } => (fields.as_slice(), cases.as_slice()),
-            _ => continue,
+            | StructuralTypeShape::TargetSum {
+                storage: terminal_psi::StructuralSumStorage::Target(id),
+                ..
+            } => Some(*id),
+            _ => None,
         };
-        pending.extend(
-            fields
+        if let Some(id) = application_id {
+            let application = module
+                .layouts
+                .target_layout_applications
                 .iter()
-                .chain(cases.iter().flat_map(|case| &case.fields))
+                .find(|row| row.id == id && row.record == carrier)
+                .ok_or("reference geometry lost its exact layout application")?;
+            if application.target_inputs.is_empty() {
+                return Err("reference view requires target facts for a deferred record layout");
+            }
+            if outer {
+                let targets = application.target_inputs.as_slice();
+                if inputs.is_some_and(|expected| expected != targets) {
+                    return Err("reference view layouts were prepared for different target inputs");
+                }
+                inputs = Some(targets);
+                outer = false;
+            }
+            applications.push(application);
+        }
+        match &declaration.shape {
+            StructuralTypeShape::FixedArray { element, .. } => pending.push((*element, outer)),
+            StructuralTypeShape::Reference { referent, .. } => pending.push((*referent, outer)),
+            _ => {}
+        }
+        pending.extend(
+            declaration
+                .shape
+                .fields()
                 .filter(|field| !field.relevance.is_erased())
                 .filter_map(|field| field.field_type.as_structural())
                 .map(|child| (child, outer)),

@@ -396,13 +396,13 @@ impl<'layout> CapturedStorage<'layout> {
                     stored_scalar: field.stored_scalar,
                 },
                 NativeCellKind::Case(discriminator) => {
-                    let encoded: [u8; 4] = self
-                        .bytes
-                        .get(cell.byte_offset..end)
-                        .ok_or_else(invalid_operands)?
-                        .try_into()
-                        .map_err(|_| invalid_operands())?;
-                    let tag = i32::from_le_bytes(encoded);
+                    let mut encoded = [0; 8];
+                    encoded[..size].copy_from_slice(
+                        self.bytes
+                            .get(cell.byte_offset..end)
+                            .ok_or_else(invalid_operands)?,
+                    );
+                    let tag = u64::from_le_bytes(encoded);
                     let case = layout
                         .discriminator_cases(discriminator)
                         .find(|mapping| mapping.native_tag == tag)

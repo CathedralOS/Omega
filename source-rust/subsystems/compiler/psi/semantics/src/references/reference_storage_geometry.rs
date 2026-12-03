@@ -376,6 +376,10 @@ pub fn schema_field_layout_source(
             StructuralTypeShape::Record {
                 storage: StructuralRecordStorage::TargetLayout(application),
                 ..
+            }
+            | StructuralTypeShape::TargetSum {
+                storage: terminal_psi::StructuralSumStorage::Target(application),
+                ..
             } => {
                 records.realization(identity, *application)?;
                 return Ok(TargetLayoutFieldLayoutSource::Explicit);

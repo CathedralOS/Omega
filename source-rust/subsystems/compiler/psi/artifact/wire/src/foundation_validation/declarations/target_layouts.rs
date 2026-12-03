@@ -487,3 +487,6 @@ fn selected_layout_realization<'module>(
                 && row.little_endian == target.little_endian
         })
 }
+
+#[cfg(test)]
+mod tests;

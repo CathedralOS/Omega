@@ -227,8 +227,7 @@ fn valid_subject(
         }
         DescriptorFlowSource::Unavailable(_) => return None,
     };
-    let (StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. }) =
-        &replay.type_index.find(ty)?.shape
+    let (terminal_psi::sum_or_mixed_shape_pattern!(cases)) = &replay.type_index.find(ty)?.shape
     else {
         return None;
     };
@@ -285,8 +284,7 @@ fn selection(
         .cases
         .copies
         .equivalents(&storage, machine.flow.len().saturating_mul(4096).max(4096))?;
-    let (StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. }) =
-        &replay.type_index.find(ty)?.shape
+    let (terminal_psi::sum_or_mixed_shape_pattern!(cases)) = &replay.type_index.find(ty)?.shape
     else {
         return None;
     };
@@ -349,8 +347,7 @@ pub(crate) fn assume(
         .cases
         .copies
         .equivalents(&storage, machine.flow.len().saturating_mul(4096).max(4096))?;
-    let (StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. }) =
-        &replay.type_index.find(ty)?.shape
+    let (terminal_psi::sum_or_mixed_shape_pattern!(cases)) = &replay.type_index.find(ty)?.shape
     else {
         return None;
     };

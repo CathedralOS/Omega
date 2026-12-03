@@ -701,7 +701,8 @@ fn width_type_parts(
                 width_fields(&case.fields, children, widths);
             }
         }
-        StructuralTypeShape::Mixed { fields, cases } => {
+        StructuralTypeShape::Mixed { fields, cases }
+        | StructuralTypeShape::TargetSum { fields, cases, .. } => {
             width_fields(fields, children, widths);
             for case in cases {
                 width_fields(&case.fields, children, widths);

@@ -145,6 +145,31 @@ impl StructuralTypeShape {
         }
     }
 
+    /// The case established by an all-zero image. A pending policy has not
+    /// supplied its target's tag mapping and cannot establish a case.
+    pub fn zero_case(&self) -> Option<(&StructuralCaseDeclaration, ScalarType)> {
+        use semantic_vocabulary::{IntegerSign, IntegerType};
+        let (ordinal, sign, bits) = match self {
+            Self::Sum { .. } | Self::Mixed { .. } => (0, IntegerSign::Signed, 32),
+            Self::TargetSum {
+                storage: crate::StructuralSumStorage::Resolved(geometry),
+                ..
+            } => {
+                let bytes = u16::try_from(geometry.tag.byte_size).ok()?;
+                (
+                    geometry.case_for_tag(0)?,
+                    IntegerSign::Unsigned,
+                    bytes.checked_mul(8)?,
+                )
+            }
+            _ => return None,
+        };
+        Some((
+            self.cases().get(ordinal)?,
+            ScalarType::Integer(IntegerType::new(sign, bits).ok()?),
+        ))
+    }
+
     pub fn cases_mut(&mut self) -> &mut [StructuralCaseDeclaration] {
         match self {
             Self::Sum { cases } | Self::Mixed { cases, .. } | Self::TargetSum { cases, .. } => {

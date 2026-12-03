@@ -893,9 +893,7 @@ fn slot_inventory(
             }
             _ => {}
         }
-        if let StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. } =
-            &declaration.shape
-        {
+        if let terminal_psi::sum_or_mixed_shape_pattern!(cases) = &declaration.shape {
             for case in cases {
                 for field in case
                     .fields
@@ -1130,9 +1128,7 @@ fn compute_slot_inventory_template(
             }
             _ => {}
         }
-        if let StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. } =
-            &declaration.shape
-        {
+        if let terminal_psi::sum_or_mixed_shape_pattern!(cases) = &declaration.shape {
             for case in cases {
                 for field in case
                     .fields

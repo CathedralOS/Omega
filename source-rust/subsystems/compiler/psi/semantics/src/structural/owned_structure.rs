@@ -104,6 +104,7 @@ pub fn intrinsic_claim_required(
             StructuralTypeShape::Record { .. }
                 | StructuralTypeShape::Sum { .. }
                 | StructuralTypeShape::Mixed { .. }
+                | StructuralTypeShape::TargetSum { .. }
                 | StructuralTypeShape::Opaque
                 | StructuralTypeShape::BorrowingOpaque { .. }
         )
@@ -248,23 +249,16 @@ pub fn zero_establishes_linear_claim(
                     }
                 }
             }
-            StructuralTypeShape::Sum { cases } => {
-                let Some(first) = cases.first() else {
+            shape @ terminal_psi::sum_or_mixed_shape_pattern!() => {
+                let Some((selected, _)) = shape.zero_case() else {
                     return Ok(true);
                 };
-                for field in &first.fields {
-                    if !field.relevance.is_erased()
-                        && let Some(child) = field.field_type.as_structural()
-                    {
-                        pending.push(child);
-                    }
-                }
-            }
-            StructuralTypeShape::Mixed { fields, cases } => {
-                let Some(first) = cases.first() else {
-                    return Ok(true);
-                };
-                for field in fields.iter().chain(&first.fields) {
+                for field in shape
+                    .direct_fields()
+                    .unwrap_or(&[])
+                    .iter()
+                    .chain(&selected.fields)
+                {
                     if !field.relevance.is_erased()
                         && let Some(child) = field.field_type.as_structural()
                     {
@@ -293,6 +287,11 @@ fn child_types(declaration: &StructuralTypeDeclaration) -> Vec<StructuralTypeId>
         StructuralTypeShape::Mixed {
             fields: common,
             cases,
+        }
+        | StructuralTypeShape::TargetSum {
+            fields: common,
+            cases,
+            ..
         } => {
             fields(common);
             for case in cases {
@@ -395,9 +394,7 @@ pub fn validate_accounted_descendants(
                 }
             } else {
                 let mut case_payload_required = false;
-                if let StructuralTypeShape::Sum { cases }
-                | StructuralTypeShape::Mixed { cases, .. } = &declaration.shape
-                {
+                if let terminal_psi::sum_or_mixed_shape_pattern!(cases) = &declaration.shape {
                     for child in cases
                         .iter()
                         .flat_map(|case| &case.fields)
@@ -536,7 +533,7 @@ pub fn validate_owned_claim_frontier(
             };
         match &current_type.shape {
             StructuralTypeShape::Record { fields: common, .. } => fields(&path, common),
-            StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. } => {
+            terminal_psi::sum_or_mixed_shape_pattern!(cases) => {
                 let mut payload_required = false;
                 for child in cases
                     .iter()
@@ -558,7 +555,7 @@ pub fn validate_owned_claim_frontier(
                         return Err("owned value has no admitted payload case");
                     }
                 }
-                if let StructuralTypeShape::Mixed { fields: common, .. } = &current_type.shape {
+                if let Some(common) = current_type.shape.direct_fields() {
                     fields(&path, common);
                 }
             }
@@ -596,16 +593,14 @@ fn selected_children(
     };
     match &types.get(&structural_type)?.shape {
         StructuralTypeShape::Record { fields: common, .. } => fields(common, path),
-        StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. } => {
+        terminal_psi::sum_or_mixed_shape_pattern!(cases) => {
             if case_payload_required {
                 let case = exactly_one(cases.iter(), |case| selected(path, case.id))?;
                 let mut payload_path = path.to_vec();
                 payload_path.push(StructuralPathSegment::Case(case.id));
                 fields(&case.fields, &payload_path);
             }
-            if let StructuralTypeShape::Mixed { fields: common, .. } =
-                &types.get(&structural_type)?.shape
-            {
+            if let Some(common) = types.get(&structural_type)?.shape.direct_fields() {
                 fields(common, path);
             }
         }

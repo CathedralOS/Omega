@@ -398,15 +398,12 @@ impl<'a> DefaultRequirements<'a> {
                     .ok_or_else(|| {
                         self.error("a default inventory names an absent element path")
                     })?;
-            match &self.declaration(carrier)?.shape {
-                StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. } => {
-                    if !cases.first().is_some_and(|first| first.id == *case_id) {
-                        return Ok(false);
-                    }
-                }
-                _ => {
-                    return Err(self.error("a default inventory names a case on a non-sum carrier"));
-                }
+            let shape = &self.declaration(carrier)?.shape;
+            if shape.sum_cases().is_none() {
+                return Err(self.error("a default inventory names a case on a non-sum carrier"));
+            }
+            if shape.zero_case().map(|(case, _)| case.id) != Some(*case_id) {
+                return Ok(false);
             }
         }
         Ok(true)
@@ -456,8 +453,7 @@ impl<'a> DefaultRequirements<'a> {
                                 .ok_or_else(|| {
                                     self.error("a default inventory names an absent element path")
                                 })?;
-                                // Zero-initialization populates only each sum's first case, so a
-                                // qualification inside a non-first variant is inactive here.
+                                // Only the selected zero case contributes a payload qualification.
                                 if zero && !self.zero_active_suffix(*element, &suffix[1..])? {
                                     continue;
                                 }
@@ -546,11 +542,20 @@ impl<'a> DefaultRequirements<'a> {
             StructuralTypeShape::Record { fields, .. } => {
                 self.fields(root, path, fields, demand, active, result)?;
             }
-            StructuralTypeShape::Sum { cases } => {
-                if zero && cases.is_empty() {
-                    return Err(self.error("a zero sum declares no case"));
-                }
-                for case in cases.iter().take(if zero { 1 } else { cases.len() }) {
+            shape @ (StructuralTypeShape::Sum { .. }
+            | StructuralTypeShape::Mixed { .. }
+            | StructuralTypeShape::TargetSum { .. }) => {
+                let (common, cases) = shape.sum_members().expect("matched sum shape");
+                self.fields(root, path, common, demand, active, result)?;
+                let cases = if zero {
+                    let (selected, _) = shape
+                        .zero_case()
+                        .ok_or_else(|| self.error("zero storage selects no declared case"))?;
+                    std::slice::from_ref(selected)
+                } else {
+                    cases
+                };
+                for case in cases {
                     path.push(StructuralPathSegment::Case(case.id));
                     self.fields(root, path, &case.fields, demand, active, result)?;
                     path.pop();

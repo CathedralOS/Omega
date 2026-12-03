@@ -572,8 +572,7 @@ pub fn structural_read_type_with_crossings<'a>(
                 let Target::Declaration(root) = target else {
                     return None;
                 };
-                let (StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. }) =
-                    &declaration(root)?.shape
+                let (terminal_psi::sum_or_mixed_shape_pattern!(cases)) = &declaration(root)?.shape
                 else {
                     return None;
                 };
