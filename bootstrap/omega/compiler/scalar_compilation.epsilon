@@ -4721,6 +4721,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
             self.parser.machine_states[self.local_state_row(state_index)].first_statement +
             statement_offset;
         transition self.parser.statements[statement].kind {
+            OmegaStatementKind::UnitExpression ->
+                unit_expression(index, state_index, statement_offset, self.parser.statements[statement].item_index)
             OmegaStatementKind::MatchTest ->
                 check_match_test(index, state_index, statement_offset, self.parser.statements[statement].item_index)
             OmegaStatementKind::MatchOtherwise -> next_statement(index, state_index, statement_offset + 1)
@@ -4742,6 +4744,12 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
 
+    machine unit_expression(index: i32, state_index: i32, offset: i32, expression: i32) {
+        transition self.check_value(source, index, state_index, offset, expression, 2) {
+            1 -> next_statement(index, state_index, offset + 1)
+            _ -> return
+        }
+    }
     machine check_match_test(index: i32, state_index: i32, offset: i32, subject: i32) {
         transition self.check_value(source, index, state_index, offset, subject, 1) {
             1 -> next_statement(index, state_index, offset + 1)
@@ -5869,6 +5877,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         let statement: i32 = self.parser.machine_states[self.local_state_row(state_index)].first_statement + statement_offset;
         let row: OmegaStatementSyntax = self.parser.statements[statement];
         transition row.kind {
+            OmegaStatementKind::UnitExpression -> emit_unit_expression(index, state_index, statement_offset, row.item_index)
             OmegaStatementKind::MatchTest -> emit_match_test(index, state_index, statement_offset, statement, row.item_index)
             OmegaStatementKind::MatchOtherwise -> emit_match_otherwise(index, state_index, statement_offset, row.item_index)
             OmegaStatementKind::MatchEnd -> emit_match_end(index, state_index, statement_offset, row.item_index)
@@ -5884,6 +5893,12 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
 
+    machine emit_unit_expression(index: i32, state_index: i32, offset: i32, expression: i32) {
+        transition self.emit_value(expression) {
+            1 -> emit_statements(index, state_index, offset + 1)
+            _ -> emission_failure()
+        }
+    }
     machine emit_match_test(index: i32, state_index: i32, offset: i32, test: i32, subject: i32) {
         self.match_alternatives[test] = self.tape.new_label();
         self.match_joins[test] = self.tape.new_label();
