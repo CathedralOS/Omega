@@ -35,4 +35,5 @@ pub(crate) fn check(order: &Proposition, conclusion: &Proposition) -> Result<(),
 }
 
 #[cfg(test)]
+#[path = "tests/power_of_two.rs"]
 mod tests;

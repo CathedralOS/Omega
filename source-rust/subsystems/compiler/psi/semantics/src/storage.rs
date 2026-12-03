@@ -14,8 +14,11 @@ pub(crate) mod arrival_storage;
 #[path = "storage/borrowed_storage/borrowed_storage.rs"]
 pub mod borrowed_storage;
 pub(crate) mod calling_storage;
+#[path = "storage/collections/backing.rs"]
 pub(crate) mod collection_backing;
+#[path = "storage/collections/element_representation.rs"]
 pub(crate) mod element_representation;
+#[path = "storage/collections/representation_regions.rs"]
 pub(crate) mod representation_regions;
 pub(crate) mod run_custody;
 pub(crate) mod storage_dependencies;
@@ -37,6 +40,7 @@ pub(crate) fn storage_use_root(
     }
 }
 
+#[path = "storage/collections/owned_sequence_bounds.rs"]
 pub(crate) mod owned_sequence_bounds;
 #[path = "storage/plain_affine/plain_affine.rs"]
 pub mod plain_affine;

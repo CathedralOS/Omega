@@ -1,13 +1,5 @@
 use super::*;
 
-/// Plans only no-code affine storage, including each receiving region's store
-/// disposition. The producer installs these dispositions before verification.
-/// Selected owned consumers require the module-aware entry point. Conserved
-/// claims and borrowed extraction retain their independent contracts.
-pub fn plan(machine: &TerminalMachine, types: &[StructuralTypeDeclaration]) -> Result<Plan, Error> {
-    analyze(machine, types, false, None, None, None)
-}
-
 /// Whether the module's type permissions keep every nested ownership
 /// obligation (`validate_type_permissions`), checked once on first use.
 pub(crate) type TypePermissions = std::sync::OnceLock<Result<(), Error>>;
@@ -329,57 +321,6 @@ impl<'s> MachineAffine<'s> {
         plan.claims
             .ok_or(Error::malformed("claim receiver lost its plan"))
     }
-}
-
-/// `MachineAffine::plan` for one walk.
-pub fn plan_in(
-    module: &terminal_psi::TerminalModule,
-    identity: semantic_vocabulary::MachineId,
-) -> Result<Plan, Error> {
-    MachineAffine::new(module, identity)?.plan()
-}
-
-/// `MachineAffine::plan_reference_ends` for one walk.
-pub fn plan_reference_ends(
-    module: &terminal_psi::TerminalModule,
-    identity: semantic_vocabulary::MachineId,
-    candidates: &crate::reference_ends::Candidates,
-) -> Result<Plan, Error> {
-    MachineAffine::new(module, identity)?.plan_reference_ends(candidates)
-}
-
-/// Reconstructs the canonical schedule without trusting the supplied actions.
-/// The producer's actual output bounds residual enumeration before allocation.
-/// Exact equality then checks root/path/type identity, maximality and order.
-pub fn verify(
-    machine: &TerminalMachine,
-    types: &[StructuralTypeDeclaration],
-) -> Result<Plan, Error> {
-    verify_schedule(machine, analyze(machine, types, true, None, None, None)?)
-}
-
-/// `MachineAffine::verify` for one walk.
-pub fn verify_in(
-    module: &terminal_psi::TerminalModule,
-    identity: semantic_vocabulary::MachineId,
-) -> Result<Plan, Error> {
-    MachineAffine::new(module, identity)?.verify()
-}
-
-/// `MachineAffine::plan_claims` for one walk.
-pub fn plan_claims_in(
-    module: &terminal_psi::TerminalModule,
-    identity: semantic_vocabulary::MachineId,
-) -> Result<ClaimsPlan, Error> {
-    MachineAffine::new(module, identity)?.plan_claims()
-}
-
-/// `MachineAffine::verify_claims` for one walk.
-pub fn verify_claims_in(
-    module: &terminal_psi::TerminalModule,
-    identity: semantic_vocabulary::MachineId,
-) -> Result<ClaimsPlan, Error> {
-    MachineAffine::new(module, identity)?.verify_claims()
 }
 
 pub(super) fn module_machine(

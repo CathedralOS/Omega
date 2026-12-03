@@ -74,4 +74,5 @@ fn adjacent(literal: &ScalarTerm, increasing: bool) -> Option<ScalarTerm> {
 }
 
 #[cfg(test)]
+#[path = "tests/discreteness.rs"]
 mod tests;

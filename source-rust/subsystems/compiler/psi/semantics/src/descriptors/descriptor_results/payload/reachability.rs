@@ -361,4 +361,5 @@ fn require(conditions: &mut Conditions, mut term: &ScalarTerm, mut polarity: boo
 }
 
 #[cfg(test)]
+#[path = "tests/reachability.rs"]
 mod tests;

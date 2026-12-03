@@ -54,4 +54,5 @@ fn endpoints<Term: Eq>(
 }
 
 #[cfg(test)]
+#[path = "tests/strict_transitivity.rs"]
 mod tests;

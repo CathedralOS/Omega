@@ -500,4 +500,5 @@ pub(crate) fn scalar_storage_writes(
 }
 
 #[cfg(test)]
+#[path = "tests/scalar_captures.rs"]
 mod tests;

@@ -531,4 +531,5 @@ pub(crate) fn introduction_predicate(
 }
 
 #[cfg(test)]
+#[path = "tests/predicates.rs"]
 mod tests;

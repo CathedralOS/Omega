@@ -7,7 +7,7 @@ and [mathematical proof values](../../../../../../../wiki/spec/terminal-psi/math
 [bounded.rs](bounded.rs) exposes kernel judgments, proof checking, recursion,
 normalization and witness checks a producer can call. [proof.rs](proof/proof.rs)
 admits certificates, walking them with an explicit work list rather than the
-host call stack.
+host call stack. The [integer order rules](proof/integer_order/) check the arithmetic premises used in these proofs. The [integration suite](tests/suite.rs) lists the corresponding tests by subject.
 
 [Obligation admission](admission/admission.rs) re-decides each judgment from the supplied mathematical evidence
 and runs no proof search of its own. These checks serve source proof obligations; the

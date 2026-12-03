@@ -767,4 +767,5 @@ fn direct_owned_storage(
 }
 
 #[cfg(test)]
+#[path = "tests/versions.rs"]
 mod tests;
