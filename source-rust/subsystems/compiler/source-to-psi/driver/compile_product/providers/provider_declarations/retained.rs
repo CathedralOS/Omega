@@ -320,6 +320,10 @@ fn rejoin_provider_selection(
                 .at_span(&program.symbols, first.declaration.span())
                 .into_iter()
                 .filter(|&symbol| {
+                    if let Some((owner, member)) = program.boundary_token_requirement(symbol) {
+                        return program.trait_requirement_callable_identity_text(owner, member)
+                            == first.requirement_identity;
+                    }
                     crate::source_state::operator::declaration_by_symbol(program, symbol)
                         .filter(|operator| operator.is_boundary)
                         .is_some_and(|operator| {

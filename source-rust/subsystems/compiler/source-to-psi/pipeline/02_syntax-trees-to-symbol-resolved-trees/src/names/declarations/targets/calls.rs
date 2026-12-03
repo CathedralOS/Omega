@@ -224,14 +224,22 @@ pub(in crate::names) fn resolve_call_target_symbol(
             return SymbolHandle::invalid();
         }
         if receiver_kind == SymbolKind::Trait {
-            let direct = child_symbol_by_kinds(
-                symbols,
-                receiver_symbol,
-                &[SymbolKind::State],
-                target.as_str(),
-            );
-            if direct.is_valid() {
-                return direct;
+            // Operand types decide between direct requirements with the same name.
+            let mut direct = symbols
+                .child_handles(receiver_symbol)
+                .into_iter()
+                .flatten()
+                .filter(|&child| {
+                    symbols.get(child).kind == SymbolKind::State
+                        && symbols.name(child) == target.as_str()
+                        && symbols.symbol_source_is_selected(child)
+                });
+            if let Some(first) = direct.next() {
+                return if direct.next().is_none() {
+                    first
+                } else {
+                    SymbolHandle::invalid()
+                };
             }
             return machine.lexical_requirements.select_in(
                 symbols,

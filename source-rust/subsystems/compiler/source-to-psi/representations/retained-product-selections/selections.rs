@@ -66,7 +66,9 @@ impl RetainedOperatorFamily {
                 member.requirement_identity.is_empty()
                     || !matches!(
                         member.declaration.kind(),
-                        symbols::SymbolKind::Machine | symbols::SymbolKind::Operator
+                        symbols::SymbolKind::Machine
+                            | symbols::SymbolKind::Operator
+                            | symbols::SymbolKind::State
                     )
             })
             || coordinates

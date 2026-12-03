@@ -144,17 +144,9 @@ impl<'source> Program<'source> {
                     let is_operator =
                         matches!(&selected.schema, ProviderSchemaInput::BoundaryOperator(_));
                     let projected = if is_operator {
-                        let operator = typed
-                            .operator_definition_by_symbol(slot_symbol)
-                            .ok_or_else(|| {
-                                crate::read::unavailable(
-                                    context,
-                                    "provider choice lost its boundary operator declaration",
-                                )
-                            })?;
-                        projection::from_typed_operator(
+                        projection::from_boundary_token(
                             ProviderPlanningContext::new(typed, self.purpose),
-                            operator,
+                            slot_symbol,
                         )
                         .map_err(|diagnostic| {
                             crate::read::unavailable(context, diagnostic.message)
@@ -195,7 +187,10 @@ impl<'source> Program<'source> {
                     let realization = supply
                         .realization(typed, slot_symbol)
                         .map_err(|reason| crate::read::unavailable(context, reason))?;
-                    let machine = self.provider(realization.symbol, slot_symbol, slot_symbol)?;
+                    let declaring = typed
+                        .boundary_token_requirement(slot_symbol)
+                        .map_or(slot_symbol, |(owner, _)| owner.symbol);
+                    let machine = self.provider(realization.symbol, declaring, slot_symbol)?;
                     if !self
                         .fixed_contracts
                         .contains(&crate::read::FixedContract::Interface(machine))

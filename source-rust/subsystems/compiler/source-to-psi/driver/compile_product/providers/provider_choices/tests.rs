@@ -460,39 +460,43 @@ fn boundary_operator_family_projects_every_coordinate_and_rejects_partial_covera
     use semantic_vocabulary::source_selections::{CompositionMode, ProductTarget};
 
     let product = "public data Buffer {}
-public boundary machine [] Indexing::index(items: @Buffer, index: u32) -> u8;
-public boundary machine [] Indexing::index(items: @Buffer, index: u64) -> u8;
+public boundary trait BufferAccess {
+    machine [] index(items: @Buffer, index: u32) -> u8 reaches none;
+    machine [] index(items: @Buffer, index: u64) -> u8 reaches none;
+}
 public trait One { machine narrow(items: @Buffer, index: u32) -> u8; }
 public trait Two {
     machine narrow(items: @Buffer, index: u32) -> u8;
     machine wide(items: @Buffer, index: u64) -> u8;
 }
-machine narrow_impl(items: @Buffer, index: u32) -> u8 satisfies Indexing::index { 1u8 }
-machine wide_impl(items: @Buffer, index: u64) -> u8 satisfies Indexing::index { 2u8 }
+machine narrow_impl(items: @Buffer, index: u32) -> u8 satisfies BufferAccess::index { 1u8 }
+machine wide_impl(items: @Buffer, index: u64) -> u8 satisfies BufferAccess::index { 2u8 }
 public Narrow satisfies One { One::narrow = narrow_impl; }
 public Both satisfies Two { Two::wide = wide_impl; Two::narrow = narrow_impl; }
 public AltBoth satisfies Two { Two::wide = wide_impl; Two::narrow = narrow_impl; }";
     let fixture = typed(product, REACHES_NOTHING);
     let typed_trees = fixture.source.trees();
-    let mut coordinates: Vec<_> = typed_trees
-        .machine_token_bindings()
+    let owner = typed_trees
+        .traits()
         .iter()
-        .filter(|operator| operator.is_boundary)
-        .map(|operator| {
-            let coordinate = typed_trees.boundary_operator_requirement_callable_identity(operator);
-            ProviderOperatorFamilyCoordinate {
-                symbol: operator.symbol,
-                requirement_identity: typed_trees.callable_identity_text(coordinate),
-                static_parameter_count: 0,
-            }
+        .find(|owner| owner.name.as_str() == "BufferAccess")
+        .unwrap();
+    let mut coordinates: Vec<_> = typed_trees
+        .trait_machine_signatures(owner)
+        .iter()
+        .map(|member| ProviderOperatorFamilyCoordinate {
+            symbol: member.symbol,
+            requirement_identity: typed_trees
+                .trait_requirement_callable_identity_text(owner, member),
+            static_parameter_count: 0,
         })
         .collect();
     coordinates.sort_by(|left, right| left.requirement_identity.cmp(&right.requirement_identity));
     assert_eq!(coordinates.len(), 2);
     let family = ProviderOperatorFamilySelection::new(
         Some(package()),
-        "Indexing::index".into(),
-        "Indexing::index".into(),
+        "BufferAccess::index".into(),
+        "BufferAccess::index".into(),
         coordinates.clone(),
     )
     .expect("complete operator family");

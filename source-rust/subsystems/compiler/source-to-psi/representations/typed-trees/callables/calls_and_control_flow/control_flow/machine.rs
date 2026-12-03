@@ -245,8 +245,23 @@ pub fn resolve_satisfied_declaration<'program>(
                 })
                 .collect()
         };
-        let [requirement] = matching.as_slice() else {
-            return None;
+        let requirement = match matching.as_slice() {
+            [only] => *only,
+            _ => {
+                let mut exact = matching.into_iter().filter(|requirement| {
+                    crate::source_state::callable_signature_shapes::realizes_signature(
+                        program,
+                        machine,
+                        program.state_signature_type_parameters(requirement),
+                        program.state_signature_parameters(requirement),
+                        requirement.return_type,
+                    )
+                });
+                let (Some(only), None) = (exact.next(), exact.next()) else {
+                    return None;
+                };
+                only
+            }
         };
         return Some(SatisfiedDeclaration::Trait {
             definition,

@@ -187,6 +187,17 @@ pub(crate) fn prepare_in_cohort(
                             handle,
                             CallInput {
                                 target: call.target_symbol,
+                                trait_receiver: if call.static_requirement_dispatch.is_none()
+                                    && call.machine_arguments.is_empty()
+                                    && call.evidence_arguments.is_empty()
+                                    && program
+                                        .trait_definition_by_symbol(call.receiver_symbol)
+                                        .is_some()
+                                {
+                                    call.receiver_symbol
+                                } else {
+                                    SymbolHandle::invalid()
+                                },
                                 name: call.target.clone(),
                                 application: call.authored_machine_application,
                                 explicit: !call.machine_arguments.is_empty(),
@@ -230,6 +241,7 @@ pub(crate) fn prepare_in_cohort(
                                 target_handle,
                                 CallInput {
                                     target: path.symbol,
+                                    trait_receiver: SymbolHandle::invalid(),
                                     name: name.clone(),
                                     application: Default::default(),
                                     explicit: false,
