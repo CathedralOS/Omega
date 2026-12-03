@@ -185,7 +185,7 @@ See [assembly](../language/assembly.md#register-initialization-and-calling-plans
 
 The canonical evaluated promise, not policy source, construction order, or a
 friendly convention name, defines ABI identity. The complete public contract has
-a domain-separated SHA-256 commitment; compact fingerprints are report
+a domain-separated BLAKE3 commitment; compact fingerprints are report
 coordinates. Refactoring policy code while preserving its normalized result
 preserves the ABI promise. Observable placement or state changes do not.
 

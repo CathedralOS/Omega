@@ -150,7 +150,7 @@ unknown discriminant at that byte, a missing inner byte at the lineage end,
 and trailing bytes at the first extra byte. Canonical source spellings are
 checked during semantic validation. The row has no opaque origin-text form.
 
-For a named package, compute SHA-256 over the following sequence. A hash field
+For a named package, compute BLAKE3 over the following sequence. A hash field
 is an eight-byte unsigned big-endian length followed by the value bytes.
 
 1. Append the hash fields `omega-package-key-identity-v1` and the declared package name.
@@ -165,10 +165,10 @@ Source acquisition defines canonical values for these fields. Both compilers
 must recompute the digest from those values. For the declared name `program`,
 the following locators yield these keys after canonicalization.
 
-| Locator | Package key (SHA-256, hexadecimal) |
+| Locator | Package key (BLAKE3, hexadecimal) |
 | --- | --- |
-| `https://github.com/example/pkg` | `b920e334cbd47dbd1b5f883a6a80e552c59a182564933336e8b1ffb401fdd14d` |
-| `ssh://git@git.example:2222/org/pkg` | `1611dce5bd070c631c3f213ed3ee32d6b539291c8c3299c05a3f0ec1260dc21e` |
+| `https://github.com/example/pkg` | `42be2ebbc6b873a7a921b50fb98f11e61a1b876cc1e5dad7437dd3b8871da6f2` |
+| `ssh://git@git.example:2222/org/pkg` | `f4bbd55786769fc5cd7dc84ccdf017db1e7ee6ce55348837c1d05e94524192fa` |
 
 The invocation's subject commitment separately covers the exact wire bytes.
 
@@ -275,7 +275,7 @@ in their assigned phases.
 The invocation's 32-byte subject commitment is:
 
 ```text
-SHA-256("omega.ocreq.subject.sha256.v1\0" || exact subject-section bytes)
+BLAKE3("omega.ocreq.subject.blake3.v1\0" || exact subject-section bytes)
 ```
 
 Validate outer framing and subject canonicality before checking this binding.

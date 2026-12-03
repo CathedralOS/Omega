@@ -43,10 +43,12 @@ Project review and branch/build-machine policy remain project responsibilities.
 
 Retained acceptance cannot validate a false proof or suppress actual reachable
 authority. Source checking derives proofs and reachable authority from selected
-code; a cached analysis is not an admission certificate. Preserve normalized
-policy sufficient to explain changes without the old checkout, not only opaque
-hashes. The lock uses versioned,
-deterministic LF text; [its codec](../../../source-rust/subsystems/package-manager/lockfile/README.md)
+code; a cached analysis is not an admission certificate, and the compiler keeps
+no implicit disk-backed dependency checking cache or pre-checked bundled-package
+privilege ([compiler storage](../build/compiler_storage.md#the-rule)). Preserve
+normalized policy sufficient to explain changes without the old checkout, not
+only opaque hashes. The lock uses versioned, deterministic LF text;
+[its codec](../../../source-rust/subsystems/package-manager/lockfile/README.md)
 owns the physical format.
 
 ## Ordinary compilation
