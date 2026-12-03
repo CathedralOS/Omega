@@ -4078,3 +4078,176 @@ fn stepping_an_owner_returns_its_original_stack_and_keeps_other_loans_private() 
         );
     }
 }
+
+#[test]
+fn descriptor_backing_storage_resolves_projected_and_external_views_without_reappending_slot_path()
+{
+    use semantic_vocabulary::{BoundaryMachineId, StructuralFieldId};
+    use terminal_psi::{
+        BindingRelevance, StructuralFieldDeclaration, StructuralFieldType, StructuralRecordStorage,
+        TerminalIdentityIndex,
+    };
+
+    let identity = MachineId::new(1).unwrap();
+    let scalar = scalar_type(1);
+    let array = StructuralTypeDeclaration {
+        id: StructuralTypeId::new(2).unwrap(),
+        shape: StructuralTypeShape::FixedArray {
+            element: scalar.id,
+            length: terminal_psi::ArrayExtent::Literal(4),
+        },
+        ..scalar.clone()
+    };
+    let view = StructuralTypeDeclaration {
+        id: StructuralTypeId::new(3).unwrap(),
+        shape: StructuralTypeShape::ElementView {
+            element: scalar.id,
+            access: Some(StructuralAccess::MutableBorrow),
+        },
+        ..scalar.clone()
+    };
+    let view_field = StructuralFieldId::new(10).unwrap();
+    let holder = StructuralTypeDeclaration {
+        id: StructuralTypeId::new(4).unwrap(),
+        shape: StructuralTypeShape::Record {
+            fields: vec![StructuralFieldDeclaration {
+                declaration_identity: Default::default(),
+                inline_carrier: None,
+                id: view_field,
+                identity: TerminalIdentityIndex(10),
+                relevance: BindingRelevance::Relevant,
+                field_type: StructuralFieldType::Structural(view.id),
+                storage: None,
+            }],
+            storage: StructuralRecordStorage::Packed,
+        },
+        ..scalar.clone()
+    };
+    let bytes_loc = location(1);
+    let holder_loc = location(2);
+    let incoming_view_loc = location(3);
+    let mut holder_view_loc = holder_loc.clone();
+    holder_view_loc
+        .path
+        .push(DescriptorPathSegment::Field(view_field));
+
+    let machine = bare_machine(
+        identity,
+        vec![
+            DescriptorPlace {
+                producer: None,
+                place: bytes_loc.root,
+                definition: DescriptorDefinition::Local,
+            },
+            DescriptorPlace {
+                producer: None,
+                place: holder_loc.root,
+                definition: DescriptorDefinition::Local,
+            },
+            DescriptorPlace {
+                producer: None,
+                place: incoming_view_loc.root,
+                definition: DescriptorDefinition::Parameter {
+                    position: 0,
+                    structural_type: view.id,
+                    access: StructuralAccess::Owned,
+                },
+            },
+        ],
+        [
+            (bytes_loc.root, array.id),
+            (holder_loc.root, holder.id),
+            (incoming_view_loc.root, view.id),
+        ]
+        .into(),
+        BTreeSet::new(),
+    );
+    let types = [scalar, array, view, holder];
+    let graph = [machine];
+    let machine = &graph[0];
+    let replay = Replay::with_slot_kind(&types, &graph, DescriptorSlotKind::BorrowedStorage);
+    let state = State::default();
+    let depth = DescriptorReadDepth::at(machine, &state, None);
+
+    // Positive 1: a view held in a projected struct field (`holder.view`)
+    // backed by `bytes` resolves to `bytes` without re-appending `.view`.
+    let captured_bytes: BTreeSet<Origin> = [Origin::CapturedStorage(StorageResolution::Unique(
+        bytes_loc.clone(),
+    ))]
+    .into();
+    let resolution = replay
+        .descriptor_backing_storage(machine, &state, &holder_view_loc, &captured_bytes, &depth)
+        .expect("projected view descriptor backed by local array must resolve");
+    let family = replay
+        .checked_storage_family(machine, &state, resolution)
+        .expect("resolved backing must validate against the array type");
+    assert_eq!(
+        family,
+        vec![DescriptorCallOrigin::Argument {
+            source: bytes_loc.root,
+            projection: Projection::new(&[]),
+        }]
+    );
+
+    // Positive 2: a projected view field backed by an incoming parameter
+    // resolves to that incoming parameter without re-appending `.view`.
+    let incoming_origin: BTreeSet<Origin> = [Origin::Incoming(incoming_view_loc.clone())].into();
+    let resolution = replay
+        .descriptor_backing_storage(machine, &state, &holder_view_loc, &incoming_origin, &depth)
+        .expect("projected view descriptor backed by incoming view must resolve");
+    let family = replay
+        .checked_storage_family(machine, &state, resolution)
+        .expect("incoming backing must validate against the parameter type");
+    assert_eq!(
+        family,
+        vec![DescriptorCallOrigin::Argument {
+            source: incoming_view_loc.root,
+            projection: Projection::new(&[]),
+        }]
+    );
+
+    // Positive 3: an external `OwnerBacking` view (such as `ActivationStep::Returned.retained`)
+    // resolves to the displayed descriptor slot itself.
+    let owner_backing: BTreeSet<Origin> = [Origin::OwnerBacking(OwnerBacking {
+        preparation: BoundaryMachineId::new(1).unwrap(),
+        owner: Box::new(Origin::Incoming(incoming_view_loc.clone())),
+        worker_result: None,
+        projection: Projection::new(&[]),
+    })]
+    .into();
+    let resolution = replay
+        .descriptor_backing_storage(machine, &state, &holder_view_loc, &owner_backing, &depth)
+        .expect("external OwnerBacking view must resolve to its displayed slot");
+    let family = replay
+        .checked_storage_family(machine, &state, resolution)
+        .expect("displayed slot must validate against the holder type");
+    assert_eq!(
+        family,
+        vec![DescriptorCallOrigin::Argument {
+            source: holder_loc.root,
+            projection: Projection::new(&[StructuralPathSegment::Field(TerminalIdentityIndex(10))]),
+        }]
+    );
+
+    // Negative twin: an empty/inactive origin set is refused (returns `None`),
+    // and an invalid backing projection is still rejected with no exact declared path.
+    let empty_origins: BTreeSet<Origin> = [Origin::Backing(DescriptorCallOrigin::Empty)].into();
+    assert!(
+        replay
+            .descriptor_backing_storage(machine, &state, &holder_view_loc, &empty_origins, &depth)
+            .is_none()
+    );
+
+    let bogus_backing: BTreeSet<Origin> = [Origin::Backing(DescriptorCallOrigin::Argument {
+        source: bytes_loc.root,
+        projection: Projection::new(&[StructuralPathSegment::Field(TerminalIdentityIndex(999))]),
+    })]
+    .into();
+    let bogus_resolution = replay
+        .descriptor_backing_storage(machine, &state, &holder_view_loc, &bogus_backing, &depth)
+        .expect("bogus projection returns Projected for validation");
+    assert_eq!(
+        replay.checked_storage_family(machine, &state, bogus_resolution),
+        Err("captured storage source has no exact declared path")
+    );
+}
