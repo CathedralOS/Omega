@@ -1,5 +1,5 @@
 //! Group command-line failures by cause, with detail selected for this invocation.
-use diagnostics::{Diagnostic, write_one_diagnostic};
+use diagnostics::{Diagnostic, write_full_diagnostic, write_one_diagnostic};
 use std::fmt;
 
 #[derive(Clone, Copy)]
@@ -14,6 +14,19 @@ impl DiagnosticOutput {
 
     pub fn diagnostics<'a>(self, rows: &'a [Diagnostic]) -> impl fmt::Display + 'a {
         fmt::from_fn(move |formatter| self.write(formatter, rows))
+    }
+
+    /// Registered tests and run errors keep their reported order.
+    pub fn ordered<'a>(self, rows: &'a [Diagnostic]) -> impl fmt::Display + 'a {
+        fmt::from_fn(move |f| rows.iter().try_for_each(|row| self.write_row(f, row)))
+    }
+
+    fn write_row(self, formatter: &mut impl fmt::Write, row: &Diagnostic) -> fmt::Result {
+        if self.verbose {
+            write_full_diagnostic(formatter, row)
+        } else {
+            write_one_diagnostic(formatter, row)
+        }
     }
 
     pub fn package_error(
@@ -31,6 +44,7 @@ fn write_grouped_diagnostics(
     diagnostics: &[Diagnostic],
     every: bool,
 ) -> fmt::Result {
+    let output = DiagnosticOutput { verbose: every };
     // The build returns one verdict per test. Two tests with the same outcome
     // are separate results, even when the user requests a concise report.
     if diagnostics.iter().all(|row| {
@@ -38,7 +52,7 @@ fn write_grouped_diagnostics(
     }) {
         return diagnostics
             .iter()
-            .try_for_each(|row| write_one_diagnostic(formatter, row));
+            .try_for_each(|row| output.write_row(formatter, row));
     }
     // Few causes, many diagnostics: a linear search over the causes seen so
     // far keeps one small vector instead of a map.
@@ -58,7 +72,7 @@ fn write_grouped_diagnostics(
     for (_, members) in &causes {
         let shown = if every { members.len() } else { 1 };
         for &position in &members[..shown] {
-            write_one_diagnostic(formatter, &diagnostics[position])?;
+            output.write_row(formatter, &diagnostics[position])?;
         }
         if !every && members.len() > 1 {
             write!(
@@ -155,6 +169,20 @@ mod tests {
              \n  error: cannot own a machine `C::two`\
              \n  error: target selection"
         );
+    }
+
+    #[test]
+    fn verbose_prints_the_end_of_a_long_diagnostic_and_escapes_it() {
+        let rows = [Diagnostic::error(format!(
+            "{}\nlast value",
+            "x".repeat(5000)
+        ))];
+        let concise = grouped(&rows, false);
+        assert!(concise.contains("message bytes omitted"));
+        assert!(!concise.contains("last value"));
+        let full = grouped(&rows, true);
+        assert!(full.ends_with(r"\nlast value"));
+        assert_eq!(full.matches('\n').count(), 1);
     }
 
     /// A message cannot forge a line of its own: a newline in it is escaped
