@@ -3,7 +3,7 @@
 //! arm but `_` is a condition over values that already exist, not a pattern
 //! to compare with a subject. The program is `GUARDED` in
 //! `05_prepared-typed-trees-to-lowered-program/tests/support/dispatch_arms.rs`;
-//! stage 05's side of the handoff is that stage's `tests/subjectless_match.rs`.
+//! stage 05's side of the handoff is that stage's `tests/patterns/subjectless_match.rs`.
 //!
 //! The rule: `wiki/spec/language/patterns.md`, "In a dispatch without a
 //! subject, an arm condition such as `ready -> 1` reads the existing value of

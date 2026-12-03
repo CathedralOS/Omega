@@ -61,6 +61,7 @@ pub use model::{
 pub(crate) use optimized::lower_native_body;
 pub use optimized::{OptimizedTargetLoweringRequest, require_lowering_context};
 
+#[path = "boundaries/boundary_settlements.rs"]
 pub(crate) mod boundary_settlements;
 
 #[path = "function/function.rs"]
@@ -294,6 +295,8 @@ pub(crate) mod optimized {
     }
 }
 
+#[path = "boundaries/provider_evidence.rs"]
 pub(crate) mod provider_evidence;
 
+#[path = "boundaries/selected_boundary_calls.rs"]
 pub(crate) mod selected_boundary_calls;

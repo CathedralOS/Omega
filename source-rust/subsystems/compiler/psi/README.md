@@ -6,7 +6,7 @@
 | --- | --- |
 | `vocabulary_marker` | [Version of the program vocabulary](identities/program/identity.rs) |
 | `identities` | [Interned names and declaration identities](identities/table.rs) |
-| `entry` | [Optional callable selected as the program entry](../foundation/semantic-records/src/lib.rs#L30) |
+| `entry` | [Optional callable selected as the program entry](../foundation/semantic-records/src/declaration_contracts/callable.rs) |
 | `machines` | [Executable machines](machines/machine.rs) contain [blocks](machines/block.rs), [operations](machines/operation.rs) and [terminators](machines/terminator.rs). |
 | `types` | [Structural types, domains, qualifications and quotients](types/mod.rs) |
 | `scalars` | [Scalar applications, folded constants and predicates](scalars/declarations.rs) |

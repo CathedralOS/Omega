@@ -394,22 +394,29 @@ pub use selection::{
 };
 
 #[cfg(test)]
+#[path = "tests/scoped_occurrence_tests.rs"]
 mod scoped_occurrence_tests;
 
 #[cfg(test)]
+#[path = "tests/conformance_occurrence_tests.rs"]
 mod conformance_occurrence_tests;
 
 #[cfg(test)]
+#[path = "tests/declaration_description_tests.rs"]
 mod declaration_description_tests;
 
 #[cfg(test)]
+#[path = "tests/designated_type_argument_tests.rs"]
 mod designated_type_argument_tests;
 
 #[cfg(test)]
+#[path = "tests/cast_dependency_tests.rs"]
 mod cast_dependency_tests;
 
 #[cfg(test)]
+#[path = "tests/formation_owner_tests.rs"]
 mod formation_owner_tests;
 
 #[cfg(test)]
+#[path = "tests/content_projection_dependencies.rs"]
 mod content_projection_dependencies;

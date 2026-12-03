@@ -672,8 +672,13 @@ machine OmegaScalarCompiler::terminal_declaration_coordinate(
         }
     }
     machine supplied(row: OmegaImplementationSyntax) {
-        let member: OmegaMachineSyntax = self.parser.owned_machines[row.first_member];
-        transition self.parser.sources.equal_name(source, name, self.parser.members[member.first_path_member]) {
+        transition row.member_count == 1 {
+            true -> supplied_slot(row, self.parser.implementation_bindings[row.first_member].slot)
+            _ -> return -1
+        }
+    }
+    machine supplied_slot(row: OmegaImplementationSyntax, slot: i32) {
+        transition self.parser.sources.equal_name(source, name, self.parser.members[slot]) {
             1 -> located(row.name.start)
             _ -> return -1
         }

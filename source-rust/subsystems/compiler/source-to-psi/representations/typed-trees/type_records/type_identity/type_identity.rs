@@ -4,6 +4,7 @@ across open indices, constraints, lifetimes, portable machine applications, and
 callable signatures in `TypedTrees`.
 */
 
+#[path = "applications/applied_identities.rs"]
 mod applied_identities;
 pub(crate) mod callable_identity;
 pub(crate) mod constraint_identity;
@@ -14,13 +15,18 @@ pub(crate) mod lifetime_parameters;
 pub(crate) mod normalized_identities;
 pub(crate) mod open_index_identity;
 #[cfg(test)]
+#[path = "tests/package_policy_reading_tests.rs"]
 pub(crate) mod package_policy_reading_tests;
+#[path = "applications/portable_machine_applications.rs"]
 pub(crate) mod portable_machine_applications;
 pub(crate) mod result_dispatch_terms;
+#[path = "applications/static_operand_identity.rs"]
 pub(crate) mod static_operand_identity;
 pub(crate) mod storage_identity;
+#[path = "applications/substitution.rs"]
 pub(crate) mod substitution;
 #[cfg(test)]
+#[path = "tests/tests.rs"]
 mod tests;
 mod typed_trees_methods;
 

@@ -1,7 +1,7 @@
 # Atomic vocabulary and downstream admission
 
 Contract: [concurrency and atomic observation](../../../../../wiki/spec/language/concurrency.md).
-The [atomic vocabulary](src/atomic.rs) defines the shared atomic orderings. Access admission
+The [atomic vocabulary](src/atomic/atomic.rs) defines the shared atomic orderings. Access admission
 validates placed permissions, resident ownership and specialized requests.
 
 Keep decisive/single-attempt and observing/non-observing independent. Recognizing an ordering or publishing a core outcome

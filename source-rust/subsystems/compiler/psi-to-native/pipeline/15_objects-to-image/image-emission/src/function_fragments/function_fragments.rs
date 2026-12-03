@@ -2,13 +2,20 @@
 //! and relocations arrive together from object construction. Semantic,
 //! transport and stack evidence refer to that object's function extents.
 
+#[path = "evidence/attribution/attribution.rs"]
 mod attribution;
+#[path = "layout/code_descriptors/code_descriptors.rs"]
 pub(crate) mod code_descriptors;
+#[path = "layout/current_image_selections/current_image_selections.rs"]
 mod current_image_selections;
 mod error;
+#[path = "layout/image_data.rs"]
 pub(crate) mod image_data;
+#[path = "evidence/internal_calls/internal_calls.rs"]
 mod internal_calls;
+#[path = "layout/native_code_layouts.rs"]
 pub(crate) mod native_code_layouts;
+#[path = "evidence/port_effects/port_effects.rs"]
 mod port_effects;
 mod production;
 pub(crate) mod replay;

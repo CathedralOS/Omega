@@ -27,16 +27,16 @@ and explicitly requested validators.
 /*
 - Native stage 05 (`target-operations-to-selected-instructions`) supplies `SelectedOptimizationInput`.
 - Native stage 07 (`selected-instructions-to-register-homes`) consumes `SelectedBody`. The driver forwards `SelectedOptimizationReplay` only to requested verification.
-- Flat module layout:
+- Module map:
   - `../../optimize_selected_instructions.rs`: stage admission, catalog phase dispatch, restaging the rewritten program for allocation, `SelectedInstructionOptimizationOutput` and the opt-in `SelectedOptimizationReplay` validator.
   - `rewrites/rewrites.rs`: stage rule catalog, shared condition-state/place-storage/window-hazard helpers, and the pre-allocation fixed-point driver.
-  - `address_and_load_rewrites.rs`: displacement address folding and byte-exact stored-load forwarding.
-  - `copy_and_extension_rewrites.rs`: direct-call copied operand folding, same-block copy removal, and redundant carrier-extension removal.
-  - `branch_and_compare_rewrites.rs`: compile-time constant boolean materialization, constant branch folding, and dead/redundant/equivalent compare elimination.
-  - `literal_fold_rewrites.rs`: selected-lowering rule catalog and incoming literal folding.
-  - `structural_rewrites.rs`: the selected-lowering whole-program rewrites that run before the
+  - `address_and_load_rewrites/mod.rs`: displacement address folding and byte-exact stored-load forwarding.
+  - `copy_and_extension_rewrites/mod.rs`: direct-call copied operand folding, same-block copy removal, and redundant carrier-extension removal.
+  - `branch_and_compare_rewrites/mod.rs`: compile-time constant boolean materialization, constant branch folding, and dead/redundant/equivalent compare elimination.
+  - `literal_fold_rewrites/mod.rs`: selected-lowering rule catalog and incoming literal folding.
+  - `structural_rewrites/structural_rewrites.rs`: the selected-lowering whole-program rewrites that run before the
     pair rules, their kept run and its validator.
-  - `call_inlining.rs`: `SelectedAcyclicCallInlining`, acyclic internal-call inlining.
+  - `call_inlining/call_inlining.rs`: `SelectedAcyclicCallInlining`, acyclic internal-call inlining.
   - `vector_promotion/vector_promotion.rs`: `SelectedPackedVectorPromotion`, packed register promotion.
 */
 
@@ -51,11 +51,13 @@ pub use selected_instruction_analyses::ValidatedSelectedAnalysis;
 mod rewrites;
 mod address_and_load_rewrites;
 mod branch_and_compare_rewrites;
+#[path = "call_inlining/call_inlining.rs"]
 mod call_inlining;
 #[cfg(test)]
 pub(crate) use call_inlining::tests::{CallerAndCallee, caller_and_callee};
 mod copy_and_extension_rewrites;
 mod literal_fold_rewrites;
+#[path = "structural_rewrites/structural_rewrites.rs"]
 pub(crate) mod structural_rewrites;
 #[path = "vector_promotion/vector_promotion.rs"]
 mod vector_promotion;

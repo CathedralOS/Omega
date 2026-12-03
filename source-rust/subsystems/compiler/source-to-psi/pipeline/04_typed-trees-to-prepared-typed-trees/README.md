@@ -93,7 +93,7 @@ parameters remain available for its own calls. Runtime values pass through
 ordinary arguments.
 
 A fully applied named map with a default type-only telescope uses the same
-[copier](src/passes/specialization/named_conformances.rs). The call identifies
+[copier](src/passes/specialization/conformances/named_conformances.rs). The call identifies
 the public requirement. One `CapturedMachineApplication` retains the map's
 constructor bindings, complete argument tuple and supplying owner. It names
 the selected member as its root and records the source and entry of each
@@ -156,7 +156,7 @@ stores its length directly.
 The Product driver forms Build-selected operands against the authored typed
 declarations before specializing the program. Source calls and applied Product
 requirements share the same static argument binding and closed requirement header.
-[Product policy](../../driver/compile_product/product_policy.rs) · [Static operand binding](../../representations/typed-trees/callables/static_operand_binding/static_operand_binding.rs)
+[Product policy](../../driver/compile_product/policy/product_policy.rs) · [Static operand binding](../../representations/typed-trees/callables/static_operand_binding/static_operand_binding.rs)
 
 This stage sees the program together with the whole bundled library and
 does not know what an entry needs. So a pass that refuses refuses every

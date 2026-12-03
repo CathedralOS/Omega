@@ -56,21 +56,29 @@
 #![forbid(unsafe_code)]
 
 mod body_cpu;
+#[path = "bridges/bridge_values.rs"]
 mod bridge_values;
 mod callable_entry;
 #[path = "fixed_activation/fixed_activation.rs"]
 mod fixed_activation;
+#[path = "hosted/hosted_entry/hosted_entry.rs"]
 mod hosted_entry;
+#[path = "hosted/hosted_program/hosted_program.rs"]
 mod hosted_program;
 mod imports;
 #[path = "installation_binding/installation_binding.rs"]
 mod installation_binding;
+#[path = "bridges/native_entry_bridge/native_entry_bridge.rs"]
 mod native_entry_bridge;
+#[path = "bridges/native_foreign_bridge.rs"]
 mod native_foreign_bridge;
+#[path = "physical/physical_entry.rs"]
 mod physical_entry;
+#[path = "physical/physical_stack_switch.rs"]
 mod physical_stack_switch;
 #[cfg(feature = "test-support")]
 mod retained_call;
+#[path = "hosted/windows_internet.rs"]
 mod windows_internet;
 
 /// Identifies recipes produced by physical planning. Its constructor stays

@@ -1,6 +1,7 @@
 use crate::proposition::{PropositionError, ScalarTerm, ScalarType};
 use crate::{MachineId, ValueId};
 use std::cmp::Ordering;
+#[path = "bit_ranges/bit_ranges.rs"]
 mod bit_ranges;
 
 /* The sign belongs to the one integer carrier identity in `numerics`. */

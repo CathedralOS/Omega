@@ -113,10 +113,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,444,632 bytes with SHA-256
-`64597be5b4b680261f163befd5da395f8ba0444d8a31249a928d4b93bd7b73f4`.
+The manifest materializes 1,452,924 bytes with SHA-256
+`95430605d741a3425508b909d068f2443567930f4b55f319b8eb4bd53cd1813a`.
 The manifest itself is 3,249 bytes, SHA-256
-`c7d8627b2fd3aea6407008244ac3ed31b4edf1af574bef64124adea0a8ceb0b3`;
+`6ba1fb6a3cb00f0c86d42e5fa20327c228bd8f77506a7936e4ff9782ff6f1571`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -907,10 +907,10 @@ stream or exit service. [Product entry result](../../../source/subsystems/compil
 A construction package can also include the authored core
 `ProcessExitPrimitive` and std `NativeProcessExit`. The checker resolves the
 primitive to the exact public declaration in the toolchain core root and checks
-its `satisfies` member, reach, result and termination. The named implementation
-owns its member. The supported body makes one call to the resolved primitive,
-passing its own signed parameter. Changing that value or shadowing the primitive
-leaves this forwarding subset. The v1 package installs neither a provider nor
+its `satisfies` member, reach, result and termination. A map can select that
+existing declaration by naming its exact trait and slot, or supply an inline
+machine that forwards its own signed parameter. Selecting an ordinary forwarder
+also checks its own signature and body. The v1 package installs neither a provider nor
 a process domain. Calling the requirement, primitive or wrapper still refuses.
 [Provider checker](resolution/providers.epsilon) ·
 [Standard provider](../../../source/library/system/process_exit.omg)
