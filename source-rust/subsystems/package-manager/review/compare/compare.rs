@@ -15,7 +15,7 @@
 
 /*
     Policy comparison belongs to the package review comparison boundary
-    (`review/compare/mod.rs`).
+    (`review/compare/compare.rs`).
 */
 
 mod assembly;

@@ -6,8 +6,10 @@
 pub mod dependencies;
 mod framing;
 pub mod lockfile;
+#[path = "project/project.rs"]
 pub mod project;
 pub mod review;
+#[path = "transaction/transaction.rs"]
 pub mod transaction;
 
 pub use dependencies::declarations;

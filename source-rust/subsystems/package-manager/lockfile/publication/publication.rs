@@ -1,5 +1,6 @@
 // Recoverable journaled publication (`PackageFileTransaction` and `publish_reviewed_package_change`) for the two accepted project files (`build.omg` and `omega.lock`).
 
+#[path = "checked/checked.rs"]
 mod checked;
 mod directory;
 mod error;

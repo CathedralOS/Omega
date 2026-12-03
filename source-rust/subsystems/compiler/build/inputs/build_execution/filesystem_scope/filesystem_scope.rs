@@ -18,12 +18,13 @@ When the selected build machine cannot reach the filesystem at all, the `Output`
 Provenance:
 - Capability-bound reads from admitted directories: `build_execution/filesystem_scope/bound_directory.rs`.
 - Request-to-scope preparation and private sponsor provisioning: `build_execution/filesystem_scope/preparation.rs`.
-- Terminal Psi runtime filesystem host (`BuildFilesystemRuntime`): `build_execution/filesystem_scope/runtime.rs`.
+- Terminal Psi runtime filesystem host (`BuildFilesystemRuntime`): `build_execution/filesystem_scope/runtime/runtime.rs`.
 */
 
 use platform_custody::bound_directory;
 pub mod delegated;
 pub mod preparation;
+#[path = "runtime/runtime.rs"]
 pub mod runtime;
 pub(super) mod runtime_directory;
 pub(super) mod successor_directory;

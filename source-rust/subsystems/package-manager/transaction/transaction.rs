@@ -20,6 +20,7 @@ mod change_decisions;
 mod planning;
 mod proposal;
 pub(crate) mod restricted_build;
+#[path = "source_review/source_review.rs"]
 mod source_review;
 mod state;
 

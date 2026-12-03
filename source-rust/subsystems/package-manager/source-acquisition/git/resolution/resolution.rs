@@ -54,7 +54,9 @@ mod issuance;
 mod pinned_source;
 mod repository;
 mod selection;
+#[path = "tree_session/tree_session.rs"]
 mod tree_session;
+#[path = "workspace_member/workspace_member.rs"]
 mod workspace_member;
 
 #[cfg(test)]

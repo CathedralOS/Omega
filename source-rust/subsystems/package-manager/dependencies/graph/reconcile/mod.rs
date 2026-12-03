@@ -17,6 +17,7 @@
 */
 
 mod dependency_paths;
+#[path = "resolution/resolution.rs"]
 mod resolution;
 mod resolved_closure;
 

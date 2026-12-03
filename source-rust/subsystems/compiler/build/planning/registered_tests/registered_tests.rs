@@ -1,6 +1,7 @@
 //! Plan, execute, observe, and compare each Build-registered test as a separately published Product.
 mod native;
 mod observation;
+#[path = "plan/plan.rs"]
 mod plan;
 mod psi;
 mod result;

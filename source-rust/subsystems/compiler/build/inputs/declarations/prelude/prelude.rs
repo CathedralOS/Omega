@@ -12,16 +12,16 @@ pub fn build_prelude() -> BuildPrelude {
     // Keep the virtual source units and their byte coordinates stable.
     let declarations = [
         "\n",
-        include_str!("prelude/declarations/deployment.omg"),
+        include_str!("declarations/deployment.omg"),
         &targets::declarations(),
         "\n",
         &optimizations::declarations(),
-        include_str!("prelude/declarations/file_handles.omg"),
-        include_str!("prelude/declarations/product_selection.omg"),
-        include_str!("prelude/declarations/outputs.omg"),
-        include_str!("prelude/declarations/builder.omg"),
-        include_str!("prelude/declarations/dependency_requests.omg"),
-        include_str!("prelude/declarations/filesystem.omg"),
+        include_str!("declarations/file_handles.omg"),
+        include_str!("declarations/product_selection.omg"),
+        include_str!("declarations/outputs.omg"),
+        include_str!("declarations/builder.omg"),
+        include_str!("declarations/dependency_requests.omg"),
+        include_str!("declarations/filesystem.omg"),
         "\n",
     ]
     .concat();
@@ -39,24 +39,24 @@ pub fn build_prelude() -> BuildPrelude {
 const MODULES: &[(&str, &str)] = &[
     (
         crate::BUILD_MODULE_NAME,
-        include_str!("prelude/modules/build_operations.omg"),
+        include_str!("modules/build_operations.omg"),
     ),
     (
         "RequiredOutput",
-        include_str!("prelude/modules/required_output.omg"),
+        include_str!("modules/required_output.omg"),
     ),
     (
         "ProductTypeSchema",
-        include_str!("prelude/modules/product_type_schema.omg"),
+        include_str!("modules/product_type_schema.omg"),
     ),
     (
         "ProductProviderRef",
-        include_str!("prelude/modules/product_provider_ref.omg"),
+        include_str!("modules/product_provider_ref.omg"),
     ),
-    ("TestGroup", include_str!("prelude/modules/test_group.omg")),
-    ("BuildLog", include_str!("prelude/modules/build_log.omg")),
+    ("TestGroup", include_str!("modules/test_group.omg")),
+    ("BuildLog", include_str!("modules/build_log.omg")),
     (
         "BuildDeclarations",
-        include_str!("prelude/modules/build_declarations.omg"),
+        include_str!("modules/build_declarations.omg"),
     ),
 ];

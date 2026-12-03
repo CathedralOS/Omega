@@ -10,9 +10,12 @@ pub use programs::{
 };
 
 mod build_admission;
+#[path = "build_value/build_value.rs"]
 pub mod build_value;
+#[path = "completed_outputs/completed_outputs.rs"]
 mod completed_outputs;
 mod execution_inputs;
+#[path = "filesystem_scope/filesystem_scope.rs"]
 mod filesystem_scope;
 mod observation_identity;
 mod observations;

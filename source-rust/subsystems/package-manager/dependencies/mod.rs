@@ -20,6 +20,7 @@ pub(crate) use compiler_input::PackageCompilationScope;
 
 mod accepted_compilation_identity;
 pub mod declarations;
+#[path = "prepare_project/prepare_project.rs"]
 mod prepare_project;
 mod reviewed_host_packages;
 mod stage_build_edit;

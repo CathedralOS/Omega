@@ -11,6 +11,6 @@ An interpreter run and a native compilation can start from the same published Ps
 
 An independently compiled provider can retry on an atomic cell owned by the caller. Component admission matches the field declarations across the two artifacts. The native executable or interpreter invocation checks the wait against the caller’s actual storage and entry contract. It reports a permanent deadlock when every retry must block, or asks for a progress proof when the initial value could block. If a provider waits for a request and then writes a reply, the checker tests the request before applying the write. The caller can rely on that reply after the provider returns. A separately published provider can leave progress on an incoming borrow to its caller. [Component admission](providers/component/component.rs)
 
-The [Build scalar evaluator](../../build/build-time/scalars/execution.rs) runs a program’s requested scalar calculations and records the results. The scalar checks above bind each result to the application it serves.
+The [Build scalar evaluator](../../build/build-time/scalars/execution/execution.rs) runs a program’s requested scalar calculations and records the results. The scalar checks above bind each result to the application it serves.
 
 The host supplies these inputs when it requests [native code or an interpreter runtime](../../compiler.rs). Their portable declarations are recorded in the [Psi program](../psi.rs).

@@ -11,6 +11,7 @@ changed while inspection ran.
 
 use crate::dependencies::LOCAL_PROJECT_CONTEXT;
 use package_compilation::build_execution::{BuildSnapshotCapture, BuildSnapshotRequest};
+#[path = "report/report.rs"]
 mod report;
 mod sources;
 

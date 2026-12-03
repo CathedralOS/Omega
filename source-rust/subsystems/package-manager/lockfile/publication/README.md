@@ -1,11 +1,11 @@
 # Package publication
 
-Start at `../publication.rs`. This operation writes accepted project files; it
+Start at [checked publication](checked/checked.rs) for review and [the transaction](transaction.rs) for the journaled write. This operation writes accepted project files; it
 does not certify packages or prove anyone audited them.
 
 ```text
 publication/
-├── checked.rs       join staged source, target reviews, and exact decisions
+├── checked/checked.rs  join staged source, target reviews, and exact decisions
 ├── checked/error.rs checked-publication errors
 ├── transaction.rs   publish/recover the build.omg and omega.lock pair
 ├── journal.rs       bounded old/new byte framing; no selectable paths

@@ -15,6 +15,7 @@ mod aliases;
 mod error;
 
 mod policy;
+#[path = "projection/projection.rs"]
 mod projection;
 mod source_literal;
 

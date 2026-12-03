@@ -248,4 +248,5 @@ impl PackageLock {
 }
 
 pub(crate) mod hex;
+#[path = "publication/publication.rs"]
 pub(crate) mod publication;

@@ -12,7 +12,7 @@
 
 /*
     Policy decision resolution belongs to the package review decision boundary
-    (`review/decision/mod.rs`).
+    (`review/decision/decision.rs`).
 */
 
 mod document;
