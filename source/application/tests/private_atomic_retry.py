@@ -73,7 +73,13 @@ def main():
         success = success.replace("machine acquired() {}", "machine acquired(flag: @Flag) {}")
         check(rust, omega, directory, success, False)
         run_single_worker(rust, omega, directory)
-        check(rust, omega, directory, success.replace(release, ""), True)
+        held = success.replace(release, "")
+        check(rust, omega, directory, held, True)
+
+        # Moving the release into the helper allows the same worker to acquire again.
+        helper_release = held.replace("machine acquired(flag: @Flag) {}", f"machine acquired(flag: @Flag) {{ {release} }}")
+        check(rust, omega, directory, helper_release, False)
+        run_single_worker(rust, omega, directory)
 
         # The same private cell remains usable after each borrow ends.
         one_cycle = f"acquire(@flag);\n    {release}"

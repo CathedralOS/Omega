@@ -298,7 +298,10 @@ fn inert_unit_call(module: &TerminalModule, operation: &Operation) -> bool {
     }
     if let TargetMachineCallable::Machine(callee) = call.callee
         && call.structural_arguments.iter().all(|argument| {
-            matches!(argument.access, terminal_psi::reading_borrow_pair_pattern!())
+            matches!(
+                argument.access,
+                terminal_psi::reading_borrow_pair_pattern!()
+            )
         })
         && let Some(callee) = module.machine(callee)
         && let Some(entry) = callee.block(&callee.entry)

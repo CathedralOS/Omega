@@ -238,7 +238,7 @@ machine returns_directly(b: @Bodies, did: u64, pc: u64, fuel: u64) -> bool termi
     machine next(b: @Bodies, did: u64, pc: u64, fuel: u64, op: |fir|::Inst) -> bool
     requires fuel > 0, pc < 2048 terminates? {
         transition {
-            op.op == |fir|::OP_RETURN -> op.arg0 == 0,
+            op.op == |fir|::OP_RETURN -> true,
             op.op == |fir|::OP_JUMP -> returns_directly(b, did, op.arg0, fuel - 1),
             // Computing a scalar or reading an argument for the success helper
             // cannot change the flag or prevent that helper from returning.
