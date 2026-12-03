@@ -36,6 +36,9 @@ fn ranking_defaults_follow_typed_carriers_and_selected_length() {
         data State { inner: Inner; }
         data Holder<'a> { items: @'a [u8]; }
         machine natural(n: u64) terminates by n {}
+        machine remaining(n: u64) terminates by 4u64 - n {}
+        machine signed_difference(n: i32) terminates by 4i32 - n {}
+        machine comparison(n: u64) terminates by n < 4u64 {}
         machine signed(n: i32) terminates by n {}
         machine slice(items: @[u8]) terminates by items {}
         machine length(items: @[u8]) terminates by items.length {}
@@ -52,6 +55,9 @@ fn ranking_defaults_follow_typed_carriers_and_selected_length() {
     );
     for (name, expected) in [
         ("natural", RankingViewId::NAT_DESCENDING),
+        ("remaining", RankingViewId::NAT_DESCENDING),
+        ("signed_difference", RankingViewId::NULL),
+        ("comparison", RankingViewId::NULL),
         ("slice", RankingViewId::SLICE_LENGTH),
         ("length", RankingViewId::NAT_DESCENDING),
         ("nested_field", RankingViewId::NAT_DESCENDING),
