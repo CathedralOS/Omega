@@ -42,6 +42,8 @@ pub(crate) use runtime::{
 };
 
 pub use host_clock::read_host_clock_nanoseconds;
+#[cfg(target_os = "macos")]
+pub use host_filesystem::DarwinFilesystem;
 #[cfg(windows)]
 pub use host_filesystem::WindowsFilesystem;
 pub use host_filesystem::{KernelOperand, KernelResult, LINUX_AT_FDCWD, LinuxFilesystem};
