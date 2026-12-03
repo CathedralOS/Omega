@@ -97,25 +97,31 @@
             ((EpsilonFalsePattern start end) (EpsilonDeltaPlaceInternal coordinate))
             ((EpsilonWildcardPattern start end) (EpsilonDeltaPlaceInternal coordinate))))))))
 
-(def epsilon_delta_stored_local_place ((context EpsilonDeltaContext)
-  (expression EpsilonExpression)) EpsilonDeltaPlaceCompilation
+(def epsilon_delta_local_access ((context EpsilonDeltaContext)
+  (expression EpsilonExpression)) EpsilonDeltaLocalAccess
   (match context
     ((EpsilonDeltaContextAt source catalog references declaration)
       (match (epsilon_runtime_find_local_reference expression references)
         (NoEpsilonResolvedLocalReference
-          (EpsilonDeltaPlaceInternal (epsilon_expression_start expression)))
+          (EpsilonDeltaStoredPlace (EpsilonDeltaPlaceInternal (epsilon_expression_start expression))))
         ((OneEpsilonResolvedLocalReference binding)
           (match binding
-            ((EpsilonReceiverLocal name typeValue) (EpsilonDeltaPlaceCompiled typeValue "ep_receiver"))
+            ((EpsilonReceiverLocal name typeValue) (EpsilonDeltaStoredPlace (EpsilonDeltaPlaceCompiled typeValue "ep_receiver")))
             ((EpsilonMachineParameterLocal parameter)
-              (epsilon_delta_stored_parameter_place source catalog parameter))
+              (epsilon_delta_parameter_access source catalog parameter))
             ((EpsilonStateParameterLocal parameter)
-              (epsilon_delta_stored_parameter_place source catalog parameter))
+              (epsilon_delta_parameter_access source catalog parameter))
             ((EpsilonLetLocal name typeValue statement)
-              (EpsilonDeltaPlaceCompiled typeValue (epsilon_delta_home_place source catalog name typeValue)))
+              (EpsilonDeltaStoredPlace (EpsilonDeltaPlaceCompiled typeValue (epsilon_delta_home_place source catalog name typeValue))))
             ((EpsilonTransitionBinderLocal pattern name)
-              (epsilon_delta_stored_binder_place source catalog references pattern name
-                (epsilon_expression_start expression)))))))))
+              (EpsilonDeltaStoredPlace (epsilon_delta_stored_binder_place source catalog references pattern name
+                (epsilon_expression_start expression))))))))))
+
+(def epsilon_delta_stored_local_place ((context EpsilonDeltaContext)
+  (expression EpsilonExpression)) EpsilonDeltaPlaceCompilation
+  (match (epsilon_delta_local_access context expression)
+    ((EpsilonDeltaDirectValue value) (EpsilonDeltaPlaceUnsupported (epsilon_expression_start expression)))
+    ((EpsilonDeltaStoredPlace place) place)))
 
 (def epsilon_delta_home_name ((source EpsilonSourceView) (name EpsilonName)) Bytes
   (bytes_concat "home_" (epsilon_compiled_parameter_name source name)))
@@ -126,11 +132,34 @@
     (epsilon_delta_home_name source name)
     (epsilon_emit_spaced "NoEpsilonRuntimePath" (epsilon_delta_type_descriptor source catalog typeValue)))))
 
-(def epsilon_delta_stored_parameter_place ((source EpsilonSourceView) (catalog EpsilonResolutionCatalog)
-  (parameter EpsilonParameter)) EpsilonDeltaPlaceCompilation
+(def epsilon_delta_parameter_capture ((parameter EpsilonParameter)) EpsilonDeltaCapture
   (match parameter
     ((EpsilonParameterSyntax start end name typeValue)
-      (EpsilonDeltaPlaceCompiled typeValue (epsilon_delta_home_place source catalog name typeValue)))))
+      (match (epsilon_local_value_place_type typeValue)
+        (NoEpsilonPlaceType (EpsilonDeltaValueCapture name))
+        ((SomeEpsilonPlaceType placeType) (EpsilonDeltaHomeCapture name))))))
+
+(def epsilon_delta_capture_name ((source EpsilonSourceView) (capture EpsilonDeltaCapture)) Bytes
+  (match capture
+    ((EpsilonDeltaValueCapture name) (epsilon_compiled_parameter_name source name))
+    ((EpsilonDeltaHomeCapture name) (epsilon_delta_home_name source name))))
+
+(def epsilon_delta_capture_signature ((source EpsilonSourceView) (capture EpsilonDeltaCapture)) Bytes
+  (epsilon_emit_call (epsilon_delta_capture_name source capture)
+    (match capture
+      ((EpsilonDeltaValueCapture name) "EpsilonRuntimeValue")
+      ((EpsilonDeltaHomeCapture name) "Int"))))
+
+(def epsilon_delta_parameter_access ((source EpsilonSourceView) (catalog EpsilonResolutionCatalog)
+  (parameter EpsilonParameter)) EpsilonDeltaLocalAccess
+  (match parameter
+    ((EpsilonParameterSyntax start end name typeValue)
+      (match (epsilon_delta_parameter_capture parameter)
+        ((EpsilonDeltaValueCapture captured)
+          (EpsilonDeltaDirectValue (epsilon_compiled_parameter_name source captured)))
+        ((EpsilonDeltaHomeCapture captured)
+          (EpsilonDeltaStoredPlace (EpsilonDeltaPlaceCompiled typeValue
+            (epsilon_delta_home_place source catalog captured typeValue))))))))
 
 (def epsilon_delta_stored_project ((source EpsilonSourceView) (catalog EpsilonResolutionCatalog) (owner EpsilonDeclaration)
   (field EpsilonDataMember) (base EpsilonDeltaPlaceCompilation)) EpsilonDeltaPlaceCompilation

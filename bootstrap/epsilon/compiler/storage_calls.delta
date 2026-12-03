@@ -144,7 +144,7 @@
             (match state
               ((EpsilonStateSyntax stateStart stateEnd stateName parameters stateBody)
                 (let captures Bytes (epsilon_emit_spaced "ep_floor"
-                  (epsilon_delta_stored_parameter_names source machineParameters 1))
+                  (epsilon_delta_stored_capture_values source (epsilon_delta_parameter_captures machineParameters NoEpsilonDeltaCaptures)))
                   (epsilon_delta_stored_arguments context
                     (EpsilonDeltaStoredStateCall (epsilon_delta_state_name source state)
                       captures (if (epsilon_delta_state_takes_view parameters)

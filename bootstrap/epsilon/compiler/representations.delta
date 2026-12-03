@@ -52,3 +52,17 @@
   (EpsilonDeltaBlockRejected EpsilonRejectReason Int)
   (EpsilonDeltaBlockUnsupported Int)
   (EpsilonDeltaBlockInternal Int))
+
+; A lifted state or block captures a read-only parameter value directly.
+; Other bindings carry the identifier of their assignable home.
+(data EpsilonDeltaCapture
+  (EpsilonDeltaValueCapture EpsilonName)
+  (EpsilonDeltaHomeCapture EpsilonName))
+
+(data EpsilonDeltaCaptures
+  (NoEpsilonDeltaCaptures)
+  (MoreEpsilonDeltaCaptures EpsilonDeltaCapture EpsilonDeltaCaptures))
+
+(data EpsilonDeltaLocalAccess
+  (EpsilonDeltaDirectValue Bytes)
+  (EpsilonDeltaStoredPlace EpsilonDeltaPlaceCompilation))

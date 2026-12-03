@@ -1,19 +1,22 @@
-; Stored parameters are live homes, not the immutable variables of the pure
-; ABI. Only literal leaves reuse direct scalar lowering; every other operation
-; reads and threads its actual store, including receiver and argument effects.
+; Evaluate stored expressions in source order, threading the backing store and output.
 (def epsilon_delta_stored_expression ((context EpsilonDeltaContext)
   (expression EpsilonExpression) (store Bytes) (output Bytes)) EpsilonDeltaCompilation
   (epsilon_delta_stored_nonpure context expression store output))
 
 (def epsilon_delta_stored_read ((context EpsilonDeltaContext)
   (expression EpsilonExpression) (store Bytes) (output Bytes)) EpsilonDeltaCompilation
-  (match (epsilon_delta_stored_place context expression)
-    ((EpsilonDeltaPlaceUnsupported offset) (EpsilonDeltaUnsupported offset))
-    ((EpsilonDeltaPlaceInternal offset) (EpsilonDeltaInternal offset))
-    ((EpsilonDeltaPlaceCompiled typeValue place)
-      (EpsilonDeltaCompiled (epsilon_emit_call "epsilon_compiled_read"
+  (match (epsilon_delta_local_access context expression)
+    ((EpsilonDeltaDirectValue value)
+      (EpsilonDeltaCompiled (epsilon_emit_call "EpsilonEvaluatorValue"
+        (epsilon_emit_spaced value (epsilon_emit_spaced "NoEpsilonRuntimePlace" (epsilon_emit_spaced store output))))))
+    ((EpsilonDeltaStoredPlace access)
+      (match access
+        ((EpsilonDeltaPlaceUnsupported offset) (EpsilonDeltaUnsupported offset))
+        ((EpsilonDeltaPlaceInternal offset) (EpsilonDeltaInternal offset))
+        ((EpsilonDeltaPlaceCompiled typeValue place)
+          (EpsilonDeltaCompiled (epsilon_emit_call "epsilon_compiled_read"
             (epsilon_emit_spaced place (epsilon_emit_spaced store (epsilon_emit_spaced output
-              (epsilon_emit_decimal (epsilon_expression_start expression))))))))))
+              (epsilon_emit_decimal (epsilon_expression_start expression))))))))))))
 
 (def epsilon_delta_stored_negate ((context EpsilonDeltaContext)
   (operand EpsilonExpression) (store Bytes) (output Bytes)) EpsilonDeltaCompilation
