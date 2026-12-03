@@ -44,7 +44,45 @@ SUBRANGE = """machine head(part:@[u16])->u16 {
         match cut(@values[..],1,2)==513u16 {true->42,_->7}
     }"""
 
+FIRST = """machine first(part:@[u16])->u16 {
+    transition part.length>0 {true->at(part),_->0}
+    machine at(part:@[u16])->u16 requires part.length>0 {part[0]}
+}"""
+
+
+def local_range(span="lo..hi", bounds="lo<=hi,hi<=4", low=1, high=3, expected=513):
+    return FIRST + f"""machine choose(lo:u64,hi:u64)->u16 requires {bounds} {{
+        let mutable buf:[u16;4]; buf[0]=7; buf[1]=513; buf[2]=1000;
+        transition {{_->first(@buf[{span}])}}
+    }}
+    machine main()->u8 {{match choose({low},{high})=={expected} {{true->42,_->7}}}}"""
+
+
+NARROW_PREFIX = FIRST + """machine choose(n:u32)->u16 requires n<=4 {
+    let mutable buf:[u16;4]; buf[0]=513; first(@buf[0..(n as u64)])
+} machine main()->u8 {match choose(3)==513 {true->42,_->7}}"""
+
+
+def sibling_write(target):
+    return f"""machine change(buf:@mutable [u16;4])->u16 {{buf[0]=99;1}}
+        machine inspect(view:@[u16],value:u16)->u16 {{value}}
+        machine choose(n:u64)->u16 requires n<=4 {{
+            let mutable buf:[u16;4]; let mutable other:[u16;4];
+            inspect(@buf[..n],change(@mutable {target}))
+        }}
+        machine main()->u8 {{match choose(2)==1 {{true->42,_->7}}}}"""
+
+
 PROGRAMS = (
+    ("local-dynamic-range", local_range(), 42),
+    ("dynamic-local-suffix", local_range("lo..", bounds="lo<=4"), 42),
+    ("narrow-prefix", NARROW_PREFIX, 42),
+    ("empty-dynamic-range", local_range(low=4, high=4, expected=0), 42),
+    ("dynamic-array-field", FIRST + """data Cache {buf:[u16;4];}
+        machine choose(cache:@Cache,n:u64)->u16 requires n<=4 {first(@cache.buf[..n])}
+        machine main()->u8 {let mutable cache:Cache;cache.buf[0]=513;
+            match choose(@cache,3)==513 {true->42,_->7}}""", 42),
+    ("disjoint-sibling-write", sibling_write("other"), 42),
     ("kernel-parameter-lookup", kernel_lookup(), 42),
     ("imported-element-type", (
         "use part1.omg; machine main()->u8 {let mutable ids:[u16;2]; ids[1]=513; "
@@ -63,6 +101,15 @@ PROGRAMS = (
             match empty(@values[3..]) {true->42,_->7}}""", 42),
 )
 REFUSALS = (
+    ("excessive-upper-endpoint", local_range(bounds="lo<=hi,hi<=5"), 2),
+    ("unordered-endpoints", local_range(bounds="hi<=4"), 2),
+    ("unbounded-prefix", NARROW_PREFIX.replace("requires n<=4", ""), 2),
+    ("sibling-writes-borrowed-array", sibling_write("buf"), 2),
+    ("effectful-endpoint", FIRST + """machine end(n:u64)->u64 {n}
+        machine choose(n:u64)->u16 requires n<=4 {
+            let mutable buf:[u16;4];first(@buf[..end(n)])
+        }
+        machine main()->u8 {42}""", 2),
     ("guard-on-different-index", kernel_lookup().replace("ret_arg(args, pu)", "ret_arg(args, 99)"), 2),
     ("guard-on-different-slice", """machine at(items:@[u16],index:u64)->u16
         requires index < items.length {items[index]}
