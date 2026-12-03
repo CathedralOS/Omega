@@ -17,7 +17,19 @@ def gate(guard="a+b<=42", actual="a,b", a="30", b="12", checked=True):
             f"machine main()->u8{{match limited({a},{b})==42u32 {{true->42,_->7}}}}")
 
 
+def offset_arrival(expression, precondition, target):
+    return f"""machine accept(value:u32)->u32 requires {target} {{value}}
+        machine offset(index:u32)->u32 requires {precondition} {{
+            let shifted:u32={expression};
+            accept(shifted)
+        }}
+        machine main()->u8 {{match offset(39)==42 {{true->42,_->7}}}}"""
+
+
 PROGRAMS = (
+    ("literal-offset-floor", offset_arrival("index+3", "index<100", "value>=1"), 42),
+    ("literal-left-floor", offset_arrival("3+index", "index<100", "value>=3"), 42),
+    ("offset-translates-range", offset_arrival("index+3", "index>=39,index<100", "value>=42,value<=102"), 42),
     ("literal-boundary", add("a+b") + caller(), 42),
     ("strict-boundary", add("a+b", "a+b<43") + caller(), 42),
     ("guarded-call", gate(), 42),
@@ -43,6 +55,9 @@ PROGRAMS = (
     ("u64-sum", add("a+b", ty="u64") + caller(result="42u64"), 42),
 )
 REFUSALS = (
+    ("offset-insufficient-floor", offset_arrival("index+3", "index<100", "value>=4"), 2),
+    ("offset-excessive-ceiling", offset_arrival("index+3", "index<100", "value<=100"), 2),
+    ("offset-lacks-overflow-proof", offset_arrival("index+3", "index>=1", "value>=1"), 2),
     ("one-past", add("a+b") + caller("31,12"), 2),
     ("strict-one-past", add("a+b","a+b<42") + caller(),2),
     ("weaker-guard", gate("a+b<=43"), 2),
