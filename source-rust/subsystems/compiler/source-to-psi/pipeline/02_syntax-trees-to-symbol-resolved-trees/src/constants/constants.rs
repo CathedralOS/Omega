@@ -53,6 +53,7 @@ mod receiving_applications;
 
 mod carrier;
 mod declaration_values;
+#[path = "initializer_dependencies/initializer_dependencies.rs"]
 pub(crate) mod initializer_dependencies;
 mod initializer_leaves;
 pub(crate) mod initializer_normalization;

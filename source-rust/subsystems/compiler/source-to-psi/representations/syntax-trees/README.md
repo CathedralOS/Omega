@@ -18,7 +18,7 @@ checkpoints, page adoption and root publication stay beside those structures.
 | Logical equality and page identity | [storage/equality.rs](storage/equality.rs), [relocation.rs](storage/relocation.rs), [paged_tables.rs](storage/paged_tables.rs) |
 | Constant declarations | [constants.rs](declarations/constants.rs) keeps the parsed initializer. [constant_preparation.rs](declarations/constant_preparation.rs) records the materialized value and obligations for that occurrence when resolution needs them. |
 
-The [parser](../../pipeline/01_tokens-to-syntax-trees/src/lib.rs) produces this
+The [parser](../../pipeline/01_tokens-to-syntax-trees/src/parser.rs) produces this
 representation. [Symbol resolution](../../pipeline/02_syntax-trees-to-symbol-resolved-trees)
 is its next consumer. Source spelling, syntax structure and storage identity
 remain distinct; these trees do not claim that names, types or proofs are valid.

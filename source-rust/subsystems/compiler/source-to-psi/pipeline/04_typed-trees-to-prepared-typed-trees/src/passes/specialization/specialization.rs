@@ -79,6 +79,7 @@ mod named_conformances;
 mod propositions;
 mod provider_methods;
 mod quotients;
+#[path = "reflected_fields/reflected_fields.rs"]
 mod reflected_fields;
 mod requirements;
 mod sites;

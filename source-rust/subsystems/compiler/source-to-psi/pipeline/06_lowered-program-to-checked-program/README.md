@@ -36,7 +36,7 @@ Formation builds the control-flow graph and value-type context once for each mac
 
 ## Find the code
 
-Start at [`judge_compilation`](src/verdict.rs) to follow the checks in order. [Publication](src/publication.rs) issues the checked program after acceptance.
+Start at [`judge_compilation`](src/verdict/verdict.rs) to follow the checks in order. [Publication](src/publication/publication.rs) issues the checked program after acceptance.
 
 - [Obligations](src/obligations/) identifies what operations owe and prepares machines for judgment.
 - [Control flow](src/control_flow/) follows edges, joins, and termination rankings.
@@ -76,7 +76,7 @@ bridge is two signature declarations over it: a proof that `x == y` is true
 gives `Id T x y`, and `x == x` is true for every `x`. Before the goal is
 searched, each comparison a premise or the goal names is tried for a true
 outcome; one that is proved adds the subjects' identity
-([equality.rs](src/proofs/equality.rs), `integer_bridges`). So a law whose
+([equality.rs](src/proofs/equality/equality.rs), `integer_bridges`). So a law whose
 comparison ensures `result == (left.value == right.value)` proves the record's
 identity from that comparison, and the identity proves the comparison true.
 Mixed types, addresses and other relations get no bridge. A goal that is
@@ -102,7 +102,7 @@ own statement. For a law that dispatches on a formal it proves one equality
 per case, over an arbitrary value of that case, and assembles the cases into
 one induction. A case is proved by normalizing both sides with the kernel and
 rewriting with the laws the case cites and with the law itself at a field of
-the case ([equality.rs](src/proofs/equality.rs), `prove_under`). The kernel checks
+the case ([equality.rs](src/proofs/equality/equality.rs), `prove_under`). The kernel checks
 the assembled term against the law's statement. An open element type in that
 signature supplies a type with no constructors, instances or equality axioms.
 The checker can use the surrounding list's induction principle while its
@@ -317,7 +317,7 @@ checks that the rows to decide are the ones the lowered form owes;
 [graph.rs](src/control_flow/graph.rs) answers dominance between program points;
 [places.rs](src/storage/places.rs) says what a place holds when a field read observes
 it, from the stores [places/log.rs](src/storage/places/log.rs) derives from the
-operations; [prove.rs](src/proofs/prove.rs) is the one prover.
+operations; [prove.rs](src/proofs/prove/prove.rs) is the one prover.
 [branch_warnings.rs](src/reports/branch_warnings.rs) reports impossible authored arms
 from refutations the kernel accepted and the premises they cite. It shares
 results only within one machine's read-only analysis, never retries with a
@@ -598,7 +598,7 @@ A call's claim transfers must also be the claims the machine holds at that
 call. The ownership walk reconstructs those claims
 (`MachineAffine::verify_claims` in Psi semantics). In a judged closure it
 runs once per machine, after inference has finished editing the module.
-`examine` ([verdict.rs](src/verdict.rs)) builds one `ModuleAnalyses` over the
+`examine` ([verdict.rs](src/verdict/verdict.rs)) builds one `ModuleAnalyses` over the
 settled module. The affine check (`affine_plan`) plans reference ends only for
 machines with last-use candidates. It verifies every machine’s cleanup schedule
 and claim rows with `verify_with_claims`. The machine checks share
@@ -1149,7 +1149,7 @@ called yet.
 A call that passes a place to a borrowed formal lends it for the call
 ([prepared-typed-trees-to-lowered-program](../05_prepared-typed-trees-to-lowered-program/README.md#references)):
 the structural argument names the place with the loan's access, and one
-`Loan` row stands for it. [places/loans.rs](src/storage/places/loans.rs) recomputes
+`Loan` row stands for it. [places/loans.rs](src/storage/places/loans/loans.rs) recomputes
 the rows from the lowered form, as for every other row
 ([The rows are checked against the lowered form](#the-rows-are-checked-against-the-lowered-form)).
 There is one per borrowed structural argument of each call, created at the
@@ -1625,7 +1625,7 @@ certificate and checks each seal's fingerprint and goal against its module.
 An obligation the prover cannot discharge is a compile error for the program,
 never a slower guarded form
 ([route one](../../../../../../wiki/drafts/designs/check_on_lowered_form.md#route-one-before-anything-else-is-built-on-it)).
-`judge` ([verdict.rs](src/verdict.rs)) is the one function callers take the
+`judge` ([verdict.rs](src/verdict/verdict.rs)) is the one function callers take the
 decision from. It discharges an elaborated closure and returns:
 
 - `Accepted`: every obligation of every machine was discharged by a
@@ -2050,7 +2050,7 @@ tables, which only this route reads.
 body when it checks `relay<T>`. Each declaration also gets its own check
 without choosing a concrete `T`. The caller must prove the helper's
 requirements, and the helper must prove its return promise
-(`examine_generic_forms`, [verdict.rs](src/verdict.rs)).
+(`examine_generic_forms`, [verdict.rs](src/verdict/verdict.rs)).
 
 Recursive applications use the ordinary call and termination rules. A machine
 that promises to terminate needs a valid ranking for a cycle it reaches.

@@ -1,16 +1,30 @@
-//! Target provider supply preparation, authority ranking and supply selection.
+//! Select the implementations and native bindings this program needs on one target.
+//!
+//! - [`validation`]: explicit Build requirement roots, numeric requirements and unplanned checks.
+//! - [`demand`]: checked target provider demand publication.
+//! - [`package_review`]: package review numeric-requirement publication.
 
+mod demand;
+mod package_review;
+#[cfg(test)]
+mod tests;
+mod validation;
+
+use crate::DeclaredBoundaryRequirement as ReachedBoundaryRequirement;
+pub use demand::SourceProviderFacts;
 use diagnostics::Diagnostic;
 use provider_choice_inputs::{NativeBuildSupply, ProviderSelection, TargetProviderDefaults};
+use psi_provider_selections::logical_reach::ClosedLogicalProviderReach;
 use semantic_vocabulary::{BoundaryMachineId, MachineId};
+pub use source_provider_publication::{PublishedTargetProviders, SourceProviderDemand};
+use source_provider_publication::{SourceNativeBinding, SourcePackageReviewRequirements};
+use terminal_check_tables::program::SuppliedRequirement as JudgedProvider;
 use terminal_psi::TerminalModule;
-
-use super::validation::{
-    explicit_build_requirements, is_direct_compiler_primitive, is_generated_accessor_boundary,
-    locate_checked_float_machine, names_requirement, refuse, require_numeric_support,
-    unplanned_boundary, unplanned_demands,
+use validation::{
+    explicit_build_requirements, locate_checked_float_machine, names_requirement, refuse,
+    require_numeric_support, unplanned_boundary, unplanned_demands,
 };
-use super::{ClosedLogicalProviderReach, JudgedProvider, ReachedBoundaryRequirement};
+pub(crate) use validation::{is_direct_compiler_primitive, is_generated_accessor_boundary};
 
 impl crate::AcceptedTerminalSource {
     /// Finish logical body discovery without invoking a calling policy or

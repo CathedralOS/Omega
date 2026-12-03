@@ -1,13 +1,13 @@
 # Lexical scanning
 
-Start at [src/lib.rs](src/lib.rs). It turns loaded UTF-8 source into ordered token
+Start at [src/lexer.rs](src/lexer.rs). It turns loaded UTF-8 source into ordered token
 streams. The [streaming parser](../../driver/parse_source_batch.rs) calls
 `lex_file` for each file and recycles token buffers between files.
 `lex_unit_reusing` scans one borrowed text slice for source-editing callers.
 The [source-files representation](../../representations/source-files/source_files.rs) carries the captured text, origin and scope.
 
 Run the scanner and batch tests with `mbx test --locked -p source-lexer`.
-Inside `src/lib.rs`, `ByteScanner::scan_token` dispatches on the first byte.
+Inside `src/lexer.rs`, `ByteScanner::scan_token` dispatches on the first byte.
 The scanner writes each token directly into the parser’s reusable stream. Its
 offsets refer to the original UTF-8 file.
 

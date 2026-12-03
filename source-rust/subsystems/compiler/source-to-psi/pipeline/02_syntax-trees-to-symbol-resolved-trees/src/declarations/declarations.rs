@@ -14,6 +14,7 @@
 
 pub(in crate::declarations) mod callable_signatures;
 
+#[path = "assembly/assembly.rs"]
 pub(crate) mod assembly;
 mod builtin_type_names;
 mod callable_types;
@@ -23,6 +24,7 @@ pub(crate) mod declared_types;
 pub(super) mod dispatches;
 pub(crate) mod generic_data;
 pub(crate) mod integer_widths;
+#[path = "machine_equations/machine_equations.rs"]
 pub(crate) mod machine_equations;
 mod nested_data_types;
 mod static_type_arguments;

@@ -19,6 +19,7 @@ use arena::Handle;
 use diagnostics::{Diagnostic, TypingRefusalKind};
 use symbols::SymbolHandle;
 
+#[path = "applications/applications.rs"]
 mod applications;
 
 const INCOMPLETE_REQUIREMENT: &str = "Product requirement has no complete prepared application";

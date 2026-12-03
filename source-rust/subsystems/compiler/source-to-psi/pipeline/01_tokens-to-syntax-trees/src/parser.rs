@@ -115,6 +115,7 @@ mod declarations {
     pub(crate) mod capabilities;
     pub(crate) mod conformances;
     pub(crate) mod constants;
+    #[path = "data/data.rs"]
     pub(crate) mod data;
     pub(crate) mod domains;
     pub(crate) mod imports;

@@ -1,4 +1,5 @@
 //! Product declaration lookups and the static operands retained for Build choices.
+#[path = "formation/formation.rs"]
 pub mod formation;
 pub(crate) mod input_selections;
 pub use input_selections::{

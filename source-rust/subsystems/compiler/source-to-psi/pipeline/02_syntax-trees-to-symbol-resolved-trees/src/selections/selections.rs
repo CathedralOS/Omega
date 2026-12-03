@@ -9,6 +9,7 @@
     that name a trait requirement without a call signature.
 */
 
+#[path = "authored_selections/authored_selections.rs"]
 pub(crate) mod authored_selections;
 pub(crate) mod body_calls;
 pub(crate) mod call_identity;

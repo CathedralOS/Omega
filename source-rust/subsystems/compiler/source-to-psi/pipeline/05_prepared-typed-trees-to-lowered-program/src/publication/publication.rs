@@ -4,6 +4,7 @@ pub(crate) mod calling;
 pub(crate) mod claims;
 pub(crate) mod proof_scope;
 pub(crate) mod reach;
+#[path = "selection_questions/selection_questions.rs"]
 pub(crate) mod selection_questions;
 
 use crate::Elaboration;
