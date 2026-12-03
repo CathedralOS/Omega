@@ -727,17 +727,14 @@ data OmegaCastExpressionSyntax {
 }
 
 data OmegaStaticMachineArgumentKind {
-    case Path;
+    case Path(first: i32, count: i32);
+    case Literal(expression: i32);
 }
 
 data OmegaStaticMachineArgumentSyntax {
     kind: OmegaStaticMachineArgumentKind;
-    first_path_member: i32;
-    path_member_count: i32;
     start: i32;
     end: i32;
-    payload0: i32;
-    payload1: i32;
 }
 
 data OmegaAssignmentStatementSyntax {
@@ -940,6 +937,7 @@ data OmegaPathExpressionKind {
 data OmegaLiteralDestination {
     case Expression;
     case TypeArgument;
+    case CallArgument;
 }
 
 data OmegaExpressionConsumer {
@@ -1233,6 +1231,7 @@ data OmegaParserResource {
     case ExpressionDepth;
     case Statements;
     case Expressions;
+    case StaticArguments;
 }
 
 // Calls and array literals both collect ordered expressions. Nested lists
@@ -1615,9 +1614,7 @@ data OmegaParser {
     pending_argument_count: i32;
     call_pending_head: i32;
     call_pending_tail: i32;
-    static_argument_first_path_member: i32;
-    static_argument_path_member_count: i32;
-    static_argument_start: i32;
+    static_argument: OmegaStaticMachineArgumentSyntax;
     argument_first_path_member: i32;
     argument_path_member_count: i32;
     argument_starts_at_self: i32;
