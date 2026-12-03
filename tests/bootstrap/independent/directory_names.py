@@ -70,6 +70,14 @@ def cases():
     ]:
         yield name, packet(sources, paths)[0], 42
 
+    # Same first, middle and last byte. Both names land in one declaration
+    # bucket. Reversing declaration order must still choose the exact spelling.
+    caller = b"use api.omg;machine main()->u8{|api|::mabz()}"
+    wanted = b"public machine mabz()->u8{42}"
+    neighbor = b"public machine mcbz()->u8{7}"
+    for name, members in [("forward", wanted + neighbor), ("reverse", neighbor + wanted)]:
+        yield "member-name-collision-" + name, packet([caller, members], ["main.omg", "api.omg"])[0], 42
+
     # Each file can assign the same alias to a different declaration.
     main = (b"use first/x.omg as api; use helper.omg; machine main()->u8 {"
             b"match |api|::score()==42 && |helper|::score()==7 {true->42,_->1}}")
