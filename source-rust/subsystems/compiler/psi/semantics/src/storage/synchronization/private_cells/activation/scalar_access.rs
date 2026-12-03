@@ -27,7 +27,7 @@ pub(super) fn resolve(
         )
     };
     let element = |view: Option<Location>, index, path: &[StructuralPathSegment]| {
-        memory.view_element(&view?, bindings.values.get(index).copied(), path)
+        memory.view_element(&view?, bindings.fact(index).copied(), path)
     };
     use OperationKind::*;
     Some(match kind {
@@ -117,13 +117,13 @@ impl Access {
     ) -> Option<()> {
         match self {
             Self::Write(location, value) => {
-                memory.set(&location?, bindings.values.get(&value).copied().into());
+                memory.set(&location?, bindings.contents(&value));
             }
             Self::Read(location) => {
                 let result = op.result.scalar()?;
                 if let Some(location) = location
                     && !location.includes_shared()
-                    && let Some(value) = memory.get(&location).scalar(result.scalar_type)
+                    && let Some(value) = memory.get(&location).scalar_snapshot(result.scalar_type)
                 {
                     bindings.values.insert(result.id, value);
                 }
@@ -134,7 +134,7 @@ impl Access {
                     && let Stored::View(views) = memory.get(&location)
                 {
                     let length = memory.unsigned_extent(result.scalar_type, &views)?;
-                    bindings.values.insert(result.id, length);
+                    bindings.bind_fact(result.id, length);
                 }
             }
         }

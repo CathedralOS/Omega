@@ -82,7 +82,7 @@ fn prepare<'m>(
     let backing = memory.locate(&frame.bindings, backing.place, &backing.path)?;
     let retained = memory.allocate(memory.get(&backing));
     let captured = match (call.arguments, inputs) {
-        ([value], []) => frame.bindings.values.get(value).copied().into(),
+        ([value], []) => frame.bindings.contents(value),
         ([], [input]) => memory
             .locate(&frame.bindings, input.place, &input.path)
             .map_or(Stored::Unknown, |loc| memory.get(&loc)),
@@ -182,7 +182,7 @@ fn step<'m>(
     let mut bindings = Bindings::new(module, machine);
     match (&machine.parameters[..], &machine.structural_parameters[..]) {
         ([scalar], []) => {
-            if let Some(fact) = memory.get(&argument).scalar(scalar.scalar_type) {
+            if let Some(fact) = memory.get(&argument).scalar_snapshot(scalar.scalar_type) {
                 bindings.values.insert(scalar.id, fact);
             }
         }
