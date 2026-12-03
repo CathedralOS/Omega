@@ -134,15 +134,6 @@ distributed merge obligations remain customer-driven work. They should enter
 `TASKS.md` only when a concrete Cathedral slice supplies semantics and
 acceptance tests.
 
-When cryptography enters this boundary, keep signing and attestation envelopes
-algorithm-tagged, variable-length, and hybrid-capable across distinct
-mathematical foundations (per CIRG Statement 1 on Anthropic's November 2026
-structured-lattice results). Constant-time and secrecy checking gain urgency
-once Cathedral runs swappable software PQC providers (such as hash-based or
-unstructured-lattice schemes) outside fixed hardware elements. Independent
-minimal-kernel replay of Terminal Psi checks (analogous to `nanoda` replaying
-Lean proofs) remains a worthwhile future hardening step for Cathedral's TCB.
-
 When either repository changes the boundary, update this ownership/dependency
 map and the owning task or design page. Do not append milestone history here.
 

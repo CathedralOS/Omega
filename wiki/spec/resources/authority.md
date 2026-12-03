@@ -307,25 +307,17 @@ does not authenticate the underlying subjects. Exact authored schema numbers,
 compiler graph coordinates, and runtime lifecycle tokens instead derive their
 uniqueness from their issuing namespace and replay rules; they are not hashes.
 
-Named decision: `blake3-structural-commitments`, ratified 2026-12-03. Omega
-separates hashes into three tiers so internal structural commitments are never
-conflated with compliance-driven cryptographic signature suites:
+Named decision: `blake3-structural-commitments`, ratified 2026-12-03.
 
 1. **Compact fingerprints (`u64`):** Report, display, and compatibility
    coordinates only. They never establish identity, admission, or authority.
 2. **Structural and content commitments (256-bit BLAKE3):** Omega-owned
    content, package-key, request-subject, calling-plan, physical-contract,
    lockfile, and internal compiler commitments use domain-separated 256-bit
-   BLAKE3. BLAKE3 defeats adversarial input collisions (such as an untrusted
-   dependency trying to match another machine's or package's commitment to
-   misreport reach) without tying internal commitments to a cryptographic
-   signature suite.
-3. **Cryptographic signatures and platform-mandated hashes:** Artifact and boot
-   signatures use algorithm-tagged, variable-length, hybrid-capable envelopes
-   ([admitted executable installation](../build/executable_installation.md#artifact-admission-and-boot)),
-   where post-quantum and compliance suites such as CNSA 2.0 belong. External
-   formats keep the hashes their platforms require (such as SHA-256 for macOS
-   Mach-O `LC_CODE_SIGNATURE` and Git object IDs under
+   BLAKE3. Collision resistance matters when an untrusted dependency supplies
+   bytes that the compiler compares against another package's commitment.
+3. **External file formats:** Use the hashes their platforms require (such as
+   SHA-256 for macOS Mach-O `LC_CODE_SIGNATURE` and Git object IDs under
    [resolver security](../packages/resolver_security.md)).
 
 Static selected `accepts`/`returns` rows describe qualification and authority flow, not a
