@@ -603,21 +603,24 @@ pub(super) fn select_closed_call(
     );
     let mut headers = Vec::with_capacity(candidates.len());
     for candidate in candidates {
-        let (result, parameters): (_, Vec<_>) = if call.trait_receiver.is_valid() {
+        let parameters: Vec<_> = if call.trait_receiver.is_valid() {
             let Some((_, signature)) = program.trait_machine_signature(candidate) else {
                 return Ok(None);
             };
+            let parameters = program.state_signature_parameters(signature);
+            if parameters.len() != call.arguments.len()
+                || program.normalized_result_dispatch_set(signature.return_type)
+                    != expected_dispatch
+            {
+                continue;
+            }
             if !signature.type_parameters.is_empty() {
                 return Ok(None);
             }
-            (
-                signature.return_type,
-                program
-                    .state_signature_parameters(signature)
-                    .iter()
-                    .map(|parameter| parameter.type_reference)
-                    .collect(),
-            )
+            parameters
+                .iter()
+                .map(|parameter| parameter.type_reference)
+                .collect()
         } else {
             let Some(machine) = program.machine_by_symbol(candidate) else {
                 return Ok(None);
@@ -638,19 +641,12 @@ pub(super) fn select_closed_call(
             {
                 return Ok(None);
             }
-            (
-                state.return_type,
-                parameters
-                    .iter()
-                    .map(|parameter| parameter.type_reference)
-                    .collect(),
-            )
+            parameters
+                .iter()
+                .map(|parameter| parameter.type_reference)
+                .collect()
         };
-        if parameters.len() == call.arguments.len()
-            && program.normalized_result_dispatch_set(result) == expected_dispatch
-        {
-            headers.push((candidate, parameters));
-        }
+        headers.push((candidate, parameters));
     }
     let mut selected = None;
     for (candidate, parameters) in headers {
