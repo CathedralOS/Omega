@@ -899,30 +899,40 @@ machine scan(main: @mutable Main) terminates? reaches |process_authority|::Stand
         transition { _ -> sc_print2(main) }
     }
     machine sc_print(main: @mutable Main) terminates? {
-        transition main.l >= 0 && main.l < 26 && main.m >= 0 && main.m < 26 && main.r >= 0 && main.r < 26 {
-            true -> sc_prt(main),
+        let l: i32 = main.l;
+        let m: i32 = main.m;
+        let r: i32 = main.r;
+        transition l >= 0 && l < 26 && m >= 0 && m < 26 && r >= 0 && r < 26 {
+            true -> sc_prt(main, l, m, r),
             _ -> sc_next(main)
         }
     }
     machine sc_print2(main: @mutable Main) terminates? {
-        transition main.l >= 0 && main.l < 26 && main.m >= 0 && main.m < 26 && main.r >= 0 && main.r < 26 {
-            true -> sc_prt2(main),
+        let l: i32 = main.l;
+        let m: i32 = main.m;
+        let r: i32 = main.r;
+        transition l >= 0 && l < 26 && m >= 0 && m < 26 && r >= 0 && r < 26 {
+            true -> sc_prt2(main, l, m, r),
             _ -> sc_next(main)
         }
     }
-    machine sc_prt(main: @mutable Main) terminates? {
+    machine sc_prt(main: @mutable Main, l: i32, m: i32, r: i32)
+        requires 0 <= l && l < 26 && 0 <= m && m < 26 && 0 <= r && r < 26 terminates?
+    {
         |console|::Console::write_line("stop:");
-        |console|::Console::write_byte(main.l + 65);
-        |console|::Console::write_byte(main.m + 65);
-        |console|::Console::write_byte(main.r + 65);
+        |console|::Console::write_byte(l + 65);
+        |console|::Console::write_byte(m + 65);
+        |console|::Console::write_byte(r + 65);
         |console|::Console::write_byte(10);
         transition { _ -> sc_next(main) }
     }
-    machine sc_prt2(main: @mutable Main) terminates? {
+    machine sc_prt2(main: @mutable Main, l: i32, m: i32, r: i32)
+        requires 0 <= l && l < 26 && 0 <= m && m < 26 && 0 <= r && r < 26 terminates?
+    {
         |console|::Console::write_line("stop:");
-        |console|::Console::write_byte(main.l + 65);
-        |console|::Console::write_byte(main.m + 65);
-        |console|::Console::write_byte(main.r + 65);
+        |console|::Console::write_byte(l + 65);
+        |console|::Console::write_byte(m + 65);
+        |console|::Console::write_byte(r + 65);
         |console|::Console::write_byte(10);
         transition { _ -> sc_next(main) }
     }
@@ -1112,58 +1122,43 @@ machine nonmenu_wire(main: @mutable Main, letter: i32)
     machine pl_nm_loop(main: @mutable Main, letter: i32)
         requires 0 <= letter && letter < 26 terminates?
     {
-        transition main.j >= 0 && main.j < 26 {
-            true -> pl_nm_bit(main, letter),
+        let j: i32 = main.j;
+        transition j >= 0 && j < 26 {
+            true -> pl_nm_bit(main, letter, j),
             _ -> pl_nm_end(main)
         }
     }
-    machine pl_nm_bit(main: @mutable Main, letter: i32)
-        requires 0 <= letter && letter < 26 terminates?
+    machine pl_nm_bit(main: @mutable Main, letter: i32, j: i32)
+        requires 0 <= letter && letter < 26 && 0 <= j && j < 26 terminates?
     {
-        transition main.ismenu[main.j] == 1 && ((main.wires[main.j] >> (letter & 31)) & 1) == 1
-                && main.v >= 0 && main.v < 128 && main.b >= 0 && main.b < 1000000 {
-            true -> pl_nm_hit(main, letter),
-            _ -> pl_nm_next(main, letter)
+        let v: i32 = main.v;
+        let b: i32 = main.b;
+        transition main.ismenu[j] == 1 && ((main.wires[j] >> (letter & 31)) & 1) == 1
+                && v >= 0 && v < 128 && b >= 0 && b < 1000000 {
+            true -> pl_nm_hit(main, letter, j, v, b),
+            _ -> pl_nm_ji(main, letter, j)
         }
     }
-    machine pl_nm_hit(main: @mutable Main, letter: i32)
-        requires 0 <= letter && letter < 26 terminates?
+    machine pl_nm_hit(main: @mutable Main, letter: i32, j: i32, v: i32, b: i32)
+        requires 0 <= letter && letter < 26 && 0 <= j && j < 26 && 0 <= v && v < 128 && 0 <= b && b < 1000000 terminates?
     {
-        main.v = main.v + 1;
-        main.b = main.b + main.j;
-        transition { _ -> pl_nm_next2(main, letter) }
+        main.v = v + 1;
+        main.b = b + j;
+        transition { _ -> pl_nm_ji2(main, letter, j) }
     }
-    machine pl_nm_next(main: @mutable Main, letter: i32)
-        requires 0 <= letter && letter < 26 terminates?
+    machine pl_nm_ji(main: @mutable Main, letter: i32, j: i32)
+        requires 0 <= letter && letter < 26 && 0 <= j && j < 26 terminates?
     {
-        transition main.j >= 0 && main.j < 26 {
-            true -> pl_nm_ji(main, letter),
-            _ -> pl_nm_end2(main)
-        }
-    }
-    machine pl_nm_next2(main: @mutable Main, letter: i32)
-        requires 0 <= letter && letter < 26 terminates?
-    {
-        transition main.j >= 0 && main.j < 26 {
-            true -> pl_nm_ji2(main, letter),
-            _ -> pl_nm_end3(main)
-        }
-    }
-    machine pl_nm_ji(main: @mutable Main, letter: i32)
-        requires 0 <= letter && letter < 26 terminates?
-    {
-        main.j = main.j + 1;
+        main.j = j + 1;
         transition { _ -> pl_nm_loop(main, letter) }
     }
-    machine pl_nm_ji2(main: @mutable Main, letter: i32)
-        requires 0 <= letter && letter < 26 terminates?
+    machine pl_nm_ji2(main: @mutable Main, letter: i32, j: i32)
+        requires 0 <= letter && letter < 26 && 0 <= j && j < 26 terminates?
     {
-        main.j = main.j + 1;
+        main.j = j + 1;
         transition { _ -> pl_nm_loop(main, letter) }
     }
     machine pl_nm_end(main: @mutable Main) {}
-    machine pl_nm_end2(main: @mutable Main) {}
-    machine pl_nm_end3(main: @mutable Main) {}
 }
 
 // Decrypt the 17-letter cipher segment with the deduced board at the stop

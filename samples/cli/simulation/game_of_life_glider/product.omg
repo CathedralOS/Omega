@@ -1,4 +1,4 @@
-use {system}/time_host.omg;
+use {system}/clock.omg;
 use main.omg as app;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/process_authority.omg;
@@ -11,7 +11,7 @@ machine build(builder: @mutable BuildPlan) {
         Build::service::<|process_exit|::ProcessExit>(builder),
         Build::service::<|process_authority|::StandardInput>(builder),
         Build::service::<|process_authority|::StandardOutput>(builder),
-        Build::service::<|time_host|::TimeHost>(builder)
+        Build::service::<|clock|::Clock>(builder)
     ];
     _ = |dependency|::add(builder, system, @allowed[..]);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::entry_start);
