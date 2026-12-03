@@ -1124,6 +1124,7 @@ mod captured_evidence_retention_tests {
                     ..Default::default()
                 }],
                 supplying_application: supplying,
+                supplying_call: Default::default(),
                 conformance_application: application,
             },
         );

@@ -90,7 +90,7 @@ pub(super) fn serve(
                 .declarations
                 .extend(declarations);
         }
-    } else if let StaticArgumentCall::Expression(_, written) = call
+    } else if let StaticArgumentCall::Expression(expression, written) = call
         && written.requirement_application.is_valid()
     {
         let call = written.clone();
@@ -111,6 +111,7 @@ pub(super) fn serve(
             .insert(CapturedMachineApplication {
                 declarations,
                 supplying_application: call.authored_machine_application,
+                supplying_call: expression,
                 conformance_application: application,
             });
         captures.insert(program, handle).map_err(Stop::Defect)?;
@@ -336,6 +337,7 @@ fn prepare_conformance_capture_bodies(
             .insert(CapturedMachineApplication {
                 declarations: Vec::new(),
                 supplying_application: supplier,
+                supplying_call: Default::default(),
                 conformance_application: record,
             })
     });

@@ -164,6 +164,8 @@ pub struct CapturedMachineApplication {
     pub declarations: Vec<CapturedMachineDeclaration>,
     pub supplying_application:
         crate::source_state::static_applications::StaticMachineApplicationHandle,
+    /// The exact lexical call when the map was supplied by an expression.
+    pub supplying_call: crate::source_state::expression::ExpressionHandle,
     pub conformance_application: ClosedConformanceApplication,
 }
 

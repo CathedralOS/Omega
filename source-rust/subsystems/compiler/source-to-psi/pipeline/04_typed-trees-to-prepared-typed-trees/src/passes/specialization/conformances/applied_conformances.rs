@@ -476,6 +476,7 @@ fn specialize_conformance(
                 .insert(CapturedMachineApplication {
                     declarations: captured_declarations,
                     supplying_application,
+                    supplying_call: Default::default(),
                     conformance_application: capture,
                 });
         }
