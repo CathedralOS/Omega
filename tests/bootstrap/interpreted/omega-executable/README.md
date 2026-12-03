@@ -194,7 +194,7 @@ top of the bound member closure, never part of the manifested members.
 | `controls_e.epsilon` | 2,821 | `9a4d7838d911e30847c8cc22af663b3a03cb2482088dc528faee25b9400fa690` |
 | `controls_f.epsilon` | 4,491 | `cf7dd51f28fcd56a3f0e18733bc01990e9a1acc439023fa48e15a651d59cffe7` |
 | `controls_g.epsilon` | 3,201 | `74a92e41fca2c8c7faf5b593752ed276fa25434058fcd4bfcf9f591bf637c97a` |
-| `controls_h.epsilon` | 6,474 | `5bf665a9c14a8f8cfb3925646fd9e19918302df98ea6920cc6713b91b864d178` |
+| `controls_h.epsilon` | 7,850 | `6dcb5b62b52096646664e1762e23052061c70e63fd4c704a93dc9a69cd636ba9` |
 | `controls_i.epsilon` | 3,780 | `8db11826d19b81e865a0be017c65ab986608152fa3c502ab0bb16147c1238f8a` |
 | `controls_j.epsilon` | 5,611 | `42f1efcdf9f86ac7432e7ee8da79410ae3cdfe04304c57a0f164c37354acc145` |
 
