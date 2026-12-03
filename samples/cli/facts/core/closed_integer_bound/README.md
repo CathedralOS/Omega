@@ -80,3 +80,11 @@ oracle are unchanged. The entry wrapper and each implementation check a tag
 Linux x86-64 native and Terminal Psi agreement for the positive and source
 rejection for the twin; the other hosted targets keep their authored rows,
 unexecuted here.
+
+## Upper endpoint control
+
+To check the inclusive upper bound independently, copy the local program and
+its Build file to scratch. Change the assignment to `value = 5u64 as +Small`
+and the final guard to `remaining == 0`. The guard checks the result of the
+existing subtraction. For the rejection control, change only that assignment
+input from 5 to 6 and check for the same cast diagnostic as `invalid_local`.
