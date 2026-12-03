@@ -333,7 +333,7 @@ fn emitted_reloc_section_matches_the_planned_data_rva() {
             );
 
             assert_eq!(
-                output.final_data_bytes,
+                output.final_data_bytes.as_ref(),
                 (IMAGE_BASE + u64::from(TEXT_RVA)).to_le_bytes()
             );
         }

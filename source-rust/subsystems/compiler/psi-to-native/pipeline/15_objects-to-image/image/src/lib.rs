@@ -131,7 +131,9 @@ pub use final_image::{
     place_executable_extent, place_executable_regions, validate_placed_data_region_inventory,
     validate_placed_executable_region_inventory, validate_shared_library_exports,
 };
-pub use output::{EmittedImageOutput, ExecutableImageOutput, emitted_direct_executable_output};
+pub use output::{
+    EmittedImageOutput, ExecutableImageOutput, ImageBytes, emitted_direct_executable_output,
+};
 pub use relocation_envelope::validate_final_text_relocation_envelope;
 pub use relocations::{apply_relocations, validate_relative_relocation_target};
 pub use slot_thunk::SlotThunkIsa;

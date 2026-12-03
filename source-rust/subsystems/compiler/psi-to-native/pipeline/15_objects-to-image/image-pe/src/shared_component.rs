@@ -87,8 +87,8 @@ pub fn emit_pe_shared_component(
         Ok(output) => Ok(PeSharedComponentImage {
             image,
             exports,
-            contents: output.bytes,
-            final_text_bytes: output.final_text_bytes,
+            contents: output.bytes.into(),
+            final_text_bytes: output.final_text_bytes.into(),
         }),
         Err(diagnostic) => Err(Box::new(PeSharedComponentEmissionError {
             image,
@@ -181,8 +181,8 @@ pub fn emit_pe_foreign_shared_library(
             image,
             library_name,
             exports,
-            contents: output.bytes,
-            final_text_bytes: output.final_text_bytes,
+            contents: output.bytes.into(),
+            final_text_bytes: output.final_text_bytes.into(),
         }),
         Err(diagnostic) => Err(Box::new(PeForeignSharedLibraryEmissionError {
             image,

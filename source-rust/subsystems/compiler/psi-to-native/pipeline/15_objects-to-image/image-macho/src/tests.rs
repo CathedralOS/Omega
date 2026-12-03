@@ -333,37 +333,33 @@ fn loader_mapping_rejects_segment_and_zero_fill_corruption() {
     let linkedit_offset = segment_offset(&original.bytes, b"__LINKEDIT\0\0\0\0\0\0");
     for mutation in 0..10 {
         let mut output = original.clone();
+        let mut bytes = output.bytes.to_vec();
         match mutation {
-            0 => output.bytes[data_offset + 68..data_offset + 72]
-                .copy_from_slice(&1u32.to_le_bytes()),
-            1 => output.bytes[data_offset + 40..data_offset + 48]
-                .copy_from_slice(&0u64.to_le_bytes()),
+            0 => bytes[data_offset + 68..data_offset + 72].copy_from_slice(&1u32.to_le_bytes()),
+            1 => bytes[data_offset + 40..data_offset + 48].copy_from_slice(&0u64.to_le_bytes()),
             2 => {
-                output.bytes[40..56].copy_from_slice(b"__ALIAS\0\0\0\0\0\0\0\0\0");
-                output.bytes[56..64]
+                bytes[40..56].copy_from_slice(b"__ALIAS\0\0\0\0\0\0\0\0\0");
+                bytes[56..64]
                     .copy_from_slice(&output.final_image_layout.data_address.to_le_bytes());
             }
-            3 => output.bytes[data_offset + 60..data_offset + 64]
-                .copy_from_slice(&7u32.to_le_bytes()),
-            4 => output.bytes[text_offset + 24..text_offset + 32]
-                .copy_from_slice(&0u64.to_le_bytes()),
-            5 => output.bytes[linkedit_offset + 24..linkedit_offset + 32]
+            3 => bytes[data_offset + 60..data_offset + 64].copy_from_slice(&7u32.to_le_bytes()),
+            4 => bytes[text_offset + 24..text_offset + 32].copy_from_slice(&0u64.to_le_bytes()),
+            5 => bytes[linkedit_offset + 24..linkedit_offset + 32]
                 .copy_from_slice(&output.final_image_layout.data_address.to_le_bytes()),
             6 => {
-                let bss_file_offset = wide(&output.bytes, data_offset + 40) as usize
+                let bss_file_offset = wide(&bytes, data_offset + 40) as usize
                     + (output.final_image_layout.bss_address
                         - output.final_image_layout.data_address) as usize;
-                output.bytes[bss_file_offset] = 1;
+                bytes[bss_file_offset] = 1;
             }
             7 => {
-                let file_offset = wide(&output.bytes, data_offset + 40) as usize;
-                output.bytes[file_offset] ^= 1;
+                let file_offset = wide(&bytes, data_offset + 40) as usize;
+                bytes[file_offset] ^= 1;
             }
-            8 => output.bytes[data_offset + 32..data_offset + 40]
-                .copy_from_slice(&u64::MAX.to_le_bytes()),
-            _ => output.bytes[text_offset + 68..text_offset + 72]
-                .copy_from_slice(&1u32.to_le_bytes()),
+            8 => bytes[data_offset + 32..data_offset + 40].copy_from_slice(&u64::MAX.to_le_bytes()),
+            _ => bytes[text_offset + 68..text_offset + 72].copy_from_slice(&1u32.to_le_bytes()),
         }
+        output.bytes = bytes.into();
         assert!(validate_mapping(&output).is_err(), "mutation {mutation}");
     }
 }
@@ -427,7 +423,9 @@ fn loader_mapping_rejects_malformed_command_envelopes() {
         (32, 0x8000_0034),
     ] {
         let mut output = original.clone();
-        crate::codec_bytes::patch_encoded(&mut output.bytes, offset, value.to_le_bytes());
+        let mut bytes = output.bytes.to_vec();
+        crate::codec_bytes::patch_encoded(&mut bytes, offset, value.to_le_bytes());
+        output.bytes = bytes.into();
         assert!(
             validate_mapping(&output).is_err(),
             "offset {offset}, value {value}"

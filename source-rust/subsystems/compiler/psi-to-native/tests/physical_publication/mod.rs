@@ -1268,7 +1268,9 @@ fn check_canonical_publication(
         .expect("independent receiver replays emitted code");
     inspect_image(&native);
     let mut changed = native.image().output().clone();
-    changed.final_text_bytes[0] ^= 1;
+    let mut text = changed.final_text_bytes.to_vec();
+    text[0] ^= 1;
+    changed.final_text_bytes = text.into();
     assert!(
         image_emission::validate_direct_executable_image_output(
             native.object(),

@@ -77,11 +77,23 @@ fn load_segments_start_on_their_own_64_kib_page_for_every_elf_target() {
             ..FinalImageSymbol::default()
         });
         image.symbol_table.entry_symbol = entry_symbol;
-        let bytes = emit_elf_executable(image).expect("ELF image").bytes;
+        let output = emit_elf_executable(image).expect("ELF image");
+        let bytes = &output.bytes;
         let field = |at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
         let (text_header, data_header) = (64, 64 + 56);
         let text_end = field(text_header + 16) + field(text_header + 32);
         let (data_offset, data_address) = (field(data_header + 8), field(data_header + 16));
+
+        let text_offset = field(text_header + 8)
+            + (output.final_image_layout.text_address - field(text_header + 16));
+        assert_eq!(
+            output.final_text_bytes.as_ptr(),
+            bytes[text_offset as usize..].as_ptr()
+        );
+        assert_eq!(
+            output.final_data_bytes.as_ptr(),
+            bytes[data_offset as usize..].as_ptr()
+        );
 
         for header in [text_header, data_header] {
             assert_eq!(field(header + 48), 0x1_0000, "p_align");
