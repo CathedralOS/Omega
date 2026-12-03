@@ -4289,19 +4289,23 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         transition true { true -> resume_prefix_expression(continuation, stop) }
     }
     machine retain_borrow(continuation: i32, stop: i32, access: i32) {
-        self.expressions[self.expression_count].kind = OmegaExpressionKind::Borrow;
-        self.expressions[self.expression_count].payload0 = self.expression_result;
-        self.expressions[self.expression_count].payload1 = access;
-        self.expressions[self.expression_count].payload2 =
+        let node: OmegaExpressionSyntax = self.expressions[self.expression_count];
+        node.kind = OmegaExpressionKind::Borrow;
+        node.payload0 = self.expression_result;
+        node.payload1 = access;
+        node.payload2 =
             self.expression_prefix_operator_starts[self.expression_prefix_count - 1];
-        self.expressions[self.expression_count].payload3 =
+        node.payload3 =
             self.expression_prefix_operator_ends[self.expression_prefix_count - 1];
+        self.expressions[self.expression_count] = node;
         transition true { true -> finish_prefix_expression(continuation, stop) }
     }
     machine finish_prefix_expression(continuation: i32, stop: i32) {
-        self.expressions[self.expression_count].path_kind = OmegaPathExpressionKind::Name;
-        self.expressions[self.expression_count].payload4 = 0;
-        self.expressions[self.expression_count].payload5 = 0;
+        let node: OmegaExpressionSyntax = self.expressions[self.expression_count];
+        node.path_kind = OmegaPathExpressionKind::Name;
+        node.payload4 = 0;
+        node.payload5 = 0;
+        self.expressions[self.expression_count] = node;
         self.expression_result = self.expression_count;
         self.expression_result_start =
             self.expression_prefix_operator_starts[self.expression_prefix_count - 1];
@@ -5095,17 +5099,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
             self.expression_frame_values[
                 self.expression_frame_value_count - 1
             ];
-        self.expressions[self.expression_count].kind =
-            omega_binary_expression_kind(source, self.binary_expressions[self.binary_expression_count]);
-        self.expressions[self.expression_count].path_kind =
-            OmegaPathExpressionKind::Name;
-        self.expressions[self.expression_count].payload0 =
-            self.binary_expression_count;
-        self.expressions[self.expression_count].payload1 = 0;
-        self.expressions[self.expression_count].payload2 = 0;
-        self.expressions[self.expression_count].payload3 = 0;
-        self.expressions[self.expression_count].payload4 = 0;
-        self.expressions[self.expression_count].payload5 = 0;
+        self.write_payload_node(omega_binary_expression_kind(source, self.binary_expressions[self.binary_expression_count]), self.binary_expression_count);
         self.expression_frame_values[
             self.expression_frame_value_count - 2
         ] = self.expression_count;
@@ -5198,21 +5192,23 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
 
     machine retain_membership_expression_bounded(continuation: i32) {
-        self.expressions[self.expression_count].kind =
+        let node: OmegaExpressionSyntax = self.expressions[self.expression_count];
+        node.kind =
             OmegaExpressionKind::Membership;
-        self.expressions[self.expression_count].path_kind =
+        node.path_kind =
             OmegaPathExpressionKind::Name;
-        self.expressions[self.expression_count].payload0 =
+        node.payload0 =
             self.expression_frame_values[self.expression_frame_value_count - 1];
-        self.expressions[self.expression_count].payload1 =
+        node.payload1 =
             self.argument_first_path_member;
-        self.expressions[self.expression_count].payload2 =
+        node.payload2 =
             self.argument_path_member_count;
-        self.expressions[self.expression_count].payload3 =
+        node.payload3 =
             self.expression_pending_operator_start;
-        self.expressions[self.expression_count].payload4 =
+        node.payload4 =
             self.expression_pending_operator_end;
-        self.expressions[self.expression_count].payload5 = 0;
+        node.payload5 = 0;
+        self.expressions[self.expression_count] = node;
         self.expression_frame_values[self.expression_frame_value_count - 1] =
             self.expression_count;
         self.expression_frame_value_ends[self.expression_frame_value_count - 1] =
@@ -6638,14 +6634,16 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         self.match_depth = self.match_depth - 1;
         let frame: OmegaMatchExpressionFrame = self.match_frames[self.match_depth];
         let index: i32 = self.expression_count;
-        self.expressions[index].kind = OmegaExpressionKind::Match;
-        self.expressions[index].path_kind = OmegaPathExpressionKind::Name;
-        self.expressions[index].payload0 = frame.first_arm;
-        self.expressions[index].payload1 = false_expr;
-        self.expressions[index].payload2 = frame.integer_subject;
-        self.expressions[index].payload3 = frame.start;
-        self.expressions[index].payload4 = self.scan.token_end;
-        self.expressions[index].payload5 = 0;
+        let node: OmegaExpressionSyntax = self.expressions[index];
+        node.kind = OmegaExpressionKind::Match;
+        node.path_kind = OmegaPathExpressionKind::Name;
+        node.payload0 = frame.first_arm;
+        node.payload1 = false_expr;
+        node.payload2 = frame.integer_subject;
+        node.payload3 = frame.start;
+        node.payload4 = self.scan.token_end;
+        node.payload5 = 0;
+        self.expressions[index] = node;
         self.expression_count = index + 1;
         self.expression_result = index;
         self.expression_result_start = frame.start;
@@ -7164,16 +7162,18 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
 
     machine retain_statement_path_expression(continuation: i32) {
         self.expression_result = self.expression_count;
-        self.expressions[self.expression_count].kind = OmegaExpressionKind::Path;
-        self.expressions[self.expression_count].payload0 =
+        let node: OmegaExpressionSyntax = self.expressions[self.expression_count];
+        node.kind = OmegaExpressionKind::Path;
+        node.payload0 =
             self.statement_first_path_member;
-        self.expressions[self.expression_count].payload1 =
+        node.payload1 =
             self.statement_path_member_count;
-        self.expressions[self.expression_count].payload2 =
+        node.payload2 =
             self.statement_starts_at_self;
-        self.expressions[self.expression_count].payload3 = self.statement_name_member_count;
-        self.expressions[self.expression_count].payload4 = 0;
-        self.expressions[self.expression_count].payload5 = 0;
+        node.payload3 = self.statement_name_member_count;
+        node.payload4 = 0;
+        node.payload5 = 0;
+        self.expressions[self.expression_count] = node;
         transition self.statement_path_member_count {
             1 -> classify_single_statement_path_expression(continuation)
             _ -> classify_member_statement_path_expression(continuation)
@@ -7406,16 +7406,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         self.expression_result = self.expression_count;
         self.expression_result_start = self.indexed_range_operator_start;
         self.expression_end = self.indexed_range_operator_end;
-        self.expressions[self.expression_count].kind = OmegaExpressionKind::Range;
-        self.expressions[self.expression_count].path_kind =
-            OmegaPathExpressionKind::Name;
-        self.expressions[self.expression_count].payload0 =
-            self.range_expression_count;
-        self.expressions[self.expression_count].payload1 = 0;
-        self.expressions[self.expression_count].payload2 = 0;
-        self.expressions[self.expression_count].payload3 = 0;
-        self.expressions[self.expression_count].payload4 = 0;
-        self.expressions[self.expression_count].payload5 = 0;
+        self.write_payload_node(OmegaExpressionKind::Range, self.range_expression_count);
         self.range_expression_count = self.range_expression_count + 1;
         self.expression_count = self.expression_count + 1;
         self.indexed_index_expression = self.expression_result;
@@ -7434,17 +7425,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         self.expression_result = self.expression_count;
         self.expression_result_start = self.indexed_start;
         self.expression_end = self.scan.token_end;
-        self.expressions[self.expression_count].kind =
-            OmegaExpressionKind::Indexed;
-        self.expressions[self.expression_count].path_kind =
-            OmegaPathExpressionKind::Name;
-        self.expressions[self.expression_count].payload0 =
-            self.indexed_expression_count;
-        self.expressions[self.expression_count].payload1 = 0;
-        self.expressions[self.expression_count].payload2 = 0;
-        self.expressions[self.expression_count].payload3 = 0;
-        self.expressions[self.expression_count].payload4 = 0;
-        self.expressions[self.expression_count].payload5 = 0;
+        self.write_payload_node(OmegaExpressionKind::Indexed, self.indexed_expression_count);
         self.indexed_expression_count = self.indexed_expression_count + 1;
         self.expression_count = self.expression_count + 1;
         self.expression_consumer = self.indexed_result_consumer;
@@ -8765,16 +8746,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         self.expression_result = self.expression_count;
         self.expression_result_start = self.struct_literal_start;
         self.expression_end = self.scan.token_end;
-        self.expressions[self.expression_count].kind =
-            OmegaExpressionKind::StructLiteral;
-        self.expressions[self.expression_count].path_kind =
-            OmegaPathExpressionKind::Name;
-        self.expressions[self.expression_count].payload0 = self.struct_literal_count;
-        self.expressions[self.expression_count].payload1 = 0;
-        self.expressions[self.expression_count].payload2 = 0;
-        self.expressions[self.expression_count].payload3 = 0;
-        self.expressions[self.expression_count].payload4 = 0;
-        self.expressions[self.expression_count].payload5 = 0;
+        self.write_payload_node(OmegaExpressionKind::StructLiteral, self.struct_literal_count);
         self.struct_literal_count = self.struct_literal_count + 1;
         self.expression_count = self.expression_count + 1;
         self.expression_consumer = self.struct_literal_consumer;
@@ -9152,15 +9124,17 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
 
     machine retain_call_receiver_path() {
         self.call_receiver_expression = self.expression_count;
-        self.expressions[self.expression_count].kind = OmegaExpressionKind::Path;
-        self.expressions[self.expression_count].payload0 =
+        let node: OmegaExpressionSyntax = self.expressions[self.expression_count];
+        node.kind = OmegaExpressionKind::Path;
+        node.payload0 =
             self.call_first_path_member;
-        self.expressions[self.expression_count].payload1 =
+        node.payload1 =
             self.call_path_member_count - 1;
-        self.expressions[self.expression_count].payload2 =
+        node.payload2 =
             self.call_starts_at_self;
-        self.expressions[self.expression_count].payload4 = 0;
-        self.expressions[self.expression_count].payload5 = 0;
+        node.payload4 = 0;
+        node.payload5 = 0;
+        self.expressions[self.expression_count] = node;
         transition self.call_starts_at_self {
             1 -> classify_self_call_receiver()
             _ -> classify_named_call_receiver()
@@ -9241,16 +9215,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         self.expression_result = self.expression_count;
         self.expression_result_start = self.call_start;
         self.expression_end = self.call_end;
-        self.expressions[self.expression_count].kind = OmegaExpressionKind::Call;
-        self.expressions[self.expression_count].path_kind =
-            OmegaPathExpressionKind::Name;
-        self.expressions[self.expression_count].payload0 =
-            self.call_expression_count;
-        self.expressions[self.expression_count].payload1 = 0;
-        self.expressions[self.expression_count].payload2 = 0;
-        self.expressions[self.expression_count].payload3 = 0;
-        self.expressions[self.expression_count].payload4 = 0;
-        self.expressions[self.expression_count].payload5 = 0;
+        self.write_payload_node(OmegaExpressionKind::Call, self.call_expression_count);
         self.call_expression_count = self.call_expression_count + 1;
         self.expression_count = self.expression_count + 1;
         self.expression_consumer = self.call_result_consumer;
@@ -9511,15 +9476,17 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         self.expression_result = self.expression_count;
         self.expression_result_start = self.scan.token_start;
         self.expression_end = self.scan.token_end;
-        self.expressions[self.expression_count].kind = OmegaExpressionKind::String;
-        self.expressions[self.expression_count].path_kind =
+        let node: OmegaExpressionSyntax = self.expressions[self.expression_count];
+        node.kind = OmegaExpressionKind::String;
+        node.path_kind =
             OmegaPathExpressionKind::Name;
-        self.expressions[self.expression_count].payload0 = self.scan.token_start;
-        self.expressions[self.expression_count].payload1 = self.scan.token_end;
-        self.expressions[self.expression_count].payload2 = self.scan.decoded_length;
-        self.expressions[self.expression_count].payload3 = 0;
-        self.expressions[self.expression_count].payload4 = 0;
-        self.expressions[self.expression_count].payload5 = 0;
+        node.payload0 = self.scan.token_start;
+        node.payload1 = self.scan.token_end;
+        node.payload2 = self.scan.decoded_length;
+        node.payload3 = 0;
+        node.payload4 = 0;
+        node.payload5 = 0;
+        self.expressions[self.expression_count] = node;
         self.expression_count = self.expression_count + 1;
         self.cursor = self.scan.next_cursor;
         transition true { true -> scan_semantic(54) }
@@ -9667,14 +9634,16 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         }
     }
     machine retain_field_projection() {
-        self.expressions[self.expression_count].kind = OmegaExpressionKind::Projection;
-        self.expressions[self.expression_count].path_kind = OmegaPathExpressionKind::Member;
-        self.expressions[self.expression_count].payload0 = self.expression_result;
-        self.expressions[self.expression_count].payload1 = self.scan.token_start;
-        self.expressions[self.expression_count].payload2 = self.scan.token_end;
-        self.expressions[self.expression_count].payload3 = self.expressions[self.expression_result].payload3 + 1;
-        self.expressions[self.expression_count].payload4 = 0;
-        self.expressions[self.expression_count].payload5 = 0;
+        let node: OmegaExpressionSyntax = self.expressions[self.expression_count];
+        node.kind = OmegaExpressionKind::Projection;
+        node.path_kind = OmegaPathExpressionKind::Member;
+        node.payload0 = self.expression_result;
+        node.payload1 = self.scan.token_start;
+        node.payload2 = self.scan.token_end;
+        node.payload3 = self.expressions[self.expression_result].payload3 + 1;
+        node.payload4 = 0;
+        node.payload5 = 0;
+        self.expressions[self.expression_count] = node;
         self.expression_result = self.expression_count;
         self.expression_count = self.expression_count + 1;
         self.expression_end = self.scan.token_end;
@@ -12945,16 +12914,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         self.expression_result = self.expression_count;
         self.expression_result_start = self.cast_start;
         self.expression_end = self.cast_end;
-        self.expressions[self.expression_count].kind = OmegaExpressionKind::Cast;
-        self.expressions[self.expression_count].path_kind =
-            OmegaPathExpressionKind::Name;
-        self.expressions[self.expression_count].payload0 =
-            self.cast_expression_count;
-        self.expressions[self.expression_count].payload1 = 0;
-        self.expressions[self.expression_count].payload2 = 0;
-        self.expressions[self.expression_count].payload3 = 0;
-        self.expressions[self.expression_count].payload4 = 0;
-        self.expressions[self.expression_count].payload5 = 0;
+        self.write_payload_node(OmegaExpressionKind::Cast, self.cast_expression_count);
         self.cast_expression_count = self.cast_expression_count + 1;
         self.expression_count = self.expression_count + 1;
         self.expression_consumer = self.cast_result_consumer;
@@ -13668,14 +13628,16 @@ machine OmegaParser::write_path_expression(
     @mutable self, first_member: i32, member_count: i32, kind: OmegaPathExpressionKind,
     starts_at_self: i32, name_member_count: i32
 ) {
-    self.expressions[self.expression_count].kind = OmegaExpressionKind::Path;
-    self.expressions[self.expression_count].path_kind = kind;
-    self.expressions[self.expression_count].payload0 = first_member;
-    self.expressions[self.expression_count].payload1 = member_count;
-    self.expressions[self.expression_count].payload2 = starts_at_self;
-    self.expressions[self.expression_count].payload3 = name_member_count;
-    self.expressions[self.expression_count].payload4 = 0;
-    self.expressions[self.expression_count].payload5 = 0;
+    let node: OmegaExpressionSyntax = self.expressions[self.expression_count];
+    node.kind = OmegaExpressionKind::Path;
+    node.path_kind = kind;
+    node.payload0 = first_member;
+    node.payload1 = member_count;
+    node.payload2 = starts_at_self;
+    node.payload3 = name_member_count;
+    node.payload4 = 0;
+    node.payload5 = 0;
+    self.expressions[self.expression_count] = node;
 }
 
 // A unary row always consumes one expression slot, so capacity for its
@@ -13686,18 +13648,26 @@ machine OmegaParser::append_unary_expression(@mutable self, operator: OmegaUnary
     self.unary_expressions[self.unary_expression_count].operator_start = start;
     self.unary_expressions[self.unary_expression_count].operator_end = end;
     self.unary_expressions[self.unary_expression_count].operand = self.expression_result;
-    self.expressions[self.expression_count].kind = OmegaExpressionKind::Unary;
-    self.expressions[self.expression_count].path_kind = OmegaPathExpressionKind::Name;
-    self.expressions[self.expression_count].payload0 = self.unary_expression_count;
-    self.expressions[self.expression_count].payload1 = 0;
-    self.expressions[self.expression_count].payload2 = 0;
-    self.expressions[self.expression_count].payload3 = 0;
-    self.expressions[self.expression_count].payload4 = 0;
-    self.expressions[self.expression_count].payload5 = 0;
+    self.write_payload_node(OmegaExpressionKind::Unary, self.unary_expression_count);
     self.unary_expression_count = self.unary_expression_count + 1;
     self.expression_result = self.expression_count;
     self.expression_result_start = start;
     self.expression_count = self.expression_count + 1;
+}
+
+// Most expression forms refer to a separate typed payload row. Assemble the
+// node before replacing its sparse arena slot so readers see the complete row.
+machine OmegaParser::write_payload_node(@mutable self, kind: OmegaExpressionKind, payload: i32) {
+    let node: OmegaExpressionSyntax = self.expressions[self.expression_count];
+    node.kind = kind;
+    node.path_kind = OmegaPathExpressionKind::Name;
+    node.payload0 = payload;
+    node.payload1 = 0;
+    node.payload2 = 0;
+    node.payload3 = 0;
+    node.payload4 = 0;
+    node.payload5 = 0;
+    self.expressions[self.expression_count] = node;
 }
 
 machine OmegaParser::select_literal(@mutable self, node: i32) {
@@ -13708,29 +13678,33 @@ machine OmegaParser::select_literal(@mutable self, node: i32) {
 
 // Expression and pattern literals share the same source span and suffix.
 machine OmegaParser::write_numeric_node(@mutable self, kind: OmegaExpressionKind) {
-    self.expressions[self.expression_count].kind = kind;
-    self.expressions[self.expression_count].path_kind =
+    let node: OmegaExpressionSyntax = self.expressions[self.expression_count];
+    node.kind = kind;
+    node.path_kind =
         OmegaPathExpressionKind::Name;
-    self.expressions[self.expression_count].payload0 = self.scan.token_start;
-    self.expressions[self.expression_count].payload1 = self.scan.token_end;
-    self.expressions[self.expression_count].payload2 = self.scan.numeric_suffix_start;
-    self.expressions[self.expression_count].payload3 = 0;
-    self.expressions[self.expression_count].payload4 = 0;
-    self.expressions[self.expression_count].payload5 = 0;
+    node.payload0 = self.scan.token_start;
+    node.payload1 = self.scan.token_end;
+    node.payload2 = self.scan.numeric_suffix_start;
+    node.payload3 = 0;
+    node.payload4 = 0;
+    node.payload5 = 0;
+    self.expressions[self.expression_count] = node;
     self.expression_count = self.expression_count + 1;
 }
 
 // Both expression frames and direct transition results retain the same Boolean
 // syntax node. Callers check the expression arena before entering this writer.
 machine OmegaParser::write_boolean_node(@mutable self, value: i32) {
-    self.expressions[self.expression_count].kind = OmegaExpressionKind::Boolean;
-    self.expressions[self.expression_count].path_kind = OmegaPathExpressionKind::Name;
-    self.expressions[self.expression_count].payload0 = value;
-    self.expressions[self.expression_count].payload1 = self.scan.token_start;
-    self.expressions[self.expression_count].payload2 = self.scan.token_end;
-    self.expressions[self.expression_count].payload3 = 0;
-    self.expressions[self.expression_count].payload4 = 0;
-    self.expressions[self.expression_count].payload5 = 0;
+    let node: OmegaExpressionSyntax = self.expressions[self.expression_count];
+    node.kind = OmegaExpressionKind::Boolean;
+    node.path_kind = OmegaPathExpressionKind::Name;
+    node.payload0 = value;
+    node.payload1 = self.scan.token_start;
+    node.payload2 = self.scan.token_end;
+    node.payload3 = 0;
+    node.payload4 = 0;
+    node.payload5 = 0;
+    self.expressions[self.expression_count] = node;
     self.expression_count = self.expression_count + 1;
 }
 

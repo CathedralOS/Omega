@@ -189,6 +189,11 @@ def provider_cases():
     binding = slot + b' = ' + target + b';'
     selected_map = header + b'\n' + binding + b'\n}'
     yield trial('named-provider', wrapper=selected_map)
+    # A large file can still fit in the pooled syntax tables. The selected
+    # provider and a syntax error after it must keep their usual behavior.
+    padded = selected_map + b' ' * 262144
+    yield trial('large-file-named-provider', wrapper=padded)
+    yield trial('large-file-late-error', wrapper=padded + b'machine (', outcome=(1, 4, b'('))
     yield trial('named-provider-caller', app=b'use {stdlib}/process_exit.omg; machine main()->u8 {'
                 b'|process_exit|::NativeProcessExit::exit_process(253);}',
                 wrapper=selected_map, outcome=(2, 4, b'NativeProcessExit satisfies'))
