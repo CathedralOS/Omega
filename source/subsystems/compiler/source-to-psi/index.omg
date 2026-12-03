@@ -3959,7 +3959,11 @@ machine find_data_before(src: @[u8], prog: @|arena|::ProgramArena, start: u64, l
         let is_stub: bool = i > max_did && d.byte_size > 0
             && (d.member_count == 0 || (d.first_member < 512 && prog.members[d.first_member].type_len == 0));
         let ord_ok: bool = i < max_did || is_stub;
-        transition ord_ok && d.kind == |arena|::DECL_DATA && fid_ok && spans_eq(src, d.name_start, d.name_len, start, len) {
+        let name_ok: bool = match d.name_len == 0 {
+            true -> d.name_start == |arena|::fnv1a_span(src, start, len),
+            _ -> spans_eq(src, d.name_start, d.name_len, start, len)
+        };
+        transition ord_ok && d.kind == |arena|::DECL_DATA && fid_ok && name_ok {
             true -> i,
             _ -> walk(src, prog, start, len, max_did, i + 1)
         }
