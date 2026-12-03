@@ -2,7 +2,7 @@
   "role": "intended-invalid",
   "entry": "build.omg",
   "rejection_contains": [
-    "carries no domain",
+    "this call's declared result-domain set does not equal its expected result-domain set",
     "[u8]::Utf8"
   ]
 }

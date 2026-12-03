@@ -2,6 +2,6 @@
   "role": "intended-invalid",
   "entry": "main.omg",
   "rejection_contains": [
-    "after `forwarded` was transferred or consumed"
+    "unestablished storage: owned storage is used after its value was transferred or consumed"
   ]
 }

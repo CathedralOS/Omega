@@ -17,8 +17,8 @@ machine main(main: @mutable Main) crashes? Trap {
     main.rest = 4;
     main.packet[0] = 11;
     main.packet[2] = 29;
-    let third: u8 = read_third(Input { tag: 5, bytes: @main.packet, tail: 9 });
-    let other: u8 = read_third(Input { tag: 6, bytes: @main.packet, tail: 9 });
+    let third: u8 = read_third(Input { tag: 5, bytes: @main.packet[..], tail: 9 });
+    let other: u8 = read_third(Input { tag: 6, bytes: @main.packet[..], tail: 9 });
     transition third == 29 && other == 0 && main.head == 3 && main.rest == 4 {
         true -> done(),
         false -> bad()
