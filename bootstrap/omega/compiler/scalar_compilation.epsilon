@@ -2681,7 +2681,7 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine carrier_narrow(row: OmegaCastExpressionSyntax, target: i32, kind: i32, from_bits: i32, to_bits: i32) {
-        transition (from_bits > 0) && (to_bits > 0) && (to_bits < 32) {
+        transition (from_bits > to_bits) && (to_bits > 0) && (to_bits <= 32) {
             true -> checked_unsigned(row, kind, to_bits)
             _ -> signed_source(row, target, kind)
         }
@@ -2693,9 +2693,28 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine exact_fit(row: OmegaCastExpressionSyntax, bits: i32) {
-        transition (self.wide_bits(row.value) <= bits) ||
-            (self.prove_ceiling(source, state_index, before, row.value, omega_subword_ceiling(bits)) == 1) {
+        transition self.wide_bits(row.value) <= bits {
             true -> retain(OmegaCheckedValueKind::RepresentationCast, row.value)
+            _ -> target_ceiling(row, bits)
+        }
+    }
+    machine target_ceiling(row: OmegaCastExpressionSyntax, bits: i32) {
+        // The low limb of u32::MAX has all bits set. Its high limb is zero.
+        transition bits {
+            32 -> checked_ceiling(row, -1)
+            _ -> subword_ceiling(row, omega_subword_ceiling(bits))
+        }
+    }
+    machine subword_ceiling(row: OmegaCastExpressionSyntax, maximum: i32) {
+        transition self.prove_ceiling(source, state_index, before, row.value, maximum) {
+            1 -> retain(OmegaCheckedValueKind::RepresentationCast, row.value)
+            _ -> checked_ceiling(row, maximum)
+        }
+    }
+    machine checked_ceiling(row: OmegaCastExpressionSyntax, maximum: i32) {
+        transition self.prove_word_ceiling(source, state_index, before, row.value, maximum, 0,
+            self.value_guard.condition, self.value_guard.truth) {
+            1 -> retain(OmegaCheckedValueKind::RepresentationCast, row.value)
             _ -> unsupported(row.start)
         }
     }
@@ -3038,6 +3057,13 @@ machine OmegaScalarCompiler::check_transition_target(
     machine guard(row: OmegaTransitionStatementSyntax, target: i32) {
         transition row.guard_kind {
             OmegaTransitionGuardKind::Boolean -> prove(row, target, row.subject, row.guard_boolean)
+            OmegaTransitionGuardKind::Always -> default_contract(row, target)
+            _ -> prove(row, target, -1, 0)
+        }
+    }
+    machine default_contract(row: OmegaTransitionStatementSyntax, target: i32) {
+        transition (self.value_guard.condition >= 0) && (self.value_guard.condition == row.subject) {
+            true -> prove(row, target, row.subject, self.value_guard.truth)
             _ -> prove(row, target, -1, 0)
         }
     }
@@ -5050,7 +5076,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine predicate_target(index: i32, state_index: i32, first: i32, last: i32,
         arm: i32, covered: i32, row_index: i32) {
-        let checked: i32 = self.check_guarded_transition(source, index, state_index, first, row_index);
+        let checked: i32 = self.check_guarded_transition(source, index, state_index, first, row_index, -1);
         transition checked {
             1 -> predicate_arm(index, state_index, first, last, arm + 1, covered)
             _ -> return
@@ -5129,10 +5155,19 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine dynamic_guard(index: i32, state_index: i32, first: i32, last: i32,
         arm: i32, covered: i32, row: OmegaTransitionStatementSyntax) {
         transition row.guard_kind {
-            OmegaTransitionGuardKind::Always -> dynamic_target(index, state_index, first, last, arm, 3)
+            OmegaTransitionGuardKind::Always -> dynamic_default(index, state_index, first, last, arm, covered, row)
             OmegaTransitionGuardKind::Boolean -> dynamic_boolean_type(index, state_index, first, last, arm, covered, row)
             OmegaTransitionGuardKind::Integer -> dynamic_integer(index, state_index, first, last, arm, covered, row)
             _ -> incomplete(4, row.guard_start)
+        }
+    }
+    machine dynamic_default(index: i32, state_index: i32, first: i32, last: i32, arm: i32, covered: i32,
+        row: OmegaTransitionStatementSyntax) {
+        // A checked Boolean subject has exactly two values. An earlier
+        // explicit false arm leaves true, and an earlier true arm leaves false.
+        transition (self.cell_types[49152 + row.subject] == 1) && ((covered == 1) || (covered == 2)) {
+            true -> dynamic_target_fact(index, state_index, first, last, arm, 3, covered == 1)
+            _ -> dynamic_target(index, state_index, first, last, arm, 3)
         }
     }
     machine dynamic_boolean_type(index: i32, state_index: i32, first: i32, last: i32,
@@ -5158,8 +5193,12 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine dynamic_target(index: i32, state_index: i32, first: i32, last: i32, arm: i32, covered: i32) {
+        transition true { true -> dynamic_target_fact(index, state_index, first, last, arm, covered, -1) }
+    }
+    machine dynamic_target_fact(index: i32, state_index: i32, first: i32, last: i32, arm: i32, covered: i32,
+        default_truth: i32) {
         let statement: i32 = self.parser.machine_states[self.local_state_row(state_index)].first_statement + arm;
-        let checked: i32 = self.check_guarded_transition(source, index, state_index, first, self.parser.statements[statement].item_index);
+        let checked: i32 = self.check_guarded_transition(source, index, state_index, first, self.parser.statements[statement].item_index, default_truth);
         transition checked {
             1 -> dynamic_arm(index, state_index, first, last, arm + 1, covered)
             _ -> return
