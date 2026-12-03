@@ -927,7 +927,7 @@ fn explicit_fragments_tile_the_declared_integer_even_when_its_values_are_bounded
 
 #[test]
 fn fragmented_fields_do_not_hide_the_record_extent_or_invent_a_scalar_address() {
-    let types = [StructuralTypeDeclaration {
+    let mut types = [StructuralTypeDeclaration {
         declaration_identity: Default::default(),
         requires: Vec::new(),
         quotient_carrier: None,
@@ -978,6 +978,22 @@ fn fragmented_fields_do_not_hide_the_record_extent_or_invent_a_scalar_address() 
         ),
         None
     );
+    let coverage = |types: &[StructuralTypeDeclaration]| {
+        ReferenceStorageGeometry::new(types.iter(), |application| {
+            Err(StorageGeometryError::UnresolvedExtent(application))
+        })
+        .fragmented_record_bytes_are_initialized(identity(1))
+    };
+    assert_eq!(coverage(&types), Some(true));
+    let StructuralTypeShape::Record {
+        storage: StructuralRecordStorage::Authored(extent),
+        ..
+    } = &mut types[0].shape
+    else {
+        unreachable!()
+    };
+    extent.byte_size = 2;
+    assert_eq!(coverage(&types), Some(false));
 }
 
 #[test]

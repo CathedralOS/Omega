@@ -168,6 +168,13 @@ fn fixed_placements_cover_declared_bits_and_refuse_destination_overlap() {
             SOURCE.replace("entry_count: 4", "entry_count: 2"),
             "fragment source ranges",
         ),
+        (
+            SOURCE
+                .replace("channel: u5", "channel: u4")
+                .replace("27u5", "11u4")
+                .replace("source_lsb: 0, width: 5", "source_lsb: 0, width: 4"),
+            "shared byte view lacks complete readable bit coverage",
+        ),
     ];
     for (source, expected) in fixtures {
         let program = project::stage(

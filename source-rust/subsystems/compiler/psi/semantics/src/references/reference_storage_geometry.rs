@@ -542,7 +542,7 @@ where
         stored: Option<ScalarType>,
         captured_geometry_matches: bool,
     ) -> bool {
-        let Some(StructuralTypeShape::Reference { referent, .. }) =
+        let Some(StructuralTypeShape::Reference { referent, access }) =
             crate::structural_shape(self.types.clone(), reference)
         else {
             return false;
@@ -575,7 +575,21 @@ where
                 if byte_endpoint {
                     return true;
                 }
-                if !plain_storage(self.types.clone(), source, &mut Vec::new()) {
+                let shared_bytes = *access == terminal_psi::StructuralAccess::SharedBorrow
+                    && storage_scalars_satisfy(
+                        self.types.clone(),
+                        *referent,
+                        &mut Vec::new(),
+                        &is_byte_scalar,
+                    );
+                let readable = if shared_bytes {
+                    self.fragmented_record_bytes_are_initialized(source)
+                } else {
+                    None
+                };
+                if !readable
+                    .unwrap_or_else(|| plain_storage(self.types.clone(), source, &mut Vec::new()))
+                {
                     return false;
                 }
                 if let (Ok(source_layout), Ok(target_layout)) =
@@ -601,6 +615,91 @@ where
             }
             _ => false,
         }
+    }
+
+    /// A shared byte view can read a packed scalar even when its width is less
+    /// than one byte. Every bit in the selected record must have a readable owner.
+    pub(super) fn fragmented_record_bytes_are_initialized(
+        &mut self,
+        source: StructuralTypeId,
+    ) -> Option<bool> {
+        let ty = crate::structural_declaration(self.types.clone(), source)?;
+        let StructuralTypeShape::Record { fields, storage } = &ty.shape else {
+            return None;
+        };
+        let (size, selected) = match storage {
+            StructuralRecordStorage::TargetLayout(id) => {
+                let realization = self.records.realization(source, *id).ok()?;
+                (realization.storage.byte_size, Some(&realization.fields))
+            }
+            StructuralRecordStorage::Authored(record) => (record.byte_size, None),
+            _ => return None,
+        };
+        let recipe = |field: &'types StructuralFieldDeclaration| match selected {
+            Some(rows) => rows
+                .iter()
+                .find(|row| row.field == field.id)
+                .map(|row| &row.storage),
+            None => field.storage.as_ref(),
+        };
+        if !fields
+            .iter()
+            .any(|field| matches!(recipe(field), Some(AuthoredFieldStorage::Fragmented(_))))
+        {
+            return None;
+        }
+        let mut occupied = Vec::new();
+        for field in fields.iter().filter(|field| !field.relevance.is_erased()) {
+            let Some(storage) = recipe(field) else {
+                return Some(false);
+            };
+            if let AuthoredFieldStorage::Fragmented(fragments) = storage {
+                occupied.extend(
+                    fragments
+                        .fragments()
+                        .iter()
+                        .map(|fragment| fragment.destination_interval()),
+                );
+                continue;
+            }
+            if matches!(storage, AuthoredFieldStorage::Repeated { .. }) {
+                return Some(false);
+            }
+            let extent = if let Some(scalar) = field.field_type.scalar_type() {
+                if matches!(scalar, ScalarType::Callable(_))
+                    || matches!(scalar, ScalarType::Integer(integer) if integer.is_address())
+                {
+                    return Some(false);
+                }
+                crate::reference_storage_byte_width(storage.stored_scalar().unwrap_or(scalar))
+                    .map(u64::from)
+            } else {
+                field
+                    .field_type
+                    .as_structural()
+                    .and_then(|child| {
+                        crate::representation_element_layout(self.types.clone(), child)
+                    })
+                    .filter(|layout| layout.is_tightly_tiled())
+                    .map(|layout| layout.size)
+            };
+            let (Some(offset), Some(extent)) = (storage.byte_offset(), extent) else {
+                return Some(false);
+            };
+            if extent != 0 {
+                let start = u128::from(offset) * 8;
+                occupied.push((start, start + u128::from(extent) * 8));
+            }
+        }
+        occupied.sort_unstable();
+        let mut end = 0;
+        for (start, next) in occupied {
+            if start != end {
+                return Some(false);
+            }
+            end = next;
+        }
+        Some(end == u128::from(size) * 8)
     }
 
     fn scalar_source_representation_compatible(
