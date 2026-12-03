@@ -285,8 +285,11 @@ machine worker_ab<'s>(arg: PairRef<'s>) -> u8 reaches none terminates? {
         true -> Locks { first: a, second: b },
         _ -> Locks { first: b, second: c },
     };
-    take_pair(move selected)
+    let forwarded: Locks<'s> = forward_pair(move selected);
+    take_pair(move forwarded)
 }
+
+machine forward_pair<'s>(locks: Locks<'s>) -> Locks<'s> reaches none { move locks }
 
 machine take_pair<'s>(locks: Locks<'s>) -> u8 reaches none terminates? {
     acquire(locks.first);
