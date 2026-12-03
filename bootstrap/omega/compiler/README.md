@@ -131,10 +131,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,607,903 bytes with SHA-256
-`10cbe0058f0db458ccf63f656a4889407e4ba844ac5a31cf46b361e780a342c1`.
+The manifest materializes 1,610,530 bytes with SHA-256
+`b4326aac173c1c1f9d2d143686aebe8d83e919f9a0a12ffe90ff70bc923f9a40`.
 The manifest itself is 3,249 bytes, SHA-256
-`46c56b0e2e3921fc44df20b4526b44b4d1efcaf2ad8a7bb0b319e4f15511df08`;
+`1f58d6cf998ffcea1edcc18ebf90deb3d2acea77cf6e213d299b3dfb048c97d9`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -367,7 +367,10 @@ the borrow across a low zero word in a strict comparison.
 
 An integer value match evaluates its subject once and tries literal patterns
 in source order. Every arm and the fallback must produce the expected type.
-The math kernel uses this form to dispatch on term tags in
+Integer transition guards and value-match patterns use the same checked literal
+expression. A signed pattern retains the minus and operand spans. The subject
+carrier determines whether the value fits. The POSIX network provider uses
+negative error codes in transition arms. The math kernel dispatches on term tags in
 `term_subterm_count` and `whnf_focus_slot`.
 [Integer match regressions](../../../tests/bootstrap/independent/integer_matches.py)
 

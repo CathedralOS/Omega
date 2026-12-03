@@ -4278,20 +4278,10 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         }
     }
     machine retain_unary_expression_bounded(continuation: i32, stop: i32) {
-        self.unary_expressions[self.unary_expression_count].operator =
-            self.expression_prefix_operators[self.expression_prefix_count - 1];
-        self.unary_expressions[self.unary_expression_count].operator_start =
-            self.expression_prefix_operator_starts[self.expression_prefix_count - 1];
-        self.unary_expressions[self.unary_expression_count].operator_end =
-            self.expression_prefix_operator_ends[self.expression_prefix_count - 1];
-        self.unary_expressions[self.unary_expression_count].operand = self.expression_result;
-        self.expressions[self.expression_count].kind = OmegaExpressionKind::Unary;
-        self.expressions[self.expression_count].payload0 = self.unary_expression_count;
-        self.expressions[self.expression_count].payload1 = 0;
-        self.expressions[self.expression_count].payload2 = 0;
-        self.expressions[self.expression_count].payload3 = 0;
-        self.unary_expression_count = self.unary_expression_count + 1;
-        transition true { true -> finish_prefix_expression(continuation, stop) }
+        self.append_unary_expression(self.expression_prefix_operators[self.expression_prefix_count - 1],
+            self.expression_prefix_operator_starts[self.expression_prefix_count - 1],
+            self.expression_prefix_operator_ends[self.expression_prefix_count - 1]);
+        transition true { true -> resume_prefix_expression(continuation, stop) }
     }
     machine retain_borrow(continuation: i32, stop: i32, access: i32) {
         self.expressions[self.expression_count].kind = OmegaExpressionKind::Borrow;
@@ -4310,8 +4300,11 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         self.expression_result = self.expression_count;
         self.expression_result_start =
             self.expression_prefix_operator_starts[self.expression_prefix_count - 1];
-        self.expression_prefix_count = self.expression_prefix_count - 1;
         self.expression_count = self.expression_count + 1;
+        transition true { true -> resume_prefix_expression(continuation, stop) }
+    }
+    machine resume_prefix_expression(continuation: i32, stop: i32) {
+        self.expression_prefix_count = self.expression_prefix_count - 1;
         transition continuation {
             1 -> finish_cast_prefixes(stop)
             _ -> finish_framed_primary()
@@ -5422,7 +5415,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         transition self.reference_token(source) {
             OmegaTokenKind::Punctuation -> transition_arm_punctuation()
             OmegaTokenKind::Identifier -> transition_arm_identifier()
-            OmegaTokenKind::Integer -> transition_arm_integer()
+            OmegaTokenKind::Integer -> integer_pattern(OmegaIntegerPatternSite::Transition, OmegaPatternSign::UnsignedSpelling)
             OmegaTokenKind::Keyword -> transition_arm_keyword()
             _ -> incomplete_root()
         }
@@ -5430,6 +5423,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
 
     machine transition_arm_punctuation() {
         transition self.scan.punctuation {
+            OmegaPunctuationKind::Minus -> negative_pattern(OmegaIntegerPatternSite::Transition)
             OmegaPunctuationKind::Comma -> transition_separator_failure()
             OmegaPunctuationKind::RightBrace -> finish_transition_block()
             _ -> incomplete_root()
@@ -5448,12 +5442,57 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         }
     }
 
-    machine transition_arm_integer() {
-        transition (self.scan.numeric_empty_digits == 0) &&
-            (self.scan.numeric_has_suffix == 0) &&
-            (self.scan.numeric_has_exponent == 0) {
-            true -> retain_integer_transition_guard()
+
+    // Both value-match and transition rows retain the same literal or unary
+    // expression. Consume only the pattern tokens here; each row owns its arrow.
+    machine negative_pattern(site: OmegaIntegerPatternSite) {
+        let sign: OmegaPatternSign = OmegaPatternSign::Minus(self.scan.token_start, self.scan.token_end);
+        self.cursor = self.scan.next_cursor;
+        transition self.scan_significant_token(source) {
+            OmegaParserScanResult::Token -> negative_pattern_token(site, sign)
+            OmegaParserScanResult::End -> incomplete_at_end()
+            _ -> internal_failure()
+        }
+    }
+    machine negative_pattern_token(site: OmegaIntegerPatternSite, sign: OmegaPatternSign) {
+        transition self.scan.token_kind {
+            OmegaTokenKind::Integer -> integer_pattern(site, sign)
             _ -> incomplete_root()
+        }
+    }
+    machine integer_pattern(site: OmegaIntegerPatternSite, sign: OmegaPatternSign) {
+        transition (self.scan.numeric_empty_digits == 0) && (self.scan.numeric_has_suffix == 0) {
+            true -> pattern_space(site, sign)
+            _ -> incomplete_root()
+        }
+    }
+    machine pattern_space(site: OmegaIntegerPatternSite, sign: OmegaPatternSign) {
+        transition self.expression_count < 16384 {
+            true -> pattern_literal(site, sign)
+            _ -> resource_failure(OmegaParserResource::Expressions, 16384, self.expression_count + 1)
+        }
+    }
+    machine pattern_literal(site: OmegaIntegerPatternSite, sign: OmegaPatternSign) {
+        self.append_numeric_expression(OmegaExpressionKind::Integer);
+        transition sign {
+            OmegaPatternSign::Minus{start, end} -> pattern_prefix_space(site, start, end)
+            OmegaPatternSign::UnsignedSpelling -> pattern_ready(site)
+        }
+    }
+    machine pattern_prefix_space(site: OmegaIntegerPatternSite, start: i32, end: i32) {
+        transition self.expression_count < 16384 {
+            true -> signed_pattern(site, start, end)
+            _ -> resource_failure(OmegaParserResource::Expressions, 16384, self.expression_count + 1)
+        }
+    }
+    machine signed_pattern(site: OmegaIntegerPatternSite, start: i32, end: i32) {
+        self.append_unary_expression(OmegaUnaryOperatorKind::Negate, start, end);
+        transition true { true -> pattern_ready(site) }
+    }
+    machine pattern_ready(site: OmegaIntegerPatternSite) {
+        transition site {
+            OmegaIntegerPatternSite::Match -> retain_integer_match_pattern()
+            OmegaIntegerPatternSite::Transition -> retain_integer_transition_guard(self.expression_result_start)
         }
     }
 
@@ -5839,10 +5878,11 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         transition true { true -> after_transition_guard() }
     }
 
-    machine retain_integer_transition_guard() {
+    machine retain_integer_transition_guard(start: i32) {
+        self.transition_guard_expression = self.expression_result;
         self.transition_guard_kind = OmegaTransitionGuardKind::Integer;
         self.transition_guard_boolean = 0;
-        self.transition_guard_start = self.scan.token_start;
+        self.transition_guard_start = start;
         self.transition_guard_end = self.scan.token_end;
         self.transition_guard_path_member_count = 0;
         self.transition_guard_pattern_field_count = 0;
@@ -6137,37 +6177,36 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     machine match_true_guard() {
         transition self.scan.token_kind {
             OmegaTokenKind::Integer -> integer_match_subject()
+            OmegaTokenKind::Punctuation -> signed_match_subject()
             OmegaTokenKind::Keyword -> match_true_guard_kw()
             _ -> incomplete_root()
         }
     }
-
+    machine signed_match_subject() {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::Minus -> integer_match_subject()
+            _ -> incomplete_root()
+        }
+    }
     machine integer_match_subject() {
         self.match_frames[self.match_depth - 1].integer_subject = self.match_frames[self.match_depth - 1].subject;
-        transition true { true -> integer_match_pattern() }
+        transition true { true -> integer_match_next_pattern() }
     }
     machine integer_match_next_pattern() {
         transition self.scan.token_kind {
-            OmegaTokenKind::Integer -> integer_match_pattern()
+            OmegaTokenKind::Integer -> integer_pattern(OmegaIntegerPatternSite::Match, OmegaPatternSign::UnsignedSpelling)
+            OmegaTokenKind::Punctuation -> signed_match_pattern()
             OmegaTokenKind::Identifier -> match_false_guard_id()
             _ -> incomplete_root()
         }
     }
-    machine integer_match_pattern() {
-        transition (self.scan.numeric_empty_digits == 0) && (self.scan.numeric_has_exponent == 0) &&
-            (self.scan.numeric_has_suffix == 0) {
-            true -> bounded_integer_pattern()
+    machine signed_match_pattern() {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::Minus -> negative_pattern(OmegaIntegerPatternSite::Match)
             _ -> incomplete_root()
         }
     }
-    machine bounded_integer_pattern() {
-        transition self.expression_count < 16384 {
-            true -> retain_integer_pattern()
-            _ -> resource_failure(OmegaParserResource::Expressions, 16384, self.expression_count + 1)
-        }
-    }
-    machine retain_integer_pattern() {
-        self.append_numeric_expression(OmegaExpressionKind::Integer);
+    machine retain_integer_match_pattern() {
         self.match_frames[self.match_depth - 1].subject = self.expression_result;
         self.cursor = self.scan.next_cursor;
         transition true { true -> scan_semantic(169) }
@@ -13587,6 +13626,28 @@ machine OmegaParser::write_path_expression(
     self.expressions[self.expression_count].payload3 = name_member_count;
     self.expressions[self.expression_count].payload4 = 0;
     self.expressions[self.expression_count].payload5 = 0;
+}
+
+// A unary row always consumes one expression slot, so capacity for its
+// expression also bounds the number of unary shapes.
+machine OmegaParser::append_unary_expression(@mutable self, operator: OmegaUnaryOperatorKind,
+    start: i32, end: i32) {
+    self.unary_expressions[self.unary_expression_count].operator = operator;
+    self.unary_expressions[self.unary_expression_count].operator_start = start;
+    self.unary_expressions[self.unary_expression_count].operator_end = end;
+    self.unary_expressions[self.unary_expression_count].operand = self.expression_result;
+    self.expressions[self.expression_count].kind = OmegaExpressionKind::Unary;
+    self.expressions[self.expression_count].path_kind = OmegaPathExpressionKind::Name;
+    self.expressions[self.expression_count].payload0 = self.unary_expression_count;
+    self.expressions[self.expression_count].payload1 = 0;
+    self.expressions[self.expression_count].payload2 = 0;
+    self.expressions[self.expression_count].payload3 = 0;
+    self.expressions[self.expression_count].payload4 = 0;
+    self.expressions[self.expression_count].payload5 = 0;
+    self.unary_expression_count = self.unary_expression_count + 1;
+    self.expression_result = self.expression_count;
+    self.expression_result_start = start;
+    self.expression_count = self.expression_count + 1;
 }
 
 // Expression and pattern literals share the same source span and suffix.

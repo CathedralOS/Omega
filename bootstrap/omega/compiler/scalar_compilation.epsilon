@@ -2695,56 +2695,30 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine negate(row: OmegaUnaryExpressionSyntax) {
-        transition expected == 33 {
-            true -> signed_magnitude(row, self.parser.expressions[row.operand])
+        transition (expected == 33) || (omega_unsigned_width(expected) > 0) {
+            true -> negate_operand(row, self.parser.expressions[row.operand])
             _ -> constant()
         }
     }
-    machine signed_magnitude(row: OmegaUnaryExpressionSyntax, operand: OmegaExpressionSyntax) {
+    machine negate_operand(row: OmegaUnaryExpressionSyntax, operand: OmegaExpressionSyntax) {
         transition operand.kind {
-            OmegaExpressionKind::Integer -> magnitude(row.operator_start, operand)
-            _ -> unsupported(row.operator_start)
+            OmegaExpressionKind::Integer -> negated_literal()
+            _ -> other_negation(row.operator_start)
         }
     }
-    machine magnitude(start: i32, operand: OmegaExpressionSyntax) {
-        transition self.literal_carrier(source, operand) {
-            0 -> digits(start, operand.payload0, operand.payload1)
-            33 -> digits(start, operand.payload0, operand.payload2)
-            _ -> wrong_carrier(operand)
+    machine other_negation(start: i32) {
+        transition expected == 33 { true -> unsupported(start) _ -> constant() }
+    }
+    machine negated_literal() {
+        transition self.eval_const_expr(source, expression, expected) {
+            1 -> negated_value(self.const_eval_low, self.const_eval_high)
+            _ -> return 0
         }
     }
-    machine wrong_carrier(operand: OmegaExpressionSyntax) {
-        transition self.literal_carrier(source, operand) < 0 {
-            true -> unsupported(operand.payload0)
-            _ -> rejected(operand.payload0)
-        }
-    }
-    machine digits(start: i32, first: i32, end: i32) {
-        self.scan_scalar_literal(source, first, end, 32);
-        transition self.literal_status {
-            1 -> negate_word(start, self.literal_value)
-            2 -> unsupported(start)
-            _ -> literal_range(start)
-        }
-    }
-    machine negate_word(start: i32, magnitude: i32) {
-        // scan_scalar_literal returns the raw u32 pattern. 2^31 is the sole
-        // negative in-range pattern and already encodes the desired minimum.
-        transition magnitude == -2147483648 {
-            true -> retain(OmegaCheckedValueKind::NegativeI32Literal, magnitude)
-            _ -> negate_small(start, magnitude)
-        }
-    }
-    machine negate_small(start: i32, magnitude: i32) {
-        transition magnitude {
-            0 -> retain(OmegaCheckedValueKind::Literal, 0)
-            _ -> nonzero_magnitude(start, magnitude)
-        }
-    }
-    machine nonzero_magnitude(start: i32, magnitude: i32) {
-        transition magnitude > 0 {
-            true -> retain(OmegaCheckedValueKind::NegativeI32Literal, 0 - magnitude)
-            _ -> literal_range(start)
+    machine negated_value(low: i32, high: i32) {
+        transition high == -1 {
+            true -> retain(OmegaCheckedValueKind::NegativeI32Literal, low)
+            _ -> retain(OmegaCheckedValueKind::Literal, low)
         }
     }
     machine logical_not(row: OmegaUnaryExpressionSyntax) {
@@ -3766,21 +3740,17 @@ machine OmegaScalarCompiler::check_integer_guard(@mutable self, source: @[u8], i
         _ -> scan()
     }
     machine scan() {
-        self.scan_scalar_literal(source, row.guard_start, row.guard_end, kind);
-        transition self.literal_status {
+        transition self.eval_const_expr(source, row.guard_expression, kind) {
             1 -> checked()
-            5 -> checked()
-            3 -> rejected()
-            _ -> incomplete()
+            _ -> return 0
         }
     }
     machine checked() {
-        self.integer_guards[index].low = self.literal_value;
-        self.integer_guards[index].high = self.literal_high;
+        self.integer_guards[index].low = self.const_eval_low;
+        self.integer_guards[index].high = self.const_eval_high;
         return 1;
     }
     machine rejected() { self.record_reject(-1, 4, row.guard_start); return 0; }
-    machine incomplete() { self.record_incomplete(4, row.guard_start); return 0; }
 }
 
 // A literal true is an unconditional predicate with no evaluation effects.
@@ -5407,11 +5377,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
             self.expression_type(source, index, state_index, statement_offset, subject)) }
     }
     machine dynamic_type(index: i32, state_index: i32, first: i32, last: i32, subject: i32, kind: i32) {
-        transition kind {
-            1 -> dynamic_value(index, state_index, first, last, subject, kind)
-            8 -> dynamic_value(index, state_index, first, last, subject, kind)
-            32 -> dynamic_value(index, state_index, first, last, subject, kind)
-            64 -> dynamic_value(index, state_index, first, last, subject, kind)
+        transition (kind == 1) || (kind == 33) || (omega_unsigned_width(kind) > 0) {
+            true -> dynamic_value(index, state_index, first, last, subject, kind)
             _ -> dynamic_sum(index, state_index, first, last, kind)
         }
     }
@@ -5587,18 +5554,9 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
 
     machine arm_integer_literal(index: i32, state_index: i32, run_end: i32,
         arm: i32, selected: i32, row: OmegaTransitionStatementSyntax) {
-        let literal: i32 = self.scan_u8(source, row.guard_start, row.guard_end);
-        transition literal < 256 {
-            true -> arm_integer_compare(index, state_index, run_end, arm,
-                selected, row, literal)
-            _ -> arm_integer_failed(row, literal)
-        }
-    }
-
-    machine arm_integer_failed(row: OmegaTransitionStatementSyntax, literal: i32) {
-        transition literal == 256 {
-            true -> incomplete(4, row.guard_start)
-            _ -> reject(12, 4, row.guard_start)
+        transition self.eval_const_expr(source, row.guard_expression, 8) {
+            1 -> arm_integer_compare(index, state_index, run_end, arm, selected, row, self.const_eval_low)
+            _ -> return
         }
     }
 
@@ -9679,7 +9637,31 @@ machine OmegaScalarCompiler::eval_const_expr(
     machine negate(u: OmegaUnaryExpressionSyntax) {
         transition expected == 33 {
             true -> negate_operand(u, self.parser.expressions[u.operand])
+            _ -> unsigned_negation(u)
+        }
+    }
+    machine unsigned_negation(u: OmegaUnaryExpressionSyntax) {
+        transition omega_unsigned_width(expected) > 0 {
+            true -> unsigned_operand(u)
             _ -> rejected(-1, u.operator_start)
+        }
+    }
+    machine unsigned_operand(u: OmegaUnaryExpressionSyntax) {
+        transition self.parser.expressions[u.operand].kind {
+            OmegaExpressionKind::Integer -> unsigned_magnitude(u)
+            _ -> unsupported(u.operator_start)
+        }
+    }
+    machine unsigned_magnitude(u: OmegaUnaryExpressionSyntax) {
+        transition self.eval_const_expr(source, u.operand, expected) {
+            1 -> unsigned_range(u.operator_start)
+            _ -> return 0
+        }
+    }
+    machine unsigned_range(start: i32) {
+        transition (self.const_eval_low == 0) && (self.const_eval_high == 0) {
+            true -> done(0, 0)
+            _ -> rejected(12, start)
         }
     }
     machine negate_operand(u: OmegaUnaryExpressionSyntax, op: OmegaExpressionSyntax) {
