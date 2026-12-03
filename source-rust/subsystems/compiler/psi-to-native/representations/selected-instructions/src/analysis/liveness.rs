@@ -100,18 +100,11 @@ impl FunctionLiveness {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InstructionLiveness {
     pub position: LivenessPosition,
     pub instruction: SelectedInstructionId,
     pub operands: HandleSpan<OperandPosition>,
-    pub virtual_uses: Vec<VirtualRegisterId>,
-    pub virtual_defs: Vec<VirtualRegisterId>,
-    pub unit_uses: Vec<RegisterUnitId>,
-    pub unit_defs: Vec<RegisterUnitId>,
-    pub unit_clobbers: Vec<RegisterUnitId>,
-    pub unit_live_in: Vec<RegisterUnitId>,
-    pub unit_live_out: Vec<RegisterUnitId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

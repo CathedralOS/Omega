@@ -222,7 +222,10 @@ pub(crate) fn prepare_physical_body(
             || machine::stage_optimized_post_allocation_machine_plan(&allocation.program),
         )
         .map_err(OptimizedVerifiedPhysicalPipelineError::PostAllocationMachine)?;
-    let originals = match (target_operations, machine.replay, allocation.replay) {
+    // Release liveness, live ranges, legality, and register homes before frame planning.
+    let allocation_replay = allocation.replay;
+    drop(allocation.program);
+    let originals = match (target_operations, machine.replay, allocation_replay) {
         (Some(target_operations), Some(machine), Some(allocation)) => {
             Some(PhysicalPlanningOriginals {
                 target_operations,
