@@ -98,7 +98,7 @@ are kept there to be ported as Psi-to-Psi passes.
 The [optimization contract](../../../../wiki/spec/build/optimizations.md#exact-selection)
 requires each optimization to have one phase owner. It leaves the list of
 phases to this compiler. That list is `OptimizationExecutionPhase` in
-[`optimization-selections`](../foundation/optimization-selections/src/lib.rs). The
+[`optimization-selections`](../foundation/optimization-selections/optimization_selections.rs). The
 table shows each phase's catalog entry count and the native stages that name the
 phase, measured on `baa76c5b222e` (after archiving Stage 03), with the two
 `SelectedLowering` entries added since.

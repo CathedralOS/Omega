@@ -5,6 +5,9 @@ license.workspace = true
 version.workspace = true
 
 
+[lib]
+path = "filesystem.rs"
+
 [dependencies]
 sha2 = "0.10.9"
 cap-fs-ext = "4.0.3"

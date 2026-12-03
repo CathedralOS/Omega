@@ -225,7 +225,7 @@ Unit tests of the prover: 44 `#[test]` (grep count). Groups: `exact_fact_index` 
 
 **Cases by shape.** Same evaluator list above. Mixed signed/unsigned integer facts return `Varying` (178).
 
-**Same job elsewhere.** grep `PsiOptimization::SparseConditionalConstantPropagation` over `source-rust`: 4 hits: `foundation/optimization-selections/src/lib.rs:347`, `psi-to-native/.../abstract_optimization/rules.rs:225`, `publication/optimization.rs:28`, `tests/optimization.rs:40`. The native side hit is a separate stage-03 rule (suspected same optimization name; not read).
+**Same job elsewhere.** grep `PsiOptimization::SparseConditionalConstantPropagation` over `source-rust`: 4 hits: `foundation/optimization-selections/optimization_selections.rs:347`, `psi-to-native/.../abstract_optimization/rules.rs:225`, `publication/optimization.rs:28`, `tests/optimization.rs:40`. The native side hit is a separate stage-03 rule (suspected same optimization name; not read).
 
 **Stated limits.** "Only a pure comparison or negation can infer a new Boolean" (254). `closure.module.machines` only: "Only the executable closure is transformed" (module header 2).
 

@@ -66,10 +66,10 @@ Order below: foundation crates (arena, bignum, bounded-process, diagnostics, fil
 ### source-rust/foundation/arena/tests/handle_spans.rs (35 lines; read in full)
 Four tests on `HandleSpan::extend_contiguous` and `push_contiguous`: adjacency, gap refusal, generation refusal, count overflow. Panic messages are matched by text ("handle span push must be contiguous").
 
-### source-rust/foundation/bignum/src/float_bits.rs (25 lines; read in full)
+### source-rust/foundation/bignum/float_bits.rs (25 lines; read in full)
 `binary32_from_bits` and `binary32_to_bits` move binary32 bits through `f64` and keep NaN sign and payload (3-25). `binary32_to_bits` forces payload `0x400000` when the payload bits come out zero (21-23). Callers: not grepped. `float_bits` is not declared in `lib.rs` (I saw no `mod float_bits` in lines 1-1294); inferred that `Cargo.toml` or an out-of-file path wires it. Open.
 
-### source-rust/foundation/bignum/src/lib.rs (1,708 lines; read 1-1294, not read 1295-1708)
+### source-rust/foundation/bignum/bignum.rs (1,708 lines; read 1-1294, not read 1295-1708)
 
 1. Purpose. Exact `BigInt`, `BigRational`, `ExactFloat` over little-endian `u64` limbs (3-9).
 2. Shape. `BigInt{negative, magnitude}` (23). `from_canonical_words` (45) refuses a trailing zero limb or a negative zero. Arithmetic: `add` (267), `sub` (290), `mul` (294, schoolbook `mul_magnitudes` 1158), `div_rem` (305, powers of two go through `div_rem_power_of_two` 346; otherwise `div_rem_magnitudes` 1193, a bit-at-a-time long division, 1212-1225), `gcd` (379, Euclid with power-of-two shortcuts), `shl_bits` (62), `shr_bits` (182, arithmetic shift with floor correction), `bitwise` (213, two's complement words). `BigRational{numerator, denominator, negative_zero}` (558) with `to_ieee_bits` (731) and rounding via `rounded_scaled_quotient` (1066). `ExactFloat` enum `Finite/Infinity/NaN` (824), with `add_with_rounding` (854) deciding the sign of an exact zero (868-873).
@@ -140,10 +140,10 @@ Purpose: Windows Job Object containment. `create_job` and `create_completion_por
 7. Stated limits. "overwritten destinations are not restored" (file_publication.rs:8-9). Non-unix `install_staged` removes the destination, then renames (103-111), so it is not atomic.
 8. Fail-open. `same_capability_file_identity` returns false on a third platform (record_file.rs:345-348, fail-closed). `TryLockError::WouldBlock` returns `Ok(None)` (lock.rs:57), which is the contention signal. `stage_exact_bytes` falls back to the name `"omega-output"` for a non-UTF-8 file name (file_publication.rs:35-38), so two such outputs in one directory would share a stage name (inferred, open).
 
-### source-rust/foundation/record-storage/derive/src/lib.rs (168 lines; read in full)
+### source-rust/foundation/record-storage/derive/derive.rs (168 lines; read in full)
 `#[proc_macro_derive(Record, attributes(record))]` (32). Struct fields serialize in declaration order; enums write a positional `u32` tag (138, 143). `#[record(skip)]` fields are rebuilt from `Default` (89-91). `#[record(write_scope = path)]` wraps the writes (158-161). Every type parameter gets a `Record` bound (116-122). A `union` is refused (151-155). Unknown tag on read is an error: "unknown <Type> variant" (148). Variant identity is positional, so reordering enum variants changes the bytes (read, inferred consequence).
 
-### source-rust/foundation/record-storage/src/lib.rs (1,034 lines; read 1-700, not read 701-1034) and values.rs (591; read in full)
+### source-rust/foundation/record-storage/record_storage.rs (1,034 lines; read 1-700, not read 701-1034) and values.rs (591; read in full)
 1. Purpose. Bounded binary records. `Record` trait (37), `RecordWriter` (175), `RecordReader` (384), `RecordLimits` (139, defaults 64 MiB bytes, 512 MiB allocation, 4 Mi elements, depth 128, 146-155).
 2. Shape. `encode` (49), `decode` (55), `decode_with_budget` (61), `encode_beside` (83) and `decode_beside` (126) for one externally supplied `Arc`, `encode_with` (115). `Renumbering` (201): writer-side map from minted interner numbers to canonical numbers; `renumbered` (283) refuses a slot the map does not cover. Reader: `begin_shared` / `finish_shared` / `shared` (485-526) require shared objects in publication order; `remap_generations`, `define_generation`, `generation` (528-607).
 3. How it decides. Limits are charged before allocation (`sequence` 440-455, `allocate` 432). Shared `Arc` values are keyed by `(TypeId, pointer, length)` in a `HashMap` on write (346-371). A second value of the externally supplied type is refused (355-360). `values.rs` writes `HashMap`/`HashSet` ordered by each key's encoded bytes (403-416, 418-462) and `BTreeMap`/`BTreeSet` in key order unless renumbering is active (337-394). Decoding a map or set refuses duplicates (361-362, 388-390, 435-437, 456-458). `bool` accepts only 0 or 1 (58-62).
@@ -264,11 +264,11 @@ Skimmed: none.
 Not read (3,179 lines):
 - `source-rust/foundation/arena/src/paged.rs` lines 2201-3073 (873)
 - `source-rust/foundation/arena/src/rooted.rs` lines 1001-1385 (385)
-- `source-rust/foundation/bignum/src/lib.rs` lines 1295-1708 (414)
+- `source-rust/foundation/bignum/bignum.rs` lines 1295-1708 (414)
 - `source-rust/foundation/bounded-process/src/bounded_process_tests.rs` 1-178 (178)
 - `source-rust/foundation/bounded-process/src/process_child/tests.rs` 1-273 (273)
 - `source-rust/foundation/bounded-process/src/process_child/windows/tests/lifecycle.rs` (37), `resource_limits.rs` (113), `support.rs` (72), `worker.rs` (107)
-- `source-rust/foundation/record-storage/src/lib.rs` lines 701-1034 (334)
+- `source-rust/foundation/record-storage/record_storage.rs` lines 701-1034 (334)
 - `source-rust/subsystems/compiler/build/evaluation/accounting/tests/accounts.rs` (243) and `cached_usage.rs` (150)
 
 ## Five things a maintainer most needs to know about this unit
@@ -279,7 +279,7 @@ Not read (3,179 lines):
 5. Accounting is two-level (sponsor and invocation, locked in that order) and refuses atomically (invocation.rs:73-93, 105-123). The usage schema and measurement markers are hard-coded constants (usage.rs:99-110, 114); `release_storage` guards underflow only with `debug_assert!` (invocation.rs:255).
 
 ## What you are unsure about
-- Whether `bignum/src/float_bits.rs` is compiled into the crate: no `mod float_bits` appears in lib.rs lines 1-1294, and I did not read `Cargo.toml`.
+- Whether `bignum/float_bits.rs` is compiled into the crate: no `mod float_bits` appears in lib.rs lines 1-1294, and I did not read `Cargo.toml`.
 - Which of `ToolCommandChild`, `capture_bounded_child` the two external files (`channel_windows.rs`, `tools/xtask/src/execution.rs`) use; the grep that found them ran against the main checkout, not the worktree.
 - Whether the always-true `PartialEq` on the two interners is relied on by any derived equality (not traced).
 - Whether sponsor-level `charge_build_log_bytes` / `charge_filesystem_operation_attempt` (accounting.rs:148, 165) have callers (not grepped).
