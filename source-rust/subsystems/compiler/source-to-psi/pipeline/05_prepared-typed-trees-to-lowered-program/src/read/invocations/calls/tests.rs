@@ -259,6 +259,7 @@ fn saved_subject_reads_keep_loan_provenance_without_replaying_selectors() {
         &captures,
         |_| false,
         |_| false,
+        |_| false,
         |_, _| None,
     )
     .unwrap_err();
@@ -274,6 +275,7 @@ fn saved_subject_reads_keep_loan_provenance_without_replaying_selectors() {
             &captures,
             |_| false,
             |_| false,
+            |_| false,
             |_, _| None
         )
         .is_ok()
@@ -285,6 +287,7 @@ fn saved_subject_reads_keep_loan_provenance_without_replaying_selectors() {
             &captures,
             |_| false,
             |_| false,
+            |_| false,
             |_, _| None
         )
         .is_ok()
@@ -293,6 +296,7 @@ fn saved_subject_reads_keep_loan_provenance_without_replaying_selectors() {
         id,
         &[borrow(slot(0)), payload(foreign)],
         &captures,
+        |_| false,
         |_| false,
         |_| false,
         |_, _| None,
@@ -306,6 +310,7 @@ fn saved_subject_reads_keep_loan_provenance_without_replaying_selectors() {
             &captures,
             |_| false,
             |_| false,
+            |_| false,
             |_, _| None
         )
         .is_err()
@@ -315,6 +320,7 @@ fn saved_subject_reads_keep_loan_provenance_without_replaying_selectors() {
             id,
             &[borrow(slot(2)), payload(capture)],
             &[(capture, saved(capture))],
+            |_| false,
             |_| false,
             |_| false,
             |_, _| None
@@ -363,18 +369,24 @@ fn lent_storage_is_judged_by_field_path_and_access() {
         },
         source,
     };
-    let check = |arguments: &[Expression], shared: bool| {
+    let check_with_copy = |arguments: &[Expression], shared: bool, copyable: bool| {
         lent_storage_is_untouched(
             id,
             arguments,
             &[],
             |_| false,
+            |argument| copyable && argument.result == Some(record),
             |_| shared,
             |_, field| StructuralFieldId::new(u64::try_from(field).ok()? + 1),
         )
     };
+    let check = |arguments: &[Expression], shared| check_with_copy(arguments, shared, false);
     let mutable = || borrow(ReferenceAccess::Mutable, field(1, record));
     let shared = || borrow(ReferenceAccess::Shared, field(1, record));
+    // The first owned field is already copied when the second argument
+    // borrows its backing. Reversing them reads through a live exclusive loan.
+    assert!(check_with_copy(&[field(1, record), mutable()], false, true).is_ok());
+    assert!(check_with_copy(&[mutable(), field(1, record)], false, true).is_err());
     // `f(fs.fd, @mutable fs.buffer)`: distinct fields.
     assert!(check(&[field(0, scalar), mutable()], false).is_ok());
     // `f(fs.buffer.length, @mutable fs.buffer)`: inside the mutable loan.

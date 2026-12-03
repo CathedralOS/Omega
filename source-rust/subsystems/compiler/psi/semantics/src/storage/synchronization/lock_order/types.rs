@@ -135,6 +135,50 @@ pub(in crate::storage::synchronization) enum ProtocolEvent<R = LockSubject> {
     MayResetSignal { subject: R },
 }
 
+impl<R> ProtocolEvent<R> {
+    /// A worker's wait depends on its signal and on every lock held at that wait.
+    pub(super) fn bind<S>(&self, resolve: impl Fn(&R) -> Option<S>) -> Option<ProtocolEvent<S>> {
+        Some(match self {
+            Self::AcquireLock {
+                subject,
+                while_value,
+                machine,
+                operation,
+            } => ProtocolEvent::AcquireLock {
+                subject: resolve(subject)?,
+                while_value: *while_value,
+                machine: *machine,
+                operation: *operation,
+            },
+            Self::WaitSignal {
+                subject,
+                while_value,
+                held_locks,
+                machine,
+                operation,
+            } => ProtocolEvent::WaitSignal {
+                subject: resolve(subject)?,
+                while_value: *while_value,
+                held_locks: held_locks.iter().map(resolve).collect::<Option<Vec<_>>>()?,
+                machine: *machine,
+                operation: *operation,
+            },
+            Self::WriteSignal {
+                subject,
+                value,
+                guaranteed,
+            } => ProtocolEvent::WriteSignal {
+                subject: resolve(subject)?,
+                value: *value,
+                guaranteed: *guaranteed,
+            },
+            Self::MayResetSignal { subject } => ProtocolEvent::MayResetSignal {
+                subject: resolve(subject)?,
+            },
+        })
+    }
+}
+
 /// Returned owned guard whose cleanup releases one or more formal locks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::storage::synchronization) struct ReturnedGuardLock {
@@ -172,6 +216,8 @@ pub struct LockOrderSummary {
     pub(in crate::storage::synchronization) returned_guard: Option<ReturnedGuardLock>,
     /// Ordered read-only signal waits and literal atomic signal publications.
     pub(in crate::storage::synchronization) protocol_events: Vec<ProtocolEvent<LockSubject>>,
+    /// A helper used a lock or signal whose identity could not be established at the call.
+    pub(in crate::storage::synchronization) unresolved_binding: Option<PrivateWaitFailure>,
     /// First unresolved call encountered while a lock may be held.
     pub unknown_while_holding: Option<(MachineId, OperationId)>,
     /// First unresolved runtime callback encountered anywhere in this machine
@@ -182,7 +228,8 @@ pub struct LockOrderSummary {
 impl LockOrderSummary {
     /// Whether this summary acquires, waits on, or constrains any formal lock or signal.
     pub fn has_lock_behavior(&self) -> bool {
-        !self.acquires.is_empty()
+        self.unresolved_binding.is_some()
+            || !self.acquires.is_empty()
             || !self.holds_on_return.is_empty()
             || !self.constraints.is_empty()
             || !self.held_while_unmasked.is_empty()

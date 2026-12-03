@@ -1,0 +1,12 @@
+use input.omg;
+use {omega}/language/core/process_exit.omg;
+
+public machine entry_start() -> u8 reaches |process_exit|::ProcessExit {
+    let mutable packet: |input|::ConstructionInput;
+    packet.rows[6463] = 73;
+    packet.bytes[131071] = 42;
+    match |input|::row_word(@packet, 6463) == 73 {
+        true -> packet.bytes[131071],
+        _ -> 7
+    }
+}

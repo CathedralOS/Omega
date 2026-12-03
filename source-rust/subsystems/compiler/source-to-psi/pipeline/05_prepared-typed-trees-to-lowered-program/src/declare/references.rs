@@ -110,6 +110,10 @@ impl Extend<SymbolHandle> for Recorder {
 }
 
 impl TypedReferences for Recorder {
+    // The copy records its template for declaration identity. Its calls and
+    // callable selections are visited separately and still count as uses.
+    fn specialization_origin(&mut self, _: SymbolHandle) {}
+
     fn declaration(&mut self, symbol: SymbolHandle) -> bool {
         self.current = Some(symbol);
         true

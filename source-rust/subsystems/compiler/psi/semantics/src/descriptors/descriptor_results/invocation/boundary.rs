@@ -97,6 +97,25 @@ pub fn boundary_call_write_effect(
     machine: &TerminalMachine,
     operation: &Operation,
 ) -> ProviderWriteEffect {
+    boundary_call_write_effect_for_row(module, machine, operation, true)
+}
+
+/// Same classification as [`boundary_call_write_effect`], but allows
+/// `RowPurpose::WriteFrame` to pass `allow_checked_provider = false`.
+///
+/// Stage 05 (`publish_write_frames`) and Stage 06 (`validate_write_frames`)
+/// derive and check `published_writes` before `external_providers::publish`
+/// and `static_contracts::publish` populate `module.interfaces.external_providers`
+/// and `module.interfaces.provider_candidates`. Skipping `selected_checked_provider_body`
+/// for write-frame rows keeps wire-decode `validate_write_frames` identical to
+/// Stage 05/06 while `RowPurpose::Analysis(_)` retains `CheckedProvider` for
+/// post-discharge descriptor replay.
+pub(crate) fn boundary_call_write_effect_for_row(
+    module: &TerminalModule,
+    machine: &TerminalMachine,
+    operation: &Operation,
+    allow_checked_provider: bool,
+) -> ProviderWriteEffect {
     use semantic_vocabulary::dependency_reach::UnsafeAtom::{
         BorrowMutabilityUpgrade, RawMemoryWrite,
     };
@@ -358,7 +377,9 @@ pub fn boundary_call_write_effect(
             );
     if inputs_read_only {
         ProviderWriteEffect::None
-    } else if let Some(callee) = selected_checked_provider_body(module, declaration) {
+    } else if allow_checked_provider
+        && let Some(callee) = selected_checked_provider_body(module, declaration)
+    {
         ProviderWriteEffect::CheckedProvider(callee)
     } else {
         ProviderWriteEffect::Opaque

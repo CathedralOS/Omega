@@ -851,3 +851,56 @@ pub(super) fn captured_index_term(
     }
     Ok(Some(ScalarTerm::value(value, row.scalar_type)))
 }
+
+/// Build `left == right` over the exact SSA values evaluated at the current
+/// operation's prestate. Unlike `captured_index_term`, this is evaluated at
+/// the point that directly uses `left` and `right`, so values defined in a
+/// cycle remain usable when their equality holds at that cut.
+pub(super) fn equal_index_proposition(
+    tables: &MachineTables,
+    left: terminal_semantics::plain_affine::IndexSelector,
+    right: terminal_semantics::plain_affine::IndexSelector,
+) -> Option<Proposition> {
+    use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue};
+    use terminal_semantics::plain_affine::IndexSelector;
+    let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is a supported carrier");
+    let fixed_term = |ty: IntegerType, index: u64| {
+        let value = match ty.sign() {
+            IntegerSign::Unsigned => IntegerValue::Unsigned(u128::from(index)),
+            IntegerSign::Signed => IntegerValue::Signed(i128::from(index)),
+        };
+        ScalarTerm::integer(ty, value).ok()
+    };
+    let runtime_term = |value: ValueId| {
+        let row = tables.values.get(value)?;
+        if row.rigid.is_some() {
+            return None;
+        }
+        let ScalarType::Integer(ty) = row.scalar_type else {
+            return None;
+        };
+        Some((ty, ScalarTerm::value(value, row.scalar_type)))
+    };
+    let (a, b) = match (left, right) {
+        (IndexSelector::Fixed(a), IndexSelector::Fixed(b)) => {
+            (fixed_term(u64_ty, a)?, fixed_term(u64_ty, b)?)
+        }
+        (IndexSelector::Runtime(v), IndexSelector::Fixed(k)) => {
+            let (ty, a) = runtime_term(v)?;
+            (a, fixed_term(ty, k)?)
+        }
+        (IndexSelector::Fixed(k), IndexSelector::Runtime(v)) => {
+            let (ty, b) = runtime_term(v)?;
+            (fixed_term(ty, k)?, b)
+        }
+        (IndexSelector::Runtime(l), IndexSelector::Runtime(r)) => {
+            let (lty, a) = runtime_term(l)?;
+            let (rty, b) = runtime_term(r)?;
+            if lty != rty {
+                return None;
+            }
+            (a, b)
+        }
+    };
+    Some(Proposition::Equal(a, b))
+}

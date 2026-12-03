@@ -20,6 +20,7 @@ impl MaskState {
 
 #[derive(Clone)]
 pub(super) struct PreparedWorker {
+    pub(super) preparation: (MachineId, OperationId),
     pub(super) entry_machine: MachineId,
     pub(super) arguments: Vec<Option<LockBinding>>,
     pub(super) initial_stores: Vec<(LockResource, Scalar)>,
@@ -239,6 +240,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         let mut exit_stores: Option<Vec<(LockResource, Scalar)>> = None;
         let mut exit_mask: Option<MaskState> = None;
         let mut unknown_while_holding: Option<(MachineId, OperationId)> = None;
+        let mut unresolved_binding = None;
         let mut unknown_call: Option<(MachineId, OperationId)> = None;
         let mut prepared_workers: Vec<PreparedWorker> = Vec::new();
         let mut returned_place: Option<LockBinding> = None;
@@ -281,6 +283,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         &mut events,
                         &mut unknown_while_holding,
                         &mut unknown_call,
+                        &mut unresolved_binding,
                         &mut prepared_workers,
                     );
                     if may_have_crashed {
@@ -315,7 +318,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                 let mut arm_stores = def_stores.clone();
                                 let mut arm_mask = mask;
                                 let prev_len = events.len();
-                                apply_callee_summary(
+                                if let Err(failure) = apply_callee_summary(
                                     &callee.summary,
                                     call.structural_arguments,
                                     &places,
@@ -329,7 +332,9 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                     &mut all_constraints,
                                     &mut all_unmasked,
                                     &mut events,
-                                );
+                                ) {
+                                    unresolved_binding.get_or_insert(failure);
+                                }
                                 // Indirect call targets are conditional, so never promote
                                 // their WriteSignal events to unconditional enablers, while
                                 // preserving them as may-writes for reset detection.
@@ -826,6 +831,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 protocol_events: formal_protocol_events,
                 unknown_while_holding,
                 unknown_call,
+                unresolved_binding,
             },
             all_constraints,
             prepared_workers,
@@ -849,6 +855,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         events: &mut Vec<ProtocolEvent<LockResource>>,
         unknown_while_holding: &mut Option<(MachineId, OperationId)>,
         unknown_call: &mut Option<(MachineId, OperationId)>,
+        unresolved_binding: &mut Option<PrivateWaitFailure>,
         prepared_workers: &mut Vec<PreparedWorker>,
     ) {
         if let TargetMachineCallable::Boundary(slot) = call.callee {
@@ -860,6 +867,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     .map(|arg| capture_argument_binding(places, arg))
                     .collect();
                 prepared_workers.push(PreparedWorker {
+                    preparation: (machine.id, op.id),
                     entry_machine: worker_entry,
                     arguments,
                     initial_stores: def_stores.clone(),
@@ -890,7 +898,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         match resolved {
             Some(SelectedCall::Local(callee_id)) => {
                 if let Some(callee) = self.summarize_machine(callee_id, *mask) {
-                    apply_callee_summary(
+                    if let Err(failure) = apply_callee_summary(
                         &callee.summary,
                         call.structural_arguments,
                         places,
@@ -904,7 +912,9 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         all_constraints,
                         all_unmasked,
                         events,
-                    );
+                    ) {
+                        unresolved_binding.get_or_insert(failure);
+                    }
                     if callee.summary.unknown_call.is_some() {
                         unknown_call.get_or_insert((machine.id, op.id));
                     }
@@ -940,6 +950,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                 }
                             }
                             prepared_workers.push(PreparedWorker {
+                                preparation: worker.preparation,
                                 entry_machine: worker.entry_machine,
                                 arguments: remapped,
                                 initial_stores: remapped_stores,
@@ -963,7 +974,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         }],
                         ..LockOrderSummary::default()
                     };
-                    apply_callee_summary(
+                    if let Err(failure) = apply_callee_summary(
                         &summary,
                         call.structural_arguments,
                         places,
@@ -977,7 +988,9 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         all_constraints,
                         all_unmasked,
                         events,
-                    );
+                    ) {
+                        unresolved_binding.get_or_insert(failure);
+                    }
                 } else if let Some((subject, while_value)) = signal_wait(&wait) {
                     let summary = LockOrderSummary {
                         protocol_events: vec![ProtocolEvent::WaitSignal {
@@ -989,7 +1002,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         }],
                         ..LockOrderSummary::default()
                     };
-                    apply_callee_summary(
+                    if let Err(failure) = apply_callee_summary(
                         &summary,
                         call.structural_arguments,
                         places,
@@ -1003,12 +1016,14 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         all_constraints,
                         all_unmasked,
                         events,
-                    );
+                    ) {
+                        unresolved_binding.get_or_insert(failure);
+                    }
                 }
             }
             Some(SelectedCall::ImportedLockOrder(summary))
             | Some(SelectedCall::ImportedEffects(_, Some(summary))) => {
-                apply_callee_summary(
+                if let Err(failure) = apply_callee_summary(
                     &summary,
                     call.structural_arguments,
                     places,
@@ -1022,7 +1037,9 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     all_constraints,
                     all_unmasked,
                     events,
-                );
+                ) {
+                    unresolved_binding.get_or_insert(failure);
+                }
                 if summary.unknown_call.is_some() {
                     unknown_call.get_or_insert((machine.id, op.id));
                 }

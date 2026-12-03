@@ -54,7 +54,7 @@ ArmReadAsm satisfies SelectedReadAsm {
 
 machine main() crashes? Trap {
     transition { _ -> evaluate(SelectedReadAsm::read_asm()) }
-    machine evaluate(val: u64) requires val <= 96u64 {
+    machine evaluate(val: u64) crashes? Trap requires val <= 96u64 {
         let diff: u64 = 96u64 - val;
         transition diff == 60u64 {
             true -> done(),

@@ -476,7 +476,17 @@ fn graph_refusal(
 
 use terminal_semantics::plain_affine::IndexSelector;
 
-type IndexProof<'p> = dyn FnMut(ProgramPoint, IndexSelector, IndexSelector) -> Checked<bool> + 'p;
+/// Logical relation over array index selectors proved by the kernel at a cut.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum IndexRelation {
+    /// Two captured index selectors denote distinct elements across points.
+    Distinct,
+    /// Two index selectors evaluate to the same element at this prestate.
+    Equal,
+}
+
+type IndexProof<'p> =
+    dyn FnMut(ProgramPoint, IndexRelation, IndexSelector, IndexSelector) -> Checked<bool> + 'p;
 
 impl<'a> super::Storage<'a> {
     fn proved_distinct_elements(
@@ -492,7 +502,12 @@ impl<'a> super::Storage<'a> {
         let Some((left, right)) = a.competing_indices(b) else {
             return Ok(false);
         };
-        prove(self.block_point(at.0, at.1 as usize)?, left, right)
+        prove(
+            self.block_point(at.0, at.1 as usize)?,
+            IndexRelation::Distinct,
+            left,
+            right,
+        )
     }
 
     /// The verdict on every `Loan` row, and each conflict found. A loan
@@ -508,9 +523,13 @@ impl<'a> super::Storage<'a> {
         tables: &MachineTables,
         borrow_ends: Option<&[(EdgeId, PlaceId)]>,
     ) -> Checked<(Vec<(ObligationId, Checked<()>)>, Vec<ConflictingLoan>)> {
-        self.loans_with_index_proof(references, analyses, tables, borrow_ends, &mut |_, _, _| {
-            Ok(false)
-        })
+        self.loans_with_index_proof(
+            references,
+            analyses,
+            tables,
+            borrow_ends,
+            &mut |_, _, _, _| Ok(false),
+        )
     }
 
     pub(crate) fn loans_with_index_proof(
@@ -519,7 +538,7 @@ impl<'a> super::Storage<'a> {
         analyses: &terminal_semantics::ModuleAnalyses<'_>,
         tables: &MachineTables,
         borrow_ends: Option<&[(EdgeId, PlaceId)]>,
-        prove_distinct: &mut IndexProof<'_>,
+        prove_index: &mut IndexProof<'_>,
     ) -> Checked<(Vec<(ObligationId, Checked<()>)>, Vec<ConflictingLoan>)> {
         let module = analyses.module();
         self.reference_results(references, module)?;
@@ -527,7 +546,7 @@ impl<'a> super::Storage<'a> {
             loans: mut formed,
             header_ends,
             flow,
-        } = self.formed(references, analyses, tables, borrow_ends)?;
+        } = self.formed(references, analyses, tables, borrow_ends, prove_index)?;
         let addresses =
             terminal_semantics::plain_affine::borrowed_address_liveness(self.lowered, self.types)
                 .map_err(|error| match error {
@@ -619,7 +638,13 @@ impl<'a> super::Storage<'a> {
         let active_loans = ActiveLoanIndex::build(&formed, tables.obligations.len());
         self.parents(references, module, &mut formed, &active_loans)?;
         self.successor_borrows(references, &formed, &active_loans)?;
-        self.reference_completions(references, module, &formed, flow.as_ref())?;
+        self.reference_completions(
+            references,
+            module,
+            &formed,
+            active_loans.by_obligation(),
+            flow.as_ref(),
+        )?;
         let escaped_callables =
             self.retain_projected_callables(module, &mut formed, &active_loans)?;
         self.retain_ancestors(&mut formed)?;
@@ -677,7 +702,7 @@ impl<'a> super::Storage<'a> {
                     &cleanup_cohorts,
                     &mut prepared,
                     &mut events,
-                    prove_distinct,
+                    prove_index,
                 )?
                 .or_else(|| {
                     escaped_callables
@@ -733,7 +758,7 @@ impl<'a> super::Storage<'a> {
                             &loan.lineage,
                             &earlier.lineage,
                             loan.at,
-                            prove_distinct,
+                            prove_index,
                         )? {
                             continue;
                         }

@@ -1,3 +1,4 @@
+use {omega}/language/core/nat.omg;
 use model/kriging/kriging.omg;
 use {omega}/language/core/float_operations.omg;
 use {omega}/language/core/process_authority.omg;
@@ -6,59 +7,63 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 public data Raw { values: [f64; 45]; count: u64; }
 // Finite decimal syntax; no NaN/infinity spellings or exponents. The byte and
 // digit caps bound execution even on an unterminated hostile stream.
-public machine read(raw: @mutable Raw) -> bool reaches |process_authority|::StandardInput invokes |console|::Console blocks? crashes? Trap {
-    transition { _ -> next(raw, 0, 0.0, 1.0, false, false, false, 0, 0) }
-    machine next(raw: @mutable Raw, bytes: u64, accumulator: f64, scale: f64, negative: bool, active: bool, fraction: bool, digits: u64, decimals: u64) -> bool {
-        transition bytes < 2048 { true -> receive(raw, bytes, accumulator, scale, negative, active, fraction, digits, decimals), false -> bad() }
+public machine read(raw: @mutable Raw) -> bool reaches |process_authority|::StandardInput invokes |console|::Console blocks? terminates? {
+    transition { _ -> blocks? next(raw, 0, 0.0, 1.0, false, false, false, 0, 0) }
+    machine next(raw: @mutable Raw, bytes: u64, accumulator: f64, scale: f64, negative: bool, active: bool, fraction: bool, digits: u64, decimals: u64) -> bool blocks? terminates? {
+        transition bytes < 2048 { true -> blocks? receive(raw, bytes, accumulator, scale, negative, active, fraction, digits, decimals), false -> bad() }
     }
-    machine receive(raw: @mutable Raw, bytes: u64, accumulator: f64, scale: f64, negative: bool, active: bool, fraction: bool, digits: u64, decimals: u64) -> bool blocks? {
+    machine receive(raw: @mutable Raw, bytes: u64, accumulator: f64, scale: f64, negative: bool, active: bool, fraction: bool, digits: u64, decimals: u64) -> bool requires bytes < 2048 blocks? terminates? {
         let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
             |console|::ByteRead::Eof -> finish(raw, accumulator, scale, negative, active, digits),
-            |console|::ByteRead::Byte { value } -> classify(raw, bytes, accumulator, scale, negative, active, fraction, digits, decimals, value),
+            |console|::ByteRead::Byte { value } -> blocks? classify(raw, bytes, accumulator, scale, negative, active, fraction, digits, decimals, value),
             _ -> bad()
         }
     }
-    machine classify(raw: @mutable Raw, bytes: u64, accumulator: f64, scale: f64, negative: bool, active: bool, fraction: bool, digits: u64, decimals: u64, character: i32) -> bool {
+    machine classify(raw: @mutable Raw, bytes: u64, accumulator: f64, scale: f64, negative: bool, active: bool, fraction: bool, digits: u64, decimals: u64, character: i32) -> bool requires bytes < 2048 blocks? terminates? {
         transition {
-            character >= 48 && character <= 57 && digits < 12 && decimals < 8 -> digit(raw, bytes, accumulator, scale, negative, fraction, digits, decimals, character),
-            character == 45 && !active -> next(raw, bytes + 1, accumulator, scale, true, true, fraction, digits, decimals),
-            character == 46 && !fraction -> next(raw, bytes + 1, accumulator, scale, negative, true, true, digits, decimals),
-            character == 32 || character == 9 || character == 10 || character == 13 -> separate(raw, bytes, accumulator, scale, negative, active, digits),
+            character >= 48 && character <= 57 && digits < 12 && decimals < 8 -> blocks? digit(raw, bytes, accumulator, scale, negative, fraction, digits, decimals, character),
+            character == 45 && !active -> blocks? next(raw, bytes + 1, accumulator, scale, true, true, fraction, digits, decimals),
+            character == 46 && !fraction -> blocks? next(raw, bytes + 1, accumulator, scale, negative, true, true, digits, decimals),
+            character == 32 || character == 9 || character == 10 || character == 13 -> blocks? separate(raw, bytes, accumulator, scale, negative, active, digits),
             _ -> bad()
         }
     }
-    machine digit(raw: @mutable Raw, bytes: u64, accumulator: f64, scale: f64, negative: bool, fraction: bool, digits: u64, decimals: u64, character: i32) -> bool {
+    machine digit(raw: @mutable Raw, bytes: u64, accumulator: f64, scale: f64, negative: bool, fraction: bool, digits: u64, decimals: u64, character: i32) -> bool requires bytes < 2048, digits < 12, decimals < 8 blocks? terminates? {
         let next_accumulator: f64 = accumulator * 10.0 + |float_operations|::F64::from_i32(character) - 48.0;
         transition fraction {
-            true -> next(raw, bytes + 1, next_accumulator, scale * 10.0, negative, true, true, digits + 1, decimals + 1),
-            false -> next(raw, bytes + 1, next_accumulator, scale, negative, true, false, digits + 1, decimals)
+            true -> blocks? next(raw, bytes + 1, next_accumulator, scale * 10.0, negative, true, true, digits + 1, decimals + 1),
+            false -> blocks? next(raw, bytes + 1, next_accumulator, scale, negative, true, false, digits + 1, decimals)
         }
     }
-    machine separate(raw: @mutable Raw, bytes: u64, accumulator: f64, scale: f64, negative: bool, active: bool, digits: u64) -> bool {
-        transition active { true -> capacity(raw, bytes, accumulator, scale, negative, digits, false), false -> next(raw, bytes + 1, 0.0, 1.0, false, false, false, 0, 0) }
+    machine separate(raw: @mutable Raw, bytes: u64, accumulator: f64, scale: f64, negative: bool, active: bool, digits: u64) -> bool requires bytes < 2048 blocks? terminates? {
+        transition !active || append_token(raw, accumulator, scale, negative, digits) {
+            true -> blocks? next(raw, bytes + 1, 0.0, 1.0, false, false, false, 0, 0), false -> bad()
+        }
     }
     machine finish(raw: @mutable Raw, accumulator: f64, scale: f64, negative: bool, active: bool, digits: u64) -> bool {
-        transition active { true -> capacity(raw, 0, accumulator, scale, negative, digits, true), false -> good() }
-    }
-    machine capacity(raw: @mutable Raw, bytes: u64, accumulator: f64, scale: f64, negative: bool, digits: u64, finished: bool) -> bool {
-        transition raw.count < 45 && digits > 0 { true -> store(raw, bytes, accumulator, scale, negative, finished), false -> bad() }
-    }
-    machine store(raw: @mutable Raw, bytes: u64, accumulator: f64, scale: f64, negative: bool, finished: bool) -> bool requires raw.count < 45 {
-        let signed: f64 = sign(accumulator / scale, negative);
-        raw.values[raw.count] = signed;
-        raw.count = raw.count + 1;
-        transition finished { true -> good(), false -> next(raw, bytes + 1, 0.0, 1.0, false, false, false, 0, 0) }
+        !active || append_token(raw, accumulator, scale, negative, digits)
     }
     machine good() -> bool { true }
     machine bad() -> bool { false }
 }
+machine append_token(raw: @mutable Raw, accumulator: f64, scale: f64, negative: bool, digits: u64) -> bool {
+    transition raw.count < 45 && digits > 0 { true -> store(raw, accumulator, scale, negative), false -> bad() }
+    machine store(raw: @mutable Raw, accumulator: f64, scale: f64, negative: bool) -> bool requires raw.count < 45 {
+        raw.values[raw.count] = sign(accumulator / scale, negative);
+        raw.count = raw.count + 1;
+        true
+    }
+    machine bad() -> bool { false }
+}
 machine sign(accumulator: f64, negative: bool) -> f64 { transition negative { true -> minus(accumulator), false -> plus(accumulator) } machine minus(accumulator: f64) -> f64 { 0.0 - accumulator } machine plus(accumulator: f64) -> f64 { accumulator } }
 public machine decode(raw: @Raw, problem: @mutable |kriging|::Problem) -> bool {
-    let count: u64 in |numeric_policy|::Saturating = |float_operations|::U64::from_f64(raw.values[0]);
-    let queries: u64 in |numeric_policy|::Saturating = |float_operations|::U64::from_f64(raw.values[1]);
+    let observation_count: f64 = raw.values[0];
+    let query_count: f64 = raw.values[1];
+    let count: u64 in |numeric_policy|::Saturating = |float_operations|::U64::from_f64(observation_count);
+    let queries: u64 in |numeric_policy|::Saturating = |float_operations|::U64::from_f64(query_count);
     transition raw.count >= 5 && count >= 2 && count <= 8 && queries >= 1 && queries <= 8
-        && |float_operations|::F64::from_u64(count as - |numeric_policy|::Saturating) == raw.values[0] && |float_operations|::F64::from_u64(queries as - |numeric_policy|::Saturating) == raw.values[1]
+        && |float_operations|::F64::from_u64(count as - |numeric_policy|::Saturating) == observation_count && |float_operations|::F64::from_u64(queries as - |numeric_policy|::Saturating) == query_count
         && raw.count == 5 + (count as - |numeric_policy|::Saturating) * 3 + (queries as - |numeric_policy|::Saturating) * 2
         && raw.values[2] > 0.0 && raw.values[3] > 0.0 && raw.values[4] >= 0.0 {
         true -> start(raw, problem, count as - |numeric_policy|::Saturating, queries as - |numeric_policy|::Saturating), false -> bad()
@@ -68,17 +73,21 @@ public machine decode(raw: @Raw, problem: @mutable |kriging|::Problem) -> bool {
         problem.variance = raw.values[2]; problem.range = raw.values[3]; problem.noise = raw.values[4];
         transition { _ -> observations(raw, problem, 0) }
     }
-    machine observations(raw: @Raw, problem: @mutable |kriging|::Problem, index: u64) -> bool {
+    machine observations(raw: @Raw, problem: @mutable |kriging|::Problem, index: u64) -> bool
+    terminates by index -> |nat|::Nat::IncreasingTo(8) {
         transition index < problem.count && index < 8 { true -> observation(raw, problem, index), false -> queries(raw, problem, 0) }
     }
-    machine observation(raw: @Raw, problem: @mutable |kriging|::Problem, index: u64) -> bool requires index < 8 {
+    machine observation(raw: @Raw, problem: @mutable |kriging|::Problem, index: u64) -> bool requires index < 8
+    terminates by index -> |nat|::Nat::IncreasingTo(8) {
         problem.x[index] = raw.values[5 + index * 3]; problem.y[index] = raw.values[6 + index * 3]; problem.values[index] = raw.values[7 + index * 3];
         transition { _ -> observations(raw, problem, index + 1) }
     }
-    machine queries(raw: @Raw, problem: @mutable |kriging|::Problem, index: u64) -> bool {
+    machine queries(raw: @Raw, problem: @mutable |kriging|::Problem, index: u64) -> bool
+    terminates by index -> |nat|::Nat::IncreasingTo(8) {
         transition index < problem.queries && index < 8 && problem.count <= 8 { true -> query(raw, problem, index), false -> good() }
     }
-    machine query(raw: @Raw, problem: @mutable |kriging|::Problem, index: u64) -> bool requires index < 8, problem.count <= 8 {
+    machine query(raw: @Raw, problem: @mutable |kriging|::Problem, index: u64) -> bool requires index < 8, problem.count <= 8
+    terminates by index -> |nat|::Nat::IncreasingTo(8) {
         problem.query_x[index] = raw.values[5 + problem.count * 3 + index * 2];
         problem.query_y[index] = raw.values[6 + problem.count * 3 + index * 2];
         transition { _ -> queries(raw, problem, index + 1) }

@@ -273,7 +273,11 @@ impl Program<'_> {
                         .declared_binding_type_by_symbol(state, slots[slot].symbol);
                     let storage = match (declared, value_type) {
                         (_, ValueType::Scalar(scalar, qualification))
-                            if qualification.policy.is_none() =>
+                            if qualification.policy.is_none()
+                                && !matches!(
+                                    scalar,
+                                    semantic_vocabulary::ScalarType::Callable(_)
+                                ) =>
                         {
                             self.plain_scalar_storage(id, scalar)?
                         }

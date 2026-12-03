@@ -9,7 +9,7 @@ machine main() crashes? Trap {
         $child = 41;
         transition { _ -> check(child) }
     }
-    machine check(received: @mutable i64) {
+    machine check(received: @mutable i64) crashes? Trap {
         let observed: i64 = $received;
         transition observed == 41 {
             true -> done(),

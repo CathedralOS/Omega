@@ -396,6 +396,18 @@ impl TypedTrees {
         }
         let matches_actual = |actual| -> Result<bool, &'static str> {
             let table = &self.type_reference_table;
+            // type_symbol peels references. A pointee and a reference with a
+            // different access or lifetime spelling cannot be copies of the
+            // same supplied reference. Compare complete identities afterward.
+            let reference_shape =
+                |handle| match table.type_reference(table.unconstrained_type_reference(handle)) {
+                    crate::source_state::types::TypeReferenceNode::Reference {
+                        access,
+                        lifetime,
+                        ..
+                    } => Some((*access, lifetime.is_some())),
+                    _ => None,
+                };
             let same_alias_applications = table.type_alias_applications(actual).count()
                 == table.type_alias_applications(reference).count()
                 && table
@@ -412,6 +424,7 @@ impl TypedTrees {
                     });
             Ok(actual == reference
                 || (table.operand_lifetime_owner(actual) == source
+                    && reference_shape(actual) == reference_shape(reference)
                     && table.type_symbol(actual) == table.type_symbol(reference)
                     && table.operand_origin(actual) == table.operand_origin(reference)
                     && same_alias_applications

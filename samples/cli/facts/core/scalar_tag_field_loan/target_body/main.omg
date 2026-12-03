@@ -32,7 +32,7 @@ X86Consume satisfies SelectedConsume {
         reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     {
         SelectedBodyCheck::require_tag(17u64);
-     value ^ 0 
+        ($value as -Controlled) ^ 0
     }
 }
 
@@ -41,7 +41,7 @@ ArmConsume satisfies SelectedConsume {
         reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     {
         SelectedBodyCheck::require_tag(29u64);
-     value ^ 0 
+        ($value as -Controlled) ^ 0
     }
 }
 

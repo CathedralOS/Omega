@@ -1089,6 +1089,88 @@ fn machine_candidates(
     }
     for block in &machine.blocks {
         for (position, operation) in block.operations.iter().enumerate() {
+            let birth = (
+                block.id,
+                u32::try_from(position).map_err(|_| {
+                    Error::local(
+                        machine.id,
+                        Some(operation.id),
+                        "reference formation position overflows",
+                    )
+                })?,
+            );
+            if operation.declared_invocation().is_some()
+                || operation.kind.callable_invocation().is_some()
+            {
+                let retained =
+                    crate::references::reference_completion::reference_call_lifetimes_indexed(
+                        module,
+                        machine,
+                        operation,
+                        analysis,
+                        crate::references::reference_completion::CallLifetimeIndex {
+                            predecessors: &predecessors,
+                            cutoff: Some(&cutoff),
+                            at: birth,
+                            include_surviving: false,
+                        },
+                    )
+                    .map_err(|error| Error::from_graph(module, error))?;
+                if !retained.is_empty() {
+                    let structural_arguments = operation
+                        .declared_invocation()
+                        .map(|call| call.structural_arguments)
+                        .or_else(|| {
+                            operation
+                                .kind
+                                .callable_invocation()
+                                .map(|call| call.structural_arguments)
+                        })
+                        .ok_or_else(|| {
+                            Error::local(
+                                machine.id,
+                                Some(operation.id),
+                                "retained reference disposition lost its invocation",
+                            )
+                        })?;
+                    for retained in retained {
+                        let input =
+                            structural_arguments.get(retained.position).ok_or_else(|| {
+                                Error::local(
+                                    machine.id,
+                                    Some(operation.id),
+                                    "retained reference disposition lost its exact input",
+                                )
+                            })?;
+                        // The retained region, which can be narrower than the input.
+                        let source = StructuralArgument {
+                            place: input.place,
+                            path: retained.path,
+                            access: input.access,
+                        };
+                        let parents = add_dependencies(
+                            type_index,
+                            prepared,
+                            flow,
+                            &predecessors,
+                            cutoff.is_acyclic(),
+                            birth,
+                            &retained.lifetime,
+                            &source,
+                            &mut dependencies,
+                            &mut live,
+                        )
+                        .map_err(|detail| Error::local(machine.id, Some(operation.id), detail))?;
+                        for parent in parents {
+                            retained_inputs
+                                .entry(birth)
+                                .or_default()
+                                .push((parent, lifetimes.len()));
+                        }
+                        lifetimes.push(retained.lifetime);
+                    }
+                }
+            }
             let Some(output) = operation.result.as_structural() else {
                 continue;
             };
@@ -1101,83 +1183,6 @@ fn machine_candidates(
                         "reference disposition has no finite owned slot inventory",
                     )
                 })?;
-            let birth = (
-                block.id,
-                u32::try_from(position).map_err(|_| {
-                    Error::local(
-                        machine.id,
-                        Some(operation.id),
-                        "reference formation position overflows",
-                    )
-                })?,
-            );
-            let retained =
-                crate::references::reference_completion::reference_call_lifetimes_indexed(
-                    module,
-                    machine,
-                    operation,
-                    analysis,
-                    crate::references::reference_completion::CallLifetimeIndex {
-                        predecessors: &predecessors,
-                        cutoff: Some(&cutoff),
-                        at: birth,
-                        include_surviving: false,
-                    },
-                )
-                .map_err(|error| Error::from_graph(module, error))?;
-            if !retained.is_empty() {
-                let structural_arguments = operation
-                    .declared_invocation()
-                    .map(|call| call.structural_arguments)
-                    .or_else(|| {
-                        operation
-                            .kind
-                            .callable_invocation()
-                            .map(|call| call.structural_arguments)
-                    })
-                    .ok_or_else(|| {
-                        Error::local(
-                            machine.id,
-                            Some(operation.id),
-                            "retained reference disposition lost its invocation",
-                        )
-                    })?;
-                for retained in retained {
-                    let input = structural_arguments.get(retained.position).ok_or_else(|| {
-                        Error::local(
-                            machine.id,
-                            Some(operation.id),
-                            "retained reference disposition lost its exact input",
-                        )
-                    })?;
-                    // The retained region, which can be narrower than the input.
-                    let source = StructuralArgument {
-                        place: input.place,
-                        path: retained.path,
-                        access: input.access,
-                    };
-                    let parents = add_dependencies(
-                        type_index,
-                        prepared,
-                        flow,
-                        &predecessors,
-                        cutoff.is_acyclic(),
-                        birth,
-                        &retained.lifetime,
-                        &source,
-                        &mut dependencies,
-                        &mut live,
-                    )
-                    .map_err(|detail| Error::local(machine.id, Some(operation.id), detail))?;
-                    for parent in parents {
-                        retained_inputs
-                            .entry(birth)
-                            .or_default()
-                            .push((parent, lifetimes.len()));
-                    }
-                    lifetimes.push(retained.lifetime);
-                }
-            }
             // Forming a reference from the address of a local descriptor cell
             // retains that cell until the new reference ends, just as an
             // explicit structural borrow does. External addresses have no local owner.

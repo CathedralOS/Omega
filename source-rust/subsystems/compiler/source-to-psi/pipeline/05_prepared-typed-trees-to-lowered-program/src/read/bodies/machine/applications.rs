@@ -405,14 +405,6 @@ impl<'t> Program<'t> {
         self.source_scope = outer;
         let id = read?;
         self.register_application(id, arguments, has_caller.then_some(caller));
-        // The body is read under its own public input contract. Reading it
-        // for effect inference does not let caller facts narrow that boundary.
-        self.fixed_contracts
-            .push(if self.unapplied_map_body(symbol) {
-                crate::read::FixedContract::Interface(id)
-            } else {
-                crate::read::FixedContract::Inputs(id)
-            });
         let inherited = self.typed.machine_by_symbol(symbol).is_some_and(|machine| {
             self.typed
                 .machine_type_parameters(machine)
@@ -422,6 +414,25 @@ impl<'t> Program<'t> {
                         && self.generic_binders.contains(&parameter.symbol)
                 })
         });
+        // A nested helper reached under its owner's rigid binders has no
+        // independent application tuple. The ordinary private-input check
+        // still requires a complete caller set and an omitted entry contract.
+        let lexical_helper = inherited
+            && self.rigid
+            && self
+                .typed
+                .machine_by_symbol(self.typed.symbols.get(symbol).parent)
+                .is_some();
+        if !lexical_helper {
+            // The body is read under its own public input contract. Reading it
+            // for effect inference does not let caller facts narrow that boundary.
+            self.fixed_contracts
+                .push(if self.unapplied_map_body(symbol) {
+                    crate::read::FixedContract::Interface(id)
+                } else {
+                    crate::read::FixedContract::Inputs(id)
+                });
+        }
         if !inherited {
             self.applications.push(id);
         }

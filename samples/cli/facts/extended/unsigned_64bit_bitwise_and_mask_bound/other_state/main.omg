@@ -26,7 +26,7 @@ machine exercise(raw: u64) -> u64 crashes? Trap {
     machine next_step(m: u64) -> u64 requires m >= 40u64 && m <= 63u64 {
         verify_masked(m)
     }
-    machine bad() -> u64 { crash Trap; }
+    machine bad() -> u64 crashes Trap { crash Trap; }
 }
 
 machine main() crashes? Trap {

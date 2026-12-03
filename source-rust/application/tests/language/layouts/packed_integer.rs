@@ -933,6 +933,36 @@ public machine main() crashes? Trap {{
 }
 
 #[test]
+fn signed_dword_shifts_preserve_sign_and_round_down() {
+    let lanes = [i32::MIN, -3, 3, i32::MAX];
+    let input = lanes.map(|x| format!("{x}i32")).join(", ");
+    let mut operations = String::new();
+    let mut checks = Vec::new();
+    for count in [0, 1, 7, 9, 31] {
+        operations.push_str(&format!(
+            "let r{count}: |simd|::Lanes<i32, 4> = |words|::shift_right_arithmetic_i32x4::<{count}u64>(@input);\n"
+        ));
+        for (i, value) in lanes.iter().enumerate() {
+            checks.push(format!("r{count}.values[{i}] == {}i32", value >> count));
+        }
+    }
+    let checks = checks.join(" && ");
+    assert_silent_return_under_each_selection(&format!(
+        r#"
+use {{system}}/simd/u32x4.omg as words;
+use {{system}}/simd/simd.omg as simd;
+public machine main() crashes? Trap {{
+    let input: |simd|::Lanes<i32, 4> = |simd|::Lanes {{ values: [{input}] }};
+    {operations}
+    transition {checks} {{ true -> done(), false -> wrong() }}
+    machine done() {{}}
+    machine wrong() crashes Trap {{ crash Trap; }}
+}}
+"#
+    ));
+}
+
+#[test]
 fn signed_dword_products_wrap_independently() {
     let left = [i32::MIN, i32::MAX, -65537, 12345];
     let right = [-1, 2, 65537, -7];
@@ -952,6 +982,37 @@ public machine main() crashes? Trap {{
     let a: |simd|::Lanes<i32, 4> = |simd|::Lanes {{ values: [{}] }};
     let b: |simd|::Lanes<i32, 4> = |simd|::Lanes {{ values: [{}] }};
     let product: |simd|::Lanes<i32, 4> = |words|::wrapping_mul_i32x4(@a, @b);
+    transition {checks} {{ true -> done(), false -> wrong() }}
+    machine done() {{}}
+    machine wrong() crashes Trap {{ crash Trap; }}
+}}
+"#,
+        literals(left),
+        literals(right)
+    );
+    assert_silent_return_under_each_selection(&source);
+}
+
+#[test]
+fn signed_dword_subtractions_wrap_independently() {
+    let left = [7i32, -11, i32::MAX, i32::MIN + 1];
+    let right = [9, -20, -1, 2];
+    let literals = |lanes: [i32; 4]| lanes.map(|x| format!("{x}i32")).join(", ");
+    let checks = left
+        .iter()
+        .zip(right)
+        .enumerate()
+        .map(|(i, (a, b))| format!("difference.values[{i}] == {}i32", a.wrapping_sub(b)))
+        .collect::<Vec<_>>()
+        .join(" && ");
+    let source = format!(
+        r#"
+use {{system}}/simd/u32x4.omg as words;
+use {{system}}/simd/simd.omg as simd;
+public machine main() crashes? Trap {{
+    let a: |simd|::Lanes<i32, 4> = |simd|::Lanes {{ values: [{}] }};
+    let b: |simd|::Lanes<i32, 4> = |simd|::Lanes {{ values: [{}] }};
+    let difference: |simd|::Lanes<i32, 4> = |words|::wrapping_sub_i32x4(@a, @b);
     transition {checks} {{ true -> done(), false -> wrong() }}
     machine done() {{}}
     machine wrong() crashes Trap {{ crash Trap; }}
@@ -1217,4 +1278,101 @@ public machine main() crashes? Trap {{
             );
         }
     }
+}
+
+#[test]
+fn byte_or_matches_scalar_lanes() {
+    assert_silent_return_under_each_selection(
+        r#"
+use {system}/simd/simd.omg as simd;
+use {system}/simd/u8x16.omg as u8x16;
+
+public machine main() crashes? Trap {
+    let left: [u8; 16] = [3u8, 20u8, 37u8, 54u8, 71u8, 88u8, 105u8, 122u8, 139u8, 156u8, 173u8, 190u8, 207u8, 224u8, 241u8, 2u8];
+    let right: [u8; 16] = [0u8, 15u8, 16u8, 17u8, 31u8, 32u8, 63u8, 64u8, 127u8, 128u8, 129u8, 239u8, 240u8, 255u8, 9u8, 1u8];
+    let values: |simd|::Lanes<u8, 16> = |u8x16|::load(@left);
+    let mask: |simd|::Lanes<u8, 16> = |u8x16|::load(@right);
+    let result: |simd|::Lanes<u8, 16> = |u8x16|::bit_or(@values, @mask);
+    let mutable out: [u8; 16];
+    |u8x16|::store(@mutable out, @result);
+    transition out[0] == 3u8 && out[1] == 31u8 && out[2] == 53u8 && out[3] == 55u8 &&
+               out[4] == 95u8 && out[5] == 120u8 && out[6] == 127u8 && out[7] == 122u8 &&
+               out[8] == 255u8 && out[9] == 156u8 && out[10] == 173u8 && out[11] == 255u8 &&
+               out[12] == 255u8 && out[13] == 255u8 && out[14] == 249u8 && out[15] == 3u8 {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#,
+    );
+}
+
+#[test]
+fn signed_word_absolute_difference_keeps_all_sixteen_bits() {
+    let left: [i16; 8] = [i16::MIN, i16::MAX, i16::MIN, 0, i16::MIN, -1, 21, 8];
+    let right: [i16; 8] = [i16::MAX, i16::MIN, 0, i16::MIN, -1, -1, -12, -7];
+    // The library stores the unsigned distance in the bits of an i16 lane.
+    let expected: [i16; 8] =
+        std::array::from_fn(|i| i32::from(left[i]).abs_diff(i32::from(right[i])) as u16 as i16);
+    let source = format!(
+        r#"
+use {{system}}/simd/i16x8.omg as words;
+use {{system}}/simd/simd.omg as simd;
+
+public machine main() crashes? Trap {{
+    let a: [i16; 8] = {left};
+    let b: [i16; 8] = {right};
+    let l: |simd|::Lanes<i16, 8> = |words|::load(@a);
+    let r: |simd|::Lanes<i16, 8> = |words|::load(@b);
+    let distance: |simd|::Lanes<i16, 8> = |words|::abs_diff(@l, @r);
+    let mutable lanes: [i16; 8];
+    |words|::store(@mutable lanes, @distance);
+{checks}    transition ok {{
+        true -> done(),
+        false -> wrong()
+    }}
+    machine done() {{}}
+    machine wrong() crashes Trap {{ crash Trap; }}
+}}
+"#,
+        left = i16_array(&left),
+        right = i16_array(&right),
+        checks = i16_checks("ok", "lanes", &expected),
+    );
+    assert_silent_return_under_each_selection(&source);
+}
+
+#[test]
+fn signed_word_products_keep_the_low_half() {
+    let left: [i16; 8] = [i16::MIN, i16::MAX, i16::MIN, 30000, -30000, -1, 0, 513];
+    let right: [i16; 8] = [-1, i16::MAX, 2, 3, 3, -1, i16::MIN, -257];
+    let expected: [i16; 8] = std::array::from_fn(|i| left[i].wrapping_mul(right[i]));
+    let source = format!(
+        r#"
+use {{system}}/simd/i16x8.omg as words;
+use {{system}}/simd/simd.omg as simd;
+
+public machine main() crashes? Trap {{
+    let a: [i16; 8] = {left};
+    let b: [i16; 8] = {right};
+    let l: |simd|::Lanes<i16, 8> = |words|::load(@a);
+    let r: |simd|::Lanes<i16, 8> = |words|::load(@b);
+    let product: |simd|::Lanes<i16, 8> = |words|::wrapping_mul(@l, @r);
+    let mutable lanes: [i16; 8];
+    |words|::store(@mutable lanes, @product);
+{checks}    transition ok {{
+        true -> done(),
+        false -> wrong()
+    }}
+    machine done() {{}}
+    machine wrong() crashes Trap {{ crash Trap; }}
+}}
+"#,
+        left = i16_array(&left),
+        right = i16_array(&right),
+        checks = i16_checks("ok", "lanes", &expected),
+    );
+    assert_silent_return_under_each_selection(&source);
 }

@@ -36,6 +36,10 @@ pub enum Instruction {
         destination_xmm: u8,
         source_xmm: u8,
     },
+    MulLowWords {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
     AddBytes {
         destination_xmm: u8,
         source_xmm: u8,
@@ -197,6 +201,11 @@ pub enum Instruction {
         left_xmm: u8,
         right_xmm: u8,
     },
+    Vpmullw {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
     Vpaddb {
         destination_xmm: u8,
         left_xmm: u8,
@@ -315,6 +324,11 @@ pub enum Instruction {
         right_xmm: u8,
     },
     Vpmulld {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
+    Vpsubd {
         destination_xmm: u8,
         left_xmm: u8,
         right_xmm: u8,
@@ -488,6 +502,11 @@ impl Instruction {
                 left_xmm,
                 right_xmm,
             } => reg_bin(1, 0xf9, destination_xmm, left_xmm, right_xmm),
+            Self::Vpmullw {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xd5, destination_xmm, left_xmm, right_xmm),
             Self::Vpaddb {
                 destination_xmm,
                 left_xmm,
@@ -685,6 +704,11 @@ impl Instruction {
                 left_xmm,
                 right_xmm,
             } => reg_bin(1, 0xf5, destination_xmm, left_xmm, right_xmm),
+            Self::Vpsubd {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xfa, destination_xmm, left_xmm, right_xmm),
             Self::Vpmulld {
                 destination_xmm,
                 left_xmm,
@@ -991,6 +1015,14 @@ impl Instruction {
                     },
                     after_modrm,
                 ),
+                (1, 1, false, 0xd5) => (
+                    Self::Vpmullw {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
                 (1, 1, false, 0xfc) => (
                     Self::Vpaddb {
                         destination_xmm: reg,
@@ -1128,6 +1160,14 @@ impl Instruction {
                 ),
                 (2, 1, false, 0x40) => (
                     Self::Vpmulld {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0xfa) => (
+                    Self::Vpsubd {
                         destination_xmm: reg,
                         left_xmm: vvvv,
                         right_xmm: rm,
@@ -1395,6 +1435,10 @@ impl Instruction {
                 destination_xmm,
                 source_xmm,
             } => (0x66, 0xf9, destination_xmm, source_xmm, true, None),
+            Self::MulLowWords {
+                destination_xmm,
+                source_xmm,
+            } => (0x66, 0xd5, destination_xmm, source_xmm, true, None),
             Self::AddBytes {
                 destination_xmm,
                 source_xmm,
@@ -1613,6 +1657,13 @@ impl Instruction {
                 )),
                 0xf9 => Some((
                     Self::SubWords {
+                        destination_xmm: reg,
+                        source_xmm: rm,
+                    },
+                    rest,
+                )),
+                0xd5 => Some((
+                    Self::MulLowWords {
                         destination_xmm: reg,
                         source_xmm: rm,
                     },
@@ -1908,6 +1959,10 @@ mod tests {
                         destination_xmm: first,
                         source_xmm: second,
                     },
+                    MulLowWords {
+                        destination_xmm: first,
+                        source_xmm: second,
+                    },
                     AddBytes {
                         destination_xmm: first,
                         source_xmm: second,
@@ -2159,6 +2214,11 @@ mod tests {
                         right_xmm: (r0 + 3) & 15,
                     },
                     Vpsubw {
+                        destination_xmm: r0,
+                        left_xmm: r1,
+                        right_xmm: (r0 + 5) & 15,
+                    },
+                    Vpmullw {
                         destination_xmm: r0,
                         left_xmm: r1,
                         right_xmm: (r0 + 5) & 15,

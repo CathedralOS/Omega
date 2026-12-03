@@ -87,7 +87,7 @@ ArmCheckTarget satisfies SelectedCheckTarget {
     }
 }
 
-machine probe() -> u64 {
+machine probe() -> u64 crashes? Trap {
     let root: RootRec = RootRec {
         l1: Level1 {
             l2: Level2 {

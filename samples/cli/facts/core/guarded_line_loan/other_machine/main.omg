@@ -27,7 +27,7 @@ machine main() crashes? Trap {
         ReadOutcome::Full { count } -> done(),
         ReadOutcome::Invalid -> done()
     }
-    machine evaluate(value: u64 in |numeric_policy|::Wrapping) {
+    machine evaluate(value: u64 in |numeric_policy|::Wrapping) crashes? Trap {
         transition value == 42 {
             true -> done(),
             false -> wrong()

@@ -7,7 +7,7 @@ data Envelope { stamp: u64; checked: CheckedExtent; }
 
 machine check(extent: Extent) -> CheckedExtent {
     transition extent.length > 0 {
-        true -> CheckedExtent::Ready { extent: extent },
+        true -> CheckedExtent::Ready { extent: extent as +Extent::Nonempty },
         _ -> CheckedExtent::Rejected
     }
 }
@@ -44,5 +44,5 @@ machine main() crashes? Trap {
         _ -> wrong()
     }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }

@@ -55,11 +55,11 @@ pub fn compute_function_units_filtered(
     needed_blocks: &[bool],
 ) -> Result<UnitFunctionLiveness, LivenessError> {
     let flow = flow::FunctionFlow::compute_units_filtered(function_index, function, unit_filter)?;
-    let mut filter_mask = 0u64;
+    let mut filter_mask = 0u128;
     let mut can_use_mask = true;
     for &u in unit_filter {
-        if (u.0 as usize) < 64 {
-            filter_mask |= 1u64 << u.0;
+        if (u.0 as usize) < 128 {
+            filter_mask |= 1u128 << u.0;
         } else {
             can_use_mask = false;
         }
@@ -77,10 +77,10 @@ pub fn compute_function_units_filtered(
             }
             let state = &flow.blocks[index];
             let mask_info = function.blocks.block_unit_masks(index);
-            let block_use_mask =
-                can_use_mask && mask_info.is_some_and(|(_, _, _, _, has_high)| !has_high);
+            let block_use_mask = can_use_mask
+                && mask_info.is_some_and(|(_, _, _, _, has_high_units, _)| !has_high_units);
             let has_local_unit_use = if block_use_mask {
-                let (implicit_mask, _, _, _, _) = mask_info.unwrap();
+                let (implicit_mask, _, _, _, _, _) = mask_info.unwrap();
                 (implicit_mask & filter_mask) != 0
             } else {
                 function
@@ -104,13 +104,13 @@ pub fn compute_function_units_filtered(
                         .iter()
                         .chain(&instruction.clobbers)
                     {
-                        let bit = 1u64 << killed.0;
+                        let bit = 1u128 << killed.0;
                         if (filter_mask & bit) != 0 {
                             live_mask &= !bit;
                         }
                     }
                     for used in &instruction.implicit_uses {
-                        let bit = 1u64 << used.0;
+                        let bit = 1u128 << used.0;
                         if (filter_mask & bit) != 0 {
                             live_mask |= bit;
                         }
@@ -497,10 +497,10 @@ fn materialize_block(
                         .iter()
                         .chain(&instruction.clobbers)
                     {
-                        live_mask &= !(1u64 << killed.0);
+                        live_mask &= !(1u128 << killed.0);
                     }
                     for used in &instruction.implicit_uses {
-                        live_mask |= 1u64 << used.0;
+                        live_mask |= 1u128 << used.0;
                     }
                     if live_mask != prev_mask {
                         current_unit_live = flow::mask_to_units(live_mask);
@@ -560,9 +560,9 @@ fn materialize_block(
                 operands: operand_spans[pos as usize],
                 virtual_uses: Vec::new(),
                 virtual_defs: Vec::new(),
-                unit_uses: instruction.implicit_uses.clone(),
-                unit_defs: instruction.implicit_defs.clone(),
-                unit_clobbers: instruction.clobbers.clone(),
+                unit_uses: Vec::new(),
+                unit_defs: Vec::new(),
+                unit_clobbers: Vec::new(),
                 unit_live_in: Vec::new(),
                 unit_live_out: Vec::new(),
             });
@@ -573,14 +573,16 @@ fn materialize_block(
     let successors = control::successors(&block.terminator)
         .enumerate()
         .map(|(ordinal, successor)| {
-            let edge = &flow.edges[block_index][ordinal];
-            let target_entry = &flow.blocks[edge.target].virtual_entry;
-            let virtual_live = if edge.substitutions.is_empty() {
+            let (target, substitutions) = flow.edge_target_and_subs(block_index, ordinal);
+            let target_entry = &flow.blocks[target].virtual_entry;
+            let virtual_live = if substitutions.is_empty() {
                 target_entry.clone()
             } else {
                 let mut virtual_live = target_entry
                     .iter()
-                    .map(|register| flow.incoming_argument(function_index, edge, *register))
+                    .map(|register| {
+                        flow.incoming_argument(function_index, substitutions, *register)
+                    })
                     .collect::<Result<Vec<_>, _>>()?;
                 virtual_live.sort_unstable();
                 virtual_live.dedup();
@@ -592,7 +594,7 @@ fn materialize_block(
                 psi_edge: successor.psi_edge,
                 target: successor.block,
                 virtual_live,
-                unit_live: flow.blocks[edge.target].unit_entry.clone(),
+                unit_live: flow.blocks[target].unit_entry.clone(),
             })
         })
         .collect::<Result<Vec<_>, LivenessError>>()?;

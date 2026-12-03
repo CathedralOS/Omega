@@ -2,7 +2,8 @@ mod call_lifetimes;
 mod loan_sources;
 
 pub use call_lifetimes::{
-    CallLifetimeIndex, RetainedCallLoan, reference_call_lifetimes, reference_call_lifetimes_indexed,
+    CallLifetimeIndex, RetainedCallLoan, callee_may_store_references, reference_call_lifetimes,
+    reference_call_lifetimes_indexed,
 };
 pub(crate) use loan_sources::provider_loan_access;
 pub use loan_sources::{

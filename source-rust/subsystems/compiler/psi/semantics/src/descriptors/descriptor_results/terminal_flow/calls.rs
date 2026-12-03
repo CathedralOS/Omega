@@ -489,7 +489,12 @@ impl FlowAdapter<'_> {
             operation,
             declaration,
         );
-        let write_effect = boundary_call_write_effect(self.module, self.machine, operation);
+        let write_effect = super::super::boundary_calls::boundary_call_write_effect_for_row(
+            self.module,
+            self.machine,
+            operation,
+            self.scalar_premises,
+        );
         let preserves_descriptor_liveness =
             boundary_call_preserves_descriptor_storage(self.module, self.machine, operation)
                 || super::super::boundary_calls::boundary_completion_preserves_descriptor_storage(

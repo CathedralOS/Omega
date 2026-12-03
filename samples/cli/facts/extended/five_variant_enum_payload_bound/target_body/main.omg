@@ -77,7 +77,7 @@ ArmPayloadTarget satisfies SelectedPayloadTarget {
     }
 }
 
-machine probe() -> u64 {
+machine probe() -> u64 crashes? Trap {
     SelectedPayloadTarget::payload_target(Packet::Epsilon { v: 60u64 })
 }
 

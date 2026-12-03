@@ -10,6 +10,54 @@ fn packed_forms_match_golden_bytes_and_reject_corruptions() {
     let v = |name| physical.model().view_named(name).unwrap().id;
     let cases: &[(Kind, Family, &[&str], &[u8])] = &[
         (
+            Kind::PackedBitOrU8x16,
+            Family::PackedBitOrU8x16,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0x66, 0x0f, 0xeb, 0xc1, 0xf3, 0x0f,
+                0x7f, 0x02,
+            ],
+        ),
+        (
+            Kind::PackedBitOrU8x16,
+            Family::PackedBitOrU8x16,
+            &["r12", "r13", "r13"],
+            &[
+                0xf3, 0x41, 0x0f, 0x6f, 0x04, 0x24, 0xf3, 0x41, 0x0f, 0x6f, 0x4d, 0x00, 0x66, 0x0f,
+                0xeb, 0xc1, 0xf3, 0x41, 0x0f, 0x7f, 0x45, 0x00,
+            ],
+        ),
+        (
+            Kind::PackedBitOrU8x16Reg,
+            Family::PackedBitOrU8x16Reg,
+            &["xmm15", "xmm9", "xmm9"],
+            &[0xc4, 0x41, 0x01, 0xeb, 0xc9],
+        ),
+        (
+            Kind::PackedSubI32x4,
+            Family::PackedSubI32x4,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0xc5, 0xf9, 0xfa, 0xc1, 0xf3, 0x0f,
+                0x7f, 0x02,
+            ],
+        ),
+        (
+            Kind::PackedSubI32x4,
+            Family::PackedSubI32x4,
+            &["r12", "r13", "r12"],
+            &[
+                0xf3, 0x41, 0x0f, 0x6f, 0x04, 0x24, 0xf3, 0x41, 0x0f, 0x6f, 0x4d, 0x00, 0xc5, 0xf9,
+                0xfa, 0xc1, 0xf3, 0x41, 0x0f, 0x7f, 0x04, 0x24,
+            ],
+        ),
+        (
+            Kind::PackedSubI32x4Reg,
+            Family::PackedSubI32x4Reg,
+            &["xmm9", "xmm15", "xmm9"],
+            &[0xc4, 0x41, 0x31, 0xfa, 0xcf],
+        ),
+        (
             Kind::PackedMulI32x4,
             Family::PackedMulI32x4,
             &["rdi", "rsi", "rdx"],
@@ -290,11 +338,27 @@ fn packed_forms_match_golden_bytes_and_reject_corruptions() {
             ],
         ),
         (
+            Kind::PackedShiftRightArithmeticI32x4 { count: 0 },
+            Family::PackedShiftRightArithmeticI32x4,
+            &["rdi", "rsi"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xc5, 0xf9, 0x72, 0xe0, 0x00, 0xf3, 0x0f, 0x7f, 0x06,
+            ],
+        ),
+        (
             Kind::PackedShiftRightLogicalU32x4 { count: 0 },
             Family::PackedShiftRightLogicalU32x4,
             &["rdi", "rsi"],
             &[
                 0xf3, 0x0f, 0x6f, 0x07, 0x66, 0x0f, 0x72, 0xd0, 0x00, 0xf3, 0x0f, 0x7f, 0x06,
+            ],
+        ),
+        (
+            Kind::PackedShiftRightArithmeticI32x4 { count: 31 },
+            Family::PackedShiftRightArithmeticI32x4,
+            &["rdi", "rsi"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xc5, 0xf9, 0x72, 0xe0, 0x1f, 0xf3, 0x0f, 0x7f, 0x06,
             ],
         ),
         (
@@ -354,10 +418,22 @@ fn packed_forms_match_golden_bytes_and_reject_corruptions() {
             &[0xc5, 0xf9, 0x72, 0xf1, 0x1f],
         ),
         (
+            Kind::PackedShiftRightArithmeticI32x4Reg { count: 0 },
+            Family::PackedShiftRightArithmeticI32x4Reg,
+            &["xmm1", "xmm0"],
+            &[0xc5, 0xf9, 0x72, 0xe1, 0x00],
+        ),
+        (
             Kind::PackedShiftRightLogicalU32x4Reg { count: 0 },
             Family::PackedShiftRightLogicalU32x4Reg,
             &["xmm1", "xmm0"],
             &[0xc5, 0xf9, 0x72, 0xd1, 0x00],
+        ),
+        (
+            Kind::PackedShiftRightArithmeticI32x4Reg { count: 31 },
+            Family::PackedShiftRightArithmeticI32x4Reg,
+            &["xmm1", "xmm0"],
+            &[0xc5, 0xf9, 0x72, 0xe1, 0x1f],
         ),
         (
             Kind::PackedShiftRightLogicalU32x4Reg { count: 31 },
@@ -406,6 +482,68 @@ fn packed_forms_match_golden_bytes_and_reject_corruptions() {
             &["xmm1", "xmm2", "xmm0"],
             &[0xc5, 0xf1, 0xfe, 0xc2],
         ),
+        (
+            Kind::PackedAbsDiffI16x8,
+            Family::PackedAbsDiffI16x8,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0x66, 0x0f, 0xef, 0xd2, 0x66, 0x0f,
+                0xeb, 0xd0, 0x66, 0x0f, 0xea, 0xd1, 0x66, 0x0f, 0xfd, 0xd2, 0x66, 0x0f, 0xfd, 0xc1,
+                0x66, 0x0f, 0xf9, 0xc2, 0xf3, 0x0f, 0x7f, 0x02,
+            ],
+        ),
+        (
+            Kind::PackedAbsDiffI16x8,
+            Family::PackedAbsDiffI16x8,
+            &["r12", "r13", "r13"],
+            &[
+                0xf3, 0x41, 0x0f, 0x6f, 0x04, 0x24, 0xf3, 0x41, 0x0f, 0x6f, 0x4d, 0x00, 0x66, 0x0f,
+                0xef, 0xd2, 0x66, 0x0f, 0xeb, 0xd0, 0x66, 0x0f, 0xea, 0xd1, 0x66, 0x0f, 0xfd, 0xd2,
+                0x66, 0x0f, 0xfd, 0xc1, 0x66, 0x0f, 0xf9, 0xc2, 0xf3, 0x41, 0x0f, 0x7f, 0x45, 0x00,
+            ],
+        ),
+        (
+            Kind::PackedAbsDiffI16x8Reg,
+            Family::PackedAbsDiffI16x8Reg,
+            &["xmm15", "xmm9", "xmm9"],
+            &[
+                0xc4, 0xc1, 0x01, 0xea, 0xc1, 0xc4, 0x41, 0x01, 0xfd, 0xc9, 0xc5, 0xf9, 0xfd, 0xc0,
+                0xc5, 0x31, 0xf9, 0xc8,
+            ],
+        ),
+        (
+            Kind::PackedAbsDiffI16x8Reg,
+            Family::PackedAbsDiffI16x8Reg,
+            &["xmm0", "xmm1", "xmm2"],
+            &[
+                0xc5, 0xf9, 0xea, 0xd9, 0xc5, 0xf9, 0xfd, 0xd1, 0xc5, 0xe1, 0xfd, 0xdb, 0xc5, 0xe9,
+                0xf9, 0xd3,
+            ],
+        ),
+        (
+            Kind::PackedMulI16x8,
+            Family::PackedMulI16x8,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0x66, 0x0f, 0xd5, 0xc1, 0xf3, 0x0f,
+                0x7f, 0x02,
+            ],
+        ),
+        (
+            Kind::PackedMulI16x8,
+            Family::PackedMulI16x8,
+            &["r12", "r13", "r13"],
+            &[
+                0xf3, 0x41, 0x0f, 0x6f, 0x04, 0x24, 0xf3, 0x41, 0x0f, 0x6f, 0x4d, 0x00, 0x66, 0x0f,
+                0xd5, 0xc1, 0xf3, 0x41, 0x0f, 0x7f, 0x45, 0x00,
+            ],
+        ),
+        (
+            Kind::PackedMulI16x8Reg,
+            Family::PackedMulI16x8Reg,
+            &["xmm15", "xmm9", "xmm9"],
+            &[0xc4, 0x41, 0x01, 0xd5, 0xc9],
+        ),
     ];
     for &(kind, family, names, expected) in cases {
         let ops: Vec<_> = names.iter().map(|n| v(n)).collect();
@@ -442,6 +580,11 @@ fn packed_forms_match_golden_bytes_and_reject_corruptions() {
             [v("rdi"), v("rsi")],
         ),
         (
+            Kind::PackedShiftRightArithmeticI32x4 { count: 32 },
+            Family::PackedShiftRightArithmeticI32x4,
+            [v("rdi"), v("rsi")],
+        ),
+        (
             Kind::PackedShiftRightLogicalU32x4 { count: 32 },
             Family::PackedShiftRightLogicalU32x4,
             [v("rdi"), v("rsi")],
@@ -449,6 +592,11 @@ fn packed_forms_match_golden_bytes_and_reject_corruptions() {
         (
             Kind::PackedShiftLeftU32x4Reg { count: 32 },
             Family::PackedShiftLeftU32x4Reg,
+            [v("xmm1"), v("xmm0")],
+        ),
+        (
+            Kind::PackedShiftRightArithmeticI32x4Reg { count: 32 },
+            Family::PackedShiftRightArithmeticI32x4Reg,
             [v("xmm1"), v("xmm0")],
         ),
         (

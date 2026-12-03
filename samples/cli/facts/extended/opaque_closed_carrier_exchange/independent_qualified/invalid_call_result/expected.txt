@@ -1,1 +1,2 @@
-default-domain field requirement for return from produce
+this value's type carries no domain and the machine's result declares `InternetAddress::Classified`
+while reading the body of `produce`

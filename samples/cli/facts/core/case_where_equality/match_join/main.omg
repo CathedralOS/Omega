@@ -23,7 +23,7 @@ machine run_main(main: @mutable Main) crashes? Trap {
         true -> second(main),
         false -> route_failed()
     }
-    machine second(main: @mutable Main) {
+    machine second(main: @mutable Main) crashes? Trap {
         main.flag = false;
         main.width = 99;
         guarded_width(main);

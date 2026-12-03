@@ -304,4 +304,56 @@ impl<'a> DescriptorAnalysis<'a> {
         }
         summary.effects.observed().cloned()
     }
+
+    /// Resolve the caller-side descriptor destinations written by one callee
+    /// stored effect at this call site, mirroring `append_invocation_flow`.
+    pub(crate) fn call_stored_effect_destinations(
+        &mut self,
+        caller: MachineId,
+        at: DescriptorPosition,
+        operation: semantic_vocabulary::OperationId,
+        effect: &DescriptorStoredEffect,
+    ) -> Option<Vec<DescriptorLocation>> {
+        self.replay.prepare_states(caller)?;
+        let machine = self.replay.machine(caller)?;
+        let call = machine
+            .direct_call(at)
+            .filter(|call| call.owner == DescriptorInvocationOwner::Operation(operation))?;
+        let prepared = self.replay.snapshots.get(&caller)?.ready()?;
+        let before = prepared
+            .before
+            .get(&at)
+            .or_else(|| prepared.pruned_before.get(&at))?;
+        let query = self
+            .replay
+            .actual_contents(machine, call, effect.parameter, &effect.steps)?;
+        let targets = self.replay.contents_targets(machine, before, &query)?;
+        let mut destinations = Vec::with_capacity(targets.len());
+        for target in targets {
+            match target {
+                DescriptorPayloadTarget::Storage {
+                    location,
+                    completed: None,
+                } => {
+                    let resolution = self
+                        .replay
+                        .resolve_storage(machine, before, &location, None);
+                    let canonical = self
+                        .replay
+                        .flow_location(machine, before, &location, resolution)
+                        .ok()?;
+                    destinations.push(canonical);
+                }
+                DescriptorPayloadTarget::Incoming(query) => {
+                    destinations.push(query.observation());
+                }
+                DescriptorPayloadTarget::Storage {
+                    completed: Some(_), ..
+                } => return None,
+            }
+        }
+        destinations.sort();
+        destinations.dedup();
+        Some(destinations)
+    }
 }

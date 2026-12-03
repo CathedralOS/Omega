@@ -63,7 +63,7 @@ ArmCheckTarget satisfies SelectedCheckTarget {
     }
 }
 
-machine probe() -> u64 {
+machine probe() -> u64 crashes? Trap {
     let outer: Outer = Outer {
         mid: Middle {
             inner: Inner {

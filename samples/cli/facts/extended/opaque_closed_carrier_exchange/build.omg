@@ -1,9 +1,11 @@
 use main.omg as app;
 use {omega}/build/dependency.omg;
+use {omega}/language/core/process_exit.omg;
 use {omega}/language/core/external_binding.omg as native;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "opaque_boundary_exchange" };
-    let system_registration: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Bundled { name: "system" }));
+    let system_reach: [BoundaryServiceReference; 1] = [Build::service::<|process_exit|::ProcessExit>(builder)];
+    let system_registration: DependencyRegistration = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @system_reach[..]);
     Build::select_representation::<|app|::InternetAddress, |app|::AddressRepresentation>(builder);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, macos_x86_64::ProgramEntry, |app|::entry_start);

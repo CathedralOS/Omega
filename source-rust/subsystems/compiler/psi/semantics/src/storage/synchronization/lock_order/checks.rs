@@ -292,6 +292,31 @@ pub(super) fn substitute_resource(
     base.extended(&subject.path)
 }
 
+/// An ordering obligation survives composition only when both locks have known identities.
+pub(super) fn bind_constraints(
+    combined: &mut Vec<LockOrderEdge<LockResource>>,
+    constraints: &[LockOrderEdge],
+    resolve: impl Fn(&LockSubject) -> Option<LockResource>,
+) -> Result<(), PrivateWaitFailure> {
+    for edge in constraints {
+        let unresolved = PrivateWaitFailure {
+            machine: edge.machine,
+            operation: edge.operation,
+            cause: ProgressFailure::Unproved,
+        };
+        insert_edge(
+            combined,
+            LockOrderEdge {
+                before: resolve(&edge.before).ok_or(unresolved)?,
+                after: resolve(&edge.after).ok_or(unresolved)?,
+                machine: edge.machine,
+                operation: edge.operation,
+            },
+        );
+    }
+    Ok(())
+}
+
 /// Check a directed constraint graph for self-loops (`Deadlock`) or multi-node
 /// cycles (`LockOrderCycle`) in O(V + E) time.
 pub fn find_cycle<R: Ord>(edges: &[LockOrderEdge<R>]) -> Option<PrivateWaitFailure> {

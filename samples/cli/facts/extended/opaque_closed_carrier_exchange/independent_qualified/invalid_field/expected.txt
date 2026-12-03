@@ -1,1 +1,2 @@
-construction of `AddressBox` field `value` is not proven in domain `InternetAddress::Classified`
+this value's type carries no domain and the field it initializes declares `InternetAddress::Classified`
+while reading the body of `observe`

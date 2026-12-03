@@ -3773,11 +3773,44 @@ machine resolve_stream_scalar_ty(src: @[u8], s: u64, l: u64) -> u16 terminates? 
     requires p1 < src.length terminates? {
         let k_mut: [u8; 7] = "mutable";
         let k_wr: [u8; 5] = "write";
+        let end: u64 = match rem <= src.length - p1 { true -> p1 + rem, _ -> src.length };
         transition {
-            src[p1] == 91 -> 10, // TY_SLICE (@[...])
-            rem >= 7 && span_eq_lit_a(src, p1, 7, @k_mut[..]) -> 8, // TY_BORROW_MUT
+            src[p1] == 91 -> match bracket_has_semi(src, p1 + 1, end) { true -> 7, _ -> 10 },
+            rem >= 7 && src.length - p1 >= 7 && span_eq_lit_a(src, p1, 7, @k_mut[..]) -> chk_mut_after(src, p1 + 7, end),
             rem >= 5 && span_eq_lit_a(src, p1, 5, @k_wr[..]) -> 18, // TY_BORROW_WRITE
             _ -> 7 // TY_BORROW
+        }
+        machine chk_mut_after(src: @[u8], p: u64, end: u64) -> u16
+        requires end <= src.length terminates? {
+            transition p < end {
+                true -> peek_m(src, p, end),
+                _ -> 8
+            }
+        }
+        machine peek_m(src: @[u8], p: u64, end: u64) -> u16
+        requires p < end, end <= src.length terminates? {
+            let b: u8 = src[p];
+            transition {
+                b == 32 || b == 9 || b == 10 || b == 13 -> chk_mut_after(src, p + 1, end),
+                b == 91 -> match bracket_has_semi(src, p + 1, end) { true -> 8, _ -> 99 },
+                _ -> 8
+            }
+        }
+        machine bracket_has_semi(src: @[u8], p: u64, end: u64) -> bool
+        requires end <= src.length terminates? {
+            transition p < end {
+                true -> step_b(src, p, end),
+                _ -> false
+            }
+        }
+        machine step_b(src: @[u8], p: u64, end: u64) -> bool
+        requires p < end, end <= src.length terminates? {
+            let b: u8 = src[p];
+            transition {
+                b == 59 -> true,
+                b == 93 -> false,
+                _ -> bracket_has_semi(src, p + 1, end)
+            }
         }
     }
     machine span_eq_lit_a(src: @[u8], s: u64, l: u64, lit: @[u8]) -> bool terminates? {
@@ -3876,6 +3909,41 @@ public machine stream_decl_record_batch(
             }
         }
     }
+    machine record_sum_variants(src: @[u8], prog: @ProgramArena, fv: u64, vc: u64, sidx: @mutable StreamDeclIndex, k: u64, acc: u16) -> u16 terminates? {
+        transition k < vc && k < 64 && fv < 128 && fv + k < 128 && sidx.field_count < 16384 {
+            true -> step_v(src, prog, fv, vc, sidx, k, fv + k, acc),
+            _ -> acc
+        }
+        machine step_v(src: @[u8], prog: @ProgramArena, fv: u64, vc: u64, sidx: @mutable StreamDeclIndex, k: u64, vslot: u64, acc: u16) -> u16
+        requires k < 64, vslot < 128, sidx.field_count < 16384 terminates? {
+            let v: Variant = prog.variants[vslot];
+            let vnh: u64 = match v.name_len > 0 { true -> fnv1a_span(src, v.name_start, v.name_len), _ -> v.name_start };
+            let fslot: u64 = sidx.field_count;
+            let fc32: u32 = match v.field_count <= 255 { true -> (v.field_count as u32), _ -> 255 };
+            let ps32: u32 = match v.payload_size <= 1048576 { true -> (v.payload_size as u32), _ -> 1048576 };
+            let pa16: u16 = match v.payload_align <= 65535 { true -> (v.payload_align as u16), _ -> 1 };
+            sidx.fields[fslot] = StreamFieldSummary {
+                name_hash: vnh,
+                elem_name_hash: 0,
+                byte_offset: v.tag as u32,
+                array_len: fc32,
+                elem_stride: ps32,
+                type_id: 65535,
+                elem_type_id: pa16
+            };
+            sidx.field_count = fslot + 1;
+            let pushed_f: u16 = match v.field_count > 0 {
+                true -> record_data_fields(src, prog, v.first_field, v.field_count, sidx, 0, 0),
+                _ -> 0
+            };
+            let nacc: u16 = match (acc as u64) + 1 + (pushed_f as u64) <= 65535 {
+                true -> (((acc as u64) + 1 + (pushed_f as u64)) as u16),
+                _ -> acc
+            };
+            transition { _ -> record_sum_variants(src, prog, fv, vc, sidx, k + 1, nacc) }
+        }
+    }
+
     machine record_data_fields(src: @[u8], prog: @ProgramArena, fm: u64, mc: u64, sidx: @mutable StreamDeclIndex, k: u64, acc: u16) -> u16 terminates? {
         transition {
             k < mc && k < 256 && fm < 512 && fm + k < 512 && sidx.field_count < 16384 -> step_f(src, prog, fm, mc, sidx, k, fm + k, acc),
@@ -4069,8 +4137,9 @@ public machine stream_decl_record_batch(
             }
         };
         let is_rec: bool = d.kind == DECL_DATA && (d.flags & FLAG_IS_SUM) == 0 && d.member_count > 0;
+        let is_sum: bool = d.kind == DECL_DATA && (d.flags & FLAG_IS_SUM) != 0 && d.member_count > 0;
         let is_mach: bool = d.kind == DECL_MACHINE && d.param_count > 0;
-        let fsub: u16 = match is_rec {
+        let fsub: u16 = match is_rec || is_sum {
             true -> match sidx.field_count < 65536 { true -> (sidx.field_count as u16), _ -> 0 },
             _ -> match is_mach {
                 true -> match sidx.param_ty_count < 65536 { true -> (sidx.param_ty_count as u16), _ -> 0 },
@@ -4079,9 +4148,12 @@ public machine stream_decl_record_batch(
         };
         let scnt: u16 = match is_rec {
             true -> record_data_fields(src, prog, d.first_member, d.member_count, sidx, 0, 0),
-            _ -> match is_mach {
-                true -> record_mach_params(src, prog, d.first_param, d.param_count, sidx, 0, 0),
-                _ -> 0
+            _ -> match is_sum {
+                true -> record_sum_variants(src, prog, d.first_member, d.member_count, sidx, 0, 0),
+                _ -> match is_mach {
+                    true -> record_mach_params(src, prog, d.first_param, d.param_count, sidx, 0, 0),
+                    _ -> 0
+                }
             }
         };
         let ar_raw: u64 = match d.kind == DECL_DATA { true -> d.member_count, _ -> d.param_count };

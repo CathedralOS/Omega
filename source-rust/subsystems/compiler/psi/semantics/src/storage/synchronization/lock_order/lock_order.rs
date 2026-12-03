@@ -19,9 +19,9 @@ pub(in crate::storage::synchronization) use types::{ProtocolEvent, ReturnedGuard
 
 use analyzer::{Analyzer, GuardBinding, LockBinding, MaskState};
 use checks::{
-    check_worker_protocols, dedup_edges, dedup_unmasked, exclusive_acquisition, find_cycle,
-    find_machine_by_callable, find_machine_by_reach_arg, insert_edge, insert_unmasked, signal_wait,
-    substitute_resource,
+    bind_constraints, check_worker_protocols, dedup_edges, dedup_unmasked, exclusive_acquisition,
+    find_cycle, find_machine_by_callable, find_machine_by_reach_arg, insert_edge, insert_unmasked,
+    signal_wait, substitute_resource,
 };
 use transfer::{
     apply_atomic_store, apply_callee_summary, bind_returned_guard, capture_argument_binding,
@@ -43,9 +43,9 @@ use language_core::sealed_intrinsics::ActivationOperation;
 use semantic_vocabulary::{BlockId, BoundaryMachineId, MachineId, OperationId, PlaceId, ValueId};
 use terminal_psi::{
     AtomicAccessEvent, CheckedBoundaryExecution, ClosedReachArgument, Operation, OperationKind,
-    RegisterAccessEvent, StructuralAccess, StructuralArgument, StructuralPathSegment,
-    TargetMachineCallable, TerminalActivationOrigin, TerminalAffineCleanupAction, TerminalMachine,
-    TerminalModule, Terminator,
+    RegisterAccessEvent, StructuralArgument, StructuralPathSegment, TargetMachineCallable,
+    TerminalActivationOrigin, TerminalAffineCleanupAction, TerminalMachine, TerminalModule,
+    Terminator,
 };
 
 /// Check `entry` and any concurrently prepared activations (`OwnedActivation::Prepare`)
@@ -63,6 +63,12 @@ pub fn check_lock_order(
 ) -> Option<PrivateWaitFailure> {
     let mut analyzer = Analyzer::new(module, &boundary);
     let body = analyzer.summarize_machine(entry, MaskState::MayUnmasked)?;
+
+    if (check_entry_self_loops || !body.prepared_workers.is_empty())
+        && let Some(failure) = body.summary.unresolved_binding
+    {
+        return Some(failure);
+    }
 
     // 1. Definite self-reacquisition (`A < A`) when path-exact analysis did not cover entry.
     if check_entry_self_loops
@@ -94,11 +100,19 @@ pub fn check_lock_order(
                     initial_stores.push((res.clone(), *val));
                 }
             }
+            let unresolved_preparation = PrivateWaitFailure {
+                machine: prepared.preparation.0,
+                operation: prepared.preparation.1,
+                cause: ProgressFailure::Unproved,
+            };
             let Some(worker) =
                 analyzer.summarize_machine(prepared.entry_machine, MaskState::MayUnmasked)
             else {
-                continue;
+                return Some(unresolved_preparation);
             };
+            if let Some(failure) = worker.summary.unresolved_binding {
+                return Some(failure);
+            }
             if let Some(self_loop) = worker.all_constraints.iter().find(|e| e.before == e.after) {
                 return Some(PrivateWaitFailure {
                     machine: self_loop.machine,
@@ -118,70 +132,24 @@ pub fn check_lock_order(
                     cause: ProgressFailure::Unproved,
                 });
             }
-            for edge in &worker.summary.constraints {
-                if let (Some(before), Some(after)) = (
-                    substitute_in_bindings(&edge.before, &prepared.arguments),
-                    substitute_in_bindings(&edge.after, &prepared.arguments),
-                ) {
-                    insert_edge(
-                        &mut combined,
-                        LockOrderEdge {
-                            before,
-                            after,
-                            machine: edge.machine,
-                            operation: edge.operation,
-                        },
-                    );
-                }
+            if let Err(failure) =
+                bind_constraints(&mut combined, &worker.summary.constraints, |subject| {
+                    substitute_in_bindings(subject, &prepared.arguments)
+                })
+            {
+                return Some(failure);
             }
-            let events: Vec<ProtocolEvent<LockResource>> = worker
+            let Some(events) = worker
                 .summary
                 .protocol_events
                 .iter()
-                .filter_map(|event| match event {
-                    ProtocolEvent::AcquireLock {
-                        subject,
-                        while_value,
-                        machine,
-                        operation,
-                    } => Some(ProtocolEvent::AcquireLock {
-                        subject: substitute_in_bindings(subject, &prepared.arguments)?,
-                        while_value: *while_value,
-                        machine: *machine,
-                        operation: *operation,
-                    }),
-                    ProtocolEvent::WaitSignal {
-                        subject,
-                        while_value,
-                        held_locks,
-                        machine,
-                        operation,
-                    } => Some(ProtocolEvent::WaitSignal {
-                        subject: substitute_in_bindings(subject, &prepared.arguments)?,
-                        while_value: *while_value,
-                        held_locks: held_locks
-                            .iter()
-                            .filter_map(|l| substitute_in_bindings(l, &prepared.arguments))
-                            .collect(),
-                        machine: *machine,
-                        operation: *operation,
-                    }),
-                    ProtocolEvent::WriteSignal {
-                        subject,
-                        value,
-                        guaranteed,
-                    } => Some(ProtocolEvent::WriteSignal {
-                        subject: substitute_in_bindings(subject, &prepared.arguments)?,
-                        value: *value,
-                        guaranteed: *guaranteed,
-                    }),
-                    ProtocolEvent::MayResetSignal { subject } => {
-                        Some(ProtocolEvent::MayResetSignal {
-                            subject: substitute_in_bindings(subject, &prepared.arguments)?,
-                        })
-                    }
+                .map(|event| {
+                    event.bind(|subject| substitute_in_bindings(subject, &prepared.arguments))
                 })
-                .collect();
+                .collect::<Option<Vec<_>>>()
+            else {
+                return Some(unresolved_preparation);
+            };
             worker_protocols.push(events);
         }
         // Include entry's own constraints if entry also acquires locks while workers exist.
@@ -321,6 +289,13 @@ pub fn check_interrupt_preemption(
     work: &LockOrderSummary,
     handlers: &[&LockOrderSummary],
 ) -> Option<PrivateWaitFailure> {
+    if let Some(failure) = work.unresolved_binding.or_else(|| {
+        handlers
+            .iter()
+            .find_map(|handler| handler.unresolved_binding)
+    }) {
+        return Some(failure);
+    }
     let mut combined: Vec<LockOrderEdge<LockSubject>> = Vec::new();
     for edge in &work.constraints {
         insert_edge(&mut combined, edge.clone());
@@ -369,21 +344,13 @@ pub fn check_concurrent_lock_order(
 ) -> Option<PrivateWaitFailure> {
     let mut combined: Vec<LockOrderEdge<LockResource>> = Vec::new();
     for (summary, actuals) in participants {
-        for edge in &summary.constraints {
-            if let (Some(before), Some(after)) = (
-                substitute_resource(&edge.before, actuals),
-                substitute_resource(&edge.after, actuals),
-            ) {
-                insert_edge(
-                    &mut combined,
-                    LockOrderEdge {
-                        before,
-                        after,
-                        machine: edge.machine,
-                        operation: edge.operation,
-                    },
-                );
-            }
+        if let Some(failure) = summary.unresolved_binding {
+            return Some(failure);
+        }
+        if let Err(failure) = bind_constraints(&mut combined, &summary.constraints, |subject| {
+            substitute_resource(subject, actuals)
+        }) {
+            return Some(failure);
         }
     }
     find_cycle(&combined)

@@ -166,10 +166,11 @@ pub(super) fn prepare_disposition(
     {
         false
     } else if matches!(declaration.shape, StructuralTypeShape::TypeParameter) {
-        // A `[copy]` binder permits discarding every value of its type
-        // (ownership.md: "Copy and discard"). Each specialization still checks
-        // its concrete type, so this grants nothing the actual type lacks.
-        declaration.is_copyable()
+        // An affine or `[copy]` type parameter permits discarding a value of
+        // its type (ownership.md: "Move at most once; discard through eligible
+        // cleanup", "Copy and discard"). `[linear]` parameters are already
+        // refused above, and each specialization still checks its concrete type.
+        true
     } else if declaration.no_code_affine_cleanup && declaration.descriptor_cleanup {
         true
     } else if matches!(

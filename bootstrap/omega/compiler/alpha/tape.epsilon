@@ -291,10 +291,12 @@ machine AlphaTapeBuffer::write_reserved_word(@mutable self, value: i32) {
     }
 
     machine write_word() {
-        self.write_reserved_byte(value & 255);
-        self.write_reserved_byte((value >> 8) & 255);
-        self.write_reserved_byte((value >> 16) & 255);
-        self.write_reserved_byte((value >> 24) & 255);
+        let first: i32 = self.length;
+        self.bytes[first] = value & 255;
+        self.bytes[first + 1] = (value >> 8) & 255;
+        self.bytes[first + 2] = (value >> 16) & 255;
+        self.bytes[first + 3] = (value >> 24) & 255;
+        self.length = first + 4;
         return;
     }
 }
@@ -949,7 +951,7 @@ machine AlphaTapeBuffer::resolve_fixups(@mutable self) -> i32 {
         operand_offset: i32,
         target: i32
     ) {
-        transition self.instruction_starts[instruction_start] {
+        transition self.is_instruction_start(instruction_start) {
             1 -> inspect_owner(fixup, instruction_start, operand_offset, target)
             _ -> invalid_fixup(fixup)
         }
@@ -1048,6 +1050,13 @@ machine AlphaTapeBuffer::decode_address(@mutable self, payload_offset: i32) -> i
     }
 }
 
+machine AlphaTapeBuffer::is_instruction_start(@mutable self, offset: i32) -> i32 {
+    transition (offset >= 0) && (offset < self.length) && (offset < 16777212) {
+        true -> return (self.instruction_start_words[offset >> 5] >> (offset & 31)) & 1
+        _ -> return 0
+    }
+}
+
 // Reconstruct the payload's unique instruction partition without interpreting
 // direct targets. Finalization runs this over the unpatched bytes so a fixup
 // owner cannot be forged from an opcode-looking immediate or register byte.
@@ -1066,14 +1075,14 @@ machine AlphaTapeBuffer::rebuild_instruction_partition(@mutable self) -> i32 {
     }
 
     machine clear_starts(cursor: i32) {
-        transition cursor < self.length {
+        transition cursor < (self.length + 31) / 32 {
             true -> clear_start(cursor)
             _ -> first_scan(0, 0)
         }
     }
 
     machine clear_start(cursor: i32) {
-        self.instruction_starts[cursor] = 0;
+        self.instruction_start_words[cursor] = 0;
         transition true {
             true -> clear_starts(cursor + 1)
         }
@@ -1097,7 +1106,7 @@ machine AlphaTapeBuffer::rebuild_instruction_partition(@mutable self) -> i32 {
     // instruction after it. No byte inside can become a target or fallthrough.
     machine skip_data(pc: i32, span: i32, end: i32) {
         transition (pc >= 9) && (end > pc) && (end < self.length) &&
-            (self.instruction_starts[pc - 9] == 1) && (self.bytes[pc - 9] == 12) &&
+            (self.is_instruction_start(pc - 9) == 1) && (self.bytes[pc - 9] == 12) &&
             (self.decode_address(pc - 8) == end) {
             true -> first_scan(end, span + 1)
             _ -> invalid_instruction(pc, end)
@@ -1134,7 +1143,8 @@ machine AlphaTapeBuffer::rebuild_instruction_partition(@mutable self) -> i32 {
     }
 
     machine mark_start(pc: i32, span: i32, width: i32) {
-        self.instruction_starts[pc] = 1;
+        let word: i32 = pc >> 5;
+        self.instruction_start_words[word] = self.instruction_start_words[word] | (1 << (pc & 31));
         transition true {
             true -> first_scan(pc + width, span)
         }
@@ -1155,8 +1165,33 @@ machine AlphaTapeBuffer::rebuild_instruction_partition(@mutable self) -> i32 {
 // have bytes outside that partition.
 machine AlphaTapeBuffer::validate_structure(@mutable self) -> i32 {
     transition self.rebuild_instruction_partition() {
-        1 -> second_scan(0)
+        1 -> return self.validate_partition_targets()
         _ -> return 0
+    }
+
+}
+
+// Fixups only replace the eight address bytes in a checked instruction. They
+// preserve its width and every instruction start. Check every address again,
+// including the jumps that guard literal spans, against the final bytes.
+machine AlphaTapeBuffer::validate_partition_targets(@mutable self) -> i32 {
+    transition (self.length > 0) && (self.length <= 16777212) &&
+        (self.literal_span_count >= 0) && (self.literal_span_count <= 512) {
+        true -> literal(0)
+        _ -> invalid_instruction(0, self.length)
+    }
+    machine literal(index: i32) {
+        transition index < self.literal_span_count {
+            true -> guard(index, self.literal_starts[index], self.literal_ends[index])
+            _ -> second_scan(0)
+        }
+    }
+    machine guard(index: i32, start: i32, end: i32) {
+        transition (start >= 9) && (end > start) && (end < self.length) &&
+            (self.decode_address(start - 8) == end) {
+            true -> literal(index + 1)
+            _ -> invalid_instruction(start, end)
+        }
     }
 
     machine second_scan(pc: i32) {
@@ -1166,7 +1201,7 @@ machine AlphaTapeBuffer::validate_structure(@mutable self) -> i32 {
         }
     }
     machine second_start(pc: i32) {
-        transition self.instruction_starts[pc] {
+        transition self.is_instruction_start(pc) {
             1 -> second_instruction(pc)
             _ -> second_scan(pc + 1)
         }
@@ -1174,8 +1209,12 @@ machine AlphaTapeBuffer::validate_structure(@mutable self) -> i32 {
 
     machine second_instruction(pc: i32) {
         let shape: i32 = alpha_instruction_shape(self.bytes[pc]);
-        let width: i32 = shape % 16;
-        let target_epsilon: i32 = shape / 16;
+        transition shape {
+            0 -> invalid_instruction(pc, self.bytes[pc])
+            _ -> operand(pc, shape % 16, shape / 16)
+        }
+    }
+    machine operand(pc: i32, width: i32, target_epsilon: i32) {
         transition target_epsilon {
             0 -> second_advance(pc, width)
             _ -> decode_target(pc, width, target_epsilon)
@@ -1198,7 +1237,7 @@ machine AlphaTapeBuffer::validate_structure(@mutable self) -> i32 {
     }
 
     machine check_target_start(pc: i32, width: i32, target: i32) {
-        transition self.instruction_starts[target] {
+        transition self.is_instruction_start(target) {
             1 -> second_advance(pc, width)
             _ -> invalid_instruction(pc, target)
         }
@@ -1239,7 +1278,7 @@ machine AlphaTapeBuffer::finalize(@mutable self) -> i32 {
     }
 
     machine replay_payload() {
-        transition self.validate_structure() {
+        transition self.validate_partition_targets() {
             1 -> seal()
             _ -> return 0
         }

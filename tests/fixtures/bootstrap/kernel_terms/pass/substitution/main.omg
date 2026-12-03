@@ -1,0 +1,30 @@
+use {kernel}/levels.omg;
+use {kernel}/term.omg;
+use {kernel}/subst.omg;
+
+machine main() -> u8 terminates? {
+    let mutable levels: |levels|::LevelArena;
+    let mutable terms: |term|::TermArena;
+    let mutable scratch: |subst|::RemapScratch;
+    |levels|::level_arena_reset(@mutable levels);
+    |term|::term_arena_reset(@mutable terms);
+    |subst|::remap_scratch_reset(@mutable scratch);
+
+    let bound: u32 = |term|::term_var(@mutable terms, 0);
+    let free: u32 = |term|::term_var(@mutable terms, 1);
+    let lifted: u32 = |term|::term_var(@mutable terms, 2);
+    let closed: u32 = |term|::term_two_one(@mutable terms);
+    let direct: u32 = |subst|::substitute(@mutable levels, @mutable terms, @mutable scratch, bound, closed);
+
+    // Under one binder the bound variable stays at zero. The free variable
+    // from the replacement must be lifted to two to avoid capture.
+    let domain: u32 = |term|::term_two(@mutable terms);
+    let body: u32 = |term|::term_pair(@mutable terms, bound, free);
+    let lambda: u32 = |term|::term_lam(@mutable terms, domain, body);
+    let result: u32 = |subst|::substitute(@mutable levels, @mutable terms, @mutable scratch, lambda, free);
+    let expected_body: u32 = |term|::term_pair(@mutable terms, bound, lifted);
+    let expected: u32 = |term|::term_lam(@mutable terms, domain, expected_body);
+    match direct == closed && direct != bound && result == expected && result != lambda {
+        true -> 42, _ -> 7
+    }
+}

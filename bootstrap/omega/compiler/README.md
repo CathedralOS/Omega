@@ -26,6 +26,15 @@ The stable artifact names and task IDs `D` and `C` in older records identify the
 bootstrap compiler and Omega compiler respectively. Implementation and remaining
 closure work are tracked in [`../../TASKS_BOOTSTRAP.md`](../../../TASKS_BOOTSTRAP.md).
 
+The [kernel regression](../../../tests/bootstrap/independent/kernel_arena_reset.py)
+compiles the full product term and universe-level modules. Its [Omega
+driver](../../../tests/fixtures/bootstrap/kernel_terms/pass/complete/main.omg) exercises sparse
+reset, hash collisions, constant storage exhaustion, structural equality on
+separately allocated trees, free-variable lookup and recursor arity.
+The [substitution regression](../../../tests/bootstrap/independent/kernel_substitution.py)
+adds the complete substitution module and executes capture-avoiding substitution
+under a lambda, including a free variable that must shift across the binder.
+
 ## Compiler stages
 
 The parser asks `scan_significant_token` for the next grammar token. The method
@@ -113,10 +122,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,452,924 bytes with SHA-256
-`95430605d741a3425508b909d068f2443567930f4b55f319b8eb4bd53cd1813a`.
+The manifest materializes 1,484,721 bytes with SHA-256
+`02efeb08fda90617daaa76c4c07e00a4938ce6c7faeeb9ba47601eee52a64877`.
 The manifest itself is 3,249 bytes, SHA-256
-`6ba1fb6a3cb00f0c86d42e5fa20327c228bd8f77506a7936e4ff9782ff6f1571`;
+`4bdf46c805805b44e750febee0e9b318ffc5cf24162cb57c4a54ee21ac348bfd`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -588,9 +597,10 @@ checked field offset. Whole-record stores copy exactly one element while the
 loan covers the parent array. Explicit shared or mutable removal of the array
 shell's `Trapping` domain preserves element types
 and closes its empty restoration debt. Reads use shared views and writes use
-mutable views. A mutable incoming record or fixed array can also be forwarded to a shared parameter of the same referent. Its child loan remains live across later arguments and closes when the call returns. A bare fixed array of supported plain integers or Booleans
-without an initializer uses zero-initialized storage and the same
-checked selectors and element stride as a record field.
+mutable views. A mutable incoming record or fixed array can also be forwarded to a shared parameter of the same referent. Its child loan remains live across later arguments and closes when the call returns. Bare fixed arrays of supported plain integers, Booleans and copy records
+use zero-initialized storage and the same checked selectors and element stride
+as a record field. Shared and mutable array parameters retain the declaring
+identity of a record element across package boundaries.
 
 A machine taking `@[u8]` can read the live length of a shared byte slice.
 A literal index needs a proved lower bound on that length. A scalar index
@@ -604,12 +614,15 @@ a byte read. Two parameters with the same plain `u8`, `u32` or `u64` type
 may require `start <= index` or
 `start < index`. At each call or transfer the compiler substitutes both
 actual arguments. Literals, pure selected comparisons and preserved entry
-requirements can establish the relation on that exact pair. A true conjunction
+requirements can establish the relation on that exact pair. A selected comparison may also order immutable local integers. For example, `available >= count` establishes that `available - count` fits when a local holds the count returned by a helper. If `index > cutoff` and `cutoff` is unsigned,
+`index` is positive even when the value of `cutoff` is unknown. A true conjunction
 can supply either of its comparisons. With `index < bytes.length`, the plain
 `u64` successor `index + 1` cannot overflow and can reach the endpoint.
 Reading at that successor requires a further bound. A preserved strict pair
-`unit < limit` likewise establishes that `unit + 1` fits its unsigned carrier. Callers can borrow a whole plain scalar array or a half-open subrange with literal endpoints,
-including an empty range. The descriptor carries the original address and
+`unit < limit` likewise establishes that `unit + 1` fits its unsigned carrier. Callers can borrow a whole scalar array or a half-open subrange, including
+an empty range. For dynamic endpoints the compiler checks that both are
+`u64`, that `start <= end`, and that `end` fits the array extent. A terminal
+call borrowing such a range retains its backing just as a literal range does. The descriptor carries the original address and
 the live length in two words. The caller retains the shared loan through
 argument evaluation. The storage test forwards the final two bytes of the
 construction input and reads the last byte through a nested call.
@@ -662,11 +675,14 @@ at file byte 14,466. [Storage test](../../../tests/bootstrap/conformance/omega/i
 Index bounds come from literals, immutable snapshots, declared scalar-field
 upper bounds, or explicit checked machine entry requirements. The requirement
 profile supports `true`, conjunction, and unsigned formal or projected-field
-bounds against a literal using `<`, `<=`, `>` and `>=`. Each retained entry bound
-records an inclusive minimum and an optional inclusive maximum. Every call and transfer must discharge the exact target
-requirements; unsupported predicates cannot disappear. Pure Boolean guards
-establish bounds at nested arrivals, with pure actual expressions required for
-contract-bearing calls. No private requirement is inferred from a later access.
+bounds against a literal using `<`, `<=`, `>` and `>=`. An exact unsigned addition by a literal translates both endpoints. For
+example, a checked `i + 3` is at least three, and `i < 100` also bounds the
+result by 102. The caller must first establish that the addition fits its carrier.
+Each retained entry bound records an inclusive minimum and an optional inclusive maximum. Every call and transfer must discharge the exact target
+requirements; unsupported predicates cannot disappear. A selected Boolean guard can establish bounds at a nested call or transfer.
+A call in a sibling argument preserves comparisons on integer literals and
+immutable by-value integers. Comparisons on borrowed storage require a fresh
+check after a potentially overlapping write. No private requirement is inferred from a later access.
 An overlapping write or exclusive call invalidates the entry version. Call
 mutation ranges are retained before checking the next operand, including within
 the same expression; disjoint sibling ranges preserve their evidence. When a transition condition calls a

@@ -1800,10 +1800,27 @@ reaches |fsauth|::FilesystemContentRead
             && (pkg_id as u64) < MAX_PKG_ROOTS
             && pool.pkg_is_bundled[pkg_id as u64] != 0;
         let is_omega_skip: bool = pkg_id == |arena|::PKG_OMEGA && !is_scannable_omega_rel(@pool.buf, rel_s, rel_l);
-        transition is_bund_sys || is_omega_skip {
-            true -> blocks? mark_skip_and_next(pool, cur, ts, prog),
+        transition {
+            is_bund_sys -> blocks? mark_bund_index_and_next(pool, cur, ts, prog),
+            is_omega_skip -> blocks? mark_skip_and_next(pool, cur, ts, prog),
             _ -> blocks? discover_uses(pool, cur, pkg_id, src_s, avail_l, ts, prog)
         }
+    }
+
+    machine mark_bund_index_and_next(
+        pool: @mutable ProjectPool,
+        cur: u64,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |arena|::ProgramArena
+    ) -> bool
+    requires cur < MAX_LOADED_FILES
+    blocks?
+    reaches |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        pool.file_scanned[cur] = 4;
+        transition { _ -> blocks? read_loop(pool, cur + 1, ts, prog) }
     }
 
     machine mark_skip_and_next(
@@ -1979,7 +1996,7 @@ reaches |fsauth|::FilesystemContentRead
 
     machine step_pr(pool: @ProjectPool, done_mask: DoneMask256, i: u64, fallback: u64) -> u64
     requires i < MAX_LOADED_FILES terminates? {
-        let waiting: bool = pool.file_scanned[i] == 3;
+        let waiting: bool = pool.file_scanned[i] == 3 || pool.file_scanned[i] == 4;
         let ready: bool = waiting && file_deps_ready(pool, i, done_mask);
         let next_fb: u64 = match waiting && fallback >= MAX_LOADED_FILES { true -> i, _ -> fallback };
         transition ready {
@@ -2004,17 +2021,20 @@ reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         let plen: u64 = match pool.len <= POOL_CAP { true -> pool.len, _ -> POOL_CAP };
-        let ok: bool = |index|::scan_file_in_pkg(
-            @pool.buf[0..plen],
-            pool.file_pkg[fidx],
-            0,
-            pool.file_path_start[fidx],
-            pool.file_path_len[fidx],
-            pool.file_src_start[fidx],
-            pool.file_src_len[fidx],
-            ts,
-            prog
-        );
+        let ok: bool = match pool.file_scanned[fidx] == 4 {
+            true -> true,
+            _ -> |index|::scan_file_in_pkg(
+                @pool.buf[0..plen],
+                pool.file_pkg[fidx],
+                0,
+                pool.file_path_start[fidx],
+                pool.file_path_len[fidx],
+                pool.file_src_start[fidx],
+                pool.file_src_len[fidx],
+                ts,
+                prog
+            )
+        };
         transition ok {
             true -> blocks? finish_scan_one(pool, rounds, done_mask, fidx, ts, prog, sidx),
             _ -> { pool.err_file_idx = fidx; pool_fail(pool, LOAD_ERR_INDEX) }
@@ -2053,8 +2073,15 @@ reaches |fsauth|::FilesystemContentRead
                 pool_fail(pool, LOAD_ERR_INVALID_PATH)
             }
         };
-        transition ok {
-            true -> blocks? finish_scan_one(pool, rounds, done_mask, fidx, ts, prog, sidx),
+        let is_bund_idx: bool = pool.file_scanned[fidx] == 4;
+        transition {
+            ok -> blocks? finish_scan_one(pool, rounds, done_mask, fidx, ts, prog, sidx),
+            is_bund_idx -> {
+                pool.ok = true;
+                pool.err_stage = 0;
+                prog.ok = true;
+                blocks? finish_scan_one(pool, rounds, done_mask, fidx, ts, prog, sidx)
+            },
             _ -> false
         }
     }
@@ -2465,8 +2492,14 @@ reaches |fsauth|::FilesystemContentRead
         };
         let scan_ok: bool = fl_ok && cur_fid > 0
             && |index|::scan_stream_item(@pool.buf[0 .. META_CAP + win_len], item_s, item_e, ts, prog);
-        transition scan_ok {
-            true -> blocks? item_loop(pool, fidx, file, item_e, win_len, eof, cur_fid, true, ts, prog, sidx),
+        let is_bund_idx: bool = pool.file_scanned[fidx] == 4;
+        transition {
+            scan_ok -> blocks? item_loop(pool, fidx, file, item_e, win_len, eof, cur_fid, true, ts, prog, sidx),
+            is_bund_idx && fl_ok && cur_fid > 0 -> {
+                prog.ok = true;
+                prog.err_kind = 0;
+                blocks? item_loop(pool, fidx, file, item_e, win_len, eof, cur_fid, has_items, ts, prog, sidx)
+            },
             _ -> { pool.err_file_idx = fidx; pool_fail(pool, LOAD_ERR_INDEX) }
         }
     }
@@ -2487,7 +2520,7 @@ reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         pool.file_prog_fid[fidx] = prog.file_count;
-        pool.file_scanned[fidx] = 1;
+        pool.file_scanned[fidx] = match pool.file_scanned[fidx] == 4 { true -> 2, _ -> 1 };
         transition { _ -> blocks? topo_scan_loop(pool, rounds + 1, done_mask_set(done_mask, fidx), ts, prog, sidx) }
     }
 }
@@ -3782,6 +3815,65 @@ public machine materialize_stream_stubs_for_file(
         }
     }
 
+    machine push_stub_variants(
+        prog: @mutable |arena|::ProgramArena,
+        sidx: @|arena|::StreamDeclIndex,
+        fstart: u64,
+        scnt: u64,
+        k: u64,
+        acc: u64
+    ) -> u64 terminates? {
+        transition k < scnt && k < 256 && fstart < 16384 && fstart + k < 16384 && prog.variant_count < 127 {
+            true -> step_sv(prog, sidx, fstart, scnt, k, fstart + k, acc),
+            _ -> acc
+        }
+        machine step_sv(
+            prog: @mutable |arena|::ProgramArena,
+            sidx: @|arena|::StreamDeclIndex,
+            fstart: u64,
+            scnt: u64,
+            k: u64,
+            fslot: u64,
+            acc: u64
+        ) -> u64
+        requires k < 256, fslot < 16384, prog.variant_count < 127 terminates? {
+            let sf: |arena|::StreamFieldSummary = sidx.fields[fslot];
+            transition sf.type_id == 65535 {
+                true -> emit_sv(prog, sidx, fstart, scnt, k, sf, acc),
+                _ -> push_stub_variants(prog, sidx, fstart, scnt, k + 1, acc)
+            }
+        }
+        machine emit_sv(
+            prog: @mutable |arena|::ProgramArena,
+            sidx: @|arena|::StreamDeclIndex,
+            fstart: u64,
+            scnt: u64,
+            k: u64,
+            sf: |arena|::StreamFieldSummary,
+            acc: u64
+        ) -> u64
+        requires k < 256, prog.variant_count < 127 terminates? {
+            let fc: u64 = match (sf.array_len as u64) <= 64 { true -> (sf.array_len as u64), _ -> 64 };
+            let vf_first: u64 = match fc > 0 && prog.member_count < 511 { true -> prog.member_count + 1, _ -> 0 };
+            let vf_cnt: u64 = match fc > 0 && fstart < 16384 && k + 1 < 256 && fstart + k + 1 < 16384 {
+                true -> push_stub_fields(prog, sidx, fstart + k + 1, fc, 0, 0),
+                _ -> 0
+            };
+            let pushed: bool = |arena|::push_variant(prog, |arena|::Variant {
+                tag: (sf.byte_offset & 255) as u8,
+                uninhabited: 0,
+                name_start: sf.name_hash,
+                name_len: 0,
+                first_field: vf_first,
+                field_count: vf_cnt,
+                payload_size: sf.elem_stride as u64,
+                payload_align: sf.elem_type_id as u64
+            }, 0);
+            let nacc: u64 = match pushed && acc < 128 { true -> acc + 1, _ -> acc };
+            transition { _ -> push_stub_variants(prog, sidx, fstart, scnt, k + 1 + fc, nacc) }
+        }
+    }
+
     machine push_stub_fields(
         prog: @mutable |arena|::ProgramArena,
         sidx: @|arena|::StreamDeclIndex,
@@ -3790,7 +3882,7 @@ public machine materialize_stream_stubs_for_file(
         k: u64,
         acc: u64
     ) -> u64 terminates? {
-        transition k < fcnt && k < 128 && fstart < 16384 && fstart + k < 16384 && prog.member_count < 511 {
+        transition k < fcnt && k < 256 && fstart < 16384 && fstart + k < 16384 && prog.member_count < 511 {
             true -> step_sf(prog, sidx, fstart, fcnt, k, fstart + k, acc),
             _ -> acc
         }
@@ -3803,7 +3895,7 @@ public machine materialize_stream_stubs_for_file(
             fslot: u64,
             acc: u64
         ) -> u64
-        requires k < 128, fslot < 16384, prog.member_count < 511 terminates? {
+        requires k < 256, fslot < 16384, prog.member_count < 511 terminates? {
             let sf: |arena|::StreamFieldSummary = sidx.fields[fslot];
             let defer_te: bool = (sf.type_id == 6 && sf.array_len > 0) || (sf.type_id == 100 && sf.elem_name_hash != 0);
             let pushed: bool = |arena|::push_member(prog, |arena|::Member {
@@ -3898,9 +3990,16 @@ public machine materialize_stream_stubs_for_file(
             let cas_s: u64 = match is_arr_c { true -> (e.const_val >> 24), _ -> 0 };
             let cas_l: u64 = match is_arr_c { true -> (e.const_val & 16777215), _ -> 0 };
             let is_rec: bool = with_fields && e.kind == |arena|::DECL_DATA && (e.flags & |arena|::FLAG_IS_SUM) == 0 && e.sub_count > 0;
+            let is_sum: bool = e.kind == |arena|::DECL_DATA && (e.flags & |arena|::FLAG_IS_SUM) != 0 && e.sub_count > 0;
             let is_mach: bool = e.kind == |arena|::DECL_MACHINE && e.sub_count > 0;
-            let fm: u64 = match is_rec && prog.member_count < 511 { true -> prog.member_count + 1, _ -> 0 };
-            let mc: u64 = match is_rec { true -> push_stub_fields(prog, sidx, e.first_sub as u64, e.sub_count as u64, 0, 0), _ -> 0 };
+            let fm: u64 = match is_rec && prog.member_count < 511 {
+                true -> prog.member_count + 1,
+                _ -> match is_sum && prog.variant_count < 127 { true -> prog.variant_count + 1, _ -> 0 }
+            };
+            let mc: u64 = match is_rec {
+                true -> push_stub_fields(prog, sidx, e.first_sub as u64, e.sub_count as u64, 0, 0),
+                _ -> match is_sum { true -> push_stub_variants(prog, sidx, e.first_sub as u64, e.sub_count as u64, 0, 0), _ -> 0 }
+            };
             let fp: u64 = match is_mach && prog.param_count < 1023 { true -> prog.param_count + 1, _ -> 0 };
             let pc_mat: u64 = match is_mach { true -> push_stub_params(prog, sidx, e.first_sub as u64, e.sub_count as u64, 0, 0), _ -> 0 };
             let pcnt: u64 = match e.kind == |arena|::DECL_MACHINE {

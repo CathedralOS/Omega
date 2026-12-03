@@ -236,18 +236,35 @@ fn publish_retained_call_loans(
     let contains_borrowed = |ty| {
         terminal_psi::structural_type_has_borrowed_storage_by(|id| module.structural_type(id), ty)
     };
-    let returns_borrowed = |operation: &terminal_psi::Operation| {
-        (operation.declared_invocation().is_some()
-            || operation.kind.callable_invocation().is_some())
-            && operation
+    let retains_borrowed = |operation: &terminal_psi::Operation| {
+        let is_call = operation.declared_invocation().is_some()
+            || operation.kind.callable_invocation().is_some();
+        if !is_call
+            || !operation
                 .kind
                 .structural_arguments()
                 .iter()
                 .any(|argument| reference_access(argument.access).is_some())
-            && operation
-                .result
-                .as_structural()
-                .is_some_and(|result| contains_borrowed(result.structural_type))
+        {
+            return false;
+        }
+        if operation
+            .result
+            .as_structural()
+            .is_some_and(|result| contains_borrowed(result.structural_type))
+        {
+            return true;
+        }
+        operation.declared_invocation().is_some_and(|call| {
+            matches!(
+                call.callee,
+                terminal_psi::TargetMachineCallable::Machine(callee)
+                    if module.machine(callee).is_some_and(|body| {
+                        !body.blocks.is_empty()
+                            && terminal_semantics::callee_may_store_references(module, body)
+                    })
+            )
+        })
     };
     let mut callers: Vec<_> = module
         .machines
@@ -257,7 +274,7 @@ fn publish_retained_call_loans(
                 .blocks
                 .iter()
                 .flat_map(|block| &block.operations)
-                .any(returns_borrowed)
+                .any(retains_borrowed)
         })
         .map(|machine| machine.id)
         .collect();
@@ -265,15 +282,17 @@ fn publish_retained_call_loans(
     if callers.is_empty() {
         return Ok(Vec::new());
     }
-    // A caller's retained regions come from its callees' actual returns, so
-    // the one closure covers every body that returns a reference.
+    // A caller's retained regions come from its callees' actual returns and
+    // stored effects, so the one closure covers every body that returns or
+    // stores a reference.
     let bodies = module.machines.iter().filter(|machine| {
         !machine.blocks.is_empty()
             && (callers.binary_search(&machine.id).is_ok()
                 || machine
                     .result
                     .structural()
-                    .is_some_and(|result| contains_borrowed(result.structural_type)))
+                    .is_some_and(|result| contains_borrowed(result.structural_type))
+                || terminal_semantics::callee_may_store_references(module, machine))
     });
     // Every caller's analysis reads the bundle's rows of this closure and
     // takes the callee summaries another caller's analysis completed.
@@ -325,7 +344,7 @@ fn publish_retained_call_loans(
                 for (position, operation) in block.operations.iter().enumerate() {
                     let point = before;
                     before = ProgramPoint::AfterOperation(operation.id);
-                    if !returns_borrowed(operation) {
+                    if !retains_borrowed(operation) {
                         continue;
                     }
                     let pos_u32 = u32::try_from(position)

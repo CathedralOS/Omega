@@ -841,6 +841,5 @@ pub(crate) use boundary_sources::{
 pub(crate) use providers::{access_caller_route, provider_candidates};
 use providers::{application, declaration};
 pub(crate) use specializations::{
-    TemplateCommitments, close_specializations, close_specializations_with_bases,
-    template_commitment_for,
+    TemplateCommitments, close_specializations, template_commitment_for,
 };

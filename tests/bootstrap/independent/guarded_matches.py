@@ -24,7 +24,32 @@ def marked(first):
     }}"""
 
 
+def conditional_match(outer, inner):
+    return f"""machine choose(a:bool,b:bool)->u8 {{
+        transition a {{ true -> match (b) {{true -> 42, _ -> 7}}, _ -> 9 }}
+    }} machine main()->u8 {{choose({outer},{inner})}}"""
+
+
+def rounded(high, low, sticky):
+    # The hosted lexer's subnormal rounding branch starts its match subject
+    # with a parenthesized comparison. The following operator is still part of it.
+    return f"""machine round(high:u64, low:u64, sticky:bool)->u8 {{
+        transition {{ _ -> match (high > 9223372036854775808u64) ||
+            (high == 9223372036854775808u64 && (low != 0 || sticky)) {{
+                true -> 42, _ -> 7
+            }}
+        }}
+    }}
+    machine main()->u8 {{round({high}u64,{low}u64,{sticky})}}"""
+
+
 PROGRAMS = (
+    ("match-in-selected-arm", conditional_match("true", "true"), 42),
+    ("inner-default", conditional_match("true", "false"), 7),
+    ("outer-default", conditional_match("false", "true"), 9),
+    ("above-midpoint", rounded(2**63 + 1, 0, "false"), 42),
+    ("exact-midpoint", rounded(2**63, 0, "false"), 7),
+    ("sticky-midpoint", rounded(2**63, 0, "true"), 42),
     ("first-match", root("false", 9, 33), 9),
     ("second-match", root("true", 0, 33), 33),
     ("fallback", root("true", 9, 33), 51),

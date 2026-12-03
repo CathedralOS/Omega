@@ -1,27 +1,9 @@
 use super::*;
 
-/// Close a generated body against the template contract this compilation
-/// judges. Type and const applications preserve the generated body's fixed
-/// service and operational rows.
-pub(crate) fn close_specializations(
-    generic: &[terminal_check_tables::compilation::GenericForms],
-    applications: Vec<(MachineId, PreparedApplication)>,
-    closure: &mut Elaboration,
-) -> Result<(), (MachineId, &'static str)> {
-    if applications.is_empty() {
-        return Ok(());
-    }
-    let bases: arena::HandleKeyMap<SymbolHandle, _> = generic
-        .iter()
-        .map(|generic| (generic.template, template_commitment(generic)))
-        .collect();
-    close_specializations_with_bases(&bases, applications, closure)
-}
-
 pub(crate) type TemplateCommitments =
     arena::HandleKeyMap<SymbolHandle, Result<Option<[u8; 32]>, &'static str>>;
 
-pub(crate) fn close_specializations_with_bases(
+pub(crate) fn close_specializations(
     bases: &TemplateCommitments,
     applications: Vec<(MachineId, PreparedApplication)>,
     closure: &mut Elaboration,
@@ -1062,15 +1044,6 @@ impl PreparedParameter {
 
 /// Rigid and finite check forms share the same template owner. Commit the
 /// complete ordered contract roster so no representative can hide a form.
-pub(super) fn template_commitment(
-    generic: &terminal_check_tables::compilation::GenericForms,
-) -> Result<Option<[u8; 32]>, &'static str> {
-    let Ok(forms) = &generic.forms else {
-        return Ok(None);
-    };
-    template_commitment_for(generic.template, forms.iter())
-}
-
 pub(crate) fn template_commitment_for<'form>(
     template: SymbolHandle,
     forms: impl ExactSizeIterator<Item = &'form Elaboration>,

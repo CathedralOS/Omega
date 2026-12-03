@@ -15,5 +15,5 @@ machine main() crashes? Trap {
     let left_result: u64 = joined(true, 7u8);
     let right_result: u64 = joined(false, 19u8);
     transition left_result == 2 && right_result == 2 { true -> done(), _ -> bad() }
-    machine done() {} machine bad() { crash Trap; }
+    machine done() {} machine bad() crashes Trap { crash Trap; }
 }

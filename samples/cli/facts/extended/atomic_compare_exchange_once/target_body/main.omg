@@ -51,7 +51,7 @@ ArmAttempt satisfies SelectedAttempt {
 
 
 machine carry(outcome: |layout|::AtomicCompareExchangeOnceOutcome<u32>) -> |layout|::AtomicCompareExchangeOnceOutcome<u32> { outcome }
-machine probe(cells: @Cells, expected: u32, want_success: bool, branch: bool) -> bool {
+machine probe(cells: @Cells, expected: u32, want_success: bool, branch: bool) -> bool crashes? Trap {
     cells.selected.store(10, NoOrdering);
     cells.untouched.store(17, NoOrdering);
     let raw: |layout|::AtomicCompareExchangeOnceOutcome<u32> = SelectedAttempt::attempt(cells, expected);

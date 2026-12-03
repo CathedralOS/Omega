@@ -1247,3 +1247,119 @@ reaches Service { Selected::apply() }
             .any(|(_, row)| matches!(row, terminal_psi::ProofScopeDeclaration::Unavailable(_)))
     );
 }
+
+#[test]
+fn blocking_selected_checked_provider_write_frame_round_trips_on_wire() {
+    let source = r"
+public data Box [copy] { value: u64; }
+public boundary trait Kernel {
+    machine wait(now: u64) -> u64 reaches none blocks?;
+}
+public NativeKernel satisfies Kernel {
+    machine wait(now: u64) -> u64 reaches none blocks? {
+        now
+    }
+}
+machine available(target: @mutable Box, now: u64) -> u64 reaches Kernel blocks? {
+    blocks? Kernel::wait(now)
+}
+machine poll(target: @mutable Box, now: u64) -> u64 reaches Kernel blocks? {
+    blocks? available(target, now)
+}
+machine entry() -> u64 reaches Kernel blocks? {
+    let mutable target: Box = Box { value: 1 };
+    blocks? poll(@mutable target, 7)
+}
+";
+    let accepted = crate::tests::provider_supplies::checked_provider_closure(
+        source,
+        "entry",
+        Some(("Kernel", "NativeKernel")),
+    );
+    accepted.publish().expect("stage 06 publication");
+    let mut module = accepted.elaboration.module.clone();
+    let [candidate] = module.interfaces.provider_candidates.as_slice() else {
+        panic!("expected one published checked provider candidate");
+    };
+    let [schema] = module.interfaces.service_schemas.as_slice() else {
+        panic!("expected one published service schema");
+    };
+    let candidate_machine = candidate.candidate;
+    let package = crate::tests::build_purpose::package();
+    module
+        .interfaces
+        .provider_selections
+        .push(terminal_psi::TerminalProviderSelection {
+            target: "linux_x86_64".to_owned(),
+            composition_mode: semantic_vocabulary::source_selections::CompositionMode::Fused,
+            schema_declaration: schema.declaration,
+            schema_application: schema.application,
+            provider_declaration: candidate.provider_declaration.identity(),
+            provider_identity: candidate.provider_identity,
+            provider_application: None,
+            provider_package: Some(package),
+            provider_custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody::Package(
+                package,
+            ),
+        });
+
+    // Post-discharge analysis still resolves the uniquely selected checked
+    // provider body for descriptor replay.
+    let (available_machine, wait_op) = module
+        .machines
+        .iter()
+        .find_map(|machine| {
+            machine
+                .operations()
+                .find(|op| {
+                    matches!(
+                        op.kind,
+                        terminal_psi::OperationKind::BoundaryCall { boundary, .. }
+                            if boundary == candidate.boundary
+                    )
+                })
+                .map(|op| (machine, op))
+        })
+        .expect("available calls Kernel::wait");
+    assert_eq!(
+        terminal_semantics::descriptor_results::boundary_call_write_effect(
+            &module,
+            available_machine,
+            wait_op,
+        ),
+        terminal_semantics::descriptor_results::ProviderWriteEffect::CheckedProvider(
+            candidate_machine
+        )
+    );
+
+    // Write-frame validation and wire decoding must stay invariant to
+    // post-discharge provider_candidates publication.
+    terminal_semantics::borrowed_storage::validate_write_frames(&module)
+        .expect("validate_write_frames must agree with Stage 05/06");
+    let closed = terminal_codec::ClosedTerminalModule::new(module.clone())
+        .expect("closed terminal module encoding");
+    let received =
+        terminal_codec::ClosedTerminalModule::from_semantic_bytes(closed.semantic_bytes())
+            .expect("wire decode validate_write_frames must agree with Stage 05/06");
+    assert_eq!(received.semantic_bytes(), closed.semantic_bytes());
+
+    // Negative control: tampering with a published write frame is still rejected.
+    let mut tampered = module;
+    let poll = tampered
+        .machines
+        .iter_mut()
+        .find(|machine| {
+            machine
+                .contract
+                .published_writes
+                .as_ref()
+                .is_some_and(|writes| !writes.is_empty())
+        })
+        .expect("poll carries the conservative parameter write ceiling for available");
+    let poll_id = poll.id;
+    poll.contract.published_writes = Some(Vec::new());
+    let error = terminal_semantics::borrowed_storage::validate_write_frames(&tampered)
+        .expect_err("tampered published write frame must be refused");
+    assert_eq!(error.machine, Some(poll_id));
+    assert_eq!(error.detail, "published write frame differs from its body");
+}

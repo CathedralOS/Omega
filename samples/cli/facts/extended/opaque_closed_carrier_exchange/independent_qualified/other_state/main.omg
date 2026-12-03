@@ -9,14 +9,14 @@ machine consume(first: |producer|::InternetAddress in |producer|::InternetAddres
     let old_host: u32 = |producer|::AddressBridge::classified_host(pair.first);
     pair.first = |producer|::classify(|producer|::AddressBridge::make(10, 1027));
     let sibling_host: u32 = |producer|::AddressBridge::host(pair.second);
-    let replacement_host: u32 = |producer|::AddressBridge::host(pair.first as |producer|::InternetAddress);
+    let replacement_host: u32 = |producer|::AddressBridge::host(pair.first as - |producer|::InternetAddress::Classified);
     old_host == 66051 && sibling_host == 513 && replacement_host == 1027
 }
 
 
 machine main() reaches |producer|::AddressParts, |producer|::AddressBridge crashes? Trap {
  transition { _ -> receive(|producer|::classify(|producer|::AddressBridge::make(10, 66051)), |producer|::AddressBridge::make(44048, 513)) }
- machine receive(first: |producer|::InternetAddress in |producer|::InternetAddress::Classified, second: |producer|::InternetAddress) {
+ machine receive(first: |producer|::InternetAddress in |producer|::InternetAddress::Classified, second: |producer|::InternetAddress) crashes? Trap {
   transition consume(first, second) { true -> done(), _ -> failed() }
  }
  machine done() {}

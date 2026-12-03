@@ -49,7 +49,7 @@ ArmGap satisfies SelectedGap {
 }
 
 machine remaining_count(main: @mutable Main)
-    requires main.j <= main.count
+    crashes? Trap requires main.j <= main.count
 {
     main.out = SelectedGap::gap(main.count, main.j);
 }

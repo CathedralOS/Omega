@@ -239,52 +239,115 @@ pub(super) fn compute_loop_uses(
     }
     let mut loop_uses = vec![0u64; max_reg_id + 1];
     let block_domains = &ranges.block_domains;
-    let domains_sorted = block_domains
-        .windows(2)
-        .all(|w| w[0].start <= w[1].start && w[0].end <= w[1].end);
-    let block_for_point =
-        |point: LiveRangePoint, fragments: &[LiveRangeFragment]| -> Option<SelectedBlockId> {
-            if !block_domains.is_empty() {
-                if domains_sorted {
-                    let idx = block_domains.partition_point(|d| d.end <= point);
-                    if let Some(d) = block_domains.get(idx)
-                        && d.start <= point
-                        && point < d.end
-                    {
-                        return Some(d.block);
+    let domains_sorted = !block_domains.is_empty()
+        && block_domains
+            .windows(2)
+            .all(|w| w[0].start <= w[1].start && w[0].end <= w[1].end);
+    if domains_sorted {
+        let mut loop_domains: Vec<(LiveRangePoint, LiveRangePoint, u64)> = Vec::new();
+        for d in block_domains {
+            let depth = depths.get(d.block.0 as usize).copied().unwrap_or(0);
+            if depth > 0 {
+                loop_domains.push((d.start, d.end, loop_depth_weight(depth)));
+            }
+        }
+        let domain_min = block_domains.first().unwrap().start;
+        let domain_max = block_domains.last().unwrap().end;
+        if let (Some(&(min_loop, _, _)), Some(&(_, max_loop, _))) =
+            (loop_domains.first(), loop_domains.last())
+        {
+            for range in &ranges.virtual_registers {
+                let reg_idx = range.virtual_register.0 as usize;
+                if reg_idx >= loop_uses.len() || range.occurrences.is_empty() {
+                    continue;
+                }
+                let mut total = 0u64;
+                let mut cursor = 0usize;
+                for occ in &range.occurrences {
+                    let point = occ.point;
+                    let weight = if point >= min_loop && point < max_loop {
+                        let cur = loop_domains[cursor];
+                        if point >= cur.0 && point < cur.1 {
+                            cur.2
+                        } else {
+                            let idx = if point >= cur.1 {
+                                let next = cursor + 1;
+                                if next < loop_domains.len()
+                                    && point >= loop_domains[next].0
+                                    && point < loop_domains[next].1
+                                {
+                                    next
+                                } else {
+                                    next + loop_domains[next..].partition_point(|d| d.1 <= point)
+                                }
+                            } else {
+                                loop_domains[..cursor].partition_point(|d| d.1 <= point)
+                            };
+                            if idx < loop_domains.len() {
+                                cursor = idx;
+                                let d = loop_domains[idx];
+                                if point >= d.0 && point < d.1 { d.2 } else { 0 }
+                            } else {
+                                0
+                            }
+                        }
+                    } else if point < domain_min || point >= domain_max {
+                        range
+                            .fragments
+                            .iter()
+                            .find(|f| f.start <= point && point < f.end)
+                            .and_then(|f| depths.get(f.block.0 as usize).copied())
+                            .filter(|&depth| depth > 0)
+                            .map_or(0, loop_depth_weight)
+                    } else {
+                        0
+                    };
+                    if weight > 0 {
+                        let access_cost = match occ.access {
+                            RegisterOperandAccess::UseDef => 2,
+                            _ => 1,
+                        };
+                        total = total.saturating_add(weight.saturating_mul(access_cost));
                     }
-                } else if let Some(d) = block_domains
+                }
+                loop_uses[reg_idx] = total;
+            }
+        }
+    } else {
+        let block_for_point =
+            |point: LiveRangePoint, fragments: &[LiveRangeFragment]| -> Option<SelectedBlockId> {
+                if let Some(d) = block_domains
                     .iter()
                     .find(|d| d.start <= point && point < d.end)
                 {
                     return Some(d.block);
                 }
+                fragments
+                    .iter()
+                    .find(|f| f.start <= point && point < f.end)
+                    .map(|f| f.block)
+            };
+        for range in &ranges.virtual_registers {
+            let reg_idx = range.virtual_register.0 as usize;
+            if reg_idx >= loop_uses.len() {
+                continue;
             }
-            fragments
-                .iter()
-                .find(|f| f.start <= point && point < f.end)
-                .map(|f| f.block)
-        };
-    for range in &ranges.virtual_registers {
-        let reg_idx = range.virtual_register.0 as usize;
-        if reg_idx >= loop_uses.len() {
-            continue;
-        }
-        let mut total = 0u64;
-        for occ in &range.occurrences {
-            if let Some(block) = block_for_point(occ.point, &range.fragments) {
-                let depth = depths.get(block.0 as usize).copied().unwrap_or(0);
-                if depth > 0 {
-                    let access_cost = match occ.access {
-                        RegisterOperandAccess::UseDef => 2,
-                        _ => 1,
-                    };
-                    total =
-                        total.saturating_add(loop_depth_weight(depth).saturating_mul(access_cost));
+            let mut total = 0u64;
+            for occ in &range.occurrences {
+                if let Some(block) = block_for_point(occ.point, &range.fragments) {
+                    let depth = depths.get(block.0 as usize).copied().unwrap_or(0);
+                    if depth > 0 {
+                        let access_cost = match occ.access {
+                            RegisterOperandAccess::UseDef => 2,
+                            _ => 1,
+                        };
+                        total = total
+                            .saturating_add(loop_depth_weight(depth).saturating_mul(access_cost));
+                    }
                 }
             }
+            loop_uses[reg_idx] = total;
         }
-        loop_uses[reg_idx] = total;
     }
     for transfer in &ranges.edge_transfers {
         let src_depth = depths.get(transfer.source.0 as usize).copied().unwrap_or(0);

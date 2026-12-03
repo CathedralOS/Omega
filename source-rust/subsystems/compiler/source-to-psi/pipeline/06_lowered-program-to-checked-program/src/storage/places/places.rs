@@ -118,6 +118,7 @@ pub(crate) use bindings::{AtCall, CallObservations, InputPlaces, clause_input};
 use bindings::{Held, Observed, extended, position_of};
 pub(crate) use lineage::{Lineage, StorageAddresses, StorageBoundaries, lineage, overlap};
 use lineage::{StorageEffect, asked_root, is_shared_view, is_stored_view, provider_value_scalar};
+pub(crate) use loans::IndexRelation;
 #[cfg(test)]
 pub(crate) use loans::reference_graph;
 pub(crate) use loans::reference_graph_with_generic_calls;

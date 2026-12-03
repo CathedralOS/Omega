@@ -51,6 +51,7 @@ ArmDeduct satisfies SelectedDeduct {
 }
 
 machine walk(remaining: u64) -> u64
+crashes? Trap
 requires
     remaining <= 5
 {

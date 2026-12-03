@@ -19,7 +19,7 @@ EightByteExpectation satisfies ExpectedExtent {
 }
 machine main() crashes? Trap {
     transition { _ -> verify(OBSERVED_SIZE) }
-    machine verify(observed: u64) {
+    machine verify(observed: u64) crashes? Trap {
         let slack: u64 = observed - 5u64;
         transition observed == ExpectedExtent::expected() + 1u64 && slack == ExpectedExtent::expected() - 4u64 { true -> done(), false -> bad() }
     }

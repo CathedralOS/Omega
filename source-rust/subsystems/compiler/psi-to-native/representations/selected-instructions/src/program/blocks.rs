@@ -103,11 +103,12 @@ struct BlockLookup {
     maximum_instruction: SelectedInstructionId,
     operand_count: Option<usize>,
     transport_count: Option<usize>,
-    implicit_use_mask: u64,
-    upward_unit_uses_mask: u64,
-    unit_kills_mask: u64,
-    fixed_views_mask: u64,
-    has_high_units_or_views: bool,
+    implicit_use_mask: u128,
+    upward_unit_uses_mask: u128,
+    unit_kills_mask: u128,
+    fixed_views_mask: u128,
+    has_high_units: bool,
+    has_high_views: bool,
     implicit_use_units: Vec<RegisterUnitId>,
     upward_unit_uses: Vec<RegisterUnitId>,
     unit_kills: Vec<RegisterUnitId>,
@@ -147,10 +148,10 @@ impl BlockEntry {
         self.lookup.get_or_init(|| {
             let mut fixed_definition_bits = Vec::new();
             let mut materialize_definition_bits = Vec::new();
-            let mut implicit_use_mask = 0u64;
-            let mut upward_unit_uses_mask = 0u64;
-            let mut unit_kills_mask = 0u64;
-            let mut fixed_views_mask = 0u64;
+            let mut implicit_use_mask = 0u128;
+            let mut upward_unit_uses_mask = 0u128;
+            let mut unit_kills_mask = 0u128;
+            let mut fixed_views_mask = 0u128;
             let mut implicit_use_units = Vec::new();
             let mut upward_unit_uses = Vec::new();
             let mut unit_kills = Vec::new();
@@ -181,8 +182,8 @@ impl BlockEntry {
                 set_u32_bit(&mut instruction_bits, instruction.id.0);
                 instruction_ids.push(instruction.id.0);
                 for &unit in &instruction.implicit_uses {
-                    if (unit.0 as usize) < 64 {
-                        let bit = 1u64 << unit.0;
+                    if (unit.0 as usize) < 128 {
+                        let bit = 1u128 << unit.0;
                         implicit_use_mask |= bit;
                         if (unit_kills_mask & bit) == 0 {
                             upward_unit_uses_mask |= bit;
@@ -199,8 +200,8 @@ impl BlockEntry {
                     .iter()
                     .chain(&instruction.clobbers)
                 {
-                    if (unit.0 as usize) < 64 {
-                        unit_kills_mask |= 1u64 << unit.0;
+                    if (unit.0 as usize) < 128 {
+                        unit_kills_mask |= 1u128 << unit.0;
                     } else if !unit_kills.contains(&unit) {
                         unit_kills.push(unit);
                     }
@@ -262,8 +263,8 @@ impl BlockEntry {
                         }
                     }
                     if let Some(view) = operand.fixed_view {
-                        if (view.0 as usize) < 64 {
-                            fixed_views_mask |= 1u64 << view.0;
+                        if (view.0 as usize) < 128 {
+                            fixed_views_mask |= 1u128 << view.0;
                         } else {
                             fixed_views.push(view);
                         }
@@ -279,8 +280,8 @@ impl BlockEntry {
                 }
             }
             for &unit in &terminator.implicit_uses {
-                if (unit.0 as usize) < 64 {
-                    let bit = 1u64 << unit.0;
+                if (unit.0 as usize) < 128 {
+                    let bit = 1u128 << unit.0;
                     implicit_use_mask |= bit;
                     if (unit_kills_mask & bit) == 0 {
                         upward_unit_uses_mask |= bit;
@@ -293,8 +294,8 @@ impl BlockEntry {
                 }
             }
             for &unit in terminator.implicit_defs.iter().chain(&terminator.clobbers) {
-                if (unit.0 as usize) < 64 {
-                    unit_kills_mask |= 1u64 << unit.0;
+                if (unit.0 as usize) < 128 {
+                    unit_kills_mask |= 1u128 << unit.0;
                 } else if !unit_kills.contains(&unit) {
                     unit_kills.push(unit);
                 }
@@ -310,8 +311,8 @@ impl BlockEntry {
                 }
                 set_register_bit(&mut referenced_register_bits, operand.virtual_register);
                 if let Some(view) = operand.fixed_view {
-                    if (view.0 as usize) < 64 {
-                        fixed_views_mask |= 1u64 << view.0;
+                    if (view.0 as usize) < 128 {
+                        fixed_views_mask |= 1u128 << view.0;
                     } else {
                         fixed_views.push(view);
                     }
@@ -389,10 +390,10 @@ impl BlockEntry {
                     }
                 }
             }
-            let has_high_units_or_views = !implicit_use_units.is_empty()
+            let has_high_units = !implicit_use_units.is_empty()
                 || !upward_unit_uses.is_empty()
-                || !unit_kills.is_empty()
-                || !fixed_views.is_empty();
+                || !unit_kills.is_empty();
+            let has_high_views = !fixed_views.is_empty();
             if copy_affinities.len() > 1 {
                 copy_affinities.sort_unstable();
             }
@@ -438,7 +439,8 @@ impl BlockEntry {
                 upward_unit_uses_mask,
                 unit_kills_mask,
                 fixed_views_mask,
-                has_high_units_or_views,
+                has_high_units,
+                has_high_views,
                 implicit_use_units,
                 upward_unit_uses,
                 unit_kills,
@@ -796,14 +798,18 @@ impl SelectedBlocks {
         Some((&lookup.implicit_use_units, &lookup.fixed_views))
     }
 
-    pub fn block_unit_masks(&self, block_index: usize) -> Option<(u64, u64, u64, u64, bool)> {
+    pub fn block_unit_masks(
+        &self,
+        block_index: usize,
+    ) -> Option<(u128, u128, u128, u128, bool, bool)> {
         let lookup = self.0.get(block_index)?.lookup();
         Some((
             lookup.implicit_use_mask,
             lookup.upward_unit_uses_mask,
             lookup.unit_kills_mask,
             lookup.fixed_views_mask,
-            lookup.has_high_units_or_views,
+            lookup.has_high_units,
+            lookup.has_high_views,
         ))
     }
 

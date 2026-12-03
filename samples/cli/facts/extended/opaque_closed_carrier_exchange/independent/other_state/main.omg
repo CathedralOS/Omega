@@ -16,7 +16,7 @@ machine consume(first: |producer|::InternetAddress, second: |producer|::Internet
 
 machine main() reaches |producer|::AddressParts, |producer|::AddressBridge crashes? Trap {
  transition { _ -> receive(|producer|::AddressBridge::make(10, 66051), |producer|::AddressBridge::make(44048, 513)) }
- machine receive(first: |producer|::InternetAddress, second: |producer|::InternetAddress) {
+ machine receive(first: |producer|::InternetAddress, second: |producer|::InternetAddress) crashes? Trap {
   transition consume(first, second) { true -> done(), _ -> failed() }
  }
  machine done() {}

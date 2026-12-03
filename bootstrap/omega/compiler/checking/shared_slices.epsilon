@@ -12,8 +12,13 @@ data OmegaSliceRange {
 
 // Reborrowing a shared incoming slice keeps the same backing. Negative endpoint
 // handles denote the omitted zero/length edges; other handles are checked u64s.
+data OmegaSliceBacking {
+    case Incoming(slot: i32);
+    case Array(place: i32, extent: i32);
+}
+
 data OmegaSliceSubrange {
-    slot: i32;
+    backing: OmegaSliceBacking;
     start: i32;
     end: i32;
 }
@@ -128,7 +133,7 @@ machine OmegaScalarCompiler::check_slice_range(
         let hi: i32 = self.slice_range_bound(source, range.has_end, range.end, count);
         transition (lo >= 0) && (hi >= 0) {
             true -> ordered(collection, range, count, lo, hi)
-            _ -> unsupported()
+            _ -> dynamic_range(collection, range, count)
         }
     }
     machine ordered(collection: i32, range: OmegaRangeExpressionSyntax, count: i32, lo: i32, hi: i32) {
@@ -137,26 +142,20 @@ machine OmegaScalarCompiler::check_slice_range(
             _ -> rejected(range.operator_start)
         }
     }
-    machine available(collection: i32, lo: i32, hi: i32) {
-        transition self.place_available(source, collection, 0) {
-            1 -> capacity(collection, lo, hi)
+    machine dynamic_range(collection: i32, range: OmegaRangeExpressionSyntax, count: i32) {
+        transition self.retain_array_slice_loan(source, collection) {
+            1 -> return self.check_slice_endpoints(source, state_index, before, expression, collection,
+                range, expected, OmegaSliceBacking::Array(collection, count))
             _ -> return 0
         }
     }
-    machine capacity(collection: i32, lo: i32, hi: i32) {
-        transition self.loan_count < 16384 {
-            true -> retain(collection, lo, hi)
-            _ -> unsupported()
+    machine available(collection: i32, lo: i32, hi: i32) {
+        transition self.retain_array_slice_loan(source, collection) {
+            1 -> retain(collection, lo, hi)
+            _ -> return 0
         }
     }
     machine retain(collection: i32, lo: i32, hi: i32) {
-        // Keep the parent array shared while the remaining arguments evaluate.
-        self.loan_context[self.loan_count] = 1;
-        self.loan_access[self.loan_count] = 0;
-        self.loan_roots[self.loan_count] = self.place_roots[collection];
-        self.loan_offsets[self.loan_count] = self.place_offsets[collection];
-        self.loan_sizes[self.loan_count] = self.place_extent[collection];
-        self.loan_count = self.loan_count + 1;
         self.slice_ranges[expression].collection = collection;
         self.slice_ranges[expression].start = lo;
         self.slice_ranges[expression].length = hi - lo;
@@ -164,6 +163,24 @@ machine OmegaScalarCompiler::check_slice_range(
         return 1;
     }
     machine rejected(at: i32) { self.record_reject(-1, 4, at); return 0; }
+    machine unsupported() { self.record_incomplete(4, self.diagnostic_offset); return 0; }
+}
+
+// Keep the array shared from selection through evaluation of the remaining arguments.
+machine OmegaScalarCompiler::retain_array_slice_loan(@mutable self, source: @[u8], collection: i32) -> i32 {
+    transition self.place_available(source, collection, 0) { 1 -> capacity() _ -> return 0 }
+    machine capacity() {
+        transition self.loan_count < 16384 { true -> retain() _ -> unsupported() }
+    }
+    machine retain() {
+        self.loan_context[self.loan_count] = 1;
+        self.loan_access[self.loan_count] = 0;
+        self.loan_roots[self.loan_count] = self.place_roots[collection];
+        self.loan_offsets[self.loan_count] = self.place_offsets[collection];
+        self.loan_sizes[self.loan_count] = self.place_extent[collection];
+        self.loan_count = self.loan_count + 1;
+        return 1;
+    }
     machine unsupported() { self.record_incomplete(4, self.diagnostic_offset); return 0; }
 }
 
@@ -176,92 +193,87 @@ machine OmegaScalarCompiler::check_slice_subrange(
 ) -> i32 {
     let slot: i32 = self.slice_parameter(source, state_index, before, collection);
     transition (slot >= 0) && (self.parameter_types[slot] == expected) && (range.end_inclusive == 0) {
-        true -> storage(slot)
+        true -> base(slot)
         _ -> unsupported()
-    }
-    machine storage(slot: i32) {
-        transition self.require_cell(source, state_index, 49152 + expression, expected) {
-            1 -> base(slot)
-            _ -> return 0
-        }
     }
     machine base(slot: i32) {
         transition self.check_forward_reference(source, state_index, before, collection, expected) {
-            1 -> start(slot)
+            1 -> return self.check_slice_endpoints(source, state_index, before, expression,
+                collection, range, expected, OmegaSliceBacking::Incoming(slot))
             _ -> return 0
         }
     }
-    machine start(slot: i32) {
-        transition range.has_start { 1 -> start_value(slot) _ -> end(slot) }
+    machine unsupported() { self.record_incomplete(4, self.diagnostic_offset); return 0; }
+}
+
+machine OmegaScalarCompiler::check_slice_endpoints(
+    @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32, collection: i32,
+    range: OmegaRangeExpressionSyntax, expected: i32, backing: OmegaSliceBacking
+) -> i32 {
+    transition self.require_cell(source, state_index, 49152 + expression, expected) {
+        1 -> start()
+        _ -> return 0
     }
-    machine start_value(slot: i32) {
+    machine start() {
+        transition range.has_start { 1 -> start_value() _ -> end() }
+    }
+    machine start_value() {
         transition self.check_value(source, self.state_owners[state_index], state_index, before, range.start, 64) {
-            1 -> start_pure(slot)
+            1 -> start_pure()
             _ -> return 0
         }
     }
-    machine start_pure(slot: i32) {
-        transition self.pure_value(range.start) {
-            1 -> end(slot)
-            _ -> unsupported()
-        }
+    machine start_pure() {
+        transition self.pure_value(range.start) { 1 -> end() _ -> unsupported() }
     }
-    machine end(slot: i32) {
-        transition range.has_end { 1 -> end_value(slot) _ -> extent(slot) }
+    machine end() {
+        transition range.has_end { 1 -> end_value() _ -> ordering() }
     }
-    machine end_value(slot: i32) {
+    machine end_value() {
         transition self.check_value(source, self.state_owners[state_index], state_index, before, range.end, 64) {
-            1 -> end_pure(slot)
+            1 -> end_pure()
             _ -> return 0
         }
     }
-    machine end_pure(slot: i32) {
-        transition self.pure_value(range.end) {
-            1 -> extent(slot)
+    machine end_pure() {
+        transition (self.pure_value(range.end) == 1) && (self.slice_endpoint_within(source,
+            state_index, before, range.end, collection, backing) == 1) { true -> ordering() _ -> unsupported() }
+    }
+    machine ordering() {
+        transition range.has_start { 0 -> retain() _ -> lower() }
+    }
+    machine lower() {
+        transition range.has_end { 0 -> bounded_start() _ -> explicit_pair() }
+    }
+    machine explicit_pair() {
+        transition backing {
+            OmegaSliceBacking::Incoming{slot} -> incoming_end(slot)
+            OmegaSliceBacking::Array{place, extent} -> pair()
+        }
+    }
+    machine incoming_end(slot: i32) {
+        transition self.slice_length_parameter(source, state_index, before, range.end) == slot {
+            true -> bounded_start()
+            _ -> pair()
+        }
+    }
+    machine bounded_start() {
+        transition self.slice_endpoint_within(source, state_index, before, range.start, collection, backing) {
+            1 -> retain()
             _ -> unsupported()
         }
     }
-    machine extent(slot: i32) {
-        transition range.has_end {
-            1 -> explicit_end(slot)
-            _ -> ordering(slot)
-        }
+    machine pair() {
+        transition self.prove_actual_scalar_order(source, state_index, before, range.start, range.end,
+            self.value_guard.condition, self.value_guard.truth, 0) { 1 -> retain() _ -> unsupported() }
     }
-    machine explicit_end(slot: i32) {
-        transition self.slice_subrange_endpoint(source, state_index, before, range.end, collection, slot) {
-            1 -> ordering(slot)
-            _ -> unsupported()
-        }
-    }
-    machine ordering(slot: i32) {
-        transition range.has_start { 0 -> retain(slot) _ -> lower(slot) }
-    }
-    machine lower(slot: i32) {
-        transition (range.has_end == 0) ||
-            (self.slice_length_parameter(source, state_index, before, range.end) == slot) {
-            true -> bounded_start(slot)
-            _ -> pair(slot)
-        }
-    }
-    machine bounded_start(slot: i32) {
-        transition self.slice_subrange_endpoint(source, state_index, before, range.start, collection, slot) {
-            1 -> retain(slot)
-            _ -> unsupported()
-        }
-    }
-    machine pair(slot: i32) {
-        transition self.prove_actual_scalar_order(source, state_index, before, range.start, range.end, -1, 0, 0) {
-            1 -> retain(slot)
-            _ -> unsupported()
-        }
-    }
-    machine retain(slot: i32) {
-        self.slice_subranges[expression].slot = slot;
+    machine retain() {
+        self.slice_subranges[expression].backing = backing;
         self.slice_subranges[expression].start = -1;
         self.slice_subranges[expression].end = -1;
-        transition range.has_start { 1 -> retain_start(slot) _ -> retain_end() }
+        transition range.has_start { 1 -> retain_start() _ -> retain_end() }
     }
-    machine retain_start(slot: i32) {
+    machine retain_start() {
         self.slice_subranges[expression].start = range.start;
         transition true { true -> retain_end() }
     }
@@ -274,6 +286,15 @@ machine OmegaScalarCompiler::check_slice_subrange(
     }
     machine complete() { self.value_kinds[expression] = OmegaCheckedValueKind::SharedSliceSubrange; return 1; }
     machine unsupported() { self.record_incomplete(4, range.operator_start); return 0; }
+}
+
+machine OmegaScalarCompiler::slice_endpoint_within(@mutable self, source: @[u8], state_index: i32,
+    before: i32, endpoint: i32, collection: i32, backing: OmegaSliceBacking) -> i32 {
+    transition backing {
+        OmegaSliceBacking::Incoming{slot} -> return self.slice_subrange_endpoint(source, state_index, before, endpoint, collection, slot)
+        OmegaSliceBacking::Array{place, extent} -> return self.prove_bound(source, state_index, before, endpoint, 0, extent,
+            self.value_guard.condition, self.value_guard.truth)
+    }
 }
 
 machine OmegaScalarCompiler::slice_subrange_endpoint(
@@ -536,8 +557,8 @@ machine OmegaScalarCompiler::guard_parameter_order(
     }
     machine projection(a: i32, b: i32) {
         transition offset {
-            0 -> return (self.unsigned_formal(source, state_index, before, a, 1) == left) &&
-                (self.unsigned_formal(source, state_index, before, b, 1) == right)
+            0 -> return (self.ordered_scalar_cell(source, state_index, before, a, 1, 1) == left) &&
+                (self.ordered_scalar_cell(source, state_index, before, b, 1, 1) == right)
             8 -> return (self.ordered_scalar_cell(source, state_index, before, a, 0, 1) == left) &&
                 (self.slice_length_parameter(source, state_index, before, b) == right)
             _ -> return 0
@@ -628,8 +649,8 @@ machine OmegaScalarCompiler::prove_actual_scalar_order(
         let needed: i32 = strict + (a != left) - (b != right);
         transition needed <= 1 {
             true -> return self.parameter_order(source, state_index, before,
-                self.unsigned_formal(source, state_index, before, a, 1),
-                self.unsigned_formal(source, state_index, before, b, 1), 0, guard, truth, needed > 0)
+                self.ordered_scalar_cell(source, state_index, before, a, 1, 1),
+                self.ordered_scalar_cell(source, state_index, before, b, 1, 1), 0, guard, truth, needed > 0)
             _ -> return 0
         }
     }

@@ -68,8 +68,10 @@ ArmMakeQuartet satisfies SelectedMakeQuartet {
 }
 
 machine probe() -> u64
+crashes? Trap
 ensures
     result == 0u64
+crashes? Trap
 {
     let q: Quartet = SelectedMakeQuartet::make_quartet();
     let total: u64 = q.first + q.second + q.third + q.fourth;
