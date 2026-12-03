@@ -4,8 +4,8 @@ An interpreter run and a native compilation can start from the same published Ps
 
 | Input | Check |
 | --- | --- |
-| Target and layouts | [Bind the target](target-layouts/admission.rs) and verify its selected layouts against the program. |
-| Providers | [Admit provider selections](providers/selections.rs) against one callable catalog and its required bindings. |
+| Target and layouts | [Bind the target](target-layouts/target_layouts.rs) and verify its selected layouts against the program. |
+| Providers | [Admit provider selections](providers/providers.rs) against one callable catalog and its required bindings. |
 | Borrowed entry memory | [Check entry memory](entry-memory/entry_memory.rs) against the selected row and its admitted target layout. |
 | Scalar applications | [Check scalar observations](scalar-applications/scalar_applications.rs), prerequisites and entry or ABI scope against the same provider and layout selections. |
 

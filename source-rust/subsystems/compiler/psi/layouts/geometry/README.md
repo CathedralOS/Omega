@@ -7,7 +7,7 @@ writes storage.
 
 [Geometry](geometry.rs) describes sizes, alignments and field offsets.
 [Packing](packing.rs) computes offsets for records and sums from the supplied
-field geometry. The [integer defaults](../../semantics/default-integer-layouts/integer_defaults.rs)
+field geometry. The [integer defaults](../../semantics/default-integer-layouts/default_integer_layouts.rs)
 choose the default geometry for a standalone integer or a record field.
 
 The interpreter's [materializer](../../../../interpreter/memory/materialization/materialization.rs)

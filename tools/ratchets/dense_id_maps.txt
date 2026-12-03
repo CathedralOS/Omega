@@ -41,7 +41,7 @@
 2 source-rust/subsystems/compiler/psi/artifact/publication/machine_provenance.rs
 1 source-rust/subsystems/compiler/psi/artifact/wire/src/codecs/term_wire.rs
 2 source-rust/subsystems/compiler/psi/artifact/wire/src/foundation_validation/foundation_validation.rs
-2 source-rust/subsystems/compiler/psi/execution-inputs/providers/selections.rs
+2 source-rust/subsystems/compiler/psi/execution-inputs/providers/providers.rs
 1 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/admission/evidence.rs
 2 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/bounded_denotation.rs
 1 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/denotation.rs
