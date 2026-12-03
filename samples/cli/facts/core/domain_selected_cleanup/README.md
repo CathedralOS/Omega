@@ -10,18 +10,26 @@ reference through transport, then writes 7 to the original backing exactly once.
 Every standard place copies this sentence. The observer traps unless the original
 Counter contains value 7 and invocation count 1 after normal cleanup.
 
-## Qualifying the current family
+## Linux x86-64 qualification
 
-The nine positive programs check the original `Counter` after the selected
-`release_keeper<'storage>` runs. Each must observe value 7 and invocation
-count 1, then exit 0 in both the native executable and Psi. Each matching
-`invalid_*` directory pins the diagnostic fragments for its own refusal in
-`sample.json`. The source check must exit 1 and report every pinned fragment.
+At `3eb92bb4ef0f72103ae556531f3982052713b09e`, the nine original positives
+each exited 0 natively and returned unit in Psi. Both engines produced empty
+stdout and stderr. In each program the observer checks that the selected
+`release_keeper<'storage>` wrote 7 to the original counter exactly once.
+Each of the nine `invalid_*` twins changed the input to 6. Each source check
+exited 1 with all the diagnostic fragments pinned in its `sample.json`.
 
-Run the gate from the checkout root on a matching host:
+The call-result controls also passed with the result stored before consumption.
+In local copies of `call_result` and `invalid_call_result`, split the existing
+`consume(deliver(...));` into `let saved: Keeper = deliver(...);` followed by
+`consume(saved);`, keeping the original argument and observer. The code-7
+control exited 0 natively and returned unit in Psi. The code-6 control was
+refused at `deliver` because it could not establish `keeper.code == 7`.
+
+Run the original family from the checkout root on a Linux x86-64 host.
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/core/domain_selected_cleanup --out build/domain-selected-cleanup.json < /dev/null
+mbx xtask sample-gate --filter samples/cli/facts/core/domain_selected_cleanup --target linux_x86_64 --out build/domain-selected-cleanup.json < /dev/null
 ```
 
 ## Historical results
