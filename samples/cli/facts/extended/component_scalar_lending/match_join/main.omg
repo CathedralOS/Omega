@@ -18,13 +18,13 @@ machine choose(token: @|producer|::Token, first_selected: bool) -> u64 reaches |
         true -> observed,
         _ -> bad()
     }
-    machine bad() -> u64 { crash Trap; }
+    machine bad() -> u64 crashes Trap { crash Trap; }
 }
 machine entry(token: |producer|::Token) -> u64 reaches |producer|::Lending |producer|::Reading |producer|::Observation suspends? crashes? Trap {
     let first: u64 = suspends? choose(@token, true);
     let second: u64 = suspends? choose(@token, false);
     transition first == 73 && second == 73 { true -> first, _ -> bad() }
-    machine bad() -> u64 { crash Trap; }
+    machine bad() -> u64 crashes Trap { crash Trap; }
 }
 machine main() reaches |producer|::Lending |producer|::Reading |producer|::Observation suspends? crashes? Trap {
     let result: u64 = suspends? entry(|producer|::Token {});

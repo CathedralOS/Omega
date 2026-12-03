@@ -94,7 +94,7 @@ X86Evaluate32 satisfies SelectedEvaluate32 {
         machine ok() -> i32 {
             0i32
         }
-        machine bad() -> i32 {
+        machine bad() -> i32 crashes Trap {
             crash Trap;
         }
     }
@@ -116,7 +116,7 @@ ArmEvaluate32 satisfies SelectedEvaluate32 {
         machine ok() -> i32 {
             0i32
         }
-        machine bad() -> i32 {
+        machine bad() -> i32 crashes Trap {
             crash Trap;
         }
     }
