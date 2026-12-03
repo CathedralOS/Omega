@@ -5,12 +5,34 @@ data OmegaBranchFact {
     truth: i32;
 }
 
+// Calls inside an arm may write through loans. A comparison made solely from
+// literal values and immutable scalar cells survives those writes. Inspect its
+// checked leaves so a field or a shared view cannot pass as a local scalar.
+machine OmegaScalarCompiler::stable_predicate(@mutable self, state: i32, expression: i32) -> i32 {
+    transition expression >= 0 { true -> shape(self.parser.expressions[expression]) _ -> return 0 }
+    machine shape(row: OmegaExpressionSyntax) {
+        transition row.kind {
+            OmegaExpressionKind::Binary -> operands(self.parser.binary_expressions[row.payload0])
+            OmegaExpressionKind::Unary -> return self.stable_predicate(state, self.parser.unary_expressions[row.payload0].operand)
+            OmegaExpressionKind::Cast -> return self.stable_predicate(state, self.parser.cast_expressions[row.payload0].value)
+            OmegaExpressionKind::Path -> return self.stable_bound_argument(state, expression)
+            OmegaExpressionKind::Integer -> return 1
+            OmegaExpressionKind::Boolean -> return 1
+            _ -> return 0
+        }
+    }
+    machine operands(row: OmegaBinaryExpressionSyntax) {
+        return (self.stable_predicate(state, row.left) == 1) && (self.stable_predicate(state, row.right) == 1);
+    }
+}
+
 machine OmegaScalarCompiler::check_match_value(
     @mutable self, source: @[u8], owner: i32, state_index: i32, before: i32,
     value: i32, expected: i32, condition: i32, truth: i32
 ) -> i32 {
     let outer: OmegaBranchFact = self.value_guard;
-    transition (condition >= 0) && (self.pure_value(condition) == 1) && (self.pure_value(value) == 1) {
+    transition (condition >= 0) && (self.pure_value(condition) == 1) &&
+        ((self.pure_value(value) == 1) || (self.stable_predicate(state_index, condition) == 1)) {
         true -> guarded(outer)
         _ -> return self.check_value(source, owner, state_index, before, value, expected)
     }
@@ -37,7 +59,8 @@ machine OmegaScalarCompiler::check_guarded_transition(
         transition default_truth >= 0 { true -> candidate(row, row.subject, default_truth) _ -> plain() }
     }
     machine candidate(row: OmegaTransitionStatementSyntax, condition: i32, truth: i32) {
-        transition (condition >= 0) && (self.pure_value(condition) == 1) && (self.pure_transition_target(row) == 1) {
+        transition (condition >= 0) && (self.pure_value(condition) == 1) &&
+            ((self.pure_transition_target(row) == 1) || (self.stable_predicate(state_index, condition) == 1)) {
             true -> guarded(condition, truth, self.value_guard)
             _ -> plain()
         }
@@ -58,7 +81,8 @@ machine OmegaScalarCompiler::check_guarded_transition(
 // enclosing arm's fact available for checks that refer to it by identity.
 machine OmegaScalarCompiler::check_short_circuit_operand(@mutable self, source: @[u8], owner: i32, state: i32,
     before: i32, row: OmegaBinaryExpressionSyntax, truth: i32) -> i32 {
-    transition (self.pure_value(row.left) == 1) && (self.pure_value(row.right) == 1) {
+    transition (self.pure_value(row.left) == 1) &&
+        ((self.pure_value(row.right) == 1) || (self.stable_predicate(state, row.left) == 1)) {
         true -> outer(self.value_guard)
         _ -> ordinary()
     }

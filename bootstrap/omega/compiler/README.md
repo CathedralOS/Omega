@@ -119,10 +119,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,476,809 bytes with SHA-256
-`79e3935970a7230dad84087e7f952ad43e486079142e9e08c5a1d1ef3fa1da8c`.
+The manifest materializes 1,478,550 bytes with SHA-256
+`85ce17b1bfbe4785a54095c88908326ab94a5bad073b16a9e0f33a0aacaf8c08`.
 The manifest itself is 3,249 bytes, SHA-256
-`b7279dd3bfa86b7df39d241033a75bf07da549b1deb2065355e741d413207687`;
+`3a5ea184232d19219d14c9f62b4811916d9e72e7ffeed7d31d40bfc094184330`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -671,9 +671,10 @@ upper bounds, or explicit checked machine entry requirements. The requirement
 profile supports `true`, conjunction, and unsigned formal or projected-field
 bounds against a literal using `<`, `<=`, `>` and `>=`. Each retained entry bound
 records an inclusive minimum and an optional inclusive maximum. Every call and transfer must discharge the exact target
-requirements; unsupported predicates cannot disappear. Pure Boolean guards
-establish bounds at nested arrivals, with pure actual expressions required for
-contract-bearing calls. No private requirement is inferred from a later access.
+requirements; unsupported predicates cannot disappear. A selected Boolean guard can establish bounds at a nested call or transfer.
+A call in a sibling argument preserves comparisons on integer literals and
+immutable by-value integers. Comparisons on borrowed storage require a fresh
+check after a potentially overlapping write. No private requirement is inferred from a later access.
 An overlapping write or exclusive call invalidates the entry version. Call
 mutation ranges are retained before checking the next operand, including within
 the same expression; disjoint sibling ranges preserve their evidence. When a transition condition calls a

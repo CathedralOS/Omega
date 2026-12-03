@@ -278,6 +278,12 @@ machine OmegaScalarCompiler::check_call_bounds(
     machine arguments() {
         transition self.pure_arguments(first_argument, count) {
             1 -> condition()
+            _ -> effectful()
+        }
+    }
+    machine effectful() {
+        transition self.stable_predicate(state_index, guard) {
+            1 -> return self.prove_call_bounds(source, state_index, before, first_argument, count, target, guard, truth, 1)
             _ -> return self.prove_call_bounds(source, state_index, before, first_argument, count, target, -1, 0, 1)
         }
     }
