@@ -190,15 +190,29 @@ pub fn admit_target_layouts<'artifact>(
             .structural_type(application.record)
             .ok_or_else(stale)?
             .clone();
-        let StructuralTypeShape::Record { fields, storage } = &mut record.shape else {
-            return Err(stale());
-        };
-        if *storage != StructuralRecordStorage::TargetLayout(application.id) {
-            return Err(stale());
+        match &mut record.shape {
+            StructuralTypeShape::Record { storage, .. }
+                if *storage == StructuralRecordStorage::TargetLayout(application.id)
+                    && realization.tagged.is_none() =>
+            {
+                *storage = StructuralRecordStorage::Authored(realization.storage);
+            }
+            StructuralTypeShape::TargetSum {
+                storage,
+                fields,
+                cases,
+            } if *storage == terminal_psi::StructuralSumStorage::Target(application.id) => {
+                *storage = terminal_psi::StructuralSumStorage::Resolved(Box::new(
+                    realization
+                        .sum_geometry(fields, cases)
+                        .map_err(|_| stale())?,
+                ));
+            }
+            _ => return Err(stale()),
         }
-        *storage = StructuralRecordStorage::Authored(realization.storage);
-        for field in fields
-            .iter_mut()
+        for field in record
+            .shape
+            .fields_mut()
             .filter(|field| !field.relevance.is_erased())
         {
             let row = realization

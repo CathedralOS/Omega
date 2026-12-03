@@ -222,7 +222,8 @@ impl ValueImageReader<'_, '_, '_> {
                 )
             }
             StructuralTypeShape::Sum { cases } => self.sum(root, &[], cases),
-            StructuralTypeShape::Mixed { fields, cases } => self.sum(root, fields, cases),
+            StructuralTypeShape::Mixed { fields, cases }
+            | StructuralTypeShape::TargetSum { fields, cases, .. } => self.sum(root, fields, cases),
             StructuralTypeShape::Reference { .. } => {
                 // Carried references are retained in `StagedOwnedValue.storage.references`
                 // and forwarded on extraction; occupy their pointer-sized slot in the image.

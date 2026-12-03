@@ -474,7 +474,9 @@ fn owned_addresses(
                 output,
                 declared_addresses,
             )?,
-            StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. } => {
+            StructuralTypeShape::Sum { cases }
+            | StructuralTypeShape::Mixed { cases, .. }
+            | StructuralTypeShape::TargetSum { cases, .. } => {
                 if let StructuralTypeShape::Mixed {
                     fields: declarations,
                     ..

@@ -281,6 +281,7 @@ pub(crate) fn validate_establish_structural_case(
     let (common, cases) = match &declaration.shape {
         StructuralTypeShape::Sum { cases } => (&[][..], cases),
         StructuralTypeShape::Mixed { fields, cases }
+        | StructuralTypeShape::TargetSum { fields, cases, .. }
             if fields.iter().all(|field| {
                 matches!(field.field_type, StructuralFieldType::Erased { .. })
                     || !field.relevance.is_erased()

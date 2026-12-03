@@ -487,7 +487,8 @@ where
             .ok_or(StorageGeometryError::MissingType(root))?;
         let (fields, cases) = match &declaration.shape {
             StructuralTypeShape::Sum { cases } => (&[][..], cases),
-            StructuralTypeShape::Mixed { fields, cases } => (fields.as_slice(), cases),
+            StructuralTypeShape::Mixed { fields, cases }
+            | StructuralTypeShape::TargetSum { fields, cases, .. } => (fields.as_slice(), cases),
             _ => return Err(StorageGeometryError::UnsupportedType(root)),
         };
         sum_layout(
@@ -1031,7 +1032,8 @@ fn geometry<'types>(
         StructuralTypeShape::Sum { cases } => {
             sum_geometry(types, root, &[], cases, active, carriers, records, extents)
         }
-        StructuralTypeShape::Mixed { fields, cases } => sum_geometry(
+        StructuralTypeShape::Mixed { fields, cases }
+        | StructuralTypeShape::TargetSum { fields, cases, .. } => sum_geometry(
             types, root, fields, cases, active, carriers, records, extents,
         ),
         _ => Err(StorageGeometryError::UnsupportedType(root)),
@@ -1090,6 +1092,20 @@ fn sum_layout<'types>(
     records: &impl RecordStorageResolver,
     extents: &mut impl FnMut(ScalarApplicationId) -> Result<Option<u64>, StorageGeometryError>,
 ) -> Result<Option<layout_plans::ConventionalSumGeometry>, StorageGeometryError> {
+    if let Some(declaration) = crate::structural_declaration(types.clone(), owner)
+        && let StructuralTypeShape::TargetSum { storage, .. } = &declaration.shape
+    {
+        return match storage {
+            terminal_psi::StructuralSumStorage::Target(application) => records
+                .realization(owner, *application)?
+                .sum_geometry(common_fields, cases)
+                .map(Some)
+                .map_err(|_| StorageGeometryError::InvalidRecordStorage(owner)),
+            terminal_psi::StructuralSumStorage::Resolved(geometry) => {
+                Ok(Some((**geometry).clone()))
+            }
+        };
+    }
     let mut fields = |fields: &[StructuralFieldDeclaration]| {
         fields
             .iter()
@@ -1399,12 +1415,17 @@ where
         let shape = &crate::structural_shape(types.clone(), carrier)?;
         match (shape, segment) {
             (
-                StructuralTypeShape::Sum { .. } | StructuralTypeShape::Mixed { .. },
+                StructuralTypeShape::Sum { .. }
+                | StructuralTypeShape::Mixed { .. }
+                | StructuralTypeShape::TargetSum { .. },
                 StructuralPathSegment::Field(_) | StructuralPathSegment::Case(_),
             ) => {
                 let (common, cases) = match shape {
                     StructuralTypeShape::Sum { cases } => (&[][..], cases),
-                    StructuralTypeShape::Mixed { fields, cases } => (fields.as_slice(), cases),
+                    StructuralTypeShape::Mixed { fields, cases }
+                    | StructuralTypeShape::TargetSum { fields, cases, .. } => {
+                        (fields.as_slice(), cases)
+                    }
                     _ => return None,
                 };
                 let layout = sum_layout(
@@ -1635,7 +1656,8 @@ pub fn layout_is_symbolic(types: &[StructuralTypeDeclaration], root: StructuralT
                         _ => false,
                     })
             }),
-            StructuralTypeShape::Mixed { fields, cases } => {
+            StructuralTypeShape::Mixed { fields, cases }
+            | StructuralTypeShape::TargetSum { fields, cases, .. } => {
                 fields
                     .iter()
                     .filter(|field| !field.relevance.is_erased())

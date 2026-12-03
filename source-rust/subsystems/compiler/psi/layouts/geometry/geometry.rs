@@ -1,11 +1,11 @@
-#[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub struct StorageGeometry {
     pub byte_size: u64,
     pub byte_alignment: u64,
 }
 
 /// How a conventional sum encodes its active case discriminant in storage.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SumDiscriminantEncoding {
     /// Separate integer tag field stored at `tag_byte_offset` with geometry `tag`.
     Tagged,
@@ -14,7 +14,7 @@ pub enum SumDiscriminantEncoding {
     ZeroSentinel,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ConventionalSumGeometry {
     pub tag_byte_offset: u64,
     pub tag: StorageGeometry,

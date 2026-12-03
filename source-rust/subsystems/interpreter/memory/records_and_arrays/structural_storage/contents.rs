@@ -430,7 +430,9 @@ fn collect(
                 path.pop();
             }
         }
-        StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. } => {
+        StructuralTypeShape::Sum { cases }
+        | StructuralTypeShape::Mixed { cases, .. }
+        | StructuralTypeShape::TargetSum { cases, .. } => {
             let case = if let Some(values) = replacement {
                 let position = values
                     .binary_search_by(|value| value.path.cmp(path))
@@ -459,7 +461,7 @@ fn collect(
                     case,
                 },
             });
-            if let StructuralTypeShape::Mixed { fields, .. } = &declaration.shape {
+            if let Some(fields) = declaration.shape.direct_fields() {
                 collect_fields(
                     execution,
                     fields,

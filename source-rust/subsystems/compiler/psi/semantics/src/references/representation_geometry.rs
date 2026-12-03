@@ -694,6 +694,7 @@ mod tests {
         let realizations = inputs
             .iter()
             .map(|input| TargetLayoutRealization {
+                tagged: None,
                 target: input.target.clone(),
                 pointer_size: input.pointer_size,
                 pointer_alignment: input.pointer_alignment,

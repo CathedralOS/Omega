@@ -393,6 +393,7 @@ fn schema_geometry_source_keeps_arrays_and_selected_realizations_exact() {
     let mut selected = Selected {
         application,
         realization: TargetLayoutRealization {
+            tagged: None,
             schema_argument: terminal_psi::TargetLayoutSchemaArgument {
                 abi_version: 4,
                 fields: Vec::new(),

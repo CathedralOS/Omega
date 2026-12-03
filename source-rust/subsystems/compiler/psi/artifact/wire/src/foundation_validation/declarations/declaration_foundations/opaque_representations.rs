@@ -331,6 +331,7 @@ mod tests {
             plan_identity: TerminalIdentityIndex(2),
             target_inputs: vec![input.clone()],
             realizations: vec![TargetLayoutRealization {
+                tagged: None,
                 target: input.target.clone(),
                 pointer_size: 8,
                 pointer_alignment: 8,

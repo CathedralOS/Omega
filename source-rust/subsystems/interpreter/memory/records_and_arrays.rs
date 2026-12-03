@@ -338,6 +338,7 @@ pub(crate) mod record {
                                         terminal_psi::StructuralTypeShape::Record { .. }
                                             | terminal_psi::StructuralTypeShape::Sum { .. }
                                             | terminal_psi::StructuralTypeShape::Mixed { .. }
+                                            | terminal_psi::StructuralTypeShape::TargetSum { .. }
                                     )
                                 }) =>
                     {

@@ -227,7 +227,10 @@ impl ValueImageDecoder<'_, '_> {
                 }
             }
             StructuralTypeShape::Sum { cases } => self.sum(root, &[], cases, bytes)?,
-            StructuralTypeShape::Mixed { fields, cases } => self.sum(root, fields, cases, bytes)?,
+            StructuralTypeShape::Mixed { fields, cases }
+            | StructuralTypeShape::TargetSum { fields, cases, .. } => {
+                self.sum(root, fields, cases, bytes)?
+            }
             StructuralTypeShape::Reference { .. } => {
                 // A reference codec does not reconstruct custody from address bytes.
                 self.storage.require_resident_reference(self.home.clone())?;
