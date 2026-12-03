@@ -243,6 +243,10 @@ impl TypedTrees {
                 .iter()
                 .filter(|binding| binding.is_boundary)
                 .map(|binding| binding.symbol)
+                .chain(
+                    self.boundary_token_requirements()
+                        .map(|(_, member)| member.symbol),
+                )
                 .collect();
         }
         index
@@ -310,6 +314,11 @@ pub fn product_candidates(
                     .all_operators()
                     .filter(|operator| operator.is_boundary)
                     .map(|operator| (operator.symbol, operator.is_public)),
+            )
+            .chain(
+                program
+                    .boundary_token_requirements()
+                    .map(|(owner, member)| (member.symbol, owner.is_public)),
             )
             .collect::<Vec<_>>(),
         ProductOperandKind::RootGrantSubject => program
