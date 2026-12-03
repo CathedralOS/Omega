@@ -619,21 +619,31 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     lexer.validate_lexical(source[unit_start..source.len]);
     self.scan = lexer;
     transition self.scan.accepted {
-        1 -> scan_semantic(0)
+        1 -> grammar()
         _ -> lexical_failure()
     }
-
+    machine grammar() { self.read_unit_grammar(source, OmegaGrammarGoal::SourceUnit); }
     machine lexical_failure() {
         transition self.scan.internal_failure {
-            1 -> internal_failure()
+            1 -> internal()
             _ -> lexical_rejection()
         }
     }
-
+    machine internal() { self.status = OmegaParserStatus::InternalFailure; }
     machine lexical_rejection() {
         self.status = OmegaParserStatus::LexicalFailure;
         self.diagnostic_start = unit_start + self.scan.diagnostic_start;
         self.diagnostic_end = unit_start + self.scan.diagnostic_end;
+    }
+}
+
+// Both productions use the same token and type grammar. A speculative type
+// runs on a private parser value. Its caller commits the syntax tables only
+// after the type and its position on an equality have both been established.
+machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: OmegaGrammarGoal) {
+    transition goal {
+        OmegaGrammarGoal::SourceUnit -> scan_semantic(0)
+        OmegaGrammarGoal::EqualityOperand -> initialize_type(13)
     }
 
     machine scan_semantic(purpose: i32) {
@@ -8404,13 +8414,27 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
             OmegaPunctuationKind::EqualEqual -> retain_framed_operator_path()
             OmegaPunctuationKind::ExclamationEqual ->
                 retain_framed_operator_path()
-            OmegaPunctuationKind::Less -> retain_framed_operator_path()
+            OmegaPunctuationKind::Less -> possible_type_equality()
             OmegaPunctuationKind::LessEqual -> retain_framed_operator_path()
             OmegaPunctuationKind::Greater -> retain_framed_operator_path()
             OmegaPunctuationKind::GreaterEqual -> retain_framed_operator_path()
             OmegaPunctuationKind::AndAnd -> retain_framed_operator_path()
             OmegaPunctuationKind::PipePipe -> retain_framed_operator_path()
             _ -> incomplete_root()
+        }
+    }
+
+    machine possible_type_equality() {
+        transition self.expression_consumer {
+            OmegaExpressionConsumer::Requirement -> try_type_equality()
+            OmegaExpressionConsumer::TransitionHead -> try_type_equality()
+            _ -> retain_framed_operator_path()
+        }
+    }
+    machine try_type_equality() {
+        transition self.try_equality_application(source) {
+            1 -> type_operand_node()
+            _ -> retain_framed_operator_path()
         }
     }
 
@@ -12681,9 +12705,16 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
 
     machine type_end_token() {
         transition self.type_consumer {
+            OmegaTypeConsumer::EqualityOperand -> tentative_type_end()
             OmegaTypeConsumer::ExpressionOperand -> retain_type_nodes(self.type_end, self.scan.token_start)
             OmegaTypeConsumer::DomainCarrier -> domain_separator_token()
             OmegaTypeConsumer::DomainPolicy -> domain_policy_tail()
+            _ -> ordinary_type_end_token()
+        }
+    }
+    machine tentative_type_end() {
+        transition self.applied_type >= 0 {
+            true -> retain_type_nodes(self.type_end, self.scan.token_start)
             _ -> ordinary_type_end_token()
         }
     }
@@ -13132,6 +13163,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     machine type_consumer_punctuation() {
         transition self.type_consumer {
             OmegaTypeConsumer::ExpressionOperand -> retain_type_nodes(self.type_end, self.scan.token_start)
+            OmegaTypeConsumer::EqualityOperand -> incomplete_root()
             OmegaTypeConsumer::StaticCallOperand -> static_operand_type_end()
             OmegaTypeConsumer::ImplementationTrait -> implementation_trait_end()
             OmegaTypeConsumer::DomainPolicy -> domain_policy_end()
@@ -13807,6 +13839,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
 
     machine retain_type_consumer_row(member_end: i32, next_cursor: i32) {
         transition self.type_consumer {
+            OmegaTypeConsumer::EqualityOperand -> return
             OmegaTypeConsumer::ExpressionOperand -> type_operand_node()
             OmegaTypeConsumer::StaticCallOperand -> retain_static_application()
             OmegaTypeConsumer::ImplementationTrait -> retain_implementation_trait()

@@ -135,10 +135,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,708,169 bytes with SHA-256
-`a4fc350da0bbffb6f042d30b43eed3ad4701d7e3f2b985193fabbcce1af84671`.
+The manifest materializes 1,714,542 bytes with SHA-256
+`f9fd400c26f926545619d0f26bccc74aee6f42bd67cc83b66b78f63d0adb3c23`.
 The manifest itself is 9,874 bytes, SHA-256
-`fdf7da682c23696696aabf4888f9cee76eef412b5d3b906cb1ddbbba542a94e0`;
+`acd61968398e9ebb148c86a9475f370a72446378c562fc7a436d354142a92cde`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -1009,6 +1009,11 @@ An applied static machine operand, such as `compact_write_packed<Element>`,
 retains its head and nested arguments in the type-reference tree. A plain
 machine path keeps its member range. The executable checker requires a
 supported specialization before emitting a call with an applied operand.
+
+An applied type can occupy either side of equality in a requirement or
+transition condition. The [operand parser](parser/type_operands.epsilon)
+tries the ordinary type grammar on a snapshot. If the surrounding expression
+requires a comparison instead, it keeps the original expression and tables.
 
 A fixed-array type in an expression, such as `Kind == [Element; N]`, points
 into the same type-reference tree as a field annotation. Each reference prefix

@@ -1,0 +1,102 @@
+// Try the ordinary type grammar on an immutable snapshot of the expression parser.
+machine OmegaParser::try_equality_application(@mutable self, source: @[u8]) -> i32 {
+    let trial: OmegaParser = self;
+    trial.member_count = self.argument_first_path_member;
+    trial.cursor = self.members[self.argument_first_path_member].start;
+    trial.type_consumer = OmegaTypeConsumer::EqualityOperand;
+    trial.read_unit_grammar(source, OmegaGrammarGoal::EqualityOperand);
+    transition trial.status {
+        OmegaParserStatus::Parsing -> parsed_type_equality(trial)
+        _ -> return 0
+    }
+    machine parsed_type_equality(trial: OmegaParser) {
+        transition (trial.applied_type >= 0) && (trial.ends_equality_operand(source) == 1) {
+            true -> commit_operand(trial)
+            _ -> return 0
+        }
+    }
+    machine commit_operand(trial: OmegaParser) {
+        self.type_operand_start = self.members[self.argument_first_path_member].start;
+        self.type_references = trial.type_references;
+        self.type_reference_count = trial.type_reference_count;
+        self.members = trial.members;
+        self.member_count = trial.member_count;
+        self.expressions = trial.expressions;
+        self.expression_count = trial.expression_count;
+        self.type_root = trial.type_root;
+        self.type_end = trial.type_end;
+        self.cursor = trial.cursor;
+        self.scan = trial.scan;
+        return 1;
+    }
+}
+
+// Call and index arguments have their own expression frames. Unwrap only the
+// parentheses of this operand when looking for an adjoining equality.
+machine OmegaParser::ends_equality_operand(@mutable self, source: @[u8]) -> i32 {
+    let look: OmegaLexScan = self.scan;
+    transition look.token_kind {
+        OmegaTokenKind::Punctuation -> delimiter(look)
+        OmegaTokenKind::Identifier -> frame(look, self.expression_group_count)
+        _ -> return 0
+    }
+    machine delimiter(look: OmegaLexScan) {
+        transition look.punctuation {
+            OmegaPunctuationKind::EqualEqual -> return 1
+            OmegaPunctuationKind::ExclamationEqual -> return 1
+            OmegaPunctuationKind::Arrow -> frame(look, self.expression_group_count)
+            OmegaPunctuationKind::AndAnd -> frame(look, self.expression_group_count)
+            OmegaPunctuationKind::PipePipe -> frame(look, self.expression_group_count)
+            OmegaPunctuationKind::Comma -> frame(look, self.expression_group_count)
+            OmegaPunctuationKind::Semicolon -> frame(look, self.expression_group_count)
+            OmegaPunctuationKind::LeftBrace -> frame(look, self.expression_group_count)
+            OmegaPunctuationKind::RightBrace -> frame(look, self.expression_group_count)
+            OmegaPunctuationKind::RightParen -> frame(look, self.expression_group_count)
+            _ -> return 0
+        }
+    }
+    machine frame(look: OmegaLexScan, groups: i32) {
+        transition groups > 0 {
+            true -> operators(look, groups, self.expression_group_operator_bases[groups - 1])
+            _ -> operators(look, 0, 0)
+        }
+    }
+    machine operators(look: OmegaLexScan, groups: i32, base: i32) {
+        transition self.expression_frame_operator_count > base {
+            true -> pending()
+            _ -> close(look, groups)
+        }
+    }
+    machine pending() {
+        transition self.expression_frame_operators[self.expression_frame_operator_count - 1] {
+            OmegaBinaryOperatorKind::Equal -> return 1
+            OmegaBinaryOperatorKind::NotEqual -> return 1
+            _ -> return 0
+        }
+    }
+    machine close(look: OmegaLexScan, groups: i32) {
+        transition groups > 0 { true -> punctuation(look, groups) _ -> return 0 }
+    }
+    machine punctuation(look: OmegaLexScan, groups: i32) {
+        transition look.token_kind { OmegaTokenKind::Punctuation -> paren(look, groups) _ -> return 0 }
+    }
+    machine paren(look: OmegaLexScan, groups: i32) {
+        transition look.punctuation { OmegaPunctuationKind::RightParen -> next(look, groups - 1) _ -> return 0 }
+    }
+    machine next(look: OmegaLexScan, groups: i32) {
+        transition look.scan_significant(source, look.next_cursor) {
+            OmegaParserScanResult::Token -> grouped(look, groups)
+            _ -> return 0
+        }
+    }
+    machine grouped(look: OmegaLexScan, groups: i32) {
+        transition look.token_kind { OmegaTokenKind::Punctuation -> grouped_punctuation(look, groups) _ -> frame(look, groups) }
+    }
+    machine grouped_punctuation(look: OmegaLexScan, groups: i32) {
+        transition look.punctuation {
+            OmegaPunctuationKind::EqualEqual -> return 1
+            OmegaPunctuationKind::ExclamationEqual -> return 1
+            _ -> frame(look, groups)
+        }
+    }
+}
