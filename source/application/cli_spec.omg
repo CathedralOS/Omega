@@ -63,6 +63,8 @@ public const SCMD_FMT: u8              = 11;
 public const SCMD_DOC: u8              = 12;
 public const SCMD_HELP: u8             = 13;
 public const SCMD_VERSION: u8          = 14;
+public const SCMD_PKG_HELP: u8         = 15;
+public const SCMD_BATCH_CHECK: u8      = 16;
 
 public const PKG_KIND_NONE: u8  = 0;
 public const PKG_KIND_LOCAL: u8 = 1;
@@ -92,16 +94,19 @@ public data SpecCliPlan [copy] {
     floor_only: bool;
     verify: bool;
     timings: bool;
+    verbose: bool;
     disable_optimization: bool;
     keep: bool;
 
-    // Input / output / report spans into CliArgv.buf
+    // Input / output / report / build-dir spans into CliArgv.buf
     input_start: u16;
     input_len: u16;
     output_start: u16;
     output_len: u16;
     report_start: u16;
     report_len: u16;
+    build_dir_start: u16;
+    build_dir_len: u16;
 
     // Saved .psi trust & containment
     emit_psi: bool;
@@ -339,11 +344,13 @@ public machine reset_spec_cli_plan(p: @mutable SpecCliPlan) terminates? {
     p.floor_only = false;
     p.verify = false;
     p.timings = false;
+    p.verbose = false;
     p.disable_optimization = false;
     p.keep = false;
     p.input_start = 0; p.input_len = 0;
     p.output_start = 0; p.output_len = 0;
     p.report_start = 0; p.report_len = 0;
+    p.build_dir_start = 0; p.build_dir_len = 0;
     p.emit_psi = false;
     p.has_trusted_artifact = false; p.trusted_start = 0; p.trusted_len = 0;
     p.has_max_psi_in = false; p.max_psi_input_bytes = 0;
@@ -383,6 +390,9 @@ requires i < 32 terminates? {
     let f_flr: [u8; 12]  = "--floor-only";
     let f_ver: [u8; 8]   = "--verify";
     let f_tim: [u8; 9]   = "--timings";
+    let f_vrb: [u8; 9]   = "--verbose";
+    let f_v2: [u8; 2]    = "-v";
+    let f_bdir: [u8; 11] = "--build-dir";
     let f_dopt: [u8; 22] = "--disable-optimization";
     let f_keep: [u8; 6]  = "--keep";
     let f_rep: [u8; 13]  = "--report-file";
@@ -399,11 +409,13 @@ requires i < 32 terminates? {
         arg_eq(av, i, @f_flr[..])  -> { p.floor_only = true; 1 },
         arg_eq(av, i, @f_ver[..])  -> { p.verify = true; 1 },
         arg_eq(av, i, @f_tim[..])  -> { p.timings = true; 1 },
+        arg_eq(av, i, @f_vrb[..]) || arg_eq(av, i, @f_v2[..]) -> { p.verbose = true; 1 },
         arg_eq(av, i, @f_dopt[..]) -> { p.disable_optimization = true; 1 },
         arg_eq(av, i, @f_keep[..]) -> { p.keep = true; 1 },
         arg_eq(av, i, @f_tgt[..])  -> parse_tgt(av, i + 1, p),
         arg_eq(av, i, @f_bud[..])  -> parse_bud(av, i + 1, p),
         arg_eq(av, i, @f_rep[..])  -> parse_rep(av, i + 1, p),
+        arg_eq(av, i, @f_bdir[..]) -> parse_bdir(av, i + 1, p),
         arg_eq(av, i, @f_out[..]) || arg_eq(av, i, @f_o[..]) -> parse_out(av, i + 1, p),
         _ -> 0
     }
@@ -443,6 +455,13 @@ requires i < 32 terminates? {
     machine wr_out(av: @CliArgv, ni: u64, p: @mutable SpecCliPlan) -> u8
     requires ni < 32 terminates? {
         p.output_start = av.arg_start[ni]; p.output_len = av.arg_len[ni]; 2
+    }
+    machine parse_bdir(av: @CliArgv, ni: u64, p: @mutable SpecCliPlan) -> u8 terminates? {
+        transition ni < av.argc && ni < 32 { true -> wr_bdir(av, ni, p), _ -> 255 }
+    }
+    machine wr_bdir(av: @CliArgv, ni: u64, p: @mutable SpecCliPlan) -> u8
+    requires ni < 32 terminates? {
+        p.build_dir_start = av.arg_start[ni]; p.build_dir_len = av.arg_len[ni]; 2
     }
 }
 
@@ -693,6 +712,8 @@ machine route_command(av: @CliArgv, p: @mutable SpecCliPlan) -> u64 terminates? 
     let s_src: [u8; 6]   = "source";
     let s_pkg: [u8; 8]   = "packages";
     let s_pkg2: [u8; 3]  = "pkg";
+    let s_bchk: [u8; 11] = "batch-check";
+    let s_slst: [u8; 9]  = "scan-list";
     let s_hlp: [u8; 6]   = "--help";
     let s_h: [u8; 2]     = "-h";
     let s_ver: [u8; 9]   = "--version";
@@ -708,6 +729,7 @@ machine route_command(av: @CliArgv, p: @mutable SpecCliPlan) -> u64 terminates? 
         arg_eq(av, 0, @s_tst[..]) -> { p.cmd = SCMD_TEST; 1 },
         arg_eq(av, 0, @s_fmt[..]) -> { p.cmd = SCMD_FMT; 1 },
         arg_eq(av, 0, @s_doc[..]) -> { p.cmd = SCMD_DOC; 1 },
+        arg_eq(av, 0, @s_bchk[..]) || arg_eq(av, 0, @s_slst[..]) -> { p.cmd = SCMD_BATCH_CHECK; 1 },
         arg_eq(av, 0, @s_psi[..]) -> route_psi(av, p),
         arg_eq(av, 0, @s_src[..]) -> route_source(av, p),
         arg_eq(av, 0, @s_pkg[..]) || arg_eq(av, 0, @s_pkg2[..]) -> route_pkg(av, p),
@@ -731,13 +753,17 @@ machine route_command(av: @CliArgv, p: @mutable SpecCliPlan) -> u64 terminates? 
         }
     }
     machine route_pkg(av: @CliArgv, p: @mutable SpecCliPlan) -> u64 terminates? {
-        let s_i: [u8; 7] = "install";
-        let s_u: [u8; 6] = "update";
-        let s_a: [u8; 5] = "audit";
+        let s_i: [u8; 7]  = "install";
+        let s_u: [u8; 6]  = "update";
+        let s_a: [u8; 5]  = "audit";
+        let s_h: [u8; 4]  = "help";
+        let s_dh: [u8; 6] = "--help";
+        let s_sh: [u8; 2] = "-h";
         transition {
             av.argc >= 2 && arg_eq(av, 1, @s_i[..]) -> { p.cmd = SCMD_PKG_INSTALL; 2 },
             av.argc >= 2 && arg_eq(av, 1, @s_u[..]) -> { p.cmd = SCMD_PKG_UPDATE; 2 },
             av.argc >= 2 && arg_eq(av, 1, @s_a[..]) -> { p.cmd = SCMD_PKG_AUDIT; 2 },
+            av.argc >= 2 && (arg_eq(av, 1, @s_h[..]) || arg_eq(av, 1, @s_dh[..]) || arg_eq(av, 1, @s_sh[..])) -> { p.cmd = SCMD_PKG_HELP; 2 },
             _ -> { p.exit_code = EXIT_USAGE_ERROR; 0 }
         }
     }
