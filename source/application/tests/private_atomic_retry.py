@@ -68,6 +68,13 @@ def main():
         run_single_worker(rust, omega, directory)
         check(rust, omega, directory, released, False)
         check(rust, omega, directory, released.replace(release, ""), True)
+        # Lending the lock to the empty success helper leaves the flag unchanged.
+        success = released.replace("_ -> acquired()", "_ -> acquired(flag)")
+        success = success.replace("machine acquired() {}", "machine acquired(flag: @Flag) {}")
+        check(rust, omega, directory, success, False)
+        run_single_worker(rust, omega, directory)
+        check(rust, omega, directory, success.replace(release, ""), True)
+
         # The same private cell remains usable after each borrow ends.
         one_cycle = f"acquire(@flag);\n    {release}"
         assert released.count(one_cycle) == 1
