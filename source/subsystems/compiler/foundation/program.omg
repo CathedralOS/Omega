@@ -1300,7 +1300,8 @@ machine decl_matches_query(src: @[u8], prog: @ProgramArena, cur: u64, parent_dec
         let d: Decl = prog.decls[cur];
         let pub_ok: bool = !require_pub || (d.flags & FLAG_PUBLIC) != 0;
         let fid_ok: bool = file_id == 0 || d.file_id == file_id;
-        d.parent_decl == parent_decl && d.kind == want_kind && fid_ok && pub_ok
+        let kind_ok: bool = want_kind == 0 || d.kind == want_kind;
+        d.parent_decl == parent_decl && kind_ok && fid_ok && pub_ok
             && spans_equal_arena(src, d.name_start, d.name_len, name_s, name_l)
     }
 }

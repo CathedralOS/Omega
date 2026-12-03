@@ -1252,7 +1252,7 @@ machine invalidate_root_facts(ir: @|fir|::FlatIR, pid: u64, cs: @mutable CheckSt
         let base: u64 = place_slot(ir, pid);
         let raw_fc: u64 = ir.places[pid].field_count;
         let pty: u16 = ir.places[pid].type_id;
-        let fc: u64 = match pty == |fir|::TY_ARRAY || pty == |fir|::TY_SLICE || raw_fc > 16 { true -> 1, _ -> raw_fc };
+        let fc: u64 = match pty == |fir|::TY_ARRAY || pty == |fir|::TY_SLICE || raw_fc > 16 || (ir.place_flags[pid] & |fir|::PLACE_COLLAPSE_SLOTS) != 0 { true -> 1, _ -> raw_fc };
         let wide_hi: u64 = match |fir|::is_data_type(pty) { true -> U64_MAX, _ -> carrier_max(pty) };
         clear_slots(base, fc, wide_hi, 0, cs);
     }
@@ -1834,7 +1834,7 @@ machine check_move_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |
         cs.place_linear_mask[pid] = cs.place_linear_mask[pid] & (~mask);
         recompute_place_state(ir, pid, cs);
         let base: u64 = place_slot(ir, pid);
-        let slot: u64 = match is_whole || ir.places[pid].field_count > 16 { true -> base, _ -> match f_idx < 128 && base < 128 { true -> base + f_idx, _ -> 0 } };
+        let slot: u64 = match is_whole || ir.places[pid].field_count > 16 || (ir.place_flags[pid] & |fir|::PLACE_COLLAPSE_SLOTS) != 0 { true -> base, _ -> match f_idx < 128 && base < 128 { true -> base + f_idx, _ -> 0 } };
         let plid: u64 = cs.place_loan_id[pid] as u64;
         match is_whole && plid > 0 {
             true -> transfer_loan(dst, pid, plid, cs),
@@ -1975,7 +1975,7 @@ machine check_store_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: 
         let is_ext_res: bool = cs.extent_res_val == vid && p.field_count == 2 && slot < 127;
         transition {
             is_ext_res -> seed_ext_pair(slot, cs),
-            |fir|::is_data_type(bty) && p.field_count >= 1 && p.field_count <= 16 -> mark_agg_fields(slot, p.field_count, 0, cs),
+            |fir|::is_data_type(bty) && p.field_count >= 1 && p.field_count <= 16 && (ir.place_flags[pid] & |fir|::PLACE_COLLAPSE_SLOTS) == 0 -> mark_agg_fields(slot, p.field_count, 0, cs),
             _ -> true
         }
     }
@@ -2038,7 +2038,7 @@ machine check_field_read_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, 
             f_idx >= fc || base == 0 || base >= 128 || f_idx >= 256 || mask == 0 -> reject(cs, CHK_BAD_IR, idx, ins.src_tok),
             (cs.place_init_mask[pid] & mask) != mask -> reject(cs, miss_err, idx, ins.src_tok),
             !erased && cs.loan_count > 0 && has_loan_conflict(cs, pid, mask, false) -> reject(cs, CHK_BORROW_CONFLICT, idx, ins.src_tok),
-            fc > 16 -> check_large_slot(prog, ins, idx, dst, base, cs),
+            fc > 16 || (ir.place_flags[pid] & |fir|::PLACE_COLLAPSE_SLOTS) != 0 -> check_large_slot(prog, ins, idx, dst, base, cs),
             true -> check_slot(prog, ins, idx, dst, base + f_idx, cs)
         }
     }
@@ -2114,7 +2114,7 @@ machine check_field_write_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR,
             !check_rw_access_policy(prog, ir.decl_id, ir.places[pid].type_id, false, true) -> reject(cs, CHK_ACCESS_POLICY_DENIED, idx, ins.src_tok),
             p.type_id == |fir|::TY_ARRAY && f_idx < fc && base > 0 && base < 128 && cs.val_known[vid] == 1
                 -> mark_arr_init(pid, base, cs),
-            fc > 16 && f_idx < fc && base > 0 && base < 128 && f_idx < 256 -> check_mut_large(prog, ir, ins, idx, pid, f_idx, base, vid, cs),
+            (fc > 16 || (ir.place_flags[pid] & |fir|::PLACE_COLLAPSE_SLOTS) != 0) && f_idx < fc && base > 0 && base < 128 && f_idx < 256 -> check_mut_large(prog, ir, ins, idx, pid, f_idx, base, vid, cs),
             f_idx < fc && base > 0 && base < 128 && f_idx < 128 -> check_slot(prog, ir, ins, idx, pid, f_idx, base + f_idx, vid, cs),
             _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
         }
@@ -3330,7 +3330,7 @@ machine bind_read_place(ir: @|fir|::FlatIR, vid: u64, cs: @mutable CheckState) t
         let base: u64 = place_slot(ir, pid);
         let raw_fc: u64 = ir.places[pid].field_count;
         let pty: u16 = ir.places[pid].type_id;
-        let max_f: u64 = match pty == |fir|::TY_ARRAY || pty == |fir|::TY_SLICE || raw_fc > 16 { true -> 1, _ -> raw_fc };
+        let max_f: u64 = match pty == |fir|::TY_ARRAY || pty == |fir|::TY_SLICE || raw_fc > 16 || (ir.place_flags[pid] & |fir|::PLACE_COLLAPSE_SLOTS) != 0 { true -> 1, _ -> raw_fc };
         transition base > 0 && base < 128 && f_idx < max_f && base + f_idx < 128 {
             true -> update_pv(vid, base + f_idx, cs),
             _ -> {}
@@ -5211,7 +5211,7 @@ machine check_deref_field_read_inst(prog: @|arena|::ProgramArena, ir: @|fir|::Fl
     requires dst < 1024, pid < 128, f_idx < 256 terminates? {
         let base: u64 = place_slot(ir, pid);
         let fc: u64 = ir.places[pid].field_count;
-        transition base > 0 && base < 128 && fc <= 16 && f_idx < fc && base + f_idx < 128 {
+        transition base > 0 && base < 128 && fc <= 16 && (ir.place_flags[pid] & |fir|::PLACE_COLLAPSE_SLOTS) == 0 && f_idx < fc && base + f_idx < 128 {
             true -> read_sl(dst, base + f_idx, ty, cs),
             _ -> set_val_bounds(dst, carrier_min(ty), carrier_max_sm(ty), cs)
         }
