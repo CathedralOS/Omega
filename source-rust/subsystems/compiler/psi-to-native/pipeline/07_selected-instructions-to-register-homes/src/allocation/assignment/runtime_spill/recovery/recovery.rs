@@ -42,6 +42,40 @@ use selected_instruction_analyses::{
 };
 use selected_instructions::{FunctionLiveRanges, SelectedInstructionPlan, VirtualRegisterId};
 
+fn pressure_trace_enabled(function: usize) -> bool {
+    std::env::var("OMEGA_TRACE_ALLOCATOR_FUNCTION")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        == Some(function)
+}
+
+fn trace_pressure_register(
+    body: &selected_instructions::SelectedFunction,
+    register: VirtualRegisterId,
+) {
+    let Some(register) = body.virtual_registers.get(register.0 as usize) else {
+        return;
+    };
+    eprintln!(
+        "allocator pressure machine {:?}: {register:?}",
+        body.machine
+    );
+    for block in body.blocks.iter() {
+        for instruction in &block.instructions {
+            if instruction
+                .operands
+                .iter()
+                .any(|operand| operand.virtual_register == register.id)
+            {
+                eprintln!(
+                    "  {:?} {:?} {:?} {:?}",
+                    block.id, instruction.id, instruction.kind, instruction.operands
+                );
+            }
+        }
+    }
+}
+
 pub(crate) fn assign_source_reusing(
     source: &StagedOptimizedAllocationLegality,
     reuse: &mut FunctionHomeReuse,

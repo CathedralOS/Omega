@@ -155,6 +155,17 @@ fn recover_single_function_pass(
         let roster: &mut FunctionRoster = rosters.entry(pressured).or_insert_with(|| {
             FunctionRoster::new(pressured, candidates(selected.plan(), pressured))
         });
+        let trace = pressure_trace_enabled(func_idx);
+        if trace {
+            eprintln!("allocation for function {}: {failure:?}", func_idx);
+            if let Some(body) = selected.plan().functions.get(pressured)
+                && let Some(domain) = &domain
+            {
+                for &register in &domain.members {
+                    trace_pressure_register(body, register);
+                }
+            }
+        }
         let mut dominance = None;
         let split = admissible_split_indexed(
             domain.as_ref(),
@@ -253,6 +264,9 @@ fn recover_single_function_pass(
                 }
                 break;
             };
+            if trace {
+                eprintln!("  trying {register:?}");
+            }
             roster.remove_register(register);
             rewritten_candidate = (function, register);
             let dominance = step_dominance(&mut dominance, &selected, function)?;
@@ -347,7 +361,12 @@ fn recover_single_function_pass(
                                 *performed_spill = true;
                                 RuntimeSpillStepRewrite::Spill(rewrite)
                             }
-                            Err(error) if inadmissible(&error) => continue,
+                            Err(error) if inadmissible(&error) => {
+                                if trace {
+                                    eprintln!("  refused {register:?}: {error:?}");
+                                }
+                                continue;
+                            }
                             Err(error) => {
                                 return Err(RuntimeSpillAllocationError::Rewrite(error));
                             }
