@@ -11,6 +11,7 @@ data Main {
 }
 
 machine Main::main(@mutable self) {
+    self.check_callback_destinations("boundary trait Registrar { machine install<const Chosen: Handler::run>(native callback head from Chosen, value:u8, native callback tail from Chosen); machine plain(value:u8); }");
     self.check_conformance_target("Layout satisfies |layout|::FixedLayout<Box<Text>, 4> { }");
     self.parser.parse_view("Bad satisfies Layout<Text,> {}");
     self.check_syntax_refused(26, 27);
@@ -2335,4 +2336,24 @@ machine Main::check_conformance_target(@mutable self, source: @[u8]) {
         self.check_integer_pattern_span(source, row.payload1, "4");
     }
     machine fail() { assert false; }
+}
+
+machine Main::check_callback_destinations(@mutable self, source: @[u8]) {
+    self.parser.parse_view(source);
+    self.check_complete();
+    let op: OmegaBoundaryRequirementSyntax = self.parser.boundary_requirements[0];
+    assert op.parameter_count == 1;
+    assert op.callback_count == 2;
+    assert self.parser.native_callback_count == 2;
+    self.check_span(source, self.parser.machine_parameters[op.first_parameter].name, "value");
+    let head: OmegaNativeCallbackSyntax = self.parser.native_callbacks[op.first_callback];
+    let tail: OmegaNativeCallbackSyntax = self.parser.native_callbacks[op.first_callback + 1];
+    self.check_span(source, self.parser.members[head.name_member], "head");
+    self.check_span(source, self.parser.members[tail.name_member], "tail");
+    self.check_span(source, head.binder, "Chosen");
+    self.check_span(source, tail.binder, "Chosen");
+    assert head.native_ordinal == 0;
+    assert tail.native_ordinal == 2;
+    assert self.parser.boundary_requirements[1].callback_count == 0;
+    assert self.parser.boundary_requirements[1].parameter_count == 1;
 }

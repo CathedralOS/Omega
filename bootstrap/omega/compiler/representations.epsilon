@@ -406,7 +406,17 @@ data OmegaImplementationSyntax {
     end: i32;
 }
 
+// A registrar's native argument list interleaves source parameters and callback
+// destinations. Only source parameters occupy runtime parameter rows.
+data OmegaNativeCallbackSyntax {
+    name_member: i32;
+    binder: OmegaRelativeSpan;
+    native_ordinal: i32;
+}
+
 data OmegaBoundaryRequirementSyntax {
+    first_callback: i32;
+    callback_count: i32;
     name: OmegaRelativeSpan;
     first_static_parameter: i32;
     static_parameter_count: i32;
@@ -1352,6 +1362,9 @@ data OmegaParser {
     boundary_requirements: [OmegaBoundaryRequirementSyntax; 16384];
     boundary_trait_count: i32;
     boundary_requirement_count: i32;
+    native_callbacks: [OmegaNativeCallbackSyntax; 16384];
+    native_callback_count: i32;
+    requirement_first_callback: i32;
     in_trait: i32;
     implementations: [OmegaImplementationSyntax; 4096];
     implementation_bindings: [OmegaImplementationBinding; 16384];

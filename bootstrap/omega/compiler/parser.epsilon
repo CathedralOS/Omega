@@ -60,6 +60,7 @@ machine OmegaParser::reset_syntax(@mutable self) {
     self.static_parameter_count = 0;
     self.trait_parent_count = 0;
     self.boundary_requirement_count = 0;
+    self.native_callback_count = 0;
     self.in_trait = 0;
     self.member_count = 0;
     self.use_count = 0;
@@ -834,6 +835,10 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
             191 -> assembly_instruction()
             192 -> assembly_operand_name()
             209 -> assembly_first_token()
+            210 -> callback_name()
+            211 -> callback_from()
+            212 -> callback_binder()
+            213 -> callback_end()
             193 -> assembly_operand_tail()
             207 -> next_type_argument()
             208 -> value_argument_end()
@@ -862,6 +867,10 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
             204 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedPathMember, source.len, source.len)
             205 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedPathMember, source.len, source.len)
             209 -> assembly_eof()
+            210 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedMachineParameter, source.len, source.len)
+            211 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedMachineParameter, source.len, source.len)
+            212 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedMachineParameter, source.len, source.len)
+            213 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedMachineParameterEnd, source.len, source.len)
             208 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedStaticArgumentEnd, source.len, source.len)
             207 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedStaticArgument, source.len, source.len)
             206 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedPathMember, source.len, source.len)
@@ -2004,6 +2013,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         }
     }
     machine retain_boundary_requirement_name() {
+        self.requirement_first_callback = self.native_callback_count;
         self.members[self.member_count].start = self.scan.token_start;
         self.members[self.member_count].end = self.scan.token_end;
         self.member_count = self.member_count + 1;
@@ -2393,12 +2403,89 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     machine machine_parameter_colon_token() {
         transition self.scan.token_kind {
             OmegaTokenKind::Punctuation -> machine_parameter_colon_punctuation()
-            _ -> syntax_failure(
-                OmegaParseDiagnosticCode::ExpectedMachineParameterColon,
-                self.scan.token_start,
-                self.scan.token_end
-            )
+            OmegaTokenKind::Identifier -> possible_native_callback()
+            _ -> missing_parameter_colon()
         }
+    }
+    machine missing_parameter_colon() {
+        transition true { true -> syntax_failure(OmegaParseDiagnosticCode::ExpectedMachineParameterColon,
+            self.scan.token_start, self.scan.token_end) }
+    }
+    machine possible_native_callback() {
+        transition (self.in_trait == 1) && (self.pending_trait_is_boundary == 1) &&
+            (self.machine_parameter_is_const == 0) && (self.machine_parameter_is_leading_mutable == 0) &&
+            (self.machine_parameter_has_binding_reference == 0) &&
+            (self.scan.span_equals(source, self.type_subject_name_start, self.type_subject_name_end, "native") == 1) &&
+            (self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "callback") == 1) {
+            true -> after_signature_token(210)
+            _ -> missing_parameter_colon()
+        }
+    }
+    machine after_signature_token(purpose: i32) {
+        self.cursor = self.scan.next_cursor;
+        transition true { true -> scan_semantic(purpose) }
+    }
+    machine callback_name() {
+        transition self.scan.token_kind {
+            OmegaTokenKind::Identifier -> callback_capacity()
+            _ -> missing_callback_part()
+        }
+    }
+    machine callback_capacity() {
+        // Each callback reserves its name in the path-member table, so this
+        // check covers the equally sized callback table as well.
+        transition self.member_count < 16384 {
+            true -> retain_callback_name()
+            _ -> resource_failure(OmegaParserResource::PathMembers, 16384, self.member_count + 1)
+        }
+    }
+    machine retain_callback_name() {
+        self.native_callbacks[self.native_callback_count].name_member = self.member_count;
+        self.members[self.member_count].start = self.scan.token_start;
+        self.members[self.member_count].end = self.scan.token_end;
+        self.member_count = self.member_count + 1;
+        transition true { true -> after_signature_token(211) }
+    }
+    machine callback_from() {
+        transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "from") {
+            1 -> after_signature_token(212)
+            _ -> missing_callback_part()
+        }
+    }
+    machine callback_binder() {
+        transition self.scan.token_kind {
+            OmegaTokenKind::Identifier -> retain_callback()
+            _ -> missing_callback_part()
+        }
+    }
+    machine retain_callback() {
+        self.native_callbacks[self.native_callback_count].binder.start = self.scan.token_start;
+        self.native_callbacks[self.native_callback_count].binder.end = self.scan.token_end;
+        self.native_callbacks[self.native_callback_count].native_ordinal =
+            (self.machine_parameter_count - self.state_first_parameter) + (self.native_callback_count - self.requirement_first_callback);
+        self.native_callback_count = self.native_callback_count + 1;
+        transition true { true -> after_signature_token(213) }
+    }
+    machine missing_callback_part() {
+        transition true { true -> syntax_failure(OmegaParseDiagnosticCode::ExpectedMachineParameter,
+            self.scan.token_start, self.scan.token_end) }
+    }
+    machine callback_end() {
+        transition self.scan.token_kind {
+            OmegaTokenKind::Punctuation -> callback_separator()
+            _ -> missing_callback_end()
+        }
+    }
+    machine callback_separator() {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::Comma -> after_signature_token(31)
+            OmegaPunctuationKind::RightParen -> finish_machine_parameters()
+            _ -> missing_callback_end()
+        }
+    }
+    machine missing_callback_end() {
+        transition true { true -> syntax_failure(OmegaParseDiagnosticCode::ExpectedMachineParameterEnd,
+            self.scan.token_start, self.scan.token_end) }
     }
 
     machine machine_parameter_colon_punctuation() {
@@ -3397,6 +3484,8 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         }
     }
     machine retain_boundary_requirement() {
+        self.boundary_requirements[self.boundary_requirement_count].first_callback = self.requirement_first_callback;
+        self.boundary_requirements[self.boundary_requirement_count].callback_count = self.native_callback_count - self.requirement_first_callback;
         self.boundary_requirements[self.boundary_requirement_count].name = self.members[self.first_member];
         self.boundary_requirements[self.boundary_requirement_count].first_static_parameter = self.state_first_static_parameter;
         self.boundary_requirements[self.boundary_requirement_count].static_parameter_count = self.static_parameter_count - self.state_first_static_parameter;
