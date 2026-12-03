@@ -25,21 +25,33 @@ data OmegaSliceSubrange {
 
 // Each shared slice carries a pointer and element count. Its type retains the
 // checked element identity across every call and transfer.
-machine omega_shared_scalar_slice(element: i32) -> i32 {
-    transition omega_plain_zero_scalar(element) { 1 -> return 405000 + element _ -> return 0 }
+machine omega_shared_slice(element: i32) -> i32 {
+    transition omega_plain_zero_scalar(element) { 1 -> return 405000 + element _ -> nominal() }
+    machine nominal() {
+        transition (element >= 100000) && (element < 104096) {
+            true -> return 480000 + (element - 100000)
+            _ -> return 0
+        }
+    }
 }
 
 machine omega_slice_element(kind: i32) -> i32 {
     transition (kind > 405000) && (kind < 407000) {
         true -> validate(kind - 405000)
-        _ -> return 0
+        _ -> nominal()
+    }
+    machine nominal() {
+        transition (kind >= 480000) && (kind < 484096) {
+            true -> return 100000 + (kind - 480000)
+            _ -> return 0
+        }
     }
     machine validate(element: i32) {
         transition omega_plain_zero_scalar(element) { 1 -> return element _ -> return 0 }
     }
 }
 
-machine omega_shared_byte_slice() -> i32 { return omega_shared_scalar_slice(8); }
+machine omega_shared_byte_slice() -> i32 { return omega_shared_slice(8); }
 
 // Only bounds fixed at this call site can be discharged here. Array padding
 // never contributes to the logical length. Both omitted bounds use the edges
@@ -746,7 +758,10 @@ machine OmegaScalarCompiler::check_slice_read(
         }
     }
     machine proved(proof: i32) {
-        transition proof { 1 -> retain() _ -> unsupported() }
+        transition (proof == 1) && (self.copy_index_element(source, omega_slice_element(self.view_cell_type(slot))) > 0) {
+            true -> retain()
+            _ -> unsupported()
+        }
     }
     machine retain() {
         self.value_kinds[expression] = OmegaCheckedValueKind::SharedSliceRead;

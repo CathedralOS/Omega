@@ -6460,7 +6460,14 @@ machine OmegaScalarCompiler::reference_carrier(@mutable self, source: @[u8], vie
     }
     machine slice(row: OmegaTypeReferenceSyntax, target: OmegaTypeReferenceSyntax) {
         transition row.payload1 == 0 {
-            true -> return omega_shared_scalar_slice(self.primitive_type(source, target.payload0))
+            true -> slice_element(target.payload0)
+            _ -> return 0
+        }
+    }
+    machine slice_element(index: i32) {
+        transition self.parser.type_references[index].kind {
+            OmegaTypeReferenceKind::Named -> return omega_shared_slice(self.scalar_type(source, index))
+            OmegaTypeReferenceKind::Constrained -> return omega_shared_slice(self.primitive_type(source, index))
             _ -> return 0
         }
     }
@@ -6546,14 +6553,8 @@ machine OmegaScalarCompiler::type_size_inner(@mutable self, source: @[u8], kind:
     }
     machine compound() {
         transition (kind >= 100000) && (kind < 104096) {
-            true -> record(kind - 100000)
+            true -> return self.record_layout_size(kind - 100000, 0)
             _ -> array()
-        }
-    }
-    machine record(index: i32) {
-        transition (index < self.parser.data_count) && (self.has_known_layout(index) == 1) {
-            true -> return self.data_sizes[index]
-            _ -> return 0
         }
     }
     machine array() {
@@ -6593,6 +6594,13 @@ machine OmegaScalarCompiler::type_size_inner(@mutable self, source: @[u8], kind:
             true -> return ((count * stride + 7) / 8) * 8
             _ -> return 0
         }
+    }
+}
+
+machine OmegaScalarCompiler::record_layout_size(@mutable self, index: i32, unknown_size: i32) -> i32 {
+    transition (index < self.parser.data_count) && (self.has_known_layout(index) == 1) {
+        true -> return self.data_sizes[index]
+        _ -> return unknown_size
     }
 }
 
