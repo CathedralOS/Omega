@@ -912,7 +912,7 @@ machine lower_contract_leaf(
         requires i < 4093, di < 1024, depth < 4 terminates? {
             let ins: |fir|::Inst = ir.insts[di];
             transition {
-                (ins.op == |fir|::OP_ADMIT_DOMAIN || ins.op == |fir|::OP_STRIP_DOMAIN) && ins.arg0 > 0 && ins.arg0 < 512
+                (ins.op == |fir|::OP_ADMIT_DOMAIN || ins.op == |fir|::OP_STRIP_DOMAIN) && ins.arg0 > 0 && ins.arg0 < 1024
                     -> unwrap_arg_field(src, prog, ts, i, ins.arg0, exp_ty, pos, base, depth + 1, ir),
                 (ins.op == |fir|::OP_READ || ins.op == |fir|::OP_MOVE || ins.op == |fir|::OP_BORROW || ins.op == |fir|::OP_REBORROW) && ins.arg0 > 0 && ins.arg0 < 128
                     -> chk_place_field(src, prog, ts, i, ins.arg0, exp_ty, pos, base, ir),
@@ -931,7 +931,7 @@ machine lower_contract_leaf(
         requires di < 1024, depth < 4 terminates? {
             let ins: |fir|::Inst = ir.insts[di];
             transition {
-                (ins.op == |fir|::OP_ADMIT_DOMAIN || ins.op == |fir|::OP_STRIP_DOMAIN) && ins.arg0 > 0 && ins.arg0 < 512
+                (ins.op == |fir|::OP_ADMIT_DOMAIN || ins.op == |fir|::OP_STRIP_DOMAIN) && ins.arg0 > 0 && ins.arg0 < 1024
                     -> unwrap_sl_len(prog, next_i, ins.arg0, exp_ty, pos, depth + 1, ir),
                 ins.op == |fir|::OP_MAKE_SLICE -> emit_const_len(prog, next_i, ins.imm, exp_ty, pos, ir),
                 (ins.op == |fir|::OP_READ || ins.op == |fir|::OP_MOVE) && ins.arg0 > 0 && ins.arg0 < 128 -> emit_sl_len(prog, next_i, ins.arg0, exp_ty, pos, ir),
@@ -965,7 +965,7 @@ machine lower_contract_leaf(
         let rec_ty: u16 = match is_br { true -> |fir|::strip_domains(prog, p.elem_type), _ -> bty };
         transition {
             bty == |fir|::TY_SLICE && span_eq(src, f_pos, f_len, @kw_len[..]) -> emit_sl_len(prog, i + 3, pid, exp_ty, pos, ir),
-            |fir|::is_data_type(rec_ty) -> do_rec_field(src, prog, i + 3, pid, |fir|::data_decl_id(rec_ty), f_pos, f_len, is_br, exp_ty, pos, ir),
+            |fir|::is_data_type(rec_ty) -> do_rec_field_chain(src, prog, ts, i + 1, pid, rec_ty, 0, 0, is_br, exp_ty, pos, base, ir),
             _ -> err_expr(ir, pos)
         }
     }
@@ -976,16 +976,31 @@ machine lower_contract_leaf(
             _ -> err_expr(ir, pos)
         }
     }
-    machine do_rec_field(src: @[u8], prog: @|arena|::ProgramArena, next_i: u64, pid: u64, did: u64, f_pos: u64, f_len: u64, is_br: bool, exp_ty: u16, pos: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
-        let fi: FieldInfo = find_data_field(src, prog, did, f_pos, f_len);
-        let op: u8 = match is_br { true -> |fir|::OP_DEREF_FIELD_READ, _ -> |fir|::OP_FIELD_READ };
-        let vid: u64 = match fi.found {
-            true -> emit_val_inst_local(op, fi.type_id, pid, fi.leaf_slot, fi.byte_off, pos, ir),
-            _ -> 0
-        };
-        transition vid > 0 && vid < 1024 {
-            true -> ret_res(prog, next_i, vid, exp_ty, pos, ir),
-            _ -> err_expr(ir, pos)
+    machine do_rec_field_chain(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::SmallTokenStream, cur_i: u64, pid: u64, cur_ty: u16, leaf_acc: u64, off_acc: u64, is_br: bool, exp_ty: u16, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
+        let more: bool = cur_i < 4093 && |fir|::is_data_type(cur_ty) && ctok_kind(ts, cur_i) == |lex|::TOK_DOT && ctok_kind(ts, cur_i + 1) == |lex|::TOK_IDENT;
+        transition more {
+            true -> step_chain(src, prog, ts, cur_i, pid, |fir|::data_decl_id(cur_ty), leaf_acc, off_acc, is_br, exp_ty, pos, base, ir),
+            _ -> emit_chain(prog, cur_i, pid, cur_ty, leaf_acc, off_acc, is_br, exp_ty, pos, ir)
+        }
+        machine step_chain(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::SmallTokenStream, cur_i: u64, pid: u64, did: u64, leaf_acc: u64, off_acc: u64, is_br: bool, exp_ty: u16, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
+        requires cur_i < 4093 terminates? {
+            let fi: FieldInfo = find_data_field(src, prog, did, ctok_abs_start(ts, cur_i + 1, base), ctok_len(ts, cur_i + 1));
+            let next_leaf: u64 = match leaf_acc <= 255 && fi.leaf_slot <= 255 - leaf_acc { true -> leaf_acc + fi.leaf_slot, _ -> 255 };
+            transition fi.found && fi.type_id != |fir|::TY_NONE && leaf_acc <= 255 && fi.leaf_slot <= 255 && off_acc <= 10000000 && fi.byte_off <= 10000000 {
+                true -> do_rec_field_chain(src, prog, ts, cur_i + 2, pid, fi.type_id, next_leaf, off_acc + fi.byte_off, is_br, exp_ty, pos, base, ir),
+                _ -> err_expr(ir, pos)
+            }
+        }
+        machine emit_chain(prog: @|arena|::ProgramArena, next_i: u64, pid: u64, f_ty: u16, leaf_slot: u64, byte_off: u64, is_br: bool, exp_ty: u16, pos: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
+            let op: u8 = match is_br { true -> |fir|::OP_DEREF_FIELD_READ, _ -> |fir|::OP_FIELD_READ };
+            let vid: u64 = match f_ty != |fir|::TY_NONE {
+                true -> emit_val_inst_local(op, f_ty, pid, leaf_slot, byte_off, pos, ir),
+                _ -> 0
+            };
+            transition vid > 0 && vid < 1024 {
+                true -> ret_res(prog, next_i, vid, exp_ty, pos, ir),
+                _ -> err_expr(ir, pos)
+            }
         }
     }
     machine ret_res(prog: @|arena|::ProgramArena, next_i: u64, rvid: u64, exp_ty: u16, pos: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
@@ -2563,7 +2578,7 @@ machine lower_borrow_expr(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::
             let rp_i: u64 = skip_to_rparen(ts, fp.next_tok);
             let op: u8 = match is_rb { true -> |fir|::OP_REBORROW, _ -> |fir|::OP_BORROW_FIELD };
             let cur_ic: u64 = ir.inst_count;
-            let bvid: u64 = match fp.ok && rp_i > 0 && rp_i < 4090 && tok_kind(ts, rp_i + 1) == |lex|::TOK_LBRACKET && fp.byte_off <= 65536 && access <= 3 && cur_ic < 1023 {
+            let bvid: u64 = match fp.ok && rp_i > 0 && rp_i < 4090 && tok_kind(ts, rp_i + 1) == |lex|::TOK_LBRACKET && fp.byte_off <= 4194304 && access <= 3 && cur_ic < 1023 {
                 true -> emit_val_inst_local(op, |fir|::TY_BORROW, pid, fp.leaf_slot, (access << 32) | fp.byte_off, pos, ir),
                 _ -> 0
             };
@@ -2677,15 +2692,15 @@ machine lower_borrow_expr(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::
         let cur_ic: u64 = ir.inst_count;
         let is_sl: bool = fp.ok && fp.next_tok < 4092 && tok_kind(ts, fp.next_tok) == |lex|::TOK_LBRACKET && tok_kind(ts, fp.next_tok + 1) == |lex|::TOK_DOT2 && tok_kind(ts, fp.next_tok + 2) == |lex|::TOK_RBRACKET;
         transition {
-            is_sl && fp.byte_off <= 65536 && access <= 3 && cur_ic < 1023
+            is_sl && fp.byte_off <= 4194304 && access <= 3 && cur_ic < 1023
                 -> emit_fb_slice(src, prog, fp.next_tok + 3, op, pid, rec_ty, fp, access, pos, ir),
-            fp.ok && fp.byte_off <= 65536 && access <= 3 && cur_ic < 1023
+            fp.ok && fp.byte_off <= 4194304 && access <= 3 && cur_ic < 1023
                 -> emit_op(fp.next_tok, op, bty, pid, fp.leaf_slot, (access << 32) | fp.byte_off, cur_ic + 1, pos, ir),
             _ -> err_expr(ir, pos)
         }
     }
     machine emit_fb_slice(src: @[u8], prog: @|arena|::ProgramArena, next_i: u64, op: u8, pid: u64, rec_ty: u16, fp: FieldPathResult, access: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
-    requires access <= 3, fp.byte_off <= 65536 terminates? {
+    requires access <= 3, fp.byte_off <= 4194304 terminates? {
         let arr_len: u64 = field_arr_len_for_path(src, prog, rec_ty, fp.byte_off);
         let bty: u16 = match access == |fir|::ACCESS_MUT { true -> |fir|::TY_BORROW_MUT, _ -> |fir|::TY_BORROW };
         let mflag: u8 = match access == |fir|::ACCESS_MUT { true -> 1, _ -> 0 };
@@ -3888,22 +3903,26 @@ machine lower_one_simple_arg(src: @[u8], prog: @mutable |arena|::ProgramArena, m
     let is_fld_only: bool = i < 4093 && tok_kind(ts, i) == |lex|::TOK_IDENT && tok_kind(ts, i + 1) == |lex|::TOK_DOT && tok_kind(ts, i + 2) == |lex|::TOK_IDENT
         && (tok_kind(ts, i + 3) == |lex|::TOK_COMMA || tok_kind(ts, i + 3) == |lex|::TOK_RPAREN || tok_kind(ts, i + 3) == |lex|::TOK_AS);
     let is_cast_arg: bool = i < 4093 && tok_kind(ts, i + 1) == |lex|::TOK_AS;
+    let is_match_arg: bool = i < 4090 && tok_kind(ts, i) == |lex|::TOK_MATCH;
     let base_pti: u16 = |fir|::strip_domains(prog, pti.type_id);
     let raw_arg: ExprResult = match base_pti == |fir|::TY_SLICE {
         true -> lower_slice_arg(src, ts, i, pti.elem_type, pti.is_mut == 1, base, ir),
         _ -> match |fir|::is_borrow_type(base_pti) {
             true -> lower_borrow_arg(src, prog, ts, i, pti.type_id, base, ir),
-            _ -> match is_rec_lit {
-                true -> lower_inline_record_lit(src, prog, mono, prov, ts, i, base, pti.type_id, ir),
-                _ -> match is_sum_case {
-                    true -> lower_inline_sum_case(src, prog, mono, prov, ts, i, base, pti.type_id, ir),
-                    _ -> match is_mv_fld {
-                        true -> lower_field_read_ex(src, prog, ts, i + 1, base, pti.type_id, true, ir),
-                        _ -> match is_fld_only {
-                            true -> lower_field_read_ex(src, prog, ts, i, base, match tok_kind(ts, i + 3) == |lex|::TOK_AS { true -> |fir|::TY_NONE, _ -> pti.type_id }, false, ir),
-                            _ -> match is_cast_arg {
-                                true -> lower_cast_arg(src, prog, ts, i, pti.type_id, base, ir),
-                                _ -> lower_acyclic_val_expr(src, prog, ts, i, base, pti.type_id, ir)
+            _ -> match is_match_arg {
+                true -> lower_rec_field_match(src, prog, ts, i, base, pti.type_id, ir),
+                _ -> match is_rec_lit {
+                    true -> lower_inline_record_lit(src, prog, mono, prov, ts, i, base, pti.type_id, ir),
+                    _ -> match is_sum_case {
+                        true -> lower_inline_sum_case(src, prog, mono, prov, ts, i, base, pti.type_id, ir),
+                        _ -> match is_mv_fld {
+                            true -> lower_field_read_ex(src, prog, ts, i + 1, base, pti.type_id, true, ir),
+                            _ -> match is_fld_only {
+                                true -> lower_field_read_ex(src, prog, ts, i, base, match tok_kind(ts, i + 3) == |lex|::TOK_AS { true -> |fir|::TY_NONE, _ -> pti.type_id }, false, ir),
+                                _ -> match is_cast_arg {
+                                    true -> lower_cast_arg(src, prog, ts, i, pti.type_id, base, ir),
+                                    _ -> lower_acyclic_val_expr(src, prog, ts, i, base, pti.type_id, ir)
+                                }
                             }
                         }
                     }
@@ -11482,7 +11501,7 @@ requires name_i < 4091 terminates? {
         transition {
             is_dyn_arr -> do_dyn_arr_assign(src, prog, mono, prov, ts, fp.next_tok + 1, pid, fp.byte_off, fp.member_slot, n_pos, base, ir),
             fp.ok && fp.next_tok < 4094 && tok_kind(ts, fp.next_tok) == |lex|::TOK_EQ
-                -> do_rhs(src, prog, mono, prov, ts, fp.next_tok + 1, pid, fp.leaf_slot, fp.byte_off, fp.type_id, fp.owner_did, is_deref, n_pos, base, ir),
+                -> do_rhs(src, prog, mono, prov, ts, fp.next_tok + 1, pid, fp.leaf_slot, fp.byte_off, fp.type_id, fp.owner_did, fp.member_slot, is_deref, n_pos, base, ir),
             _ -> fail_zero(ir, n_pos)
         }
     }
@@ -11542,10 +11561,52 @@ requires name_i < 4091 terminates? {
             _ -> 0
         }
     }
-    machine do_rhs(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, expr_i: u64, pid: u64, leaf_slot: u64, byte_off: u64, f_ty: u16, owner_did: u64, is_deref: bool, n_pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> u64 terminates? {
-        transition expr_i < 4094 && tok_kind(ts, expr_i) == |lex|::TOK_STRING {
-            true -> do_str_field_rhs(src, ts, expr_i, pid, leaf_slot, byte_off, is_deref, n_pos, base, ir),
+    machine do_rhs(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, expr_i: u64, pid: u64, leaf_slot: u64, byte_off: u64, f_ty: u16, owner_did: u64, mslot: u64, is_deref: bool, n_pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> u64 terminates? {
+        transition {
+            expr_i < 4094 && tok_kind(ts, expr_i) == |lex|::TOK_STRING
+                -> do_str_field_rhs(src, ts, expr_i, pid, leaf_slot, byte_off, is_deref, n_pos, base, ir),
+            expr_i < 4094 && tok_kind(ts, expr_i) == |lex|::TOK_LBRACKET && f_ty == |fir|::TY_ARRAY && mslot > 0 && mslot < 512
+                -> do_arr_field_rhs(src, prog, ts, expr_i + 1, pid, leaf_slot, byte_off, mslot, is_deref, n_pos, base, ir),
             _ -> do_expr_field_rhs(src, prog, mono, prov, ts, expr_i, pid, leaf_slot, byte_off, f_ty, owner_did, is_deref, n_pos, base, ir)
+        }
+    }
+    machine do_arr_field_rhs(src: @[u8], prog: @mutable |arena|::ProgramArena, ts: @|lex|::TokenStream, cur_i: u64, pid: u64, leaf_slot: u64, byte_off: u64, mslot: u64, is_deref: bool, n_pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> u64
+    requires mslot < 512 terminates? {
+        let tid: u64 = prog.members[mslot].type_id as u64;
+        transition tid > 0 && tid < 256 {
+            true -> start_af(src, prog, ts, cur_i, pid, leaf_slot, byte_off, tid, is_deref, n_pos, base, ir),
+            _ -> fail_zero(ir, n_pos)
+        }
+        machine start_af(src: @[u8], prog: @mutable |arena|::ProgramArena, ts: @|lex|::TokenStream, cur_i: u64, pid: u64, leaf_slot: u64, byte_off: u64, tid: u64, is_deref: bool, n_pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> u64
+        requires tid < 256 terminates? {
+            let te: |arena|::TypeEntry = prog.types[tid];
+            let stride: u64 = match te.array_len > 0 { true -> te.byte_size / te.array_len, _ -> 0 };
+            let et_idx: u64 = te.elem_ty as u64;
+            let ety: u16 = match et_idx > 0 && et_idx < 256 { true -> resolve_type_entry_to_fir(prog, et_idx), _ -> |fir|::TY_NONE };
+            let op: u8 = match is_deref { true -> |fir|::OP_DEREF_FIELD_WRITE, _ -> |fir|::OP_FIELD_WRITE };
+            transition te.kind == |arena|::TYK_ARRAY && ety != |fir|::TY_NONE && te.array_len > 0 && te.array_len <= 128 && stride > 0 && stride <= 65536 && byte_off <= 4194304 {
+                true -> walk_af(src, prog, ts, cur_i, 0, te.array_len, stride, ety, op, pid, leaf_slot, byte_off, n_pos, base, ir),
+                _ -> fail_zero(ir, n_pos)
+            }
+        }
+        machine walk_af(src: @[u8], prog: @mutable |arena|::ProgramArena, ts: @|lex|::TokenStream, cur_i: u64, k: u64, alen: u64, stride: u64, ety: u16, op: u8, pid: u64, leaf_slot: u64, byte_off: u64, n_pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> u64
+        requires alen <= 128, stride <= 65536, byte_off <= 4194304 terminates? {
+            transition {
+                k == alen && cur_i < 4094 && tok_kind(ts, cur_i) == |lex|::TOK_RBRACKET && tok_kind(ts, cur_i + 1) == |lex|::TOK_SEMI -> (cur_i + 2),
+                k < alen && cur_i < 4094 -> step_af(src, prog, ts, cur_i, k, alen, stride, ety, op, pid, leaf_slot, byte_off, n_pos, base, ir),
+                _ -> fail_zero(ir, n_pos)
+            }
+        }
+        machine step_af(src: @[u8], prog: @mutable |arena|::ProgramArena, ts: @|lex|::TokenStream, cur_i: u64, k: u64, alen: u64, stride: u64, ety: u16, op: u8, pid: u64, leaf_slot: u64, byte_off: u64, n_pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> u64
+        requires k < 128, alen <= 128, stride <= 65536, byte_off <= 4194304 terminates? {
+            let er: ExprResult = lower_acyclic_val_expr(src, prog, ts, cur_i, base, ety, ir);
+            let ok_w: bool = er.val_id > 0 && |fir|::push_inst(ir, |fir|::Inst { op: op, type_id: ety, dst: pid, arg0: er.val_id, arg1: leaf_slot, imm: byte_off + k * stride, src_tok: n_pos }, n_pos) > 0;
+            let has_c: bool = er.next_tok < 4094 && tok_kind(ts, er.next_tok) == |lex|::TOK_COMMA;
+            let nxt: u64 = match has_c { true -> er.next_tok + 1, _ -> er.next_tok };
+            transition ok_w && nxt > cur_i {
+                true -> walk_af(src, prog, ts, nxt, k + 1, alen, stride, ety, op, pid, leaf_slot, byte_off, n_pos, base, ir),
+                _ -> fail_zero(ir, n_pos)
+            }
         }
     }
     machine do_str_field_rhs(src: @[u8], ts: @|lex|::TokenStream, str_i: u64, pid: u64, leaf_slot: u64, byte_off: u64, is_deref: bool, n_pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> u64
@@ -11576,7 +11637,7 @@ requires name_i < 4091 terminates? {
         machine step_sb(dec: @DecodedBytes, k: u64, op: u8, pid: u64, leaf_slot: u64, byte_off: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> bool
         requires k < 128 terminates? {
             let bv: u64 = emit_val_inst_local(|fir|::OP_CONST_INT, |fir|::TY_U8, 0, 0, dec.bytes[k] as u64, pos, ir);
-            let ok: bool = bv > 0 && byte_off <= 65536 && |fir|::push_inst(ir, |fir|::Inst { op: op, type_id: |fir|::TY_U8, dst: pid, arg0: bv, arg1: leaf_slot, imm: byte_off + k, src_tok: pos }, pos) > 0;
+            let ok: bool = bv > 0 && byte_off <= 4194304 && |fir|::push_inst(ir, |fir|::Inst { op: op, type_id: |fir|::TY_U8, dst: pid, arg0: bv, arg1: leaf_slot, imm: byte_off + k, src_tok: pos }, pos) > 0;
             transition ok {
                 true -> emit_str_bytes(dec, k + 1, op, pid, leaf_slot, byte_off, pos, ir),
                 _ -> false
@@ -12354,8 +12415,9 @@ public machine lower_machine_mono_prov(
         let ens_op: u8 = match is_thm { true -> |fir|::OP_PROOF_ASSERT, _ -> |fir|::OP_ASSERT_ENS };
         let cl_ok: bool = emit_scope_cleanups(prog, pos, ir);
         let ens_ok: bool = cl_ok && emit_decl_contracts(src, prog, cur_did, |arena|::CONTRACT_ENSURES, ens_op, 0, 0, vid, pos, ir);
+        let ret_arg: u64 = match ty == |fir|::TY_UNIT { true -> 0, _ -> vid };
         let iid: u64 = match ens_ok {
-            true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: ty, dst: 0, arg0: vid, arg1: 0, imm: 0, src_tok: pos }, pos),
+            true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: ty, dst: 0, arg0: ret_arg, arg1: 0, imm: 0, src_tok: pos }, pos),
             _ -> 0
         };
         iid > 0 && |fir|::close_block(ir, iid, pos)

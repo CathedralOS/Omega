@@ -1011,7 +1011,7 @@ machine emit_borrow_field(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u6
 
 // Reborrow: mov rax, [rbp - parent.byte_offset]; (if f_off > 0: add rax, f_off); mov [dst], rax
 machine emit_reborrow(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, dst_v: u64, parent_p: u64, f_off: u64) -> bool terminates? {
-    transition vb <= 1048576 && dst_v > 0 && dst_v <= 1024 && parent_p > 0 && parent_p <= ir.place_count && parent_p < 128 && f_off <= 1048576 {
+    transition vb <= 1048576 && dst_v > 0 && dst_v <= 1024 && parent_p > 0 && parent_p <= ir.place_count && parent_p < 128 && f_off <= 4194304 {
         true -> do_rb(ir, out, vb, dst_v, parent_p, f_off as u32),
         _ -> false
     }
@@ -1244,7 +1244,7 @@ machine emit_bit_not(out: @mutable OutputBuffer, vb: u64, dst_v: u64, a0: u64, t
 // Deref field read through `@Record` / `@mutable Record` (positive `+f_off`, width/sign-aware):
 //   mov rax, [rbp - borrow.byte_offset]; mov* rax, [rax + f_off]; mov [dst], rax
 machine emit_deref_field_read(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, dst_v: u64, borrow_p: u64, f_off: u64, ty: u16) -> bool terminates? {
-    transition vb <= 1048576 && dst_v > 0 && dst_v <= 1024 && borrow_p > 0 && borrow_p <= ir.place_count && borrow_p < 128 && f_off <= 1048576 {
+    transition vb <= 1048576 && dst_v > 0 && dst_v <= 1024 && borrow_p > 0 && borrow_p <= ir.place_count && borrow_p < 128 && f_off <= 4194304 {
         true -> do_dfr(ir, out, vb, dst_v, borrow_p, f_off as u32, ty),
         _ -> false
     }
@@ -1284,7 +1284,7 @@ machine emit_deref_field_read(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb
 
 // Deref field write through `@mutable`/`@write` (positive `+f_off`, width-aware or aggregate copy):
 machine emit_deref_field_write(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, borrow_p: u64, src_v: u64, f_off: u64, ty: u16) -> bool terminates? {
-    transition vb <= 1048576 && src_v > 0 && src_v <= 1024 && borrow_p > 0 && borrow_p <= ir.place_count && borrow_p < 128 && f_off <= 1048576 {
+    transition vb <= 1048576 && src_v > 0 && src_v <= 1024 && borrow_p > 0 && borrow_p <= ir.place_count && borrow_p < 128 && f_off <= 4194304 {
         true -> match |fir|::is_data_type(ty) {
             true -> do_dfw_agg(prog, ir, out, vb, borrow_p, src_v, f_off as u32, ty),
             _ -> do_dfw(ir, plan, out, vb, borrow_p, src_v, f_off as u32, ty)
