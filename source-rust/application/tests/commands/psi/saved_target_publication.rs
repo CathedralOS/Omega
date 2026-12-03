@@ -515,3 +515,82 @@ machine build(builder: @mutable BuildPlan) {{
         String::from_utf8_lossy(&native.stderr)
     );
 }
+
+#[test]
+fn saved_case_predicate_survives_separate_consumption() {
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../samples/cli/facts/core/saved_case_predicate");
+    let consumer = TemporaryDirectory::create("saved-case-consumer", false).unwrap();
+    let publish = |case: &str, name: &str| {
+        let producer = TemporaryDirectory::create("saved-case-producer", false).unwrap();
+        for file in ["build.omg", "main.omg"] {
+            fs::copy(fixture.join(case).join(file), producer.path().join(file)).unwrap();
+        }
+        let artifact = consumer.path().join(name);
+        let result = project::omega(
+            producer.path(),
+            &[
+                "--emit-psi",
+                artifact.to_str().unwrap(),
+                "--target",
+                "linux_x86_64",
+                "build.omg",
+            ],
+        );
+        let source = producer.path().to_owned();
+        drop(producer);
+        assert!(!source.exists());
+        result
+    };
+
+    let positive = publish("local", "product.psi");
+    assert!(positive.status.success(), "{positive:?}");
+    let report = String::from_utf8(positive.stdout).unwrap();
+    let manifest = report
+        .lines()
+        .find_map(|line| line.strip_prefix("Psi manifest "))
+        .unwrap();
+    for trust in [&[][..], &["--trusted-artifact", manifest][..]] {
+        let run = std::process::Command::new(env!("CARGO_BIN_EXE_omega"))
+            .current_dir(consumer.path())
+            .env("OMEGA_LIBRARY_ROOT", consumer.path().join("absent-library"))
+            .arg("run")
+            .args(trust)
+            .args(["--target", "linux_x86_64", "product.psi"])
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        assert!(run.status.success() && run.stdout.is_empty(), "{run:?}");
+        assert!(
+            String::from_utf8_lossy(&run.stderr)
+                .lines()
+                .any(|line| line == "Psi exit 0"),
+            "{run:?}"
+        );
+    }
+
+    let negative = publish("invalid_local", "invalid.psi");
+    let errors = String::from_utf8_lossy(&negative.stderr);
+    assert!(!negative.status.success(), "{negative:?}");
+    assert!(
+        errors.contains("cannot prove selected case for payload access"),
+        "{errors}"
+    );
+    // The reported span must point at the payload read in the maintained twin.
+    let twin = fs::read_to_string(fixture.join("invalid_local/main.omg")).unwrap();
+    let (line, column) = twin
+        .lines()
+        .enumerate()
+        .find_map(|(line, text)| {
+            text.find("choice.amount")
+                .map(|start| (line + 1, start + "choice.".len() + 1))
+        })
+        .unwrap();
+    assert!(
+        errors
+            .lines()
+            .any(|message| message.ends_with(&format!("main.omg:{line}:{column}"))),
+        "{errors}"
+    );
+    assert!(!consumer.path().join("invalid.psi").exists());
+}

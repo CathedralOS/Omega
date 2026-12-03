@@ -95,6 +95,13 @@ impl Program<'_> {
                     TypeReferenceNode::Named { .. } | TypeReferenceNode::Generic { .. } => {
                         Some(source.type_identity(typed))
                     }
+                    TypeReferenceNode::Reference {
+                        lifetime: Some(_), ..
+                    } => source.scope.type_identity_in_region_scope(
+                        typed,
+                        source.reference,
+                        self.lifetime_owner,
+                    ),
                     // The type identity includes the elements, extents and
                     // qualifications. Borrowed types also need their lifetimes.
                     _ if source.scope.admits_argument(typed, source.reference) => source
@@ -112,9 +119,19 @@ impl Program<'_> {
                 let previous = std::mem::replace(&mut self.source_scope, source.scope.clone());
                 let formed = self.value_type(machine, source.reference);
                 self.source_scope = previous;
-                // Storage identities erase lifetimes. A formed occurrence
-                // that carries one needs a separate lifetime equation.
-                if formed?.regions() != crate::body::Regions::NONE {
+                // Storage identities erase lifetimes. Only an exact region-aware
+                // reference identity can discharge a region-bearing equality.
+                // Distinct binders can still coincide at an invocation.
+                if formed?.regions() != crate::body::Regions::NONE
+                    && (left_id != right_id
+                        || !matches!(
+                            typed.type_reference_table.type_reference(source.reference),
+                            TypeReferenceNode::Reference {
+                                lifetime: Some(_),
+                                ..
+                            }
+                        ))
+                {
                     return Ok(None);
                 }
             }

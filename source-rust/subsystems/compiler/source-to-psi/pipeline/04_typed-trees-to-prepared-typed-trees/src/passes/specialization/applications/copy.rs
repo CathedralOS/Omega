@@ -418,6 +418,64 @@ pub(super) fn copy_declarations(
     copy_declarations_with_region_binders(program, template_symbol, operands, None)
 }
 
+// A type equation can name the lifetime omitted from a supplied reference.
+// Use that binder in the generated signature, leaving the actual access and
+// pointee intact for the original equality requirement to check.
+fn reference_with_declared_lifetime(
+    program: &mut TypedTrees,
+    template: &Machine,
+    parameter: SymbolHandle,
+    actual: TypeReferenceHandle,
+) -> Served<TypeReferenceHandle> {
+    let table = &program.type_reference_table;
+    let TypeReferenceNode::Reference {
+        lifetime: None,
+        access,
+        referee,
+    } = *table.type_reference(actual)
+    else {
+        return Ok(actual);
+    };
+    for equation in program
+        .declared_type_equations
+        .span_or_empty(template.declared_type_equations)
+    {
+        if !matches!(table.type_reference(equation.parameter), TypeReferenceNode::Named {symbol, ..} if *symbol == parameter)
+        {
+            continue;
+        }
+        let TypeReferenceNode::Reference {
+            lifetime: Some(name),
+            ..
+        } = table.type_reference(equation.definition)
+        else {
+            continue;
+        };
+        let region = crate::source_state::type_identity::lifetime_parameter_identity(
+            program,
+            template.symbol,
+            name.as_str(),
+        )
+        .ok_or_else(|| unserved("reference equation has no declared lifetime"))?;
+        let node = TypeReferenceNode::Reference {
+            referee,
+            access,
+            lifetime: Some(name.clone()),
+        };
+        let table = &mut program.type_reference_table;
+        let result = table.fresh_occurrence(actual);
+        table.replace_type_reference(result, node);
+        table
+            .retain_operand_lifetime_owner(result, template.symbol)
+            .map_err(unserved)?;
+        table
+            .retain_operand_lifetimes(result, [region])
+            .map_err(unserved)?;
+        return Ok(result);
+    }
+    Ok(actual)
+}
+
 fn copy_declarations_with_region_binders(
     program: &mut TypedTrees,
     template_symbol: SymbolHandle,
@@ -580,17 +638,25 @@ fn copy_declarations_with_region_binders(
     let mut lifetimes = parts[0].0.lifetime_parameters.clone();
     for operand in operands {
         let reference = match &operand.value {
-            StaticMachineBindingValue::Type(actual) => match region_supplier {
-                Some(supplier) => program
-                    .generalize_static_type_regions(
-                        *actual,
-                        supplier,
-                        machine_symbol,
-                        &mut lifetimes,
-                    )
-                    .map_err(unserved)?,
-                None => *actual,
-            },
+            StaticMachineBindingValue::Type(actual) => {
+                let reference = match region_supplier {
+                    Some(supplier) => program
+                        .generalize_static_type_regions(
+                            *actual,
+                            supplier,
+                            machine_symbol,
+                            &mut lifetimes,
+                        )
+                        .map_err(unserved)?,
+                    None => *actual,
+                };
+                reference_with_declared_lifetime(
+                    program,
+                    &parts[0].0,
+                    operand.parameter,
+                    reference,
+                )?
+            }
             StaticMachineBindingValue::Const(actual) => *actual,
             StaticMachineBindingValue::RuntimeValue { .. } => {
                 let fresh = copied_symbol(&renamed, operand.parameter)?;
