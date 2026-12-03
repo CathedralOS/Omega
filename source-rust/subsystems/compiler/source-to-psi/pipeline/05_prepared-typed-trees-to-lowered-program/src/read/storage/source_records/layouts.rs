@@ -166,7 +166,8 @@ impl Program<'_> {
                 .ok()
                 .map(|position| &typed.plan_laid_layouts[plans[position].1]);
             let data = typed
-                .closed_data_definition(storage.semantic_type)
+                .data_application_definition(storage.semantic_type)
+                .or_else(|| typed.closed_data_definition(storage.semantic_type))
                 .ok_or_else(|| malformed(machine, "layout lost its semantic declaration"))?;
             if data.symbol != source.declaration
                 || selected.is_some_and(|plan| {
