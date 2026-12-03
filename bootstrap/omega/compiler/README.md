@@ -113,10 +113,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,408,466 bytes with SHA-256
-`79eac7222492c3d96b2fd7e1dfd94ee58abe97ba20d26f2edfd6b6e3540fc010`.
+The manifest materializes 1,412,075 bytes with SHA-256
+`d70a43ddf6cc980a8f2260f17a3ca0a374d9ff9e6d6a1cf9015a1978ab99b31b`.
 The manifest itself is 3,249 bytes, SHA-256
-`946e3b9bec879e77e4192d839f6ed5b33a68ba6b3145a70c4c7c3f243149f27f`;
+`8ffe8c00510823f0264af6e98f67702076d072134ed3b2846a2e1283bbb9dd93`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -311,6 +311,13 @@ failed predicate. The checker scopes this fact to evaluation of the arm and
 requires its predicate and operands to preserve the compared values.
 [Branch checking](checking/branch_facts.epsilon) ·
 [Production universe-level walk](../../../tests/bootstrap/independent/branch_facts.py)
+
+A guard `a <= limit - b` proves `a + b` fits the unsigned carrier of
+`limit` after the subtraction has passed its own check. The universe-level
+normalizer uses this condition before adding a parameter offset to its
+constant floor.
+[Guard comparisons](checking/guard_comparisons.epsilon) ·
+[Production normalizer](../../../tests/bootstrap/independent/universe_normalization.py)
 
 [Entry contracts](checking/entry_bounds.epsilon) ·
 [Word bounds](checking/word_bounds.epsilon) ·
