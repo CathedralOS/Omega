@@ -57,6 +57,7 @@ machine OmegaParser::reset_syntax(@mutable self) {
     self.boundary_trait_count = 0;
     self.ordinary_trait_count = 0;
     self.trait_static_parameter_count = 0;
+    self.trait_parent_count = 0;
     self.boundary_requirement_count = 0;
     self.in_trait = 0;
     self.member_count = 0;
@@ -819,6 +820,11 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
             182 -> match_statement_semicolon()
             183 -> match_head_token()
             184 -> match_guard_token()
+            185 -> trait_parent_name()
+            186 -> trait_parent_suffix()
+            187 -> trait_parent_argument()
+            188 -> trait_parent_argument_end()
+            189 -> trait_parent_end()
             _ -> internal_failure()
         }
     }
@@ -1295,6 +1301,11 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
             153 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedTraitStaticParameterColon, source.len, source.len)
             154 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedTraitStaticParameterType, source.len, source.len)
             155 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedTraitStaticParameterEnd, source.len, source.len)
+            185 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedTraitParent, source.len, source.len)
+            186 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedTraitBody, source.len, source.len)
+            187 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedParentArgument, source.len, source.len)
+            188 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedParentArgument, source.len, source.len)
+            189 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedTraitBody, source.len, source.len)
             165 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedInvokesBinding, source.len, source.len)
             166 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedMachineBody, source.len, source.len)
             173 -> restore_ordinary_callee()
@@ -9741,6 +9752,8 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         self.pending_trait.keyword.end = end;
         self.pending_trait.is_public = is_public;
         self.pending_trait.first_requirement = self.boundary_requirement_count;
+        self.pending_trait.first_parent = self.trait_parent_count;
+        self.pending_trait.parent_count = 0;
         self.pending_trait.first_static_parameter = self.trait_static_parameter_count;
         self.pending_trait.static_parameter_count = 0;
         self.in_trait = 1;
@@ -9770,8 +9783,101 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
             OmegaPunctuationKind::LeftBrace -> next_trait_member()
             OmegaPunctuationKind::Less -> trait_parameter_list()
             OmegaPunctuationKind::Equal -> incomplete_root()
-            OmegaPunctuationKind::Colon -> incomplete_root()
+            OmegaPunctuationKind::Colon -> next_parent_token(185)
             _ -> syntax_failure(OmegaParseDiagnosticCode::ExpectedTraitBody, self.scan.token_start, self.scan.token_end)
+        }
+    }
+    machine next_parent_token(purpose: i32) {
+        self.cursor = self.scan.next_cursor;
+        transition true { true -> scan_semantic(purpose) }
+    }
+    machine trait_parent_name() {
+        transition self.reference_token(source) {
+            OmegaTokenKind::Identifier -> begin_trait_parent()
+            _ -> syntax_failure(OmegaParseDiagnosticCode::ExpectedTraitParent, self.scan.token_start, self.scan.token_end)
+        }
+    }
+    machine begin_trait_parent() {
+        transition self.trait_parent_count < 16384 {
+            true -> retain_trait_parent(self.trait_parent_count)
+            _ -> resource_failure(OmegaParserResource::PathMembers, 16384, self.trait_parent_count + 1)
+        }
+    }
+    machine retain_trait_parent(index: i32) {
+        self.trait_parents[index].name.start = self.scan.token_start;
+        self.trait_parents[index].name.end = self.scan.token_end;
+        self.trait_parents[index].first_argument = self.member_count;
+        self.trait_parents[index].argument_count = 0;
+        self.trait_parent_count = index + 1;
+        self.pending_trait.parent_count = self.pending_trait.parent_count + 1;
+        transition true { true -> next_parent_token(186) }
+    }
+    machine trait_parent_suffix() {
+        transition self.scan.token_kind {
+            OmegaTokenKind::Punctuation -> trait_parent_punctuation()
+            _ -> incomplete_root()
+        }
+    }
+    machine trait_parent_punctuation() {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::Less -> next_parent_token(187)
+            _ -> trait_parent_separator()
+        }
+    }
+    machine trait_parent_argument() {
+        transition self.reference_token(source) {
+            OmegaTokenKind::Identifier -> record_parent_argument()
+            OmegaTokenKind::Punctuation -> other_parent_argument()
+            _ -> incomplete_root()
+        }
+    }
+    machine other_parent_argument() {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::Greater -> missing_parent_argument()
+            OmegaPunctuationKind::Comma -> missing_parent_argument()
+            _ -> incomplete_root()
+        }
+    }
+    machine missing_parent_argument() {
+        transition true { true -> syntax_failure(OmegaParseDiagnosticCode::ExpectedParentArgument, self.scan.token_start, self.scan.token_end) }
+    }
+    machine record_parent_argument() {
+        transition self.member_count < 16384 {
+            true -> retain_parent_argument(self.trait_parent_count - 1)
+            _ -> resource_failure(OmegaParserResource::PathMembers, 16384, self.member_count + 1)
+        }
+    }
+    machine retain_parent_argument(index: i32) {
+        self.members[self.member_count].start = self.scan.token_start;
+        self.members[self.member_count].end = self.scan.token_end;
+        self.member_count = self.member_count + 1;
+        self.trait_parents[index].argument_count = self.trait_parents[index].argument_count + 1;
+        transition true { true -> next_parent_token(188) }
+    }
+    machine trait_parent_argument_end() {
+        transition self.scan.token_kind {
+            OmegaTokenKind::Punctuation -> trait_parent_argument_separator()
+            _ -> incomplete_root()
+        }
+    }
+    machine trait_parent_argument_separator() {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::Comma -> next_parent_token(187)
+            OmegaPunctuationKind::Greater -> next_parent_token(189)
+            _ -> incomplete_root()
+        }
+    }
+    machine trait_parent_end() {
+        transition self.scan.token_kind {
+            OmegaTokenKind::Punctuation -> trait_parent_separator()
+            _ -> incomplete_root()
+        }
+    }
+    machine trait_parent_separator() {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::Plus -> next_parent_token(185)
+            OmegaPunctuationKind::LeftBrace -> next_trait_member()
+            _ -> incomplete_root()
         }
     }
     machine trait_parameter_list() {
@@ -9946,6 +10052,8 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         transition true { true -> close_trait() }
     }
     machine boundary_root(row: OmegaTraitSyntax) {
+        self.boundary_traits[self.boundary_trait_count].first_parent = row.first_parent;
+        self.boundary_traits[self.boundary_trait_count].parent_count = row.parent_count;
         self.boundary_traits[self.boundary_trait_count].name = row.name;
         self.boundary_traits[self.boundary_trait_count].boundary_keyword = row.keyword;
         self.boundary_traits[self.boundary_trait_count].start = row.start;

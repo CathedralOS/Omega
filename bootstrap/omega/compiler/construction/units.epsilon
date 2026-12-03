@@ -51,6 +51,7 @@ data OmegaConstructionDirectory {
     types: [OmegaConstructionDeclaration; 4096];
     data_empty: [i32; 4096];
     services: [OmegaConstructionDeclaration; 4096];
+    service_has_parents: [i32; 4096];
     service_kinds: [i32; 4096];
     service_starts: [i32; 4096];
     consts: [OmegaConstructionDeclaration; 4096];
@@ -231,6 +232,7 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
         self.construction.services[global].unit = unit;
         self.construction.services[global].is_public = row.is_public;
         self.construction.service_kinds[global] = kind;
+        self.construction.service_has_parents[global] = row.parent_count > 0;
         self.construction.service_starts[global] = row.boundary_keyword.start;
         transition true { true -> service_item(unit, index + 1) }
     }
