@@ -145,3 +145,264 @@ machine main() {
         "{report}"
     );
 }
+
+const PURE_LINEAR_PLACED_TRANSFER: &str = r#"use {omega}/language/core/access/access.omg;
+use {omega}/language/core/layout.omg;
+use {omega}/language/core/reflect/reflect.omg;
+
+data Token [linear] { id: u64; guard: u64; }
+machine consume_token(token: Token) { let Token { id as _, guard as _ } = move token; }
+public data Value { number: Token; }
+public domain Value::Placed access ValueAccess;
+public data ValueStorage = |layout|::LayoutStorage<Value, ValueLayout>;
+
+public ValueLayout satisfies |layout|::FixedLayout<Value> {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
+    reaches none {
+        let mutable entries: [|layout|::FieldEntry; 64];
+        entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
+        |layout|::LayoutPlan { entries: entries, entry_count: 1, size_fixed: 16, size_is_dynamic: false, align: 8 }
+    }
+}
+
+public ValueAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+    reaches none {
+        let mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::observe(@mutable plan, |reflect|::field(Value::number),
+            |layout|::FieldAccess::Stable { read: false, take: true, write: true, swap: true, exposure: |layout|::Exposure::Exported });
+        plan
+    }
+}
+
+machine main() crashes? Trap {
+    let mutable value: Value = Value { number: Token { id: 17, guard: 101 } };
+    let view: @mutable ValueStorage in Value::Placed = |access|::view_mut::<Value, ValueStorage in Value::Placed>(@mutable value);
+    let original: Token = |layout|::take::<|layout|::Accessor<Token>, Token>(@mutable view.number);
+    |layout|::write::<|layout|::Accessor<Token>, Token>(@mutable view.number, Token { id: 29, guard: 202 });
+    let displaced: Token = |layout|::swap::<|layout|::Accessor<Token>, Token>(@mutable view.number, Token { id: 43, guard: 303 });
+    let observed: bool = original.id == 17 && original.guard == 101
+        && displaced.id == 29 && displaced.guard == 202
+        && value.number.id == 43 && value.number.guard == 303;
+    consume_token(original);
+    consume_token(displaced);
+    let Value { number as installed } = move value;
+    consume_token(installed);
+    transition observed { true -> done(), false -> wrong() }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+
+#[test]
+fn placed_pure_linear_field_take_refill_and_swap_preserve_displaced_resources() {
+    program::assert_silent_return(PURE_LINEAR_PLACED_TRANSFER);
+}
+
+#[test]
+fn placed_pure_linear_field_rejects_second_take_swap_before_refill_and_leaks() {
+    let refill = "|layout|::write::<|layout|::Accessor<Token>, Token>(@mutable view.number, Token { id: 29, guard: 202 });";
+    let second_take = format!(
+        "let duplicate: Token = |layout|::take::<|layout|::Accessor<Token>, Token>(@mutable view.number);\n    consume_token(duplicate);\n    {refill}"
+    );
+    let swap_while_vacant = "let premature: Token = |layout|::swap::<|layout|::Accessor<Token>, Token>(@mutable view.number, Token { id: 29, guard: 202 });\n    consume_token(premature);";
+    let overwrite_occupied = "|layout|::write::<|layout|::Accessor<Token>, Token>(@mutable view.number, Token { id: 19, guard: 109 });\n    let original: Token = |layout|::take::<|layout|::Accessor<Token>, Token>(@mutable view.number);";
+    for (name, old, new, reason) in [
+        (
+            "second take before refill",
+            refill,
+            second_take.as_str(),
+            "owned storage is used after its value was transferred or consumed",
+        ),
+        (
+            "swap before refill",
+            refill,
+            swap_while_vacant,
+            "owned storage is used after its value was transferred or consumed",
+        ),
+        (
+            "overwrite occupied linear field",
+            "let original: Token = |layout|::take::<|layout|::Accessor<Token>, Token>(@mutable view.number);",
+            overwrite_occupied,
+            "whole-value replacement cannot implicitly discard a linear value",
+        ),
+        (
+            "leak taken linear resource",
+            "    consume_token(original);\n",
+            "",
+            "linear",
+        ),
+        (
+            "leak swapped displaced linear resource",
+            "    consume_token(displaced);\n",
+            "",
+            "linear",
+        ),
+    ] {
+        assert!(
+            PURE_LINEAR_PLACED_TRANSFER.contains(old),
+            "case `{name}` did not match template"
+        );
+        let source = PURE_LINEAR_PLACED_TRANSFER.replace(old, new);
+        let (output, report) = program::invoke(&source, &["--check"]);
+        assert!(
+            !output.status.success(),
+            "case `{name}` unexpectedly succeeded:\n{report}"
+        );
+        assert!(
+            report.to_ascii_lowercase().contains(reason)
+                && !report.contains("defect of the checker"),
+            "case `{name}` did not report `{reason}`:\n{report}"
+        );
+    }
+}
+
+#[test]
+fn placed_linear_siblings_and_arrays_preserve_displaced_custody_independently() {
+    let siblings = r#"use {omega}/language/core/access/access.omg;
+use {omega}/language/core/layout.omg;
+use {omega}/language/core/reflect/reflect.omg;
+
+data Token [linear] { id: u64; guard: u64; }
+machine consume_token(token: Token) { let Token { id as _, guard as _ } = move token; }
+public data Pair { first: Token; second: Token; }
+public domain Pair::Placed access PairAccess;
+public data PairStorage = |layout|::LayoutStorage<Pair, PairLayout>;
+
+public PairLayout satisfies |layout|::FixedLayout<Pair> {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
+    reaches none {
+        let mutable entries: [|layout|::FieldEntry; 64];
+        entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
+        entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 16 } };
+        |layout|::LayoutPlan { entries: entries, entry_count: 2, size_fixed: 32, size_is_dynamic: false, align: 8 }
+    }
+}
+
+public PairAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+    reaches none {
+        let mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::observe(@mutable plan, |reflect|::field(Pair::first),
+            |layout|::FieldAccess::Stable { read: false, take: true, write: true, swap: true, exposure: |layout|::Exposure::Exported });
+        |access|::observe(@mutable plan, |reflect|::field(Pair::second),
+            |layout|::FieldAccess::Stable { read: false, take: true, write: true, swap: true, exposure: |layout|::Exposure::Exported });
+        plan
+    }
+}
+
+machine main() crashes? Trap {
+    let mutable pair: Pair = Pair {
+        first: Token { id: 11, guard: 111 },
+        second: Token { id: 22, guard: 222 },
+    };
+    let view: @mutable PairStorage in Pair::Placed = |access|::view_mut::<Pair, PairStorage in Pair::Placed>(@mutable pair);
+    let taken_first: Token = |layout|::take::<|layout|::Accessor<Token>, Token>(@mutable view.first);
+    let swapped_second: Token = |layout|::swap::<|layout|::Accessor<Token>, Token>(@mutable view.second, Token { id: 33, guard: 333 });
+    |layout|::write::<|layout|::Accessor<Token>, Token>(@mutable view.first, Token { id: 44, guard: 444 });
+    let swapped_first: Token = |layout|::swap::<|layout|::Accessor<Token>, Token>(@mutable view.first, Token { id: 55, guard: 555 });
+    let Pair { first as final_first, second as final_second } = move pair;
+    let ok: bool = taken_first.id == 11 && taken_first.guard == 111
+        && swapped_second.id == 22 && swapped_second.guard == 222
+        && swapped_first.id == 44 && swapped_first.guard == 444
+        && final_first.id == 55 && final_first.guard == 555
+        && final_second.id == 33 && final_second.guard == 333;
+    consume_token(taken_first);
+    consume_token(swapped_second);
+    consume_token(swapped_first);
+    consume_token(final_first);
+    consume_token(final_second);
+    transition ok { true -> done(), false -> wrong() }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    program::assert_silent_return(siblings);
+
+    let unrefilled_move = siblings
+        .replace(
+            "    |layout|::write::<|layout|::Accessor<Token>, Token>(@mutable view.first, Token { id: 44, guard: 444 });\n",
+            "",
+        )
+        .replace(
+            "    let swapped_first: Token = |layout|::swap::<|layout|::Accessor<Token>, Token>(@mutable view.first, Token { id: 55, guard: 555 });\n",
+            "",
+        )
+        .replace("        && swapped_first.id == 44 && swapped_first.guard == 444\n", "")
+        .replace("    consume_token(swapped_first);\n", "");
+    let (output, report) = program::invoke(&unrefilled_move, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("decomposition source is not a complete live value")
+            && !report.contains("defect of the checker"),
+        "{report}"
+    );
+
+    let linear_array = r#"use {omega}/language/core/access/access.omg;
+use {omega}/language/core/layout.omg;
+use {omega}/language/core/reflect/reflect.omg;
+
+data Token [linear] { id: u64; guard: u64; }
+machine consume_token(token: Token) { let Token { id as _, guard as _ } = move token; }
+public data Pair { tokens: [Token; 2]; }
+public domain Pair::Placed access PairAccess;
+public data PairStorage = |layout|::LayoutStorage<Pair, PairLayout>;
+
+public PairLayout satisfies |layout|::FixedLayout<Pair> {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
+    reaches none {
+        let mutable entries: [|layout|::FieldEntry; 64];
+        entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
+        |layout|::LayoutPlan { entries: entries, entry_count: 1, size_fixed: 32, size_is_dynamic: false, align: 8 }
+    }
+}
+
+public PairAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+    reaches none {
+        let mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::observe(@mutable plan, |reflect|::field(Pair::tokens),
+            |layout|::FieldAccess::Stable { read: false, take: true, write: true, swap: true, exposure: |layout|::Exposure::Exported });
+        plan
+    }
+}
+
+machine main() crashes? Trap {
+    let mutable pair: Pair = Pair {
+        tokens: [Token { id: 17, guard: 101 }, Token { id: 31, guard: 202 }],
+    };
+    let view: @mutable PairStorage in Pair::Placed = |access|::view_mut::<Pair, PairStorage in Pair::Placed>(@mutable pair);
+    let taken0: Token = |layout|::take::<|layout|::Accessor<Token>, Token>(@mutable view.tokens[0]);
+    let swapped1: Token = |layout|::swap::<|layout|::Accessor<Token>, Token>(@mutable view.tokens[1], Token { id: 47, guard: 303 });
+    |layout|::write::<|layout|::Accessor<Token>, Token>(@mutable view.tokens[0], Token { id: 53, guard: 404 });
+    let Pair { tokens } = move pair;
+    let final0: Token = move tokens[0];
+    let final1: Token = move tokens[1];
+    let ok: bool = taken0.id == 17 && taken0.guard == 101
+        && swapped1.id == 31 && swapped1.guard == 202
+        && final0.id == 53 && final0.guard == 404
+        && final1.id == 47 && final1.guard == 303;
+    consume_token(taken0);
+    consume_token(swapped1);
+    consume_token(final0);
+    consume_token(final1);
+    transition ok { true -> done(), false -> wrong() }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    program::assert_silent_return(linear_array);
+
+    let refill0 = "|layout|::write::<|layout|::Accessor<Token>, Token>(@mutable view.tokens[0], Token { id: 53, guard: 404 });";
+    let duplicate0 = format!(
+        "let duplicate0: Token = |layout|::take::<|layout|::Accessor<Token>, Token>(@mutable view.tokens[0]);\n    consume_token(duplicate0);\n    {refill0}"
+    );
+    let (output, report) =
+        program::invoke(&linear_array.replace(refill0, &duplicate0), &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("owned storage is used after its value was transferred or consumed")
+            && !report.contains("defect of the checker"),
+        "{report}"
+    );
+}
