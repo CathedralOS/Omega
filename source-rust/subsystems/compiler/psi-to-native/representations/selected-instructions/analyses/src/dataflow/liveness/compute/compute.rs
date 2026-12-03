@@ -55,11 +55,11 @@ pub fn compute_function_units_filtered(
     needed_blocks: &[bool],
 ) -> Result<UnitFunctionLiveness, LivenessError> {
     let flow = flow::FunctionFlow::compute_units_filtered(function_index, function, unit_filter)?;
-    let mut filter_mask = 0u64;
+    let mut filter_mask = 0u128;
     let mut can_use_mask = true;
     for &u in unit_filter {
-        if (u.0 as usize) < 64 {
-            filter_mask |= 1u64 << u.0;
+        if (u.0 as usize) < 128 {
+            filter_mask |= 1u128 << u.0;
         } else {
             can_use_mask = false;
         }
@@ -77,10 +77,10 @@ pub fn compute_function_units_filtered(
             }
             let state = &flow.blocks[index];
             let mask_info = function.blocks.block_unit_masks(index);
-            let block_use_mask =
-                can_use_mask && mask_info.is_some_and(|(_, _, _, _, has_high)| !has_high);
+            let block_use_mask = can_use_mask
+                && mask_info.is_some_and(|(_, _, _, _, has_high_units, _)| !has_high_units);
             let has_local_unit_use = if block_use_mask {
-                let (implicit_mask, _, _, _, _) = mask_info.unwrap();
+                let (implicit_mask, _, _, _, _, _) = mask_info.unwrap();
                 (implicit_mask & filter_mask) != 0
             } else {
                 function
@@ -104,13 +104,13 @@ pub fn compute_function_units_filtered(
                         .iter()
                         .chain(&instruction.clobbers)
                     {
-                        let bit = 1u64 << killed.0;
+                        let bit = 1u128 << killed.0;
                         if (filter_mask & bit) != 0 {
                             live_mask &= !bit;
                         }
                     }
                     for used in &instruction.implicit_uses {
-                        let bit = 1u64 << used.0;
+                        let bit = 1u128 << used.0;
                         if (filter_mask & bit) != 0 {
                             live_mask |= bit;
                         }
@@ -497,10 +497,10 @@ fn materialize_block(
                         .iter()
                         .chain(&instruction.clobbers)
                     {
-                        live_mask &= !(1u64 << killed.0);
+                        live_mask &= !(1u128 << killed.0);
                     }
                     for used in &instruction.implicit_uses {
-                        live_mask |= 1u64 << used.0;
+                        live_mask |= 1u128 << used.0;
                     }
                     if live_mask != prev_mask {
                         current_unit_live = flow::mask_to_units(live_mask);

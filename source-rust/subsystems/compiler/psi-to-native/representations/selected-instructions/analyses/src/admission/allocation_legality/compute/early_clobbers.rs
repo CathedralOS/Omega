@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use register_model::{RegisterClass, RegisterViewId};
 
 use super::{fixed_views, view_candidates::CandidateViews};
@@ -50,7 +52,7 @@ pub fn compute(
             instruction: early.instruction,
             operand: early.def_operand,
             point: early.early_point,
-            candidates: candidates.to_vec(),
+            candidates: Arc::clone(candidates),
         });
     }
     Ok(early_clobber_points)

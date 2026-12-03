@@ -210,7 +210,7 @@ fn require_view(
             point: point.0,
         });
     }
-    if rows[0].candidates.as_slice() != [view] {
+    if rows[0].candidates.as_ref() != [view] {
         return Err(FixedPrecoloredIntervalError::ConstraintViewMismatch {
             function,
             register,

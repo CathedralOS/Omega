@@ -70,7 +70,7 @@ fn legality_receipt_counts_match_fresh_projection_after_partial_carry() {
             block: SelectedBlockId(0),
             start: LiveRangePoint(1),
             end: LiveRangePoint(4),
-            candidates: vec![RegisterViewId(0), RegisterViewId(1)],
+            candidates: Arc::from([RegisterViewId(0), RegisterViewId(1)]),
         }],
         early_clobber_points: Vec::new(),
         entry_transitions: Vec::new(),
@@ -90,7 +90,8 @@ fn legality_receipt_counts_match_fresh_projection_after_partial_carry() {
     let previous = crate::allocation_legality::validate::admit(plan.clone(), &[], &[]).unwrap();
     let changed = &mut Arc::make_mut(&mut plan.functions[1]).virtual_registers[0];
     changed.spans[0].end = LiveRangePoint(8);
-    changed.spans[0].candidates.push(RegisterViewId(2));
+    changed.spans[0].candidates =
+        Arc::from([RegisterViewId(0), RegisterViewId(1), RegisterViewId(2)]);
     let fresh = crate::allocation_legality::validate::admit(plan.clone(), &[], &[]).unwrap();
     assert_eq!(fresh.receipt().point_count(), 10);
     assert_eq!(fresh.receipt().candidate_count(), 27);

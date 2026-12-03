@@ -86,12 +86,13 @@ pub(super) fn plan_reload_spans(
         let mut block_units_mask = 0u128;
         let mut block_views_mask = 0u128;
         for block_index in 0..function.blocks.len() {
-            if let Some((implicit_mask, _, _, fixed_mask, has_high)) =
+            if let Some((implicit_mask, _, _, fixed_mask, has_high_units, has_high_views)) =
                 function.blocks.block_unit_masks(block_index)
-                && !has_high
+                && !has_high_units
+                && !has_high_views
             {
-                block_units_mask |= implicit_mask as u128;
-                block_views_mask |= fixed_mask as u128;
+                block_units_mask |= implicit_mask;
+                block_views_mask |= fixed_mask;
             } else if let Some((units, views)) = function
                 .blocks
                 .block_implicit_units_and_fixed_views(block_index)

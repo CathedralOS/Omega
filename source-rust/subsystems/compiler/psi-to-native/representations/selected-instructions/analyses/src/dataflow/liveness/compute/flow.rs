@@ -11,8 +11,8 @@ pub(super) struct BlockFlow {
     pub(super) virtual_exit: Vec<VirtualRegisterId>,
     pub(super) unit_entry: Vec<RegisterUnitId>,
     pub(super) unit_exit: Vec<RegisterUnitId>,
-    pub(super) unit_entry_mask: u64,
-    pub(super) unit_exit_mask: u64,
+    pub(super) unit_entry_mask: u128,
+    pub(super) unit_exit_mask: u128,
 }
 
 pub(super) struct EdgeFlow {
@@ -33,8 +33,8 @@ struct BlockTransfer<'a> {
     virtual_kills_bits: &'a [u64],
     use_lo: usize,
     use_hi: usize,
-    unit_uses_mask: u64,
-    unit_kills_mask: u64,
+    unit_uses_mask: u128,
+    unit_kills_mask: u128,
     unit_uses: BTreeSet<RegisterUnitId>,
     unit_kills: BTreeSet<RegisterUnitId>,
 }
@@ -53,7 +53,7 @@ fn bit_set(words: &mut [u64], id: u32) {
     words[idx / 64] |= 1u64 << (idx % 64);
 }
 
-pub(super) fn mask_to_units(mut mask: u64) -> Vec<RegisterUnitId> {
+pub(super) fn mask_to_units(mut mask: u128) -> Vec<RegisterUnitId> {
     if mask == 0 {
         return Vec::new();
     }
@@ -182,13 +182,13 @@ impl FunctionFlow {
         } else {
             0
         };
-        let mut filter_mask = u64::MAX;
+        let mut filter_mask = u128::MAX;
         let mut can_use_unit_masks = true;
         if let Some(filter) = unit_filter {
             filter_mask = 0;
             for &u in filter {
-                if (u.0 as usize) < 64 {
-                    filter_mask |= 1u64 << u.0;
+                if (u.0 as usize) < 128 {
+                    filter_mask |= 1u128 << u.0;
                 } else {
                     can_use_unit_masks = false;
                 }
@@ -268,10 +268,10 @@ impl FunctionFlow {
                 unit_uses: BTreeSet::new(),
                 unit_kills: BTreeSet::new(),
             };
-            if let Some((_, upward_mask, kills_mask, _, has_high)) =
+            if let Some((_, upward_mask, kills_mask, _, has_high_units, _)) =
                 function.blocks.block_unit_masks(block_index)
             {
-                if !has_high && can_use_unit_masks {
+                if !has_high_units && can_use_unit_masks {
                     transfer.unit_uses_mask = upward_mask & filter_mask;
                     transfer.unit_kills_mask = kills_mask & filter_mask;
                 } else {
@@ -393,7 +393,7 @@ impl FunctionFlow {
             if include_virtual {
                 let mut exit_lo = word_count;
                 let mut exit_hi = 0usize;
-                let mut unit_exit_mask = 0u64;
+                let mut unit_exit_mask = 0u128;
                 let mut unit_exit = BTreeSet::new();
                 for edge in &flow.edges[block_index] {
                     let t_lo = entry_lo[edge.target] as usize;
@@ -499,7 +499,7 @@ impl FunctionFlow {
                 };
                 schedule_predecessors(entry_changed);
             } else if can_use_unit_masks {
-                let mut unit_exit_mask = 0u64;
+                let mut unit_exit_mask = 0u128;
                 for edge in &flow.edges[block_index] {
                     unit_exit_mask |= flow.blocks[edge.target].unit_entry_mask;
                 }
