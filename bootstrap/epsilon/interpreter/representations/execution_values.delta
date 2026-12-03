@@ -45,7 +45,8 @@
 (data EpsilonRuntimeArrayTree
   (EmptyEpsilonRuntimeArrayTree)
   (LeafEpsilonRuntimeArrayTree Int EpsilonRuntimeValue)
-  (BranchEpsilonRuntimeArrayTree Int EpsilonRuntimeArrayTree EpsilonRuntimeArrayTree))
+  (BranchEpsilonRuntimeArrayTree Int EpsilonRuntimeArrayTree EpsilonRuntimeArrayTree)
+  (WindowEpsilonRuntimeArrayTree Int Int EpsilonRuntimeArrayTree))
 
 ; Reconstruction stacks are not aggregate child storage.
 (data EpsilonRuntimeParents
