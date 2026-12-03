@@ -6,6 +6,7 @@ domain Cell::Ready
 requires self.value >= 73u64;
 
 machine select(cell: @Cell) -> u64
+requires true
 ensures result >= 73u64
 {
     match cell {
