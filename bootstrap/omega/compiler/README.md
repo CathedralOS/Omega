@@ -37,6 +37,10 @@ under a lambda, including a free variable that must shift across the binder.
 The [weak-head normalization regression](../../../tests/bootstrap/independent/kernel_normalization.py)
 compiles the complete normalizer with those three modules. It applies an
 identity function, stops under a lambda and checks the exact budget error.
+The [typechecker regression](../../../tests/bootstrap/independent/kernel_typing.py)
+adds the complete typing module. Its [driver](../../../tests/fixtures/bootstrap/kernel_terms/pass/typing/main.omg)
+checks a constructor against its type and requires the unbound-variable error
+when inferring a variable in an empty context.
 The [quotient regression](../../../tests/bootstrap/independent/kernel_quotient.py)
 constructs all twenty quotient declarations. It checks that each has a type and
 that exactly the seven axiom declarations omit a body.
@@ -131,10 +135,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,624,887 bytes with SHA-256
-`5564ac146243f886ac5ab8073a58d240a178b96fae2adad36afc7f1e68c46e6a`.
+The manifest materializes 1,622,542 bytes with SHA-256
+`bbce81130f13630b9342c9f23a494b488523e0042afb796c2c221f291893e854`.
 The manifest itself is 3,249 bytes, SHA-256
-`3c4c4cb92e8274f097c98364046ee78afd97f7af798784d4d34b9d0dfa308b56`;
+`cb9c2061284ff508562300ad213b257115ee628c00fd4c183b64f41fa87c61a8`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -159,10 +163,13 @@ rejects the retired `module` header. Types and calls retain
 their exact declaration identity across units. Source-order changes do not
 select a different imported declaration.
 
-The compiler parses a source set once and retains its syntax for resolution,
-checking, and Alpha emission. If a multi-file set fills a syntax arena, it
-retries with file-local arenas and a shared declaration directory. During
-that invocation the first eight files can reuse their parsed bodies across
+The compiler normally retains one syntax tree for resolution, checking, and
+Alpha emission. When that tree fills, it retries with file-local arenas and a
+shared declaration directory. For multi-file inputs of at least 256 KiB it can
+index each file first. It keeps that result when the counted expressions or
+path members exceed the pooled table's capacity. Otherwise it uses the ordinary
+pooled parse, including its usual diagnostic order. With file-local arenas,
+the first eight files can reuse their parsed bodies across
 checking and emission. Each load sees the current whole-program declaration
 headers. Later files and files using compacted parameter slots are parsed on
 demand. The compiler releases retained syntax on success and refusal. A single
