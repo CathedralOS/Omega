@@ -58,6 +58,25 @@ fn layout_queries_observe_the_selected_c_layout_in_native_and_psi() {
         .expect("the saved schema reconstructs the target's address field geometry");
 }
 
+const TAGGED_READING: &str = include_str!("fixtures/layouts/run/tagged_reading/main.omg");
+const TAGGED_BUILD: &str = include_str!("fixtures/layouts/run/tagged_reading/build.omg");
+
+fn check_tagged_reading(source: &str) -> (Output, String) {
+    let project = project::stage(
+        "tagged-reading",
+        &[("main.omg", source), ("build.omg", TAGGED_BUILD)],
+    );
+    check(project.path(), "build.omg")
+}
+
+fn assert_tagged_reading_refused(source: &str, expected: &str) {
+    let (output, report) = check_tagged_reading(source);
+    assert!(
+        !output.status.success() && report.contains(expected),
+        "{report}"
+    );
+}
+
 #[test]
 fn tagged_storage_preserves_cases_and_overlapping_payloads_in_saved_psi() {
     let program = fixture("source-rust/application/tests/fixtures/layouts/run/tagged_reading");
@@ -139,8 +158,6 @@ fn tagged_storage_preserves_cases_and_overlapping_payloads_in_saved_psi() {
 
 #[test]
 fn tagged_layouts_refuse_invalid_placements_and_unproved_payload_access() {
-    let source = include_str!("fixtures/layouts/run/tagged_reading/main.omg");
-    let build = include_str!("fixtures/layouts/run/tagged_reading/build.omg");
     let inputs = [
         ("value: 42", "value: 7", "layout cases share a tag value"),
         (
@@ -169,18 +186,45 @@ fn tagged_layouts_refuse_invalid_placements_and_unproved_payload_access() {
         ),
     ];
     for (before, after, expected) in inputs {
-        let twin = source.replacen(before, after, 1);
-        assert_ne!(twin, source);
-        let project = project::stage(
-            "tagged-layout-negative",
-            &[("main.omg", &twin), ("build.omg", build)],
-        );
-        let (output, report) = check(project.path(), "build.omg");
-        assert!(
-            !output.status.success() && report.contains(expected),
-            "{report}"
-        );
+        let twin = TAGGED_READING.replacen(before, after, 1);
+        assert_ne!(twin, TAGGED_READING);
+        assert_tagged_reading_refused(&twin, expected);
     }
+
+    let write_during_byte_loan = TAGGED_READING
+        .replace("let temperature:", "let mutable temperature:")
+        .replace(
+            "let error_bytes:",
+            "temperature = Reading::DeviceError { code: 255u8 };\n    let error_bytes:",
+        );
+    assert_tagged_reading_refused(&write_during_byte_loan, "conflicting loans");
+}
+
+#[test]
+fn tagged_storage_requires_the_constructor_of_its_exact_semantic_application() {
+    let wrong_declaration = TAGGED_READING.replace("public data Reading", "data OtherReading [copy] { #9 case DeviceError(#1 code: u8); #3 case Temperature(#1 degrees: i8); }\npublic data Reading")
+        .replace("= Reading::Temperature {", "= OtherReading::Temperature {");
+    assert_tagged_reading_refused(
+        &wrong_declaration,
+        "incompatible data types because their declarations differ",
+    );
+
+    let applied = TAGGED_READING
+        .replace(
+            "data Reading [copy]",
+            "data Reading<const Revision: u64> [copy]",
+        )
+        .replace("FixedLayout<Reading>", "FixedLayout<Reading<1u64>>")
+        .replace("LayoutStorage<Reading,", "LayoutStorage<Reading<1u64>,")
+        .replace("= Reading::", "= Reading::<1u64>::");
+    let (output, report) = check_tagged_reading(&applied);
+    assert!(output.status.success(), "{report}");
+    let wrong_argument = applied.replace(
+        "= Reading::<1u64>::Temperature",
+        "= Reading::<2u64>::Temperature",
+    );
+    assert_ne!(wrong_argument, applied);
+    assert_tagged_reading_refused(&wrong_argument, "Revision = 1");
 }
 
 #[test]
