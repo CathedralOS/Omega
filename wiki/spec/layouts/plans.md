@@ -244,11 +244,18 @@ use their [codec contracts](codecs.md) for encoding and decoding.
 | `Varint(tag)` | Variable-length wire placement under a schema tag. |
 | `LengthPrefixed(tag)` | Length-prefixed wire placement under a schema tag. |
 
-For `Bits`, fragments tile the declaration's representation width exactly.
-`bool` contributes one bit; a nonnegative constant integer range contributes
-the bits needed by its maximum; unconstrained or negative-capable integers
-retain their carrier width. Checked type facts determine this width. A policy
-cannot omit representable bits or turn packing into truncation.
+In an explicit fixed layout, `Bits` fragments together cover every source bit
+of the declared field exactly once. A `bool` contributes one bit; an `i<N>`
+or `u<N>` contributes N bits. Thus a `u8` field constrained to values at most
+7 still requires eight source bits. A three-bit placement rejects for that
+field and fits a field declared `u3`.
+
+Under [home-layout realization](#home-layout-realization), the compiler may
+use three bits for a private copy of the constrained value, keep it in a
+register, or eliminate it whenever every defined observation is preserved.
+An ABI, an explicit placement or an admitted byte view must still see the
+promised representation. Storage assumptions outside the language and
+applicable contracts impose no additional preservation obligation.
 
 ### Tagged and untagged overlays
 
