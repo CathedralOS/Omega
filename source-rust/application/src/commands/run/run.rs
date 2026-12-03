@@ -2,6 +2,7 @@
 mod observation;
 
 use crate::arguments::RunArguments;
+use crate::diagnostic_output::DiagnosticOutput;
 use crate::execution::{
     CaseRunRequest, RunError, RunRequest, TerminalOutcome, run_project, run_project_cases,
 };
@@ -10,7 +11,7 @@ use std::io::Write;
 
 use std::path::PathBuf;
 
-pub(crate) fn run(arguments: RunArguments) -> ! {
+pub(crate) fn run(arguments: RunArguments, output: DiagnosticOutput) -> ! {
     let artifact = if arguments
         .main_path
         .extension()
@@ -23,9 +24,11 @@ pub(crate) fn run(arguments: RunArguments) -> ! {
                 arguments.max_psi_input_bytes,
             )
             .unwrap_or_else(|diagnostics| {
-                let error = RunError::Compilation(diagnostics);
-                eprintln!("{error}");
-                std::process::exit(compile_failure_status(&error))
+                exit_run_error(
+                    RunError::Compilation(diagnostics),
+                    output,
+                    "compilation failed",
+                )
             }),
         )
     } else {
@@ -34,7 +37,7 @@ pub(crate) fn run(arguments: RunArguments) -> ! {
     if let Some(outputs) = arguments.outputs.clone()
         && (arguments.inputs.is_some() || !arguments.input_files.is_empty())
     {
-        run_cases(arguments, outputs, artifact);
+        run_cases(arguments, outputs, artifact, output);
     }
     let outcome = match run_project(
         artifact,
@@ -53,21 +56,7 @@ pub(crate) fn run(arguments: RunArguments) -> ! {
         |row| eprintln!("{row}"),
     ) {
         Ok(outcome) => outcome,
-        Err(error) => {
-            match &error {
-                RunError::Compilation(diagnostics) => {
-                    eprintln!(
-                        "Psi compile FAILED:{}",
-                        std::fmt::from_fn(|f| diagnostics::write_bounded_diagnostics(
-                            f,
-                            diagnostics
-                        ))
-                    );
-                }
-                _ => eprintln!("{error}"),
-            }
-            std::process::exit(compile_failure_status(&error));
-        }
+        Err(error) => exit_run_error(error, output, "Psi compile FAILED:"),
     };
     if let Some(directory) = arguments.outputs {
         if arguments.keep {
@@ -143,6 +132,7 @@ fn run_cases(
     arguments: RunArguments,
     outputs: PathBuf,
     artifact: Option<psi_authorization::AdmittedTerminalArtifact>,
+    output: DiagnosticOutput,
 ) -> ! {
     let cases = match &arguments.inputs {
         Some(inputs) => {
@@ -190,10 +180,7 @@ fn run_cases(
         |row| eprintln!("{row}"),
     ) {
         Ok(outcome) => outcome,
-        Err(error) => {
-            eprintln!("{error}");
-            std::process::exit(compile_failure_status(&error));
-        }
+        Err(error) => exit_run_error(error, output, "compilation failed"),
     };
     let mut status = 0;
     for case in &outcome.cases {
@@ -240,6 +227,14 @@ fn print_private_entry_ram(private_entry_ram: &[(u32, Vec<u8>)]) {
         }
         eprintln!();
     }
+}
+
+fn exit_run_error(error: RunError, output: DiagnosticOutput, heading: &str) -> ! {
+    match &error {
+        RunError::Compilation(rows) => eprintln!("{heading}{}", output.ordered(rows)),
+        _ => eprintln!("{error}"),
+    }
+    std::process::exit(compile_failure_status(&error))
 }
 
 fn compile_failure_status(error: &RunError) -> i32 {

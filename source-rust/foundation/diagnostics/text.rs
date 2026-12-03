@@ -22,27 +22,42 @@ pub fn write_one_diagnostic(
     formatter: &mut impl fmt::Write,
     diagnostic: &Diagnostic,
 ) -> fmt::Result {
-    {
-        let severity = match diagnostic.severity {
-            DiagnosticSeverity::Error => "error",
-            DiagnosticSeverity::Warning => "warning",
-            DiagnosticSeverity::Note => "note",
-        };
-        write!(formatter, "\n  {severity}: ")?;
-        let bytes = diagnostic.message.as_bytes();
-        let shown = bytes.len().min(MAXIMUM_MESSAGE_BYTES);
-        let escaped = source_text::display_literal_bytes(&bytes[..shown]);
+    write_diagnostic(formatter, diagnostic, MAXIMUM_MESSAGE_BYTES)
+}
+
+/// Write every message byte when the caller requests full detail.
+pub fn write_full_diagnostic(
+    formatter: &mut impl fmt::Write,
+    diagnostic: &Diagnostic,
+) -> fmt::Result {
+    write_diagnostic(formatter, diagnostic, diagnostic.message.len())
+}
+
+fn write_diagnostic(
+    formatter: &mut impl fmt::Write,
+    diagnostic: &Diagnostic,
+    limit: usize,
+) -> fmt::Result {
+    let severity = match diagnostic.severity {
+        DiagnosticSeverity::Error => "error",
+        DiagnosticSeverity::Warning => "warning",
+        DiagnosticSeverity::Note => "note",
+    };
+    write!(formatter, "\n  {severity}: ")?;
+    let bytes = diagnostic.message.as_bytes();
+    let shown = bytes.len().min(limit);
+    for chunk in bytes[..shown].chunks(MAXIMUM_MESSAGE_BYTES) {
+        let escaped = source_text::display_literal_bytes(chunk);
         formatter.write_str(&escaped[1..escaped.len() - 1])?;
-        if shown != bytes.len() {
-            write!(
-                formatter,
-                " [truncated; {} message bytes omitted]",
-                bytes.len() - shown
-            )?;
-        }
-        write_location(formatter, diagnostic)?;
     }
-    Ok(())
+    if shown != bytes.len() {
+        write!(
+            formatter,
+            " [truncated; {} message bytes omitted]",
+            bytes.len() - shown
+        )?;
+    }
+    write_location(formatter, diagnostic)
 }
 
 pub(crate) fn write_location(writer: &mut impl fmt::Write, diagnostic: &Diagnostic) -> fmt::Result {
