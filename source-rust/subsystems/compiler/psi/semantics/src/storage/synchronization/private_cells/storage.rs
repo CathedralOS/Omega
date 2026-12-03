@@ -160,10 +160,20 @@ impl Storage {
         let mut location = bindings.places.get(&root)?.clone();
         for (i, segment) in path.iter().enumerate() {
             if let Segment::RuntimeIndex { index, .. } = segment {
-                let root_type = bindings.machine.structural_place_type(root)?;
-                let extent =
-                    super::super::spin::fixed_extent(bindings.module, root_type, &path[..i])?;
-                location = Self::index(location, bindings.values.get(index).copied(), extent)?;
+                let operand = bindings.values.get(index).copied();
+                location = if let Stored::View {
+                    backing,
+                    start,
+                    end,
+                } = self.get(&location)
+                {
+                    Self::index_in(backing, operand, start..end)?
+                } else {
+                    let root_type = bindings.machine.structural_place_type(root)?;
+                    let extent =
+                        super::super::spin::fixed_extent(bindings.module, root_type, &path[..i])?;
+                    Self::index(location, operand, extent)?
+                };
             } else {
                 location = self.project(location, std::slice::from_ref(segment))?;
             }
@@ -232,7 +242,24 @@ impl Storage {
     pub(super) fn project(&self, mut location: Location, path: &[Segment]) -> Option<Location> {
         for segment in path {
             match segment {
-                Segment::Field(_) | Segment::FixedIndex(_) => location.path.push(segment.clone()),
+                Segment::Field(_) => location.path.push(segment.clone()),
+                Segment::FixedIndex(index) => {
+                    if let Stored::View {
+                        backing,
+                        start,
+                        end,
+                    } = self.get(&location)
+                    {
+                        let physical = start.checked_add(*index)?;
+                        if physical >= end {
+                            return None;
+                        }
+                        location = backing;
+                        location.path.push(Segment::FixedIndex(physical));
+                    } else {
+                        location.path.push(segment.clone());
+                    }
+                }
                 Segment::Case(tag) if self.get(&location).tag() == Some(*tag) => {
                     location.path.push(segment.clone());
                 }

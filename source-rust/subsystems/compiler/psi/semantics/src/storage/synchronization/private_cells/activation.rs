@@ -388,6 +388,17 @@ impl<'m> Frame<'m> {
                 let moved = memory.allocate(memory.get(&location));
                 bindings.places.insert(op.result.structural()?.place, moved);
             }
+            OperationKind::RegisterAccess {
+                event: terminal_psi::RegisterAccessEvent::InterruptControl { .. },
+                ..
+            } if module
+                .interfaces
+                .installed_interrupt_registrations
+                .is_empty() =>
+            {
+                // Without an installed handler, a mask change cannot touch the
+                // caller's storage. Installed handlers require preemption checks.
+            }
             OperationKind::DecomposeStructuralValue { .. } => {
                 // The checked operation transfers custody of the existing fields.
                 // Its selected destructor runs only at an explicit cleanup edge.
