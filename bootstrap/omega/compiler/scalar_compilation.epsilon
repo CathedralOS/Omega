@@ -1810,6 +1810,7 @@ machine OmegaScalarCompiler::check_value(
         OmegaExpressionKind::Binary -> binary(self.parser.binary_expressions[row.payload0])
         OmegaExpressionKind::Unary -> unary(self.parser.unary_expressions[row.payload0])
         OmegaExpressionKind::Cast -> cast(self.parser.cast_expressions[row.payload0])
+        OmegaExpressionKind::CaseMatch -> unsupported(row.payload3)
         OmegaExpressionKind::Match -> match_expr(row)
         _ -> constant()
     }
@@ -3202,8 +3203,8 @@ machine OmegaScalarCompiler::check_transition_target(
         }
     }
     machine contract(row: OmegaTransitionStatementSyntax, target: i32) {
-        transition row.guard_kind {
-            OmegaTransitionGuardKind::Predicate -> prove(row, target, row.guard_expression, 1)
+        transition row.guard.kind {
+            OmegaTransitionGuardKind::Predicate -> prove(row, target, row.guard.expression, 1)
             _ -> subject_contract(row, target)
         }
     }
@@ -3214,8 +3215,8 @@ machine OmegaScalarCompiler::check_transition_target(
         }
     }
     machine guard(row: OmegaTransitionStatementSyntax, target: i32) {
-        transition row.guard_kind {
-            OmegaTransitionGuardKind::Boolean -> prove(row, target, row.subject, row.guard_boolean)
+        transition row.guard.kind {
+            OmegaTransitionGuardKind::Boolean -> prove(row, target, row.subject, row.guard.boolean)
             OmegaTransitionGuardKind::Always -> default_contract(row, target)
             _ -> prove(row, target, -1, 0)
         }
@@ -3590,8 +3591,8 @@ machine OmegaScalarCompiler::check_case_fields(
 ) -> i32 {
     transition true { true -> field(0) }
     machine field(offset: i32) {
-        transition offset < row.guard_pattern_field_count {
-            true -> resolve(offset, self.parser.transition_pattern_fields[row.guard_first_pattern_field + offset])
+        transition offset < row.guard.pattern_field_count {
+            true -> resolve(offset, self.parser.transition_pattern_fields[row.guard.first_pattern_field + offset])
             _ -> complete()
         }
     }
@@ -3612,7 +3613,7 @@ machine OmegaScalarCompiler::check_case_fields(
     }
     machine unique(offset: i32, item: OmegaTransitionPatternFieldSyntax, slot: i32, previous: i32) {
         transition previous < offset {
-            true -> compare(offset, item, slot, previous, row.guard_first_pattern_field + previous)
+            true -> compare(offset, item, slot, previous, row.guard.first_pattern_field + previous)
             _ -> retain(offset, slot)
         }
     }
@@ -3630,14 +3631,14 @@ machine OmegaScalarCompiler::check_case_fields(
         }
     }
     machine retain(offset: i32, slot: i32) {
-        self.pattern_field_slots[row.guard_first_pattern_field + offset] = slot;
+        self.pattern_field_slots[row.guard.first_pattern_field + offset] = slot;
         transition true { true -> field(offset + 1) }
     }
     machine complete() {
-        transition (row.guard_has_rest == 1) ||
-            (row.guard_pattern_field_count == self.parser.data_cases[case_slot].payload_field_count) {
+        transition (row.guard.has_rest == 1) ||
+            (row.guard.pattern_field_count == self.parser.data_cases[case_slot].payload_field_count) {
             true -> return 1
-            _ -> rejected(row.guard_start)
+            _ -> rejected(row.guard.start)
         }
     }
     machine duplicate(coordinate: i32) { self.record_reject(10, 4, coordinate); return 0; }
@@ -3677,25 +3678,25 @@ machine OmegaScalarCompiler::check_case_transition(
     }
     machine row(cursor: i32, wildcard: i32, row_index: i32) {
         let row: OmegaTransitionStatementSyntax = self.parser.transition_statements[row_index];
-        transition row.guard_kind {
+        transition row.guard.kind {
             OmegaTransitionGuardKind::Always -> target(cursor, 1, row_index)
             OmegaTransitionGuardKind::Path -> path(cursor, wildcard, row_index, row)
             OmegaTransitionGuardKind::Destructure -> path(cursor, wildcard, row_index, row)
-            _ -> unsupported(row.guard_start)
+            _ -> unsupported(row.guard.start)
         }
     }
     machine path(cursor: i32, wildcard: i32, row_index: i32, row: OmegaTransitionStatementSyntax) {
-        transition row.guard_path_member_count == 2 {
+        transition row.guard.path_member_count == 2 {
             true -> carrier(cursor, wildcard, row_index, row,
-                self.parser.members[row.guard_first_path_member])
-            _ -> unsupported(row.guard_start)
+                self.parser.members[row.guard.first_path_member])
+            _ -> unsupported(row.guard.start)
         }
     }
     machine carrier(cursor: i32, wildcard: i32, row_index: i32, row: OmegaTransitionStatementSyntax,
         name: OmegaRelativeSpan) {
         transition self.resolve_data(source, name.start, name.end) == declaration {
             true -> member(cursor, wildcard, row_index,
-                self.parser.members[row.guard_first_path_member + 1])
+                self.parser.members[row.guard.first_path_member + 1])
             _ -> rejected(name.start)
         }
     }
@@ -3708,7 +3709,7 @@ machine OmegaScalarCompiler::check_case_transition(
     }
     machine pattern(cursor: i32, wildcard: i32, row_index: i32, slot: i32) {
         let row: OmegaTransitionStatementSyntax = self.parser.transition_statements[row_index];
-        transition row.guard_kind {
+        transition row.guard.kind {
             OmegaTransitionGuardKind::Destructure -> fields(cursor, wildcard, row_index, slot, row)
             _ -> retain(cursor, wildcard, row_index, slot)
         }
@@ -3771,7 +3772,7 @@ machine OmegaScalarCompiler::check_integer_guard(@mutable self, source: @[u8], i
         _ -> scan()
     }
     machine scan() {
-        transition self.eval_const_expr(source, row.guard_expression, kind) {
+        transition self.eval_const_expr(source, row.guard.expression, kind) {
             1 -> checked()
             _ -> return 0
         }
@@ -3781,7 +3782,7 @@ machine OmegaScalarCompiler::check_integer_guard(@mutable self, source: @[u8], i
         self.integer_guards[index].high = self.const_eval_high;
         return 1;
     }
-    machine rejected() { self.record_reject(-1, 4, row.guard_start); return 0; }
+    machine rejected() { self.record_reject(-1, 4, row.guard.start); return 0; }
 }
 
 // A literal true is an unconditional predicate with no evaluation effects.
@@ -3807,10 +3808,10 @@ machine OmegaScalarCompiler::emit_predicate_transition(
         }
     }
     machine guard(cursor: i32, row_index: i32) {
-        transition self.parser.transition_statements[row_index].guard_kind {
+        transition self.parser.transition_statements[row_index].guard.kind {
             OmegaTransitionGuardKind::Always -> return self.emit_transition_target(row_index)
             OmegaTransitionGuardKind::Predicate -> predicate(cursor, row_index,
-                self.parser.transition_statements[row_index].guard_expression)
+                self.parser.transition_statements[row_index].guard.expression)
             _ -> return 0
         }
     }
@@ -3872,7 +3873,7 @@ machine OmegaScalarCompiler::emit_dynamic_transition(
         }
     }
     machine guard(cursor: i32, subject: i32, row_index: i32) {
-        transition self.parser.transition_statements[row_index].guard_kind {
+        transition self.parser.transition_statements[row_index].guard.kind {
             OmegaTransitionGuardKind::Always -> return self.emit_transition_target(row_index)
             _ -> label(cursor, subject, row_index)
         }
@@ -3893,9 +3894,9 @@ machine OmegaScalarCompiler::emit_dynamic_transition(
         }
     }
     machine subject_kind(cursor: i32, subject: i32, row_index: i32, next: i32) {
-        transition self.parser.transition_statements[row_index].guard_kind {
+        transition self.parser.transition_statements[row_index].guard.kind {
             OmegaTransitionGuardKind::Boolean -> branch(cursor, subject, row_index, next,
-                self.parser.transition_statements[row_index].guard_boolean)
+                self.parser.transition_statements[row_index].guard.boolean)
             OmegaTransitionGuardKind::Integer -> integer_guard(cursor, subject, row_index, next,
                 self.integer_guards[row_index])
             _ -> case_guard(cursor, subject, row_index, next)
@@ -5248,18 +5249,18 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine predicate_guard(index: i32, state_index: i32, first: i32, last: i32,
         arm: i32, covered: i32, row_index: i32) {
         let row: OmegaTransitionStatementSyntax = self.parser.transition_statements[row_index];
-        transition row.guard_kind {
+        transition row.guard.kind {
             OmegaTransitionGuardKind::Always ->
                 predicate_target(index, state_index, first, last, arm, 1, row_index)
             OmegaTransitionGuardKind::Predicate ->
                 predicate_value(index, state_index, first, last, arm, covered, row_index, row)
-            _ -> incomplete(4, row.guard_start)
+            _ -> incomplete(4, row.guard.start)
         }
     }
     machine predicate_value(index: i32, state_index: i32, first: i32, last: i32,
         arm: i32, covered: i32, row_index: i32, row: OmegaTransitionStatementSyntax) {
-        transition self.check_value(source, index, state_index, first, row.guard_expression, 1) {
-            1 -> predicate_coverage(index, state_index, first, last, arm, covered, row_index, row.guard_expression)
+        transition self.check_value(source, index, state_index, first, row.guard.expression, 1) {
+            1 -> predicate_coverage(index, state_index, first, last, arm, covered, row_index, row.guard.expression)
             _ -> return
         }
     }
@@ -5347,11 +5348,11 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine dynamic_guard(index: i32, state_index: i32, first: i32, last: i32,
         arm: i32, covered: i32, row: OmegaTransitionStatementSyntax) {
-        transition row.guard_kind {
+        transition row.guard.kind {
             OmegaTransitionGuardKind::Always -> dynamic_default(index, state_index, first, last, arm, covered, row)
             OmegaTransitionGuardKind::Boolean -> dynamic_boolean_type(index, state_index, first, last, arm, covered, row)
             OmegaTransitionGuardKind::Integer -> dynamic_integer(index, state_index, first, last, arm, covered, row)
-            _ -> incomplete(4, row.guard_start)
+            _ -> incomplete(4, row.guard.start)
         }
     }
     machine dynamic_default(index: i32, state_index: i32, first: i32, last: i32, arm: i32, covered: i32,
@@ -5366,8 +5367,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine dynamic_boolean_type(index: i32, state_index: i32, first: i32, last: i32,
         arm: i32, covered: i32, row: OmegaTransitionStatementSyntax) {
         transition self.cell_types[49152 + row.subject] == 1 {
-            true -> dynamic_boolean(index, state_index, first, last, arm, covered, row.guard_boolean)
-            _ -> reject(-1, 4, row.guard_start)
+            true -> dynamic_boolean(index, state_index, first, last, arm, covered, row.guard.boolean)
+            _ -> reject(-1, 4, row.guard.start)
         }
     }
     machine dynamic_integer(index: i32, state_index: i32, first: i32, last: i32,
@@ -5453,14 +5454,14 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
                 self.parser.statements[
                     self.parser.machine_states[self.local_state_row(state_index)].first_statement +
                     arm].item_index];
-        transition row.guard_kind {
+        transition row.guard.kind {
             OmegaTransitionGuardKind::Always ->
                 arm_target(index, state_index, run_end, arm, selected, 1)
             OmegaTransitionGuardKind::Integer ->
                 arm_integer(index, state_index, run_end, arm, selected)
             OmegaTransitionGuardKind::Boolean ->
                 arm_boolean(index, state_index, run_end, arm, selected, row)
-            _ -> incomplete(4, row.guard_start)
+            _ -> incomplete(4, row.guard.start)
         }
     }
 
@@ -5476,13 +5477,13 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         transition self.subject_class {
             0 -> arm_integer_literal(index, state_index, run_end, arm,
                 selected, row)
-            _ -> incomplete(4, row.guard_start)
+            _ -> incomplete(4, row.guard.start)
         }
     }
 
     machine arm_integer_literal(index: i32, state_index: i32, run_end: i32,
         arm: i32, selected: i32, row: OmegaTransitionStatementSyntax) {
-        transition self.eval_const_expr(source, row.guard_expression, 8) {
+        transition self.eval_const_expr(source, row.guard.expression, 8) {
             1 -> arm_integer_compare(index, state_index, run_end, arm, selected, row, self.const_eval_low)
             _ -> return
         }
@@ -5503,13 +5504,13 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         transition self.subject_class == 1 {
             true -> arm_boolean_compare(index, state_index, run_end, arm,
                 selected, row)
-            _ -> incomplete(4, row.guard_start)
+            _ -> incomplete(4, row.guard.start)
         }
     }
 
     machine arm_boolean_compare(index: i32, state_index: i32, run_end: i32,
         arm: i32, selected: i32, row: OmegaTransitionStatementSyntax) {
-        transition row.guard_boolean == self.subject_value {
+        transition row.guard.boolean == self.subject_value {
             true -> arm_target(index, state_index, run_end, arm, selected, 1)
             _ -> arm_target(index, state_index, run_end, arm, selected, 0)
         }
@@ -7203,8 +7204,8 @@ machine OmegaScalarCompiler::pattern_binding(@mutable self, source: @[u8], name:
         _ -> return -1
     }
     machine field(row: OmegaTransitionStatementSyntax, offset: i32) {
-        transition offset < row.guard_pattern_field_count {
-            true -> action(row, offset, row.guard_first_pattern_field + offset)
+        transition offset < row.guard.pattern_field_count {
+            true -> action(row, offset, row.guard.first_pattern_field + offset)
             _ -> return -1
         }
     }

@@ -803,6 +803,19 @@ data OmegaTransitionTargetKind {
     case Terminal;
 }
 
+data OmegaPatternSyntax {
+    kind: OmegaTransitionGuardKind;
+    expression: i32;
+    boolean: i32;
+    start: i32;
+    end: i32;
+    first_path_member: i32;
+    path_member_count: i32;
+    first_pattern_field: i32;
+    pattern_field_count: i32;
+    has_rest: i32;
+}
+
 // The first transition slice retains zero or one subject and expands every arm
 // into one ordinary statement, matching the canonical syntax tree. Guard
 // spelling stays source-shaped. Qualified case paths and their optional braces
@@ -812,16 +825,7 @@ data OmegaTransitionTargetKind {
 data OmegaTransitionStatementSyntax {
     has_subject: i32;
     subject: i32;
-    guard_kind: OmegaTransitionGuardKind;
-    guard_expression: i32;
-    guard_boolean: i32;
-    guard_start: i32;
-    guard_end: i32;
-    guard_first_path_member: i32;
-    guard_path_member_count: i32;
-    guard_first_pattern_field: i32;
-    guard_pattern_field_count: i32;
-    guard_has_rest: i32;
+    guard: OmegaPatternSyntax;
     // Machine owns target/arguments; Result owns an ordinary expression row.
     target_kind: OmegaTransitionTargetKind;
     result_expression: i32;
@@ -861,6 +865,7 @@ data OmegaExpressionKind {
     // operands survive parsing. The selected contract determines access.
     case AssemblyInstruction;
     case Match;
+    case CaseMatch;
 }
 
 data OmegaBinaryOperatorKind {
@@ -965,6 +970,7 @@ data OmegaExpressionConsumer {
 // Match.payload2 holds the integer scrutinee or -1 for Boolean predicates.
 // condition denotes a literal in the first form and a predicate in the second.
 data OmegaValueMatchArm {
+    pattern: OmegaPatternSyntax;
     condition: i32;
     value: i32;
     next_arm: i32;
@@ -978,6 +984,10 @@ data OmegaMatchExpressionFrame {
     subject: i32;
     guarded: i32;
     integer_subject: i32;
+    named_patterns: i32;
+    reading_pattern: i32;
+    pending_pattern: OmegaPatternSyntax;
+    enclosing_pattern: OmegaPatternSyntax;
     first_arm: i32;
     last_arm: i32;
     reading_false_arm: i32;
@@ -1675,16 +1685,7 @@ data OmegaParser {
     struct_field_value_end: i32;
     transition_has_subject: i32;
     transition_subject_expression: i32;
-    transition_guard_kind: OmegaTransitionGuardKind;
-    transition_guard_expression: i32;
-    transition_guard_boolean: i32;
-    transition_guard_start: i32;
-    transition_guard_end: i32;
-    transition_guard_first_path_member: i32;
-    transition_guard_path_member_count: i32;
-    transition_guard_first_pattern_field: i32;
-    transition_guard_pattern_field_count: i32;
-    transition_guard_has_rest: i32;
+    transition_guard: OmegaPatternSyntax;
     transition_pattern_member_start: i32;
     transition_pattern_member_end: i32;
     transition_pattern_member: i32;

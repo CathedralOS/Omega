@@ -74,6 +74,7 @@ machine Main::main(@mutable self) {
     self.check_attached_name("machine | |flags|::or(a:u8,b:u8)->u8{a}", "|", "flags", "or");
     self.check_arm_condition("machine p(x:R) { transition { x.kind == 0 || x.ready -> pass(), _ -> fail() } }");
     self.check_invokes_rows("boundary trait Clock { machine sleep(ms:u32) reaches Clock invokes Raw invokes Other blocks crashes? Trap; machine idle(); } trait Reader { machine run() invokes First; } machine f(x:u8)->u8 requires x>0 invokes Last { 42 }");
+    self.check_named_patterns("machine f(a:A,b:B)->u8 { transition a { A::Wrap { x } -> match b { |defs|::B::First { n as alias, ignored as _ } -> match b { B::Last -> 1, _ -> 2 }, B::Last -> x, }, _ -> 7 } }");
     self.check_callable_types();
     self.parser.parse_view("data Bad = machine(x: u8) { 42 }");
     self.check_incomplete(26, 27);
@@ -336,8 +337,8 @@ machine Main::main(@mutable self) {
 
     self.parser.parse_view("machine p() { transition 1 { 0x1 -> done() } machine done() {} }");
     self.check_complete();
-    assert self.parser.transition_statements[0].guard_start == 29;
-    assert self.parser.transition_statements[0].guard_end == 32;
+    assert self.parser.transition_statements[0].guard.start == 29;
+    assert self.parser.transition_statements[0].guard.end == 32;
 
     self.parser.parse_view("machine p() { x = self { tag: 1 }; }");
     self.check_incomplete(23, 24);
@@ -1817,9 +1818,9 @@ machine Main::check_arm_condition(@mutable self, source: @[u8]) {
     assert self.parser.transition_statement_count == 2;
     let arm: OmegaTransitionStatementSyntax = self.parser.transition_statements[0];
     assert arm.has_subject == 0;
-    assert self.parser.scan.span_equals(source, arm.guard_start, arm.guard_end, "x.kind == 0 || x.ready") == 1;
-    transition arm.guard_kind {
-        OmegaTransitionGuardKind::Predicate -> expression(self.parser.expressions[arm.guard_expression])
+    assert self.parser.scan.span_equals(source, arm.guard.start, arm.guard.end, "x.kind == 0 || x.ready") == 1;
+    transition arm.guard.kind {
+        OmegaTransitionGuardKind::Predicate -> expression(self.parser.expressions[arm.guard.expression])
         _ -> self.console.exit_process(1)
     }
     machine expression(row: OmegaExpressionSyntax) {
@@ -1835,7 +1836,7 @@ machine Main::check_arm_condition(@mutable self, source: @[u8]) {
         }
     }
     machine wildcard() {
-        transition self.parser.transition_statements[1].guard_kind {
+        transition self.parser.transition_statements[1].guard.kind {
             OmegaTransitionGuardKind::Always -> return
             _ -> self.console.exit_process(1)
         }
@@ -2262,9 +2263,9 @@ machine Main::check_signed_transition(@mutable self, source: @[u8]) {
     self.check_complete();
     let negative: OmegaTransitionStatementSyntax = self.parser.transition_statements[0];
     let positive: OmegaTransitionStatementSyntax = self.parser.transition_statements[1];
-    self.check_span_bounds(source, negative.guard_start, negative.guard_end, "- /* gap */ 0x10");
-    self.check_integer_pattern_span(source, positive.guard_expression, "3");
-    let expression: OmegaExpressionSyntax = self.parser.expressions[negative.guard_expression];
+    self.check_span_bounds(source, negative.guard.start, negative.guard.end, "- /* gap */ 0x10");
+    self.check_integer_pattern_span(source, positive.guard.expression, "3");
+    let expression: OmegaExpressionSyntax = self.parser.expressions[negative.guard.expression];
     transition expression.kind {
         OmegaExpressionKind::Unary -> inspect(self.parser.unary_expressions[expression.payload0])
         _ -> self.console.exit_process(1)
@@ -2548,5 +2549,31 @@ machine Main::check_policy_selections(@mutable self, source: @[u8]) {
     machine verify(row: OmegaTypeReferenceSyntax) {
         self.check_type_name(source, row.payload0, "|routes|::Policy");
         self.check_type_name(source, row.payload1, "u32");
+    }
+}
+
+
+machine Main::check_named_patterns(@mutable self, source: @[u8]) {
+    self.parser.parse_view(source);
+    self.check_complete();
+    let outer: OmegaTransitionStatementSyntax = self.parser.transition_statements[0];
+    self.check_span_bounds(source, outer.guard.start, outer.guard.end, "A::Wrap { x }");
+    let value: OmegaExpressionSyntax = self.parser.expressions[outer.result_expression];
+    transition value.kind { OmegaExpressionKind::CaseMatch -> cases(value) _ -> self.console.exit_process(1) }
+    machine cases(value: OmegaExpressionSyntax) {
+        assert value.payload1 == -1;
+        let first: OmegaValueMatchArm = self.parser.match_arms[value.payload0];
+        self.check_span_bounds(source, first.pattern.start, first.pattern.end, "|defs|::B::First { n as alias, ignored as _ }");
+        assert first.pattern.path_member_count == 2;
+        assert first.pattern.pattern_field_count == 2;
+        let binding: OmegaTransitionPatternFieldSyntax = self.parser.transition_pattern_fields[first.pattern.first_pattern_field];
+        self.check_span_bounds(source, binding.binding.start, binding.binding.end, "alias");
+        let last: OmegaValueMatchArm = self.parser.match_arms[first.next_arm];
+        self.check_span_bounds(source, last.pattern.start, last.pattern.end, "B::Last");
+        assert last.next_arm == -1;
+        let inner: OmegaExpressionSyntax = self.parser.expressions[first.value];
+        assert inner.payload1 >= 0;
+        assert inner.payload2 != value.payload2;
+        transition inner.kind { OmegaExpressionKind::CaseMatch -> return _ -> self.console.exit_process(1) }
     }
 }
