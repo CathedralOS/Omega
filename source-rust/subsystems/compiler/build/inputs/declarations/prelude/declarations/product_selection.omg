@@ -33,6 +33,7 @@ public boundary trait BuildBindingOperations {
     machine describe_service(activation: u64) -> BoundaryServiceReference reaches none;
     machine describe_parameter() -> |reflect|::ParameterInfo reaches none;
     machine describe_field() -> |reflect|::FieldInfo reaches none;
+    machine describe_case() -> |reflect|::CaseInfo reaches none;
     machine prepare(builder: @BuildPlan) -> u64 reaches none;
     machine prepare_tests(tests: @BuildTests) -> u64 reaches none;
     machine await_provider(activation: u64) reaches none suspends?;

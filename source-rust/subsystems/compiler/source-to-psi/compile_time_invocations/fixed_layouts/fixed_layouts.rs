@@ -577,6 +577,7 @@ fn evaluate_application(
             data,
             &schema.fields,
             returned,
+            facts.little_endian,
         )?)
     } else {
         FixedStoragePlan::Tagged(tagged::placement(&schema, &returned)?)
@@ -600,7 +601,7 @@ fn evaluate_application(
             program.exact_toolchain_sources(),
         )?,
     };
-    placements::validate(&geometry, &fields, facts)?;
+    placements::validate(typed, &geometry, &fields, facts)?;
     let mut case_rows = Vec::with_capacity(cases.len());
     for case in cases {
         case_rows.push(PlanLaidSchemaCase {

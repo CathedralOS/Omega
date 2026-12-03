@@ -22,7 +22,7 @@ pub use clause_identity::{
 };
 mod declaration_descriptions;
 pub use declaration_descriptions::{
-    FieldInfoDescription, FunctionFieldBinding, ParameterDescription,
+    CaseInfoDescription, FieldInfoDescription, FunctionFieldBinding, ParameterDescription,
 };
 pub mod dependency_reach;
 pub mod provider_identity;

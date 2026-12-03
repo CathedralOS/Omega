@@ -221,7 +221,11 @@ pub fn admit_target_layouts<'artifact>(
                 .ok()
                 .map(|position| &realization.fields[position])
                 .ok_or_else(stale)?;
-            field.storage = Some(row.storage.clone());
+            field.storage = Some(
+                row.storage
+                    .for_target_byte_order(realization.little_endian)
+                    .ok_or_else(stale)?,
+            );
         }
         closures.push(TargetLayoutClosure {
             application: application.id,

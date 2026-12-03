@@ -859,6 +859,7 @@ fn publish_parents(
     use terminal_semantics::descriptor_lifetimes::{
         DescriptorLocation, FlowPredecessors, descriptor_location_lifetime_indexed,
     };
+    use terminal_semantics::descriptor_results::DescriptorContentsQuery;
     let unavailable = |machine, reason| refuse(machine, Construct::Machine, Unserved::Call(reason));
     let mut queries = Vec::new();
     for machine in &module.machines {
@@ -914,7 +915,10 @@ fn publish_parents(
                     *children
                         .get_mut(id)
                         .ok_or_else(|| unavailable(machine.id, "parent child row disappeared"))? =
-                        Some((row.created_at, parent));
+                        Some((
+                            row.created_at,
+                            DescriptorContentsQuery::from_location(&parent),
+                        ));
                 } else if lender == Lender::Incoming {
                     // An invocation input's parent belongs to its caller. A
                     // block input or new edge reborrow can instead descend
@@ -939,7 +943,8 @@ fn publish_parents(
                     // runtime index; that suffix does not name the parent's
                     // descriptor. The independent loan checker reconstructs
                     // this same header origin in `source_lender`.
-                    let parent = DescriptorLocation::whole(root);
+                    let parent =
+                        DescriptorContentsQuery::from_location(&DescriptorLocation::whole(root));
                     *children
                         .get_mut(id)
                         .ok_or_else(|| unavailable(machine.id, "parent child row disappeared"))? =
@@ -1044,16 +1049,21 @@ fn publish_parents(
                 };
                 let (root, path) = captured_path(tables, captured)
                     .map_err(|reason| unavailable(machine.id, reason))?;
-                let descriptor =
-                    terminal_semantics::descriptor_lifetimes::DescriptorLocation::captured(
-                        root, &path,
+                let root_type = machine.structural_place_type(root).ok_or_else(|| {
+                    unavailable(machine.id, "successor payload parent has no source type")
+                })?;
+                let descriptor = contents_query_from_segments(
+                    &module.types.structural_types,
+                    root,
+                    root_type,
+                    &path,
+                )
+                .ok_or_else(|| {
+                    unavailable(
+                        machine.id,
+                        "successor payload parent has no exact descriptor",
                     )
-                    .ok_or_else(|| {
-                        unavailable(
-                            machine.id,
-                            "successor payload parent has no exact descriptor",
-                        )
-                    })?;
+                })?;
                 *children.get_mut(successor.obligation).ok_or_else(|| {
                     unavailable(machine.id, "successor parent child row disappeared")
                 })? = Some((row.created_at, descriptor));
@@ -1065,7 +1075,10 @@ fn publish_parents(
         {
             *children.get_mut(view.obligation).ok_or_else(|| {
                 unavailable(machine.id, "upgraded call result lost its child row")
-            })? = Some((view.point, view.descriptor.clone()));
+            })? = Some((
+                view.point,
+                DescriptorContentsQuery::from_location(&view.descriptor),
+            ));
         }
         if view_reborrows.is_empty() && children.iter().all(|(_, child)| child.is_none()) {
             continue;
@@ -1096,7 +1109,7 @@ fn publish_parents(
         MachineLoanIndex,
         arena::IdTable<
             semantic_vocabulary::ObligationId,
-            Option<(ProgramPoint, DescriptorLocation)>,
+            Option<(ProgramPoint, DescriptorContentsQuery)>,
         >,
         Vec<semantic_vocabulary::OperationId>,
     )| {
@@ -1213,16 +1226,21 @@ fn publish_parents(
                         ));
                     };
                     if view_reborrows.binary_search(&operation.id).is_ok() {
-                        let source_location = DescriptorLocation::captured(root, &source_path)
-                            .ok_or_else(|| {
-                                unavailable(
-                                    machine.id,
-                                    "view formation has no exact parent descriptor",
-                                )
-                            })?;
+                        let root_type = machine.structural_place_type(root).ok_or_else(|| {
+                            unavailable(machine.id, "view formation has no source storage type")
+                        })?;
+                        let source_query = contents_query_from_segments(
+                            &module.types.structural_types,
+                            root,
+                            root_type,
+                            &source_path,
+                        )
+                        .ok_or_else(|| {
+                            unavailable(machine.id, "view formation has no exact parent descriptor")
+                        })?;
                         *children.get_mut(*identity).ok_or_else(|| {
                             unavailable(machine.id, "view formation lost its parent child row")
-                        })? = Some((before, source_location));
+                        })? = Some((before, source_query));
                     }
                     let at = (block.id, pos_u32);
                     let lifetime = descriptor_location_lifetime_indexed(
@@ -1392,7 +1410,7 @@ fn publish_parents(
             let start = parent_positions.partition_point(|(pos, _)| *pos < at);
             let end = parent_positions.partition_point(|(pos, _)| *pos <= at);
             use terminal_semantics::{BorrowedLoanSource, BorrowedLoanSources};
-            let lender = terminal_semantics::borrowed_loan_sources(
+            let lender = terminal_semantics::borrowed_contents_loan_sources(
                 module,
                 machine,
                 &mut analysis,
@@ -1476,6 +1494,57 @@ fn publish_parents(
     Ok(())
 }
 
+fn contents_query_from_segments(
+    types: &[terminal_psi::StructuralTypeDeclaration],
+    root: semantic_vocabulary::PlaceId,
+    root_type: semantic_vocabulary::StructuralTypeId,
+    segments: &[terminal_check_tables::bindings::Segment],
+) -> Option<terminal_semantics::descriptor_results::DescriptorContentsQuery> {
+    use terminal_check_tables::bindings::Segment;
+    use terminal_semantics::descriptor_lifetimes::{DescriptorLocation, descriptor_location_type};
+    use terminal_semantics::descriptor_results::{DescriptorContentsQuery, DescriptorContentsStep};
+    if let Some(location) = DescriptorLocation::captured(root, segments) {
+        return Some(DescriptorContentsQuery::from_location(&location));
+    }
+    let mut query = DescriptorContentsQuery {
+        root,
+        steps: Vec::with_capacity(segments.len()),
+    };
+    let mut tip = root_type;
+    let mut static_prefix = Vec::new();
+    for segment in segments {
+        match segment {
+            Segment::RuntimeIndex { .. } | Segment::AnyElement => {
+                tip = descriptor_location_type(types, tip, &static_prefix)?;
+                query
+                    .steps
+                    .extend(static_prefix.drain(..).map(DescriptorContentsStep::Address));
+                let element = match terminal_psi::find_structural_type(types, tip)?.shape {
+                    terminal_psi::StructuralTypeShape::FixedArray { element, .. }
+                    | terminal_psi::StructuralTypeShape::ElementView { element, .. } => element,
+                    _ => return None,
+                };
+                query.steps.push(DescriptorContentsStep::Element {
+                    element,
+                    selector: None,
+                });
+                tip = element;
+            }
+            Segment::Field(_) | Segment::Case(_) | Segment::FixedIndex(_) | Segment::Referent => {
+                static_prefix.push(*segment);
+            }
+            _ => return None,
+        }
+    }
+    query.steps.extend(
+        static_prefix
+            .into_iter()
+            .map(DescriptorContentsStep::Address),
+    );
+    query.validate(types, root_type)?;
+    Some(query)
+}
+
 /// The unclaimed `Loan` row formed at `before` that captures exactly
 /// `source` with `access`, looked up through the pre-indexed loan table.
 fn retained_loan_row_indexed(
@@ -1520,11 +1589,11 @@ fn publish_payload_children(
         semantic_vocabulary::ObligationId,
         Option<(
             terminal_check_tables::ProgramPoint,
-            terminal_semantics::descriptor_lifetimes::DescriptorLocation,
+            terminal_semantics::descriptor_results::DescriptorContentsQuery,
         )>,
     >,
 ) -> Checked<()> {
-    use terminal_semantics::descriptor_lifetimes::descriptor_location;
+    use terminal_semantics::descriptor_results::descriptor_contents_query;
     let unavailable = |reason| refuse(machine.id, Construct::Machine, Unserved::Call(reason));
     let formals =
         formals.ok_or_else(|| unavailable("payload loan has no exact callable contract"))?;
@@ -1547,7 +1616,7 @@ fn publish_payload_children(
         let ty = machine
             .structural_place_type(argument.place)
             .ok_or_else(|| unavailable("payload loan has no source type"))?;
-        let location = descriptor_location(
+        let query = descriptor_contents_query(
             &module.types.structural_types,
             argument.place,
             ty,
@@ -1555,28 +1624,15 @@ fn publish_payload_children(
             None,
         )
         .ok_or_else(|| unavailable("payload loan has no exact source descriptor"))?;
-        let mut found = None;
-        for (_, loan) in loan_index.at(before) {
-            if loan.access != access || claimed.contains(&loan.id) {
-                continue;
-            }
-            if terminal_semantics::descriptor_lifetimes::DescriptorLocation::captured(
-                loan.root, &loan.path,
-            )
-            .as_ref()
-                == Some(&location)
-            {
-                found = Some(loan.id);
-                break;
-            }
-        }
-        let id =
-            found.ok_or_else(|| unavailable("payload call loan has no exact occurrence row"))?;
+        let id = retained_loan_row_indexed(
+            module, machine, loan_index, before, argument, access, &claimed,
+        )
+        .map_err(unavailable)?
+        .ok_or_else(|| unavailable("payload call loan has no exact occurrence row"))?;
         claimed.push(id);
         *children
             .get_mut(id)
-            .ok_or_else(|| unavailable("payload child row disappeared"))? =
-            Some((before, location));
+            .ok_or_else(|| unavailable("payload child row disappeared"))? = Some((before, query));
     }
     Ok(())
 }

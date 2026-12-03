@@ -18,7 +18,7 @@ data Main {
     pause: [u8; 256];
 }
 
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("bounded_counter: saturating counter -- three add(40)s against a bound of 100");
     main.counter.bound = 100 as + |numeric_policy|::Saturating;
 
@@ -30,25 +30,25 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         true -> blocks? good_msg(main),
         _ -> blocks? not_hundred(main)
     }
-    machine good_msg(main: @mutable Main) blocks? {
+    machine good_msg(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("PASS: counter saturated at the bound, value == 100 (exit 70)");
         transition { _ -> blocks? report(main, 70) }
     }
-    machine not_hundred(main: @mutable Main) blocks? {
+    machine not_hundred(main: @mutable Main) terminates? blocks? {
         transition main.counter.value == 120 {
             true -> blocks? bad_sat_msg(main),   // saturation didn't apply
             _ -> blocks? bad_other_msg(main)    // some other wrong value
         }
     }
-    machine bad_sat_msg(main: @mutable Main) blocks? {
+    machine bad_sat_msg(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("FAIL: counter reached 120 -- saturation did not apply (exit 81)");
         transition { _ -> blocks? report(main, 81) }
     }
-    machine bad_other_msg(main: @mutable Main) blocks? {
+    machine bad_other_msg(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("FAIL: counter holds an unexpected value -- neither 100 nor 120 (exit 82)");
         transition { _ -> blocks? report(main, 82) }
     }
-    machine report(main: @mutable Main, code: i32) blocks? {
+    machine report(main: @mutable Main, code: i32) terminates? blocks? {
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(code);
@@ -57,22 +57,22 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 
 // add saturates at the bound; the self-write happens in a dispatched substate
 // reached via a scalar-argument call.
-machine add(main: @mutable Main, amount: i32 in |numeric_policy|::Saturating) {
+machine add(main: @mutable Main, amount: i32 in |numeric_policy|::Saturating) terminates? {
     let next: i32 in |numeric_policy|::Saturating = main.counter.value + amount;
     transition next > main.counter.bound {
         true -> saturate(main),
         _ -> set_value(main, next)
     }
-    machine saturate(main: @mutable Main) {
+    machine saturate(main: @mutable Main) terminates? {
         main.counter.value = main.counter.bound;
     }
-    machine set_value(main: @mutable Main, next: i32 in |numeric_policy|::Saturating) {
+    machine set_value(main: @mutable Main, next: i32 in |numeric_policy|::Saturating) terminates? {
         main.counter.value = next;
     }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

@@ -2601,71 +2601,163 @@ reaches |process_authority|::StandardOutput
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         let is_scan: bool = plan.cmd == SCMD_LOCAL_SCAN;
         let is_build: bool = plan.cmd == |cli_spec|::SCMD_BUILD;
-        let mode: u8 = match is_scan {
-            true -> |loader|::STREAM_MODE_SCAN,
-            _ -> match is_build { true -> |loader|::STREAM_MODE_BUILD, _ -> |loader|::STREAM_MODE_CHECK }
-        };
         let eff_target: u8 = match plan.target == |cli|::TGT_NONE { true -> |cli|::TGT_WINDOWS_X86_64, _ -> plan.target };
-        let mutable ir: |fir|::FlatIR;
-        let mutable cs: |chk|::CheckState;
-        let mutable out: |emit|::OutputBuffer;
-        let mutable st: |loader|::StreamPassStats;
-        let ok: bool = blocks? |loader|::stream_project_passes(
-            pool, sidx, mode, eff_target, plan.disable_optimization,
-            ts, prog, @mutable ir, @mutable cs, @mutable out, @mutable st
-        );
-        match is_scan {
-            true -> report_scan_stats(pool, sidx, @st),
-            _ -> report_stream_pass_stats(pool, sidx, @st, is_build)
-        };
-        transition {
-            is_scan -> match ok { true -> 0, _ -> 1 },
-            !ok -> 1,
-            !is_build -> 0,
-            !st.out_overflowed && st.main_did > 0 && eff_target == |cli|::TGT_WINDOWS_X86_64 ->
-                blocks? emit_stream_pe64(path, out_path, st.main_did, @out),
-            _ -> 0
+        transition is_build && !is_scan && eff_target == |cli|::TGT_WINDOWS_X86_64 {
+            true -> blocks? os_handle_stream_build_pe64(plan, path, out_path, pool, sidx, ts, prog),
+            _ -> blocks? os_handle_stream_nonbuild(plan, is_scan, is_build, eff_target, pool, sidx, ts, prog)
         }
-        machine emit_stream_pe64(path: @[u8], out_path: @[u8], main_id: u64, out: @|emit|::OutputBuffer) -> i32
+
+        machine os_handle_stream_nonbuild(
+            plan: @|cli_spec|::SpecCliPlan,
+            is_scan: bool,
+            is_build: bool,
+            eff_target: u8,
+            pool: @mutable |loader|::ProjectPool,
+            sidx: @mutable |arena|::StreamDeclIndex,
+            ts: @mutable |lex|::TokenStream,
+            prog: @mutable |arena|::ProgramArena
+        ) -> i32
+        blocks?
+        reaches |process_authority|::StandardOutput
+              + |process_authority|::StandardError
+              + |fsauth|::FilesystemContentRead
+              + |fsauth|::FilesystemContentWrite
+              + |fsauth|::FilesystemMetadataMutation
+              + |fsauth|::FilesystemNamespaceMutation terminates? {
+            let mode: u8 = match is_scan {
+                true -> |loader|::STREAM_MODE_SCAN,
+                _ -> match is_build { true -> |loader|::STREAM_MODE_BUILD, _ -> |loader|::STREAM_MODE_CHECK }
+            };
+            let mutable ir: |fir|::FlatIR;
+            let mutable cs: |chk|::CheckState;
+            let mutable out: |emit|::OutputBuffer;
+            let mutable st: |loader|::StreamPassStats;
+            let mutable link: |loader|::StreamLinkView;
+            |loader|::stream_link_disabled(@mutable link);
+            let mutable dummy_b: [u8; 1];
+            let mutable dummy_k: [u8; 1];
+            let mutable dummy_p: [u32; 1];
+            let mutable dummy_t: [u32; 1];
+            let ok: bool = blocks? |loader|::stream_project_passes(
+                pool, sidx, mode, eff_target, plan.disable_optimization,
+                ts, prog, @mutable ir, @mutable cs, @mutable out, @mutable st,
+                @mutable link, @mutable dummy_b[..], @mutable dummy_k[..], @mutable dummy_p[..], @mutable dummy_t[..]
+            );
+            match is_scan {
+                true -> report_scan_stats(pool, sidx, @st),
+                _ -> report_stream_pass_stats(pool, sidx, @st, is_build)
+            };
+            match ok { true -> 0, _ -> 1 }
+        }
+
+        machine os_handle_stream_build_pe64(
+            plan: @|cli_spec|::SpecCliPlan,
+            path: @[u8],
+            out_path: @[u8],
+            pool: @mutable |loader|::ProjectPool,
+            sidx: @mutable |arena|::StreamDeclIndex,
+            ts: @mutable |lex|::TokenStream,
+            prog: @mutable |arena|::ProgramArena
+        ) -> i32
+        blocks?
+        reaches |process_authority|::StandardOutput
+              + |process_authority|::StandardError
+              + |fsauth|::FilesystemContentRead
+              + |fsauth|::FilesystemContentWrite
+              + |fsauth|::FilesystemMetadataMutation
+              + |fsauth|::FilesystemNamespaceMutation terminates? {
+            let mutable st: |loader|::StreamPassStats;
+            let mutable link: |loader|::StreamLinkView;
+            let mutable code_bytes: [u8; 2097152];
+            let mutable fix_kind: [u8; 32768];
+            let mutable fix_pos: [u32; 32768];
+            let mutable fix_target: [u32; 32768];
+            |loader|::stream_link_init(@mutable link, |loader|::STREAM_CODE_CAP, |loader|::STREAM_MAX_FIXUPS);
+            let ok: bool = blocks? run_passes_build_leaf(
+                plan.disable_optimization, pool, sidx, ts, prog, @mutable st,
+                @mutable link, @mutable code_bytes[..], @mutable fix_kind[..], @mutable fix_pos[..], @mutable fix_target[..]
+            );
+            report_stream_pass_stats(pool, sidx, @st, true);
+            let patched: bool = ok && link.ok && !link.overflowed && link.has_main && link.out_view.len > 0
+                && |pe64|::patch_output_view_call_fixups(
+                    @mutable link.out_view, @mutable code_bytes[..],
+                    @fix_kind[..], @fix_pos[..], @fix_target[..],
+                    @link.decl_offsets[..], @link.decl_emitted[..]
+                );
+            transition {
+                !ok -> 1,
+                !link.has_main -> {
+                    report_err_simple("build", path, "streaming build: entry machine not found");
+                    1
+                },
+                !patched -> {
+                    report_err_simple("build", path, "streaming linked code/fixup capacity or call patch failed");
+                    1
+                },
+                _ -> blocks? emit_linked_pe64_leaf(
+                    path, out_path, @link.out_view, @code_bytes[..], link.main_code_off,
+                    link.dll_imp_mask, @fix_kind[..], @fix_pos[..], @fix_target[..]
+                )
+            }
+        }
+
+        machine run_passes_build_leaf(
+            disable_opt: bool,
+            pool: @mutable |loader|::ProjectPool,
+            sidx: @mutable |arena|::StreamDeclIndex,
+            ts: @mutable |lex|::TokenStream,
+            prog: @mutable |arena|::ProgramArena,
+            st: @mutable |loader|::StreamPassStats,
+            link: @mutable |loader|::StreamLinkView,
+            code_bytes: @mutable [u8],
+            fix_kind: @mutable [u8],
+            fix_pos: @mutable [u32],
+            fix_target: @mutable [u32]
+        ) -> bool
+        blocks?
+        reaches |fsauth|::FilesystemContentRead
+              + |fsauth|::FilesystemContentWrite
+              + |fsauth|::FilesystemMetadataMutation
+              + |fsauth|::FilesystemNamespaceMutation terminates? {
+            let mutable ir: |fir|::FlatIR;
+            let mutable cs: |chk|::CheckState;
+            let mutable out: |emit|::OutputBuffer;
+            blocks? |loader|::stream_project_passes(
+                pool, sidx, |loader|::STREAM_MODE_BUILD, |cli|::TGT_WINDOWS_X86_64, disable_opt,
+                ts, prog, @mutable ir, @mutable cs, @mutable out, st,
+                link, code_bytes, fix_kind, fix_pos, fix_target
+            )
+        }
+
+        machine emit_linked_pe64_leaf(
+            path: @[u8],
+            out_path: @[u8],
+            out_view: @|slab|::OutputView,
+            code_bytes: @[u8],
+            main_off: u64,
+            dll_imp_mask: u32,
+            fix_kind: @[u8],
+            fix_pos: @[u32],
+            fix_target: @[u32]
+        ) -> i32
         blocks?
         reaches |process_authority|::StandardError
               + |fsauth|::FilesystemContentRead
               + |fsauth|::FilesystemContentWrite
               + |fsauth|::FilesystemMetadataMutation
               + |fsauth|::FilesystemNamespaceMutation terminates? {
-            let mutable img: |pe64|::Pe64Image;
-            transition out.has_dll_import != 0 {
-                true -> blocks? emit_mdll(path, out_path, main_id, out, @mutable img),
-                _ -> blocks? emit_cls(path, out_path, main_id, out, @mutable img)
+            let mutable img_bytes: [u8; 2113536];
+            let mutable img_view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_EXTENT, |loader|::STREAM_IMG_CAP, 2);
+            let lay: |pe64|::Pe64LinkedLayout = |pe64|::emit_pe64_linked_from_view(
+                out_view, code_bytes, main_off, dll_imp_mask, fix_kind, fix_pos, fix_target,
+                @mutable img_view, @mutable img_bytes[..]
+            );
+            transition lay.ok && img_view.ok && img_view.len <= |loader|::STREAM_IMG_CAP && |bytes|::no_nul(out_path) {
+                true -> blocks? write_img(out_path, @img_bytes[0..img_view.len]),
+                _ -> { report_err_simple("build", path, "pe64 streaming linked emission failed"); 1 }
             }
         }
-        machine emit_cls(path: @[u8], out_path: @[u8], main_id: u64, out: @|emit|::OutputBuffer, img: @mutable |pe64|::Pe64Image) -> i32
-        blocks?
-        reaches |process_authority|::StandardError
-              + |fsauth|::FilesystemContentRead
-              + |fsauth|::FilesystemContentWrite
-              + |fsauth|::FilesystemMetadataMutation
-              + |fsauth|::FilesystemNamespaceMutation terminates? {
-            let pe_ok: bool = |pe64|::emit_pe64(out, main_id, img);
-            transition pe_ok && img.ok && img.len <= 66560 && |bytes|::no_nul(out_path) {
-                true -> blocks? write_img(out_path, @img.bytes[0..img.len]),
-                _ -> { report_err_simple("build", path, "pe64 emission failed"); 1 }
-            }
-        }
-        machine emit_mdll(path: @[u8], out_path: @[u8], main_id: u64, out: @|emit|::OutputBuffer, img: @mutable |pe64|::Pe64Image) -> i32
-        blocks?
-        reaches |process_authority|::StandardError
-              + |fsauth|::FilesystemContentRead
-              + |fsauth|::FilesystemContentWrite
-              + |fsauth|::FilesystemMetadataMutation
-              + |fsauth|::FilesystemNamespaceMutation terminates? {
-            let mutable view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 66560, 0);
-            let lay: |pe64|::Pe64LinkedLayout = |pe64|::emit_pe64_from_output_linked(out, main_id, @mutable view, @mutable img.bytes[..]);
-            transition lay.ok && view.ok && view.len <= 66560 && |bytes|::no_nul(out_path) {
-                true -> blocks? write_img(out_path, @img.bytes[0..view.len]),
-                _ -> { report_err_simple("build", path, "pe64 multi-dll emission failed"); 1 }
-            }
-        }
+
         machine write_img(out_path: @[u8], data: @[u8]) -> i32
         requires |bytes|::no_nul(out_path)
         blocks?

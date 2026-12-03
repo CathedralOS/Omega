@@ -79,11 +79,7 @@ pub(super) fn realization(
             if !coordinates.represented.cases().is_empty() || !schema.cases.is_empty() {
                 return Err(malformed(machine, "record policy lost its sum cases"));
             }
-            let offsets = record.offsets.as_deref().ok_or_else(|| {
-                unavailable(machine, "layout has no complete fixed field placements")
-            })?;
-            if source.len() != offsets.len()
-                || source.len() != plan.field_symbols.len()
+            if source.len() != plan.field_symbols.len()
                 || source
                     .iter()
                     .map(|field| field.schema_field)
@@ -94,16 +90,17 @@ pub(super) fn realization(
                     "layout fields differ from their semantic declarations",
                 ));
             }
-            let fields = publish_fields(
-                source
-                    .iter()
-                    .zip(&plan.field_symbols)
-                    .zip(offsets)
-                    .map(|((field, symbol), offset)| (field, *symbol, *offset)),
-                coordinates.common,
-                &mut placements,
-                machine,
-            )?;
+            let entries = source
+                .iter()
+                .zip(&plan.field_symbols)
+                .map(|(field, symbol)| {
+                    field
+                        .record_storage(record, typed.symbols.name(field.schema_field))
+                        .map(|storage| (field, *symbol, storage))
+                        .map_err(|reason| malformed(machine, reason))
+                })
+                .collect::<Checked<Vec<_>>>()?;
+            let fields = publish_fields(entries, coordinates.common, &mut placements, machine)?;
             (fields, None)
         }
         crate::source_state::FixedStoragePlan::Tagged(sum) => {
@@ -255,7 +252,15 @@ fn publish_sum_fields(
     let mut pairs = ordered
         .into_iter()
         .zip(regions)
-        .map(|(field, region)| (field, field.schema_field, region.offset))
+        .map(|(field, region)| {
+            (
+                field,
+                field.schema_field,
+                AuthoredFieldStorage::Direct {
+                    byte_offset: region.offset,
+                },
+            )
+        })
         .collect::<Vec<_>>();
     if fields.iter().any(|field| field.identity.is_some()) {
         pairs.sort_unstable_by_key(|(field, _, _)| field.identity);
@@ -268,7 +273,7 @@ fn publish_fields<'a>(
         Item = (
             &'a crate::source_state::PlanLaidSchemaField,
             SymbolHandle,
-            u64,
+            AuthoredFieldStorage,
         ),
     >,
     coordinates: ScopeCoordinates<'_>,
@@ -276,7 +281,7 @@ fn publish_fields<'a>(
     machine: MachineId,
 ) -> Checked<Vec<TargetLayoutSchemaField>> {
     let mut arguments = Vec::with_capacity(coordinates.fields.len());
-    for (source, record_symbol, offset) in entries {
+    for (source, record_symbol, storage) in entries {
         let record_field = field(coordinates.fields, record_symbol, machine)?;
         arguments.push(TargetLayoutSchemaField {
             record_field,
@@ -310,9 +315,7 @@ fn publish_fields<'a>(
         });
         placements.push(TargetLayoutFieldStorage {
             field: record_field,
-            storage: AuthoredFieldStorage::Direct {
-                byte_offset: offset,
-            },
+            storage,
         });
     }
     if arguments.len() != coordinates.fields.len()

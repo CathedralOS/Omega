@@ -10,5 +10,5 @@ machine main() crashes? Trap {
         transition resource.identity == 73 { true -> done(), false -> wrong() }
     }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }

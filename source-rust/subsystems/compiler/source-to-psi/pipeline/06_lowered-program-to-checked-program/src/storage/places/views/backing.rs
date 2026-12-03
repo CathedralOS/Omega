@@ -524,9 +524,12 @@ impl Backing {
 
     /// Descriptor analysis widens a dynamically-indexed fixed-array element
     /// (`arr[idx]`) into its finite family of fixed-index cells (`arr[0..N]`)
-    /// across callees and reborrows. When descriptor flow already proved that
-    /// `child` reborrows `self`, accept each cell that matches `self` everywhere
-    /// except replacing `RuntimeIndex` with `FixedIndex`.
+    /// across callees and reborrows, and widens an incoming view-element query
+    /// (`views[idx].field`) to `AnyElement` while a derived view keeps its
+    /// captured `RuntimeIndex` selector. When descriptor flow already proved
+    /// that `child` reborrows `self`, accept each cell that matches `self`
+    /// everywhere except refining `RuntimeIndex` to `FixedIndex` or
+    /// `AnyElement` to `RuntimeIndex`/`FixedIndex`.
     fn contains_expanded_indexed_reborrow(&self, child: &Self) -> bool {
         let [parent] = self.regions.as_slice() else {
             return false;
@@ -537,7 +540,7 @@ impl Backing {
                 .place
                 .segments
                 .iter()
-                .any(|step| matches!(step, Segment::RuntimeIndex { .. }))
+                .any(|step| matches!(step, Segment::RuntimeIndex { .. } | Segment::AnyElement))
         {
             return false;
         }
@@ -555,6 +558,10 @@ impl Backing {
                             || matches!(
                                 (p_seg, c_seg),
                                 (Segment::RuntimeIndex { .. }, Segment::FixedIndex(_))
+                                    | (
+                                        Segment::AnyElement,
+                                        Segment::RuntimeIndex { .. } | Segment::FixedIndex(_)
+                                    )
                             )
                     })
         })

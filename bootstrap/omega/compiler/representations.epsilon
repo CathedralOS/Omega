@@ -383,8 +383,16 @@ data OmegaImplementationSyntax {
     end: i32;
 }
 
+data OmegaLifetimeListOwner {
+    case DataDeclaration;
+    case BoundaryRequirement;
+    case TypeApplication;
+}
+
 data OmegaBoundaryRequirementSyntax {
     name: OmegaRelativeSpan;
+    first_lifetime: i32;
+    lifetime_count: i32;
     first_parameter: i32;
     parameter_count: i32;
     first_predicate: i32;
@@ -400,6 +408,7 @@ data OmegaBoundaryRequirementSyntax {
 data OmegaDataMultiplicity {
     case Affine;
     case Unrestricted;
+    case Linear;
 }
 
 data OmegaDataMemberKind {
@@ -509,6 +518,7 @@ data OmegaDataSyntax {
     first_case: i32;
     case_count: i32;
     multiplicity: OmegaDataMultiplicity;
+    is_opaque: i32;
     is_public: i32;
     start: i32;
     end: i32;
@@ -1355,11 +1365,11 @@ data OmegaParser {
     item_start: i32;
     first_member: i32;
     first_data_lifetime: i32;
-    data_first_lifetime: i32;
-    data_lifetime_count: i32;
+    binder_first: i32;
+    binder_count: i32;
     type_first_lifetime: i32;
     type_lifetime_count: i32;
-    lifetime_list_is_declaration: i32;
+    lifetime_list_owner: OmegaLifetimeListOwner;
     data_name_start: i32;
     data_name_end: i32;
     data_first_member: i32;
@@ -1370,6 +1380,7 @@ data OmegaParser {
     requirement_owner: OmegaRequirementOwner;
     predicate_direction: OmegaPredicateDirection;
     data_is_public: i32;
+    data_is_opaque: i32;
     data_multiplicity: OmegaDataMultiplicity;
     type_subject_start: i32;
     type_subject_name_start: i32;

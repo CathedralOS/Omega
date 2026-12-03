@@ -21,6 +21,7 @@ pub enum BuildOperation {
     TestGroupRegistration,
     ParameterDescription,
     FieldDescription,
+    CaseDescription,
     ServiceDescription,
     EnableUnsafe,
     /// Make a closed satisfaction available to consumers of this Product.
@@ -79,6 +80,7 @@ impl BuildOperation {
             Self::EnableUnsafe => "enable_unsafe",
             Self::ParameterDescription => "reflect::parameter",
             Self::FieldDescription => "reflect::field",
+            Self::CaseDescription => "reflect::case_of",
             Self::NativeBinding => "bind_native",
             Self::NativeExport => "export_native",
             Self::ProviderReadiness => "await_provider",
@@ -117,6 +119,7 @@ pub enum ProductOperandRole {
     WireCompatibilityFact,
     Formal,
     Field,
+    Case,
     /// A domain naming a qualification inside a static Product type argument.
     Domain,
     CheckedMachine,
@@ -137,6 +140,7 @@ impl BuildOperation {
             (Self::BoundaryAcceptance, 0) => Some(Role::RootGrantSubject),
             (Self::ParameterDescription, 0) => Some(Role::Formal),
             (Self::FieldDescription, 0) => Some(Role::Field),
+            (Self::CaseDescription, 0) => Some(Role::Case),
             (Self::NativeBinding | Self::NativeExport, 0) => Some(Role::Requirement),
             (Self::TestGroupRegistration, 0) => Some(Role::TestRequirement),
             (Self::TestGroupRegistration, 1) => Some(Role::CheckedMachine),
@@ -156,7 +160,8 @@ impl BuildOperation {
             | Self::NativeBinding
             | Self::NativeExport
             | Self::ParameterDescription
-            | Self::FieldDescription => count == 1,
+            | Self::FieldDescription
+            | Self::CaseDescription => count == 1,
             Self::ProviderSelection | Self::ProviderExport | Self::RepresentationSelection => {
                 count == 2
             }
@@ -180,6 +185,7 @@ impl BuildOperation {
             Self::NativeExport => Some((Protocol::ExportNative, 3)),
             Self::ParameterDescription => Some((Protocol::DescribeParameter, 0)),
             Self::FieldDescription => Some((Protocol::DescribeField, 0)),
+            Self::CaseDescription => Some((Protocol::DescribeCase, 0)),
             Self::ProviderSelection => Some((Protocol::SelectProvider, 3)),
             operation if operation.selects_product_declarations() => Some((Protocol::Select, 1)),
             _ => None,

@@ -37,6 +37,7 @@ pub(crate) fn validate_type_shape(
         &StructuralCatalog::from(module),
         declaration,
         attachment_storage,
+        true,
     )
 }
 
@@ -64,6 +65,7 @@ pub(crate) fn validate_catalog_type_shape(
     module: &StructuralCatalog<'_>,
     declaration: &StructuralTypeDeclaration,
     attachment_storage: &[StructuralTypeId],
+    little_endian: bool,
 ) -> Result<(), CodecError> {
     if matches!(
         declaration.shape,
@@ -189,9 +191,13 @@ pub(crate) fn validate_catalog_type_shape(
                         let extent = extent!(module => field => field_storage => record.byte_size)?;
                         if let AuthoredFieldStorage::Fragmented(recipe) = field_storage {
                             for fragment in recipe.fragments() {
-                                let start = u128::from(fragment.container_byte_offset) * 8
-                                    + u128::from(fragment.destination_lsb);
-                                destinations.push((start, start + u128::from(fragment.width)));
+                                destinations.extend(
+                                    fragment.destination_intervals(little_endian).ok_or(
+                                        CodecError::MalformedStructuralFoundation(
+                                            "fragment destination exceeds its transfer container",
+                                        ),
+                                    )?,
+                                );
                             }
                         } else if let Some((offset, extent)) = extent
                             && extent != 0
@@ -474,6 +480,74 @@ mod authored_storage_envelope_tests {
             }),
         };
         assert!(validate_field_storage_envelope(&authored).is_ok());
+    }
+
+    #[test]
+    fn a_whole_field_and_a_low_transfer_byte_overlap_according_to_the_target() {
+        let module = TerminalModule::for_entry(MachineId::new(1).unwrap());
+        let field = |id, storage| StructuralFieldDeclaration {
+            declaration_identity: Default::default(),
+            inline_carrier: None,
+            id: StructuralFieldId::new(id).unwrap(),
+            identity: TerminalIdentityIndex(id as u32),
+            relevance: BindingRelevance::Relevant,
+            field_type: StructuralFieldType::Scalar(ScalarType::Integer(
+                IntegerType::new(IntegerSign::Unsigned, 8).unwrap(),
+            )),
+            storage: Some(storage),
+        };
+        let low =
+            AuthoredFieldStorage::Fragmented(AuthoredBitFragments::new([AuthoredBitFragment {
+                container_byte_offset: 0,
+                container_width_bits: 16,
+                destination_lsb: 0,
+                source_lsb: 0,
+                width: 8,
+            }]));
+        for (little, low_byte) in [(true, 0), (false, 1)] {
+            for whole in [low_byte, 1 - low_byte] {
+                let received = StructuralTypeDeclaration {
+                    declaration_identity: Default::default(),
+                    requires: Vec::new(),
+                    quotient_carrier: None,
+                    owns_linear_claim: false,
+                    no_code_affine_cleanup: false,
+                    multiplicity: terminal_psi::StructuralMultiplicity::Affine,
+                    descriptor_cleanup: false,
+                    has_erased_lifetimes: false,
+                    nominal_cleanup: None,
+                    scalar_restriction: None,
+                    id: StructuralTypeId::new(1).unwrap(),
+                    identity: TerminalIdentityIndex(3),
+                    shape: StructuralTypeShape::Record {
+                        storage: StructuralRecordStorage::Authored(AuthoredRecordStorage {
+                            byte_size: 2,
+                            byte_alignment: 1,
+                        }),
+                        fields: vec![
+                            field(1, low.clone()),
+                            field(2, AuthoredFieldStorage::Direct { byte_offset: whole }),
+                        ],
+                    },
+                };
+                let result = super::validate_catalog_type_shape(
+                    &super::StructuralCatalog::from(&module),
+                    &received,
+                    &[],
+                    little,
+                );
+                if whole == low_byte {
+                    assert!(
+                        result
+                            .unwrap_err()
+                            .to_string()
+                            .contains("destination bits overlap")
+                    );
+                } else {
+                    result.expect("the other byte in the transfer container is disjoint");
+                }
+            }
+        }
     }
 
     #[test]

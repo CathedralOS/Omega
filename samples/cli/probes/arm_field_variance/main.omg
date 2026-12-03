@@ -50,7 +50,7 @@ machine verify(correct: bool) crashes? Trap {
         _ -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 machine exercise(main: @mutable Main) reaches Acknowledgement crashes? Trap {

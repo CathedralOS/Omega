@@ -213,7 +213,7 @@ machine OmegaScalarCompiler::inhabited_sum(@mutable self, kind: i32) -> i32 {
         _ -> return 0
     }
     machine sum(declaration: i32) {
-        return (self.data_colors[declaration] == 2) && (self.parser.data_items[declaration].case_count > 0);
+        return (self.has_known_layout(declaration) == 1) && (self.parser.data_items[declaration].case_count > 0);
     }
 }
 
