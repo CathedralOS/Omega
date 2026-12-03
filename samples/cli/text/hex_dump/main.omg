@@ -174,7 +174,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         }
     }
 
-    machine finish(main: @mutable Main) blocks? {
+    machine finish(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);

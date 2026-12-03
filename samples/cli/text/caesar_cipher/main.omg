@@ -59,7 +59,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
 
     // Modular byte arithmetic constructs bytes; validate the completed value
     // before lending a qualified view to the console.
-    machine show(output: @mutable [u8; 5]) blocks? {
+    machine show(output: @mutable [u8; 5]) terminates? blocks? {
         transition |bytes|::valid_utf8(@output[..]) {
             true -> blocks? show_valid(output),
             _ -> blocks? wrong()
@@ -68,16 +68,16 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
 
     machine show_valid(output: @mutable [u8; 5])
     requires |bytes|::valid_utf8(@output[..])
-    blocks?
+    terminates? blocks?
     {
-        |console|::Console::write_line((@output[..]) as +Utf8);
+        |console|::Console::write_line(@output[..]);
         transition output[0] == 75 {
             true -> blocks? ok(),
             _ -> blocks? wrong()
         }
     }
 
-    machine ok() blocks? {
+    machine ok() terminates? blocks? {
         |console|::Console::write_line("PASS: ciphertext starts with 'K' -- shift applied correctly (exit 0)");
         |console|::Console::write_line("[press Enter to close]");
         let mutable pause: [u8; 256];
@@ -85,7 +85,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         |process_exit|::ProcessExit::exit_process(0);
     }
 
-    machine wrong() blocks? {
+    machine wrong() terminates? blocks? {
         |console|::Console::write_line("FAIL: out[0] != 'K' -- byte shift wrong (exit 1)");
         |console|::Console::write_line("[press Enter to close]");
         let mutable pause: [u8; 256];

@@ -105,22 +105,22 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         RomanParse::Invalid -> blocks? bad()
     }
 
-    machine check(total: i32 in |numeric_policy|::Wrapping) blocks? {
+    machine check(total: i32 in |numeric_policy|::Wrapping) terminates? blocks? {
         transition (total as - |numeric_policy|::Wrapping) == 1994 { true -> blocks? ok(), false -> blocks? mismatch() }
     }
-    machine ok() blocks? {
+    machine ok() terminates? blocks? {
         |console|::Console::write_line("PASS: MCMXCIV parsed to 1994 (exit 70)");
         transition { _ -> blocks? finish(70) }
     }
-    machine mismatch() blocks? {
+    machine mismatch() terminates? blocks? {
         |console|::Console::write_line("FAIL: parse total did not equal 1994 (exit 71)");
         transition { _ -> blocks? finish(71) }
     }
-    machine bad() blocks? {
+    machine bad() terminates? blocks? {
         |console|::Console::write_line("FAIL: unknown symbol or index guard tripped (exit 99)");
         transition { _ -> blocks? finish(99) }
     }
-    machine finish(code: i32) blocks? {
+    machine finish(code: i32) terminates? blocks? {
         |console|::Console::write_line("[press Enter to close]");
         let mutable pause: [u8; 256];
         _ = blocks? |console|::Console::read_line(@mutable pause[..]);

@@ -95,7 +95,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         main.j = main.j + 1;
         transition { _ -> blocks? inner(main) }
     }
-    machine matched(main: @mutable Main) blocks? {
+    machine matched(main: @mutable Main) terminates? blocks? {
         main.found = |numeric_conversion|::narrow_u32_to_i32_trapping(main.i as - |numeric_policy|::Wrapping) as i32 + |numeric_policy|::Wrapping;
         transition { _ -> blocks? done(main) }
     }
@@ -103,7 +103,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         main.i = main.i + 1;
         transition { _ -> blocks? outer(main) }
     }
-    machine done(main: @mutable Main) blocks? {
+    machine done(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("result: the match index, 4 for cad in abracadabra (the exit code)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
