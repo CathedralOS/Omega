@@ -4921,7 +4921,7 @@ reaches |fsauth|::FilesystemContentRead
     requires fidx < MAX_LOADED_FILES, win_len <= 229376, item_s >= META_CAP, item_s < item_e, item_e <= META_CAP + win_len
     blocks?
     reaches |fsauth|::FilesystemContentRead terminates? {
-        let need_flush: bool = has_items && (prog.decl_count >= 48 || prog.param_count >= 128 || prog.member_count >= 64 || |index|::prog_near_capacity(prog));
+        let need_flush: bool = has_items && (prog.decl_count >= 16 || prog.param_count >= 48 || prog.member_count >= 32 || |index|::prog_near_capacity(prog));
         let fl_ok: bool = match need_flush {
             true -> run_batch_p234(pool, sidx, fidx, pkg_id, fhash, win_len, fid, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats),
             _ -> true
