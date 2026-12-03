@@ -460,8 +460,8 @@ fn boundary_operator_family_projects_every_coordinate_and_rejects_partial_covera
     use semantic_vocabulary::source_selections::{CompositionMode, ProductTarget};
 
     let product = "public data Buffer {}
-public boundary operator [] Buffer::index(items: @Buffer, index: u32) -> u8;
-public boundary operator [] Buffer::index(items: @Buffer, index: u64) -> u8;
+public boundary machine [] Buffer::index(items: @Buffer, index: u32) -> u8;
+public boundary machine [] Buffer::index(items: @Buffer, index: u64) -> u8;
 public trait One { machine narrow(items: @Buffer, index: u32) -> u8; }
 public trait Two {
     machine narrow(items: @Buffer, index: u32) -> u8;
