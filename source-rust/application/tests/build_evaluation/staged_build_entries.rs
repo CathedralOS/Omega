@@ -333,6 +333,7 @@ machine build(plan: @mutable BuildPlan) crashes? Trap {
         && ready.owner_identity == nested.owner_identity && ready.owner_application != nested.owner_application
         && ready.owner_application == payload.owner_application && ready.member_identity == payload.case_identity
         && ready.member_identity == external.case_identity && ready.owner_application != external.owner_application
+        && payload.member_identity == external.member_identity && payload.qualified_type != external.qualified_type
         && same.owner_application == ready.owner_application && different.owner_application != same.owner_application {
         true -> done(), false -> bad()
     }
