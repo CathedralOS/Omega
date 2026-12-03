@@ -10,8 +10,8 @@ data Shape {
 data Main { shape: Shape; }
 machine exercise(main: @mutable Main) {
     main.shape = Shape::Line {
-        inner: Inner { leaf: Leaf { v: 7 }, other: 3 },
-        tag: 9,
+        inner: Inner { leaf: Leaf { v: (7) as + |numeric_policy|::Wrapping }, other: (3) as + |numeric_policy|::Wrapping },
+        tag: (9) as + |numeric_policy|::Wrapping,
     };
     transition main.shape {
         Shape::Line { inner, tag } -> use_inner(main, inner),
