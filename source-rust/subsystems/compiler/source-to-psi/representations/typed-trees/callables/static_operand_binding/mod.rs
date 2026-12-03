@@ -1345,6 +1345,26 @@ pub fn require_static_record_schema(
     selected_static_record(program, required, symbol, true).map(|_| ())
 }
 
+fn conformance_schema_mismatch_message(
+    program: &TypedTrees,
+    parameter: SymbolHandle,
+    conformance_symbol: SymbolHandle,
+    required: &crate::source_state::trait_definition::AppliedTraitScope<'_>,
+) -> String {
+    let raw_name = program.symbols.name(conformance_symbol);
+    let conformance_name = raw_name
+        .split("$specialized$")
+        .next()
+        .filter(|name| !name.is_empty())
+        .unwrap_or(raw_name);
+    format!(
+        "cannot bind `{}` to conformance `{}`: expected a complete `{}` implementation with the instantiated trait arguments (a static record operand has another declared schema)",
+        program.symbols.name(parameter),
+        conformance_name,
+        required.declaration.name.as_str(),
+    )
+}
+
 fn require_applied_implementation_schema(
     program: &TypedTrees,
     parameter: SymbolHandle,
@@ -1365,11 +1385,11 @@ fn require_applied_implementation_schema(
             .same_family_index_differences(program, &actual)
             .is_some();
     if !matches {
-        return Err(Stop::Rejected(format!(
-            "cannot bind `{}` to conformance `{}`: expected a complete `{}` implementation with the instantiated trait arguments",
-            program.symbols.name(parameter),
-            program.symbols.name(conformance_symbol),
-            required.declaration.name.as_str(),
+        return Err(Stop::Rejected(conformance_schema_mismatch_message(
+            program,
+            parameter,
+            conformance_symbol,
+            required,
         )));
     }
     Ok(())
@@ -1435,7 +1455,22 @@ fn named_static_record(
         )?;
         return Ok(StaticRecordSelection::AppliedImplementation);
     }
-    selected_static_record(program, &required, argument.symbol, closed_schema)
+    selected_static_record(program, &required, argument.symbol, closed_schema).map_err(|stop| {
+        match stop {
+            Stop::Rejected(reason)
+                if reason == "a static record operand has another declared schema"
+                    && program.conformance_by_symbol(argument.symbol).is_some() =>
+            {
+                Stop::Rejected(conformance_schema_mismatch_message(
+                    program,
+                    parameter,
+                    argument.symbol,
+                    &required,
+                ))
+            }
+            other => other,
+        }
+    })
 }
 
 fn selected_static_record(

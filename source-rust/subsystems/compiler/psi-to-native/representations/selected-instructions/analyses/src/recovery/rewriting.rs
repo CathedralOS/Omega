@@ -361,55 +361,55 @@ pub struct PreAllocationPolicy {
 }
 
 impl PreAllocationPolicy {
-    const SAME_BLOCK_COPY_I64_V1_BIT: u32 = 1 << 0;
-    const REDUNDANT_EXTENSION_V1_BIT: u32 = 1 << 1;
-    const ADDRESS_FOLD_V1_BIT: u32 = 1 << 2;
-    const CONSTANT_BOOLEAN_V1_BIT: u32 = 1 << 3;
-    const CONSTANT_BRANCH_V1_BIT: u32 = 1 << 4;
-    const DEAD_COMPARE_V1_BIT: u32 = 1 << 5;
-    const REDUNDANT_COMPARE_V1_BIT: u32 = 1 << 6;
-    const EQUIVALENT_COMPARE_V1_BIT: u32 = 1 << 7;
-    const COPIED_CALL_OPERAND_V1_BIT: u32 = 1 << 8;
-    const STORED_LOAD_FORWARDING_V1_BIT: u32 = 1 << 9;
+    const SAME_BLOCK_COPY_I64_BIT: u32 = 1 << 0;
+    const REDUNDANT_EXTENSION_BIT: u32 = 1 << 1;
+    const ADDRESS_FOLD_BIT: u32 = 1 << 2;
+    const CONSTANT_BOOLEAN_BIT: u32 = 1 << 3;
+    const CONSTANT_BRANCH_BIT: u32 = 1 << 4;
+    const DEAD_COMPARE_BIT: u32 = 1 << 5;
+    const REDUNDANT_COMPARE_BIT: u32 = 1 << 6;
+    const EQUIVALENT_COMPARE_BIT: u32 = 1 << 7;
+    const COPIED_CALL_OPERAND_BIT: u32 = 1 << 8;
+    const STORED_LOAD_FORWARDING_BIT: u32 = 1 << 9;
 
-    pub const SAME_BLOCK_COPY_I64_V1: Self = Self {
-        enabled: Self::SAME_BLOCK_COPY_I64_V1_BIT,
+    pub const SAME_BLOCK_COPY_I64: Self = Self {
+        enabled: Self::SAME_BLOCK_COPY_I64_BIT,
     };
 
-    pub const REDUNDANT_EXTENSION_V1: Self = Self {
-        enabled: Self::REDUNDANT_EXTENSION_V1_BIT,
+    pub const REDUNDANT_EXTENSION: Self = Self {
+        enabled: Self::REDUNDANT_EXTENSION_BIT,
     };
 
-    pub const ADDRESS_FOLD_V1: Self = Self {
-        enabled: Self::ADDRESS_FOLD_V1_BIT,
+    pub const ADDRESS_FOLD: Self = Self {
+        enabled: Self::ADDRESS_FOLD_BIT,
     };
 
-    pub const CONSTANT_BOOLEAN_V1: Self = Self {
-        enabled: Self::CONSTANT_BOOLEAN_V1_BIT,
+    pub const CONSTANT_BOOLEAN: Self = Self {
+        enabled: Self::CONSTANT_BOOLEAN_BIT,
     };
 
-    pub const CONSTANT_BRANCH_V1: Self = Self {
-        enabled: Self::CONSTANT_BRANCH_V1_BIT,
+    pub const CONSTANT_BRANCH: Self = Self {
+        enabled: Self::CONSTANT_BRANCH_BIT,
     };
 
-    pub const DEAD_COMPARE_V1: Self = Self {
-        enabled: Self::DEAD_COMPARE_V1_BIT,
+    pub const DEAD_COMPARE: Self = Self {
+        enabled: Self::DEAD_COMPARE_BIT,
     };
 
-    pub const REDUNDANT_COMPARE_V1: Self = Self {
-        enabled: Self::REDUNDANT_COMPARE_V1_BIT,
+    pub const REDUNDANT_COMPARE: Self = Self {
+        enabled: Self::REDUNDANT_COMPARE_BIT,
     };
 
-    pub const EQUIVALENT_COMPARE_V1: Self = Self {
-        enabled: Self::EQUIVALENT_COMPARE_V1_BIT,
+    pub const EQUIVALENT_COMPARE: Self = Self {
+        enabled: Self::EQUIVALENT_COMPARE_BIT,
     };
 
-    pub const COPIED_CALL_OPERAND_V1: Self = Self {
-        enabled: Self::COPIED_CALL_OPERAND_V1_BIT,
+    pub const COPIED_CALL_OPERAND: Self = Self {
+        enabled: Self::COPIED_CALL_OPERAND_BIT,
     };
 
-    pub const STORED_LOAD_FORWARDING_V1: Self = Self {
-        enabled: Self::STORED_LOAD_FORWARDING_V1_BIT,
+    pub const STORED_LOAD_FORWARDING: Self = Self {
+        enabled: Self::STORED_LOAD_FORWARDING_BIT,
     };
 
     pub const fn empty() -> Self {

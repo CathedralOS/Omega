@@ -215,6 +215,20 @@ fn lowering_refusal(program: &str) -> String {
     }
 }
 
+fn clause_precondition_refusal(program: &str) -> String {
+    match Program::try_of(&[("product/main.omg", program)]) {
+        Err(refusal) => format!("{refusal:?}"),
+        Ok(lowered) => {
+            let verdict = lowered.judged(|_| {});
+            assert!(
+                !matches!(verdict, Verdict::Accepted),
+                "checker accepted {program}"
+            );
+            format!("{verdict:?}")
+        }
+    }
+}
+
 #[test]
 fn a_clause_call_relies_on_the_requires_clauses_before_it() {
     accepted(&format!(
@@ -241,7 +255,7 @@ fn a_clause_call_cannot_rely_on_a_later_or_missing_clause() {
         "machine needs(value: @i32) requires big(value), $value > 0i32 {}\n",
         "machine needs(value: @i32) requires $value > -1i32, big(value) {}\n",
     ] {
-        let refusal = lowering_refusal(&format!("{GUARDED}{needs}"));
+        let refusal = clause_precondition_refusal(&format!("{GUARDED}{needs}"));
         assert!(
             refusal.contains("called machine in a clause has an unproved precondition"),
             "{refusal}"
@@ -427,7 +441,7 @@ fn a_clause_call_cannot_rely_on_a_later_conjunct_or_a_disjunct() {
         "machine needs(value: @i32) requires $value > -1i32 && big(value) {}\n",
         "machine needs(value: @i32) requires $value > 0i32 || big(value) {}\n",
     ] {
-        let refusal = lowering_refusal(&format!("{GUARDED}{needs}"));
+        let refusal = clause_precondition_refusal(&format!("{GUARDED}{needs}"));
         assert!(
             refusal.contains("called machine in a clause has an unproved precondition"),
             "{refusal}"
@@ -449,13 +463,8 @@ fn a_predicate_call_preserves_its_formals_exact_scalar_domain() {
         "-> bool {",
         "-> bool requires (value as -Nonnegative) <= 50 {",
     );
-    let refused = Program::try_of(&[("product/main.omg", &stronger)])
-        .err()
-        .expect("the formal's domain alone does not prove its other precondition");
-    assert!(
-        refused.message.contains("unproved precondition"),
-        "{refused:?}"
-    );
+    let refused = clause_precondition_refusal(&stronger);
+    assert!(refused.contains("unproved precondition"), "{refused}");
     let plain = format!(
         "{BOUNDED}
         data Counter [copy] requires bounded(self.value) == true {{ value: i32; }}
@@ -490,10 +499,16 @@ fn ordinary_denotational_call_requires_normal_return_twin() {
     );
     assert_eq!(refused.at, "partial(value)", "{refused:?}");
 
-    let positive = fixture.replace("crashes Trap {\n", "{\n").replace(
-        "    let discarded: u8 in Trapping = (255u8 as u8 +Trapping) + (1u8 as u8 +Trapping);\n",
-        "",
-    );
+    let positive = fixture
+        .replacen("crashes? Trap {\n", "{\n", 1)
+        .replace(
+            "    let discarded: u8 in |numeric_policy|::Trapping = (255u8 as u8 + |numeric_policy|::Trapping) + (1u8 as u8 + |numeric_policy|::Trapping);\n",
+            "",
+        )
+        .replace(
+            "machine bad() { crash Trap; }",
+            "machine bad() crashes? Trap { crash Trap; }",
+        );
     accepted(&positive);
 
     let suspending = "machine pauses(value: f32) -> u8 suspends { 0u8 }

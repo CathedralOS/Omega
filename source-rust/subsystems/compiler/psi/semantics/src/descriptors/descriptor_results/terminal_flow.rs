@@ -110,8 +110,7 @@ impl<'a> FlowAdapter<'a> {
         path: &[StructuralPathSegment],
         field: Option<StructuralFieldId>,
     ) -> Option<DescriptorLocation> {
-        descriptor_location(
-            &self.module.types.structural_types,
+        self.zeroed_cases.types().descriptor_location(
             root,
             *self.graph.place_types.get(&root)?,
             path,

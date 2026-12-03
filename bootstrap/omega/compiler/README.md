@@ -113,10 +113,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,344,242 bytes with SHA-256
-`967256645388cc4a674b8d9c52b9ac78edf10707fa359e4d1e53c71bc6b7cf97`.
+The manifest materializes 1,381,397 bytes with SHA-256
+`0c941b0e82a23e114fe3df3576d37266fcd568af9c16e7dbaa6fa7b3660d1404`.
 The manifest itself is 3,249 bytes, SHA-256
-`0522eba0c36d377cdf2554abba78b5bf7f64c9320c6b14facaed64e09fc50d1b`;
+`3edcfcad5bc2bbe9c9ca6025a9bb606ae78696b00dcc4bd1a1698ded15f51d57`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -773,7 +773,14 @@ on a free machine or trait requirement owns a distinct binding-name span. The
 rows preserve source order. Checking an entry ceiling needs the binding and
 its direction, so this compiler currently returns `Incomplete` on such contracts. Bare `terminates` on a
 requirement retains the public eventual-termination guarantee. The checker resolves a memberless service to its exact declaration, including
-its package and module. An ordinary call contributes its callee's published
+its package and module. A boundary can inherit marker services from its own file
+or an explicitly imported file. The checker closes each reach over the exact
+parent graph and rejects inheritance cycles. The parser also retains named
+arguments on parent applications. Checking an ordinary applied parent such as
+`Calling<Policy>` or inheriting an operation-bearing service remains incomplete.
+[Boundary parent checks](../../../tests/bootstrap/independent/service_parents.py)
+
+An ordinary call contributes its callee's published
 reach. An omitted ceiling infers that reach through every checked call. An
 explicit ceiling publishes its authored set and rejects an excess at the
 contributing call. The construction suite uses the actual core process service
@@ -1366,8 +1373,9 @@ diagnostics.
 `OmegaScalarCompiler::prepare_construction` now retains memberless
 `boundary trait` services and `reaches`, `blocks?`, `blocks false`, and
 `terminates?` clauses in per-file tables (`construction.active == 1`), storing
-resolved service reaches in compact per-machine ranges that survive per-file
-syntax resets. When a single unit exceeds the pooled 16,384-slot arena,
+resolved service identities per machine and nested machine across per-file
+syntax resets. Each authored ceiling is checked against direct boundary operations
+and reach propagated along incoming calls and transfers. When a single unit exceeds the pooled 16,384-slot arena,
 `prepare_construction` streams it to surface lexical or syntax errors and
 reports `Incomplete` at the first unsupported construct instead of falling back
 into a false pooled `PathMembers` overflow. The parser also accepts `blocks?`

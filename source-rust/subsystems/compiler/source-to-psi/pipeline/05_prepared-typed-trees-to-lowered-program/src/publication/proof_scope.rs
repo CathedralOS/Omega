@@ -166,6 +166,7 @@ pub(crate) fn declare(
                             machine,
                         ) => Some((provider.boundary, machine)),
                         terminal_check_tables::contracts::StaticImplementation::Parameter(_)
+                        | terminal_check_tables::contracts::StaticImplementation::Requirement(_)
                         | terminal_check_tables::contracts::StaticImplementation::Native {
                             ..
                         } => None,

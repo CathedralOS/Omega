@@ -211,4 +211,98 @@ mod tests {
         assert_eq!(bound.occurrences[0].policy_canonical_bytes, charge);
         session.close().unwrap();
     }
+
+    #[test]
+    fn package_review_retains_const_generic_provider_methods_and_omits_unreached_templates() {
+        let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        package_compilation::toolchain_library::configure(&repository.join("source/library"))
+            .unwrap();
+        let profile = target::TargetProfile::host_if_supported().unwrap();
+        let workspace = TemporaryDirectory::create("generic-provider-review", false).unwrap();
+        let package_root = workspace.path().join("pkg");
+        std::fs::create_dir_all(&package_root).unwrap();
+        let build_source = format!(
+            r#"use main.omg as lib;
+machine build(builder: @mutable BuildPlan) {{
+    builder.product = BuildProduct::Package {{ name: "generic_provider" }};
+    Build::select_provider::<|lib|::BufferIo, |lib|::FixedBufferIo>(builder, {});
+}}"#,
+            profile.target_name()
+        );
+        std::fs::write(package_root.join("build.omg"), build_source).unwrap();
+        std::fs::write(
+            package_root.join("main.omg"),
+            r#"public boundary trait BufferIo {
+    machine ping() -> u64 reaches none;
+    machine send_fixed<const Count: u64>(bytes: @[u8; Count]) -> u64
+    requires Count > 0
+    reaches none;
+    machine send_unused<const Count: u64>(bytes: @[u8; Count]) -> u64
+    requires Count > 0
+    reaches none;
+}
+
+public FixedBufferIo satisfies BufferIo {
+    machine ping() -> u64 reaches none {
+        1u64
+    }
+
+    machine send_fixed<const Count: u64>(bytes: @[u8; Count]) -> u64
+    requires Count > 0
+    reaches none {
+        bytes[0] as u64
+    }
+
+    machine send_unused<const Count: u64>(bytes: @[u8; Count]) -> u64
+    requires Count > 0
+    reaches none {
+        bytes[0] as u64
+    }
+}
+
+public machine exercise() -> u64 reaches BufferIo {
+    let _p: u64 = BufferIo::ping();
+    let buf: [u8; 4] = [7u8, 0u8, 0u8, 0u8];
+    BufferIo::send_fixed::<4>(@buf)
+}
+"#,
+        )
+        .unwrap();
+        let entry = package_root.join("build.omg");
+        let preparation =
+            crate::dependencies::begin_local_project_preparation(&entry, &[profile], true).unwrap();
+        let session_root = workspace.path().join("session");
+        std::fs::create_dir_all(&session_root).unwrap();
+        let mut session = PackageBuildSession::create(&session_root).unwrap();
+        let project = crate::project::resolve_build_sources(
+            &mut session,
+            preparation.acquire_root().unwrap(),
+            &mut preparation.source_acquisitions().unwrap(),
+            Default::default(),
+        )
+        .unwrap();
+        let closure = project.sources.into_source_closure();
+        let target = closure.for_exact_target(profile);
+        let mut bindings = PackageSourceBindings::default();
+        bindings.size_for(&closure);
+        let reviewed =
+            review_pass(&target, &[], None, None, &mut bindings, &project.builds).unwrap();
+        let [review] = reviewed.reviews.reviews() else {
+            panic!("expected one package review");
+        };
+        let plans = review.policy.selected_providers().plans();
+        assert_eq!(plans.len(), 1);
+        let method_names: Vec<&str> = plans[0]
+            .methods()
+            .iter()
+            .map(|method| method.name())
+            .collect();
+        assert!(method_names.contains(&"ping"), "{method_names:?}");
+        assert!(method_names.contains(&"send_fixed"), "{method_names:?}");
+        assert!(
+            !method_names.contains(&"send_unused"),
+            "unreached generic template should be omitted: {method_names:?}"
+        );
+        session.close().unwrap();
+    }
 }

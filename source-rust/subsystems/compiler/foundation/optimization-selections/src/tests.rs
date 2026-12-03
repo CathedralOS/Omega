@@ -1,10 +1,6 @@
-// Unit tests for `Optimization` tag density, `OptimizationSelections`
-// canonical sorting and wire round-trips, and phase/Psi/post-Terminal
-// projections.
-
-use super::super::{
+use super::{
     Optimization, OptimizationExecutionPhase, OptimizationSelections,
-    PostTerminalOptimizationSelections, SelectionDecodeError,
+    PostTerminalOptimizationSelections,
 };
 use std::collections::BTreeSet;
 
@@ -15,6 +11,10 @@ fn authoritative_vocabulary_has_contiguous_tags_and_unique_nonempty_names() {
         let tag = optimization as u8;
         assert_eq!(tag, u8::try_from(index + 1).unwrap());
         assert!(!optimization.build_case_name().is_empty());
+        assert!(
+            !optimization.build_case_name().ends_with("V1"),
+            "{optimization:?}"
+        );
         assert!(case_names.insert(optimization.build_case_name()));
         assert_eq!(
             Optimization::from_build_case_name(optimization.build_case_name()),
@@ -29,19 +29,19 @@ fn authoritative_vocabulary_has_contiguous_tags_and_unique_nonempty_names() {
 }
 
 #[test]
-fn selections_are_sorted_and_round_trip_canonically() {
+fn selections_are_sorted_in_catalog_order() {
     let selections = OptimizationSelections::new([
-        Optimization::SharedEntryFixedViewCopyAfterCompareBeforeBranchV1,
-        Optimization::ActiveResidentImmediateU64MultiUseRematerializationV1,
-        Optimization::Aarch64FuseCompareI64ZeroBranchNonZeroToCbnzV1,
-        Optimization::X86RelaxConditionalBranchesToRel8V1,
+        Optimization::SharedEntryFixedViewCopyAfterCompareBeforeBranch,
+        Optimization::ActiveResidentImmediateU64MultiUseRematerialization,
+        Optimization::Aarch64FuseCompareI64ZeroBranchNonZeroToCbnz,
+        Optimization::X86RelaxConditionalBranchesToRel8,
         Optimization::ProofCheckElision,
         Optimization::ControlFlowCleanup,
         Optimization::CopyPropagation,
-        Optimization::Aarch64SelectShortestMovnSeededI64MaterializationV1,
-        Optimization::X86SelectXorZeroI64MaterializationV1,
-        Optimization::X86SelectMovR32Imm32ZeroExtendedI64MaterializationV1,
-        Optimization::X86SelectMovR64Imm32SignExtendedI64MaterializationV1,
+        Optimization::Aarch64SelectShortestMovnSeededI64Materialization,
+        Optimization::X86SelectXorZeroI64Materialization,
+        Optimization::X86SelectMovR32Imm32ZeroExtendedI64Materialization,
+        Optimization::X86SelectMovR64Imm32SignExtendedI64Materialization,
     ])
     .expect("unique selections");
     assert_eq!(
@@ -50,26 +50,15 @@ fn selections_are_sorted_and_round_trip_canonically() {
             Optimization::ControlFlowCleanup,
             Optimization::CopyPropagation,
             Optimization::ProofCheckElision,
-            Optimization::X86RelaxConditionalBranchesToRel8V1,
-            Optimization::Aarch64FuseCompareI64ZeroBranchNonZeroToCbnzV1,
-            Optimization::SharedEntryFixedViewCopyAfterCompareBeforeBranchV1,
-            Optimization::ActiveResidentImmediateU64MultiUseRematerializationV1,
-            Optimization::Aarch64SelectShortestMovnSeededI64MaterializationV1,
-            Optimization::X86SelectXorZeroI64MaterializationV1,
-            Optimization::X86SelectMovR32Imm32ZeroExtendedI64MaterializationV1,
-            Optimization::X86SelectMovR64Imm32SignExtendedI64MaterializationV1,
+            Optimization::X86RelaxConditionalBranchesToRel8,
+            Optimization::Aarch64FuseCompareI64ZeroBranchNonZeroToCbnz,
+            Optimization::SharedEntryFixedViewCopyAfterCompareBeforeBranch,
+            Optimization::ActiveResidentImmediateU64MultiUseRematerialization,
+            Optimization::Aarch64SelectShortestMovnSeededI64Materialization,
+            Optimization::X86SelectXorZeroI64Materialization,
+            Optimization::X86SelectMovR32Imm32ZeroExtendedI64Materialization,
+            Optimization::X86SelectMovR64Imm32SignExtendedI64Materialization,
         ]
-    );
-    let encoded = selections.encode();
-    assert_eq!(
-        OptimizationSelections::decode(&encoded).expect("canonical decode"),
-        selections
-    );
-    assert_eq!(
-        OptimizationSelections::decode(&encoded)
-            .expect("repeat decode")
-            .encode(),
-        encoded
     );
 }
 
@@ -84,45 +73,29 @@ fn duplicates_reject_before_identity() {
 }
 
 #[test]
-fn decoder_rejects_noncanonical_and_trailing_encodings() {
-    let selections = OptimizationSelections::new([
-        Optimization::ControlFlowCleanup,
-        Optimization::CopyPropagation,
-    ])
-    .expect("unique selections");
-    let mut reversed = selections.encode();
-    reversed[16..].reverse();
-    assert_eq!(
-        OptimizationSelections::decode(&reversed),
-        Err(SelectionDecodeError::NonCanonicalOrder)
-    );
-
-    let mut trailing = selections.encode();
-    trailing.push(0);
-    assert_eq!(
-        OptimizationSelections::decode(&trailing),
-        Err(SelectionDecodeError::TrailingBytes)
-    );
-
-    let mut old_version = selections.encode();
-    ::wire::codec_bytes::patch_encoded(&mut old_version, 8, 10_u32.to_le_bytes());
-    assert_eq!(
-        OptimizationSelections::decode(&old_version),
-        Err(SelectionDecodeError::UnsupportedVersion(10))
+fn selection_identity_depends_on_the_rules_and_ignores_request_order() {
+    let branch = Optimization::X86RelaxConditionalBranchesToRel8;
+    let copy = Optimization::CopyPropagation;
+    let forward = OptimizationSelections::new([branch, copy]).unwrap();
+    let reverse = OptimizationSelections::new([copy, branch]).unwrap();
+    assert_eq!(forward.identity(), reverse.identity());
+    assert_ne!(
+        forward.identity(),
+        OptimizationSelections::new([copy]).unwrap().identity()
     );
 }
 
 #[test]
 fn phase_projection_is_canonical_without_replacing_the_full_identity() {
     let selections = OptimizationSelections::new([
-        Optimization::SharedEntryFixedViewCopyAfterCompareBeforeBranchV1,
-        Optimization::ActiveResidentImmediateU64MultiUseRematerializationV1,
-        Optimization::Aarch64FuseCompareI64ZeroBranchNonZeroToCbnzV1,
-        Optimization::Aarch64SelectShortestMovnSeededI64MaterializationV1,
-        Optimization::X86SelectXorZeroI64MaterializationV1,
-        Optimization::X86SelectMovR32Imm32ZeroExtendedI64MaterializationV1,
-        Optimization::X86SelectMovR64Imm32SignExtendedI64MaterializationV1,
-        Optimization::X86RelaxConditionalBranchesToRel8V1,
+        Optimization::SharedEntryFixedViewCopyAfterCompareBeforeBranch,
+        Optimization::ActiveResidentImmediateU64MultiUseRematerialization,
+        Optimization::Aarch64FuseCompareI64ZeroBranchNonZeroToCbnz,
+        Optimization::Aarch64SelectShortestMovnSeededI64Materialization,
+        Optimization::X86SelectXorZeroI64Materialization,
+        Optimization::X86SelectMovR32Imm32ZeroExtendedI64Materialization,
+        Optimization::X86SelectMovR64Imm32SignExtendedI64Materialization,
+        Optimization::X86RelaxConditionalBranchesToRel8,
         Optimization::SelectedIncomingU12ExactAddImmediate,
         Optimization::SelectedIncomingU12ExactSubtractImmediate,
         Optimization::CopyPropagation,
@@ -135,8 +108,8 @@ fn phase_projection_is_canonical_without_replacing_the_full_identity() {
             .for_phase(OptimizationExecutionPhase::AllocationRecovery)
             .as_slice(),
         &[
-            Optimization::SharedEntryFixedViewCopyAfterCompareBeforeBranchV1,
-            Optimization::ActiveResidentImmediateU64MultiUseRematerializationV1,
+            Optimization::SharedEntryFixedViewCopyAfterCompareBeforeBranch,
+            Optimization::ActiveResidentImmediateU64MultiUseRematerialization,
         ]
     );
     assert_eq!(
@@ -144,11 +117,11 @@ fn phase_projection_is_canonical_without_replacing_the_full_identity() {
             .for_phase(OptimizationExecutionPhase::PostAllocationMachine)
             .as_slice(),
         &[
-            Optimization::Aarch64FuseCompareI64ZeroBranchNonZeroToCbnzV1,
-            Optimization::Aarch64SelectShortestMovnSeededI64MaterializationV1,
-            Optimization::X86SelectXorZeroI64MaterializationV1,
-            Optimization::X86SelectMovR32Imm32ZeroExtendedI64MaterializationV1,
-            Optimization::X86SelectMovR64Imm32SignExtendedI64MaterializationV1,
+            Optimization::Aarch64FuseCompareI64ZeroBranchNonZeroToCbnz,
+            Optimization::Aarch64SelectShortestMovnSeededI64Materialization,
+            Optimization::X86SelectXorZeroI64Materialization,
+            Optimization::X86SelectMovR32Imm32ZeroExtendedI64Materialization,
+            Optimization::X86SelectMovR64Imm32SignExtendedI64Materialization,
         ]
     );
     assert_eq!(
@@ -173,7 +146,7 @@ fn phase_projection_is_canonical_without_replacing_the_full_identity() {
         selections
             .for_phase(OptimizationExecutionPhase::FunctionRelativeLayout)
             .as_slice(),
-        &[Optimization::X86RelaxConditionalBranchesToRel8V1]
+        &[Optimization::X86RelaxConditionalBranchesToRel8]
     );
     assert_eq!(full_identity, selections.identity());
     assert_ne!(
@@ -188,7 +161,7 @@ fn phase_projection_is_canonical_without_replacing_the_full_identity() {
 fn phase_projection_retains_complete_policy_and_represents_identity_phases() {
     let selections = OptimizationSelections::new([
         Optimization::CopyPropagation,
-        Optimization::X86RelaxConditionalBranchesToRel8V1,
+        Optimization::X86RelaxConditionalBranchesToRel8,
     ])
     .unwrap();
     let complete = selections.identity();
@@ -220,7 +193,7 @@ fn psi_projection_is_exhaustive_target_neutral_and_bound_to_complete_policy() {
     let selections = OptimizationSelections::new([
         Optimization::ControlFlowCleanup,
         Optimization::CopyPropagation,
-        Optimization::X86SelectXorZeroI64MaterializationV1,
+        Optimization::X86SelectXorZeroI64Materialization,
     ])
     .unwrap();
     let projection = selections.project_psi();

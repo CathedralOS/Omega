@@ -1,5 +1,5 @@
 /*
-  The `SelectedAcyclicCallInliningV1` rewrite: bottom-up acyclic internal-call
+  The `SelectedAcyclicCallInlining` rewrite: bottom-up acyclic internal-call
   inlining and single-predecessor fallthrough block contraction over the
   selected functions. It runs only when the build selects it
   (`structural_rewrites.rs`); a program lowers without it.

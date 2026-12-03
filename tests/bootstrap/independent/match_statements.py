@@ -27,7 +27,26 @@ NESTED = """machine main()->u8 {
     result
 }"""
 
+def mixed(condition, first, second):
+    return f"""data Table {{ value:u8; }}
+        machine select(table:@mutable Table) {{
+            match {condition} {{true -> {first}, _ -> {second}}};
+            machine clear(table:@mutable Table) {{ table.value = 42; }}
+        }}
+        machine main()->u8 {{
+            let mutable table:Table;
+            table.value = 7;
+            select(@mutable table);
+            table.value
+        }}"""
+
+
 PROGRAMS = (
+    ("call-or-empty", mixed("true", "clear(table)", "{}"), 42),
+    ("skip-call", mixed("false", "clear(table)", "{}"), 7),
+    ("call-or-assignment", mixed("false", "clear(table)", "{table.value = 43;}"), 43),
+    ("empty-or-call", mixed("false", "{}", "clear(table)"), 42),
+    ("skip-fallback-call", mixed("true", "{table.value = 46;}", "clear(table)"), 46),
     ("true-arm", selection("true"), 41),
     ("false-arm", selection("false"), 42),
     ("nested-arm", NESTED, 42),
@@ -48,6 +67,9 @@ PROGRAMS = (
     """, 42),
 )
 REFUSALS = (
+    ("value-before-unit", mixed("false", "42", "{}"), 1),
+    ("value-after-unit", mixed("true", "{}", "42"), 1),
+    ("unknown-call-in-untaken-arm", mixed("false", "absent(table)", "{}"), 1),
     ("sibling-local", selection("true").replace("let value:u8 = 42; ", ""), 1),
     ("escaped-local", selection("true").replace("counter.value\n", "value\n"), 1),
     ("immutable-destination", NESTED.replace("let mutable result", "let result"), 1),

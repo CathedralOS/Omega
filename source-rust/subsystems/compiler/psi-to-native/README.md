@@ -114,8 +114,8 @@ phase, measured on `baa76c5b222e` (after archiving Stage 03), with the two
 | `FunctionRelativeLayout` | 1 | 12, 13 |
 
 Call inlining and vector promotion run only when a build selects them, as the
-`SelectedLowering` entries `SelectedAcyclicCallInliningV1` and
-`SelectedPackedVectorPromotionV1`. Stage 05 used to run both on every build,
+`SelectedLowering` entries `SelectedAcyclicCallInlining` and
+`SelectedPackedVectorPromotion`. Stage 05 used to run both on every build,
 which the contract forbids. Stage 06 now runs them before the pair-rule
 literal folds, without starting those folds when no pair rule is selected
 ([`structural_rewrites.rs`](pipeline/06_selected-instructions-to-selected-instructions/src/selected_rewrites/structural_rewrites.rs)).
@@ -125,7 +125,7 @@ legalization. Every hosted target compiled the test fixtures and the
 dependency-free samples with both turned off, and x86-64 lowers packed
 operations cleanly without promotion. Promotion uses 128-bit packed register
 forms, which both x86-64 and AArch64 supply, so either target can run
-`SelectedPackedVectorPromotionV1` when selected.
+`SelectedPackedVectorPromotion` when selected.
 
 ## Plan identities
 

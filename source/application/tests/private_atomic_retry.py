@@ -61,7 +61,7 @@ def main():
         still_held = repeated[:last_release] + repeated[last_release + len(release):]
         check(rust, omega, directory, still_held, True)
 
-        # The acquisitions below must still refer to the right loan after ID 255.
+        # Completed borrows must leave room to check the next acquisition.
         helper = "machine observe(flag: @Flag) {}"
         wide = released.replace("machine main()", f"{helper}\n\nmachine main()")
         wide = wide.replace("    acquire(@flag);", "    observe(@flag);\n" * 260 + "    acquire(@flag);", 1)
@@ -71,6 +71,18 @@ def main():
         for condition, held in (("true", False), ("false", True)):
             conditional_release = f"match {condition} {{ true -> {{ {release} }}, _ -> {{}} }};"
             check(rust, omega, directory, released.replace(release, conditional_release), held)
+
+        # Every forwarding machine returns immediately, but main still has a release to perform.
+        callee = "acquire"
+        helpers = []
+        for depth in range(24):
+            name = f"take_{depth}"
+            helpers.append(f"machine {name}(flag: @Flag) terminates? {{ {callee}(flag); }}")
+            callee = name
+        forwarded = released.replace("machine main()", "\n".join([*helpers, "machine main()"]))
+        forwarded = forwarded.replace("acquire(@flag);", f"{callee}(@flag);")
+        check(rust, omega, directory, forwarded, False)
+        check(rust, omega, directory, forwarded.replace(release, ""), True)
 
 
 if __name__ == "__main__":

@@ -143,9 +143,16 @@ pub fn lifetime_parameter_identity(
 ) -> Option<LifetimeParameterIdentity> {
     let mut owner = program.lifetime_declaration_owner(lexical_owner);
     if lexical_owner != owner
-        && let Some(machine) = program.machine_by_symbol(lexical_owner)
+        && let Some(formals) = program
+            .machine_by_symbol(lexical_owner)
+            .map(|machine| machine.lifetime_parameters.as_slice())
+            .or_else(|| {
+                program
+                    .closed_requirement_application(lexical_owner)
+                    .map(|closed| closed.signature.lifetime_parameters.as_slice())
+            })
         && let Some(declared) = declaration_lifetime_parameters(program, owner)
-        && let Some(extra) = machine.lifetime_parameters.get(declared.len()..)
+        && let Some(extra) = formals.get(declared.len()..)
         && let Some(slot) = extra.iter().position(|formal| formal.as_str() == name)
     {
         return Some(LifetimeParameterIdentity {
@@ -177,6 +184,11 @@ pub fn lifetime_parameter_name(
     program
         .machine_by_symbol(region.declaration)
         .and_then(|machine| machine.lifetime_parameters.get(region.ordinal))
+        .or_else(|| {
+            program
+                .closed_requirement_application(region.declaration)
+                .and_then(|closed| closed.signature.lifetime_parameters.get(region.ordinal))
+        })
         .or_else(|| {
             declaration_lifetime_parameters(program, region.declaration)?.get(region.ordinal)
         })

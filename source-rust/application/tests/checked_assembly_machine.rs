@@ -143,7 +143,7 @@ fn selecting_call_inlining_preserves_the_checked_assembly_call_and_return() {
 use main.omg as app;
 machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Application { name: "assembly_return" };
-    Optimizations::enable(@mutable plan.optimizations, Optimization::SelectedAcyclicCallInliningV1);
+    Optimizations::enable(@mutable plan.optimizations, Optimization::SelectedAcyclicCallInlining);
     Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
 }
 "#;

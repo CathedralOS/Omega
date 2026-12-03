@@ -166,17 +166,28 @@ pub(crate) fn validate_graph(
     machine: &DescriptorMachine,
 ) -> Option<Vec<DescriptorPosition>> {
     machine.validate_invocation_owners()?;
-    let order = crate::control_graph::finished_order(machine.entry, |position, index| {
-        machine
-            .flow
-            .get(&position)?
-            .successors
-            .get(index)
-            .map(|edge| edge.target)
-    });
-    if order.len() != machine.flow.len()
-        || order.iter().any(|point| !machine.flow.contains_key(point))
-    {
+    let entry_node = machine.flow.get(&machine.entry)?;
+    let mut entered = std::collections::HashSet::with_capacity_and_hasher(
+        machine.flow.len(),
+        arena::BuildIndexHasher,
+    );
+    entered.insert(machine.entry);
+    let mut order = Vec::with_capacity(machine.flow.len());
+    let mut pending = vec![(machine.entry, entry_node.successors.as_slice(), 0usize)];
+    while let Some((position, successors, index)) = pending.last_mut() {
+        let Some(edge) = successors.get(*index) else {
+            order.push(*position);
+            pending.pop();
+            continue;
+        };
+        *index += 1;
+        let target = edge.target;
+        if entered.insert(target) {
+            let node = machine.flow.get(&target)?;
+            pending.push((target, node.successors.as_slice(), 0));
+        }
+    }
+    if order.len() != machine.flow.len() {
         return None;
     }
     for (position, predicates) in &machine.case_constructors {

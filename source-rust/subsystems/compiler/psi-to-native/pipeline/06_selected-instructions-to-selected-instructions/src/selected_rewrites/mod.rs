@@ -36,8 +36,8 @@ and explicitly requested validators.
   - `literal_fold_rewrites.rs`: selected-lowering rule catalog and incoming literal folding.
   - `structural_rewrites.rs`: the selected-lowering whole-program rewrites that run before the
     pair rules, their kept run and its validator.
-  - `call_inlining.rs`: `SelectedAcyclicCallInliningV1`, acyclic internal-call inlining.
-  - `vector_promotion.rs`: `SelectedPackedVectorPromotionV1`, packed register promotion.
+  - `call_inlining.rs`: `SelectedAcyclicCallInlining`, acyclic internal-call inlining.
+  - `vector_promotion.rs`: `SelectedPackedVectorPromotion`, packed register promotion.
 */
 
 use selected_instruction_analyses as analyses;

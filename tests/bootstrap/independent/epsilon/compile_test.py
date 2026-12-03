@@ -442,6 +442,8 @@ def run(work, vm, producer, realize, seconds):
     try:
         closure = vm.pack('bootstrap/epsilon/interpreter/epsilon_compiler.delta.sources', work / 'evaluator.delta')
         keyword_codes(closure, compile_delta, observe)
+        fields = compile_delta(closure + (FIXTURES / 'record_fields.delta').read_bytes(), 'record-fields')
+        assert observe(fields) == b'\x01' * 4, 'record field updates or snapshots changed'
         compiler_source = composition.compiler_source(closure)
         compiler = compile_delta(compiler_source, 'compiler')
         report['compiler_source'] = identity(compiler_source)

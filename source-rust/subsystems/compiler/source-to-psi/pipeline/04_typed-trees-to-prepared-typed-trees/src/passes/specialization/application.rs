@@ -107,7 +107,7 @@ pub(super) fn serve(
         }
     }
     if program.trait_machine_signature(applied.target).is_some() {
-        return apply_requirement(program, site, &applied, &arguments);
+        return apply_requirement(program, site, &applied, &mut arguments, generated);
     }
     if let Some(contract) = program.retained_static_machine_contract(applied.target) {
         let declaration = contract.signature().symbol;
@@ -169,7 +169,7 @@ pub(super) fn serve(
         {
             return bind_requirement(program, &applied, &arguments);
         }
-        return apply_requirement(program, site, &applied, &arguments);
+        return apply_requirement(program, site, &applied, &mut arguments, generated);
     };
     // Its type and value parameters, then each implementation parameter
     // its bounds declare: the order a call's static arguments are given in.
@@ -575,11 +575,6 @@ pub(super) fn close_machine_argument_with_owner(
     let machine = program.machine_by_symbol(callee).ok_or(unserved(
         "a static callback application has no body-bearing declaration",
     ))?;
-    if !machine.lifetime_parameters.is_empty() {
-        return Err(unserved(
-            "an applied callback needs its exact own lifetime application",
-        ));
-    }
     let parameters = program.machine_callable_parameters(machine);
     let selected_name = machine.name.clone();
     let mut arguments = selected.arguments.to_vec();

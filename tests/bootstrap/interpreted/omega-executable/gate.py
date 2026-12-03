@@ -94,14 +94,14 @@ def main():
     require_identity("execution adapter", adapter, 2150,
                      "ab79416b4278d3b132a4fd432485f1b90e868c0549af96e604e2e8da570d1baa")
     epsilon = (directory / "epsilon_compiler.delta").read_bytes()
-    require_identity("Epsilon", epsilon, 615649,
-                     "9db254181ea02c7428d18dc89e6feaf4be99f2384429851ab900165abb416f86")
+    require_identity("Epsilon", epsilon, 619276,
+                     "602151e1598255c199addcd502736f046fe76bf99adff5820659d27f03d28032")
     delta_compiler = (directory / "delta_compiler.gamma").read_bytes()
     require_identity("Delta compiler", delta_compiler, 152411,
                      "cfa4f2a6f75352d819a83486169bd517ab48ecf90246c561e47a809309ccc25f")
     compiler = (directory / "omega_compiler.epsilon").read_bytes()
-    require_identity("D", compiler, 1344242,
-                     "967256645388cc4a674b8d9c52b9ac78edf10707fa359e4d1e53c71bc6b7cf97")
+    require_identity("D", compiler, 1381397,
+                     "0c941b0e82a23e114fe3df3576d37266fcd568af9c16e7dbaa6fa7b3660d1404")
     subject = epsilon + adapter
     support = (directory / "support.bin").read_bytes()
     request = (b"DCREQ\x01\x00\x00" + struct.pack("<II", 1, len(subject))

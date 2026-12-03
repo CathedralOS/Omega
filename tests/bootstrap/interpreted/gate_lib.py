@@ -58,16 +58,16 @@ def require_rung_identities(directory, adapter):
     Return the checked D and Epsilon bytes so callers frame exactly that
     validated evaluator subject; callers keep their per-entry checks."""
     epsilon = (directory / "epsilon_compiler.delta").read_bytes()
-    require_identity("Epsilon", epsilon, 615649,
-                     "9db254181ea02c7428d18dc89e6feaf4be99f2384429851ab900165abb416f86")
+    require_identity("Epsilon", epsilon, 619276,
+                     "602151e1598255c199addcd502736f046fe76bf99adff5820659d27f03d28032")
     require_identity("execution adapter", adapter, 2150,
                      "ab79416b4278d3b132a4fd432485f1b90e868c0549af96e604e2e8da570d1baa")
     compiler = (directory / "omega_compiler.epsilon").read_bytes()
-    require_identity("D", compiler, 1344242,
-                     "967256645388cc4a674b8d9c52b9ac78edf10707fa359e4d1e53c71bc6b7cf97")
+    require_identity("D", compiler, 1381397,
+                     "0c941b0e82a23e114fe3df3576d37266fcd568af9c16e7dbaa6fa7b3660d1404")
     return compiler, epsilon
 
 
 def require_receipt_identity(receipt):
-    require_identity("Epsilon execution receipt", receipt, 692938,
-                     "cc781abb4ea5bfd276afd316223215bf4b0054ee4ed7b825a85c6fc213b1fb90")
+    require_identity("Epsilon execution receipt", receipt, 698111,
+                     "b0690a29ee00cac56242182cafb325e45a8e0af78d28fb4a155e4801865244a2")
