@@ -13,9 +13,9 @@ public data Conversion {
     bound_numerator: i64 in |numeric_policy|::Wrapping;
     bound_denominator: i64 in |numeric_policy|::Wrapping;
 }
-public machine quantize(configuration: @|settings|::Settings, raw: i64 in |numeric_policy|::Wrapping, result: @mutable Conversion) {
-    transition { _ -> levels(configuration, raw, result, 0, 1) }
-    machine levels(configuration: @|settings|::Settings, raw: i64 in |numeric_policy|::Wrapping, result: @mutable Conversion, bit: i64 in |numeric_policy|::Wrapping, extent: i64 in |numeric_policy|::Wrapping) {
+public machine quantize(configuration: @|settings|::Settings, raw: i64 in |numeric_policy|::Wrapping, result: @mutable Conversion) terminates? {
+    transition { _ -> levels(configuration, raw, result, 0 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping) }
+    machine levels(configuration: @|settings|::Settings, raw: i64 in |numeric_policy|::Wrapping, result: @mutable Conversion, bit: i64 in |numeric_policy|::Wrapping, extent: i64 in |numeric_policy|::Wrapping) terminates? {
         transition bit < configuration.width {
             true -> levels(configuration, raw, result, bit + 1, extent * 2),
             _ -> calibrate(configuration, raw, result, extent - 1, extent / 2)
@@ -29,13 +29,13 @@ public machine quantize(configuration: @|settings|::Settings, raw: i64 in |numer
         let coordinate: i64 in |numeric_policy|::Wrapping = calibrated - configuration.reference_low * denominator;
         let span: i64 in |numeric_policy|::Wrapping = range * denominator;
         transition coordinate < 0 {
-            true -> reconstruct(configuration, result, levels, half, calibrated, denominator, 0, -1),
+            true -> reconstruct(configuration, result, levels, half, calibrated, denominator, 0 as + |numeric_policy|::Wrapping, (-1) as + |numeric_policy|::Wrapping),
             _ -> high(configuration, result, levels, half, calibrated, denominator, coordinate, span)
         }
     }
     machine high(configuration: @|settings|::Settings, result: @mutable Conversion, levels: i64 in |numeric_policy|::Wrapping, half: i64 in |numeric_policy|::Wrapping, calibrated: i64 in |numeric_policy|::Wrapping, denominator: i64 in |numeric_policy|::Wrapping, coordinate: i64 in |numeric_policy|::Wrapping, span: i64 in |numeric_policy|::Wrapping) {
         transition coordinate > span {
-            true -> reconstruct(configuration, result, levels, half, calibrated, denominator, levels, 1),
+            true -> reconstruct(configuration, result, levels, half, calibrated, denominator, levels, 1 as + |numeric_policy|::Wrapping),
             _ -> divide(configuration, result, levels, half, calibrated, denominator, coordinate, span)
         }
     }
@@ -52,8 +52,8 @@ public machine quantize(configuration: @|settings|::Settings, raw: i64 in |numer
         let lower: i64 in |numeric_policy|::Wrapping = scaled / span;
         let remainder: i64 in |numeric_policy|::Wrapping = scaled % span;
         transition remainder * 2 > span || (remainder * 2 == span && lower % 2 != 0) {
-            true -> reconstruct(configuration, result, levels, half, calibrated, denominator, lower + 1, 0),
-            _ -> reconstruct(configuration, result, levels, half, calibrated, denominator, lower, 0)
+            true -> reconstruct(configuration, result, levels, half, calibrated, denominator, lower + 1, 0 as + |numeric_policy|::Wrapping),
+            _ -> reconstruct(configuration, result, levels, half, calibrated, denominator, lower, 0 as + |numeric_policy|::Wrapping)
         }
     }
     machine reconstruct(configuration: @|settings|::Settings, result: @mutable Conversion, levels: i64 in |numeric_policy|::Wrapping, half: i64 in |numeric_policy|::Wrapping, calibrated: i64 in |numeric_policy|::Wrapping, denominator: i64 in |numeric_policy|::Wrapping, rank: i64 in |numeric_policy|::Wrapping, clipped: i64 in |numeric_policy|::Wrapping) {
@@ -65,7 +65,7 @@ public machine quantize(configuration: @|settings|::Settings, raw: i64 in |numer
         result.error_denominator = levels * denominator;
         // For clipped readings include overrange distance plus half a step.
         transition clipped == 0 {
-            true -> bound(configuration, result, levels, denominator, 0),
+            true -> bound(configuration, result, levels, denominator, 0 as + |numeric_policy|::Wrapping),
             _ -> magnitude(configuration, result, levels, denominator)
         }
     }
