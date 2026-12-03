@@ -37,6 +37,21 @@ def check(rust, omega, directory, source, held):
         raise AssertionError(f"Omega-written CLI\n{hosted.stdout}{hosted.stderr}")
 
 
+def run_single_worker(rust, omega, directory):
+    interpreted = subprocess.run(
+        [rust, "run", "main.omg"], cwd=directory, stdin=subprocess.DEVNULL,
+        capture_output=True, text=True, timeout=120, check=True,
+    )
+    if "Psi exit 0" not in (interpreted.stdout + interpreted.stderr).splitlines():
+        raise AssertionError(f"Rust CLI run\n{interpreted.stdout}{interpreted.stderr}")
+    hosted = subprocess.run(
+        [omega], cwd=directory, input="run main.omg\n",
+        capture_output=True, text=True, timeout=120, check=True,
+    )
+    if hosted.stdout.splitlines() != ["OK run main.omg exit=0"]:
+        raise AssertionError(f"Omega-written CLI run\n{hosted.stdout}{hosted.stderr}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("rust", type=Path)
@@ -50,6 +65,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
         check(rust, omega, directory, ordered, False)
+        run_single_worker(rust, omega, directory)
         check(rust, omega, directory, released, False)
         check(rust, omega, directory, released.replace(release, ""), True)
         # The same private cell remains usable after each borrow ends.
@@ -57,6 +73,7 @@ def main():
         assert released.count(one_cycle) == 1
         repeated = released.replace(one_cycle, "\n    ".join([one_cycle] * 32))
         check(rust, omega, directory, repeated, False)
+        run_single_worker(rust, omega, directory)
         last_release = repeated.rindex(release)
         still_held = repeated[:last_release] + repeated[last_release + len(release):]
         check(rust, omega, directory, still_held, True)
