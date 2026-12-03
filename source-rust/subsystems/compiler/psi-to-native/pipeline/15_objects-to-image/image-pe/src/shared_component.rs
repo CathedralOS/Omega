@@ -29,8 +29,8 @@ pub struct PeComponentExport {
 pub struct PeSharedComponentImage {
     image: FinalImage,
     exports: Vec<PeComponentExport>,
-    contents: Vec<u8>,
-    final_text_bytes: Vec<u8>,
+    contents: image::ImageBytes,
+    final_text_bytes: image::ImageBytes,
 }
 
 impl PeSharedComponentImage {
@@ -87,8 +87,8 @@ pub fn emit_pe_shared_component(
         Ok(output) => Ok(PeSharedComponentImage {
             image,
             exports,
-            contents: output.bytes.into(),
-            final_text_bytes: output.final_text_bytes.into(),
+            contents: output.bytes,
+            final_text_bytes: output.final_text_bytes,
         }),
         Err(diagnostic) => Err(Box::new(PeSharedComponentEmissionError {
             image,
@@ -103,8 +103,8 @@ pub struct PeForeignSharedLibraryImage {
     image: FinalImage,
     library_name: Vec<u8>,
     exports: Vec<SharedLibraryExport>,
-    contents: Vec<u8>,
-    final_text_bytes: Vec<u8>,
+    contents: image::ImageBytes,
+    final_text_bytes: image::ImageBytes,
 }
 
 impl PeForeignSharedLibraryImage {
@@ -181,8 +181,8 @@ pub fn emit_pe_foreign_shared_library(
             image,
             library_name,
             exports,
-            contents: output.bytes.into(),
-            final_text_bytes: output.final_text_bytes.into(),
+            contents: output.bytes,
+            final_text_bytes: output.final_text_bytes,
         }),
         Err(diagnostic) => Err(Box::new(PeForeignSharedLibraryEmissionError {
             image,

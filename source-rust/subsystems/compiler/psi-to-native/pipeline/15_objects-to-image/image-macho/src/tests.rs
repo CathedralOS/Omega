@@ -108,6 +108,12 @@ fn emitted_bss_matches_relocated_storage_and_writable_segment() {
     ] {
         let output = super::emit_macho_executable(storage_image(data_size, bss_size, alignment))
             .expect("emit storage image");
+        let text = segment(&output.bytes, b"__TEXT\0\0\0\0\0\0\0\0\0\0");
+        let text_offset = word(text, 72 + 48) as usize;
+        assert_eq!(
+            output.final_text_bytes.as_ptr(),
+            output.bytes[text_offset..].as_ptr()
+        );
         let data = segment(&output.bytes, b"__DATA\0\0\0\0\0\0\0\0\0\0");
         let (sections, remainder) = data[72..].as_chunks::<80>();
         assert!(remainder.is_empty());
@@ -136,6 +142,10 @@ fn emitted_bss_matches_relocated_storage_and_writable_segment() {
         if data_size >= 8 {
             assert_eq!(wide(&output.final_data_bytes, 0), bss_address);
             let file_offset = wide(data, 40) as usize;
+            assert_eq!(
+                output.final_data_bytes.as_ptr(),
+                output.bytes[file_offset..].as_ptr()
+            );
             assert_eq!(wide(&output.bytes, file_offset), bss_address);
         }
     }
