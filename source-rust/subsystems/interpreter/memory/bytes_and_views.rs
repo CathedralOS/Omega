@@ -8,4 +8,5 @@
 */
 
 pub(crate) mod byte_sequences;
+#[path = "bytes_and_views/element_views/element_views.rs"]
 pub(crate) mod element_views;

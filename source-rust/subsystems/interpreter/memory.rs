@@ -15,4 +15,5 @@ pub(crate) mod primitives;
 pub(crate) mod providers;
 pub(crate) mod records_and_arrays;
 pub(crate) mod references;
+#[path = "memory/storage_access/storage_access.rs"]
 pub mod storage_access;

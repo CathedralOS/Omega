@@ -240,7 +240,7 @@ execution. Fixed byte arrays, including initialized empty ones, use ordinary
 compact storage; borrowed descriptors and opaque contents are never invented.
 Erased fields have no runtime cell but still must be established explicitly.
 Contents give no claims, qualifications or reference authority. The shared
-[storage contents](memory/records_and_arrays.rs) walker and constructor
+[storage contents](memory/records_and_arrays/structural_storage/contents.rs) walker and constructor
 transaction own this operation, including sponsored reservations and cleanup
 on failure. Complete initializers cannot overlap each other or a partial
 input. Cases with and without payloads use this same route.
@@ -484,7 +484,7 @@ an adapter directly keeps its declared result contract.
 
 ## Primitive array results
 
-[records_and_arrays.rs](memory/records_and_arrays.rs) builds and
+[Scalar array storage](memory/records_and_arrays/scalar_array/scalar_array.rs) builds and
 returns complete primitive arrays. Ordinary and installed checked-provider
 structural calls return the exact unrestricted payload into a fresh result
 place in the saved caller, beside the caller's earlier arrays. Return preflight
@@ -514,7 +514,7 @@ does not provide native allocation or permit owned local escape; see
 
 ## References stored in records
 
-[records_and_arrays.rs](memory/records_and_arrays.rs) stages descriptor relocation together with ordinary
+[Record storage](memory/records_and_arrays/record/storage.rs) stages descriptor relocation together with ordinary
 record payload construction. Nested packing changes the carrier's owner and
 field path, never the original primitive backing. [references.rs](memory/references.rs)
 resolves typed field paths ending in `Referent`; whole-owner cleanup removes
@@ -749,7 +749,7 @@ live. The exact producer/result root and claim map survive suspension; no
 partly moved ancestor becomes whole again.
 
 Structural storage copies and constructor staging use
-[`records_and_arrays`](memory/records_and_arrays.rs) ranges bounded
+[structural storage](memory/records_and_arrays/structural_storage/structural_storage.rs) ranges bounded
 by carrier identity. Keys sort by carrier identity before path and field, so a
 copy does not scan unrelated old carriers; subtree selection still checks the
 full path. Each transaction stages its shared storage families before pruning

@@ -97,4 +97,4 @@
 5 source-rust/subsystems/interpreter/instructions/execution/state.rs
 3 source-rust/subsystems/interpreter/instructions/terminators/block_bindings/block_bindings.rs
 16 source-rust/subsystems/interpreter/memory/custody/custody.rs
-4 source-rust/subsystems/interpreter/memory/records_and_arrays.rs
+4 source-rust/subsystems/interpreter/memory/records_and_arrays/record/operands.rs
