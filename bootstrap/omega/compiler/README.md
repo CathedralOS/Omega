@@ -113,10 +113,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,441,468 bytes with SHA-256
-`f1c33378ca4f5f7b5eefa1e7358aca8727f54fdcfd80d3b4a1ebbe326f212821`.
+The manifest materializes 1,444,632 bytes with SHA-256
+`64597be5b4b680261f163befd5da395f8ba0444d8a31249a928d4b93bd7b73f4`.
 The manifest itself is 3,249 bytes, SHA-256
-`d7c87de6058f37290db01d3a6fb355a514c2af935024e11cb1912758fe557474`;
+`c7d8627b2fd3aea6407008244ac3ed31b4edf1af574bef64124adea0a8ceb0b3`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -828,6 +828,12 @@ The parser retains each binder and argument in source order. The checker
 rejects duplicate binders, unbound field lifetimes and applications with the
 wrong lifetime arity. A valid declaration with explicit data lifetimes still
 reports incomplete until the compiler checks loans carried through storage.
+A boundary requirement binds lifetimes separately for its own parameters and
+result. The Linux `ProcessArguments::argument` signature retains the same
+binder on its borrowed input and returned byte slice. Duplicate or unbound
+names reject. Calling a lifetime-generic host operation still needs a checked
+provider signature.
+
 See [lifetimes and carried borrows](../../../wiki/spec/language/lifetimes.md).
 
 A nongeneric domain declaration retains its visibility, name, carrier type,
