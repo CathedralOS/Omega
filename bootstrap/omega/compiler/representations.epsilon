@@ -445,6 +445,7 @@ data OmegaDataMemberKind {
 data OmegaTypeConsumer {
     case AliasTarget;
     case Argument;
+    case ArrayElement;
     case DirectDataField;
     case CasePayloadField;
     case MachineParameter;
@@ -1291,7 +1292,7 @@ data OmegaSuspendedExpressionSlot {
 
 // Parsing an argument temporarily gives the ordinary type parser a new consumer.
 // On return, the enclosing array, domain and reference wrap the entire application.
-data OmegaTypeApplicationFrame {
+data OmegaNestedTypeFrame {
     applied: i32;
     consumer: OmegaTypeConsumer;
     name_start: i32;
@@ -1315,8 +1316,8 @@ data OmegaTypeApplicationFrame {
 }
 
 data OmegaParser {
-    application_depth: i32;
-    application_frames: [OmegaTypeApplicationFrame; 128];
+    nested_type_depth: i32;
+    nested_type_frames: [OmegaNestedTypeFrame; 128];
     applied_type: i32;
     selector_alias: OmegaRelativeSpan;
     selector_member: OmegaRelativeSpan;

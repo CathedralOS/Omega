@@ -131,10 +131,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,610,530 bytes with SHA-256
-`b4326aac173c1c1f9d2d143686aebe8d83e919f9a0a12ffe90ff70bc923f9a40`.
+The manifest materializes 1,613,163 bytes with SHA-256
+`dc8fddf0193f050d6c2022d9d5841195134dfb567c81c2766960949b062bebe0`.
 The manifest itself is 3,249 bytes, SHA-256
-`1f58d6cf998ffcea1edcc18ebf90deb3d2acea77cf6e213d299b3dfb048c97d9`;
+`271fafd8ab317609b33217e8e890462ade506d74111a5279f5b2008370171479`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -1267,7 +1267,10 @@ brace to the data-header parser. These are retained syntax, not an assertion
 that D already proves the data's default-domain obligations. Scalar range type
 suffixes are syntax failures at their opening bracket. Bracket syntax
 uses a bounded invocation-local frame stack and emits named, array, and slice
-nodes in postorder, so every child index points backward.
+nodes in postorder, so every child index points backward. A borrowed element
+uses the same nested type context as an application argument. Each reference
+keeps its own access and lifetime, including both levels of an argument vector
+written as `@[@[u8]]`.
 Compact kind/index ledgers reach the use/data/machine rows and field/case child
 spans instead of duplicating coordinates. Qualified, indexed, intersected,
 combined, exclusive, expression-bound, or multiple constraints; constrained
