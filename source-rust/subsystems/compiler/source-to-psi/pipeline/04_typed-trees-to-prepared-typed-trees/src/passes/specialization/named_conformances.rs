@@ -33,6 +33,7 @@ pub(super) fn serve(
             return Err(unserved("named application lost its supplying call"));
         }
         let supplier = program
+            .expression_table
             .static_machine_application(application)
             .lexical_owner;
         program
