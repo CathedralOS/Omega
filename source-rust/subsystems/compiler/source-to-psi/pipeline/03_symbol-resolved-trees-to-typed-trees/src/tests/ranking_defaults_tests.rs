@@ -92,7 +92,7 @@ fn ranking_defaults_preserve_exact_binders_and_bound_shell_traversal() {
     use crate::source_state::types::TypeReferenceNode;
 
     let mut program = resolve_and_type("machine natural(n: u64) terminates by n {}");
-    let mut machine = program.machines()[0].clone();
+    let machine = program.machines()[0].clone();
     let entry = program.machine_states(&machine)[0].clone();
     let parameter = program.state_parameters(&entry)[0].clone();
     let mut reference = parameter.type_reference;
@@ -109,30 +109,26 @@ fn ranking_defaults_preserve_exact_binders_and_bound_shell_traversal() {
         .state_parameters
         .get_mut(entry.parameters.handle_at(0))
         .type_reference = reference;
-    let settle = |program: &TypedTrees, machine: &mut crate::source_state::machine::Machine| {
-        let witness = machine
+    let settle = |program: &mut TypedTrees| {
+        let witness = program
+            .machine_mut(0)
             .termination_plan
             .implementation_witness
             .as_mut()
             .unwrap();
         witness.ranking_view = RankingViewId::NULL;
         witness.view_path.clear();
-        crate::lowerer::progress::settle_machine_ranking_default(
-            program,
-            &program.symbols,
-            machine,
-        );
-        machine
+        program.ranking_expression_custody[0].view =
+            source_declarations::RankingViewSelection::Unresolved;
+        crate::lowerer::progress::settle_machine_ranking_defaults(program, &Default::default());
+        program.machines()[0]
             .termination_plan
             .implementation_witness
             .as_ref()
             .unwrap()
             .ranking_view
     };
-    assert_eq!(
-        settle(&program, &mut machine),
-        RankingViewId::NAT_DESCENDING
-    );
+    assert_eq!(settle(&mut program), RankingViewId::NAT_DESCENDING);
 
     let subject = program
         .ranking_expression_custody_for(machine.symbol)
@@ -146,7 +142,7 @@ fn ranking_defaults_preserve_exact_binders_and_bound_shell_traversal() {
     path.symbol = machine.symbol;
     path.head_symbol = machine.symbol;
     assert_eq!(
-        settle(&program, &mut machine),
+        settle(&mut program),
         RankingViewId::NULL,
         "the same spelling cannot replace the parameter identity"
     );
@@ -170,7 +166,7 @@ fn ranking_defaults_preserve_exact_binders_and_bound_shell_traversal() {
         .get_mut(entry.parameters.handle_at(0))
         .type_reference = missing;
     assert_eq!(
-        settle(&program, &mut machine),
+        settle(&mut program),
         RankingViewId::NULL,
         "a missing type supplies no canonical carrier"
     );
