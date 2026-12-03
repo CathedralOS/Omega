@@ -253,7 +253,7 @@ selection introducing excess demand, including when only artifact evidence is
 available.
 
 Physical contracts bind exact target-contract source bytes with domain-separated
-SHA-256 and retain the target role. Compact source/report fingerprints are not
+BLAKE3 and retain the target role. Compact source/report fingerprints are not
 identity. Source custody, designated package and schema, contract identities,
 and calling plans remain separate checks. The UEFI x64 profile designates the
 UEFI target package's application contract. The standalone route checks the

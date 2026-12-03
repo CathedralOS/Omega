@@ -24,7 +24,13 @@ lifecycles, listed below.
 A build neither creates nor consults an implicit disk-backed compiler cache,
 whether per-user, per-project or local to the invocation. This covers compiled
 native components, package review results, metadata derived from sources, Build
-execution results and proof-search results. Within one invocation, identical
+execution results and proof-search results. Reaffirmed 2026-12-03: the compiler
+does not keep a cross-invocation dependency checking cache for `packages update`
+or ship pre-checked results for bundled packages such as `system`
+([bundled packages](../packages/toolchain.md#selecting-a-bundled-package)).
+Explicit reuse beyond single-invocation memory belongs to programmable staged
+Builds under [staged package inputs](../packages/staged_inputs.md) and staged
+reach admission, not implicit compiler storage. Within one invocation, identical
 compilation requests still share their work under the exact-input and
 execution-context [reuse rules](scoped_execution.md#execution-contexts-and-reuse).
 Requests that differ in a relevant input or context, such as Build versus

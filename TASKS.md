@@ -20,6 +20,8 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 ## Immediate product closure
 
+- **BLAKE3-COMMITMENTS.** Migrate Omega-owned structural and content commitments (compiler, Psi/native identities, package keys, `omega.lock`, `OMEGA_HOST_PACKAGE_LOCK_BLAKE3`, `ocreq`, and `core::blake3`) from SHA-256 to 256-bit BLAKE3 per [`blake3-structural-commitments`](wiki/spec/resources/authority.md#evidence-identity-and-reports) and [compiler request](wiki/spec/build/compiler_request.md#shared-package-identity). Keep SHA-256 only where external platforms require it (such as macOS Mach-O `LC_CODE_SIGNATURE` and historical bootstrap manifests).
+
 - **UEFI-PHYSICAL-ENTRY.** Implement `uefi_x86_64::PhysicalEntry` (mutually exclusive with `uefi_x86_64::ProgramEntry`) and the minimal three-state linear `EfiBootSession` (`Active`, `ExitRetry`, `Exited`) plus `EfiReturn::PreExitReturn` per [UEFI entry and firmware handoff](wiki/spec/build/uefi_entry.md#physical-arrival-and-semantic-roots) and [target slots](wiki/spec/build/entry_roots.md#slots). Use `SystemTable.boot_services` as the concrete test case for expressing foreign data-pointer field projection under [provider-owned views](wiki/spec/build/foreign_storage.md#provider-owned-views-and-completion) before deciding whether any new native binding form is needed.
 
 - **SAMPLE-CORPUS.** (covers **CANARY-CORPUS**, **SQUALR-HEADLESS**, **MACOS-APPLICATION-PUBLICATION**) Run the release programs, [Squalr](samples/apps/README.md) and [macOS application bundles](wiki/spec/build/macos_application.md) under the [release matrix](wiki/drafts/reference/rust_compiler_completion.md#release-matrix).

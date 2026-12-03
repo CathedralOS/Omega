@@ -114,5 +114,7 @@ Cryptographic envelopes that carry artifact or boot signatures are
 algorithm-tagged, variable-length, and hybrid-capable rather than fixed to a
 single algorithm family or small key/signature widths. Keeping envelopes
 crypto-agile lets consumers adopt hash-based signatures, unstructured-lattice
-schemes, or multi-family hybrids without changing the container or admission
-contract.
+schemes, CNSA 2.0 suites, or multi-family hybrids without changing the container
+or admission contract. Omega's own non-signature structural and content
+commitments use domain-separated 256-bit BLAKE3 under
+[`blake3-structural-commitments`](../resources/authority.md#evidence-identity-and-reports).
