@@ -8,31 +8,43 @@ machine OmegaScalarCompiler::decode_sum_bound(@mutable self, source: @[u8], stat
         _ -> unsupported()
     }
     machine subject(strict: i32) {
-        let sum: OmegaBinaryExpressionSyntax = self.parser.binary_expressions[self.parser.expressions[row.left].payload0];
-        transition sum.operator {
-            OmegaBinaryOperatorKind::Add -> formals(strict, sum)
+        transition self.parser.expressions[row.left].kind {
+            OmegaExpressionKind::Binary -> sum(strict, self.parser.binary_expressions[self.parser.expressions[row.left].payload0])
+            _ -> difference(strict, self.parser.binary_expressions[self.parser.expressions[row.right].payload0])
+        }
+    }
+    machine sum(strict: i32, operation: OmegaBinaryExpressionSyntax) {
+        transition operation.operator {
+            OmegaBinaryOperatorKind::Add -> formals(strict, operation.left, operation.right, row.right)
             _ -> unsupported()
         }
     }
-    machine formals(strict: i32, sum: OmegaBinaryExpressionSyntax) {
-        // Casts and domain-qualified arithmetic must retain their own semantics.
-        transition self.parser.expressions[sum.left].kind {
-            OmegaExpressionKind::Path -> right_formal(strict, sum)
+    // For unsigned Exact operands, a <= limit - b means a+b <= limit.
+    // Proving the normalized bound at an arrival also proves b <= limit.
+    machine difference(strict: i32, operation: OmegaBinaryExpressionSyntax) {
+        transition operation.operator {
+            OmegaBinaryOperatorKind::Subtract -> formals(strict, row.left, operation.right, operation.left)
             _ -> unsupported()
         }
     }
-    machine right_formal(strict: i32, sum: OmegaBinaryExpressionSyntax) {
-        transition self.parser.expressions[sum.right].kind {
-            OmegaExpressionKind::Path -> endpoints(strict,
-                self.unsigned_formal(source, state, 0, sum.left, 1), self.unsigned_formal(source, state, 0, sum.right, 1))
+    machine formals(strict: i32, left: i32, right: i32, limit: i32) {
+        transition self.parser.expressions[left].kind {
+            OmegaExpressionKind::Path -> right_formal(strict, left, right, limit)
             _ -> unsupported()
         }
     }
-    machine endpoints(strict: i32, left: i32, right: i32) {
+    machine right_formal(strict: i32, left: i32, right: i32, limit: i32) {
+        transition self.parser.expressions[right].kind {
+            OmegaExpressionKind::Path -> endpoints(strict, self.unsigned_formal(source, state, 0, left, 1),
+                self.unsigned_formal(source, state, 0, right, 1), limit)
+            _ -> unsupported()
+        }
+    }
+    machine endpoints(strict: i32, left: i32, right: i32, limit: i32) {
         transition (left >= 0) && (right >= 0) && (self.parameter_types[left] == self.parameter_types[right]) &&
             ((self.parameter_types[left] == 32) || (self.parameter_types[left] == 64)) &&
             (self.bound_total < 16384) {
-            true -> literal(strict, left, right, self.parser.expressions[row.right])
+            true -> literal(strict, left, right, self.parser.expressions[limit])
             _ -> unsupported()
         }
     }
@@ -60,15 +72,25 @@ machine OmegaScalarCompiler::decode_sum_bound(@mutable self, source: @[u8], stat
     machine unsupported() { self.record_incomplete(4, row.operator_start); return 0; }
 }
 
-// Only a checked Exact addition can supply this fact. The comparison was
-// evaluated before the selected arm and both arrivals must denote its values.
+// Both operands must denote their checked values from the comparison. A
+// residual capacity is usable only after its subtraction passed the Exact check.
 machine OmegaScalarCompiler::guard_sum_ceiling(@mutable self, left: i32, right: i32,
     maximum: i32, subject: i32, other: i32, strict: i32) -> i32 {
     transition self.value_kinds[subject] {
         OmegaCheckedValueKind::ExactAddition -> operator()
         OmegaCheckedValueKind::ExactWordArithmetic -> operator()
         OmegaCheckedValueKind::WidthBoundArithmetic -> operator()
-        _ -> return 0
+        _ -> capacity()
+    }
+    machine capacity() {
+        transition self.value_kinds[other] {
+            OmegaCheckedValueKind::ExactSubtraction -> difference(self.parser.binary_expressions[self.value_payloads[other]])
+            _ -> return 0
+        }
+    }
+    machine difference(row: OmegaBinaryExpressionSyntax) {
+        return (self.literal_below_ceiling(row.left, maximum, 0, strict) == 1) &&
+            (self.same_sum_places(left, right, subject, row.right) == 1);
     }
     machine operator() {
         let sum: OmegaBinaryExpressionSyntax = self.parser.binary_expressions[self.parser.expressions[subject].payload0];
@@ -79,8 +101,7 @@ machine OmegaScalarCompiler::guard_sum_ceiling(@mutable self, left: i32, right: 
     }
     machine operands(sum: OmegaBinaryExpressionSyntax) {
         return (self.literal_below_ceiling(other, maximum, 0, strict) == 1) &&
-            (((self.same_scalar_place(sum.left, left) == 1) && (self.same_scalar_place(sum.right, right) == 1)) ||
-             ((self.same_scalar_place(sum.left, right) == 1) && (self.same_scalar_place(sum.right, left) == 1)));
+            (self.same_sum_places(left, right, sum.left, sum.right) == 1);
     }
 }
 
