@@ -185,6 +185,9 @@ data OmegaScalarCompiler {
     // Resolved callee machine index for each admitted non-terminal call
     // statement, indexed by the statement's arena position.
     call_targets: [i32; 16384];
+    // Both branch labels belong to the test statement in this unit.
+    match_alternatives: [i32; 16384];
+    match_joins: [i32; 16384];
     // Each value retains its named realization and its operand/row handle.
     // Parameters, locals, pending arguments and expression scratch own
     // disjoint regions. Source integers never manufacture reference authority.
@@ -1254,7 +1257,21 @@ machine OmegaScalarCompiler::value_cell(
         let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
         let row: OmegaStatementSyntax = self.parser.statements[body.first_statement + offset];
         transition row.kind {
-            OmegaStatementKind::LocalData -> local_name(offset, row.item_index)
+            OmegaStatementKind::LocalData -> local_scope(offset, row.item_index)
+            _ -> local(offset + 1)
+        }
+    }
+    machine local_scope(offset: i32, local_index: i32) {
+        let arm: i32 = self.parser.local_data_statements[local_index].arm_scope;
+        transition arm < 0 {
+            true -> local_name(offset, local_index)
+            _ -> arm_local_scope(offset, local_index, arm)
+        }
+    }
+    machine arm_local_scope(offset: i32, local_index: i32, arm: i32) {
+        let first: i32 = self.parser.machine_states[self.local_state_row(state_index)].first_statement;
+        transition first + before < self.parser.arm_scope_ends[arm] {
+            true -> local_name(offset, local_index)
             _ -> local(offset + 1)
         }
     }
@@ -4684,6 +4701,10 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
             self.parser.machine_states[self.local_state_row(state_index)].first_statement +
             statement_offset;
         transition self.parser.statements[statement].kind {
+            OmegaStatementKind::MatchTest ->
+                check_match_test(index, state_index, statement_offset, self.parser.statements[statement].item_index)
+            OmegaStatementKind::MatchOtherwise -> next_statement(index, state_index, statement_offset + 1)
+            OmegaStatementKind::MatchEnd -> next_statement(index, state_index, statement_offset + 1)
             OmegaStatementKind::Call -> check_call(index, state_index, statement)
             OmegaStatementKind::CrashTrap -> check_crash(index, state_index, statement_offset,
                 self.parser.statements[statement].item_index)
@@ -4698,6 +4719,13 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
                 check_local(index, state_index, statement_offset,
                     self.parser.local_data_statements[self.parser.statements[statement].item_index])
             _ -> internal()
+        }
+    }
+
+    machine check_match_test(index: i32, state_index: i32, offset: i32, subject: i32) {
+        transition self.check_value(source, index, state_index, offset, subject, 1) {
+            1 -> next_statement(index, state_index, offset + 1)
+            _ -> return
         }
     }
 
@@ -5811,9 +5839,12 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     // their single selected target emits once at the terminal.
     machine emit_nonterminal(index: i32, state_index: i32,
         statement_offset: i32) {
-        transition self.parser.statements[
-            self.parser.machine_states[self.local_state_row(state_index)].first_statement +
-            statement_offset].kind {
+        let statement: i32 = self.parser.machine_states[self.local_state_row(state_index)].first_statement + statement_offset;
+        let row: OmegaStatementSyntax = self.parser.statements[statement];
+        transition row.kind {
+            OmegaStatementKind::MatchTest -> emit_match_test(index, state_index, statement_offset, statement, row.item_index)
+            OmegaStatementKind::MatchOtherwise -> emit_match_otherwise(index, state_index, statement_offset, row.item_index)
+            OmegaStatementKind::MatchEnd -> emit_match_end(index, state_index, statement_offset, row.item_index)
             OmegaStatementKind::Call ->
                 emit_call_statement(index, state_index, statement_offset)
             OmegaStatementKind::Transition ->
@@ -5823,6 +5854,30 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
             OmegaStatementKind::Assignment ->
                 emit_assignment_statement(index, state_index, statement_offset)
             _ -> internal()
+        }
+    }
+
+    machine emit_match_test(index: i32, state_index: i32, offset: i32, test: i32, subject: i32) {
+        self.match_alternatives[test] = self.tape.new_label();
+        self.match_joins[test] = self.tape.new_label();
+        transition (self.match_alternatives[test] >= 0) && (self.match_joins[test] >= 0) &&
+            (self.emit_value(subject) == 1) &&
+            (self.tape.emit_rx_label(13, 0, self.match_alternatives[test]) == 1) {
+            true -> emit_statements(index, state_index, offset + 1)
+            _ -> emission_failure()
+        }
+    }
+    machine emit_match_otherwise(index: i32, state_index: i32, offset: i32, test: i32) {
+        transition (self.tape.emit_jump_label(12, self.match_joins[test]) == 1) &&
+            (self.tape.define_label(self.match_alternatives[test]) == 1) {
+            true -> emit_statements(index, state_index, offset + 1)
+            _ -> emission_failure()
+        }
+    }
+    machine emit_match_end(index: i32, state_index: i32, offset: i32, test: i32) {
+        transition self.tape.define_label(self.match_joins[test]) {
+            1 -> emit_statements(index, state_index, offset + 1)
+            _ -> emission_failure()
         }
     }
 
