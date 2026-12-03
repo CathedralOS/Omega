@@ -15,7 +15,7 @@ can authenticate without access to the source tree. Retained evaluated constants
 | [Source semantics](src/source_semantics/) | Binding, access, carry and domain contracts, along with authored cast and operator spellings. |
 | [Layout](src/layout/) | The LayoutStorage constructor and source spellings for data layout queries. |
 | [Inline assembly](src/inline_assembly/inline_assembly.rs) | Authored assembly declarations and operand constraints. |
-| [Descriptor tables](src/descriptor_tables.rs), [static interrupts](src/static_interrupts.rs), [native calls](src/native_call.rs) | Segment register and interrupt operations, native register identities and integer result banks. |
+| [Descriptor tables](src/native/descriptor_tables.rs), [static interrupts](src/native/static_interrupts.rs), [native calls](src/native/native_call.rs) | Segment register and interrupt operations, native register identities and integer result banks. |
 
 These functions neither compile a program nor grant a checking verdict. Source
 settlement and independent checkers consume the same declarations and laws.

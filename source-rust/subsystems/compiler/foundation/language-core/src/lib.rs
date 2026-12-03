@@ -31,13 +31,17 @@ pub mod data_layout_queries;
 #[path = "layout/layout_storage.rs"]
 pub mod layout_storage;
 
+#[path = "native/descriptor_tables.rs"]
 pub mod descriptor_tables;
 #[path = "inline_assembly/inline_assembly.rs"]
 pub mod inline_assembly;
+#[path = "native/native_call.rs"]
 pub mod native_call;
+#[path = "native/static_interrupts.rs"]
 pub mod static_interrupts;
 
 /// Imports and generated sources use the same package-relative filenames.
+#[path = "source_semantics/logical_filename.rs"]
 pub mod logical_filename;
 
 #[path = "source_semantics/cast_form.rs"]

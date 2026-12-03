@@ -5,20 +5,17 @@ erased proof-only terms (`proof_terms`), and dense `ValueId` remapping
 (`value_ids`).
 */
 
+#[path = "expression_clone/expression_clone.rs"]
 mod expression_clone;
 mod expression_ops;
-#[path = "proposition/float_integer_conversions/float_integer_conversions.rs"]
-pub(crate) mod float_integer_conversions;
-#[path = "proposition/float_meaning_clauses/float_meaning_clauses.rs"]
-pub(crate) mod float_meaning_clauses;
-#[path = "proposition/integer_types/integer_types.rs"]
+#[path = "integer_types/integer_types.rs"]
 mod integer_types;
 mod proof_terms;
-#[path = "proposition/propositions/propositions.rs"]
+#[path = "propositions/propositions.rs"]
 mod propositions;
-#[path = "proposition/scalar_terms/scalar_terms.rs"]
+#[path = "scalar_terms/scalar_terms.rs"]
 mod scalar_terms;
-#[path = "proposition/value_ids/value_ids.rs"]
+#[path = "value_ids/value_ids.rs"]
 mod value_ids;
 
 pub use integer_types::{

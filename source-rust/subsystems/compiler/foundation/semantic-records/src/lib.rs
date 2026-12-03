@@ -8,11 +8,14 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "authority/behavior_policy/behavior_policy.rs"]
 mod behavior_policy;
+#[path = "authority/terminal_authority/terminal_authority.rs"]
 mod terminal_authority;
 pub use behavior_policy::{CrashCause, TerminalAuthorityClass};
 pub use terminal_authority::{PortableFilesystemAuthorityFacet, TerminalAuthorityDisposition};
 
+#[path = "boundary/boundary.rs"]
 mod boundary;
 pub use boundary::callback_identities::{
     BoundaryNativeParameterOrigin, CallbackRequirementId, NativeParameterId, StaticMachineBinderId,
@@ -27,23 +30,25 @@ pub use boundary::program_entry::{
     ProgramEntrySourceContract, ProgramStorageEntryRootRole,
 };
 
+#[path = "proposition/byte_predicates/byte_predicates.rs"]
 pub mod byte_predicates;
 pub use byte_predicates::{ByteSequencePredicate, ByteSequencePredicateSet};
 
+#[path = "proposition/clause_identity.rs"]
 mod clause_identity;
 #[path = "declaration_contracts/declaration_contracts.rs"]
 mod declaration_contracts;
+#[path = "source/declaration_descriptions.rs"]
 mod declaration_descriptions;
 #[path = "declaration_contracts/dependency_reach.rs"]
 pub mod dependency_reach;
+#[path = "declaration_contracts/synchronous_invocation.rs"]
+mod synchronous_invocation;
 pub use clause_identity::{
     ClauseCarrier, ClauseDeclaration, ClauseIdentity, ClauseOperand, ClauseValue,
 };
 pub use declaration_contracts::callable::{
     CallableCrashPolicy, CallableShapeMismatch, TargetMachineCallable, Termination,
-};
-pub use declaration_contracts::synchronous_invocation::{
-    InvocationPathSegment, SynchronousInvocation, display_invocation_path,
 };
 pub use declaration_contracts::{
     BlockingInterface, BlockingPlan, BlockingSummary, ExternalBindingId, ExternalBindingIdentity,
@@ -55,13 +60,21 @@ pub use declaration_contracts::{
 pub use declaration_descriptions::{
     FieldInfoDescription, FunctionFieldBinding, ParameterDescription,
 };
+pub use synchronous_invocation::{
+    InvocationPathSegment, SynchronousInvocation, display_invocation_path,
+};
 
+#[path = "source/compiler_evaluation.rs"]
 pub mod compiler_evaluation;
+#[path = "source/source_review.rs"]
 mod source_review;
+#[path = "source/source_selections/source_selections.rs"]
 pub mod source_selections;
 pub use source_review::{IntegerBinaryKind, SemanticDependencyKind};
 
+#[path = "identity/identity.rs"]
 mod identity;
+#[path = "identity/provider_identity.rs"]
 pub mod provider_identity;
 pub use identity::{
     AdmissionSiteId, BlockId, BoundaryCompletion, BoundaryMachineId, BoundaryRequirementKind,
@@ -76,12 +89,17 @@ pub use identity::{
     SuspensionCrossingId, ValueId, WorkScheduleIdentity,
 };
 
+#[path = "proposition/float_integer_conversions/float_integer_conversions.rs"]
+mod float_integer_conversions;
+#[path = "proposition/float_meaning_clauses/float_meaning_clauses.rs"]
+mod float_meaning_clauses;
+#[path = "proposition/proposition.rs"]
 mod proposition;
-pub use proposition::float_integer_conversions::{
+pub use float_integer_conversions::{
     FloatIntegerConversion, FloatIntegerConversionError, fixed_integer_type,
     float_integer_failure_condition, float_integer_preconditions,
 };
-pub use proposition::float_meaning_clauses::{
+pub use float_meaning_clauses::{
     FloatMeaningClauseOperand, FloatMeaningClauseValue, FloatMeaningSlot,
 };
 pub use proposition::{
@@ -93,22 +111,29 @@ pub use proposition::{
     StructuralCaseSubject, WidthParameter,
 };
 
+#[path = "scalars/closed_integers/closed_integers.rs"]
+mod closed_integers;
 #[path = "scalars/identity_encoding.rs"]
 pub mod identity_encoding;
+#[path = "scalars/scalar_condition_role.rs"]
+mod scalar_condition_role;
+#[path = "scalars/scalars.rs"]
 mod scalars;
+pub use closed_integers::{ClosedIntegerType, ClosedScalarType, IntegerWidthClosureError};
+pub use scalar_condition_role::ScalarConditionRole;
 pub use scalars::address_model::ScalarAddressModel;
 pub use scalars::bounded_integer_type::BoundedIntegerType;
-pub use scalars::closed_integers::{ClosedIntegerType, ClosedScalarType, IntegerWidthClosureError};
 pub use scalars::ieee_float_comparison_operation::IeeeFloatComparisonOperation;
 pub use scalars::packed_operations::{
     PackedFloatBinaryOperation, PackedFloatTernaryOperation, PackedIntegerBinaryOperation,
     PackedIntegerUnaryOperation,
 };
 pub use scalars::qualified_scalar_type::QualifiedScalarType;
-pub use scalars::scalar_condition_role::ScalarConditionRole;
 pub use scalars::scalar_refinement::{ScalarRefinement, ScalarRefinementError};
 
+#[path = "storage/storage.rs"]
 mod storage;
+#[path = "proposition/structural_path_encoding.rs"]
 pub mod structural_path_encoding;
 pub use storage::atomic_cell::AtomicCellType;
 pub use storage::authored_storage::{

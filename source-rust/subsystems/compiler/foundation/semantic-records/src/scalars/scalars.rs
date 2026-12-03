@@ -1,12 +1,11 @@
 pub(crate) mod address_model;
+#[path = "bounded_integer_type/bounded_integer_type.rs"]
 pub(crate) mod bounded_integer_type;
-#[path = "scalars/closed_integers/closed_integers.rs"]
-pub(crate) mod closed_integers;
 pub(crate) mod packed_operations;
-pub(crate) mod scalar_condition_role;
 
 pub(crate) mod ieee_float_comparison_operation;
 
 pub(crate) mod qualified_scalar_type;
 
+#[path = "scalar_refinement/scalar_refinement.rs"]
 pub(crate) mod scalar_refinement;

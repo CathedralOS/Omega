@@ -9,8 +9,10 @@ pub mod callable_contract;
 
 pub mod contract_result;
 
+#[path = "place_root/place_root.rs"]
 pub mod place_root;
 
+#[path = "receiver_binding/receiver_binding.rs"]
 pub mod receiver_binding;
 
 /// A decomposition reads either ordinary fields or the case-only component

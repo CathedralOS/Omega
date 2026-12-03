@@ -10,6 +10,7 @@ pub(crate) mod atomic_cell;
 
 pub(crate) mod authored_storage;
 
+#[path = "content/content.rs"]
 pub(crate) mod content;
 
 pub(crate) mod reference_origins;
