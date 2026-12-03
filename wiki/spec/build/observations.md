@@ -61,7 +61,8 @@ paths and exact contents. The next compilation reads that snapshot even if
 the writer subsequently changes a disk file. A required artifact or host
 export with the same filename has its own publication contract.
 
-Scoped grants and deterministic resource accounts alone do not exclude hostile
-same-user processes racing disk-backed storage. Enforce the input/output isolation
-contract or require an explicit adequate executor isolation premise. Neither a
-lock nor a retained observation substitutes for that enforcement.
+The executor enforces the granted input and output views for each Build, its
+helpers, and any subprocess it launches. Disk-backed views must keep their
+accesses within the grant throughout execution. The compiler reads the retained
+output bytes. A deployment that needs protection from unrelated processes
+with the invoking user's filesystem authority supplies that isolation on the host.

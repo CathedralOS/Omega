@@ -314,7 +314,10 @@ Named decision: `blake3-structural-commitments`, ratified 2026-12-03.
 2. **Structural and content commitments (256-bit BLAKE3):** Omega-owned
    content, package-key, request-subject, calling-plan, physical-contract,
    lockfile, and internal compiler commitments use domain-separated 256-bit
-   BLAKE3. Collision resistance matters when an untrusted dependency supplies
+   BLAKE3. Stages passing the same immutable object may use its existing
+   identity directly. Exact structural comparison also suffices when both
+   values are available and the contract calls only for equality.
+   Collision resistance matters when an untrusted dependency supplies
    bytes that the compiler compares against another package's commitment.
 3. **External file formats:** Use the hashes their platforms require (such as
    SHA-256 for macOS Mach-O `LC_CODE_SIGNATURE` and Git object IDs under

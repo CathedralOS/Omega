@@ -279,8 +279,11 @@ BLAKE3("omega.ocreq.subject.blake3.v1\0" || exact subject-section bytes)
 ```
 
 Validate outer framing and subject canonicality before checking this binding.
-It remains mandatory when the two sections share a frame, and does not replace
-local package-key checks. Hashing a reconstructed object is not equivalent.
+The V1 reader recomputes the digest over the received subject bytes and rejects
+an invocation paired with a different subject, even within one frame. This
+checks that the sections agree. A sender can construct both, so agreement
+alone establishes neither who sent the request nor permission to execute it.
+Package-key validation still applies.
 
 ## Outcomes
 
