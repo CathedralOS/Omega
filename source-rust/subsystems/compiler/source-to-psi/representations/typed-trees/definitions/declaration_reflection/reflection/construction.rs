@@ -192,6 +192,7 @@ impl DescriptionAuthor<'_> {
             .map(|reference| {
                 let data = typed
                     .data_application_definition(reference)
+                    .or_else(|| typed.closed_data_definition(reference))
                     .ok_or("a Product member query lost its prepared owner application")?;
                 Ok((
                     reference,
