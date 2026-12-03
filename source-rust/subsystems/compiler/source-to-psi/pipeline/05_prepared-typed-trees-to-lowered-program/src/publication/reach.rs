@@ -40,6 +40,9 @@ struct ServiceSource {
 pub(crate) struct ServiceMap {
     declarations: Vec<ServiceSource>,
     bindings: Vec<(ServiceReachId, ServiceId)>,
+    /// Source services a generic machine read at a call's type arguments
+    /// resolves at those arguments, keyed by that machine.
+    applied: Vec<(MachineId, ServiceReachId, ServiceId)>,
 }
 impl ServiceMap {
     pub(crate) fn prepare(
@@ -53,6 +56,7 @@ impl ServiceMap {
             ),
         >,
         bindings: Vec<(ServiceReachId, ServiceId)>,
+        applied: Vec<(MachineId, ServiceReachId, ServiceId)>,
         catalog: crate::source_state::service_declarations::ServiceCatalog<'_>,
     ) -> Checked<Self> {
         let mut identities = Vec::with_capacity(registry.len());
@@ -116,7 +120,11 @@ impl ServiceMap {
                 },
             )
             .collect();
-        for (_, id) in &bindings {
+        for id in bindings
+            .iter()
+            .map(|(_, id)| id)
+            .chain(applied.iter().map(|(_, _, id)| id))
+        {
             if registry.get(*id).is_none() {
                 return Err(unavailable(
                     context,
@@ -127,12 +135,20 @@ impl ServiceMap {
         Ok(Self {
             declarations,
             bindings,
+            applied,
         })
     }
     pub(crate) fn service(&self, context: MachineId, source: ServiceReachId) -> Checked<ServiceId> {
-        self.bindings
+        self.applied
             .iter()
-            .find_map(|(known, id)| (*known == source).then_some(*id))
+            .find_map(|(machine, known, id)| {
+                (*machine == context && *known == source).then_some(*id)
+            })
+            .or_else(|| {
+                self.bindings
+                    .iter()
+                    .find_map(|(known, id)| (*known == source).then_some(*id))
+            })
             .ok_or_else(|| {
                 unavailable(context, "service is outside the retained canonical closure")
             })
@@ -790,6 +806,7 @@ mod tests {
             &typed,
             MachineId::new(1).unwrap(),
             &registry,
+            Vec::new(),
             Vec::new(),
             catalog.bind(context).unwrap(),
         )
