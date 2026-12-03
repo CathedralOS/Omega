@@ -476,6 +476,7 @@ public AltBoth satisfies Two { Two::wide = wide_impl; Two::narrow = narrow_impl;
     let typed_trees = fixture.source.trees();
     let mut coordinates: Vec<_> = typed_trees
         .machine_token_bindings()
+        .iter()
         .filter(|operator| operator.is_boundary)
         .map(|operator| {
             let coordinate = typed_trees.boundary_operator_requirement_callable_identity(operator);
