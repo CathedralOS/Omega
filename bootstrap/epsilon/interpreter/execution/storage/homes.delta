@@ -80,8 +80,9 @@
         ((SomeEpsilonRuntimeValue previous)
           (match (epsilon_runtime_replace_path previous path value
             NoEpsilonRuntimeParents)
-            (NoEpsilonRuntimeValue EpsilonRuntimeStoreInternal)
-            ((SomeEpsilonRuntimeValue updated)
+            (EpsilonRuntimePathInvalid EpsilonRuntimeStoreInternal)
+            (EpsilonRuntimePathUnchanged (EpsilonRuntimeStoreUpdated store))
+            ((EpsilonRuntimePathChanged updated)
               (EpsilonRuntimeStoreUpdated
                 (EpsilonRuntimeStoreState nextIdentifier
                   (epsilon_runtime_replace_root identifier updated roots

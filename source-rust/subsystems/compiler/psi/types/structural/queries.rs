@@ -269,32 +269,71 @@ pub fn structural_case_initializer_path(
     field_ordinal: usize,
     field: StructuralFieldId,
 ) -> Option<Vec<crate::StructuralPathSegment>> {
-    let (common, cases) = match shape {
-        StructuralTypeShape::Sum { cases } => (&[][..], cases),
-        StructuralTypeShape::Mixed { fields, cases } => (fields.as_slice(), cases),
-        _ => return None,
+    structural_initializer_path(shape, Some(selected_case), field_ordinal, field)
+}
+
+pub fn structural_initializer_declarations(
+    shape: &StructuralTypeShape,
+    selected_case: Option<StructuralCaseId>,
+) -> Option<impl Iterator<Item = (Option<StructuralCaseId>, &StructuralFieldDeclaration)>> {
+    let fields = shape.direct_fields().unwrap_or_default();
+    let payload = match selected_case {
+        Some(case) => find_structural_case(shape.sum_cases()?, case)?
+            .fields
+            .as_slice(),
+        None if matches!(shape, StructuralTypeShape::Record { .. }) => &[],
+        None => return None,
     };
-    let selected = find_structural_case(cases, selected_case)?;
-    let (declaration, is_payload) = common
-        .iter()
-        .map(|declaration| (declaration, false))
-        .chain(
-            selected
-                .fields
-                .iter()
-                .map(|declaration| (declaration, true)),
-        )
-        .filter(|(declaration, _)| !declaration.relevance.is_erased())
-        .nth(field_ordinal)?;
+    Some(
+        fields
+            .iter()
+            .map(|field| (None, field))
+            .chain(payload.iter().map(move |field| (selected_case, field)))
+            .filter(|(_, field)| !field.relevance.is_erased()),
+    )
+}
+
+pub fn structural_initializer_path(
+    shape: &StructuralTypeShape,
+    selected_case: Option<StructuralCaseId>,
+    ordinal: usize,
+    field: StructuralFieldId,
+) -> Option<Vec<crate::StructuralPathSegment>> {
+    let (case, declaration) =
+        structural_initializer_declarations(shape, selected_case)?.nth(ordinal)?;
     if declaration.id != field {
         return None;
     }
-    let mut path = Vec::new();
-    if is_payload {
-        path.push(crate::StructuralPathSegment::Case(selected_case));
-    }
+    let mut path = Vec::with_capacity(1 + usize::from(case.is_some()));
+    path.extend(case.map(crate::StructuralPathSegment::Case));
     path.push(crate::StructuralPathSegment::Field(declaration.identity));
     Some(path)
+}
+
+/// A declared domain on a vacant member constrains its first store. The
+/// constructor has no operand that could supply membership on that path.
+pub fn uninitialized_constructor_member(
+    shape: &StructuralTypeShape,
+    selected_case: Option<StructuralCaseId>,
+    fields: &[crate::RecordFieldInitializer],
+    path: &[crate::StructuralPathSegment],
+) -> bool {
+    use crate::StructuralPathSegment::{Case, Field};
+    let (case, member) = match path {
+        [Field(member), ..] => (None, member),
+        [Case(case), Field(member), ..] if Some(*case) == selected_case => (Some(*case), member),
+        _ => return false,
+    };
+    structural_initializer_declarations(shape, selected_case).is_some_and(|declarations| {
+        declarations
+            .zip(fields)
+            .any(|((namespace, declaration), initializer)| {
+                namespace == case
+                    && declaration.identity == *member
+                    && declaration.id == initializer.field
+                    && initializer.value == crate::RecordFieldValue::Uninitialized
+            })
+    })
 }
 
 pub fn structural_case_position(

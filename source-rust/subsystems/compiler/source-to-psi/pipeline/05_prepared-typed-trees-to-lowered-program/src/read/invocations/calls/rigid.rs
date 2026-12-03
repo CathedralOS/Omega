@@ -309,26 +309,26 @@ impl<'t> Program<'t> {
                 .record_parameter(*receiver)
                 .map(|binding| binding.account.owner)
         {
-            let mut seen = Vec::new();
             let mut operands = Vec::new();
-            for binding in &self.const_scope {
-                if self.typed.symbols.get(binding.symbol).parent == view_owner
-                    && !seen.contains(&binding.symbol)
-                {
-                    seen.push(binding.symbol);
-                    let slot = slots
-                        .iter()
-                        .position(|slot| slot.symbol == binding.symbol)
-                        .ok_or_else(|| {
-                            unserved("const record call lost its enclosing const slot")
-                        })?;
-                    operands.push(Expression {
-                        call_context: None,
-                        kind: ExpressionKind::Slot(slot),
-                        result: Some(ValueType::plain(binding.scalar_type)),
-                        source,
-                    });
+            for parameter in self.typed.declaration_type_parameters(view_owner) {
+                let (crate::source_state::data::TypeParameterKind::Const { .. }
+                | crate::source_state::data::TypeParameterKind::Value { .. }) = parameter.kind
+                else {
+                    continue;
+                };
+                if self.record_parameter(parameter.symbol).is_some() {
+                    continue;
                 }
+                let slot = slots
+                    .iter()
+                    .position(|slot| slot.symbol == parameter.symbol)
+                    .ok_or_else(|| unserved("const record call lost its enclosing const slot"))?;
+                operands.push(Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Slot(slot),
+                    result: Some(slots[slot].value_type),
+                    source,
+                });
             }
             operands
         } else {

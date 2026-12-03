@@ -78,9 +78,12 @@ impl<Source> PostHomeCustodyReceipt<Source> {
     });
 }
 
+#[path = "assignment/baseline/baseline.rs"]
 pub(crate) mod baseline;
 pub(super) use crate::allocation::home_assignment;
+#[path = "assignment/post_allocation_manifest/post_allocation_manifest.rs"]
 pub(crate) mod post_allocation_manifest;
 pub(crate) mod recovery;
+#[path = "assignment/runtime_spill/runtime_spill.rs"]
 pub(crate) mod runtime_spill;
 pub(crate) mod same_home;

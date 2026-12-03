@@ -324,6 +324,8 @@ data OmegaDomainSyntax {
 // Each boundary requirement belongs to exactly one trait. Its parameter,
 // predicate, type and clause handles use the ordinary signature arenas.
 data OmegaBoundaryTraitSyntax {
+    first_parent: i32;
+    parent_count: i32;
     name: OmegaRelativeSpan;
     boundary_keyword: OmegaRelativeSpan;
     first_requirement: i32;
@@ -336,6 +338,8 @@ data OmegaBoundaryTraitSyntax {
 // An ordinary trait never enters the boundary-service directory. Its signatures
 // share the parser's requirement arena and retain their source-owned range.
 data OmegaTraitSyntax {
+    first_parent: i32;
+    parent_count: i32;
     name: OmegaRelativeSpan;
     first_static_parameter: i32;
     static_parameter_count: i32;
@@ -349,13 +353,35 @@ data OmegaTraitSyntax {
 
 // A typed static parameter owns its declared type. Later checking determines
 // whether that type describes a value, callable, or implementation.
-data OmegaTraitStaticParameterSyntax {
+data OmegaStaticParameterOwner {
+    case Trait;
+    case Machine;
+}
+
+data OmegaStaticParameterSyntax {
     name: OmegaRelativeSpan;
     type_reference: i32;
 }
 
-// Inline provider members use ordinary machine syntax under the exact
-// declaring implementation. They never enter the free machine namespace.
+// A parent application belongs to its declaring trait. An exact file-qualified
+// name and each named argument retain their complete source spans.
+data OmegaTraitParentSyntax {
+    name: OmegaRelativeSpan;
+    first_argument: i32;
+    argument_count: i32;
+}
+
+// Every binding owns one member name in the parser path table. Inline bodies
+// keep their declaration identity. A selection names an existing realization.
+data OmegaImplementationBinding {
+    slot: i32;
+    realization: OmegaMemberRealization;
+}
+data OmegaMemberRealization {
+    case Inline(machine_index: i32);
+    case Selected(owner: OmegaRelativeSpan, target: OmegaRelativeSpan);
+}
+
 data OmegaImplementationSyntax {
     name: OmegaRelativeSpan;
     trait_name: OmegaRelativeSpan;
@@ -366,8 +392,16 @@ data OmegaImplementationSyntax {
     end: i32;
 }
 
+data OmegaLifetimeListOwner {
+    case DataDeclaration;
+    case BoundaryRequirement;
+    case TypeApplication;
+}
+
 data OmegaBoundaryRequirementSyntax {
     name: OmegaRelativeSpan;
+    first_lifetime: i32;
+    lifetime_count: i32;
     first_parameter: i32;
     parameter_count: i32;
     first_predicate: i32;
@@ -383,6 +417,7 @@ data OmegaBoundaryRequirementSyntax {
 data OmegaDataMultiplicity {
     case Affine;
     case Unrestricted;
+    case Linear;
 }
 
 data OmegaDataMemberKind {
@@ -398,7 +433,7 @@ data OmegaTypeConsumer {
     case LocalData;
     case Cast;
     case DomainCarrier;
-    case TraitStaticParameter;
+    case StaticParameter;
     case ConstValue;
 }
 
@@ -492,6 +527,7 @@ data OmegaDataSyntax {
     first_case: i32;
     case_count: i32;
     multiplicity: OmegaDataMultiplicity;
+    is_opaque: i32;
     is_public: i32;
     start: i32;
     end: i32;
@@ -505,7 +541,13 @@ data OmegaRequirementOwner {
     case Domain;
 }
 
+data OmegaPredicateDirection {
+    case Entry;
+    case Exit;
+}
+
 data OmegaRequirementSyntax {
+    direction: OmegaPredicateDirection;
     expression: i32;
     start: i32;
     end: i32;
@@ -522,14 +564,13 @@ data OmegaMachineParameterSyntax {
     type_reference: i32;
     is_const: i32;
     is_mutable: i32;
-    is_self: i32;
 }
 
 data OmegaMachineClauseKind {
     case Satisfies;
     case Reaches;
-    case CrashesTrap;
-    case CrashesNone;
+    case MayCrash;
+    case MustCrash;
     case Blocks;
     case BlocksFalse;
     case Terminates;
@@ -546,8 +587,8 @@ data OmegaExternalBindingKind {
 // and retains each authored component separately. Reaches owns one or more
 // source-ordered service identifiers. Invokes owns one synchronous-entry name
 // per authored row. An unguarded crash clause owns its
-// single cause or none spelling. Terminates owns one path-shaped
-// subject in first_member/member_count and one qualified ranking-view path in
+// single Trap or Abort cause. Terminates owns one path-shaped
+// subject in first_member/member_count and an optional ranking-view path in
 // first_view_member/view_member_count; it is a private witness, not the bare
 // public termination guarantee. EventualTermination retains that bare keyword
 // on a bodyless boundary requirement. All forms reuse the path-member arena and
@@ -576,10 +617,16 @@ data OmegaStatementKind {
     case Expression;
     case LocalData;
     case CrashTrap;
+    // Test owns a Boolean expression. Otherwise and End refer to its statement.
+    case UnitExpression;
+    case MatchTest;
+    case MatchOtherwise;
+    case MatchEnd;
+    case Discard;
 }
 
 // Call, Assignment, Transition, and LocalData select their dedicated row with
-// item_index. Expression selects the shared expression arena directly.
+// item_index. Expression and Discard select the shared expression arena directly.
 // A payload-free CrashTrap records the crash keyword coordinate there.
 data OmegaStatementSyntax {
     kind: OmegaStatementKind;
@@ -659,6 +706,7 @@ data OmegaAssignmentStatementSyntax {
 }
 
 data OmegaLocalDataStatementSyntax {
+    arm_scope: i32;
     name: OmegaRelativeSpan;
     type_reference: i32;
     has_initial_value: i32;
@@ -744,6 +792,9 @@ data OmegaExpressionKind {
     case Borrow;
     case Projection;
     case ArrayLiteral;
+    // The checked packed instruction names its input places and exact mnemonic span.
+    case PackedByteEquality;
+    case PackedByteMovemask;
     case Match;
 }
 
@@ -839,6 +890,31 @@ data OmegaExpressionConsumer {
     case TransitionResult;
 }
 
+// Arms are linked because nested matches may allocate rows between siblings.
+// Match.payload2 holds the integer scrutinee or -1 for Boolean predicates.
+// condition denotes a literal in the first form and a predicate in the second.
+data OmegaValueMatchArm {
+    condition: i32;
+    value: i32;
+    next_arm: i32;
+}
+
+// Each unfinished match owns its subject and arms until its closing brace.
+data OmegaMatchExpressionFrame {
+    consumer: OmegaExpressionConsumer;
+    enclosing_has_subject: i32;
+    start: i32;
+    subject: i32;
+    guarded: i32;
+    integer_subject: i32;
+    first_arm: i32;
+    last_arm: i32;
+    reading_false_arm: i32;
+    at_statement_start: i32;
+    block_test: i32;
+    enclosing_arm: i32;
+}
+
 // Every postfix index suspends its surrounding expression while its selector
 // uses the ordinary operand grammar. These metadata frames preserve enclosing
 // bracket/range builders; the shared expression frames preserve operators,
@@ -905,12 +981,15 @@ data OmegaExpressionSyntax {
 }
 
 data OmegaMachineStateSyntax {
+    first_header_clause: i32;
+    header_clause_count: i32;
     // An explicit nested ceiling is independent of the enclosing machine.
     block_bound: i32;
-    // 0 = omitted, 1 = crashes none, 2 = crashes Trap.
-    crash_bound: i32;
+    may_diverge: i32;
     name_kind: OmegaMachineStateNameKind;
     name: OmegaRelativeSpan;
+    first_static_parameter: i32;
+    static_parameter_count: i32;
     first_parameter: i32;
     parameter_count: i32;
     has_return_type: i32;
@@ -1004,6 +1083,8 @@ data OmegaParseDiagnosticCode {
     case ExpectedStructLiteralFieldEnd;
     case ExpectedStateName;
     case ExpectedStateBody;
+    case ExpectedAssemblyInstruction;
+    case ExpectedAssemblyOperand;
     case ExpectedTransitionSubject;
     case ExpectedTransitionArm;
     case ExpectedTransitionArrow;
@@ -1039,6 +1120,8 @@ data OmegaParseDiagnosticCode {
     case RetiredModuleHeader;
     case ExpectedTraitName;
     case ExpectedTraitBody;
+    case ExpectedTraitParent;
+    case ExpectedParentArgument;
     case ExpectedTraitMemberOrEnd;
     case ExpectedTraitRequirementEnd;
     case ExpectedDomainCarrier;
@@ -1049,11 +1132,11 @@ data OmegaParseDiagnosticCode {
     case RetiredDomainSubject;
     case ExpectedLifetimeSeparator;
     case DuplicateLifetimeBinder;
-    case ExpectedTraitStaticParameter;
-    case ExpectedTraitStaticParameterColon;
-    case ExpectedTraitStaticParameterType;
-    case ExpectedTraitStaticParameterEnd;
-    case DuplicateTraitStaticParameter;
+    case ExpectedStaticParameter;
+    case ExpectedStaticParameterColon;
+    case ExpectedStaticParameterType;
+    case ExpectedStaticParameterEnd;
+    case DuplicateStaticParameter;
     case RetiredTraitEvidenceBinder;
     case ExpectedInvokesBinding;
     case ClauseNotAdmitted;
@@ -1167,8 +1250,10 @@ data OmegaParser {
     ordinary_traits: [OmegaTraitSyntax; 4096];
     ordinary_trait_count: i32;
     // Each retained static parameter owns at least one type node.
-    trait_static_parameters: [OmegaTraitStaticParameterSyntax; 16384];
-    trait_static_parameter_count: i32;
+    trait_parents: [OmegaTraitParentSyntax; 16384];
+    trait_parent_count: i32;
+    static_parameters: [OmegaStaticParameterSyntax; 16384];
+    static_parameter_count: i32;
     // Both trait kinds publish one distinct root, after the whole body closes.
     pending_trait: OmegaTraitSyntax;
     pending_trait_is_boundary: i32;
@@ -1177,8 +1262,12 @@ data OmegaParser {
     boundary_requirement_count: i32;
     in_trait: i32;
     implementations: [OmegaImplementationSyntax; 4096];
-    // Every owned machine consumes a state row. Inline implementation
-    // members form a contiguous range. A boundary root names one ordinal.
+    implementation_bindings: [OmegaImplementationBinding; 16384];
+    implementation_binding_count: i32;
+    pending_binding_owner: OmegaRelativeSpan;
+    pending_binding_slot: i32;
+    pending_binding_target: OmegaRelativeSpan;
+    // Every owned machine consumes a state row. A boundary root names one ordinal.
     owned_machines: [OmegaMachineSyntax; 4096];
     owned_machine_count: i32;
     boundary_machines: [i32; 4096];
@@ -1196,6 +1285,9 @@ data OmegaParser {
     machine_parameters: [OmegaMachineParameterSyntax; 16384];
     machine_clauses: [OmegaMachineClauseSyntax; 16384];
     statements: [OmegaStatementSyntax; 16384];
+    // The opener of a statement arm records the exclusive end of its local scope.
+    arm_scope_ends: [i32; 16384];
+    active_arm_scope: i32;
     call_statements: [OmegaCallStatementSyntax; 16384];
     call_expressions: [OmegaCallExpressionSyntax; 16384];
     cast_expressions: [OmegaCastExpressionSyntax; 16384];
@@ -1205,6 +1297,8 @@ data OmegaParser {
     transition_pattern_fields: [OmegaTransitionPatternFieldSyntax; 16384];
     static_machine_arguments: [OmegaStaticMachineArgumentSyntax; 16384];
     expressions: [OmegaExpressionSyntax; 16384];
+    match_arms: [OmegaValueMatchArm; 16384];
+    match_arm_count: i32;
     binary_expressions: [OmegaBinaryExpressionSyntax; 16384];
     unary_expressions: [OmegaUnaryExpressionSyntax; 16384];
     indexed_expressions: [OmegaIndexedExpressionSyntax; 16384];
@@ -1284,11 +1378,11 @@ data OmegaParser {
     item_start: i32;
     first_member: i32;
     first_data_lifetime: i32;
-    data_first_lifetime: i32;
-    data_lifetime_count: i32;
+    binder_first: i32;
+    binder_count: i32;
     type_first_lifetime: i32;
     type_lifetime_count: i32;
-    lifetime_list_is_declaration: i32;
+    lifetime_list_owner: OmegaLifetimeListOwner;
     data_name_start: i32;
     data_name_end: i32;
     data_first_member: i32;
@@ -1297,7 +1391,9 @@ data OmegaParser {
     data_first_requirement: i32;
     requirement_start: i32;
     requirement_owner: OmegaRequirementOwner;
+    predicate_direction: OmegaPredicateDirection;
     data_is_public: i32;
+    data_is_opaque: i32;
     data_multiplicity: OmegaDataMultiplicity;
     type_subject_start: i32;
     type_subject_name_start: i32;
@@ -1324,10 +1420,20 @@ data OmegaParser {
     case_first_payload_field: i32;
     machine_first_state: i32;
     machine_first_clause: i32;
+    machine_clause_end: i32;
+    state_first_header_clause: i32;
+    assembly_name: OmegaRelativeSpan;
+    assembly_operation: OmegaExpressionKind;
+    assembly_first_operand: i32;
+    assembly_first_member: i32;
+    state_first_static_parameter: i32;
+    active_static_first: i32;
+    static_list_owner: OmegaStaticParameterOwner;
     state_first_parameter: i32;
     state_first_requirement: i32;
     state_block_bound: i32;
-    state_crash_bound: i32;
+    crash_modality: OmegaMachineClauseKind;
+    state_may_diverge: i32;
     machine_parameter_has_more: i32;
     machine_path_member_count: i32;
     machine_is_public: i32;
@@ -1351,7 +1457,6 @@ data OmegaParser {
     machine_parameter_is_const: i32;
     machine_parameter_is_leading_mutable: i32;
     machine_parameter_is_mutable: i32;
-    machine_parameter_is_self: i32;
     machine_parameter_has_binding_reference: i32;
     machine_parameter_binding_access: OmegaReferenceAccess;
     type_base_kind: OmegaTypeBaseKind;
@@ -1485,11 +1590,8 @@ data OmegaParser {
     expression_pending_operator_start: i32;
     expression_pending_operator_end: i32;
     membership_domain_active: i32;
-    in_match_expr: i32;
-    match_saved_consumer: OmegaExpressionConsumer;
-    match_start: i32;
-    match_subject: i32;
-    match_true_expr: i32;
+    match_frames: [OmegaMatchExpressionFrame; 128];
+    match_depth: i32;
     // Streaming multi-unit parse mode resets syntax arenas after each
     // completed top-level declaration and accumulates totals here.
     streaming: i32;

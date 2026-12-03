@@ -968,7 +968,13 @@ impl crate::source_state::TypedTrees {
         };
         let supplied_identity = CallbackSignatureIdentity {
             signature: (supplied.symbol, entry.symbol),
-            lifetime_owner: (supplied_owner, supplied_lifetimes.len()),
+            lifetime_owner: (
+                supplied.symbol,
+                supplied
+                    .lifetime_parameters
+                    .len()
+                    .max(supplied_lifetimes.len()),
+            ),
             parameters: supplied_parameters,
             result: entry.return_type,
             binders: binders(false),

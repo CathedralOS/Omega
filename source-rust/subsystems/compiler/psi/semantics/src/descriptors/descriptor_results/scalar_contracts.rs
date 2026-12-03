@@ -45,11 +45,61 @@ pub(crate) struct TerminalPostconditions {
     pub stored: Vec<(super::DescriptorLocation, ScalarTerm)>,
 }
 
+/// Per-machine sorted lookup of scalar value types, built once lazily per
+/// `FlowAdapter` instead of collecting and linearly scanning all values on
+/// every call operation.
+pub(crate) struct MachineScalarValueTypes {
+    /// Sorted by `ValueId`; `None` marks an ambiguous duplicate ID with
+    /// differing scalar types.
+    entries: Vec<(ValueId, Option<semantic_vocabulary::ScalarType>)>,
+}
+
+impl MachineScalarValueTypes {
+    pub(crate) fn new(machine: &terminal_psi::TerminalMachine) -> Self {
+        let mut raw: Vec<(ValueId, semantic_vocabulary::ScalarType)> = machine
+            .parameters
+            .iter()
+            .chain(machine.blocks.iter().flat_map(|block| &block.parameters))
+            .chain(
+                machine
+                    .operations()
+                    .filter_map(|operation| operation.result.scalar_ref()),
+            )
+            .map(|value| (value.id, value.scalar_type))
+            .collect();
+        raw.sort_unstable_by_key(|(id, _)| *id);
+        let mut entries: Vec<(ValueId, Option<semantic_vocabulary::ScalarType>)> =
+            Vec::with_capacity(raw.len());
+        for (id, ty) in raw {
+            if let Some((last_id, last_ty)) = entries.last_mut()
+                && *last_id == id
+            {
+                if *last_ty != Some(ty) {
+                    *last_ty = None;
+                }
+            } else {
+                entries.push((id, Some(ty)));
+            }
+        }
+        Self { entries }
+    }
+
+    pub(crate) fn unique_type(&self, id: ValueId) -> Option<semantic_vocabulary::ScalarType> {
+        let index = self
+            .entries
+            .binary_search_by_key(&id, |(entry_id, _)| *entry_id)
+            .ok()?;
+        self.entries[index].1
+    }
+}
+
 pub(crate) fn terminal_postconditions(
     module: &terminal_psi::TerminalModule,
     machine: &terminal_psi::TerminalMachine,
     operation: &terminal_psi::Operation,
     scalar_expressions: &super::payload_predicates::TerminalScalarExpressions<'_>,
+    value_types: &MachineScalarValueTypes,
+    machine_slots: Option<&crate::module_analyses::MachineSlots>,
     nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
 ) -> Option<TerminalPostconditions> {
     use terminal_psi::{OperationKind, OperationResult, StructuralAccess, TerminalMachineResult};
@@ -82,12 +132,21 @@ pub(crate) fn terminal_postconditions(
         } => (*callee, &[], structural_arguments),
         _ => return None,
     };
-    let mut matching = module
-        .machines
-        .iter()
-        .filter(|machine| machine.id == callee);
-    let callee = matching.next()?;
-    if matching.next().is_some()
+    let callee = match machine_slots {
+        Some(slots) => module.machines.get(slots.slot(callee)?)?,
+        None => {
+            let mut matching = module
+                .machines
+                .iter()
+                .filter(|machine| machine.id == callee);
+            let found = matching.next()?;
+            if matching.next().is_some() {
+                return None;
+            }
+            found
+        }
+    };
+    if callee.contract.ensures.is_empty()
         || arguments.len() != callee.parameters.len()
         || structural_arguments.len() != callee.structural_parameters.len()
         || !callee.contract.erased_scalar_formals.is_empty()
@@ -95,25 +154,9 @@ pub(crate) fn terminal_postconditions(
     {
         return None;
     }
-    let types = machine
-        .parameters
-        .iter()
-        .chain(machine.blocks.iter().flat_map(|block| &block.parameters))
-        .chain(
-            machine
-                .operations()
-                .filter_map(|operation| operation.result.scalar_ref()),
-        )
-        .collect::<Vec<_>>();
-    let mut bindings = Vec::new();
+    let mut bindings = Vec::with_capacity(callee.parameters.len() + 1);
     for (formal, actual) in callee.parameters.iter().zip(arguments) {
-        if !types
-            .iter()
-            .any(|value| value.id == *actual && value.scalar_type == formal.scalar_type)
-            || types
-                .iter()
-                .any(|value| value.id == *actual && value.scalar_type != formal.scalar_type)
-        {
+        if value_types.unique_type(*actual) != Some(formal.scalar_type) {
             return None;
         }
         bindings.push((formal.id, scalar_expressions.expression(*actual)?));

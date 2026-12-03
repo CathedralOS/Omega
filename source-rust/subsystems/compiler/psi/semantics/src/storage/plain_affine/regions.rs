@@ -183,8 +183,19 @@ impl Region {
         available: bool,
         rel: &mut impl FnMut(IndexSelector, IndexSelector) -> IndexRelation,
     ) {
+        self.replace_with(path, &Self::new(available), rel);
+    }
+
+    /// Replace exactly the selected storage region. Installing a freshly
+    /// constructed aggregate carries its nested field vacancies with it.
+    pub(super) fn replace_with(
+        &mut self,
+        path: &[AffineSegment],
+        replacement: &Region,
+        rel: &mut impl FnMut(IndexSelector, IndexSelector) -> IndexRelation,
+    ) {
         let Some((head, tail)) = path.split_first() else {
-            *self = Self::new(available);
+            self.clone_from(replacement);
             return;
         };
         if let Some(query) = head.index_selector() {
@@ -201,7 +212,7 @@ impl Region {
                     let child = &mut self.children[position].1;
                     let was_unavailable = !child.whole;
                     let old_partitions = child.partition_count;
-                    child.set_with(tail, available, rel);
+                    child.replace_with(tail, replacement, rel);
                     self.partition_count =
                         self.partition_count + child.partition_count - old_partitions;
                     let now_unavailable = !child.whole;
@@ -216,8 +227,7 @@ impl Region {
                         self.children.remove(position);
                     }
                 }
-                self.whole =
-                    self.mode == Mode::Value && self.base && self.unavailable_children == 0;
+                self.refresh_availability();
                 return;
             }
         }
@@ -227,7 +237,10 @@ impl Region {
         {
             Ok(position) => position,
             Err(position) => {
-                if available == self.base {
+                if replacement.mode == Mode::Value
+                    && replacement.base == self.base
+                    && replacement.children.is_empty()
+                {
                     return;
                 }
                 self.children
@@ -239,7 +252,7 @@ impl Region {
         let child = &mut self.children[position].1;
         let was_unavailable = !child.whole;
         let old_partitions = child.partition_count;
-        child.set_with(tail, available, rel);
+        child.replace_with(tail, replacement, rel);
         self.partition_count = self.partition_count + child.partition_count - old_partitions;
         let now_unavailable = !child.whole;
         self.unavailable_children =
@@ -248,7 +261,75 @@ impl Region {
             self.unavailable_children -= usize::from(!child.whole);
             self.children.remove(position);
         }
+        self.refresh_availability();
+    }
+
+    fn refresh_availability(&mut self) {
+        if self.mode == Mode::Initializing && self.base && self.unavailable_children == 0 {
+            self.mode = Mode::Value;
+        }
         self.whole = self.mode == Mode::Value && self.base && self.unavailable_children == 0;
+    }
+
+    /// The frontier marks the aggregate that needs establishment. A field store can
+    /// fill its vacant slot without observing the aggregate. Other projections must
+    /// wait until the aggregate enclosing them is complete.
+    pub(super) fn initializing_at(&self, path: &[AffineSegment]) -> bool {
+        self.initializing_with(path, &mut static_index_relation)
+    }
+
+    pub(super) fn initializing_with(
+        &self,
+        path: &[AffineSegment],
+        rel: &mut impl FnMut(IndexSelector, IndexSelector) -> IndexRelation,
+    ) -> bool {
+        if self.whole {
+            return false;
+        }
+        if self.mode == Mode::Initializing {
+            return true;
+        }
+        match path.split_first() {
+            None => self
+                .children
+                .iter()
+                .any(|(_, child)| child.initializing_with(&[], rel)),
+            Some((head, tail)) => self.children.iter().any(|(segment, child)| {
+                (segment == head
+                    || segment
+                        .index_selector()
+                        .zip(head.index_selector())
+                        .is_some_and(|(existing, query)| {
+                            rel(query, existing) != IndexRelation::NotEqual
+                        }))
+                    && child.initializing_with(tail, rel)
+            }),
+        }
+    }
+
+    fn mark_initializing(&mut self, path: &[AffineSegment]) {
+        let mut node = self;
+        for segment in path {
+            let Ok(index) = node.children.binary_search_by_key(segment, |(key, _)| *key) else {
+                return;
+            };
+            node = &mut node.children[index].1;
+        }
+        if !node.whole {
+            node.mode = Mode::Initializing;
+        }
+    }
+
+    fn preserve_initializations(&self, prefix: &mut Vec<AffineSegment>, into: &mut Region) {
+        if self.mode == Mode::Initializing {
+            into.mark_initializing(prefix);
+        } else if !self.whole {
+            for (segment, child) in &self.children {
+                prefix.push(*segment);
+                child.preserve_initializations(prefix, into);
+                prefix.pop();
+            }
+        }
     }
 
     pub(super) fn partition(&mut self, path: &[AffineSegment]) {
@@ -279,7 +360,7 @@ impl Region {
         self.partition_count = self.partition_count + child.partition_count - old_partitions;
         self.unavailable_children =
             self.unavailable_children + usize::from(!child.whole) - usize::from(before);
-        self.whole = self.mode == Mode::Value && self.base && self.unavailable_children == 0;
+        self.refresh_availability();
     }
 
     pub(super) fn partitions(
@@ -352,6 +433,7 @@ impl Region {
         for path in vacated {
             both.set_with(&path, false, &mut static_index_relation);
         }
+        other.preserve_initializations(&mut Vec::new(), &mut both);
         both
     }
 
@@ -545,6 +627,7 @@ impl State {
             regions,
             active,
             claims: self.claims.meet(&other.claims)?,
+            residents: self.residents.meet(&other.residents)?,
         })
     }
 }
@@ -576,7 +659,7 @@ impl WindowBacking {
     pub(super) fn targets(&self) -> &[BackingPath] {
         match self {
             Self::Exact(target) => std::slice::from_ref(target),
-            Self::Resident => &[],
+            Self::Resident(_) => &[],
             Self::Alternatives(targets) => targets,
         }
     }
@@ -586,10 +669,14 @@ pub(super) fn lookup_structural_type(
     types: &[StructuralTypeDeclaration],
     id: StructuralTypeId,
 ) -> Option<&StructuralTypeDeclaration> {
-    usize::try_from(id.get())
-        .ok()
+    let raw = usize::try_from(id.get()).ok();
+    raw.and_then(|pos| pos.checked_sub(1))
         .and_then(|pos| types.get(pos))
         .filter(|declaration| declaration.id == id)
+        .or_else(|| {
+            raw.and_then(|pos| types.get(pos))
+                .filter(|declaration| declaration.id == id)
+        })
         .or_else(|| types.iter().find(|declaration| declaration.id == id))
 }
 
@@ -630,7 +717,8 @@ pub(super) fn affine_path_tip<'a>(
                         || (leaf.atomic_cell_type().is_some()
                             && field.inline_carrier.is_some()) =>
                     {
-                        crate::inline_carrier_declaration(types.iter(), field)?.id
+                        let carrier = lookup_structural_type(types, field.inline_carrier?)?;
+                        crate::inline_carrier_declaration(std::iter::once(carrier), field)?.id
                     }
                     _ => return None,
                 };
@@ -705,15 +793,21 @@ pub(super) fn canonical_affine_inline_region(
                         Position::Declared(*child)
                     }
                     leaf if leaf.atomic_cell_type().is_some() && field.inline_carrier.is_some() => {
+                        let carrier = lookup_structural_type(types, field.inline_carrier?)?;
                         Position::Declared(
-                            crate::inline_carrier_declaration(types.iter(), field)?.id,
+                            crate::inline_carrier_declaration(std::iter::once(carrier), field)?.id,
                         )
                     }
                     leaf if leaf.byte_sequence_carrier().is_some() => {
                         match leaf.byte_sequence_carrier().expect("checked above") {
                             terminal_psi::ByteSequenceCarrier::BoundedOwned { .. } => {
+                                let carrier = lookup_structural_type(types, field.inline_carrier?)?;
                                 Position::Declared(
-                                    crate::inline_carrier_declaration(types.iter(), field)?.id,
+                                    crate::inline_carrier_declaration(
+                                        std::iter::once(carrier),
+                                        field,
+                                    )?
+                                    .id,
                                 )
                             }
                             _ => Position::Terminal,

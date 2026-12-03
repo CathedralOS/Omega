@@ -323,8 +323,8 @@ impl<'t> Program<'t> {
                         | crate::source_state::data::TypeParameterKind::Value { type_reference }
                             if self
                                 .typed
-                                .primitive_type_reference(type_reference)
-                                .is_none() =>
+                                .static_record_schema(type_reference, map.symbol)
+                                .is_some() =>
                         {
                             bindings.push((parameter.symbol, reference));
                         }

@@ -6,11 +6,11 @@ This crate reads and writes the complete program, validates incoming records, co
 
 [lib.rs](src/lib.rs) exposes the public API. Start with the operation's file:
 
-- [semantic_module.rs](src/semantic_module.rs) runs canonical ordering,
+- [semantic_module.rs](src/semantic_module/semantic_module.rs) runs canonical ordering,
   representation checks, encoding, decoding and semantic identity.
-  The `*_wire` files under [codecs/](src/codecs/mod.rs) handle individual payloads; [foundation_validation.rs](src/foundation_validation.rs)
+  The `*_wire` files under [codecs/](src/codecs/mod.rs) handle individual payloads; [foundation_validation.rs](src/foundation_validation/foundation_validation.rs)
   checks representation shape and passes the complete module to the shared
-  [content verifier](../../semantics/src/structural/content_transformations.rs). [wire_fields.rs](src/codecs/wire_fields.rs) defines fields specific to complete programs.
+  [content verifier](../../semantics/src/structural/content_transformations/content_transformations.rs). [wire_fields.rs](src/codecs/wire_fields.rs) defines fields specific to complete programs.
 - [closed_types.rs](src/verification/closed_types.rs) records the closed integer types one
   complete encoding retains.
 
@@ -37,12 +37,12 @@ The other modules under [sections.rs](src/sections.rs) encode manifest, debug an
 The [shared encoding error](../declaration-encoding/src/error.rs) identifies failures from declaration fields and complete programs.
 Do not infer one section's identity from another section's current version.
 
-Current markers live with their users: semantic format in [semantic_module.rs](src/semantic_module.rs),
+Current markers live with their users: semantic format in [semantic_module.rs](src/semantic_module/semantic_module.rs),
 vocabulary in [VocabularyMarker](../../identities/program/identity.rs),
-[canonical_artifact.rs](../codec/src/canonical_artifact.rs), and manifest in
+[codec.rs](../codec/codec.rs), and manifest in
 [sections.rs](src/sections.rs). Installation section commitments are separate from
 semantic identity and grant a receiver no installation rights.
-The [module wire decoder](src/codecs/module_wire.rs) rejects incompatible markers.
+The [module wire decoder](src/codecs/module_wire/module_wire.rs) rejects incompatible markers.
 Source-lowering tests check semantic round trips without copying a changing
 wire-version number.
 
@@ -85,7 +85,7 @@ observer. A proof of equivalent execution requires additional evidence.
 The codec refuses operations and schemas whose observations it cannot describe.
 The inspection CLI writes and checks profiles on request.
 [Observation contract](../../../../../../wiki/spec/terminal-psi/observations.md) ·
-[Wire codec](src/observation_profile/mod.rs) · [CLI](../../../../../application/README.md#command-surface)
+[Profile verification](src/observation_profile/observation_profile.rs) · [CLI](../../../../../application/README.md#command-surface)
 
 ## Current-only decoding
 

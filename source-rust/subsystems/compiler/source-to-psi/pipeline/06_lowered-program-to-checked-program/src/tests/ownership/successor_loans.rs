@@ -155,6 +155,44 @@ fn an_attenuated_successor_still_conflicts_with_an_exclusive_sibling() {
 }
 
 #[test]
+fn cyclic_successors_can_swap_exclusive_inputs_but_cannot_duplicate_them() {
+    let source = r#"
+data Worker { mark: u32; }
+machine entry(first: @mutable Worker, second: @mutable Worker, again: bool) terminates? {
+    transition { _ -> cycle(first, second, again) }
+    machine cycle(current: @mutable Worker, waiting: @mutable Worker, again: bool) terminates? {
+        current.mark = 1;
+        transition again {
+            true -> cycle(waiting, current, false),
+            false -> done()
+        }
+    }
+    machine done() {}
+}
+"#;
+    let accepted = judge(Ok(permission_inputs(source))).unwrap();
+    assert!(
+        matches!(accepted, RouteVerdict::Accepted(_)),
+        "{accepted:?}"
+    );
+
+    for invalid in [
+        source.replace(
+            "cycle(waiting, current, false)",
+            "cycle(waiting, waiting, false)",
+        ),
+        source.replace("cycle(first, second, again)", "cycle(first, first, again)"),
+    ] {
+        let rejected = judge(Ok(permission_inputs(&invalid))).unwrap();
+        assert!(
+            matches!(&rejected, RouteVerdict::Rejected { conflicts, .. }
+                if conflicts.iter().any(|c| c.conflict == crate::LoanConflict::TwiceExclusive)),
+            "{rejected:?}"
+        );
+    }
+}
+
+#[test]
 fn loop_element_reborrows_keep_distinct_incoming_backing() {
     let program = r#"
         machine update(left: @mutable u32, right: @mutable u32) {

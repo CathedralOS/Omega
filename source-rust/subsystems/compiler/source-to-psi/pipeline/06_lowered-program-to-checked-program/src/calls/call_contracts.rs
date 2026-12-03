@@ -504,7 +504,7 @@ impl<'a> MachineCalls<'a> {
 
 /// A checked provider boundary may forward memberships that already appear on
 /// an owned structural parameter of the same carrier type. Every candidate
-/// realization proves those exact result memberships in `static_contracts.rs`.
+/// realization proves those exact result memberships in `static_contracts/static_contracts.rs`.
 fn provider_forwards_result_memberships(
     module: &TerminalModule,
     boundary: &terminal_psi::BoundaryMachineDeclaration,

@@ -1,10 +1,10 @@
 # Native artifact custody
 
-Start at [native_artifact.rs](src/native_artifact.rs). `NativeArtifact` holds
+Start at [native_artifact.rs](src/native_artifact/native_artifact.rs). `NativeArtifact` holds
 the canonical Terminal artifact, target object, executable image and selected
 provider records together.
 
-Its [requested-image construction](src/native_artifact.rs) takes
+Its [requested-image construction](src/native_artifact/native_artifact.rs) takes
 `NativeArtifactParts<ExecutableImageEmissionRequest>`, emits the image,
 and calls the Direct or the Dynamic-ELF constructor, which carry different
 authority. `RequestedNativeArtifact::emit` accepts only records that no longer
@@ -37,17 +37,17 @@ removing the mandatory producer check is tracked by
 
 The supporting files:
 
-- [dynamic_elf.rs](src/dynamic_elf.rs): the separate dynamic-ELF product,
+- [dynamic_elf.rs](src/native_artifact/dynamic_elf.rs): the separate dynamic-ELF product,
   which cannot be installed, with its own reconstruction and validation.
-- [provider_execution.rs](src/provider_execution.rs): rebuilds the required
+- [provider_execution.rs](src/native_artifact/provider_execution.rs): rebuilds the required
   provider executions from Terminal boundaries and foreign calls, checks each
   exact stack contribution, then compares the complete set of selected-plan
   reports. Direct artifacts supply image rows; dynamic ELF supplies object
   rows after replaying its own image. Both use the same requirement checks.
-- [identity.rs](src/identity.rs): serializes the exact identity fields,
+- [identity.rs](src/native_artifact/identity.rs): serializes the exact identity fields,
   including foreign-call records. It does not replace replaying those fields.
-- [native_artifact.rs](src/native_artifact.rs) and
-  [mixed_structural_scalar.rs](src/mixed_structural_scalar.rs):
+- [native_artifact.rs](src/native_artifact/native_artifact.rs) and
+  [mixed_structural_scalar.rs](src/native_artifact/mixed_structural_scalar.rs):
   narrow semantic-to-object checks used by both products.
 
 [publication.rs](src/publication.rs) defines the digest domains for
@@ -66,7 +66,7 @@ selected physical-entry adapter to its emitted callable and checked entry plan.
 The image backend's `physical_entry` module implements the ABI bridge: it
 calls that ordinary source adapter and keeps its actual return value. The
 bridge does not invent semantic storage roots or replace the adapter's handoff.
-[physical/mod.rs](src/physical/mod.rs) rebuilds physical evidence
+[physical.rs](src/physical/physical.rs) rebuilds physical evidence
 independently and holds the records it keeps. Only receivers and audits run
 it: `validate` derives it to reject contradictory custody, and
 `RetainedNativeArtifact::physical_evidence` returns it for an explicit audit.

@@ -8,4 +8,5 @@
 
 pub mod invocations;
 pub mod projection;
+#[path = "scalars/scalars.rs"]
 pub mod scalars;

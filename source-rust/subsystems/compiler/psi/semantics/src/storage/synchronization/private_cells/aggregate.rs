@@ -55,7 +55,10 @@ pub(super) fn establish(
         };
         let location = storage.project(root.clone(), &path)?;
         let contents = match &field.value {
-            RecordFieldValue::Scalar { value, .. } => bindings.values.get(value).copied().into(),
+            RecordFieldValue::Uninitialized => continue,
+            RecordFieldValue::Scalar { value, .. } | RecordFieldValue::PendingScalar { value } => {
+                bindings.values.get(value).copied().into()
+            }
             RecordFieldValue::Structural(arg) => storage
                 .locate(bindings, arg.place, &arg.path)
                 .map(|location| storage.get(&location))

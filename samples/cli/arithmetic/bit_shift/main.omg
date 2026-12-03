@@ -19,7 +19,7 @@ data Main {
 }
 
 machine main(main: @mutable Main)
-blocks?
+terminates? blocks?
 reaches |process|::ProcessExit + |streams|::StandardInput + |streams|::StandardOutput {
     |console|::Console::write_line("bit_shift: KiB->bytes->KiB round trip -- 64 << 10 == 65536, then >> 10 back to 64");
     let kibibytes: i32 in |numeric_policy|::Wrapping = 64 as + |numeric_policy|::Wrapping;
@@ -28,7 +28,7 @@ reaches |process|::ProcessExit + |streams|::StandardInput + |streams|::StandardO
 
     transition { _ -> blocks? done(main, recovered) }
 
-    machine done(main: @mutable Main, recovered: i32 in |numeric_policy|::Wrapping) blocks? {
+    machine done(main: @mutable Main, recovered: i32 in |numeric_policy|::Wrapping) terminates? blocks? {
         |console|::Console::write_line("result: the recovered KiB count, 64 for this round trip (the exit code)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -38,7 +38,7 @@ reaches |process|::ProcessExit + |streams|::StandardInput + |streams|::StandardO
 
 // The entry owns ordinary local state; selection supplies no context.
 public machine entry_start()
-blocks?
+terminates? blocks?
 reaches |process|::ProcessExit + |streams|::StandardInput + |streams|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);

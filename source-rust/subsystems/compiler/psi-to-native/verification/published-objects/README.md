@@ -4,7 +4,7 @@ The native driver passes the finished image and its retained stage outputs to
 the requested validators. The validator reports results for the root object,
 its private callable bodies and the runtime's component objects. Each body is
 matched to its originals by function identity or component slot.
-[Validator requests and results](../stage_validators.rs) · [Object checks](src/lib.rs)
+[Validator requests and results](../stage_validators.rs) · [Object checks](src/verify_published_objects.rs)
 
 Target-operation correspondence reads the execution plan retained in the object.
 It is the only reader of stage 02's abstract program and stage 04's target

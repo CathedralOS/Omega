@@ -462,7 +462,9 @@ pub(crate) fn scalar_storage_writes(
                     .structural()
                     .ok_or("record initializer has no structural result")?;
                 for (ordinal, field) in fields.iter().enumerate() {
-                    let RecordFieldValue::Scalar { value, .. } = &field.value else {
+                    let (RecordFieldValue::Scalar { value, .. }
+                    | RecordFieldValue::PendingScalar { value }) = &field.value
+                    else {
                         continue;
                     };
                     if let OperationKind::EstablishStructuralCase { result_case, .. } =

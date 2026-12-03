@@ -34,7 +34,7 @@ data Bignum [copy] {
     limbs: [u32 in |numeric_policy|::Wrapping; 8];
 }
 
-machine bignum_zero(out: @mutable Bignum) {
+machine bignum_zero(out: @mutable Bignum) terminates? {
     transition { _ -> loop_(out, 0) }
 
     machine loop_(out: @mutable Bignum, index: u64)
@@ -51,10 +51,10 @@ machine bignum_zero(out: @mutable Bignum) {
         transition { _ -> loop_(out, index + 1) }
     }
 
-    machine done() {}
+    machine done() terminates? {}
 }
 
-machine bignum_copy(source: @Bignum, out: @mutable Bignum) {
+machine bignum_copy(source: @Bignum, out: @mutable Bignum) terminates? {
     transition { _ -> loop_(source, out, 0) }
 
     machine loop_(source: @Bignum, out: @mutable Bignum, index: u64)
@@ -71,10 +71,10 @@ machine bignum_copy(source: @Bignum, out: @mutable Bignum) {
         transition { _ -> loop_(source, out, index + 1) }
     }
 
-    machine done() {}
+    machine done() terminates? {}
 }
 
-machine bignum_equals(left: @Bignum, right: @Bignum) -> bool {
+machine bignum_equals(left: @Bignum, right: @Bignum) -> bool  terminates?{
     transition { _ -> loop_(left, right, 0) }
 
     machine loop_(left: @Bignum, right: @Bignum, index: u64) -> bool
@@ -98,7 +98,7 @@ machine bignum_equals(left: @Bignum, right: @Bignum) -> bool {
 
 // Compare two 8-limb unsigned bignums from most-significant limb (7) to least (0).
 // Returns -1 when left < right, 1 when left > right, and 0 when equal.
-machine bignum_compare(left: @Bignum, right: @Bignum) -> i32 {
+machine bignum_compare(left: @Bignum, right: @Bignum) -> i32  terminates?{
     transition { _ -> loop_(left, right, 8) }
 
     machine loop_(left: @Bignum, right: @Bignum, remaining: u64) -> i32
@@ -131,7 +131,7 @@ machine bignum_compare(left: @Bignum, right: @Bignum) -> i32 {
 
 // Ripple-carry addition across 8 limbs. Each limb sum reduces modulo 2^32 under
 // Wrapping, while explicit widening to u64 computes the carry into the next limb.
-machine bignum_add(left: @Bignum, right: @Bignum, out: @mutable Bignum) -> u32 {
+machine bignum_add(left: @Bignum, right: @Bignum, out: @mutable Bignum) -> u32  terminates?{
     transition { _ -> loop_(left, right, out, 0, 0) }
 
     machine loop_(left: @Bignum, right: @Bignum, out: @mutable Bignum, index: u64, carry: u32) -> u32
@@ -162,7 +162,7 @@ machine bignum_add(left: @Bignum, right: @Bignum, out: @mutable Bignum) -> u32 {
 
 // Ripple-borrow subtraction across 8 limbs (left - right).
 // Returns final borrow (0 when left >= right, 1 when left < right).
-machine bignum_sub(left: @Bignum, right: @Bignum, out: @mutable Bignum) -> u32 {
+machine bignum_sub(left: @Bignum, right: @Bignum, out: @mutable Bignum) -> u32  terminates?{
     transition { _ -> loop_(left, right, out, 0, 0) }
 
     machine loop_(left: @Bignum, right: @Bignum, out: @mutable Bignum, index: u64, borrow: u32) -> u32
@@ -193,7 +193,7 @@ machine bignum_sub(left: @Bignum, right: @Bignum, out: @mutable Bignum) -> u32 {
 }
 
 // Schoolbook multiplication of the low 4 limbs of `left` and `right` into 8-limb `out`.
-machine bignum_mul_schoolbook(left: @Bignum, right: @Bignum, out: @mutable Bignum) {
+machine bignum_mul_schoolbook(left: @Bignum, right: @Bignum, out: @mutable Bignum) terminates? {
     bignum_zero(out);
     transition { _ -> outer(left, right, out, 0) }
 
@@ -249,7 +249,7 @@ machine bignum_mul_schoolbook(left: @Bignum, right: @Bignum, out: @mutable Bignu
         transition { _ -> outer(left, right, out, i + 1) }
     }
 
-    machine done() {}
+    machine done() terminates? {}
 }
 
 // Divide 8-limb `dividend` by nonzero small limb `divisor`, storing the 8-limb
@@ -294,7 +294,7 @@ requires
 }
 
 // Render an 8-limb bignum into a 40-byte ASCII decimal buffer via repeated divmod by 10.
-machine bignum_render_decimal(value: @Bignum, digits: @mutable [u8; 40]) {
+machine bignum_render_decimal(value: @Bignum, digits: @mutable [u8; 40]) terminates? {
     let mutable work: Bignum = Bignum {
         limbs: [
             (0u32 as u32 + |numeric_policy|::Wrapping),
@@ -340,10 +340,10 @@ machine bignum_render_decimal(value: @Bignum, digits: @mutable [u8; 40]) {
         transition { _ -> loop_(work, next_work, digits, pos) }
     }
 
-    machine done() {}
+    machine done() terminates? {}
 }
 
-machine bytes40_equal(left: @[u8; 40], right: @[u8]) -> bool {
+machine bytes40_equal(left: @[u8; 40], right: @[u8]) -> bool  terminates?{
     transition right.length == 40 {
         true -> loop_(left, right, 0),
         _ -> (false)
@@ -383,7 +383,7 @@ data Main {
     digits: [u8; 40];
 }
 
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
     // A = 2^65 - 1 = [0xFFFFFFFF, 0xFFFFFFFF, 1, 0, 0, 0, 0, 0]
     main.a = Bignum {
         limbs: [
@@ -492,19 +492,19 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         _ -> fail()
     }
 
-    machine pass() {
+    machine pass() terminates? {
         |console|::Console::write_line("PASS: fixed_limb_bignum compare, add, sub, schoolbook mul, divmod, and decimal render verified");
         |process_exit|::ProcessExit::exit_process(0);
     }
 
-    machine fail() {
+    machine fail() terminates? {
         |console|::Console::write_line("FAIL: fixed_limb_bignum verification mismatch");
         |process_exit|::ProcessExit::exit_process(1);
     }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
+machine entry_start() terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     main(@mutable entry_storage);
 }

@@ -1,5 +1,6 @@
 //! Declaration, layout, proof-scope, structural-type, and unoptimized-behavior foundation checks.
 
+#[path = "declaration_foundations/declaration_foundations.rs"]
 pub(crate) mod declaration_foundations;
 pub(crate) mod native_layouts;
 pub(crate) mod proof_scope;

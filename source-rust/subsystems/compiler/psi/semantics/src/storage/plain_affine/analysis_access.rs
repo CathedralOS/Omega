@@ -118,7 +118,17 @@ impl<'a> Analysis<'a> {
                 crate::descriptor_results::DescriptorCallOrigin::AccessFormation { projection, .. }
                     if projection.is_resident_extent_view()
             )) {
-                return Ok(WindowBacking::Resident);
+                let mut common: Option<resident::Location> = None;
+                for origin in family {
+                    let Some(target) = self.resident_location(origin, trailing_path)? else {
+                        return Ok(WindowBacking::Resident(None));
+                    };
+                    if common.as_ref().is_some_and(|other| !other.agrees(&target)) {
+                        return Ok(WindowBacking::Resident(None));
+                    }
+                    common = Some(target);
+                }
+                return Ok(WindowBacking::Resident(common));
             }
             let mut targets = Vec::new();
             let unique = family.len() == 1;
@@ -233,7 +243,7 @@ impl<'a> Analysis<'a> {
     ) -> Result<(PlaceId, Vec<StructuralPathSegment>), Error> {
         match self.backings(state, root, path, site, None)? {
             WindowBacking::Exact(target) => Ok(target),
-            WindowBacking::Resident | WindowBacking::Alternatives(_) => Err(Error::unsupported(
+            WindowBacking::Resident(_) | WindowBacking::Alternatives(_) => Err(Error::unsupported(
                 "a borrowed window has no exact live backing correspondence",
             )),
         }
@@ -296,18 +306,27 @@ impl<'a> Analysis<'a> {
         &mut self,
         state: &State,
         place: PlaceId,
-        mut path: &[AffineSegment],
+        path: &[AffineSegment],
     ) -> Result<bool, Error> {
         let root = self
             .root(place)?
             .ok_or(Error::malformed("nominal projection has no affine root"))?;
-        let mut declaration = lookup_structural_type(self.types, root.structural_type)
-            .ok_or(Error::malformed("nominal projection has no root type"))?;
-        let mut region = state
+        let region = state
             .regions
             .get(index(place.get())?)
             .ok_or(Error::malformed("nominal projection has no storage row"))?
             .as_ref();
+        self.check_nominal_ancestors(root.structural_type, region, path)
+    }
+
+    pub(super) fn check_nominal_ancestors(
+        &mut self,
+        root_type: StructuralTypeId,
+        mut region: Option<&Region>,
+        mut path: &[AffineSegment],
+    ) -> Result<bool, Error> {
+        let mut declaration = lookup_structural_type(self.types, root_type)
+            .ok_or(Error::malformed("nominal projection has no root type"))?;
         let block = self.position.map(|(block, _)| block);
         let mut rel = Self::relation_fn(&mut self.index_relations, self.body, block);
         while !path.is_empty() {
@@ -447,22 +466,50 @@ impl<'a> Analysis<'a> {
         Ok((static_path(&array), Observation::EnclosingArray))
     }
 
-    pub(super) fn path_available(
+    pub(super) fn observed_field(
+        &self,
+        place: PlaceId,
+        path: &[StructuralPathSegment],
+        field: Option<semantic_vocabulary::StructuralFieldId>,
+    ) -> Result<(Vec<AffineSegment>, Observation), Error> {
+        if field.is_none() {
+            return self.observed_region(place, path);
+        }
+        let root = self
+            .root(place)?
+            .ok_or(Error::malformed("field has no tracked home"))?;
+        let selected = field_path(self.types, root.structural_type, path, field)?;
+        self.observed_region(place, &selected)
+    }
+
+    pub(super) fn unavailable_at(
         &mut self,
         state: &State,
         place: PlaceId,
         path: &[AffineSegment],
-    ) -> Result<bool, Error> {
+    ) -> Result<Option<UnavailableReason>, Error> {
         if self.root(place)?.is_none() {
-            return Ok(true);
+            return Ok(None);
         }
-        let block = self.position.map(|(block, _)| block);
-        let mut rel = Self::relation_fn(&mut self.index_relations, self.body, block);
-        Ok(state
+        let Some(region) = state
             .regions
             .get(index(place.get())?)
             .and_then(Option::as_ref)
-            .is_some_and(|region| region.available_with(path, &mut rel)))
+        else {
+            return Ok(Some(UnavailableReason::Use));
+        };
+        let mut relation = Self::relation_fn(
+            &mut self.index_relations,
+            self.body,
+            self.position.map(|(block, _)| block),
+        );
+        Ok(if region.initializing_with(path, &mut relation) {
+            Some(UnavailableReason::Uninitialized)
+        } else if !region.available_with(path, &mut relation) {
+            Some(UnavailableReason::Use)
+        } else {
+            None
+        })
     }
 
     pub(super) fn read(
@@ -472,41 +519,23 @@ impl<'a> Analysis<'a> {
         path: &[AffineSegment],
         site: Site,
     ) -> Result<(), Error> {
-        let available = self.path_available(state, place, path)?;
-        self.record_read_result(place, site, available)
-    }
-
-    pub(super) fn read_available(
-        &mut self,
-        state: &State,
-        place: PlaceId,
-        site: Site,
-        available: impl FnOnce(&Region) -> bool,
-    ) -> Result<(), Error> {
-        if self.root(place)?.is_none() {
-            return Ok(());
-        }
-        let ok = state
-            .regions
-            .get(index(place.get())?)
-            .and_then(Option::as_ref)
-            .is_some_and(available);
-        self.record_read_result(place, site, ok)
+        let reason = self.unavailable_at(state, place, path)?;
+        self.record_read_result(place, site, reason)
     }
 
     pub(super) fn record_read_result(
         &mut self,
         place: PlaceId,
         site: Site,
-        ok: bool,
+        reason: Option<UnavailableReason>,
     ) -> Result<(), Error> {
-        if !ok {
+        if let Some(reason) = reason {
             let last = &mut self.unavailable_roots[index(place.get())?];
             if *last != Some(site) {
                 self.unavailable.push(Unavailable {
                     site,
                     place,
-                    reason: UnavailableReason::Use,
+                    reason,
                 });
                 *last = Some(site);
             }
@@ -550,6 +579,9 @@ impl<'a> Analysis<'a> {
         .map_err(|error| error.at(site))?;
         self.read(state, argument.place, &path, site)?;
         if consume && affine && argument.access == StructuralAccess::Owned {
+            state
+                .residents
+                .handoff(argument.place, &argument.path, site)?;
             let block = self.position.map(|(block, _)| block);
             let partitioned = {
                 let mut rel = Self::relation_fn(&mut self.index_relations, self.body, block);

@@ -190,6 +190,27 @@ impl Replay<'_> {
             .then_some(carrier)
     }
 
+    pub(crate) fn unknown_contents_query_type(
+        &self,
+        machine: &DescriptorMachine,
+        query: &DescriptorContentsQuery,
+    ) -> Option<StructuralTypeId> {
+        if query.steps.last()
+            != Some(&DescriptorContentsStep::Address(
+                DescriptorPathSegment::UnknownContents,
+            ))
+        {
+            return None;
+        }
+        let root = *machine.place_types.get(&query.root)?;
+        let carrier = query.selected_type(self.types, root)??;
+        self.type_index
+            .find(carrier)?
+            .shape
+            .carries_hidden_contents()
+            .then_some(carrier)
+    }
+
     /// An indexed copy keeps its source array live even when the caller cannot
     /// name the individual element as a fixed slot. Its contents identify
     /// the copied value without granting access to any borrow inside it.
@@ -628,18 +649,14 @@ impl Replay<'_> {
         let prefix = query.observation();
         let supplied_by_caller = query.steps.len() > prefix.path.len()
             && match self.parameter(machine, query.root) {
-                Some((_, StructuralAccess::SharedBorrow, root_type)) => {
-                    crate::descriptor_lifetimes::descriptor_location_type(
-                        self.types,
-                        root_type,
-                        &prefix.path,
-                    )
+                Some((_, StructuralAccess::SharedBorrow, root_type)) => self
+                    .type_index
+                    .descriptor_location_type(root_type, &prefix.path)
                     .and_then(|ty| self.type_index.find(ty))
                     .is_some_and(|declaration| {
                         matches!(declaration.shape, StructuralTypeShape::FixedArray { length, .. }
-                            if length.literal().is_none())
-                    })
-                }
+                                if length.literal().is_none())
+                    }),
                 Some((_, terminal_psi::exclusive_borrow_pair_pattern!(), _)) => {
                     query.is_symbolic_location()
                 }
@@ -964,9 +981,7 @@ impl Replay<'_> {
         let Some(boundary) = steps.get(length) else {
             return Some(BTreeSet::from([DescriptorPayloadTarget::Incoming(query)]));
         };
-        let selected = crate::descriptors::descriptor_lifetimes::descriptor_location_type(
-            self.types, carrier, &path,
-        )?;
+        let selected = self.type_index.descriptor_location_type(carrier, &path)?;
         let mut targets = BTreeSet::new();
         match boundary {
             DescriptorContentsStep::Address(DescriptorPathSegment::Referent) => {
@@ -1204,9 +1219,15 @@ impl Replay<'_> {
                         _ => projection.path.as_slice(),
                     };
                     let mut backing =
-                        descriptor_contents_query(self.types, source, root_type, path, None)?;
+                        crate::descriptors::descriptor_results::contents::descriptor_contents_query_indexed(
+                            &self.type_index,
+                            source,
+                            root_type,
+                            path,
+                            None,
+                        )?;
                     backing.steps.extend(steps);
-                    backing.validate(self.types, root_type)?;
+                    backing.validate_indexed(&self.type_index, root_type)?;
                     return self.contents_targets_at(
                         machine,
                         state,

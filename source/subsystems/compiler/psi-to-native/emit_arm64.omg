@@ -1016,6 +1016,9 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
         6  -> emit_ret(ir, plan, pc, cs_base, inst, out), // OP_RETURN
         47 -> emit_word(out, enc_brk(0)),             // OP_UNREACHABLE
         57 -> emit_word(out, enc_brk(1)),             // OP_CRASH
+        18 -> emit_borrow_address(ir, plan, pc, inst, out),
+        52 -> emit_borrow_address(ir, plan, pc, inst, out),
+        53 -> emit_borrow_address(ir, plan, pc, inst, out),
         71 -> emit_atomic_load_a64(prog, ir, plan, pc, inst, out),  // OP_ATOMIC_LOAD
         72 -> emit_atomic_store_a64(prog, ir, plan, pc, inst, out), // OP_ATOMIC_STORE
         73 -> emit_atomic_swap_a64(prog, ir, plan, pc, inst, out),  // OP_ATOMIC_SWAP
@@ -1055,6 +1058,31 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
         150 -> emit_m18_foreign_a64(inst.arg1, out),      // OP_FOREIGN_CALL (FPCR envelope on DLL, omitted on svc #0)
         156 -> emit_word(out, 3573751935u32),             // OP_ASM_HALT: WFI (0xD503207F)
         _  -> true
+    }
+    machine emit_borrow_address(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        transition inst.arg0 > 0 && inst.arg0 <= ir.place_count && inst.arg0 < 128 && inst.dst > 0 && inst.dst <= ir.val_count && inst.dst < 1024 {
+            true -> address(ir, plan, pc, inst, inst.arg0, out), _ -> false
+        }
+        machine address(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, pid: u64, out: @mutable |emit|::OutputBuffer) -> bool
+        requires pid > 0, pid < 128 terminates? {
+            let field: u64 = match inst.op == |fir|::OP_BORROW { true -> 0, _ -> inst.imm & 4294967295 };
+            let slot: u32 = place_off(pid);
+            // Address-taken places spill to their stack slots. A reborrow starts
+            // at the pointer in the slot. A direct borrow starts at the slot itself.
+            let previous: u64 = match pid > 1 { true -> ir.places[pid - 1].byte_offset, _ -> 0 };
+            let end: u64 = ir.places[pid].byte_offset;
+            let fits: bool = end > previous && end - previous <= 8 && field < end - previous;
+            let base_ok: bool = match inst.op == |fir|::OP_REBORROW {
+                true -> emit_word(out, enc_ldr_uimm(REG_X16, REG_SP, slot)),
+                _ -> fits && emit_word(out, enc_add_imm(REG_X16, REG_SP, slot))
+            };
+            let offset_ok: bool = base_ok && match {
+                field == 0 -> true,
+                field < 4096 -> emit_word(out, enc_add_imm(REG_X16, REG_X16, field as u32)),
+                _ -> emit_mov_imm64(out, REG_X17, field) && emit_word(out, enc_add_reg(REG_X16, REG_X16, REG_X17))
+            };
+            offset_ok && a64_store_gpr_val(plan, pc, REG_X16, inst.dst, out)
+        }
     }
     machine a64_atomic_bty(prog: @|arena|::ProgramArena, ty: u16) -> u16 terminates? {
         match ty > |fir|::TY_QUAL_BASE || ty == |fir|::TY_U32_WRAP || ty == |fir|::TY_U64_WRAP {

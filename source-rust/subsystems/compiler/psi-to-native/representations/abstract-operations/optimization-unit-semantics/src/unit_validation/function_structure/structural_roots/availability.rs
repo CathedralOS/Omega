@@ -27,7 +27,9 @@ pub(crate) fn operation_place_accesses(operation: &O) -> Vec<PlaceId> {
             .iter()
             .filter_map(|initializer| match &initializer.value {
                 terminal_psi::RecordFieldValue::Structural(argument) => Some(argument.place),
-                terminal_psi::RecordFieldValue::Scalar { .. } => None,
+                terminal_psi::RecordFieldValue::Uninitialized
+                | terminal_psi::RecordFieldValue::Scalar { .. }
+                | terminal_psi::RecordFieldValue::PendingScalar { .. } => None,
             })
             .collect(),
         O::Jump {

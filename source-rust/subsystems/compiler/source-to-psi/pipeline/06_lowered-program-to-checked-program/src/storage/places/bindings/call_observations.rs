@@ -306,6 +306,38 @@ impl<'a> CallObservations<'_, 'a> {
             let Ok(actual) = self.readable_actual(declaration).cloned() else {
                 continue;
             };
+            if declaration.access != StructuralAccess::Owned
+                && crossings.len() + extra_seeds.len() < MAXIMUM_FIELD_CROSSINGS
+                && terminal_psi::find_structural_type(types, declaration.structural_type)
+                    .is_some_and(|declared| {
+                        !declared.shape.is_borrowed_byte_view()
+                            && !matches!(declared.shape, StructuralTypeShape::ElementView { .. })
+                    })
+            {
+                let u64_scalar = ScalarType::Integer(
+                    semantic_vocabulary::IntegerType::new(
+                        semantic_vocabulary::IntegerSign::Unsigned,
+                        64,
+                    )
+                    .expect("u64 is valid"),
+                );
+                if let Ok(observed @ ScalarTerm::Integer { .. }) = self.storage.alignment_at_call(
+                    self.tables,
+                    &actual,
+                    declaration,
+                    &[],
+                    u64_scalar,
+                ) {
+                    crossings.push((
+                        ScalarTerm::StructuralRead {
+                            root: declaration.place,
+                            path: vec![semantic_vocabulary::ScalarReadProjection::Alignment],
+                            scalar_type: u64_scalar,
+                        },
+                        observed,
+                    ));
+                }
+            }
             let shared = self.shared_input_origin(&actual, declaration);
             let mut pending = vec![(declaration.structural_type, Vec::new(), false)];
             while let Some((structural_type, path, seed_only)) = pending.pop() {

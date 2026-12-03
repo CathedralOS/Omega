@@ -727,12 +727,85 @@ pub(crate) fn owner(names: Option<&MachineNames>, site: SourceOrigin) -> String 
     owner
 }
 
+/// Both a storage value and a logical read can name the same projected field.
+fn counterexample_path(
+    module: &TerminalModule,
+    mut root_type: Option<semantic_vocabulary::StructuralTypeId>,
+    mut name: String,
+    steps: impl Iterator<Item = CounterexampleStep>,
+) -> String {
+    use semantic_vocabulary::CanonicalStructuralPathSegment as Path;
+    use std::fmt::Write as _;
+
+    let mut prefix = Vec::new();
+    for step in steps {
+        let path = match step {
+            CounterexampleStep::Declared(path) => path,
+            CounterexampleStep::Other(text) => {
+                name.push_str(text);
+                // This projection has no canonical path for declaration lookup.
+                root_type = None;
+                continue;
+            }
+        };
+        match path {
+            Path::Field(id) => {
+                let field = root_type.and_then(|root| {
+                    terminal_semantics::observed_field_declaration(
+                        module.types.structural_types.iter(),
+                        root,
+                        &prefix,
+                        id,
+                    )
+                });
+                if let Some(label) = field.and_then(|field| module.identities.text(field.identity))
+                {
+                    name.push('.');
+                    name.push_str(label);
+                } else {
+                    let _ = write!(name, ".field_{}", id.get());
+                }
+            }
+            Path::Case(id) => {
+                let case = root_type
+                    .and_then(|root| {
+                        terminal_semantics::canonical_structural_path_tip(
+                            module.types.structural_types.iter(),
+                            root,
+                            &prefix,
+                        )
+                    })
+                    .and_then(|tip| tip.shape.cases().iter().find(|case| case.id == id));
+                if let Some(label) = case.and_then(|case| module.identities.text(case.identity)) {
+                    name.push_str("::");
+                    name.push_str(label);
+                } else {
+                    let _ = write!(name, "::case_{}", id.get());
+                }
+            }
+            Path::FixedIndex(index) => {
+                let _ = write!(name, "[{index}]");
+            }
+            Path::Referent => {}
+        }
+        prefix.push(path);
+    }
+    name
+}
+
+enum CounterexampleStep {
+    Declared(semantic_vocabulary::CanonicalStructuralPathSegment),
+    Other(&'static str),
+}
+
 /// Format a validated order counterexample using the machine's authored formal
 /// and local names wherever they are available.
 pub(crate) fn counterexample(
     elaboration: &Elaboration,
     machine: MachineId,
     tables: &MachineTables,
+    obligation: ObligationKind,
+    site: SourceOrigin,
     counterexample: &crate::prove::OrderCounterexample,
 ) -> String {
     let names = elaboration.names.get(machine);
@@ -765,6 +838,16 @@ pub(crate) fn counterexample(
             }
         }
         None
+    };
+    // The failed call names its evaluated arguments even when a nested
+    // expression has no local binder. Match their exact lowered value IDs.
+    let call_arguments = match obligation {
+        ObligationKind::CallRequirement { invocation, .. } => tables
+            .invocations
+            .get(invocation)
+            .zip(site.span().and_then(|span| names?.arguments(span)))
+            .filter(|(call, arguments)| call.actuals.len() == arguments.len()),
+        _ => None,
     };
     let format_subject = |subject: &crate::prove::CounterexampleSubject| -> String {
         match subject {
@@ -817,89 +900,83 @@ pub(crate) fn counterexample(
                                 }
                             }
                             if let Some(root) = root_place
-                                && let Some(mut rendered) = place_formal_name(root)
+                                && let Some(name) = place_formal_name(root)
                             {
-                                for segment in segments.into_iter().rev() {
-                                    match segment {
-                                        terminal_check_tables::bindings::Segment::Field(field) => {
-                                            rendered.push_str(&format!(".field_{}", field.get()));
+                                use CounterexampleStep::{Declared, Other};
+                                use semantic_vocabulary::CanonicalStructuralPathSegment as Path;
+                                use terminal_check_tables::bindings::Segment;
+                                let steps =
+                                    segments.into_iter().rev().map(|segment| match segment {
+                                        Segment::Field(id) => Declared(Path::Field(id)),
+                                        Segment::Case(id) => Declared(Path::Case(id)),
+                                        Segment::FixedIndex(index) => {
+                                            Declared(Path::FixedIndex(index))
                                         }
-                                        terminal_check_tables::bindings::Segment::FixedIndex(
-                                            idx,
-                                        ) => {
-                                            rendered.push_str(&format!("[{idx}]"));
+                                        Segment::Referent => Declared(Path::Referent),
+                                        Segment::RuntimeIndex { .. } | Segment::AnyElement => {
+                                            Other("[*]")
                                         }
-                                        terminal_check_tables::bindings::Segment::RuntimeIndex {
-                                            ..
-                                        }
-                                        | terminal_check_tables::bindings::Segment::AnyElement => {
-                                            rendered.push_str("[*]");
-                                        }
-                                        terminal_check_tables::bindings::Segment::Case(case) => {
-                                            rendered.push_str(&format!("::case_{}", case.get()));
-                                        }
-                                        terminal_check_tables::bindings::Segment::Extent => {
-                                            rendered.push_str(".length");
-                                        }
-                                        terminal_check_tables::bindings::Segment::Referent
-                                        | terminal_check_tables::bindings::Segment::RepresentationView { .. }
-                                        | terminal_check_tables::bindings::Segment::UnknownContents => {}
-                                    }
-                                }
-                                return rendered;
+                                        Segment::Extent => Other(".length"),
+                                        Segment::RepresentationView { .. }
+                                        | Segment::UnknownContents => Other(""),
+                                    });
+                                return counterexample_path(
+                                    &elaboration.module,
+                                    lowered.and_then(|body| body.structural_place_type(root)),
+                                    name,
+                                    steps,
+                                );
                             }
                         }
                         _ => {}
                     }
+                }
+                if let Some((call, arguments)) = call_arguments
+                    && let Some(position) = call.actuals.iter().position(|actual| {
+                        *actual == terminal_check_tables::edges::Actual::Value(*id)
+                    })
+                {
+                    return arguments[position].clone();
                 }
                 format!("v{}", id.get())
             }
             crate::prove::CounterexampleSubject::Read(
                 semantic_vocabulary::ScalarTerm::StructuralRead { root, path, .. },
             ) => {
-                let mut rendered =
+                use CounterexampleStep::{Declared, Other};
+                use semantic_vocabulary::{
+                    CanonicalStructuralPathSegment as Path, ScalarReadProjection as Read,
+                };
+                let name =
                     place_formal_name(*root).unwrap_or_else(|| format!("place_{}", root.get()));
-                for step in path {
-                    match step {
-                        semantic_vocabulary::ScalarReadProjection::Extent => {
-                            rendered.push_str(".length");
-                        }
-                        semantic_vocabulary::ScalarReadProjection::Alignment => {
-                            rendered.push_str(".alignment");
-                        }
-                        semantic_vocabulary::ScalarReadProjection::Referent => {}
-                        semantic_vocabulary::ScalarReadProjection::Static(
-                            semantic_vocabulary::CanonicalStructuralPathSegment::Field(field),
-                        ) => {
-                            rendered.push_str(&format!(".field_{}", field.get()));
-                        }
-                        semantic_vocabulary::ScalarReadProjection::Static(
-                            semantic_vocabulary::CanonicalStructuralPathSegment::FixedIndex(idx),
-                        ) => {
-                            rendered.push_str(&format!("[{idx}]"));
-                        }
-                        semantic_vocabulary::ScalarReadProjection::Static(
-                            semantic_vocabulary::CanonicalStructuralPathSegment::Case(case),
-                        ) => {
-                            rendered.push_str(&format!("::case_{}", case.get()));
-                        }
-                        semantic_vocabulary::ScalarReadProjection::Static(
-                            semantic_vocabulary::CanonicalStructuralPathSegment::Referent,
-                        ) => {}
-                        semantic_vocabulary::ScalarReadProjection::Index(_) => {
-                            rendered.push_str("[*]");
-                        }
-                    }
-                }
-                rendered
+                let steps = path.iter().map(|step| match step {
+                    Read::Static(path) => Declared(*path),
+                    Read::Referent => Declared(Path::Referent),
+                    Read::Extent => Other(".length"),
+                    Read::Alignment => Other(".alignment"),
+                    Read::Index(_) => Other("[*]"),
+                });
+                counterexample_path(
+                    &elaboration.module,
+                    lowered.and_then(|body| body.structural_place_type(*root)),
+                    name,
+                    steps,
+                )
             }
             crate::prove::CounterexampleSubject::Read(other) => format!("{other:?}"),
         }
     };
+    // A field read and its evaluated call argument can describe the same
+    // assignment. Keep different values, even when their source names coincide.
+    let mut seen = std::collections::HashSet::new();
     counterexample
         .assignments
         .iter()
-        .map(|(subject, value)| format!("{} = {value}", format_subject(subject)))
+        .filter_map(|(subject, value)| {
+            let name = format_subject(subject);
+            let assignment = format!("{name} = {value}");
+            seen.insert((name, value)).then_some(assignment)
+        })
         .collect::<Vec<_>>()
         .join(", ")
 }

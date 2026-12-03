@@ -12,7 +12,7 @@ public CAbiPolicy<T> satisfies |layout|::FixedLayout<T> {
         let mutable entries: [|layout|::FieldEntry; 64];
         let initial: |layout|::LayoutPlan = |layout|::LayoutPlan { entries: entries, entry_count: 0, size_fixed: 0, size_is_dynamic: false, align: 1 };
         match schema.case_count == 0 && schema.field_count > 0 {
-            true -> c_abi_fields(schema.field_count, schema.fields, initial, 0, 0, 1, 33),
+            true -> c_abi_fields(schema.field_count, schema.fields, initial, 0, 0, 1, 65),
             _ -> c_abi_unsupported(initial)
         }
     }
@@ -38,17 +38,17 @@ ensures result < alignment
 // in the incoming schema while the field loop advances.
 // One represented field per step, then trailing padding. Bounds include the final step;
 // checked arithmetic rejects unrepresentable extents rather than wrapping them.
-machine c_abi_fields(field_count: u64, fields: [|layout|::SchemaField; 32], mutable plan: |layout|::LayoutPlan, index: u64, offset: u64, alignment: u64, remaining_steps: u64) -> |layout|::LayoutPlan
+machine c_abi_fields(field_count: u64, fields: [|layout|::SchemaField; 64], mutable plan: |layout|::LayoutPlan, index: u64, offset: u64, alignment: u64, remaining_steps: u64) -> |layout|::LayoutPlan
 reaches none terminates by remaining_steps
-requires index <= 32 && alignment >= 1 && alignment <= 16 && remaining_steps >= 1 && remaining_steps <= 33
+requires index <= 64 && alignment >= 1 && alignment <= 16 && remaining_steps >= 1 && remaining_steps <= 65
 {
-    transition index < field_count && index < 32 && remaining_steps > 1 {
+    transition index < field_count && index < 64 && remaining_steps > 1 {
         true -> place(field_count, fields, plan, index, offset, alignment, remaining_steps - 1),
         _ -> finish(plan, offset, alignment)
     }
-    machine place(field_count: u64, fields: [|layout|::SchemaField; 32], mutable plan: |layout|::LayoutPlan, index: u64, offset: u64, alignment: u64, remaining_steps: u64) -> |layout|::LayoutPlan
+    machine place(field_count: u64, fields: [|layout|::SchemaField; 64], mutable plan: |layout|::LayoutPlan, index: u64, offset: u64, alignment: u64, remaining_steps: u64) -> |layout|::LayoutPlan
     terminates by remaining_steps
-    requires index < 32 && alignment >= 1 && alignment <= 16 && remaining_steps >= 1 && remaining_steps <= 32
+    requires index < 64 && alignment >= 1 && alignment <= 16 && remaining_steps >= 1 && remaining_steps <= 64
     {
         let field_align: u64 = fields[index].align;
         let field_size: u64 = fields[index].size;
@@ -61,9 +61,9 @@ requires index <= 32 && alignment >= 1 && alignment <= 16 && remaining_steps >= 
     }
     // Numbered schemas are canonically ordered by identity rather than authored
     // declaration order. They require an explicit policy instead of guessed C order.
-    machine represented(field_count: u64, fields: [|layout|::SchemaField; 32], plan: |layout|::LayoutPlan, index: u64, offset: u64, alignment: u64, remaining_steps: u64, padding: u64, size: u64) -> |layout|::LayoutPlan
+    machine represented(field_count: u64, fields: [|layout|::SchemaField; 64], plan: |layout|::LayoutPlan, index: u64, offset: u64, alignment: u64, remaining_steps: u64, padding: u64, size: u64) -> |layout|::LayoutPlan
     terminates by remaining_steps
-    requires index < 32 && alignment >= 1 && alignment <= 16 && remaining_steps >= 1 && remaining_steps <= 32
+    requires index < 64 && alignment >= 1 && alignment <= 16 && remaining_steps >= 1 && remaining_steps <= 64
     {
         match fields[index].layout_source {
             |layout|::FieldLayoutSource::Scalar -> checked(field_count, fields, plan, index, offset, alignment, remaining_steps, padding, size),
@@ -71,27 +71,27 @@ requires index <= 32 && alignment >= 1 && alignment <= 16 && remaining_steps >= 
             _ -> c_abi_unsupported(plan)
         }
     }
-    machine checked(field_count: u64, fields: [|layout|::SchemaField; 32], mutable plan: |layout|::LayoutPlan, index: u64, offset: u64, alignment: u64, remaining_steps: u64, padding: u64, size: u64) -> |layout|::LayoutPlan
+    machine checked(field_count: u64, fields: [|layout|::SchemaField; 64], mutable plan: |layout|::LayoutPlan, index: u64, offset: u64, alignment: u64, remaining_steps: u64, padding: u64, size: u64) -> |layout|::LayoutPlan
     terminates by remaining_steps
-    requires index < 32 && alignment >= 1 && alignment <= 16 && remaining_steps >= 1 && remaining_steps <= 32
+    requires index < 64 && alignment >= 1 && alignment <= 16 && remaining_steps >= 1 && remaining_steps <= 64
     {
         transition padding <= 18446744073709551615u64 - offset {
             true -> extent(field_count, fields, plan, index, offset + padding, alignment, remaining_steps, size),
             _ -> c_abi_unsupported(plan)
         }
     }
-    machine extent(field_count: u64, fields: [|layout|::SchemaField; 32], mutable plan: |layout|::LayoutPlan, index: u64, offset: u64, alignment: u64, remaining_steps: u64, size: u64) -> |layout|::LayoutPlan
+    machine extent(field_count: u64, fields: [|layout|::SchemaField; 64], mutable plan: |layout|::LayoutPlan, index: u64, offset: u64, alignment: u64, remaining_steps: u64, size: u64) -> |layout|::LayoutPlan
     terminates by remaining_steps
-    requires index < 32 && alignment >= 1 && alignment <= 16 && remaining_steps >= 1 && remaining_steps <= 32
+    requires index < 64 && alignment >= 1 && alignment <= 16 && remaining_steps >= 1 && remaining_steps <= 64
     {
         transition size <= 18446744073709551615u64 - offset {
             true -> append(field_count, fields, plan, index, offset, alignment, remaining_steps, size),
             _ -> c_abi_unsupported(plan)
         }
     }
-    machine append(field_count: u64, fields: [|layout|::SchemaField; 32], mutable plan: |layout|::LayoutPlan, index: u64, offset: u64, alignment: u64, remaining_steps: u64, size: u64) -> |layout|::LayoutPlan
+    machine append(field_count: u64, fields: [|layout|::SchemaField; 64], mutable plan: |layout|::LayoutPlan, index: u64, offset: u64, alignment: u64, remaining_steps: u64, size: u64) -> |layout|::LayoutPlan
     terminates by remaining_steps
-    requires index < 32 && alignment >= 1 && alignment <= 16 && remaining_steps >= 1 && remaining_steps <= 32 && size <= 18446744073709551615u64 - offset
+    requires index < 64 && alignment >= 1 && alignment <= 16 && remaining_steps >= 1 && remaining_steps <= 64 && size <= 18446744073709551615u64 - offset
     {
         plan.entries[index] = |layout|::FieldEntry { key: fields[index].key, representation: |layout|::FieldPlan::At { offset: offset } };
         plan.entry_count = index + 1;

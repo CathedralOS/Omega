@@ -3727,11 +3727,11 @@ fn an_inherited_termination_promise_does_not_validate_an_unranked_cycle() {
         let Err(refusal) = invocation(typed(source)) else {
             panic!("the requirement promise is owed by the actual recursive body");
         };
-        assert_eq!(refusal.reason, RefusalReason::Unsupported);
+        assert_eq!(refusal.reason, RefusalReason::Violation);
         assert!(
             refusal
                 .detail
-                .contains("termination promise over a call cycle"),
+                .contains("recursive machine-call cycle has no ordinary termination proof"),
             "{refusal:?}"
         );
     }

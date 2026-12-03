@@ -478,6 +478,10 @@ fn validate_constructor_field(
     field_type: &StructuralFieldType,
 ) -> Result<(), CodecError> {
     match (&field.value, field_type) {
+        (RecordFieldValue::Uninitialized, _) => {}
+        (RecordFieldValue::PendingScalar { .. }, ty)
+            if ty.scalar_type().is_some() && !scalar_field_requires_initialization_evidence(ty) => {
+        }
         (
             RecordFieldValue::Scalar {
                 range_obligation, ..

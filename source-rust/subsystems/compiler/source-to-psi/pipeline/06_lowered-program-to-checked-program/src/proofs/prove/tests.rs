@@ -3576,3 +3576,62 @@ fn branch_refutation_offsets_assumption_index_for_restated_math_bound() {
     let proof = prover.prove(&goal).unwrap();
     proof_admission::accept_certificate(&context, &goal, &assumptions, &[], &proof).unwrap();
 }
+
+#[test]
+fn deep_saturating_contract_equality_chain_proves_on_two_mib_stack() {
+    // A 250-step chain of non-axiom `v_{k+1} == v_k +| 1` contract equalities
+    // (as produced by `Saturating` operator calls) must neither recurse forward
+    // from `v_0` through non-extractable compound open sides nor overflow an
+    // ordinary 2 MiB worker stack when proving the bound on `v_250`.
+    let handle = std::thread::Builder::new()
+        .stack_size(2 * 1024 * 1024)
+        .spawn(|| {
+            let depth: u32 = 250;
+            let ty = IntegerType::new(IntegerSign::Signed, 32).unwrap();
+            let scalar_type = ScalarType::Integer(ty);
+            let values = IdTable::from_rows((0..=depth + 1).map(|position| {
+                (
+                    ValueId::new(u64::from(position) + 1).unwrap(),
+                    ValueRow {
+                        scalar_type,
+                        origin: ValueOrigin::MachineParameter { position },
+                        rigid: None,
+                    },
+                )
+            }))
+            .unwrap();
+            let context = PropositionContext::from_value_types(
+                values.iter().map(|(id, row)| (id, row.scalar_type)),
+            )
+            .unwrap();
+            let vid = |index: u32| ValueId::new(u64::from(index) + 1).unwrap();
+            let scalar = |index: u32| ScalarTerm::value(vid(index), scalar_type);
+            let lit = |value: i128| ScalarTerm::integer(ty, IntegerValue::Signed(value)).unwrap();
+            let one_term = scalar(depth + 1);
+            let mut assumptions = Vec::with_capacity(depth as usize + 3);
+            assumptions.push(Proposition::Equal(one_term.clone(), lit(1)));
+            assumptions.push(Proposition::LessOrEqual(lit(0), scalar(0)));
+            assumptions.push(Proposition::LessOrEqual(scalar(0), lit(10)));
+            for step in 0..depth {
+                let sum =
+                    ScalarTerm::saturating_integer_add(ty, scalar(step), one_term.clone()).unwrap();
+                assumptions.push(Proposition::Equal(scalar(step + 1), sum));
+            }
+            let mut activity = ProofSearchActivity::default();
+            let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
+            assert_eq!(
+                prover.bound_literal(vid(0), Direction::Upper),
+                Some(IntegerValue::Signed(10))
+            );
+            assert_eq!(
+                prover.activity.bound_value_searches, 1,
+                "querying v_0 must not chase non-extractable saturating equalities into v_1..v_250"
+            );
+            let goal = Proposition::LessOrEqual(scalar(depth), lit(i128::from(depth) + 10));
+            let proof = prover.prove(&goal).unwrap();
+            proof_admission::accept_certificate(&context, &goal, &assumptions, &[], &proof)
+                .unwrap();
+        })
+        .unwrap();
+    handle.join().unwrap();
+}

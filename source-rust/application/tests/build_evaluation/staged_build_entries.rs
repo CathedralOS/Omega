@@ -244,7 +244,8 @@ fn the_plan_cannot_return_a_name_borrowed_from_its_own_stack_frame() {
 
 #[test]
 fn a_queried_declaration_keeps_its_product_identity() {
-    let first = r#"use {omega}/build/dependency.omg;
+    let first = r#"use main.omg as model;
+use {omega}/build/dependency.omg;
 use {omega}/language/core/reflect/reflect.omg as reflect;
 machine build(plan: @mutable BuildPlan) crashes? Trap {
     plan.product = BuildProduct::Package { name: "first" };
@@ -252,7 +253,14 @@ machine build(plan: @mutable BuildPlan) crashes? Trap {
     |dependency|::with_alias(@mutable description, "api");
     let registration: DependencyRegistration = Build::dependency(plan, description);
     let info: |reflect|::FieldInfo = |reflect|::field(api::Table::invoke);
-    transition info.name == "invoke" {
+    let ready: |reflect|::CaseInfo = |reflect|::case_of(api::Status::Ready);
+    let value: |reflect|::FieldInfo = |reflect|::field(api::Status::Ready::value);
+    let local: |reflect|::CaseInfo = |reflect|::case_of(|model|::LocalState::Ready);
+    transition info.name == "invoke" && ready.name == "Ready" && ready.has_stable_number
+        && ready.stable_number == 7 && ready.declaration_position == 1
+        && ready.owner_application == value.owner_application && ready.member_identity == value.case_identity
+        && local.name == "Ready" && local.has_stable_number && local.stable_number == 19
+        && local.owner_identity != ready.owner_identity {
         true -> finish(plan),
         false -> refuse()
     }
@@ -262,26 +270,44 @@ machine build(plan: @mutable BuildPlan) crashes? Trap {
     machine refuse() crashes? Trap { crash Trap; }
 }"#;
     let library = build(r#"builder.product = BuildProduct::Package { name: "descriptions" };"#);
-    for (name, approved) in [("first", true), ("other", false)] {
-        let caller = first.replace("final_name", name);
+    let definitions = "public data Table { invoke: u64; } public data Status { #3 case Idle; #7 case Ready(#5 value: u64); } data Hidden { case Locked; }";
+    for (selected, name, refusal) in [
+        ("api::Status::Ready", "first", None),
+        (
+            "api::Status::Ready",
+            "other",
+            Some(
+                "returned Build product differs from the product that issued a declaration description",
+            ),
+        ),
+        ("api::Table::invoke", "first", Some("names no case")),
+        (
+            "api::Hidden::Locked",
+            "first",
+            Some("is not a case visible"),
+        ),
+    ] {
+        let caller = first
+            .replace(
+                "case_of(api::Status::Ready)",
+                &format!("case_of({selected})"),
+            )
+            .replace("final_name", name);
         let (status, report) = invoke(
             &[
                 ("build.omg", &caller),
                 (
                     "main.omg",
-                    "use {api}/main.omg as table; public data Header { value: |table|::Table; }",
+                    "use {api}/main.omg as table; public data LocalState { #2 case Idle; #19 case Ready(value: |table|::Table); }",
                 ),
                 ("library/build.omg", &library),
-                ("library/main.omg", "public data Table { invoke: u64; }"),
+                ("library/main.omg", definitions),
             ],
             &["--check"],
         );
-        assert_eq!(status.success(), approved, "{report}");
-        if !approved {
-            assert!(
-                report.contains("returned Build product differs from the product that issued a declaration description"),
-                "{report}"
-            );
+        assert_eq!(status.success(), refusal.is_none(), "{selected}: {report}");
+        if let Some(refusal) = refusal {
+            assert!(report.contains(refusal), "{selected}: {report}");
         }
     }
 }

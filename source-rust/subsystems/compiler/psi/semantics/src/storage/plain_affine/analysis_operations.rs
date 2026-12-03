@@ -59,6 +59,13 @@ impl<'a> Analysis<'a> {
             let region = state.regions[index(subject.place.get())?]
                 .as_mut()
                 .ok_or(Error::malformed("decomposition source home has ended"))?;
+            if region.initializing_at(&affine) {
+                return Err(Error::Unavailable(Unavailable {
+                    site,
+                    place: subject.place,
+                    reason: UnavailableReason::Uninitialized,
+                }));
+            }
             if !region.available(&path) {
                 return Err(Error::unsupported(
                     "decomposition source is not a complete live value",
@@ -73,9 +80,12 @@ impl<'a> Analysis<'a> {
             && self.placed_operation(state, operation, accessor, settled)?
         {
             if let Some(result) = operation.result.as_structural() {
-                self.establish(state, result.place, true)?;
+                self.establish(state, result.place, true, site)?;
             }
             return Ok(());
+        }
+        for argument in terminal_psi::call_structural_arguments(&operation.kind) {
+            self.resident_call_argument(state, argument, site)?;
         }
         if let Some(flow) = &mut self.claim_flow {
             flow.operation(
@@ -92,6 +102,29 @@ impl<'a> Analysis<'a> {
         for argument in terminal_psi::call_structural_arguments(&operation.kind) {
             self.restore_reference_leaves(state, argument.place, &argument.path, site)?;
         }
+        // A direct constructor-to-place store moves the partial initialization
+        // into that destination. Every other transfer consumes an established value.
+        let partial_source = if let Op::StoreStructuralField {
+            value, destination, ..
+        } = &operation.kind
+            && value.place != *destination
+            && state
+                .regions
+                .get(index(value.place.get())?)
+                .and_then(Option::as_ref)
+                .is_some_and(|region| region.mode == Mode::Initializing)
+            && let Some((block, position)) = self.position
+            && self
+                .body
+                .and_then(|body| {
+                    body.direct_partial_initializer(block, usize::try_from(position).ok()?, value)
+                })
+                .is_some()
+        {
+            state.regions[index(value.place.get())?].take()
+        } else {
+            None
+        };
         if let Op::StructuralLeafCopy { source, path } = &operation.kind
             && let Some(root) = self.root(*source)?
             && crate::canonical_static_projection(self.types.iter(), root.structural_type, path)
@@ -228,17 +261,8 @@ impl<'a> Analysis<'a> {
                 field,
                 ..
             } => {
-                if let Some(root) = self.root(*source)? {
-                    let selected = crate::projected_field_declaration(
-                        self.types.iter(),
-                        root.structural_type,
-                        path,
-                        *field,
-                    )
-                    .ok_or(Error::malformed("byte access has no declared field"))?;
-                    let mut path = path.clone();
-                    path.push(StructuralPathSegment::Field(selected.identity));
-                    let (path, _) = self.observed(*source, &path)?;
+                if self.root(*source)?.is_some() {
+                    let (path, _) = self.observed_field(*source, path, Some(*field))?;
                     self.read(state, *source, &path, site)?;
                 }
             }
@@ -252,23 +276,31 @@ impl<'a> Analysis<'a> {
                 if self.root(*destination)?.is_some() {
                     // A scalar written into an element chosen at run time
                     // needs that element's home live.
-                    let (mut path, exact) = self.observed(*destination, path)?;
-                    if exact {
-                        path.push(AffineSegment::Static(Segment::Field(*field)));
-                    }
+                    let (path, observation) =
+                        self.observed_field(*destination, path, Some(*field))?;
+                    let exact = observation == super::analysis_access::Observation::Exact;
                     if state.regions[index(destination.get())?].is_none() {
                         self.read(state, *destination, &path, site)?;
                     } else {
                         let block = self.position.map(|(block, _)| block);
                         let mut rel =
                             Self::relation_fn(&mut self.index_relations, self.body, block);
-                        if !state.regions[index(destination.get())?]
-                            .as_ref()
-                            .is_some_and(|region| region.available_with(&path, &mut rel))
-                        {
-                            return Err(Error::unsupported(
-                                "scalar reconstruction of a moved affine carrier",
-                            ));
+                        let region = state.regions[index(destination.get())?]
+                            .as_mut()
+                            .ok_or(Error::malformed("scalar store has no destination home"))?;
+                        if !region.available_with(&path, &mut rel) {
+                            if exact
+                                && region.initializing_with(&path, &mut rel)
+                                && region
+                                    .selected_with(&path, &mut rel)
+                                    .is_some_and(|field| !field.base && field.children.is_empty())
+                            {
+                                region.set_with(&path, true, &mut rel);
+                            } else {
+                                return Err(Error::unsupported(
+                                    "scalar reconstruction of a moved affine carrier",
+                                ));
+                            }
                         }
                     }
                 }
@@ -286,7 +318,11 @@ impl<'a> Analysis<'a> {
                     }
                 }
             }
-            Op::StoreStructuralField { value, .. } => self.argument(state, value, site, false)?,
+            Op::StoreStructuralField { value, .. } => {
+                if partial_source.is_none() {
+                    self.argument(state, value, site, false)?;
+                }
+            }
             Op::StructuralByteViewFieldStore { source, .. } => {
                 self.read(state, *source, &[], site)?;
             }
@@ -298,7 +334,7 @@ impl<'a> Analysis<'a> {
         }
         match &operation.kind {
             Op::EstablishByteSequenceLiteral { destination, .. } => {
-                self.establish(state, *destination, true)?;
+                self.establish(state, *destination, true, site)?;
             }
             Op::MoveStructuralValue { source } => {
                 if self.root(source.place)?.is_some_and(|root| !root.owned) {
@@ -342,7 +378,9 @@ impl<'a> Analysis<'a> {
                         disposition, value, ..
                     } = &operation.kind
                     {
-                        self.stored_argument(state, value, site)?;
+                        if partial_source.is_none() {
+                            self.stored_argument(state, value, site)?;
+                        }
                         Some(*disposition)
                     } else {
                         // Storing a shared byte view copies its descriptor.
@@ -357,6 +395,11 @@ impl<'a> Analysis<'a> {
                 // availability frontier whichever field was chosen. Filling
                 // a vacancy requires knowing which field to establish.
                 let unique = matches!(backings, WindowBacking::Exact(_));
+                if partial_source.is_some() && !unique {
+                    return Err(Error::unsupported(
+                        "an incomplete literal requires an exact mutable destination",
+                    ));
+                }
                 let mut required_disposition =
                     (!unique).then_some(StructuralStoreDisposition::ReplaceDiscardable);
                 for (destination, path) in backings.targets() {
@@ -368,8 +411,14 @@ impl<'a> Analysis<'a> {
                     // only when the entire reached array is already intact:
                     // replacing one discardable value then preserves that
                     // availability without identifying or filling a hole.
-                    let (mut receiving, observation) = self.observed_region(*destination, path)?;
+                    let (mut receiving, observation) =
+                        self.observed_field(*destination, path, *field)?;
                     let exact = observation == super::analysis_access::Observation::Exact;
+                    if partial_source.is_some() && !exact {
+                        return Err(Error::unsupported(
+                            "an incomplete literal requires an exact mutable projection",
+                        ));
+                    }
                     // A store through a reference lands in that reference's
                     // backing, which is not this root's affine storage
                     // (structural_access.md: "the explicit `Referent` path
@@ -405,9 +454,6 @@ impl<'a> Analysis<'a> {
                         ));
                     }
                     let path = &mut receiving;
-                    if exact && let Some(field) = field {
-                        path.push(AffineSegment::Static(Segment::Field(*field)));
-                    }
                     // A whole move ends an owned root's home (`vacate`). A
                     // later whole assignment stores into that same home, so
                     // it re-establishes it vacant and fills it, exactly as a
@@ -420,7 +466,7 @@ impl<'a> Analysis<'a> {
                         && root.owned
                         && state.regions[index(destination.get())?].is_none()
                     {
-                        self.establish(state, *destination, false)?;
+                        self.establish(state, *destination, false, site)?;
                     }
                     if state.regions[index(destination.get())?].is_none() {
                         self.read(state, *destination, path, site)?;
@@ -486,6 +532,9 @@ impl<'a> Analysis<'a> {
                                     }
                                 }
                             }
+                            if let Some(source) = &partial_source {
+                                region.replace_with(path, source, &mut rel);
+                            }
                         }
                     }
                 }
@@ -517,7 +566,32 @@ impl<'a> Analysis<'a> {
                 state,
                 result.place,
                 !matches!(operation.kind, Op::EstablishStructuralLocal {}),
+                site,
             )?;
+            if let Some((case, fields)) = operation.kind.constructor_fields() {
+                for (ordinal, field) in fields.iter().enumerate().filter(|(_, field)| {
+                    field.value == terminal_psi::RecordFieldValue::Uninitialized
+                }) {
+                    let owner =
+                        terminal_psi::find_structural_type(self.types, result.structural_type)
+                            .ok_or(Error::malformed("partial literal has no declared carrier"))?;
+                    let member = terminal_psi::structural_initializer_path(
+                        &owner.shape,
+                        case,
+                        ordinal,
+                        field.field,
+                    )
+                    .ok_or(Error::malformed(
+                        "omitted field is outside its literal roster",
+                    ))?;
+                    let path = self.affine_path(result.place, &member)?;
+                    let region = state.regions[index(result.place.get())?]
+                        .as_mut()
+                        .ok_or(Error::malformed("partial literal has no tracked storage"))?;
+                    region.set_with(&path, false, &mut static_index_relation);
+                    region.mode = Mode::Initializing;
+                }
+            }
         }
         Ok(())
     }

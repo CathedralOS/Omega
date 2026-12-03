@@ -25,7 +25,7 @@ worker and run a queued job on the branch that leaves the loop. The checker
 tests whether the poll can exit, then follows that branch to see which job
 actually completes. When progress remains unproved,
 the diagnostic points to the call. A known permanently blocked call receives
-a deadlock diagnostic. [Synchronization checking](../../../psi/semantics/src/storage/synchronization.rs)
+a deadlock diagnostic. [Synchronization checking](../../../psi/semantics/src/storage/synchronization/synchronization.rs)
 
 Time the synchronization judgment with
 `mbx test --release -p lowered-program-to-checked-program --lib finite_branch_timing -- --ignored --nocapture`.
@@ -36,7 +36,7 @@ Formation builds the control-flow graph and value-type context once for each mac
 
 ## Find the code
 
-Start at [`judge_compilation`](src/verdict.rs) to follow the checks in order. [Publication](src/publication.rs) issues the checked program after acceptance.
+Start at [`judge_compilation`](src/verdict/verdict.rs) to follow the checks in order. [Publication](src/publication/publication.rs) issues the checked program after acceptance.
 
 - [Obligations](src/obligations/) identifies what operations owe and prepares machines for judgment.
 - [Control flow](src/control_flow/) follows edges, joins, and termination rankings.
@@ -76,7 +76,7 @@ bridge is two signature declarations over it: a proof that `x == y` is true
 gives `Id T x y`, and `x == x` is true for every `x`. Before the goal is
 searched, each comparison a premise or the goal names is tried for a true
 outcome; one that is proved adds the subjects' identity
-([equality.rs](src/proofs/equality.rs), `integer_bridges`). So a law whose
+([equality.rs](src/proofs/equality/equality.rs), `integer_bridges`). So a law whose
 comparison ensures `result == (left.value == right.value)` proves the record's
 identity from that comparison, and the identity proves the comparison true.
 Mixed types, addresses and other relations get no bridge. A goal that is
@@ -96,13 +96,13 @@ the same entry contract after publication.
 A law over data that contains itself is judged apart from every machine.
 Stage 05 hands this crate one
 [mathematical signature](../../representations/lowered-program/README.md#the-mathematical-signature)
-for the compilation. [laws.rs](src/proofs/laws.rs) has the kernel check its
+for the compilation. [laws.rs](src/proofs/laws/laws.rs) has the kernel check its
 declarations once, then proves each law against the entries before that law's
 own statement. For a law that dispatches on a formal it proves one equality
 per case, over an arbitrary value of that case, and assembles the cases into
 one induction. A case is proved by normalizing both sides with the kernel and
 rewriting with the laws the case cites and with the law itself at a field of
-the case ([equality.rs](src/proofs/equality.rs), `prove_under`). The kernel checks
+the case ([equality.rs](src/proofs/equality/equality.rs), `prove_under`). The kernel checks
 the assembled term against the law's statement. An open element type in that
 signature supplies a type with no constructors, instances or equality axioms.
 The checker can use the surrounding list's induction principle while its
@@ -314,15 +314,15 @@ authored branch rows and associates its requirement role and first carried-proof
 offer once. These are inputs, not accepted facts; proof transport and kernel
 admission still run for each actual obligation. [minted.rs](src/obligations/minted.rs)
 checks that the rows to decide are the ones the lowered form owes;
-[graph.rs](src/control_flow/graph.rs) answers dominance between program points;
-[places.rs](src/storage/places.rs) says what a place holds when a field read observes
-it, from the stores [places/log.rs](src/storage/places/log.rs) derives from the
-operations; [prove.rs](src/proofs/prove.rs) is the one prover.
+[graph.rs](src/control_flow/graph/graph.rs) answers dominance between program points;
+[places.rs](src/storage/places/places.rs) says what a place holds when a field read observes
+it, from the stores [places/log.rs](src/storage/places/log/log.rs) derives from the
+operations; [prove.rs](src/proofs/prove/prove.rs) is the one prover.
 [branch_warnings.rs](src/reports/branch_warnings.rs) reports impossible authored arms
 from refutations the kernel accepted and the premises they cite. It shares
 results only within one machine's read-only analysis, never retries with a
 subset of the assumptions, and decides no obligation.
-[joins.rs](src/control_flow/joins.rs) infers and checks join predicates;
+[joins.rs](src/control_flow/joins/joins.rs) infers and checks join predicates;
 [crashes.rs](src/effects/crashes.rs) states crash-site coverage;
 [arrivals.rs](src/control_flow/arrivals.rs) admits a loop head's declared invariant.
 [rankings.rs](src/control_flow/rankings.rs) admits a loop's ranking and states its
@@ -335,7 +335,7 @@ rules could not have decided
 
 A contract clause justifies other code only once it is well defined:
 `a / b > 0` means nothing where `b` may be zero.
-[formation.rs](src/obligations/formation.rs) checks every partial scalar term with the
+[formation.rs](src/obligations/formation/formation.rs) checks every partial scalar term with the
 same safety goal, prover and proof kernel as an operation. Only clauses
 formed on their own supply premises. A pending clause can use a clause formed
 later in authored order, but a clause that depends on itself, or a cycle,
@@ -598,7 +598,7 @@ A call's claim transfers must also be the claims the machine holds at that
 call. The ownership walk reconstructs those claims
 (`MachineAffine::verify_claims` in Psi semantics). In a judged closure it
 runs once per machine, after inference has finished editing the module.
-`examine` ([verdict.rs](src/verdict.rs)) builds one `ModuleAnalyses` over the
+`examine` ([verdict.rs](src/verdict/verdict.rs)) builds one `ModuleAnalyses` over the
 settled module. The affine check (`affine_plan`) plans reference ends only for
 machines with last-use candidates. It verifies every machine’s cleanup schedule
 and claim rows with `verify_with_claims`. The machine checks share
@@ -629,7 +629,7 @@ proved without touching an obligation row. None of what storage holds is
 taken on elaboration's word.
 
 **The write log is derived.** The walk reads only the log
-[places/log.rs](src/storage/places/log.rs) derives from the operation that makes
+[places/log.rs](src/storage/places/log/log.rs) derives from the operation that makes
 each store (`Storage::stores`), and, for cleanup actions, the writes
 `owned_cleanup::writes` derives from each action's effect:
 
@@ -674,7 +674,7 @@ formal, with that leaf's declared type
 (`Storage::entry_contents_are_of_formals`). Since the lowered form declares
 none of them, nothing in it says which identity belongs to which leaf, so
 they must be in the order of their leaves (`entry_contents` in
-[places.rs](src/storage/places.rs)): two rows of one type that exchange their
+[places.rs](src/storage/places/places.rs)): two rows of one type that exchange their
 leaves are refused, and so is a second value for one leaf.
 
 ## What a place holds
@@ -682,7 +682,7 @@ leaves are refused, and so is a second value for one leaf.
 A read, a whole copy, a dispatch's payload parameters and the two structural
 judgments all ask what a place holds on every path to a point: which value a
 scalar leaf holds, or which case a sum is established as.
-[places.rs](src/storage/places.rs) answers both with one walk (`Storage::reaching`)
+[places.rs](src/storage/places/places.rs) answers both with one walk (`Storage::reaching`)
 over the tables and the lowered form. The two questions differ only in which
 rows end a path and in what an edge can establish:
 
@@ -788,6 +788,15 @@ refused at `take(g)`, because `g.b` is still the zero `1 <= b` fails on. A
 read of a leaf a store wrote observes that store, not zeroed storage, and is
 established as before.
 
+A mutable literal can also initialize a record or selected case in stages.
+An omitted field with no zero value starts vacant. The checker follows that
+field across branches and requires an establishing store before a read,
+borrow, return or scope cleanup can consume it. A direct assignment places
+the same obligation on the assigned storage. The checker verifies which
+constructor supplied that store and which fields received synthesized
+defaults. Ordinary nested literals prove their own clauses when constructed.
+[Explicit field omission](../../../../../../wiki/spec/language/data_and_literals.md#explicit-field-omission)
+
 A scalar local declared without an initializer is zero-constructed by the
 same rule: elaboration logs the zero constant on its home at
 `EstablishPrimitiveLocal`, so `let mutable x: u32; f(x)` reads a value that is
@@ -864,8 +873,10 @@ s.low = 12; s.high = 20; width(s)` is valid: the first store breaks
   that owns the clause (`s` for `Span`, `w.span` for a `Span` inside a
   `Wrap`, each enclosing type separately), for that one clause. The
   obligation is the window's identity; its verdict is `Discharged::Window`,
-  which keeps why the clause was not proved there. A construction makes a
-  value and opens nothing: its unproved clause is still `Unproved`.
+  which keeps why the clause was not proved there. A mutable literal with
+  omitted fields can open an initial window on its destination. Its generated
+  defaults carry their own pending clauses into their exact fields. An
+  immediately consumed literal must prove its clauses at construction.
   A call that lends a place exclusively (`@mutable` or `@write`) is a store
   into every value above that place: the callee may write anything beneath
   it, so `bump(@mutable s.low)` owes `Span`'s clauses for `s` and opens a window
@@ -1138,7 +1149,7 @@ called yet.
 A call that passes a place to a borrowed formal lends it for the call
 ([prepared-typed-trees-to-lowered-program](../05_prepared-typed-trees-to-lowered-program/README.md#references)):
 the structural argument names the place with the loan's access, and one
-`Loan` row stands for it. [places/loans.rs](src/storage/places/loans.rs) recomputes
+`Loan` row stands for it. [places/loans.rs](src/storage/places/loans/loans.rs) recomputes
 the rows from the lowered form, as for every other row
 ([The rows are checked against the lowered form](#the-rows-are-checked-against-the-lowered-form)).
 There is one per borrowed structural argument of each call, created at the
@@ -1614,7 +1625,7 @@ certificate and checks each seal's fingerprint and goal against its module.
 An obligation the prover cannot discharge is a compile error for the program,
 never a slower guarded form
 ([route one](../../../../../../wiki/drafts/designs/check_on_lowered_form.md#route-one-before-anything-else-is-built-on-it)).
-`judge` ([verdict.rs](src/verdict.rs)) is the one function callers take the
+`judge` ([verdict.rs](src/verdict/verdict.rs)) is the one function callers take the
 decision from. It discharges an elaborated closure and returns:
 
 - `Accepted`: every obligation of every machine was discharged by a
@@ -2039,7 +2050,7 @@ tables, which only this route reads.
 body when it checks `relay<T>`. Each declaration also gets its own check
 without choosing a concrete `T`. The caller must prove the helper's
 requirements, and the helper must prove its return promise
-(`examine_generic_forms`, [verdict.rs](src/verdict.rs)).
+(`examine_generic_forms`, [verdict.rs](src/verdict/verdict.rs)).
 
 Recursive applications use the ordinary call and termination rules. A machine
 that promises to terminate needs a valid ranking for a cycle it reaches.
@@ -2204,7 +2215,7 @@ total < 3`, the false edge says only that the `||` join's Boolean parameter
 `p` is `false`, which alone tells a use nothing about `total <= 9000`. The
 specification's answer is a block predicate checked on every arrival before
 it justifies anything downstream (`fact_validity.md`, "Premise
-availability"; `control_flow.md`, "Equality relations"). [joins.rs](src/control_flow/joins.rs)
+availability"; `control_flow.md`, "Equality relations"). [joins.rs](src/control_flow/joins/joins.rs)
 builds one per join, so no shape of join is special:
 
 - Lowering mints an `ArrivalInvariant` obligation per edge into a block with

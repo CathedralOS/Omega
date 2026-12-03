@@ -254,7 +254,14 @@ pub(super) fn conclude(
                 {
                     format!(
                         "does not follow from the premises in scope (counterexample: {})",
-                        describe::counterexample(&elaboration, machine, tables, counterexample)
+                        describe::counterexample(
+                            &elaboration,
+                            machine,
+                            tables,
+                            row.kind,
+                            site,
+                            counterexample
+                        )
                     )
                 }
                 _ => refused.detail.clone(),
@@ -583,7 +590,7 @@ pub(super) fn conclude(
         return fall_back_or_defect(Roster::of(&elaboration).locate(refused));
     }
     // Only a published closure carries operation evidence seals. Generic check
-    // forms and conformance witnesses are never published (`publication.rs`
+    // forms and conformance witnesses are never published (`publication/publication.rs`
     // retains only their elaboration and discharge for advisories).
     let seals = if matches!(subject, JudgmentSubject::SelectedClosure(_))
         && elaboration.generic_binders.is_empty()

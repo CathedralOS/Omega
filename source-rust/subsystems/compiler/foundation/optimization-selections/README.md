@@ -1,8 +1,7 @@
 # Optimization selections
 
-Build and compiler stages share the exact source names, stable wire tags and
-phase ownership in the [selection catalog](src/lib.rs). Build resolves an
-authored selection once. Each phase receives its projection and the identity
+Build and compiler stages share the exact source names and phase ownership
+in the [selection catalog](optimization_selections.rs). Build resolves an authored selection once. Each phase receives its projection and the identity
 of the complete selection. The portable Psi vocabulary lives with
 [Psi](../../psi/artifact/optimization-selections/).
 

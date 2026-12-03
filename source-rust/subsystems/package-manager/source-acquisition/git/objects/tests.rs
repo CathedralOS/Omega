@@ -4,7 +4,8 @@
 // `sha1-checked`), and portable path validation.
 
 use super::{
-    authentication::*, batch::*, identity::*, inspection::*, object_rows::*, projection::*, tree::*,
+    authentication::*, batch::*, identity::*, inspect_git_tree_projection, object_rows::*,
+    projection::*, tree::*,
 };
 use crate::error::SourceResolveError;
 use crate::git::executable::test_system_git_executor;

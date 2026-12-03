@@ -1,6 +1,6 @@
 # 05 - Prepared typed trees to lowered program
 
-This stage accepts the `PreparedTypedTrees` issued by [stage 04](../04_typed-trees-to-prepared-typed-trees/src/lib.rs). It lowers those trees and fills the [check tables](../../representations/lowered-program/README.md) that stage 06 reads. It covers scalar code and plain data:
+This stage accepts the `PreparedTypedTrees` issued by [stage 04](../04_typed-trees-to-prepared-typed-trees/src/preparation.rs). It lowers those trees and fills the [check tables](../../representations/lowered-program/README.md) that stage 06 reads. It covers scalar code and plain data:
 records (literals, field reads, stores, whole copies) and sums (case literals,
 case tests, dispatch and `match` with payload bindings). It is the second
 piece of [check on the lowered form](../../../../../../wiki/drafts/designs/check_on_lowered_form.md):
@@ -66,7 +66,7 @@ still require an available value for a dispatch.
 Data that contains itself by value has no storage, so a machine over it never
 runs. Such declarations take a second route: [mathematics.rs](src/mathematics.rs)
 reads them with the same reader, in a reader of its own so none of them is
-lowered, and [read/typing/signature.rs](src/read/typing/signature.rs) turns what was read
+lowered, and [read/typing/signature/signature.rs](src/read/typing/signature/signature.rs) turns what was read
 into the compilation's
 [mathematical signature](../../representations/lowered-program/README.md#the-mathematical-signature).
 [read/clauses/proof_stratum.rs](src/read/clauses/proof_stratum.rs) decides which declarations
@@ -103,7 +103,7 @@ statement names its result. A body read for its value may also dispatch on a
 computed value: the dispatch becomes a definition by cases of its own, over
 its subject and every variable in scope. A machine that calls itself anywhere
 but at a field of the case it dispatches on is defined by recursion on fuel
-taken from the formal it is ranked on (`by_fuel` in `read/typing/signature.rs`), and
+taken from the formal it is ranked on (`by_fuel` in `read/typing/signature/signature.rs`), and
 a law about its own result is read as an induction on that fuel. A call of a
 machine that has a `requires` owes it there: a premise of the defining
 machine is in hand, any other becomes a statement of its own, proved from
@@ -173,7 +173,7 @@ operation on representatives that requires nothing) the signature defines
 the machine as that `lift`, so a clause may apply it; any other application
 is refused by name. The signature also states what makes the operation well
 defined and records each statement on the law that must have proved it
-(`lifted` in `read/typing/signature.rs`):
+(`lifted` in `read/typing/signature/signature.rs`):
 
 - **Congruence.** The theorem's formals are two representatives of every
   argument that is a class and one value of every other argument, in the
@@ -194,7 +194,7 @@ no transport theorem: it owes that statement itself, over its formals.
 Data that contains itself may hold other values beside itself, and may take
 types (`data Seq<T> { case Empty; case Cons(head: T, tail: Seq<T>); }`). The
 signature declares each such type as a native inductive declaration
-(`read/typing/signature.rs`, `PlainData`): a field of the data itself is a recursive
+(`read/typing/signature/signature.rs`, `PlainData`): a field of the data itself is a recursive
 child with an induction hypothesis, and any other field is a payload of its own
 kernel type. A fixed-width payload or formal is the integer it holds, read in
 the integer vocabulary; a definition only passes such a value along, so a
@@ -309,7 +309,7 @@ the evidence with one arm per case, each arm ending or calling a machine
 declared inside the theorem with the case's own payload, and that machine's
 body a list of calls of the theorem at a child, each at the index the case
 declares for that child. The signature states the theorem for every index and
-every value of the family at it (`family_laws` in `read/typing/signature.rs`), and
+every value of the family at it (`family_laws` in `read/typing/signature/signature.rs`), and
 records per case what the data requires, what the step requires, and which
 children the step cites. A clause over indexed data is read as equalities and
 orders of integers, or as an Identity over data: an integer index or payload
@@ -366,16 +366,16 @@ runtime machine reaches them. A field of any other type in such data, a
 premise on such a machine and a result together with a guarantee are refused
 as not supported yet.
 
-Start at [lib.rs](src/lib.rs) and [compilation.rs](src/compilation.rs) (`lower`): before
+Start at [lib.rs](src/lib.rs) and [compilation.rs](src/compilation/compilation.rs) (`lower`): before
 the checker runs, it prepares the root machines, the generic forms they need
-and the conformance witnesses through [elaboration.rs](src/elaboration.rs). The semantic data it produces is defined in
+and the conformance witnesses through [elaboration/elaboration.rs](src/elaboration/elaboration.rs). The semantic data it produces is defined in
 `terminal-check-tables`; the mapping back to source records and Build
 operands stays in the driver's publication envelope.
-[read.rs](src/read.rs) resolves a
+[read/read.rs](src/read/read.rs) resolves a
 machine's typed trees into the closed body of [body.rs](src/body.rs);
 [body/outcome.rs](src/body/outcome.rs) then works out, callees first, whether each
 machine can complete normally and which crash routes it publishes;
-[lower.rs](src/lower.rs) turns each body into blocks, values, operations,
+[lower.rs](src/lower/lower.rs) turns each body into blocks, values, operations,
 edges and invocations. [canonical.rs](src/canonical.rs) holds the one route to
 Terminal Psi's canonical form for every proposition the crate builds.
 
@@ -387,17 +387,17 @@ borrowed defaults. [`publication/`](src/publication) assembles calling policies,
 claims, proof scope, service reach and the source's remaining questions for the
 next stage to judge.
 
-Both steps are split by construct family. `read.rs` holds the shared `Program`
+Both steps are split by construct family. `read/read.rs` holds the shared `Program`
 and `Slot`, and each family is a module beside it:
-[machine](src/read/bodies/machine.rs) (admission, signatures, the body driver),
-[types](src/read/typing/types.rs), [contracts](src/read/clauses/contracts.rs),
+[machine](src/read/bodies/machine/machine.rs) (admission, signatures, the body driver),
+[types](src/read/typing/types.rs), [contracts](src/read/clauses/contracts/contracts.rs),
 [clause terms](src/read/clauses/clause_terms.rs),
-[statements](src/read/bodies/statements.rs), [expressions](src/read/bodies/expressions.rs),
-[calls](src/read/invocations/calls.rs), [transitions](src/read/bodies/transitions.rs),
+[statements](src/read/bodies/statements.rs), [expressions](src/read/bodies/expressions/expressions.rs),
+[calls](src/read/invocations/calls/calls.rs), [transitions](src/read/bodies/transitions.rs),
 [places](src/read/storage/places.rs) (data declarations, record and case literals,
 member paths, case tests, case patterns and record patterns) and [subjects](src/read/supply/subjects.rs)
 (which declarations a compilation must judge besides those its entries call). `lower.rs` holds the `Lowering` state, the per-machine entry point and
-`finish`, beside [control](src/lower/control.rs) (blocks, edges, arms, crashes,
+`finish`, beside [control](src/lower/control/control.rs) (blocks, edges, arms, crashes,
 returns), [operations](src/lower/operations.rs), [calls](src/lower/calls.rs)
 and [places](src/lower/places.rs) (roots, projections, the write log, record
 and case construction, field and payload reads, whole copies, the dispatch
@@ -727,7 +727,7 @@ actual record at the helper's parameter path; it does not charge its siblings.
 
 A machine that states `satisfies Trait::requirement` owes the same witness
 wherever it is judged, as a supply, a subject declaration or a callee
-(`read/bodies/machine.rs`, `satisfied_requirements`). A clause of a trait with
+(`read/bodies/machine/machine.rs`, `satisfied_requirements`). A clause of a trait with
 parameters, of an operator or a top-level requirement, or one that carries a
 native binding or an alias, refuses the machine by name.
 
@@ -1166,7 +1166,7 @@ name until the slice that serves it:
 | a length measure whose base is not a formal | `contract length ranking subject is not a resolved formal` |
 | another computed form outside constants, exact subtraction and descriptor length | `contract ranking expression has no pure integer normalization` |
 | a witness without resolved typed subjects | `contract ranking subjects have no resolved expressions` |
-| a termination promise that reaches a cycle with a member lacking a measure | `contract termination promise over a call cycle` |
+| a termination promise that reaches a cycle with a member lacking a measure | `recursive machine-call cycle has no ordinary termination proof` (Violation) |
 | `terminates` under a progress premise | `contract termination under a progress premise` |
 | a `crashes Cause` clause with a route guard on a member | `contract guarded crash route on a call cycle` |
 | a formal, result or local of a type parameter in a member | `machine value of a type parameter on a call cycle` |
@@ -1286,7 +1286,7 @@ layout and monomorphization"). A byte view written with one of them,
 `@'a [u8]`, has a type that names that region, so the body may return or
 store it only where the same region is written. A call stands a region of
 the caller in for each lifetime the callee's signature names or leaves out:
-the region of the view passed (`read/invocations/calls.rs`). Views of two
+the region of the view passed (`read/invocations/calls/calls.rs`). Views of two
 regions passed for one lifetime are refused, a result view is a view of the
 region its lifetime was given, and a result written without a lifetime is a
 view of the one region all views passed without a lifetime are of. A place
@@ -1538,7 +1538,7 @@ field selection.
   identity. An erased scalar formal is a value after the result pseudo-value
   and travels in neither lane.
 - **Callees** are `MachineId`s reached from a `SymbolKind::Machine` symbol.
-  `read/bodies/machine.rs` `reserve_row` gives each one a row in every machine table
+  `read/bodies/machine/machine.rs` `reserve_row` gives each one a row in every machine table
   at once, and only the row's owner answers for it: `machine_symbol`,
   `machine_signature` and `machine_names` refuse an identity that holds no
   row, such as a diagnostic identity from `next_identity` or a row
@@ -1548,7 +1548,7 @@ field selection.
   In `read/storage/places.rs`, `push_record_row` gives each storage type and its
   source the same record ID. The reader retrieves them with `record_type`
   and `record_source`. The signature reader retrieves bodies through
-  `read/typing/signature.rs` `Converter::body`.
+  `read/typing/signature/signature.rs` `Converter::body`.
 - No table here is keyed by text; text appears only in `Refusal::detail`.
 
 ## Evaluation order and control
@@ -1661,7 +1661,7 @@ implies none.
 
 ## Call cycles as loops
 
-[components.rs](src/components.rs) finds the call components of the bodies
+[components/components.rs](src/components/components.rs) finds the call components of the bodies
 read: the strongly connected sets of the call graph. Nesting plays no part
 ([control flow](../../../../../../wiki/spec/terminal-psi/control_flow.md):
 "Source nesting does not bound the component or justify any edge."). Each
@@ -1818,8 +1818,8 @@ from the operations.
 
 | Operation | What is logged |
 | --- | --- |
-| `EstablishRecord` | each scalar field `Content::Value(operand)`; each record field one `Content::Overwritten` on that field's place |
-| `EstablishScalarCase`, `EstablishStructuralCase` | one `Content::Overwritten` on the root, then each scalar payload field `Content::Value(operand)` and each data payload field one `Content::Overwritten`, on the place `Case` then `Field` |
+| `EstablishRecord` | `Content::Value(operand)` for a scalar, `Content::Overwritten` for a supplied record, or `Content::Vacated` for a field left uninitialized by mutable omission |
+| `EstablishScalarCase`, `EstablishStructuralCase` | one `Content::Overwritten` on the root, then each scalar payload field `Content::Value(operand)` and each data payload field one `Content::Overwritten`, on the place `Case` then `Field`. An omitted payload with no zero value gets `Content::Vacated` |
 | `StructuralScalarFieldStore`, `WriteOnlyPrimitiveStore` | `Content::Value(stored)` on exactly the leaf it names |
 | `StoreStructuralField` (a record into a field) | one `Content::Overwritten` on that field's place |
 | `StructuralLeafCopy` | one `Content::Overwritten` on its fresh root |
@@ -1902,7 +1902,7 @@ by `PrimitiveScalarRead`; every other scalar local stays an SSA value.
 ([dependent values](../../../../../../wiki/spec/language/dependent_values.md#default-domains-and-zero-initialization):
 "A data declaration's field qualifications and `requires` clauses define its
 default domain"). The reader reads each clause with the clause reader the
-machine contracts use (`read/clauses/contracts.rs`, whose terms `clause_term` reads), with `self`, its fields named
+machine contracts use (`read/clauses/contracts/contracts.rs`, whose terms `clause_term` reads), with `self`, its fields named
 bare, and member paths beneath them in scope, and with two forms a machine
 contract does not have: `self in S::C` and `||`. A clause is kept in
 `RecordType::requires` in the form Terminal Psi gives a clause over storage:
@@ -1926,14 +1926,15 @@ the contract the place declared in the domain already has, with the domain's
 | a formal | entry `requires` clauses of the callable, so a caller owes them as a `CallRequirement` and the body is given them |
 | a result | `ensures` clauses of the callable |
 | a field of a data type | `requires` clauses of that data type over `self.field`, owed by its constructions, stores and zero establishment and kept by its invariant windows |
-| the result of `value as +D` | the invariant of the block the cast continues in (`ExpressionKind::Establish`, `lower/control.rs` `prove_membership`): the jump into it owes the clauses as an `ArrivalInvariant` at the cast, and the block's one parameter is the result |
+| the result of `value as +D` | the invariant of the block the cast continues in (`ExpressionKind::Establish`, `lower/control/control.rs` `prove_membership`): the jump into it owes the clauses as an `ArrivalInvariant` at the cast, and the block's one parameter is the result |
 
 On a data carrier the clauses name fields beneath `self`, so a field
 `player: Player in Alive` of `domain Player::Alive requires self.health > 0`
-owes `self.player.health > 0` among its owner's clauses. A formal or a result
-whose data type carries such a domain has no owner to join and is refused by
-name, as are a cast that adds one, a borrowed formal, a case payload and an
-array element in a domain with predicates.
+owes `self.player.health > 0` at that field. When a mutable literal omits
+`player`, lowering attaches `Alive` to the zeroed field's storage. The
+checker follows the predicate into the owner until a write establishes it.
+A literal fixed array with a qualified element type owes its element
+predicate at each index.
 
 Lowering mints one `DataDomain` obligation per owed clause, at the point
 before the operation that owes it
@@ -1944,12 +1945,15 @@ clauses."):
 | Operation | Clauses owed, in the order `DataDomain::clause` numbers them |
 | --- | --- |
 | `EstablishRecord`, `EstablishScalarCase`, `EstablishStructuralCase` | the constructed type's |
-| `EstablishZeroedStructural` | the type's, then those of each data-typed field of the zero value in declaration order, parent first |
+| `EstablishZeroedStructural` | the type's and its declared domain predicates, then those of its fields, active case payload or fixed-array elements, parent first |
 | `StructuralScalarFieldStore`, `StoreStructuralField` | those of the type that declares the written field, then of each type that contains it, outward to the root |
 
-A record stored whole into a field owes nothing for its own type: it was
-established where it was constructed. The goal of each obligation is built
-by the checker, not here.
+An ordinary whole-field store consumes a record established at its constructor.
+When a mutable destination receives a literal with `..`, lowering identifies
+the constructor, the direct assignment that installs it, and any structural
+defaults the compiler supplied for omitted fields. The checker follows each
+unfinished predicate and each absent field to its destination. A nested literal
+written by the programmer still owes immediate establishment.
 
 **The Terminal Psi forms.** Operands of a literal are evaluated in authored
 order and the one `EstablishRecord` follows them with its roster in

@@ -517,14 +517,27 @@ CoinByValue satisfies IdentityImpliesEqual<Coin> {
 
 #[test]
 fn only_equality_evidence_names_an_abstract_comparison() {
-    refused_before_checking(
+    let verdict = checked(
         "trait Law<T> {
     machine same(left: @T, right: @T) -> bool;
     machine reflexive(value: T) ensures same(@value, @value);
 }
+machine check<T, const L: Law<T>>(value: T) {
+    L::reflexive(value);
+}
 ",
-        "clause application needs an unconditional pure and total operation",
     );
+    match verdict {
+        Ok(Verdict::Unserved(refusal)) => assert!(
+            refusal
+                .detail
+                .contains("clause application needs an unconditional pure and total operation"),
+            "{refusal:?}"
+        ),
+        other => panic!(
+            "expected an unserved refusal for non-evidence abstract comparison, got {other:?}"
+        ),
+    }
 }
 
 /// A comparison that holds of every two `Flag`s, written so that its own
@@ -692,7 +705,9 @@ machine use_it(a: Other, b: Other) {
     let verdict = checked(&format!("{BOTH}{THROUGH_E}{caller}"));
     match verdict {
         Err(refusal) => assert!(
-            refusal.message.contains("match its binder's exact trait"),
+            refusal
+                .message
+                .contains("a static record operand has another declared schema"),
             "{refusal:?}"
         ),
         other => panic!("expected the call to be refused, got {other:?}"),
@@ -1158,8 +1173,8 @@ fn an_uninstantiated_template_owes_its_own_equality_law() {
     assert!(!unproved(&template(&missing)).is_empty());
     let other = THROUGH_E
         .replace(
-            "E satisfies EqualImpliesIdentity<T>>",
-            "E satisfies EqualImpliesIdentity<T>, const F: EqualImpliesIdentity<T>>",
+            "const E: EqualImpliesIdentity<T>>",
+            "const E: EqualImpliesIdentity<T>, const F: EqualImpliesIdentity<T>>",
         )
         .replace("    E::identity_of_equal", "    F::identity_of_equal");
     call_requirement_unproved(&template(&other));

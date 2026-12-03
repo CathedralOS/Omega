@@ -200,39 +200,110 @@ entries for one field. Each `FieldEntry` contains its schema `key` and
 `representation: FieldPlan`; representation includes encoding and fragmentation,
 not only a byte position.
 
-The intended vocabulary covers byte offsets and alignment, fixed/runtime
-strides, tagged/untagged overlays, bit ranges and fragmented placement,
-variable-length wire placement, and explicit endianness. Exact source forms
-for programmable unions and runtime strides remain unspecified; conventional
-sum-layout reports do not define those forms.
+Named decision: `fixed-layout-placement-and-overlays`, settled 2026-12-02.
 
-[Typed runs](../resources/typed_runs.md) repeat an established placement for a
-runtime count of owned cells. Their count does not require a runtime-sized inline
-array type or settle arbitrary programmable runtime-stride syntax. The run's
-cell footprint is retained with its validated layout; ordinary native placement
-uses the same stride as a native array of `T`.
+A fixed layout places the fields of the exact type application selected by the
+caller. Its policy computes offsets, alignment and total extent, including tail
+padding. For example, if 13 bytes of contents must occupy a multiple of eight
+bytes, the plan returns a fixed size of 16. It specifies the required starting
+alignment separately. The generic C policy selected by `CLayout<T>` computes
+these facts from the schema and target ABI. A format can also specify the byte
+order of a placed field.
+
+A change of integer carrier width selects a different type. Declare the stored
+width on the field. When only some fields vary, parameterize those fields:
+
+```omega
+public data Header<const N: u64>
+requires N == 1 || N == 8
+{
+    enabled: u<N>;
+    parity: u1;
+}
+
+public machine to_device(h: Header<1>) -> Header<8> {
+    let mutable device: Header<8>;
+    device.enabled = h.enabled as u8;
+    device.parity = h.parity;
+    device
+}
+```
+
+The device policy places `Header<8>`. The return conversion must prove that
+`enabled` fits in one bit, report failure, or apply the device protocol's
+explicit decoding rule. A policy cannot substitute a different generic
+argument or change a field's integer width or signedness. This retires
+`IntegerAt`: a record that stores a signed byte declares an `i8` field.
+A caller needing an `i64` uses an ordinary checked conversion. Wire formats
+use their [codec contracts](codecs.md) for encoding and decoding.
 
 | Placement | Meaning |
 | --- | --- |
 | `At(offset)` | Whole-field placement at a byte offset. |
 | `Bits(container, container_width, destination_lsb, source_lsb, width)` | Place a specified source-bit fragment in a transfer container. |
-| `IntegerAt(offset, stored_width, interpretation)` | Store an integer at a byte offset using a bit-denominated width and `Signed` or `Unsigned` interpretation. |
 | `Varint(tag)` | Variable-length wire placement under a schema tag. |
 | `LengthPrefixed(tag)` | Length-prefixed wire placement under a schema tag. |
 
-For `Bits`, fragments tile the declaration's representation width exactly.
-`bool` contributes one bit; a nonnegative constant integer range contributes
-the bits needed by its maximum; unconstrained or negative-capable integers
-retain their carrier width. Checked type facts determine this width. A policy
-cannot omit representable bits or turn packing into truncation.
+In an explicit fixed layout, `Bits` fragments together cover every source bit
+of the declared field exactly once. A `bool` contributes one bit; an `i<N>`
+or `u<N>` contributes N bits. Thus a `u8` field constrained to values at most
+7 still requires eight source bits. A three-bit placement rejects for that
+field and fits a field declared `u3`.
 
-`IntegerAt` preserves the portable semantic carrier. Reads load the exact
-stored width and sign- or zero-extend. Decode is total when the stored range
-fits the semantic carrier. Mutable access requires either that every admitted
-semantic value fits or that the concrete write proves fit, together with the
-consumer's transfer and observation permission. The compiler never truncates
-or invents a fitting qualification. More complex normalization may use an
-ordinary checked target adapter.
+Under [home-layout realization](#home-layout-realization), the compiler may
+use three bits for a private copy of the constrained value, keep it in a
+register, or eliminate it whenever every defined observation is preserved.
+An ABI, an explicit placement or an admitted byte view must still see the
+promised representation. Storage assumptions outside the language and
+applicable contracts impose no additional preservation obligation.
+
+### Tagged and untagged overlays
+
+A fixed tagged-sum plan specifies the tag's placement and integer representation.
+It maps each represented case key to a distinct representable tag value and a
+group of placements keyed by that case's payload fields. Ordinary policies can
+enumerate the schema or use [named case and payload selectors](../language/reflection.md#typed-declaration-selectors).
+The compiler checks case coverage and ownership, tag and payload bounds, and
+overlap among placements live together, including the tag. Mutually exclusive
+cases may place their payloads in the same bytes.
+
+For example, a two-byte device reading uses byte zero as a `u8` tag. Tag 7
+selects a temperature stored as `i8` at byte one. Tag 42 selects an error code
+stored as `u8` at byte one. Bytes `07 FF` represent −1 and `2A FF` represent
+error 255. An unknown tag fails checked construction or decoding. Payload
+projection requires the active case for the exact storage being observed.
+A write that may change the tag must preserve or re-establish that evidence
+before further typed access.
+
+An untagged overlay explicitly groups field placements that may alias.
+Writing one view changes the shared storage observed through the others.
+Each typed access must establish initialization, validity, authority and
+loan compatibility for its actual region. Two integer views of initialized
+bits can both be readable. A protocol that also requires evidence of which
+member was written may use an ordinary domain with checked issuance and
+mutation rules. Overlap grants no such evidence. Conversion to an overlay
+must establish that the requested field values can coexist in its bytes.
+Ordinary record placements continue to reject unintended overlap.
+
+### Runtime-indexed access
+
+A view over existing storage can compute placement from runtime inputs in
+an ordinary checked machine. Every projection stays within the authorized
+backing and satisfies the requested operation's representation requirements.
+Exclusive loans must account for their actual backing regions throughout their
+lifetimes. A static proof or a checked runtime guard may establish disjointness.
+A read-only view may revisit a region. A view promising independent mutable
+access for every distinct index must establish that promise over its admitted
+indices. Two sequential writes through the same exclusive backing require only
+the loans applicable at each write.
+
+For example, row stride 2 and column stride 4, measured in element slots, map
+both (2, 0) and (0, 1) to slot 4. Both reads can succeed. Simultaneous exclusive
+borrows of those two elements reject. This rule applies to any checked mapping
+and requires no compiler-recognized stride formula or custom indexing operator.
+[Typed runs](../resources/typed_runs.md) repeat an established cell footprint
+for a runtime count without requiring a runtime-sized inline array type. Ordinary
+native placement uses the same stride as a native array of the cell type.
 
 ## Validation and identity
 
@@ -283,8 +354,8 @@ data/entry materialization. Each consumer checks its own applicability without
 reauthoring geometry. Validation/materialization rejects incomplete or invalid
 values before mutating the destination.
 
-By-value ABI classification uses each integer field's physical stored width
-and alignment, not its wider semantic carrier. Named scalar materialization
+By-value ABI classification uses the stored field type and its validated
+placement and alignment. Named scalar materialization
 checks signed or unsigned fit before changing destination bytes. An unresolved
 narrowed symbolic value rejects unless an admitted post-handoff writer retains
 the exact fit constraint and checks the resolved value before writing or

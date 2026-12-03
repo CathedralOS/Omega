@@ -846,11 +846,52 @@ does. An exact carrier conversion applies to values and never through a
 reference; [representation recasts](../layouts/recasts.md) are a separate
 facility with their own footprint and access rules.
 
+### Slice element domain casts
+
+Named decision: `slice-element-domain-casts`, settled 2026-12-02.
+
+On a borrowed slice, brackets around the domain entries select the immediate
+element type. A shared view can therefore lend its elements with a unit removed:
+
+```omega
+domain f32::Km;
+
+machine plain_distances<'a>(samples: @'a [f32 in Km]) -> @'a [f32] {
+    samples as [-Km]
+}
+```
+
+The result borrows the same elements for the same lifetime and access mode.
+Their order, length and storage stay fixed. The cast makes no copy and performs
+no runtime test or per-element conversion. An unbracketed cast on a slice
+accounts for domains of the slice itself. Bracketed entries account for the
+domains of the element type. Qualifications on the slice still apply.
+
+Use the ordinary [domain-only entries](#domain-only-casts) at the selected
+level. For example, `samples as [=Km -Positive]` retains `Km` and removes
+`Positive` from each element. Unaccounted element domains reject. Adding a domain
+requires its predicate and any required issuance evidence on every
+element covered by the view. The compiler looks up each domain on the immediate
+element carrier. It cannot search nested types or discard access, cleanup or
+custody obligations to make the cast succeed.
+
+For an exclusive slice the [mutable-view rules](#mutable-views) apply to its
+elements. The lender must be eligible to re-establish a removed domain and
+discharge any restoration debt on the affected places before handback. A callee
+that might overwrite a positive element with zero must supply a sufficient
+postcondition or leave the lender able to repair it under the existing rules.
+
 ### Grouping
 
-After `as` comes an optional carrier type and then the longest run of entries,
-each a `=`, `+` or `-` followed by a domain path. At least one of the two is
-present. Parsing never consults name lookup: a `+` or `-` after a cast always
+After `as`, an opening bracket followed by a domain-entry marker starts a
+slice element cast. The brackets contain one or more domain entries and the
+closing bracket ends the cast. Other bracketed type operands, such as array
+types, keep their existing grammar.
+
+In the unbracketed form, `as` takes an optional carrier type followed by the
+longest run of entries, each a `=`, `+` or `-` followed by a domain path. The cast
+requires a carrier or at least one entry. Parsing this form never consults name
+lookup: a `+` or `-` following the carrier or entries always
 begins an entry and never an addition or subtraction, whether the cast names a
 carrier or not. Arithmetic on a cast result therefore takes parentheses, as in
 `(distance as -Km) + adjustment` and `(byte as u32) + 1`. Other operators keep

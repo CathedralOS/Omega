@@ -4,7 +4,7 @@
 //! carry the result to the checker, interpreter and native lowering.
 
 use crate::descriptor_lifetimes::{
-    DeadTailCutoff, DescriptorLocation, DescriptorPosition, FlowPredecessors,
+    DeadTailCutoff, DescriptorLocation, DescriptorPosition, FlowPredecessors, StructuralTypeIndex,
     canonical_descriptor_location, descriptor_continuation_locations_indexed,
     descriptor_entry_lifetime_with_contents_indexed,
     descriptor_location_lifetime_with_contents_indexed,
@@ -121,6 +121,7 @@ fn candidates_with(
     let analyses = rows
         .analyses()
         .map_err(|error| Error::from_graph(module, error))?;
+    let type_index = analyses.types();
     let fresh_analysis = || analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph);
     let active_count = needs_analysis.iter().filter(|active| **active).count();
     let compute_machine = |machine: &terminal_psi::TerminalMachine,
@@ -134,7 +135,7 @@ fn candidates_with(
         let flow = analysis
             .flow_arc(machine.id)
             .map_err(|error| Error::from_graph(module, error))?;
-        machine_candidates(module, machine, prepared, &flow, analysis)
+        machine_candidates(module, type_index, machine, prepared, &flow, analysis)
     };
     let per_machine: Vec<Result<Candidates, Error>> = if worker_budget::current_workers() > 1
         && active_count >= 2
@@ -381,7 +382,9 @@ fn candidates_with(
                 let res = match slot_flows[slot].get() {
                     Some(Ok(flow)) => match graph.machine(machine.id) {
                         Some(prepared) => {
-                            let res = machine_candidates(module, machine, prepared, flow, analysis);
+                            let res = machine_candidates(
+                                module, type_index, machine, prepared, flow, analysis,
+                            );
                             analysis.release_storage_snapshots();
                             res
                         }
@@ -443,7 +446,7 @@ fn candidates_with(
 // at the terminator cut, so no candidate can be assigned a fabricated source
 // operation or lose the selected edge on which its last observation occurs.
 fn validate_call_owners(
-    module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
     machine: &terminal_psi::TerminalMachine,
     prepared: &crate::descriptor_results::DescriptorMachine,
 ) -> Result<(), String> {
@@ -497,14 +500,14 @@ fn validate_call_owners(
                         .place_types
                         .get(&cleanup.subject.place)
                         .ok_or("reference cleanup source has no declared type")?;
-                    let expected = crate::descriptor_lifetimes::descriptor_location(
-                        &module.types.structural_types,
-                        cleanup.subject.place,
-                        *root,
-                        &cleanup.subject.path,
-                        None,
-                    )
-                    .ok_or("reference cleanup source has no exact captured path")?;
+                    let expected = type_index
+                        .descriptor_location(
+                            cleanup.subject.place,
+                            *root,
+                            &cleanup.subject.path,
+                            None,
+                        )
+                        .ok_or("reference cleanup source has no exact captured path")?;
                     if call.arguments.as_slice() != [Some(expected)] {
                         return Err("reference cleanup mapping changes its exact subject".into());
                     }
@@ -517,6 +520,7 @@ fn validate_call_owners(
 
 fn required_contents(
     module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
     machine: &terminal_psi::TerminalMachine,
     prepared: &crate::descriptor_results::DescriptorMachine,
     analysis: &mut DescriptorAnalysis<'_>,
@@ -558,15 +562,7 @@ fn required_contents(
                 })?;
                 let cell = projection
                     .captured_storage_path()
-                    .and_then(|path| {
-                        crate::descriptor_lifetimes::descriptor_location(
-                            &module.types.structural_types,
-                            source,
-                            *root,
-                            &path,
-                            None,
-                        )
-                    })
+                    .and_then(|path| type_index.descriptor_location(source, *root, &path, None))
                     .unwrap_or_else(|| DescriptorLocation::whole(source));
                 contents.push((position, cell));
             }
@@ -1036,16 +1032,17 @@ fn build_dead_tail_cutoff(
 
 fn machine_candidates(
     module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
     machine: &terminal_psi::TerminalMachine,
     prepared: &crate::descriptor_results::DescriptorMachine,
     flow: &BTreeMap<DescriptorPosition, crate::descriptor_lifetimes::DescriptorFlowStep>,
     analysis: &mut DescriptorAnalysis<'_>,
 ) -> Result<Candidates, Error> {
-    validate_call_owners(module, machine, prepared)
+    validate_call_owners(type_index, machine, prepared)
         .map_err(|detail| Error::local(machine.id, None, detail))?;
     // Compiler-inserted cleanup must leave the original descriptors available
     // at each indexed replacement or call that can observe their contents.
-    let contents = required_contents(module, machine, prepared, analysis)?;
+    let contents = required_contents(module, type_index, machine, prepared, analysis)?;
     let needs_contents = |at, name: &DescriptorLocation| {
         contents[contents.partition_point(|(position, _)| *position < at)..]
             .iter()
@@ -1067,11 +1064,7 @@ fn machine_candidates(
         .filter(|parameter| parameter.access == StructuralAccess::Owned)
     {
         let inventory = DescriptorSlotKind::BorrowedStorage
-            .owned_inventory(
-                &module.types.structural_types,
-                parameter.place,
-                parameter.structural_type,
-            )
+            .owned_inventory_indexed(type_index, parameter.place, parameter.structural_type)
             .ok_or_else(|| {
                 Error::local(
                     machine.id,
@@ -1100,11 +1093,7 @@ fn machine_candidates(
                 continue;
             };
             let inventory = DescriptorSlotKind::BorrowedStorage
-                .owned_inventory(
-                    &module.types.structural_types,
-                    output.place,
-                    output.structural_type,
-                )
+                .owned_inventory_indexed(type_index, output.place, output.structural_type)
                 .ok_or_else(|| {
                     Error::local(
                         machine.id,
@@ -1168,7 +1157,7 @@ fn machine_candidates(
                         access: input.access,
                     };
                     let parents = add_dependencies(
-                        module,
+                        type_index,
                         prepared,
                         flow,
                         &predecessors,
@@ -1244,7 +1233,7 @@ fn machine_candidates(
                     .chain(&native_lenders)
                 {
                     add_dependencies(
-                        module,
+                        type_index,
                         prepared,
                         flow,
                         &predecessors,
@@ -1476,7 +1465,7 @@ fn retained_loan_source(kind: &terminal_psi::OperationKind) -> Option<&Structura
 
 #[allow(clippy::too_many_arguments)]
 fn add_dependencies(
-    module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
     prepared: &crate::descriptor_results::DescriptorMachine,
     flow: &BTreeMap<DescriptorPosition, crate::descriptor_lifetimes::DescriptorFlowStep>,
     predecessors: &FlowPredecessors<'_>,
@@ -1523,14 +1512,14 @@ fn add_dependencies(
         .iter()
         .position(|segment| segment.runtime_index().is_some())
         .unwrap_or(source.path.len());
-    let mut captured = crate::descriptor_lifetimes::descriptor_location(
-        &module.types.structural_types,
-        source.place,
-        source_type,
-        &source.path[..static_prefix],
-        None,
-    )
-    .ok_or("reference parent has no exact captured path")?;
+    let mut captured = type_index
+        .descriptor_location(
+            source.place,
+            source_type,
+            &source.path[..static_prefix],
+            None,
+        )
+        .ok_or("reference parent has no exact captured path")?;
     let parents = if let Some(crossing) = captured.path.iter().position(|segment| {
         matches!(
             segment,
@@ -1544,7 +1533,7 @@ fn add_dependencies(
         // contents together. The opaque coordinate orders releases without
         // inventing an addressable descriptor leaf inside the value.
         DescriptorSlotKind::BorrowedStorage
-            .owned_inventory(&module.types.structural_types, source.place, source_type)
+            .owned_inventory_indexed(type_index, source.place, source_type)
             .ok_or("reference parent has no finite descriptor inventory")?
             .into_observations()
             .filter(|parent| captured.contains(parent))

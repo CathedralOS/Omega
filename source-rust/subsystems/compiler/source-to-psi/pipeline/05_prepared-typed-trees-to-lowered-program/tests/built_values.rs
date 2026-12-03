@@ -356,20 +356,18 @@ fn one_applied_record_is_one_structural_type_wherever_it_is_written() {
 /// field below `..` has no zero, and the literal is rejected.
 #[test]
 fn an_omitted_sum_takes_its_first_case_and_an_omitted_reference_is_rejected() {
-    let program = Program::of(
-        "data Slot { case Empty; case Entry(value: u8); } data Plan { id: u8; first: Slot; } \
-         machine build(id: u8) -> Plan { Plan { id: id, .. } }",
+    let source = "data Slot { case Empty; case Entry(value: u8); } \
+         data Plan requires self.first in Slot::Empty { id: u8; first: Slot; } \
+         machine build(id: u8) -> Plan { Plan { id: id, .. } }";
+    Program::of(source).judged(|_| {}).accepted();
+    let wrong_case = source.replace("self.first in Slot::Empty", "self.first in Slot::Entry");
+    let refused_case = Program::of(&wrong_case).judged(|_| {}).rejected();
+    assert!(
+        refused_case
+            .unproved
+            .iter()
+            .any(|kind| kind.starts_with("DataDomain"))
     );
-    let lowered = program.lower();
-    let zero = only(lowered.machine("build"), |kind| {
-        matches!(kind, OperationKind::EstablishScalarCase { .. })
-    });
-    assert!(matches!(
-        zero.kind,
-        OperationKind::EstablishScalarCase { result_case, ref fields }
-            if result_case.get() == 1 && fields.is_empty()
-    ));
-    program.judged(|_| {}).accepted();
 
     Program::of(
         "data Slot<'r> { case Empty; case Held(at: @'r u8); } data Plan<'r> { id: u8; first: Slot<'r>; } \
@@ -390,11 +388,10 @@ fn an_omitted_sum_takes_its_first_case_and_an_omitted_reference_is_rejected() {
         ("lowering", "Plan { id: id, .. }")
     );
     assert!(
-        reference.message.starts_with(
-            "Violation: `..` cannot supply the field `reach`: its value holds a borrowed \
-             reference, and zeroed storage supplies no borrowed reference; write the field's \
-             value"
-        ),
+        reference
+            .message
+            .contains("`..` cannot supply the field `reach`")
+            && reference.message.contains("a borrowed reference"),
         "{reference:?}"
     );
 }

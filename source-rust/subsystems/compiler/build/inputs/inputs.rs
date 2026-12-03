@@ -1,7 +1,7 @@
 //! Package-aware compilation uses one set of acquired sources for Build evaluation,
-//! Product compilation and package review. `package.rs` validates the graph and
+//! Product compilation and package review. `package/package.rs` validates the graph and
 //! the products supplied by dependencies. `source/assembly` loads the selected
-//! files and `source/source_consumption.rs` records the bytes the compiler read.
+//! files and `source/source_consumption/source_consumption.rs` records the bytes the compiler read.
 //! `build_execution` settles the Build's filesystem work, generated source and
 //! outputs. `reuse` identifies equivalent inputs within the running compiler.
 
@@ -9,6 +9,7 @@
 
 pub use source::anonymous_owner::{AnonymousSourceCapture, CompletedAnonymousSource};
 pub use source_acquisition::local::resolution_observations::CapturedLocalSource;
+#[path = "build_execution/build_execution.rs"]
 pub mod build_execution;
 use wire::codec_bytes;
 mod source;
@@ -20,6 +21,7 @@ pub use source::diagnostic_locations::attribute_diagnostics;
 pub use source::source_imports;
 pub use source::toolchain_library;
 pub use source_compiler::InterpretedProviderSelections;
+#[path = "package/package.rs"]
 mod package;
 
 pub use build_declarations::BuildDeclarationKind;
