@@ -1,1 +1,1 @@
-{"role":"intended-invalid","entry":"main.omg","rejection_contains":["convolution_sample","source >= 0 && source < 32","the instantiated fact is structurally false"]}
+{"role":"intended-invalid","entry":"main.omg","rejection_contains":["cannot prove requires contract for call convolution_sample from main: Wrapping::ge_plain_right(source, 0) && Wrapping::lt_plain_right(source, 32)"]}
