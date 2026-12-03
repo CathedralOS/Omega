@@ -890,10 +890,23 @@ impl<'a> Replay<'a> {
                                 lost |= exit.contents_invalidated;
                                 origins.extend(packet);
                             }
-                            Some(packet) if !packet.is_empty() && packet.iter().all(|origin| {
-                                matches!(origin, Origin::Incoming(source)
-                                    if self.unknown_contents_type(machine, source) == Some(expected))
-                            }) => origins.extend(packet),
+                            Some(packet)
+                                if !packet.is_empty()
+                                    && packet.iter().all(|origin| match origin {
+                                        Origin::Incoming(source) => {
+                                            self.unknown_contents_type(machine, source)
+                                                == Some(expected)
+                                        }
+                                        Origin::IncomingContents(source, projection) => {
+                                            *projection == Projection::new(&[])
+                                                && self.unknown_contents_query_type(machine, source)
+                                                    == Some(expected)
+                                        }
+                                        _ => false,
+                                    }) =>
+                            {
+                                origins.extend(packet);
+                            }
                             None if exit.contents_invalidated => lost = true,
                             _ => return None,
                         }

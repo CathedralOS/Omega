@@ -190,6 +190,27 @@ impl Replay<'_> {
             .then_some(carrier)
     }
 
+    pub(crate) fn unknown_contents_query_type(
+        &self,
+        machine: &DescriptorMachine,
+        query: &DescriptorContentsQuery,
+    ) -> Option<StructuralTypeId> {
+        if query.steps.last()
+            != Some(&DescriptorContentsStep::Address(
+                DescriptorPathSegment::UnknownContents,
+            ))
+        {
+            return None;
+        }
+        let root = *machine.place_types.get(&query.root)?;
+        let carrier = query.selected_type(self.types, root)??;
+        self.type_index
+            .find(carrier)?
+            .shape
+            .carries_hidden_contents()
+            .then_some(carrier)
+    }
+
     /// An indexed copy keeps its source array live even when the caller cannot
     /// name the individual element as a fixed slot. Its contents identify
     /// the copied value without granting access to any borrow inside it.
