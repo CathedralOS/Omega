@@ -794,6 +794,9 @@ data OmegaTransitionPatternFieldSyntax {
 }
 
 data OmegaTransitionTargetKind {
+    // The body owns [first, end) in the statement table, including its final
+    // ArmResult row. A missing value in that row completes with Unit.
+    case Block(first: i32, end: i32);
     case Machine;
     case Result;
     case Terminal;

@@ -11,6 +11,7 @@ data Main {
 }
 
 machine Main::main(@mutable self) {
+    self.check_transition_block("machine read(flag:bool)->u8 {transition flag {true->{let item:u8=42; item},false->7}}");
     self.check_callback_destinations("boundary trait Registrar { machine install<const Chosen: Handler::run>(native callback head from Chosen, value:u8, native callback tail from Chosen); machine plain(value:u8); }");
     self.check_conformance_target("Layout satisfies |layout|::FixedLayout<Box<Text>, 4> { }");
     self.parser.parse_view("Bad satisfies Layout<Text,> {}");
@@ -2356,4 +2357,26 @@ machine Main::check_callback_destinations(@mutable self, source: @[u8]) {
     assert tail.native_ordinal == 2;
     assert self.parser.boundary_requirements[1].callback_count == 0;
     assert self.parser.boundary_requirements[1].parameter_count == 1;
+}
+
+machine Main::check_transition_block(@mutable self, source: @[u8]) {
+    self.parser.parse_view(source);
+    self.check_complete();
+    assert self.parser.transition_statement_count == 2;
+    let arm: OmegaTransitionStatementSyntax = self.parser.transition_statements[0];
+    transition arm.target_kind {
+        OmegaTransitionTargetKind::Block{first, end} -> body(arm, first, end)
+        _ -> fail()
+    }
+    machine body(arm: OmegaTransitionStatementSyntax, first: i32, end: i32) {
+        assert first == 1;
+        assert end == 3;
+        assert self.parser.local_data_statements[self.parser.statements[first].item_index].arm_scope == 0;
+        assert self.parser.arm_scope_ends[0] == end;
+        assert self.parser.statements[end - 1].item_index >= 0;
+        assert arm.result_expression == -1;
+        assert self.parser.transition_statements[1].subject == arm.subject;
+        self.check_span(source, arm.target, "{let item:u8=42; item}");
+    }
+    machine fail() { assert false; }
 }
