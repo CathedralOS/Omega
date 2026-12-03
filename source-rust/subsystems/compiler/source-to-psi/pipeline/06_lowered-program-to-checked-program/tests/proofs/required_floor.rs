@@ -458,6 +458,29 @@ machine main() { _ = doubled(1u257, 2u257); }";
 }
 
 #[test]
+fn second_multiplication_refuses_the_first_overflowing_input() {
+    let cutoff = bignum::BigInt::from_u64(1).shl_bits(255);
+    let program = |limit| {
+        format!(
+            "machine doubled(x: u257, limit: u257) -> u257
+requires x <= limit
+requires limit <= {limit}u257
+{{ let twice: u257 = x * 2u257; twice * 2u257 }}
+machine main() {{ _ = doubled(1u257, 2u257); }}"
+        )
+    };
+    Program::of(&program(cutoff.sub(&bignum::BigInt::from_u64(1))))
+        .judged_floor_only()
+        .accepted();
+    let refusal = Program::of(&program(cutoff)).judged_floor_only().rejected();
+    assert_eq!(refusal.unproved.len(), 1, "{refusal:?}");
+    assert!(
+        refusal.unproved[0].starts_with("OperationSafety"),
+        "{refusal:?}"
+    );
+}
+
+#[test]
 fn wide_quotient_bounds_preserve_truncation() {
     let source = "machine half(x: u257, limit: u257) -> u257
 requires x <= limit
@@ -532,20 +555,26 @@ machine main() { _ = double(2u257, 2u257); }";
 }
 
 #[test]
-fn a_left_shift_that_crosses_bit_128_requires_an_overflow_proof() {
-    let source = "machine doubled(x: u128) -> u128
-requires x <= 170141183460469231731687303715884105728u128
-{ x << 1u128 }
-machine main() { _ = doubled(2u128); }";
-    let refusal = Program::of(source).judged_floor_only().rejected();
-    assert_eq!(refusal.unproved.len(), 1, "{refusal:?}");
-    assert!(
-        refusal.unproved[0].starts_with("OperationSafety"),
-        "{refusal:?}"
-    );
-    let tight = source.replace(
-        "170141183460469231731687303715884105728",
-        "170141183460469231731687303715884105727",
-    );
-    Program::of(&tight).judged_floor_only().accepted();
+fn left_shift_overflow_is_refused_at_the_operation_for_each_carrier() {
+    let one = bignum::BigInt::from_i64(1);
+    for width in [128, 257] {
+        let overflowing = one.shl_bits(width - 1);
+        let program = |limit| {
+            format!(
+                "machine doubled(x: u{width}) -> u{width}
+requires x <= {limit}u{width}
+{{ x << 1u{width} }}
+machine main() {{ _ = doubled(2u{width}); }}"
+            )
+        };
+        let safe = program(overflowing.sub(&one));
+        Program::of(&safe).judged_floor_only().accepted();
+        let source = program(overflowing);
+        let refusal = Program::of(&source).judged_floor_only().rejected();
+        assert_eq!(refusal.unproved.len(), 1, "{refusal:?}");
+        assert!(
+            refusal.unproved[0].starts_with("OperationSafety"),
+            "{refusal:?}"
+        );
+    }
 }

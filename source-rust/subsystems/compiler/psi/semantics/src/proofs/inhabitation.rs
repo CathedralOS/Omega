@@ -5,7 +5,9 @@
 //! Unknown contracts and cycles alone prove nothing. The reverse dependency graph
 //! propagates each exclusion once, including through cycles with a real false seed.
 
-use semantic_vocabulary::{Proposition, ScalarTerm, ScalarType, StructuralTypeId, ValueId};
+use semantic_vocabulary::{
+    IntegerValue, Proposition, ScalarTerm, ScalarType, StructuralTypeId, ValueId,
+};
 use terminal_psi::{
     StructuralAccess, StructuralFieldDeclaration, StructuralPathSegment, StructuralTypeDeclaration,
     StructuralTypeShape,
@@ -59,7 +61,7 @@ pub fn predicates_are_false_with(
     predicates: &[Proposition],
     mut scalar_value: impl FnMut(ValueId) -> Option<(ScalarType, semantic_vocabulary::IntegerValue)>,
 ) -> bool {
-    let mut bindings = KnownLiterals(&mut scalar_value);
+    let mut bindings = KnownLiterals(|id| compact_literal(scalar_value(id)?));
     let mut integers = closed_predicates::ClosedIntegerEvaluator::default();
     predicates
         .iter()
@@ -70,22 +72,30 @@ pub fn predicates_are_false_with(
 /// An unavailable input or unsupported observation supplies no decision.
 pub fn known_predicate_with(
     predicate: &Proposition,
-    mut scalar_value: impl FnMut(ValueId) -> Option<(ScalarType, semantic_vocabulary::IntegerValue)>,
+    mut scalar_value: impl FnMut(ValueId) -> Option<(ScalarType, IntegerValue)>,
+) -> Option<bool> {
+    known_predicate_with_literals(predicate, |id| compact_literal(scalar_value(id)?))
+}
+
+/// Replay a checked predicate with boolean and integer literals of their declared types.
+pub fn known_predicate_with_literals(
+    predicate: &Proposition,
+    scalar_value: impl FnMut(ValueId) -> Option<ScalarTerm>,
 ) -> Option<bool> {
     literal_predicate(
         predicate,
-        &mut KnownLiterals(&mut scalar_value),
+        &mut KnownLiterals(scalar_value),
         &mut closed_predicates::ClosedIntegerEvaluator::default(),
     )
 }
 
 fn literal_predicate<F>(
     predicate: &Proposition,
-    bindings: &mut KnownLiterals<'_, F>,
+    bindings: &mut KnownLiterals<F>,
     integers: &mut closed_predicates::ClosedIntegerEvaluator,
 ) -> Option<bool>
 where
-    F: FnMut(ValueId) -> Option<(ScalarType, semantic_vocabulary::IntegerValue)>,
+    F: FnMut(ValueId) -> Option<ScalarTerm>,
 {
     closed_predicates::closed_guard_with(predicate, |leaf| {
         // The general crash-guard evaluator also decides IEEE relations.
@@ -128,53 +138,74 @@ pub fn known_scalar_value_with(
     term: &ScalarTerm,
     mut scalar_value: impl FnMut(ValueId) -> Option<(ScalarType, semantic_vocabulary::IntegerValue)>,
 ) -> Option<(ScalarType, semantic_vocabulary::IntegerValue)> {
-    use semantic_vocabulary::IntegerValue;
+    let literal = known_scalar_literal_with(term, |id| compact_literal(scalar_value(id)?))?;
+    match literal {
+        ScalarTerm::Boolean(value) => Some((
+            ScalarType::Boolean,
+            IntegerValue::Unsigned(u128::from(value)),
+        )),
+        _ => Some((literal.scalar_type(), literal.integer_value()?.1)),
+    }
+}
+
+/// Evaluate a scalar at its declared width under a concrete assignment.
+pub fn known_scalar_literal_with(
+    term: &ScalarTerm,
+    scalar_value: impl FnMut(ValueId) -> Option<ScalarTerm>,
+) -> Option<ScalarTerm> {
     term.validate().ok()?;
     let closed = crate::substitution::clauses::substitute_clause_term(
         term,
-        &mut KnownLiterals(&mut scalar_value),
+        &mut KnownLiterals(scalar_value),
     )
     .ok()?;
     closed.validate().ok()?;
     match closed.scalar_type() {
-        ScalarType::Boolean => Some((
-            ScalarType::Boolean,
-            IntegerValue::Unsigned(u128::from(u8::from(closed.boolean_value()?))),
-        )),
+        ScalarType::Boolean => Some(ScalarTerm::Boolean(closed.boolean_value()?)),
         ScalarType::Integer(integer) if integer.bits().is_some() => {
-            let (actual, value) = closed.integer_value()?;
-            (actual == integer && integer.admits(value))
-                .then_some((ScalarType::Integer(integer), value))
+            if matches!(closed, semantic_vocabulary::scalar_integer_literal!()) {
+                return Some(closed);
+            }
+            let (actual, value) = closed.integer_big()?;
+            if actual != integer {
+                return None;
+            }
+            ScalarTerm::integer_literal(integer, value).ok()
         }
         _ => None,
     }
 }
 
-struct KnownLiterals<'a, F>(&'a mut F);
+fn compact_literal((ty, value): (ScalarType, IntegerValue)) -> Option<ScalarTerm> {
+    match (ty, value) {
+        (ScalarType::Boolean, IntegerValue::Unsigned(value @ 0..=1)) => {
+            Some(ScalarTerm::Boolean(value != 0))
+        }
+        (ScalarType::Integer(integer), value) => ScalarTerm::integer(integer, value).ok(),
+        _ => None,
+    }
+}
 
-impl<F> crate::substitution::clauses::ClauseBindings for KnownLiterals<'_, F>
+struct KnownLiterals<F>(F);
+
+impl<F> crate::substitution::clauses::ClauseBindings for KnownLiterals<F>
 where
-    F: FnMut(ValueId) -> Option<(ScalarType, semantic_vocabulary::IntegerValue)>,
+    F: FnMut(ValueId) -> Option<ScalarTerm>,
 {
     type Error = &'static str;
 
     fn value(&mut self, id: ValueId, expected: ScalarType) -> Result<ScalarTerm, Self::Error> {
-        use semantic_vocabulary::IntegerValue;
-        let (actual, value) = (self.0)(id).ok_or("scalar value is unavailable")?;
-        if actual != expected {
+        let literal = (self.0)(id).ok_or("scalar value is unavailable")?;
+        if literal.scalar_type() != expected {
             return Err("scalar actual has another carrier");
         }
-        match (actual, value) {
-            (ScalarType::Boolean, IntegerValue::Unsigned(value @ 0..=1)) => {
-                Ok(ScalarTerm::Boolean(value != 0))
-            }
-            (ScalarType::Integer(integer), value)
-                if integer.bits().is_some() && integer.admits(value) =>
+        match literal {
+            ScalarTerm::Boolean(_) => Ok(literal),
+            semantic_vocabulary::scalar_integer_literal!()
+                if expected.as_integer().is_some_and(|ty| ty.bits().is_some())
+                    && literal.validate().is_ok() =>
             {
-                Ok(ScalarTerm::Integer {
-                    scalar_type: integer,
-                    value,
-                })
+                Ok(literal)
             }
             _ => Err("scalar actual has no valid closed literal"),
         }
