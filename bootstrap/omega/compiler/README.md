@@ -131,10 +131,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,580,346 bytes with SHA-256
-`444b23930f75cdba8d984f0084038089244fea60aeb8ab5f85e324a75dd9a6cd`.
+The manifest materializes 1,605,931 bytes with SHA-256
+`9138608cd71055ba592022946f34fcaadd04c9af2a1b1d5a91a0683021a8728e`.
 The manifest itself is 3,249 bytes, SHA-256
-`e0f9cbc3eb4df45c233ac0a8d44b6cc617a4863c66cee98478e5969a4b9b634d`;
+`c6bd67be04a345d3752f101f513af29c564f45506178ff16509d7066bad7c291`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -200,6 +200,14 @@ bounds survive the release of the file.
 A state body, its lexical scope, and its checked terminal instructions belong
 to the current file. Calls across files resolve a machine root; nested states
 remain visible through their lexical owner.
+
+A transparent type alias owns its target type expression. Scalar and nominal
+aliases resolve in the file that declares each target, including through a
+chain of imports. Constructors and signatures use the resulting declaration
+identity. Cycles and public signatures that expose private names reject.
+Applied targets, stored lifetimes and explicit multiplicity assertions still
+require additional checking.
+[Alias resolution](resolution/type_aliases.epsilon) · [Executable cases](../../../tests/bootstrap/independent/type_aliases.py)
 
 A bodiless `boundary data` declaration supplies an opaque nominal type.
 Its shared and exclusive borrows can pass through checked calls without a
@@ -909,6 +917,13 @@ Construction of an operator declaration or an externally attached machine
 requires checked operand selection and attachment. This compiler reports
 incomplete for those declarations and for operator-bearing trait rows.
 
+A named type can take type arguments. The parser records each application as
+a constructor and one argument, so `Pair<u8, List<@[u16]>>` retains the
+argument order and the reference to the inner slice. A leading lifetime list
+belongs to its named constructor. Both closers in `>>` keep their own positions
+in type syntax. Generic layout and substitution still require resolution.
+[Type syntax tests](../../../tests/bootstrap/interpreted/omega-parser/main.epsilon)
+
 A data declaration can bind lifetimes and forward them through a named field
 type. In `source/library/system/calling.omg`, the `Rejected` case of
 `BoundaryPlanResult<'reason>` stores a `CallingPolicyRejection<'reason>`.
@@ -924,8 +939,9 @@ require a broader return relation. The [machine lifetime
 regression](../../../tests/bootstrap/independent/machine_lifetimes.py)
 checks selection of the second argument, mutation of the other backing, and refusal
 when a body returns the wrong input.
-A boundary requirement binds lifetimes separately for its own parameters and
-result. The Linux `ProcessArguments::argument` signature retains the same
+Each boundary operation owns its ordered type, lifetime and const parameters.
+Machine and operation declarations share the binder parser. A type or const
+parameter cannot stand in for a lifetime in the signature. The Linux `ProcessArguments::argument` signature retains the same
 binder on its borrowed input and returned byte slice. Duplicate or unbound
 names reject. Calling a lifetime-generic host operation still needs a checked
 provider signature.

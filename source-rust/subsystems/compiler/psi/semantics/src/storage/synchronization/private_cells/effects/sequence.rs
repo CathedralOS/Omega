@@ -62,6 +62,9 @@ pub(super) fn effects_in_body(
             results.add_returns(path, limit)?;
         }
     }
+    if machine.result.structural().is_some() {
+        results.record_returned_references(module, machine)?;
+    }
     Some(results)
 }
 
@@ -121,8 +124,7 @@ fn effects_on_path(
                     result.forwarded(&parent, remap)?;
                     Some(result)
                 };
-                if !matches!(op.result, terminal_psi::OperationResult::Structural(_)) {
-                    let mut nested = completed.get(&id)?.as_ref()?.clone();
+                if let Some(mut nested) = completed.get(&id).and_then(Option::as_ref).cloned() {
                     nested.map_subjects(|subject| {
                         *subject = project(subject)?;
                         Some(())
@@ -149,6 +151,12 @@ fn effects_on_path(
                     observations = observations
                         .zip(nested.observation_count())
                         .and_then(|(before, count)| before.checked_add(count));
+                    nested.bind_result(
+                        op,
+                        call.structural_arguments,
+                        &mut frame.bindings,
+                        &mut memory,
+                    )?;
                     effects.append_call(nested, program_size)?;
                     continue;
                 }
@@ -298,7 +306,7 @@ fn effects_on_path(
         }
         if frame.arrival.is_none() {
             match frame.block.terminator {
-                Terminator::ReturnUnit { .. } => {}
+                Terminator::ReturnUnit { .. } | Terminator::ReturnStructural { .. } => {}
                 Terminator::Return { value, .. } => {
                     let result = match *frame.bindings.values.get(&value)? {
                         ScalarFact::Observation {

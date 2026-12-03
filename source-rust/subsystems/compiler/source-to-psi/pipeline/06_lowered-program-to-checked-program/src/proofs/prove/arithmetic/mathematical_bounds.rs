@@ -169,11 +169,7 @@ impl Prover<'_> {
         direction: Direction,
     ) -> Option<ProofNode> {
         let fact = &self.facts[index];
-        let (left, right, strict) = match fact.proposition() {
-            Proposition::IntegerMathLessOrEqual(left, right) => (left, right, false),
-            Proposition::IntegerMathLessThan(left, right) => (left, right, true),
-            _ => return None,
-        };
+        let (_, left, right) = ordering::premise_order::math_order(fact.proposition())?;
         let actual = match direction {
             Direction::Upper => left,
             Direction::Lower => right,
@@ -181,7 +177,27 @@ impl Prover<'_> {
         if compare_integer_math_terms(actual, term).ok().flatten() != Some(Ordering::Equal) {
             return None;
         }
-        let mut relation = fact.proof(&self.facts);
+        self.mathematical_order_image(fact.proof(&self.facts), term, direction)
+    }
+
+    /// Express an order as an inclusive bound on the requested term. Strict
+    /// integer orders tighten the bound by one in mathematical integers.
+    pub(in crate::proofs::prove) fn mathematical_order_image(
+        &self,
+        mut relation: ProofNode,
+        term: &IntegerMathTerm,
+        direction: Direction,
+    ) -> Option<ProofNode> {
+        let (strict, left, right) = ordering::premise_order::math_order(&relation.conclusion)?;
+        if !strict
+            && match direction {
+                Direction::Upper => left == term,
+                Direction::Lower => right == term,
+            }
+        {
+            return Some(self.normalize_image_endpoint(relation, direction));
+        }
+        let (left, right) = (left.clone(), right.clone());
         let one = IntegerMathTerm::literal(IntegerValue::Unsigned(1));
         if strict {
             relation = node(

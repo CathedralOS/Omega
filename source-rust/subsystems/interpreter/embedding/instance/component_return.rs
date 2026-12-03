@@ -27,6 +27,13 @@ impl<'host, 'artifact> ComponentOwnedReturn<'host, 'artifact> {
         &self.value
     }
 
+    pub(crate) fn execution(&self) -> &crate::engine::execution::TerminalExecution<'artifact> {
+        self.owner
+            .execution
+            .as_ref()
+            .expect("completed component owns its execution")
+    }
+
     pub(crate) fn returned_claims(&self) -> Option<&[terminal_psi::StructuralResultClaimBinding]> {
         self.owner
             .execution
@@ -99,11 +106,20 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
                     } else if !claims.is_empty() || !returned.claims.is_empty() {
                         return Err("nonlinear component return carries unexpected claims");
                     }
-                    if !execution.structural_host_atoms.values().any(|payload| {
-                        matches!(payload,
+                    let borrowed = execution
+                        .program
+                        .verified_machine(self.entry)
+                        .map_err(|_| "component return lost its entry")?
+                        .result
+                        .structural()
+                        .is_some_and(|signature| !signature.reference_sources.is_empty());
+                    if !borrowed
+                        && !execution.structural_host_atoms.values().any(|payload| {
+                            matches!(payload,
                 crate::storage::structural_storage::HostStructuralPayload::Opaque(identity)
                 if *identity == returned.value.opaque_identity)
-                    }) {
+                        })
+                    {
                         return Err(
                             "component return requires materialized structural storage transfer",
                         );

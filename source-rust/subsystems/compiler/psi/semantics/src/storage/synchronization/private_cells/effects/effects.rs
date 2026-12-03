@@ -201,16 +201,28 @@ impl NormalEffects {
         counts.all(|count| count == first).then_some(first)
     }
 
-    pub(in crate::storage::synchronization) fn returned_guard(
+    fn returned_guard(
         module: &terminal_psi::TerminalModule,
         machine: &terminal_psi::TerminalMachine,
     ) -> Option<Self> {
         let guard = guards::guard_locks(module, machine.id, |_| None)?;
+        let mut effects = Self::default();
+        for acquisition in guard.acquisitions {
+            effects.push(Effect::Acquire(acquisition));
+        }
+        effects.record_returned_references(module, machine)?;
+        Some(effects)
+    }
+
+    fn record_returned_references(
+        &mut self,
+        module: &terminal_psi::TerminalModule,
+        machine: &terminal_psi::TerminalMachine,
+    ) -> Option<()> {
         let result = machine.result.structural()?;
         if result.reference_sources.is_empty() {
             return None;
         }
-        let mut effects = Self::default();
         for field in &result.reference_sources {
             // The checked body publishes its actual result origins. A lifetime
             // group can name several inputs without identifying this field.
@@ -223,15 +235,12 @@ impl NormalEffects {
             }
             let source =
                 crate::synchronization::LockSubject::from_returned_source(module, machine, source)?;
-            effects.references.push(ReturnedReference {
+            self.references.push(ReturnedReference {
                 field: field.path.clone(),
                 source: source.to_spin_subject()?,
             });
         }
-        for acquisition in guard.acquisitions {
-            effects.push(Effect::Acquire(acquisition));
-        }
-        Some(effects)
+        Some(())
     }
 
     pub(super) fn bind_result(

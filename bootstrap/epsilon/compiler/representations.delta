@@ -7,8 +7,12 @@
 
 ; Keep source custody and resolved operations in named semantic records rather
 ; than another numeric opcode protocol. The checker remains their only owner.
+(data EpsilonDeltaWrittenParameters
+  (NoEpsilonDeltaWrites)
+  (MoreEpsilonDeltaWrites Int EpsilonDeltaWrittenParameters))
+
 (data EpsilonDeltaContext
-  (EpsilonDeltaContextAt EpsilonSourceView EpsilonResolutionCatalog EpsilonRuntimeReferences EpsilonDeclaration))
+  (EpsilonDeltaContextAt EpsilonSourceView EpsilonResolutionCatalog EpsilonRuntimeReferences EpsilonDeclaration EpsilonDeltaWrittenParameters))
 
 (data EpsilonDeltaCallTarget
   (EpsilonDeltaMachineTarget Bytes)
@@ -52,3 +56,17 @@
   (EpsilonDeltaBlockRejected EpsilonRejectReason Int)
   (EpsilonDeltaBlockUnsupported Int)
   (EpsilonDeltaBlockInternal Int))
+
+; A lifted state or block captures a read-only parameter value directly.
+; Other bindings carry the identifier of their assignable home.
+(data EpsilonDeltaCapture
+  (EpsilonDeltaValueCapture EpsilonName)
+  (EpsilonDeltaHomeCapture EpsilonName))
+
+(data EpsilonDeltaCaptures
+  (NoEpsilonDeltaCaptures)
+  (MoreEpsilonDeltaCaptures EpsilonDeltaCapture EpsilonDeltaCaptures))
+
+(data EpsilonDeltaLocalAccess
+  (EpsilonDeltaDirectValue Bytes)
+  (EpsilonDeltaStoredPlace EpsilonDeltaPlaceCompilation))

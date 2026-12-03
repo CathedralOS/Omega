@@ -12,7 +12,8 @@ domain Ticket::Labelled = Ticket::Issued & Ticket::Label;
 machine issue() -> Ticket in Ticket::Labelled { Ticket { number: 17 } as +Ticket::Labelled }
 machine observe(ticket: @Ticket in Ticket::Observed) -> u64 { ticket.number }
 machine main() crashes? Trap {
-    let observed: u64 = observe((@issue()) as =Ticket::Issued -Ticket::Label);
+    let issued: Ticket in Ticket::Labelled = issue();
+    let observed: u64 = observe((@issued) as =Ticket::Issued -Ticket::Label);
     transition observed == 17 { true -> done(), _ -> wrong() }
     machine done() {}
     machine wrong() crashes Trap { crash Trap; }

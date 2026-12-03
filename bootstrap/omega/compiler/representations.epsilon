@@ -274,6 +274,7 @@ data OmegaSourceSet {
 }
 
 data OmegaDeclarationKind {
+    case Alias;
     case Data;
     case Machine;
     case Service;
@@ -283,6 +284,7 @@ data OmegaDeclarationKind {
 }
 
 data OmegaRootKind {
+    case TypeAlias;
     case Use;
     case Data;
     case Machine;
@@ -356,6 +358,7 @@ data OmegaTraitSyntax {
 // A typed static parameter owns its declared type. Later checking determines
 // whether that type describes a value, callable, or implementation.
 data OmegaStaticParameterOwner {
+    case BoundaryRequirement;
     case Trait;
     case Machine;
     case Domain;
@@ -402,16 +405,20 @@ data OmegaImplementationSyntax {
     end: i32;
 }
 
+data OmegaLifetimeBinderSource {
+    case DataNames;
+    case StaticParameters;
+}
+
 data OmegaLifetimeListOwner {
     case DataDeclaration;
-    case BoundaryRequirement;
     case TypeApplication;
 }
 
 data OmegaBoundaryRequirementSyntax {
     name: OmegaRelativeSpan;
-    first_lifetime: i32;
-    lifetime_count: i32;
+    first_static_parameter: i32;
+    static_parameter_count: i32;
     first_parameter: i32;
     parameter_count: i32;
     first_predicate: i32;
@@ -436,6 +443,8 @@ data OmegaDataMemberKind {
 }
 
 data OmegaTypeConsumer {
+    case AliasTarget;
+    case Argument;
     case DirectDataField;
     case CasePayloadField;
     case MachineParameter;
@@ -448,6 +457,7 @@ data OmegaTypeConsumer {
 }
 
 data OmegaTypeReferenceKind {
+    case Applied;
     case Named;
     case SelfType;
     case Unit;
@@ -479,6 +489,7 @@ data OmegaTypeArrayKind {
 // Named and NamedWithLifetimes use payload0/payload1 as the name span.
 // NamedWithLifetimes adds the first member span and count in payload2/payload3;
 // these ordered arguments remain separate from runtime type arguments.
+// Applied uses payload0 for the constructor or preceding application and payload1 for one type argument.
 // Constrained uses payload0 for its base and payload1/payload2 for its domain.
 // FixedArray uses payload0 for its element and payload1/payload2 for its length.
 // Slice uses payload0 for its element.
@@ -522,6 +533,19 @@ data OmegaDataCaseSyntax {
 data OmegaDataMemberSyntax {
     kind: OmegaDataMemberKind;
     item_index: i32;
+}
+
+// Alias roots own an expression in the type arena. They introduce no layout or constructor.
+data OmegaTypeAliasSyntax {
+    name: OmegaRelativeSpan;
+    target: i32;
+    first_lifetime: i32;
+    lifetime_count: i32;
+    is_public: i32;
+    asserts_multiplicity: i32;
+    multiplicity: OmegaDataMultiplicity;
+    start: i32;
+    end: i32;
 }
 
 data OmegaDataSyntax {
@@ -1058,6 +1082,8 @@ data OmegaParseDiagnosticCode {
     case ExpectedPathSeparatorOrSemicolon;
     case ExpectedDataName;
     case ExpectedDataBody;
+    case ExpectedAliasTarget;
+    case ExpectedAliasEnd;
     case ExpectedDataProperty;
     case ExpectedDataPropertyEnd;
     case ExpectedDataMemberOrEnd;
@@ -1251,7 +1277,35 @@ data OmegaSuspendedExpressionSlot {
     prefix_end: i32;
 }
 
+// Parsing an argument temporarily gives the ordinary type parser a new consumer.
+// On return, the enclosing array, domain and reference wrap the entire application.
+data OmegaTypeApplicationFrame {
+    applied: i32;
+    consumer: OmegaTypeConsumer;
+    name_start: i32;
+    name_end: i32;
+    end: i32;
+    first_lifetime: i32;
+    lifetime_count: i32;
+    constraint_depth: i32;
+    domain_name_start: i32;
+    domain_name_end: i32;
+    array_first: i32;
+    array_frame_count: i32;
+    array_depth: i32;
+    base_kind: OmegaTypeBaseKind;
+    has_reference: i32;
+    reference_access: OmegaReferenceAccess;
+    reference_is_exclusive: i32;
+    reference_has_lifetime: i32;
+    reference_lifetime_start: i32;
+    reference_lifetime_end: i32;
+}
+
 data OmegaParser {
+    application_depth: i32;
+    application_frames: [OmegaTypeApplicationFrame; 128];
+    applied_type: i32;
     selector_alias: OmegaRelativeSpan;
     selector_member: OmegaRelativeSpan;
     sources: OmegaSourceSet;
@@ -1300,6 +1354,8 @@ data OmegaParser {
     members: [OmegaRelativeSpan; 16384];
     uses: [OmegaUseSyntax; 4096];
     data_items: [OmegaDataSyntax; 4096];
+    type_alias_count: i32;
+    type_aliases: [OmegaTypeAliasSyntax; 4096];
     requirements: [OmegaRequirementSyntax; 16384];
     machine_items: [OmegaMachineSyntax; 4096];
     machine_states: [OmegaMachineStateSyntax; 4096];
@@ -1345,6 +1401,7 @@ data OmegaParser {
     data_payload_fields: [OmegaDataFieldSyntax; 16384];
     data_cases: [OmegaDataCaseSyntax; 16384];
     type_references: [OmegaTypeReferenceSyntax; 16384];
+    type_array_first: i32;
     type_array_frames: [OmegaTypeArrayFrame; 128];
     suspended_expression_frames: [OmegaSuspendedExpressionFrame; 128];
     suspended_expression_slots: [OmegaSuspendedExpressionSlot; 128];
@@ -1417,6 +1474,7 @@ data OmegaParser {
     data_is_public: i32;
     data_is_opaque: i32;
     data_multiplicity: OmegaDataMultiplicity;
+    data_asserts_multiplicity: i32;
     type_subject_start: i32;
     type_subject_name_start: i32;
     type_subject_name_end: i32;

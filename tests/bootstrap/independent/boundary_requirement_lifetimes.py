@@ -14,6 +14,13 @@ FIRST = "machine first<'a>(value:@'a u32)->u32 reaches none;"
 REFUSALS = (
     ("scoped", service(SCOPED), 2),
     ("independent-binders", service(FIRST + SCOPED), 2),
+    ("const-extent", service("machine send<const Count:u64>(text:@[u8;Count])->u8 reaches none;"), 2),
+    ("mixed-binders", service("machine send<'a,T,const Count:u64>(text:@'a [T;Count])->u8 reaches none;"), 2),
+    ("type-is-not-lifetime", service("machine send<A>(text:@'A u8)->u8 reaches none;"), 1),
+    ("duplicate-kinds", service("machine send<T,const T:u64>(text:@T)->u8 reaches none;"), 1),
+    ("nested-unbound", service("machine send<T>(text:Box<@'a T>)->u8 reaches none;"), 1),
+    ("nested-bound", service("machine send<'a,T>(text:Box<@'a T>)->u8 reaches none;"), 2),
+    ("const-unbound", service("machine send<const K:@'a u8>()->u8 reaches none;"), 1),
     ("duplicate-binder", service(SCOPED.replace("<'a>", "<'a,'a>")), 1),
     ("second-binder-list", service(SCOPED.replace("<'a>", "<'a><'b>")), 1),
     ("unbound-result", service(SCOPED.replace("->@'a", "->@'b")), 1),

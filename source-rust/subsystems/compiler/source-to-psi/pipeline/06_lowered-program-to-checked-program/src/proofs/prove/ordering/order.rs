@@ -568,49 +568,25 @@ impl<'a> Prover<'a> {
         }
     }
 
-    /// Compare mathematical values using ordered upper and lower bounds.
-    pub(in crate::proofs::prove) fn mathematical_value_order(
+    /// Prove the requested order by comparing the left upper bound with the
+    /// right lower bound. Only a strict comparison can bridge a strict goal.
+    pub(in crate::proofs::prove) fn mathematical_bound_order(
         &mut self,
-        goal: &Proposition,
         left: &IntegerMathTerm,
         right: &IntegerMathTerm,
+        strict: bool,
     ) -> Option<ProofNode> {
-        if !matches!(
-            (left, right),
-            (
-                IntegerMathTerm::MathValue { .. },
-                IntegerMathTerm::MathValue { .. }
-            )
-        ) {
-            return None;
-        }
         let upper = self.arithmetic_image(left, Direction::Upper).ok()?;
         let lower = self.arithmetic_image(right, Direction::Lower).ok()?;
-        let (
-            Proposition::IntegerMathLessOrEqual(_, left_limit),
-            Proposition::IntegerMathLessOrEqual(right_limit, _),
-        ) = (&upper.conclusion, &lower.conclusion)
-        else {
-            return None;
+        let (_, high) = ends(&upper)?;
+        let (low, _) = ends(&lower)?;
+        let relation = if strict {
+            Proposition::IntegerMathLessThan(high.clone(), low.clone())
+        } else {
+            Proposition::IntegerMathLessOrEqual(high.clone(), low.clone())
         };
-        let bridge = self.closed(Proposition::IntegerMathLessOrEqual(
-            left_limit.clone(),
-            right_limit.clone(),
-        ))?;
-        let step = node(
-            Proposition::IntegerMathLessOrEqual(left.clone(), right_limit.clone()),
-            ProofRule::IntegerLessOrEqualTransitivity {
-                left_less_or_equal_middle: Box::new(upper),
-                middle_less_or_equal_right: Box::new(bridge),
-            },
-        );
-        Some(node(
-            goal.clone(),
-            ProofRule::IntegerLessOrEqualTransitivity {
-                left_less_or_equal_middle: Box::new(step),
-                middle_less_or_equal_right: Box::new(lower),
-            },
-        ))
+        let bridge = self.closed(relation)?;
+        chain_math(chain_math(upper, bridge)?, lower)
     }
 
     /// Chain a literal-bounded mathematical order with an existing mathematical
@@ -633,20 +609,7 @@ impl<'a> Prover<'a> {
             if let Some(proof) = prover.carrier_order(&subgoal) {
                 return Some(proof);
             }
-            let upper = prover.arithmetic_image(low, Direction::Upper).ok()?;
-            let lower = prover.arithmetic_image(high, Direction::Lower).ok()?;
-            let (
-                Proposition::IntegerMathLessOrEqual(_, low_limit),
-                Proposition::IntegerMathLessOrEqual(high_limit, _),
-            ) = (&upper.conclusion, &lower.conclusion)
-            else {
-                return None;
-            };
-            let bridge = prover.closed(Proposition::IntegerMathLessOrEqual(
-                low_limit.clone(),
-                high_limit.clone(),
-            ))?;
-            chain_math(chain_math(upper, bridge)?, lower)
+            prover.mathematical_bound_order(low, high, false)
         };
 
         for index in 0..self.facts.len() {

@@ -94,3 +94,10 @@ from the resulting store. It uses the interpreter's byte loop for literal
 and borrowed views and appends one LF, including for an empty view.
 [Shared Console output](../interpreter/execution/console/output.delta) ·
 [Literal and borrowed-view test](../../../tests/bootstrap/independent/epsilon/console_lines.epsilon)
+
+A machine or state taking a read-only view carries its descriptor directly
+through transfers and statement continuations. The descriptor still names its
+original backing. Integer parameters also travel by value when the checked
+machine and its states never assign to that binding. Assigned parameters and
+aggregate parameters keep their independent storage homes.
+[Storage and live-view tests](../../../tests/bootstrap/independent/epsilon/storage_main.epsilon)
