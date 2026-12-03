@@ -199,9 +199,9 @@ fn parse_math_term(term: &IntegerMathTerm) -> Option<OrderTerm> {
 
 fn parse_scalar_term(term: &ScalarTerm) -> Option<OrderTerm> {
     match term {
-        ScalarTerm::Integer { value, .. } => Some(OrderTerm {
+        semantic_vocabulary::scalar_integer_literal!() => Some(OrderTerm {
             subject: None,
-            offset: big_int_from_integer_value(*value),
+            offset: term.integer_big()?.1,
         }),
         ScalarTerm::Value { id, scalar_type } => Some(OrderTerm {
             subject: Some((
@@ -330,7 +330,7 @@ pub(in crate::proofs::prove) fn floor_allows_closed_comparison(goal: &Propositio
             left == right
                 || [left, right]
                     .into_iter()
-                    .all(|term| term.integer_value().is_some() || parse_scalar_term(term).is_some())
+                    .all(|term| term.integer_big().is_some() || parse_scalar_term(term).is_some())
         }
         Proposition::Implication {
             premise,
@@ -504,7 +504,7 @@ fn eval_scalar_as_math(
     lookup_read: &dyn Fn(&ScalarTerm) -> Option<BigInt>,
 ) -> Option<BigInt> {
     match term {
-        ScalarTerm::Integer { value, .. } => Some(big_int_from_integer_value(*value)),
+        semantic_vocabulary::scalar_integer_literal!() => Some(term.integer_big()?.1),
         ScalarTerm::Value { id, .. } => lookup_value(*id),
         ScalarTerm::StructuralRead { .. } => lookup_read(term),
         ScalarTerm::ExactIntegerAdd { left, right, .. } => Some(
