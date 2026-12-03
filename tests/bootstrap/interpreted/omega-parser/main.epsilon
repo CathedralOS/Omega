@@ -11,6 +11,10 @@ data Main {
 }
 
 machine Main::main(@mutable self) {
+    self.check_argument_vector("machine send(arguments:@[@[u8]], tail:u32) {}");
+    self.check_borrowed_elements("data Packet<'a> { entries: [@'a mutable Box<u8>; 4]; }");
+    self.parser.parse_view("data Bad { bytes: [@u8, u8]; }");
+    self.check_syntax_refused(22, 23);
     self.check_signed_transition("machine choose(n:i32)->u8{transition n {- /* gap */ 0x10 -> 1, 3 -> 2, _ -> 0}}");
     self.check_float_nodes("machine f(a:f32)->f32{a - 16.0 + 2.5e-2f32}");
     self.parser.parse_view("machine f()->f64{.5f64}");
@@ -2191,4 +2195,54 @@ machine Main::check_integer_pattern_span(@mutable self, source: @[u8], index: i3
 
 machine Main::check_span_bounds(@mutable self, source: @[u8], start: i32, end: i32, spelling: @[u8]) {
     assert self.parser.scan.span_equals(source, start, end, spelling) == 1;
+}
+
+machine Main::check_argument_vector(@mutable self, source: @[u8]) {
+    self.parser.parse_view(source);
+    self.check_complete();
+    let outer: i32 = self.parser.machine_parameters[0].type_reference;
+    let slices: i32 = self.check_test_reference(outer, 0);
+    let inner: i32 = self.check_test_slice(slices);
+    let bytes: i32 = self.check_test_reference(inner, 0);
+    self.check_type_name(source, self.check_test_slice(bytes), "u8");
+    self.check_type_name(source, self.parser.machine_parameters[1].type_reference, "u32");
+}
+
+machine Main::check_test_reference(@mutable self, index: i32, access: i32) -> i32 {
+    let row: OmegaTypeReferenceSyntax = self.parser.type_references[index];
+    assert row.payload1 == access;
+    transition row.kind {
+        OmegaTypeReferenceKind::Reference -> return row.payload0
+        _ -> self.console.exit_process(1)
+    }
+}
+
+machine Main::check_test_slice(@mutable self, index: i32) -> i32 {
+    let row: OmegaTypeReferenceSyntax = self.parser.type_references[index];
+    transition row.kind {
+        OmegaTypeReferenceKind::Slice -> return row.payload0
+        _ -> self.console.exit_process(1)
+    }
+}
+
+machine Main::check_borrowed_elements(@mutable self, source: @[u8]) {
+    self.parser.parse_view(source);
+    self.check_complete();
+    let array: OmegaTypeReferenceSyntax = self.parser.type_references[self.parser.data_fields[0].type_reference];
+    self.check_span_bounds(source, array.payload1, array.payload2, "4");
+    transition array.kind {
+        OmegaTypeReferenceKind::FixedArray -> element(array.payload0)
+        _ -> self.console.exit_process(1)
+    }
+    machine element(index: i32) {
+        let row: OmegaTypeReferenceSyntax = self.parser.type_references[index];
+        assert row.payload2 == 1;
+        self.check_span_bounds(source, row.payload3, row.payload4, "a");
+        assert self.parser.first_data_lifetime >= 0;
+        let applied: i32 = self.check_test_reference(index, 1);
+        let name: OmegaTypeReferenceSyntax = self.parser.type_references[applied];
+        self.check_application_node(applied, name.payload0, name.payload1);
+        self.check_type_name(source, name.payload0, "Box");
+        self.check_type_name(source, name.payload1, "u8");
+    }
 }
