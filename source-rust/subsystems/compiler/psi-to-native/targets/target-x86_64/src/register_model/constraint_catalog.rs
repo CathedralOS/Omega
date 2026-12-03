@@ -19,9 +19,10 @@ use crate::register_model::{
     X86_64_PACKED_BIT_AND_I16X8, X86_64_PACKED_BIT_AND_I16X8_REG, X86_64_PACKED_BIT_AND_U8X16,
     X86_64_PACKED_BIT_AND_U8X16_REG, X86_64_PACKED_BIT_AND_U32X4, X86_64_PACKED_BIT_AND_U32X4_REG,
     X86_64_PACKED_BIT_ANDNOT_I16X8, X86_64_PACKED_BIT_ANDNOT_I16X8_REG,
-    X86_64_PACKED_BIT_ANDNOT_U32X4, X86_64_PACKED_BIT_ANDNOT_U32X4_REG, X86_64_PACKED_BIT_OR_U32X4,
-    X86_64_PACKED_BIT_OR_U32X4_REG, X86_64_PACKED_BIT_XOR_U32X4, X86_64_PACKED_BIT_XOR_U32X4_REG,
-    X86_64_PACKED_BIT_XOR_U64X2, X86_64_PACKED_BIT_XOR_U64X2_REG, X86_64_PACKED_CLMUL_STEP_U64X2,
+    X86_64_PACKED_BIT_ANDNOT_U32X4, X86_64_PACKED_BIT_ANDNOT_U32X4_REG, X86_64_PACKED_BIT_OR_U8X16,
+    X86_64_PACKED_BIT_OR_U8X16_REG, X86_64_PACKED_BIT_OR_U32X4, X86_64_PACKED_BIT_OR_U32X4_REG,
+    X86_64_PACKED_BIT_XOR_U32X4, X86_64_PACKED_BIT_XOR_U32X4_REG, X86_64_PACKED_BIT_XOR_U64X2,
+    X86_64_PACKED_BIT_XOR_U64X2_REG, X86_64_PACKED_CLMUL_STEP_U64X2,
     X86_64_PACKED_CLMUL_STEP_U64X2_REG, X86_64_PACKED_CMPEQ_U8X16, X86_64_PACKED_CMPEQ_U8X16_REG,
     X86_64_PACKED_CMPGT_I8X16, X86_64_PACKED_CMPGT_I8X16_REG, X86_64_PACKED_CMPGT_I16X8,
     X86_64_PACKED_CMPGT_I16X8_REG, X86_64_PACKED_COPY_128_REG, X86_64_PACKED_FMA_F32X4,
@@ -1311,6 +1312,11 @@ pub fn x86_64_register_constraint_catalog(
             xmm0_xmm1.clone(),
         ),
         (
+            X86_64_PACKED_BIT_OR_U8X16,
+            super::operand_lane(3, 3),
+            xmm0_xmm1.clone(),
+        ),
+        (
             X86_64_PACKED_BIT_OR_U32X4,
             super::operand_lane(3, 3),
             xmm0_xmm1.clone(),
@@ -1654,6 +1660,14 @@ pub fn x86_64_register_constraint_catalog(
         ),
         (
             X86_64_PACKED_BIT_XOR_U32X4_REG,
+            vec![
+                allocatable(0, Access::Use, VECTOR128),
+                allocatable(1, Access::Use, VECTOR128),
+                allocatable(2, Access::Def, VECTOR128),
+            ],
+        ),
+        (
+            X86_64_PACKED_BIT_OR_U8X16_REG,
             vec![
                 allocatable(0, Access::Use, VECTOR128),
                 allocatable(1, Access::Use, VECTOR128),
