@@ -218,34 +218,14 @@ impl NormalEffects {
                 return None;
             };
             let source = source.parameter()?;
-            if source.extent != semantic_vocabulary::ReferenceOriginExtent::Projected
-                || source.access != terminal_psi::StructuralAccess::SharedBorrow
-            {
+            if source.access != terminal_psi::StructuralAccess::SharedBorrow {
                 return None;
             }
-            let (parameter, formal) = machine
-                .structural_parameters
-                .iter()
-                .enumerate()
-                .find(|(_, formal)| formal.place == source.place)?;
-            let path = source
-                .path
-                .iter()
-                .map(|step| match step {
-                    terminal_psi::ReferenceOriginProjection::Exact(segment) => {
-                        Some(segment.clone())
-                    }
-                    terminal_psi::ReferenceOriginProjection::Element => None,
-                })
-                .collect::<Option<Vec<_>>>()?;
-            let storage = crate::reference_source_storage_path(
-                module.types.structural_types.iter(),
-                formal.structural_type,
-                &path,
-            );
+            let source =
+                crate::synchronization::LockSubject::from_returned_source(module, machine, source)?;
             effects.references.push(ReturnedReference {
                 field: field.path.clone(),
-                source: Subject::from_fixed(parameter, storage)?,
+                source: source.to_spin_subject()?,
             });
         }
         for acquisition in guard.acquisitions {

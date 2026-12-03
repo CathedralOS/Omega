@@ -287,7 +287,6 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         let mut unresolved_binding = None;
         let mut unknown_call: Option<(MachineId, OperationId)> = None;
         let mut block_workers = vec![Vec::new(); block_count];
-        let mut returned_place: Option<LockBinding> = None;
         let mut block_may_crash = vec![false; block_count];
 
         while let Some(b_idx) = worklist.pop() {
@@ -536,33 +535,37 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             full_path.push(StructuralPathSegment::Field(decl.identity));
                         }
                         if full_path.is_empty() {
-                            if value.path.is_empty()
-                                && let Some(binding) = places.get(&value.place).cloned()
-                            {
+                            if let Some(binding) = capture_argument_binding(&places, value) {
                                 places.insert(*destination, binding);
+                            } else {
+                                places.remove(destination);
                             }
-                        } else if let Some(target) =
-                            resolve_resource(&places, value.place, &value.path)
-                        {
-                            match places.get_mut(destination) {
-                                Some(LockBinding::Record { fields, .. }) => {
-                                    if let Some(entry) =
-                                        fields.iter_mut().find(|(p, _)| *p == full_path)
-                                    {
-                                        entry.1 = target;
-                                    } else {
-                                        fields.push((full_path, target));
-                                    }
+                        } else {
+                            // Replacing a field invalidates its previous backing, including
+                            // a cleanup derived from the old reference. Siblings stay known.
+                            let target = resolve_resource(&places, value.place, &value.path);
+                            if let Some(LockBinding::Record { fields, guard }) =
+                                places.get_mut(destination)
+                            {
+                                fields.retain(|(path, _)| {
+                                    !path.starts_with(&full_path) && !full_path.starts_with(path)
+                                });
+                                *guard = None;
+                                if let Some(target) = target {
+                                    fields.push((full_path, target));
                                 }
-                                _ => {
-                                    places.insert(
-                                        *destination,
-                                        LockBinding::Record {
-                                            fields: vec![(full_path, target)],
-                                            guard: None,
-                                        },
-                                    );
-                                }
+                            } else {
+                                let fields = target
+                                    .into_iter()
+                                    .map(|target| (full_path.clone(), target))
+                                    .collect();
+                                places.insert(
+                                    *destination,
+                                    LockBinding::Record {
+                                        fields,
+                                        guard: None,
+                                    },
+                                );
                             }
                         }
                     }
@@ -639,28 +642,13 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             match &block.terminator {
                 Terminator::ReturnUnit {
                     cleanup_actions, ..
-                } => {
-                    self.apply_cleanups(cleanup_actions, &places, &mut held, &mut def_stores);
-                    union_held(&mut exit_held, &held);
-                    intersect_stores(&mut exit_stores, &def_stores);
-                    exit_mask = Some(exit_mask.map_or(mask, |prev| prev.join(mask)));
                 }
-                Terminator::Return {
+                | Terminator::Return {
+                    cleanup_actions, ..
+                }
+                | Terminator::ReturnStructural {
                     cleanup_actions, ..
                 } => {
-                    self.apply_cleanups(cleanup_actions, &places, &mut held, &mut def_stores);
-                    union_held(&mut exit_held, &held);
-                    intersect_stores(&mut exit_stores, &def_stores);
-                    exit_mask = Some(exit_mask.map_or(mask, |prev| prev.join(mask)));
-                }
-                Terminator::ReturnStructural {
-                    source,
-                    cleanup_actions,
-                    ..
-                } => {
-                    if let Some(binding) = places.get(source).cloned() {
-                        returned_place = Some(binding);
-                    }
                     self.apply_cleanups(cleanup_actions, &places, &mut held, &mut def_stores);
                     union_held(&mut exit_held, &held);
                     intersect_stores(&mut exit_stores, &def_stores);
@@ -728,7 +716,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         }
 
         // Check if this machine constructs an owned guard whose cleanup releases formal locks.
-        let returned_guard = self.extract_returned_guard(machine, returned_place.as_ref());
+        let returned_guard = self.extract_returned_guard(machine);
 
         // Project formal-only facts into the published LockOrderSummary.
         let mut formal_acquires: Vec<LockSubject> = all_acquires
@@ -838,6 +826,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 enables_interrupts,
                 masks_on_return: exit_mask == Some(MaskState::Masked),
                 returned_guard,
+                returned_references: self.returned_references(machine),
                 protocol_events: formal_protocol_events,
                 unknown_while_holding,
                 unknown_call,
@@ -931,7 +920,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     if callee.summary.unknown_call.is_some() {
                         unknown_call.get_or_insert((machine.id, op.id));
                     }
-                    bind_returned_guard(&callee.summary, op, call.structural_arguments, places);
+                    bind_returned_value(&callee.summary, op, call.structural_arguments, places);
                     if !callee.prepared_workers.is_empty() {
                         let caller_args: Vec<Option<LockBinding>> = call
                             .structural_arguments
@@ -1063,7 +1052,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 if summary.unknown_call.is_some() {
                     unknown_call.get_or_insert((machine.id, op.id));
                 }
-                bind_returned_guard(&summary, op, call.structural_arguments, places);
+                bind_returned_value(&summary, op, call.structural_arguments, places);
             }
             Some(SelectedCall::ImportedEffects(_, None)) => {
                 // Imported NormalEffects without lock-order or protocol events.
@@ -1130,10 +1119,33 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         }
     }
 
+    fn returned_references(&self, machine: &TerminalMachine) -> Vec<ReturnedLockReference> {
+        let Some(result) = machine.result.structural() else {
+            return Vec::new();
+        };
+        result
+            .reference_sources
+            .iter()
+            .map(|field| {
+                let sources = field
+                    .sources
+                    .iter()
+                    .map(|origin| {
+                        LockSubject::from_returned_source(self.module, machine, origin.parameter()?)
+                    })
+                    .collect::<Option<Vec<_>>>()
+                    .unwrap_or_default();
+                ReturnedLockReference {
+                    field: field.path.clone(),
+                    sources,
+                }
+            })
+            .collect()
+    }
+
     pub(super) fn extract_returned_guard(
         &mut self,
         machine: &TerminalMachine,
-        returned: Option<&LockBinding>,
     ) -> Option<ReturnedGuardLock> {
         let guard =
             super::super::private_cells::guard_locks(self.module, machine.id, self.boundary)?;
@@ -1149,21 +1161,8 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         if cleanup_stores.is_empty() {
             return None;
         }
-        let references = match returned {
-            Some(LockBinding::Record { fields, .. }) => fields
-                .iter()
-                .filter_map(|(field_path, target)| {
-                    Some(ReturnedGuardReference {
-                        field: field_path.clone(),
-                        source: target.exact()?.as_formal()?.clone(),
-                    })
-                })
-                .collect(),
-            _ => Vec::new(),
-        };
         Some(ReturnedGuardLock {
             cleanup: guard.cleanup,
-            references,
             cleanup_stores,
         })
     }

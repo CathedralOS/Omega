@@ -208,49 +208,45 @@ pub(super) fn apply_callee_summary(
     Ok(())
 }
 
-pub(super) fn bind_returned_guard(
+pub(super) fn bind_returned_value(
     callee: &LockOrderSummary,
     op: &Operation,
     actuals: &[StructuralArgument],
     places: &mut Facts<PlaceId, LockBinding>,
 ) {
-    let Some(guard) = &callee.returned_guard else {
+    let Some(result) = op.result.structural() else {
         return;
     };
-    let Some(res) = op.result.structural() else {
+    if callee.returned_references.is_empty() && callee.returned_guard.is_none() {
         return;
-    };
+    }
     let bindings: Vec<_> = actuals
         .iter()
         .map(|arg| capture_argument_binding(places, arg))
         .collect();
-    let fields = guard
-        .references
+    let fields = callee
+        .returned_references
         .iter()
         .filter_map(|reference| {
-            Some((
-                reference.field.clone(),
-                substitute_in_bindings(&reference.source, &bindings)?,
-            ))
+            let (first, rest) = reference.sources.split_first()?;
+            let mut targets = substitute_in_bindings(first, &bindings)?;
+            for source in rest {
+                targets.include(&substitute_in_bindings(source, &bindings)?);
+            }
+            Some((reference.field.clone(), targets))
         })
         .collect();
-    let cleanup_stores = guard
-        .cleanup_stores
-        .iter()
-        .filter_map(|(subject, scalar)| {
-            Some((substitute_in_bindings(subject, &bindings)?, *scalar))
-        })
-        .collect();
-    places.insert(
-        res.place,
-        LockBinding::Record {
-            fields,
-            guard: Some(GuardBinding {
-                cleanup: guard.cleanup,
-                cleanup_stores,
-            }),
-        },
-    );
+    let guard = callee.returned_guard.as_ref().map(|guard| GuardBinding {
+        cleanup: guard.cleanup,
+        cleanup_stores: guard
+            .cleanup_stores
+            .iter()
+            .filter_map(|(subject, scalar)| {
+                Some((substitute_in_bindings(subject, &bindings)?, *scalar))
+            })
+            .collect(),
+    });
+    places.insert(result.place, LockBinding::Record { fields, guard });
 }
 
 pub(super) fn apply_store_to_targets(
