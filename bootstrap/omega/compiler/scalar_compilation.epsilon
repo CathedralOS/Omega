@@ -3077,7 +3077,7 @@ machine OmegaScalarCompiler::check_transition_target(
     let row: OmegaTransitionStatementSyntax = self.parser.transition_statements[row_index];
     self.transition_targets[row_index] = -1;
     transition row.target_kind {
-        OmegaTransitionTargetKind::Result -> return self.check_value(source, owner, state_index,
+        OmegaTransitionTargetKind::Result -> return self.check_result_value(source, owner, state_index,
             before, row.result_expression, self.state_types[state_index])
         OmegaTransitionTargetKind::Machine -> target(row)
         OmegaTransitionTargetKind::Terminal -> unit(row.target.start)
@@ -3941,6 +3941,12 @@ machine OmegaScalarCompiler::check_signatures(@mutable self, source: @[u8], owne
         transition (kind > 0) && (kind < 200000) &&
             ((self.type_copy(source, kind) == 1) || (self.uninhabited_type(kind) == 1) || (self.inhabited_sum(kind) == 1)) {
             true -> retain_result(index, kind)
+            _ -> slice_result(index, kind)
+        }
+    }
+    machine slice_result(index: i32, kind: i32) {
+        transition (omega_slice_element(kind) > 0) && (self.image_result_signature(source, index) == 1) {
+            true -> retain_result(index, kind)
             _ -> unsupported(self.parser.machine_items[owner].start)
         }
     }
@@ -4723,7 +4729,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine explicit_arm(index: i32, state_index: i32, offset: i32, expression: i32, expected: i32, terminal: i32) {
-        transition (self.check_value(source, index, state_index, offset, expression, expected) == 1) &&
+        transition (self.check_result_value(source, index, state_index, offset, expression, expected) == 1) &&
             ((terminal == 0) || (self.check_result_contract(source, state_index, expression, offset) == 1)) {
             true -> next_statement(index, state_index, offset + 1)
             _ -> return
@@ -5069,7 +5075,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
 
     machine terminal_kind(index: i32, state_index: i32, expression: i32) {
-        transition self.check_value(source, index, state_index,
+        transition self.check_result_value(source, index, state_index,
             self.parser.machine_states[self.local_state_row(state_index)].statement_count - 1, expression,
             self.state_types[state_index]) {
             1 -> check_postconditions(index, state_index, expression)

@@ -125,10 +125,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,490,445 bytes with SHA-256
-`f6c7f383da7dfa17191be92152ff74ebb90237a4f52de84abeed1b8673337653`.
+The manifest materializes 1,493,584 bytes with SHA-256
+`3b42b0e5eb14e246f556916b4b53780cb6c4ccdafe9a3585e225ec1f80767c4b`.
 The manifest itself is 3,249 bytes, SHA-256
-`6a258fe59a8d7c8619b9a64a1ece65466fccd04981b3ccb05b9d93b17bfc73dd`;
+`1a7c72b582e694ff9a5db9f1d1a96fed5296c9a7621f9a198ac1a3e7692671ba`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -157,7 +157,9 @@ The compiler parses a source set once and retains its syntax for resolution,
 checking, and Alpha emission. If a multi-file set fills a syntax arena, it
 retries with file-local arenas and a shared declaration directory. A single
 file retains its original resource diagnostic. Free machines may take or return by-value scalars, records or sums,
-and may contain nested states. A machine without a result completes with Unit.
+and may contain nested states. Machines with scalar inputs can return shared slices
+backed by quoted image bytes. Each reachable return path must supply storage
+that survives the call. A machine without a result completes with Unit.
 The declaration directory retains names, visibility, owner files and disjoint
 ranges for data declarations, fields, sum cases, payloads, machines, states
 and parameters. Up to 16,384 state labels can span a construction request.

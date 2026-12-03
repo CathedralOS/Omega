@@ -1,0 +1,54 @@
+// Without a reference input an elided result lifetime is caller-chosen.
+// Admit scalar inputs here. A reference or aggregate needs its own checked
+// result-to-input correspondence before it can enter this profile.
+machine OmegaScalarCompiler::image_result_signature(@mutable self, source: @[u8], state: i32) -> i32 {
+    transition true { true -> parameter(0) }
+    machine parameter(offset: i32) {
+        transition offset < self.state_parameter_count(state) {
+            true -> scalar(offset, self.parameter_type(source, self.state_first_parameter(state) + offset))
+            _ -> return 1
+        }
+    }
+    machine scalar(offset: i32, kind: i32) {
+        transition (kind > 0) && (kind < 100000) {
+            true -> parameter(offset + 1)
+            _ -> return 0
+        }
+    }
+}
+
+// Every normal exit checks the backing after establishing the expression
+// type. A call inherits the callee's checked result promise. A match must
+// establish the promise on each possible value path.
+machine OmegaScalarCompiler::check_result_value(@mutable self, source: @[u8], owner: i32,
+    state: i32, before: i32, expression: i32, expected: i32) -> i32 {
+    transition self.check_value(source, owner, state, before, expression, expected) {
+        1 -> backing()
+        _ -> return 0
+    }
+    machine backing() {
+        transition (omega_slice_element(expected) == 0) || (self.image_backed_view(expression) == 1) {
+            true -> return 1
+            _ -> invalid()
+        }
+    }
+    machine invalid() { self.record_reject(-1, 4, self.diagnostic_offset); return 0; }
+}
+
+machine OmegaScalarCompiler::image_backed_view(@mutable self, expression: i32) -> i32 {
+    transition self.value_kinds[expression] {
+        OmegaCheckedValueKind::QuotedBytes -> return 1
+        OmegaCheckedValueKind::Call -> return omega_slice_element(self.state_types[self.value_payloads[expression]]) > 0
+        OmegaCheckedValueKind::MatchExpr -> choose(self.parser.expressions[expression])
+        _ -> return 0
+    }
+    machine choose(row: OmegaExpressionSyntax) {
+        transition self.image_backed_view(row.payload1) { 1 -> arms(row.payload0) _ -> return 0 }
+    }
+    machine arms(handle: i32) {
+        transition handle >= 0 { true -> arm(self.parser.match_arms[handle]) _ -> return 1 }
+    }
+    machine arm(row: OmegaValueMatchArm) {
+        transition self.image_backed_view(row.value) { 1 -> arms(row.next_arm) _ -> return 0 }
+    }
+}
