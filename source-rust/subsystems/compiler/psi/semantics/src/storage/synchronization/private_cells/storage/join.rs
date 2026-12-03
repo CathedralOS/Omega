@@ -39,12 +39,13 @@ impl<'a> Arrivals<'a> {
             return;
         }
         let mut result = left.clone();
-        result.join(right);
+        result.join_on(right, &self.left.conditions, &self.right.conditions);
         let mut contents = self.left.get(left);
         contents.join_with(
             &self.right.get(right),
-            &mut Location::join,
-            Some((self.left, self.right)),
+            &mut |left, right| left.join_on(right, &self.left.conditions, &self.right.conditions),
+            (&self.left.conditions, &self.right.conditions),
+            Some(self.left),
         );
         self.selections.push(Selection {
             left: left.clone(),
@@ -56,11 +57,16 @@ impl<'a> Arrivals<'a> {
     }
 
     pub(in super::super) fn value(&mut self, left: &mut Stored, right: &Stored) {
-        let arrivals = (self.left, self.right);
+        let left_memory = self.left;
+        let paths = (
+            self.left.conditions.as_slice(),
+            self.right.conditions.as_slice(),
+        );
         left.join_with(
             right,
             &mut |left, right| self.place(left, right),
-            Some(arrivals),
+            paths,
+            Some(left_memory),
         );
     }
 

@@ -300,14 +300,15 @@ impl Stored {
     // Identical cells keep all values established at incoming edges. Zero
     // remains untyped until a checked operation supplies its scalar type.
     pub(in super::super) fn join(&mut self, other: &Self) {
-        self.join_with(other, &mut Location::join, None);
+        self.join_with(other, &mut Location::join, (&[], &[]), None);
     }
 
     pub(super) fn join_with(
         &mut self,
         other: &Self,
         borrow: &mut impl FnMut(&mut Location, &Location),
-        arrivals: Option<(&Storage, &Storage)>,
+        paths: (&[Assumption], &[Assumption]),
+        arrival: Option<&Storage>,
     ) {
         // Arrivals retain the correlation only if both refer to the same
         // dynamic attempt. The scalar values themselves can still join.
@@ -318,7 +319,7 @@ impl Stored {
             } = other
                 && identity == incoming
             {
-                Rc::make_mut(value).join_with(right, borrow, arrivals);
+                Rc::make_mut(value).join_with(right, borrow, paths, arrival);
                 return;
             }
             *self = value.as_ref().clone();
@@ -327,9 +328,7 @@ impl Stored {
             Self::Observed { value, .. } => value.as_ref(),
             other => other,
         };
-        let (left_facts, right_facts) = arrivals.map_or((&[][..], &[][..]), |(left, right)| {
-            (left.conditions.as_slice(), right.conditions.as_slice())
-        });
+        let (left_facts, right_facts) = paths;
         match (&*self, other) {
             (Self::Unknown, _) => {}
             (Self::Uniform(left), Self::Uniform(right)) => {
@@ -339,7 +338,7 @@ impl Stored {
             (Self::LiteralBytes(a), Self::LiteralBytes(b)) if Rc::ptr_eq(a, b) || a == b => {}
             (Self::View(left), Self::View(right)) => {
                 let mut views = left.clone();
-                views.join(right, borrow, arrivals.map(|(left, _)| left));
+                views.join(right, borrow, arrival);
                 *self = Self::View(views);
             }
             (Self::Guard(a), Self::Guard(b)) if a == b => {}
@@ -420,7 +419,7 @@ impl Stored {
                     let value = match (admits(self), admits(other)) {
                         (true, true) => {
                             let mut value = self.field(&key).clone();
-                            value.join_with(other.field(&key), borrow, arrivals);
+                            value.join_with(other.field(&key), borrow, paths, arrival);
                             value
                         }
                         (true, false) => self.field(&key).clone(),
