@@ -439,12 +439,20 @@ requires limit <= 340282366920938463463374607431768211456u257
 ensures result <= 680564733841876926926749214863536422912u257
 { x * 2u257 }
 machine main() { _ = doubled(1u257, 2u257); }";
-    Program::of(source).judged_floor_only().accepted();
-    let loose = source.replace("768211456u257", "768211457u257");
-    let refusal = Program::of(&loose).judged_floor_only().rejected();
-    assert_eq!(refusal.unproved.len(), 1, "{refusal:?}");
-    assert!(
-        refusal.unproved[0].starts_with("NormalGuarantee"),
-        "{refusal:?}"
-    );
+    let composed = source
+        .replace("x * 2u257", "let twice: u257 = x * 2u257; twice * 2u257")
+        .replace(
+            "680564733841876926926749214863536422912u257",
+            "1361129467683753853853498429727072845824u257",
+        );
+    for source in [source, &composed] {
+        Program::of(source).judged_floor_only().accepted();
+        let loose = source.replace("768211456u257", "768211457u257");
+        let refusal = Program::of(&loose).judged_floor_only().rejected();
+        assert_eq!(refusal.unproved.len(), 1, "{refusal:?}");
+        assert!(
+            refusal.unproved[0].starts_with("NormalGuarantee"),
+            "{refusal:?}"
+        );
+    }
 }

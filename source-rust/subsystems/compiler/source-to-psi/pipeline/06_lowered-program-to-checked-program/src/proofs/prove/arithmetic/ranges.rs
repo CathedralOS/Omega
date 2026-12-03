@@ -59,7 +59,7 @@ use semantic_vocabulary::{
 };
 
 use super::super::{
-    Bound, BoundFactCursor, Direction, ProofNode, Prover, Unproven, node, primitive,
+    Bound, BoundFactCursor, BoundLiteral, Direction, ProofNode, Prover, Unproven, node, primitive,
 };
 
 /// The operand an endpoint chain can root at and the one it must land, for
@@ -378,14 +378,17 @@ impl Prover<'_> {
                 };
                 let better = best.as_ref().is_none_or(|best| {
                     matches!(
-                        (integer.compare(literal, best.literal), direction),
+                        (
+                            BoundLiteral::from(literal).compare(integer, &best.literal),
+                            direction
+                        ),
                         (Some(Ordering::Less), Direction::Upper)
                             | (Some(Ordering::Greater), Direction::Lower)
                     )
                 });
                 if better {
                     best = Some(Bound {
-                        literal,
+                        literal: literal.into(),
                         proof: node(
                             image,
                             ProofRule::IntegerAffineBound {
@@ -518,7 +521,7 @@ impl Prover<'_> {
         }?
         .1;
         Some(Bound {
-            literal,
+            literal: literal.into(),
             proof: node(
                 image,
                 ProofRule::IntegerAffineBound {
@@ -900,7 +903,7 @@ impl Prover<'_> {
             return None;
         };
         let root = self.bound(*id, direction)?;
-        let literal = source_type.exact_cast_value_to(integer, root.literal)?;
+        let literal = source_type.exact_cast_value_to(integer, root.literal.compact()?)?;
         let conclusion = Self::oriented(
             subject,
             ScalarTerm::integer(integer, literal).ok()?,
@@ -914,7 +917,7 @@ impl Prover<'_> {
         let chain = check_integer_cast_chain_witness(self.context, self.axioms, &witness).ok()?;
         check_integer_cast_bound_conversion(&chain, &root.proof.conclusion, &conclusion).ok()?;
         Some(Bound {
-            literal,
+            literal: literal.into(),
             proof: node(
                 conclusion,
                 ProofRule::IntegerCastBound {
@@ -959,7 +962,11 @@ impl Prover<'_> {
             .map_err(|_| "the kernel refuses this mathematical carrier bound")?;
             return Ok(primitive(goal, PrimitiveJudgment::IntegerCarrierBound));
         };
-        let literal = IntegerMathTerm::literal(bound.literal);
+        let literal = bound
+            .literal
+            .scalar(source_type)
+            .and_then(IntegerMathTerm::embed)
+            .ok_or("the bound is outside the declared carrier")?;
         let (restated, endpoint) = match direction {
             Direction::Upper => (
                 Proposition::IntegerMathLessOrEqual(term.clone(), literal),
@@ -1020,10 +1027,10 @@ impl Prover<'_> {
         }
         let lower = self.bound(*divisor_id, Direction::Lower)?;
         let upper = self.bound(*divisor_id, Direction::Upper)?;
-        if scalar_type.compare(lower.literal, upper.literal) != Some(Ordering::Equal) {
+        if lower.literal.compare(*scalar_type, &upper.literal) != Some(Ordering::Equal) {
             return None;
         }
-        let literal = ScalarTerm::integer(*scalar_type, lower.literal).ok()?;
+        let literal = lower.literal.scalar(*scalar_type)?;
         let fixed = Arc::new(node(
             Proposition::Equal(divisor.clone(), literal.clone()),
             ProofRule::IntegerOrderAntisymmetry {
@@ -1078,14 +1085,17 @@ impl Prover<'_> {
             }
             let better = best.as_ref().is_none_or(|best| {
                 matches!(
-                    (scalar_type.compare(found, best.literal), direction),
+                    (
+                        BoundLiteral::from(found).compare(*scalar_type, &best.literal),
+                        direction
+                    ),
                     (Some(Ordering::Less), Direction::Upper)
                         | (Some(Ordering::Greater), Direction::Lower)
                 )
             });
             if better {
                 best = Some(Bound {
-                    literal: found,
+                    literal: found.into(),
                     proof: node(
                         conclusion,
                         ProofRule::ValueEqualityTransport {
@@ -1224,7 +1234,7 @@ impl Prover<'_> {
         };
         check_integer_affine_bound_conversion(&form, &root_bound.conclusion, &conclusion).ok()?;
         Some(Bound {
-            literal: zero_literal,
+            literal: zero_literal.into(),
             proof: node(
                 conclusion,
                 ProofRule::IntegerAffineBound {
