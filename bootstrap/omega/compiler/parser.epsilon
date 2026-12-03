@@ -833,7 +833,8 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
             189 -> trait_parent_end()
             190 -> assembly_open()
             191 -> assembly_instruction()
-            192 -> assembly_operand()
+            192 -> assembly_operand_name()
+            209 -> assembly_first_token()
             193 -> assembly_operand_tail()
             207 -> next_type_argument()
             208 -> value_argument_end()
@@ -861,6 +862,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
             203 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedPathMember, source.len, source.len)
             204 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedPathMember, source.len, source.len)
             205 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedPathMember, source.len, source.len)
+            209 -> assembly_eof()
             208 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedStaticArgumentEnd, source.len, source.len)
             207 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedStaticArgument, source.len, source.len)
             206 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedPathMember, source.len, source.len)
@@ -3459,8 +3461,8 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
             _ -> ordinary_statement_identifier()
         }
     }
-    // Packed catalog operations produce a value into an ordinary writable place.
-    // Reusing assignment preserves the usual access checks and invalidation.
+    // Record the authored instruction and its operands. Checking selects
+    // any output places once the mnemonic and its arity are known.
     machine assembly_next(purpose: i32) {
         self.cursor = self.scan.next_cursor;
         transition true { true -> scan_semantic(purpose) }
@@ -3476,7 +3478,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
     machine assembly_instruction() {
         transition self.scan.token_kind {
-            OmegaTokenKind::Identifier -> assembly_mnemonic()
+            OmegaTokenKind::Identifier -> assembly_start()
             OmegaTokenKind::Punctuation -> assembly_end()
             _ -> incomplete_root()
         }
@@ -3487,27 +3489,24 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
             _ -> assembly_error()
         }
     }
-    machine assembly_mnemonic() {
-        transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "vpcmpeqb") {
-            1 -> assembly_start(OmegaExpressionKind::PackedByteEquality)
-            _ -> assembly_mask_mnemonic()
-        }
-    }
-    machine assembly_mask_mnemonic() {
-        transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "vpmovmskb") {
-            1 -> assembly_start(OmegaExpressionKind::PackedByteMovemask)
-            _ -> incomplete_root()
-        }
-    }
-    machine assembly_start(operation: OmegaExpressionKind) {
-        self.assembly_operation = operation;
+    machine assembly_start() {
         self.state_has_body_syntax = 1;
         self.assembly_name.start = self.scan.token_start;
         self.assembly_name.end = self.scan.token_end;
         self.assembly_first_operand = self.expression_count;
-        transition true { true -> assembly_next(192) }
+        transition true { true -> assembly_next(209) }
     }
-    machine assembly_operand() {
+    machine assembly_first_token() {
+        transition self.scan.token_kind { OmegaTokenKind::Punctuation -> assembly_empty() _ -> assembly_operand_name() }
+    }
+    machine assembly_empty() {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::Semicolon -> assembly_result()
+            OmegaPunctuationKind::RightBrace -> assembly_result()
+            _ -> operand_error()
+        }
+    }
+    machine assembly_operand_name() {
         self.assembly_first_member = self.member_count;
         transition true { true -> assembly_member() }
     }
@@ -3558,19 +3557,23 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         transition self.expression_count < 16384 { true -> assembly_statement_capacity() _ -> assembly_expressions_full() }
     }
     machine assembly_statement_capacity() {
-        transition (self.statement_count < 16384) && (self.assignment_statement_count < 16384) {
+        transition self.statement_count < 16384 {
             true -> append_assembly_result(self.expression_count)
             _ -> resource_failure(OmegaParserResource::Statements, 16384, self.statement_count + 1)
         }
     }
     machine append_assembly_result(value: i32) {
-        self.expressions[value].kind = self.assembly_operation;
-        self.expressions[value].payload0 = self.assembly_name.start;
-        self.expressions[value].payload1 = self.assembly_name.end;
-        self.expressions[value].payload2 = self.assembly_first_operand + 1;
-        self.expressions[value].payload3 = value - self.assembly_first_operand - 1;
+        let instruction: OmegaExpressionSyntax = self.expressions[value];
+        instruction.kind = OmegaExpressionKind::AssemblyInstruction;
+        instruction.payload0 = self.assembly_name.start;
+        instruction.payload1 = self.assembly_name.end;
+        instruction.payload2 = self.assembly_first_operand;
+        instruction.payload3 = value - self.assembly_first_operand;
+        self.expressions[value] = instruction;
         self.expression_count = value + 1;
-        self.append_assignment(self.assembly_first_operand, value, self.assembly_name.start, self.scan.token_end);
+        self.statements[self.statement_count].kind = OmegaStatementKind::Assembly;
+        self.statements[self.statement_count].item_index = value;
+        self.statement_count = self.statement_count + 1;
         transition self.scan.punctuation {
             OmegaPunctuationKind::Semicolon -> assembly_next(191)
             _ -> finish_assembly()

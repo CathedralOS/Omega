@@ -661,10 +661,12 @@ data OmegaStatementKind {
     case MatchEnd;
     case JoinedResult;
     case Discard;
+    case Assembly;
 }
 
 // Call, Assignment, Transition, and LocalData select their dedicated row with
 // item_index. Expression and Discard select the shared expression arena directly.
+// Assembly selects an AssemblyInstruction in the expression arena.
 // A payload-free CrashTrap records the crash keyword coordinate there.
 data OmegaStatementSyntax {
     kind: OmegaStatementKind;
@@ -848,9 +850,9 @@ data OmegaExpressionKind {
     case Borrow;
     case Projection;
     case ArrayLiteral;
-    // The checked packed instruction names its input places and exact mnemonic span.
-    case PackedByteEquality;
-    case PackedByteMovemask;
+    // An Assembly statement selects this row. Its mnemonic span and ordered
+    // operands survive parsing. The selected contract determines access.
+    case AssemblyInstruction;
     case Match;
 }
 
@@ -1029,6 +1031,8 @@ data OmegaStructLiteralSyntax {
 // payload3 contain the complete bracket span.
 // Projection payload0 names the completed base; payload1/payload2 are the
 // member name span and payload3 bounds the postfix chain depth at 128.
+// AssemblyInstruction payload0/payload1 bound its mnemonic. payload2/payload3
+// select its contiguous operand expressions in source order, including outputs.
 // Remaining words are reserved for richer nodes.
 data OmegaExpressionSyntax {
     kind: OmegaExpressionKind;
@@ -1523,7 +1527,6 @@ data OmegaParser {
     machine_clause_end: i32;
     state_first_header_clause: i32;
     assembly_name: OmegaRelativeSpan;
-    assembly_operation: OmegaExpressionKind;
     assembly_first_operand: i32;
     assembly_first_member: i32;
     state_first_static_parameter: i32;
