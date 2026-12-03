@@ -64,6 +64,7 @@ machine OmegaScalarCompiler::decode_entry_predicate(
     machine binary(row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
             OmegaBinaryOperatorKind::And -> conjunction(row)
+            OmegaBinaryOperatorKind::Equal -> return self.decode_sum_bound(source, state_index, row)
             OmegaBinaryOperatorKind::Less -> subject(row)
             OmegaBinaryOperatorKind::LessEqual -> subject(row)
             OmegaBinaryOperatorKind::Greater -> subject(row)
@@ -362,9 +363,27 @@ machine OmegaScalarCompiler::prove_call_bounds(
         transition bound.kind {
             OmegaEntryBoundKind::Interval -> scalar_or_reference(index, bound, argument)
             OmegaEntryBoundKind::UnsignedCeiling -> upper(index, bound, argument)
+            OmegaEntryBoundKind::VariableSum{limit, relation} -> variable(index, bound, argument, limit, relation)
             OmegaEntryBoundKind::SumCeiling -> sum(index, bound, argument)
             OmegaEntryBoundKind::StrictOrder -> pair(index, bound, argument, 1)
             OmegaEntryBoundKind::InclusiveOrder -> pair(index, bound, argument, 0)
+        }
+    }
+    machine variable(index: i32, bound: OmegaEntryBound, argument: i32, limit_slot: i32, relation: OmegaSumRelation) {
+        let first: i32 = self.state_first_parameter(target);
+        let other: i32 = bound.right - first;
+        let limit: i32 = limit_slot - first;
+        transition (other >= 0) && (other < count) && (limit >= 0) && (limit < count) {
+            true -> variable_terms(index, relation, argument, self.parser.call_arguments[first_argument + other],
+                self.parser.call_arguments[first_argument + limit])
+            _ -> unsupported()
+        }
+    }
+    machine variable_terms(index: i32, relation: OmegaSumRelation, a: i32, b: i32, limit: i32) {
+        transition (stable_only == 0) || ((self.stable_bound_argument(state_index, b) == 1) &&
+            (self.stable_bound_argument(state_index, limit) == 1)) {
+            true -> proved_order(index, self.prove_variable_sum(state_index, a, b, limit, relation, guard, truth))
+            _ -> unsupported()
         }
     }
     machine sum(index: i32, bound: OmegaEntryBound, argument: i32) {
