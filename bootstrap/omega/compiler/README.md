@@ -131,10 +131,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,622,290 bytes with SHA-256
-`a08760412672f822ff8b48d52cfcb839a7ae27b4c9cf935feb119a0511a367a8`.
+The manifest materializes 1,625,610 bytes with SHA-256
+`074522dab6e92cf2a29d7f3e909372b910b2d66ffcd6b792abd7399ab0fd1134`.
 The manifest itself is 3,249 bytes, SHA-256
-`620c370cf6b930872445731cc5369b6765670a2db5ac6633240834221b44d797`;
+`a84092de354f9508f38fe8b62e5b703893548bdfd041c62a146e55fb1b3a15a1`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -1622,13 +1622,17 @@ multi-unit compilation of `boundary trait` / `reaches` / `blocks?` /
 `terminates?` / `blocks? |h|::w()` with positive and negative twins on a
 seed-built Alpha Epsilon evaluator.
 
-The hosted CLI's `slice_eq` uses two checked packed instructions. The Epsilon
-compiler reads `vpcmpeqb` inputs as sixteen byte lanes and writes 255 or 0 per
-lane. `vpmovmskb` packs bit 7 of each lane into the corresponding bit of a
-single `u32`. The Alpha realization uses byte loads and a temporary result so
-a destination can also be an input. The normal assignment checker handles
-writability and field projection. The independent `packed_bytes.py` cases
-execute the emitted tapes and cover wrong element types, counts and arities.
+An inline assembly statement retains its mnemonic and operands in source order.
+The checker selects the instruction contract before assigning a destination.
+An unknown mnemonic reports incomplete coverage. A modeled instruction with
+the wrong arity, lane shape or destination reports a source error.
+
+The hosted CLI uses `vpcmpeqb` for sixteen byte comparisons and `vpmovmskb`
+to pack their high bits into a `u32`. The compiler also lowers `vpaddb` as
+sixteen wrapping byte additions. Alpha computes the result into temporary
+storage so either input can alias the output. All three use the same
+destination checks as source assignment. The independent `packed_bytes.py`
+suite executes the emitted tapes and checks operand refusals.
 
 ### Top-level scalar constants and `Console` / `ProcessExit` entry lowering
 
