@@ -2,6 +2,6 @@
   "role": "intended-invalid",
   "entry": "main.omg",
   "rejection_contains": [
-    "state `bump` receives `@mutable rooms[selector.index]` as mutable more than once (conflicting loans)"
+    "state `bump` receives `@mutable rooms[selector.index]` as mutable more than once while local borrow `held` is still active (conflicting loans)"
   ]
 }
