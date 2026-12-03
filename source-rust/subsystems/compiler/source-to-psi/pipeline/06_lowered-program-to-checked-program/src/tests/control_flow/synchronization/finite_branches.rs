@@ -414,3 +414,24 @@ fn nested_reference_choices_keep_each_path_to_the_written_word() {
     let blocked = safe.replace("true -> @a, false -> @b", "true -> @b, false -> @a");
     expect_unproved_progress_at(&blocked, "await_clear");
 }
+
+#[test]
+fn a_selected_atomic_swap_returns_the_word_from_the_written_cell() {
+    let safe = format!(
+        "{CELL} {AWAIT_CLEAR}
+        machine build_entry(input:u32) terminates? {{
+            let mutable a:Cell;
+            let mutable b:Cell;
+            let selected:@Cell=match input==0 {{true -> @a, false -> @b}};
+            a.word.store(1,Publish);
+            b.word.store(2,Publish);
+            let prior:u32=selected.word.swap(0,ReceivePublish);
+            match prior==1 {{true -> await_clear(@a), false -> await_clear(@b)}};
+        }}"
+    );
+    for input in [0, 1] {
+        super::execute_with_input(&safe, input);
+    }
+    let blocked = safe.replace("match prior==1", "match prior==2");
+    expect_unproved_progress_at(&blocked, "await_clear");
+}

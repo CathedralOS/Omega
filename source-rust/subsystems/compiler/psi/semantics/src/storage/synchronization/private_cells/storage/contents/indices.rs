@@ -134,12 +134,7 @@ impl Stored {
         else {
             let old = self.project_mut(path);
             if let Some(paths) = alternatives {
-                old.join_with(
-                    new,
-                    &mut |left, right| left.join_on(right, paths.0, paths.1),
-                    paths,
-                    None,
-                );
+                old.join_on(new, paths);
             } else {
                 *old = new.clone();
             }

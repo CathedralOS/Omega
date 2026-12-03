@@ -301,7 +301,7 @@ impl Storage {
     }
 
     pub(super) fn get(&self, location: &Location) -> Stored {
-        let mut result = None;
+        let mut result: Option<Stored> = None;
         if location.tracks_selection() {
             for (home, stored) in self.selected.iter() {
                 if let Some(path) = home.suffix(location) {
@@ -309,15 +309,16 @@ impl Storage {
                 }
             }
         }
-        location.each_home(|allocation, path| {
+        location.each_candidate(|allocation, path, branches| {
             let value = allocation
                 .local_id()
                 .and_then(|id| self.contents.get(&id))
                 .unwrap_or(&Stored::Unknown)
                 .read(path);
-            match &mut result {
-                Some(prior) => Stored::join(prior, &value),
-                None => result = Some(value),
+            if let (Some(prior), Some(branches)) = (&mut result, branches) {
+                prior.join_on(&value, (branches.earlier, branches.selected));
+            } else {
+                result = Some(value);
             }
         });
         let mut value = result.unwrap_or_default();
@@ -376,7 +377,7 @@ impl Storage {
                 self.contents.get_or_insert_with(id, Stored::default).write(
                     path,
                     &new,
-                    alternatives,
+                    alternatives.map(|branches| (branches.skipped, branches.selected)),
                 );
             }
         });
