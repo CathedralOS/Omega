@@ -428,6 +428,14 @@ pub fn encode_structural_type(bytes: &mut Vec<u8>, declaration: &StructuralTypeD
                 bytes.extend_from_slice(&case.declaration_identity.0.to_le_bytes());
                 encode_structural_fields(bytes, &case.fields);
             }
+            if matches!(declaration.shape, StructuralTypeShape::TargetSum { .. }) {
+                for field in fields
+                    .iter()
+                    .chain(cases.iter().flat_map(|case| &case.fields))
+                {
+                    encode_authored_field_storage(bytes, field.storage.as_ref());
+                }
+            }
         }
     }
 }

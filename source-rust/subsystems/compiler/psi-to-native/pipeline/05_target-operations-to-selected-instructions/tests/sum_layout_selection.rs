@@ -171,6 +171,82 @@ fn authored_case_construction_writes_only_the_selected_tag_bytes() {
     }
 }
 
+#[test]
+fn borrowed_storage_maps_each_case_to_its_own_payload_at_the_shared_offset() {
+    let (mut names, mut reading) = authored_tag(1, 0, [42, 7]);
+    let byte = |sign| semantic_vocabulary::IntegerType::new(sign, 8).unwrap();
+    let fields = [
+        scalar_field(
+            1,
+            names.intern("code"),
+            byte(semantic_vocabulary::IntegerSign::Unsigned),
+        ),
+        scalar_field(
+            2,
+            names.intern("degrees"),
+            byte(semantic_vocabulary::IntegerSign::Signed),
+        ),
+    ];
+    let StructuralTypeShape::TargetSum {
+        cases,
+        storage: terminal_psi::StructuralSumStorage::Resolved(geometry),
+        ..
+    } = &mut reading.shape
+    else {
+        unreachable!()
+    };
+    geometry.storage.byte_size = 2;
+    geometry.payload_byte_offset = 1;
+    for ((case, offsets), mut field) in cases
+        .iter_mut()
+        .zip(&mut geometry.case_field_offsets)
+        .zip(fields)
+    {
+        field.storage = Some(semantic_vocabulary::AuthoredFieldStorage::Direct { byte_offset: 1 });
+        case.fields.push(field);
+        offsets.push(1);
+    }
+    let types = [reading.clone()];
+    let geometry = calling_conventions::terminal_layout::NativeGeometry::new(&types).unwrap();
+    let recipe = geometry.borrowed_storage(ty(1)).unwrap();
+    assert_eq!(recipe.byte_size, 2);
+    let tag = recipe.discriminators().next().unwrap();
+    assert_eq!((tag.byte_offset, tag.tag_byte_size), (0, 1));
+    let tags: Vec<_> = recipe
+        .discriminator_cases(tag)
+        .map(|row| (row.case, row.native_tag))
+        .collect();
+    assert_eq!(tags, [(case_id(1), 42), (case_id(2), 7)]);
+    assert_eq!(recipe.fields().len(), 2);
+    for (ordinal, field) in recipe.fields().iter().enumerate() {
+        let id = (ordinal + 1) as u64;
+        assert_eq!(field.byte_offset, 1);
+        assert_eq!(
+            recipe.field_path(field).collect::<Vec<_>>(),
+            [
+                semantic_vocabulary::CanonicalStructuralPathSegment::Case(case_id(id)),
+                semantic_vocabulary::CanonicalStructuralPathSegment::Field(
+                    StructuralFieldId::new(id).unwrap()
+                ),
+            ]
+        );
+    }
+    // A member that disagrees with its selected sum layout changes identity
+    // and must never supply a boundary recipe for the original bytes.
+    let mut identity = Vec::new();
+    target_vocabulary::identity::structural_types::encode_structural_type(&mut identity, &reading);
+    if let StructuralTypeShape::TargetSum { cases, .. } = &mut reading.shape {
+        cases[1].fields[0].storage =
+            Some(semantic_vocabulary::AuthoredFieldStorage::Direct { byte_offset: 0 });
+    }
+    let mut changed = Vec::new();
+    target_vocabulary::identity::structural_types::encode_structural_type(&mut changed, &reading);
+    assert_ne!(changed, identity);
+    let types = [reading];
+    let geometry = calling_conventions::terminal_layout::NativeGeometry::new(&types).unwrap();
+    assert!(geometry.borrowed_storage(ty(1)).is_none());
+}
+
 fn tag_only() -> String {
     let mut names = TerminalIdentityTableBuilder::default();
     let sum = sum_type(1, names.intern("TagOnly"), &mut names, &[]);
