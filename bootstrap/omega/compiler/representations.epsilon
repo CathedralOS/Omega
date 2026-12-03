@@ -13,7 +13,7 @@
 
 data AlphaTapeBuffer {
     bytes: [u8; 16777212];
-    instruction_starts: [u8; 16777212];
+    instruction_start_words: [i32; 524288];
     label_offsets: [i32; 16777212];
     label_defined: [u8; 16777212];
     fixup_labels: [i32; 1864134];
