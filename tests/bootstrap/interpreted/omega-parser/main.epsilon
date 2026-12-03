@@ -11,6 +11,19 @@ data Main {
 }
 
 machine Main::main(@mutable self) {
+    self.parser.parse_view("machine enter(x: Extent in Extent::Granted) {}");
+    self.check_complete();
+    self.check_domain_type(1, 0, 27, 42);
+    self.parser.parse_view("machine enter(x: |storage|::Extent in |rules|::Extent /* carrier */ ::Granted) {}");
+    self.check_complete();
+    self.check_domain_type(1, 0, 38, 77);
+    self.parser.parse_view("machine enter(x: [u32 in Word::Checked; 4]) {}");
+    self.check_complete();
+    self.check_domain_type(1, 0, 25, 38);
+    self.parser.parse_view("machine enter(x: Extent in Extent::) {}");
+    self.check_syntax_refused(35, 36);
+    self.parser.parse_view("machine enter(x: Extent in Extent::42) {}");
+    self.check_syntax_refused(35, 37);
     self.check_transition_block("machine read(flag:bool)->u8 {transition flag {true->{let item:u8=42; item},false->7}}");
     self.check_callback_destinations("boundary trait Registrar { machine install<const Chosen: Handler::run>(native callback head from Chosen, value:u8, native callback tail from Chosen); machine plain(value:u8); }");
     self.check_conformance_target("Layout satisfies |layout|::FixedLayout<Box<Text>, 4> { }");

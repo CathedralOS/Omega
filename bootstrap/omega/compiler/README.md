@@ -135,10 +135,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,685,083 bytes with SHA-256
-`445c16d48d67aa864acf6fae9a177b72a1f1d04d0488392cfc624eef814896c8`.
+The manifest materializes 1,686,695 bytes with SHA-256
+`0e344d8351215518cbac12b27819e40d32a969d6103e5c3c57e1e2802b1f6fc2`.
 The manifest itself is 3,249 bytes, SHA-256
-`c8f79314a778a667bce905b594f4acdcceb4b214897d271be63c0d83bcb8c35b`;
+`50304e2af8907fd251c35edff127dc2600b3f383c8645fc4f3ad61c05be26f14`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -1323,7 +1323,7 @@ an outer Reference points backward to its complete referee tree and retains
 shared/mutable/write-only access plus an optional exact lifetime span.
 FixedArray and Slice nodes point backward to their element; FixedArray also
 retains the exact length span. SelfType and Unit need no payload.
-The constrained type node owns the entire single-name domain span. Array lengths
+The constrained type node owns the domain spelling through its final member, including a file-qualified carrier. Array lengths
 retain exact spans without interpreting their values. Data predicates retain source-ordered
 ordinary expression roots and clause spans; each data row owns its exact
 requirement span, including an empty span for a declaration with no predicates.
