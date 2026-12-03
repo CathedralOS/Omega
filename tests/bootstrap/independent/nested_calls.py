@@ -5,18 +5,8 @@ The constructor consumes a closed-source-set packet and returns an Epsilon
 observation. Successful tapes run on the audited Alpha seed. No host compiler
 supplies Omega meaning in this test.
 """
-import argparse
-from pathlib import Path
-import runpy
-import struct
-import subprocess
-import sys
+from compiler_cases import run_cases
 
-ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / "tests/bootstrap"))
-from compiled import execute, stamp
-
-encode = runpy.run_path(str(ROOT / "tests/bootstrap/independent/construct.py"))["encode"]
 
 # The CLI selects its command with nested matches whose subjects call predicates.
 def command_selection(first, second, third):
@@ -193,39 +183,5 @@ REFUSAL_CODES = {
 }
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("constructor", type=Path)
-    parser.add_argument("output", type=Path, help="new directory for exact packets, observations and tapes")
-    parser.add_argument("--seconds", type=int, help="optional limit per invocation")
-    args = parser.parse_args()
-    directory = args.output.resolve()
-    directory.mkdir(parents=True, exist_ok=False)
-    producer = args.constructor.resolve(strict=True)
-    for name, text, expected in (*CASES, *((name, source, None) for name, source in REFUSALS)):
-        texts = text if isinstance(text, tuple) else (text,)
-        units = [(0, part.encode("ascii")) for part in texts]
-        paths = ["main.omg", *(f"part{index}.omg" for index in range(1, len(units)))]
-        packet = encode([("app", 0)], [], units, 0, b"main", paths=paths)[0]
-        (directory / (name + ".bin")).write_bytes(packet)
-        result = subprocess.run([producer], input=packet, capture_output=True, timeout=args.seconds)
-        observation = result.stdout
-        (directory / (name + ".eeout")).write_bytes(observation)
-        assert result.returncode == 0 and result.stderr == b"", (name, result.returncode, result.stderr)
-        assert len(observation) >= 5 and observation[0] == 0, (name, observation[:40])
-        status = struct.unpack_from("<i", observation, 1)[0]
-        if expected is None:
-            assert status == REFUSAL_CODES[name] and len(observation) == 9, (name, observation[:40])
-        else:
-            assert status == 0 and len(observation) > 5, (name, observation[:40])
-            tape = directory / (name + ".tape")
-            tape.write_bytes(observation[5:])
-            image = directory / name
-            stamp(tape, image)
-            assert execute(image, timeout=args.seconds) == (expected, b""), name
-        print(f"{name}: passed", flush=True)
-    print(f"nested calls: {len(CASES)} executed products and {len(REFUSALS)} refusals")
-
-
 if __name__ == "__main__":
-    main()
+    run_cases(__doc__, CASES, ((name, source, REFUSAL_CODES[name]) for name, source in REFUSALS))

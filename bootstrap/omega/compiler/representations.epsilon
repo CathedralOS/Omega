@@ -576,6 +576,10 @@ data OmegaStatementKind {
     case Expression;
     case LocalData;
     case CrashTrap;
+    // Test owns a Boolean expression. Otherwise and End refer to its statement.
+    case MatchTest;
+    case MatchOtherwise;
+    case MatchEnd;
 }
 
 // Call, Assignment, Transition, and LocalData select their dedicated row with
@@ -659,6 +663,7 @@ data OmegaAssignmentStatementSyntax {
 }
 
 data OmegaLocalDataStatementSyntax {
+    arm_scope: i32;
     name: OmegaRelativeSpan;
     type_reference: i32;
     has_initial_value: i32;
@@ -847,6 +852,9 @@ data OmegaMatchExpressionFrame {
     subject: i32;
     true_arm: i32;
     reading_false_arm: i32;
+    at_statement_start: i32;
+    block_test: i32;
+    enclosing_arm: i32;
 }
 
 // Every postfix index suspends its surrounding expression while its selector
@@ -1206,6 +1214,9 @@ data OmegaParser {
     machine_parameters: [OmegaMachineParameterSyntax; 16384];
     machine_clauses: [OmegaMachineClauseSyntax; 16384];
     statements: [OmegaStatementSyntax; 16384];
+    // The opener of a statement arm records the exclusive end of its local scope.
+    arm_scope_ends: [i32; 16384];
+    active_arm_scope: i32;
     call_statements: [OmegaCallStatementSyntax; 16384];
     call_expressions: [OmegaCallExpressionSyntax; 16384];
     cast_expressions: [OmegaCastExpressionSyntax; 16384];
