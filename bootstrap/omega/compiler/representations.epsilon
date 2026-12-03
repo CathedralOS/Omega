@@ -119,7 +119,6 @@ data OmegaKeywordKind {
     case When;
     case While;
     case Case;
-    case Copy;
 }
 
 data OmegaPunctuationKind {

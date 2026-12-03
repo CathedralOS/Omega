@@ -135,10 +135,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,642,004 bytes with SHA-256
-`10fd9054e8a69b3b596e0600a7892d2f9379e5b447673b18ff0dff89476c18f8`.
+The manifest materializes 1,642,495 bytes with SHA-256
+`6c1c9dadf941492c5c24ccac9e15ad67f82ad401c9bbb5b09f9dd48fa494f4bb`.
 The manifest itself is 3,249 bytes, SHA-256
-`fac211187093446fd0b05393d04664ca09766f02bdd18469fa66fca003ebe8e9`;
+`2f65e93acd700f8ec5e495af3b62a9cc4095629bf1a08672a3538d2e2361248a`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -1518,10 +1518,12 @@ same unit and coordinate at packed byte 37,217, observation
 `000200000061910000`. Each nine-byte output contains the refusal coordinate.
 
 
-The target token is lowercase `copy`, which the Omega lexer classifies as
-a keyword. Line 612 declares `machine copy(...)` inside the same enclosing
-machine. D's terminal target parser accepts an identifier or a boolean
-result, and its nested machine name parser accepts an identifier. The
+At that revision, D classified lowercase `copy` as a keyword. The current
+scanner emits an identifier, and the data-property grammar recognizes `[copy]`.
+The Windows filesystem provider can import `copy.omg` and call through `|copy|::`.
+Line 612 of the historical input declares `machine copy(...)` inside the same enclosing
+machine. At the time, D's terminal target parser accepted an identifier or a
+boolean result, and its nested machine name parser accepted an identifier. The
 [terminal-call rule](../../../wiki/spec/language/state_contracts.md#terminal-calls-in-transition-arms)
 resolves a called target as a machine and applies ordinary argument and
 completion rules.
