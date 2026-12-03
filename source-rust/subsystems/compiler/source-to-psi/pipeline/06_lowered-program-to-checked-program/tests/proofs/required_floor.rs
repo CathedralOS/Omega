@@ -456,3 +456,23 @@ machine main() { _ = doubled(1u257, 2u257); }";
         );
     }
 }
+
+#[test]
+fn wide_quotient_bounds_preserve_truncation() {
+    let source = "machine half(x: u257, limit: u257) -> u257
+requires x <= limit
+requires limit <= 1361129467683753853853498429727072845824u257
+ensures result <= 680564733841876926926749214863536422912u257
+{ x / 2u257 }
+machine main() { _ = half(2u257, 2u257); }";
+    Program::of(source).judged_floor_only().accepted();
+    let odd = source.replace("7072845824u257", "7072845825u257");
+    Program::of(&odd).judged_floor_only().accepted();
+    let loose = source.replace("7072845824u257", "7072845826u257");
+    let refusal = Program::of(&loose).judged_floor_only().rejected();
+    assert_eq!(refusal.unproved.len(), 1, "{refusal:?}");
+    assert!(
+        refusal.unproved[0].starts_with("NormalGuarantee"),
+        "{refusal:?}"
+    );
+}

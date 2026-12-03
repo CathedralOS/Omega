@@ -962,49 +962,38 @@ fn map_direct_divide_bound(
         right,
         evidence,
         IntegerAffineBoundConversionError::DirectMultiplyEvidenceMismatch,
-        DirectAddEndpoint::literal,
+        DirectAddEndpoint::big,
     )?;
-    let zero = IntegerMathLiteral::new(false, 0)
-        .map_err(|_| IntegerAffineBoundConversionError::DirectMultiplyBoundOverflow)?;
-    // Truncating division is monotone on `[left_lower, left_upper] x [right_lower, right_upper]`
-    // only when the divisor interval excludes zero (`0 < right_lower` or `right_upper < 0`).
-    if !math_literal_less(zero, right_lower) && !math_literal_less(right_upper, zero) {
+    // With a constant-sign divisor the four corners bound every truncating
+    // quotient. A divisor interval crossing zero cannot justify this rule.
+    if right_lower <= BigInt::zero() && !right_upper.is_negative() {
         return Err(IntegerAffineBoundConversionError::DirectMultiplyEvidenceMismatch);
     }
+    let divide = |dividend, divisor| {
+        scalar_type
+            .exact_div_big(dividend, divisor)
+            .ok_or(IntegerAffineBoundConversionError::DirectMultiplyBoundOverflow)
+    };
     let quotients = [
-        divide_math_literals(left_lower, right_lower)?,
-        divide_math_literals(left_lower, right_upper)?,
-        divide_math_literals(left_upper, right_lower)?,
-        divide_math_literals(left_upper, right_upper)?,
-    ];
-    // Reject signed `MIN / -1` (any corner whose quotient overflows the carrier).
-    if quotients
-        .iter()
-        .any(|corner| corner.as_integer_value(*scalar_type).is_none())
-    {
-        return Err(IntegerAffineBoundConversionError::DirectMultiplyBoundOverflow);
+        divide(&left_lower, &right_lower)?,
+        divide(&left_lower, &right_upper)?,
+        divide(&left_upper, &right_lower)?,
+        divide(&left_upper, &right_upper)?,
+    ]
+    .into_iter();
+    let endpoint = if lower {
+        quotients.min()
+    } else {
+        quotients.max()
     }
-    let bound = quotients
-        .into_iter()
-        .reduce(|current, candidate| {
-            if (lower && math_literal_less(candidate, current))
-                || (!lower && math_literal_less(current, candidate))
-            {
-                candidate
-            } else {
-                current
-            }
-        })
-        .expect("four quotient corners")
-        .as_integer_value(*scalar_type)
-        .ok_or(IntegerAffineBoundConversionError::DirectMultiplyBoundOverflow)?;
-    carrier_bound_proposition(
-        form.target(),
-        *scalar_type,
-        bound,
-        lower,
-        IntegerAffineBoundConversionError::DirectMultiplyBoundOverflow,
-    )
+    .expect("four quotient corners");
+    let literal = ScalarTerm::integer_literal(*scalar_type, endpoint)
+        .map_err(|_| IntegerAffineBoundConversionError::DirectMultiplyBoundOverflow)?;
+    Ok(if lower {
+        Proposition::LessOrEqual(literal, form.target().clone())
+    } else {
+        Proposition::LessOrEqual(form.target().clone(), literal)
+    })
 }
 
 enum DirectAddEndpoint {
@@ -1221,22 +1210,6 @@ fn saturating_subtract_math_literals(
             }
         }
     }
-}
-
-fn divide_math_literals(
-    left: IntegerMathLiteral,
-    right: IntegerMathLiteral,
-) -> Result<IntegerMathLiteral, IntegerAffineBoundConversionError> {
-    let divisor = right.magnitude();
-    if divisor == 0 {
-        return Err(IntegerAffineBoundConversionError::DirectMultiplyEvidenceMismatch);
-    }
-    let quotient = left.magnitude() / divisor;
-    IntegerMathLiteral::new(
-        quotient != 0 && left.negative() != right.negative(),
-        quotient,
-    )
-    .map_err(|_| IntegerAffineBoundConversionError::DirectMultiplyBoundOverflow)
 }
 
 fn math_literal_less(left: IntegerMathLiteral, right: IntegerMathLiteral) -> bool {
