@@ -313,6 +313,52 @@ machine build(plan: @mutable BuildPlan) crashes? Trap {
 }
 
 #[test]
+fn a_product_member_description_keeps_the_closed_data_application() {
+    let source = r#"use {omega}/build/dependency.omg;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+machine build(plan: @mutable BuildPlan) crashes? Trap {
+    plan.product = BuildProduct::Package { name: "client" };
+    let mutable dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "library" });
+    |dependency|::with_alias(@mutable dependency, "api");
+    let registration: DependencyRegistration = Build::dependency(plan, dependency);
+    let ready: |reflect|::CaseInfo = |reflect|::case_of(api::Outcome::<u64>::Ready);
+    let payload: |reflect|::FieldInfo = |reflect|::field(api::Outcome::<u64>::Ready::value);
+    let nested: |reflect|::CaseInfo = |reflect|::case_of(api::Outcome::<api::PublicArgument>::Ready);
+    transition ready.stable_number == 7 && payload.stable_number == 5
+        && ready.owner_identity == nested.owner_identity && ready.owner_application != nested.owner_application
+        && ready.owner_application == payload.owner_application && ready.member_identity == payload.case_identity {
+        true -> done(), false -> bad()
+    }
+    machine done() {}
+    machine bad() crashes? Trap { crash Trap; }
+}"#;
+    let dependency = build(r#"builder.product = BuildProduct::Package { name: "library" };"#);
+    for (argument, refusal) in [
+        ("api::PublicArgument", None),
+        ("api::PrivateArgument", Some("visible")),
+        ("u64, u8", Some("needs 1")),
+    ] {
+        let source = source.replace("api::PublicArgument", argument);
+        let (status, report) = invoke(
+            &[
+                ("build.omg", &source),
+                ("main.omg", "public data Header { value: u32; }"),
+                ("library/build.omg", &dependency),
+                (
+                    "library/main.omg",
+                    "public data Outcome<T> { #3 case Empty; #7 case Ready(#5 value: T); } public data PublicArgument { byte: u8; } data PrivateArgument { byte: u8; }",
+                ),
+            ],
+            &["--check"],
+        );
+        assert_eq!(status.success(), refusal.is_none(), "{argument}: {report}");
+        if let Some(refusal) = refusal {
+            assert!(report.contains(refusal), "{argument}: {report}");
+        }
+    }
+}
+
+#[test]
 fn only_the_returned_workspace_catalog_selects_members() {
     let workspace = r#"use {omega}/build/workspace.omg;
 machine build(plan: @mutable BuildPlan) {
