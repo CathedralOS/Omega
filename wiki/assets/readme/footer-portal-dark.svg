@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="900" height="148" viewBox="0 0 900 148" role="img" aria-label="Omega Cathedral Colonnade Footer">
-  <defs>
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="150" viewBox="0 0 900 150" role="img" aria-label="Omega Cathedral Colonnade Footer">
+<defs>
     <linearGradient id="fp-dark-column" x1="0" y1="0" x2="1" y2="0">
       <stop offset="0%" stop-color="#0b0e14"/>
       <stop offset="22%" stop-color="#36445c"/>
@@ -61,7 +61,7 @@
       <stop offset="0%" stop-color="#ffd98a" stop-opacity="0.10"/>
       <stop offset="100%" stop-color="#ffd98a" stop-opacity="0"/>
     </linearGradient>
-    <clipPath id="fp-dark-frame-clip"><rect width="900" height="148" rx="8"/></clipPath>
+    <clipPath id="fp-dark-interior-clip"><rect x="18" y="0" width="864" height="145.0"/></clipPath>
     <clipPath id="fp-dark-flat-wall-l"><rect x="161.1" y="0" width="96.2" height="51.1"/></clipPath>
     <clipPath id="fp-dark-flat-wall-r"><rect x="642.7" y="0" width="96.2" height="51.1"/></clipPath>
     <clipPath id="fp-dark-side-wall-l"><polygon points="0,0 161.1,0 161.1,53.1 66.0,148 0,148"/></clipPath>
@@ -154,8 +154,9 @@
     .ember-a, .ember-b { opacity: 0; }
   }
 </style>
-<rect width="900" height="148" rx="8" fill="#0b0e14"/>
-<g clip-path="url(#fp-dark-frame-clip)">
+<defs><clipPath id="fp-dark-cols-clip"><rect x="0" y="0" width="900" height="150"/></clipPath></defs>
+<g clip-path="url(#fp-dark-interior-clip)">
+<rect x="18" y="0" width="864" height="145" fill="#0b0e14"/>
 <g clip-path="url(#fp-dark-hall-clip)">
 <rect x="243" y="0" width="413" height="53" fill="#080c14"/>
 <rect x="220.0" y="-4.0" width="19.0" height="8.0" fill="#080c14" stroke="#04060a" stroke-width="0.45"/>
@@ -671,13 +672,6 @@
 <rect x="292.4" y="119.0" width="315.1" height="2.3" rx="1.1" fill="url(#fp-dark-rod)" stroke="#090c12" stroke-width="0.35"/>
 <ellipse cx="292.4" cy="120.2" rx="2.56" ry="1.68" fill="#ffd98a" stroke="#090c12" stroke-width="0.35"/>
 <ellipse cx="607.6" cy="120.2" rx="2.56" ry="1.68" fill="#ffd98a" stroke="#090c12" stroke-width="0.35"/>
-<rect x="0" y="144.5" width="900" height="5.5" fill="#182030" stroke="#07090d" stroke-width="0.6"/>
-<polygon points="289.7,144.5 610.3,144.5 615.1,149.0 284.9,149.0" fill="url(#fp-dark-carpet-tread)"/>
-<line x1="298.4" y1="144.5" x2="293.9" y2="149.0" stroke="#ffd98a" stroke-width="1.2" opacity="0.9"/>
-<line x1="601.6" y1="144.5" x2="606.1" y2="149.0" stroke="#ffd98a" stroke-width="1.2" opacity="0.9"/>
-<rect x="282.2" y="143.3" width="335.6" height="2.4" rx="1.2" fill="url(#fp-dark-rod)" stroke="#090c12" stroke-width="0.35"/>
-<ellipse cx="282.2" cy="144.5" rx="2.69" ry="1.76" fill="#ffd98a" stroke="#090c12" stroke-width="0.35"/>
-<ellipse cx="617.8" cy="144.5" rx="2.69" ry="1.76" fill="#ffd98a" stroke="#090c12" stroke-width="0.35"/>
 <g>
 <ellipse cx="247.3" cy="49.8" rx="27.4" ry="2.1" fill="#000000" opacity="0.36"/>
 <rect x="228.3" y="-8.0" width="38.1" height="44.2" fill="url(#fp-dark-column)" stroke="#07090d" stroke-width="0.71"/>
@@ -806,6 +800,16 @@
     <circle cx="-1.8" cy="-12" r="0.72" fill="#ffad3b" class="ember-b"/>
   </g>
 </g>
+</g>
+<rect x="8.0" y="144.5" width="884.0" height="5.0" fill="#182030" stroke="#07090d" stroke-width="0.75"/>
+<line x1="8.6" y1="145.3" x2="891.4" y2="145.3" stroke="#3a4963" stroke-width="0.65" opacity="0.55"/>
+<polygon points="289.7,144.5 610.3,144.5 614.8,149.2 285.2,149.2" fill="url(#fp-dark-carpet-tread)"/>
+<line x1="298.4" y1="144.5" x2="294.2" y2="149.2" stroke="#ffd98a" stroke-width="1.2" opacity="0.9"/>
+<line x1="601.6" y1="144.5" x2="605.8" y2="149.2" stroke="#ffd98a" stroke-width="1.2" opacity="0.9"/>
+<rect x="282.2" y="143.3" width="335.6" height="2.4" rx="1.2" fill="url(#fp-dark-rod)" stroke="#090c12" stroke-width="0.35"/>
+<ellipse cx="282.2" cy="144.5" rx="2.69" ry="1.76" fill="#ffd98a" stroke="#090c12" stroke-width="0.35"/>
+<ellipse cx="617.8" cy="144.5" rx="2.69" ry="1.76" fill="#ffd98a" stroke="#090c12" stroke-width="0.35"/>
+<g clip-path="url(#fp-dark-cols-clip)">
 <g>
 <rect x="18.0" y="-8.0" width="48.0" height="136.4" fill="url(#fp-dark-column)" stroke="#07090d" stroke-width="0.90"/>
 <rect x="25.8" y="-10.0" width="5.70" height="134.4" rx="2.50" fill="#0b0e14" opacity="0.44"/>
@@ -836,5 +840,5 @@
 <rect x="827.0" y="137.4" width="62.0" height="7.6" fill="#141923" stroke="#07090d" stroke-width="0.75"/>
 <line x1="832.0" y1="128.0" x2="884.0" y2="128.0" stroke="#e09f3e" stroke-width="0.85" opacity="0.82"/>
 </g>
-<rect x="1" y="1" width="898" height="146" rx="7.5" fill="none" stroke="#4e607d" stroke-width="1.2" opacity="0.8"/>
-</g></svg>
+</g>
+</svg>
