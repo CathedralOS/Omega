@@ -9,5 +9,5 @@ machine main() crashes? Trap {
     store(@write slot);
     let v: f64 = slot;
     transition v == 0.75 { true -> done(), _ -> bad() }
-    machine done() {} machine bad() { crash Trap; }
+    machine done() {} machine bad() crashes Trap { crash Trap; }
 }

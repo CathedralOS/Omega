@@ -14,7 +14,7 @@ machine forward(token: Token in Issued) -> Token in Issued { token }
 machine consume(token: Token in Issued) -> u64 { token.value }
 machine main() crashes? Trap {
     transition { _ -> inspect(issue::<Factory>(17)) }
-    machine inspect(token: Token in Issued) {
+    machine inspect(token: Token in Issued) crashes? Trap {
         let value: u64 = consume(forward(token));
         transition value == 17 { true -> done(), _ -> wrong() }
     }

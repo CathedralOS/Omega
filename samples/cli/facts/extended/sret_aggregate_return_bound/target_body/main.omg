@@ -64,6 +64,7 @@ ArmMakeTriple satisfies SelectedMakeTriple {
 }
 
 machine probe() -> u64
+crashes? Trap
 ensures result == 0u64
 {
     let t: Triple = SelectedMakeTriple::make_triple();

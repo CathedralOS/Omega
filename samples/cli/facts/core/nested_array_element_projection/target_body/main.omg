@@ -54,6 +54,7 @@ ArmReadAndSub satisfies SelectedReadAndSub {
 }
 
 machine probe(row: Row, idx: u64) -> u64
+crashes? Trap
 requires idx < 4 && row.cells[idx] <= 80
 {
     SelectedReadAndSub::read_and_sub(row, idx)

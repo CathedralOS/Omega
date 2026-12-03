@@ -45,7 +45,7 @@ ArmConvert satisfies SelectedConvert {
 }
 
 
-machine bounded(value: f64) -> i32 {
+machine bounded(value: f64) -> i32 crashes? Trap {
     transition value == value && value >= 0.0 && value < 1000000000.0 {
         true -> SelectedConvert::convert(value),
         false -> zero()

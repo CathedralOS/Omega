@@ -48,6 +48,7 @@ ArmShiftRightTarget satisfies SelectedShiftRightTarget {
 }
 
 machine probe(val: u64, shift: u64) -> u64
+crashes? Trap
 requires val >= 400 && val <= 400 && shift >= 2 && shift <= 2
 ensures result == 0
 {

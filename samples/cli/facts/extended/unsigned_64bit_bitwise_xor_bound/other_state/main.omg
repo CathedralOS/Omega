@@ -24,7 +24,7 @@ machine main() crashes? Trap {
         true -> step(xored),
         _ -> bad()
     }
-    machine step(forwarded: u64) {
+    machine step(forwarded: u64) crashes? Trap {
         let check: i32 = verify_xored(forwarded);
         transition check == 0 {
             true -> done(),

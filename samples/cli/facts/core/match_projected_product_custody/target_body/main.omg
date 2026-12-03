@@ -72,7 +72,7 @@ ArmSelect satisfies SelectedSelect {
     }
 }
 
-machine choose(selected: u64, first: u64, second: u64) -> u64 {
+machine choose(selected: u64, first: u64, second: u64) -> u64 crashes? Trap {
     let result: Payload = SelectedSelect::select(selected, first, second);
     fold(result)
 }

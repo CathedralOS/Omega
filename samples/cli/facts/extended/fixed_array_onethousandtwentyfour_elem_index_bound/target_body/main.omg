@@ -46,7 +46,7 @@ ArmReadElement satisfies SelectedReadElement {
 }
 
 machine probe(arr: [u64; 1024], idx: u64) -> u64
-    requires idx < 1024
+    crashes? Trap requires idx < 1024
 {
     SelectedReadElement::read_element(arr, idx)
 }

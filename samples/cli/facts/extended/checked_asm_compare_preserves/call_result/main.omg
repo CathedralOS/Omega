@@ -80,7 +80,7 @@ ArmCompare satisfies SelectedCompare {
 }
 
 
-machine produce() -> u32 ensures result == 37 { SelectedCompare::compare(37) }
+machine produce() -> u32 crashes? Trap ensures result == 37 { SelectedCompare::compare(37) }
 machine finished() {}
 machine failed() crashes? Trap { crash Trap; }
 machine main() crashes? Trap {

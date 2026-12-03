@@ -59,7 +59,7 @@ machine main() crashes? Trap {
         left_nodes: 0, left_total: 0, right_nodes: 0, right_total: 0, head: 4, left: right_zero_a, right: right_zero_b
     };
     transition { _ -> consume(open_total::<1, 2, 1, 4, 3, 7>(left, right)) }
-    machine consume(total: u64) requires total <= 80 {
+    machine consume(total: u64) crashes? Trap requires total <= 80 {
         let remaining: u64 = 80u64 - total;
         transition remaining == 73 { true -> done(), _ -> bad() }
     }

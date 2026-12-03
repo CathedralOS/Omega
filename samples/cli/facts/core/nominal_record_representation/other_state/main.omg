@@ -28,7 +28,7 @@ machine consume(packet: string) -> u64 crashes? Trap {
 }
 machine main() crashes? Trap {
     transition true { true -> compute(string { before: 11, value: 9, after: 13 }), false -> bad() }
-    machine compute(packet: string) {
+    machine compute(packet: string) crashes? Trap {
         let result: u64 = consume(packet);
         transition result == 2 && size_of::<string>() == 24 && size_of::<@string>() == 8 { true -> done(), false -> bad() }
     }

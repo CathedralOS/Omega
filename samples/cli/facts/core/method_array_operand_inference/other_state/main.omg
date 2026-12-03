@@ -13,5 +13,5 @@ machine main() crashes? Trap {
         let observed: u8 = Bytes::last::<3u64>(@bytes);
         transition observed == 13 { true -> done(), _ -> bad() }
     }
-    machine done() {} machine bad() { crash Trap; }
+    machine done() {} machine bad() crashes Trap { crash Trap; }
 }

@@ -68,6 +68,7 @@ ArmMakeQuartet satisfies SelectedMakeQuartet {
 }
 
 machine probe() -> u64
+crashes? Trap
 ensures
     result == 0u64
 {

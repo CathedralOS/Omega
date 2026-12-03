@@ -30,7 +30,7 @@ machine exercise(raw: u64) -> u64 crashes? Trap {
         let relayed: u64 = forward(m);
         verify_masked(relayed)
     }
-    machine bad() -> u64 { crash Trap; }
+    machine bad() -> u64 crashes Trap { crash Trap; }
 }
 
 machine main() crashes? Trap {
