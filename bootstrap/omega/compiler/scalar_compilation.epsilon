@@ -30,10 +30,10 @@ data OmegaCheckedValueKind {
     case SignedComparison;
     case ProcessTerminal;
     case LowBits;
-    case SharedByteRange;
+    case SharedSliceRange;
     case QuotedBytes;
-    case SharedByteSubrange;
-    case SharedByteRead;
+    case SharedSliceSubrange;
+    case SharedSliceRead;
     case ExactSubtraction;
     case NullarySumComparison;
     case MatchExpr;
@@ -151,8 +151,8 @@ data OmegaScalarCompiler {
     terminal_calls: [i32; 16384];
     stdin_calls: [i32; 16384];
     stdout_calls: [i32; 16384];
-    byte_ranges: [OmegaByteRange; 16384];
-    byte_subranges: [OmegaByteSubrange; 16384];
+    slice_ranges: [OmegaSliceRange; 16384];
+    slice_subranges: [OmegaSliceSubrange; 16384];
     construction: OmegaConstructionDirectory;
     entry_unit: i32;
     exit_service: i32;
@@ -1861,34 +1861,34 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine borrow(row: OmegaExpressionSyntax) {
-        transition expected == omega_shared_byte_slice() {
+        transition omega_slice_element(expected) > 0 {
             true -> explicit_range(row)
             _ -> return self.check_borrow(source, state_index, before, expression, expected)
         }
     }
     machine explicit_range(row: OmegaExpressionSyntax) {
         transition row.payload1 == 0 {
-            true -> return self.check_byte_range(source, state_index, before, expression, row.payload0)
+            true -> return self.check_slice_range(source, state_index, before, expression, row.payload0, expected)
             _ -> unsupported(row.payload2)
         }
     }
     machine indexed() {
-        transition expected == omega_shared_byte_slice() {
-            true -> return self.check_byte_range(source, state_index, before, expression, expression)
+        transition omega_slice_element(expected) > 0 {
+            true -> return self.check_slice_range(source, state_index, before, expression, expression, expected)
             _ -> indexed_element()
         }
     }
     machine indexed_element() {
         let row: OmegaIndexedExpressionSyntax = self.parser.indexed_expressions[self.parser.expressions[expression].payload0];
-        let slot: i32 = self.byte_slice_parameter(source, state_index, before, row.base);
+        let slot: i32 = self.slice_parameter(source, state_index, before, row.base);
         transition slot >= 0 {
-            true -> byte_read(row, slot)
+            true -> slice_read(row, slot)
             _ -> fixed_element()
         }
     }
-    machine byte_read(row: OmegaIndexedExpressionSyntax, slot: i32) {
-        transition expected == 8 {
-            true -> return self.check_shared_byte_read(source, state_index, before, expression, row, slot)
+    machine slice_read(row: OmegaIndexedExpressionSyntax, slot: i32) {
+        transition expected == omega_slice_element(self.parameter_types[slot]) {
+            true -> return self.check_slice_read(source, state_index, before, expression, row, slot)
             _ -> rejected(row.start)
         }
     }
@@ -3275,7 +3275,7 @@ machine OmegaScalarCompiler::emit_value_load(@mutable self, cell: i32) -> i32 {
     }
     machine value() {
         transition ((self.cell_types[cell] >= 100000) && (self.cell_types[cell] < 400000)) ||
-            (self.cell_types[cell] == omega_shared_byte_slice()) {
+            (omega_slice_element(self.cell_types[cell]) > 0) {
             true -> return 1
             _ -> return self.tape.emit_rr(10, 0, 0)
         }
@@ -3326,9 +3326,9 @@ machine OmegaScalarCompiler::emit_value(@mutable self, expression: i32) -> i32 {
         OmegaCheckedValueKind::ProjectedRead -> member(self.value_payloads[expression])
         OmegaCheckedValueKind::ForwardedReference -> return self.emit_value_load(self.value_payloads[expression])
         OmegaCheckedValueKind::QuotedBytes -> return self.tape.emit_imm(0, self.value_payloads[expression], 0)
-        OmegaCheckedValueKind::SharedByteRange -> return self.emit_byte_range(expression)
-        OmegaCheckedValueKind::SharedByteSubrange -> return self.emit_byte_subrange(expression)
-        OmegaCheckedValueKind::SharedByteRead -> return self.emit_shared_byte_read(expression)
+        OmegaCheckedValueKind::SharedSliceRange -> return self.emit_slice_range(expression)
+        OmegaCheckedValueKind::SharedSliceSubrange -> return self.emit_slice_subrange(expression)
+        OmegaCheckedValueKind::SharedSliceRead -> return self.emit_slice_read(expression)
         OmegaCheckedValueKind::LowBits -> return self.emit_low_bits(expression)
         OmegaCheckedValueKind::ExactSubtraction -> word(self.parser.binary_expressions[self.value_payloads[expression]])
         OmegaCheckedValueKind::ExactWideArithmetic -> word(self.parser.binary_expressions[self.parser.expressions[expression].payload0])
@@ -3987,7 +3987,7 @@ machine OmegaScalarCompiler::check_signatures(@mutable self, source: @[u8], owne
             (self.type_copy(source, kind) == 1)) ||
             ((kind >= 400000) && (kind < 404096)) ||
             ((kind >= 500000) && (kind < 504096)) || (omega_array_reference_row(kind) >= 0) ||
-            (kind == omega_shared_byte_slice()) {
+            (omega_slice_element(kind) > 0) {
             true -> allocate_parameter(index, offset, slot, kind)
             _ -> unsupported(self.parser.machine_parameters[self.parameter_syntax_row(slot)].name.start)
         }
@@ -6308,8 +6308,8 @@ machine OmegaScalarCompiler::scalar_type(
         }
     }
     machine slice(row: OmegaTypeReferenceSyntax, target: OmegaTypeReferenceSyntax) {
-        transition (row.payload1 == 0) && (self.primitive_type(source, target.payload0) == 8) {
-            true -> return omega_shared_byte_slice()
+        transition row.payload1 == 0 {
+            true -> return omega_shared_scalar_slice(self.primitive_type(source, target.payload0))
             _ -> return 0
         }
     }
@@ -6338,10 +6338,18 @@ machine OmegaScalarCompiler::scalar_type(
 // Round the complete array up to a word so copies and zeroing can operate
 // on whole words without crossing into the next field or cell.
 machine OmegaScalarCompiler::array_element_stride(@mutable self, source: @[u8], kind: i32) -> i32 {
-    transition kind {
-        8 -> return 1
+    transition omega_plain_zero_scalar(kind) {
+        1 -> return omega_scalar_stride(kind)
         _ -> return self.type_size(source, kind)
     }
+}
+
+machine omega_scalar_stride(element: i32) -> i32 {
+    transition element == 8 { true -> return 1 _ -> return 8 }
+}
+
+machine omega_scalar_load_opcode(element: i32) -> i32 {
+    transition element == 8 { true -> return 8 _ -> return 10 }
 }
 
 // A field may contain a record declared later, including as an array's
@@ -6409,7 +6417,7 @@ machine OmegaScalarCompiler::type_size_inner(@mutable self, source: @[u8], kind:
         }
     }
     machine reference() {
-        transition kind == omega_shared_byte_slice() {
+        transition omega_slice_element(kind) > 0 {
             true -> return 16
             _ -> record_reference()
         }
@@ -7134,7 +7142,7 @@ machine OmegaScalarCompiler::check_place(
         }
     }
     machine mutable_reference(row: OmegaExpressionSyntax, kind: i32) {
-        transition kind == omega_shared_byte_slice() {
+        transition omega_slice_element(kind) > 0 {
             true -> slice(row)
             _ -> record_reference(row, kind)
         }
@@ -7598,7 +7606,7 @@ machine OmegaScalarCompiler::check_record_literal(
 // Copy one checked value: r0 is its scalar word or aggregate source address;
 // r1 is the already captured destination. No source expression is reevaluated.
 machine OmegaScalarCompiler::emit_store_at(@mutable self, kind: i32, size: i32) -> i32 {
-    transition ((kind >= 100000) && (kind < 400000)) || (kind == omega_shared_byte_slice()) {
+    transition ((kind >= 100000) && (kind < 400000)) || (omega_slice_element(kind) > 0) {
         true -> return self.emit_copy_words(size)
         _ -> scalar()
     }
@@ -7788,8 +7796,9 @@ machine OmegaScalarCompiler::index_result_type(
 ) -> i32 {
     let row: OmegaIndexedExpressionSyntax = self.parser.indexed_expressions[
         self.parser.expressions[expression].payload0];
-    transition self.byte_slice_parameter(source, state_index, before, row.base) >= 0 {
-        true -> return 8
+    let slot: i32 = self.slice_parameter(source, state_index, before, row.base);
+    transition slot >= 0 {
+        true -> return omega_slice_element(self.parameter_types[slot])
         _ -> collection(row.base)
     }
     machine collection(base: i32) {
@@ -7921,7 +7930,7 @@ machine OmegaScalarCompiler::check_index(
     self.index_plans[expression].owner_state = state_index;
     self.index_plans[expression].before = before;
     self.index_plans[expression].access = access;
-    transition (access == 1) && (self.byte_slice_parameter(source, state_index, before, row.base) >= 0) {
+    transition (access == 1) && (self.slice_parameter(source, state_index, before, row.base) >= 0) {
         true -> read_only(row)
         _ -> storage(row)
     }
@@ -8211,8 +8220,8 @@ machine OmegaScalarCompiler::check_forward_reference(
         transition row.payload1 == 0 { true -> subrange(row.payload0) _ -> unsupported() }
     }
     machine subrange(indexed: i32) {
-        transition expected == omega_shared_byte_slice() {
-            true -> return self.check_forward_byte_subrange(source, state_index, before, expression, indexed)
+        transition omega_slice_element(expected) > 0 {
+            true -> return self.check_forward_slice_subrange(source, state_index, before, expression, indexed, expected)
             _ -> unsupported()
         }
     }
@@ -8253,7 +8262,7 @@ machine OmegaScalarCompiler::check_forward_reference(
     machine place(slot: i32) {
         self.place_roots[expression] = slot;
         self.place_offsets[expression] = 0;
-        transition expected == omega_shared_byte_slice() {
+        transition omega_slice_element(expected) > 0 {
             true -> slice(slot)
             _ -> record(slot)
         }
@@ -8990,7 +8999,7 @@ machine OmegaScalarCompiler::prove_call_bounds(
         }
     }
     machine reference(index: i32, bound: OmegaEntryBound, argument: i32) {
-        transition self.parameter_types[bound.root] == omega_shared_byte_slice() {
+        transition omega_slice_element(self.parameter_types[bound.root]) > 0 {
             true -> slice(index, bound, argument)
             _ -> record(index, bound, argument)
         }
@@ -9004,7 +9013,7 @@ machine OmegaScalarCompiler::prove_call_bounds(
     machine length(index: i32, bound: OmegaEntryBound, argument: i32) {
         transition self.value_kinds[argument] {
             OmegaCheckedValueKind::QuotedBytes -> known(index, bound, self.parser.expressions[argument].payload2)
-            OmegaCheckedValueKind::SharedByteRange -> known(index, bound, self.byte_ranges[argument].length)
+            OmegaCheckedValueKind::SharedSliceRange -> known(index, bound, self.slice_ranges[argument].length)
             OmegaCheckedValueKind::ForwardedReference -> forward(index, bound, self.value_payloads[argument])
             _ -> unsupported()
         }

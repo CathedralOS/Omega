@@ -113,10 +113,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,394,534 bytes with SHA-256
-`d3a01a934063e72c977d8baa3ab3226f439954f2779bf0ac2adc5c8913e1a0e1`.
+The manifest materializes 1,397,555 bytes with SHA-256
+`f19b5f1c978cfc5a6f037ad827cb3e2ec0bbaffe936e4229017c8c6f34a69b82`.
 The manifest itself is 3,249 bytes, SHA-256
-`27093ca0d2945acb8ecaae02b35e7180232f51fd37bc2ffcb13779142ffffc20`;
+`7fe5166cae5932e03b0ed70472c68fbe1a666404657736508d21925d33f3b454`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -533,12 +533,12 @@ requirements can establish the relation on that exact pair. A true conjunction
 can supply either of its comparisons. With `index < bytes.length`, the plain
 `u64` successor `index + 1` cannot overflow and can reach the endpoint.
 Reading at that successor requires a further bound. A preserved strict pair
-`unit < limit` likewise establishes that `unit + 1` fits its unsigned carrier. Callers can borrow a whole packed byte array or a half-open subrange with literal endpoints,
+`unit < limit` likewise establishes that `unit + 1` fits its unsigned carrier. Callers can borrow a whole plain scalar array or a half-open subrange with literal endpoints,
 including an empty range. The descriptor carries the original address and
 the live length in two words. The caller retains the shared loan through
 argument evaluation. The storage test forwards the final two bytes of the
 construction input and reads the last byte through a nested call.
-[Shared byte slices](shared_byte_slices.epsilon)
+[Shared slice checking](checking/shared_slices.epsilon) · [Alpha slice emission](alpha/shared_slices.epsilon)
 
 A shared incoming slice can also be narrowed with pure, checked `u64`
 endpoints. The compiler proves `start <= end <= source.length` for that exact
@@ -547,6 +547,14 @@ empty views at the end without authorizing a read. The emitted descriptor
 retains the same backing, evaluates start before end exactly once, and stages
 before any callee parameter is overwritten. Nested transfers may narrow an
 incoming shared loan but cannot introduce local array backing.
+
+A shared slice retains its exact element type when forwarded. The descriptor
+counts elements. Fixed ranges, narrowed views and reads use the same stride as
+their backing arrays. Byte arrays use packed bytes, while the other supported
+plain scalars occupy one Alpha word per element. A string literal supplies
+`@[u8]`. The production level-parameter lookup takes `@[u16]`, compares an
+immutable local index with that slice's length, and returns the original
+16-bit handle. [Typed slice tests](../../../tests/bootstrap/independent/typed_slices.py)
 
 Mutable slices, effectful or inclusive range endpoints, other domains and
 structural equivalence of separately spelled array value types remain outside
