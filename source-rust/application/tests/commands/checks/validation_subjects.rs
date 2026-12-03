@@ -161,25 +161,40 @@ fn an_entryless_subject_checks_its_unimported_module_in_any_filename() {
     );
 }
 
-/// A local root's subject is its captured inventory. A sample family keeps
-/// separate projects, each with its own `build.omg`, in subdirectories of the
-/// root application; the caller names the root's own files with
-/// `--build-input` (scoped_execution.md, "Snapshot and staging protocol"), so
-/// a nested project's invalid twin is not one of the root's modules. Without
-/// that list the whole directory is the package and the twin is checked.
+/// A local root's subject is its captured inventory. Unregistered standalone
+/// nested packages (subdirectories with their own `build.omg` declaring a free
+/// `build` machine) are excluded from Product subject discovery automatically,
+/// while ordinary subdirectories belong to the package unless the caller names
+/// the root's own files with `--build-input` (scoped_execution.md, "Snapshot
+/// and staging protocol").
 #[test]
 fn an_explicit_inventory_leaves_a_nested_project_out_of_the_subject() {
     let root = Project::valid().write("inventory_nested_project");
     project::write(
         &root,
         &[
-            ("invalid_place/build.omg", APP_BUILD),
+            ("nested_project/build.omg", APP_BUILD),
             (
-                "invalid_place/main.omg",
+                "nested_project/main.omg",
                 "public machine main() { let value: u64 = bump(3u64); }\n\
-                 machine bump(count: u64) -> u64 { count + 1u64 }\n",
+                 public machine bump(count: u64) -> u64 { count + 1u64 }\n",
             ),
         ],
+    );
+    let with_nested_package = check(&root);
+    assert!(
+        with_nested_package.success,
+        "a standalone nested package is excluded from the root's subject: {}",
+        with_nested_package.stderr
+    );
+
+    project::write(
+        &root,
+        &[(
+            "invalid_place/main.omg",
+            "public machine main() { let value: u64 = bump(3u64); }\n\
+             public machine bump(count: u64) -> u64 { count + 1u64 }\n",
+        )],
     );
     let inventory = project::omega(
         &root,
@@ -523,11 +538,12 @@ machine build(plan: @mutable BuildPlan) {
 fn generated_unused_declarations_are_checked_only_for_selected_subjects() {
     let generator_build = r#"use {omega}/build/filesystem.omg as fs;
 machine build(plan: @mutable BuildPlan) blocks? {
-    _ = blocks? |fs|::write_all("api.omg", "public machine count(value: u64) -> u64 { value }\n");
-    _ = blocks? |fs|::write_all("generated.omg", "public machine unused_generated(count: u64) -> u64 { count + 1u64 }\n");
-    _ = blocks? |fs|::write_all("next.omg", "machine build(plan: @mutable BuildPlan) { plan.product = BuildProduct::Package { name: \"acceptance_vendor\" }; }\n");
+    _ = blocks? |fs|::create_dir("out");
+    _ = blocks? |fs|::write_all("out/api.omg", "public machine count(value: u64) -> u64 { value }\n");
+    _ = blocks? |fs|::write_all("out/generated.omg", "public machine unused_generated(count: u64) -> u64 { count + 1u64 }\n");
+    _ = blocks? |fs|::write_all("out/next.omg", "machine build(plan: @mutable BuildPlan) { plan.product = BuildProduct::Package { name: \"acceptance_vendor\" }; }\n");
 
-    let directory: BuildPath = Build::output_path(plan, "");
+    let directory: BuildPath = Build::output_path(plan, "out");
     plan.package_root = BuildPackageRoot::Directory { path: directory };
     plan.product = BuildProduct::InterpretedBuild { entry: "next.omg" };
 }
