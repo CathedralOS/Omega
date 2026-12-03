@@ -30,6 +30,7 @@ pub enum SelectionProtocolOperation {
     Exclude,
     DescribeParameter,
     DescribeField,
+    DescribeCase,
     DescribeService,
     EnableUnsafe,
 }
@@ -48,6 +49,7 @@ impl SelectionProtocolOperation {
             Self::ExportNative => "export_native",
             Self::DescribeParameter => "describe_parameter",
             Self::DescribeField => "describe_field",
+            Self::DescribeCase => "describe_case",
             Self::DescribeService => "describe_service",
             Self::EnableUnsafe => "enable_unsafe",
             Self::Select => "select",

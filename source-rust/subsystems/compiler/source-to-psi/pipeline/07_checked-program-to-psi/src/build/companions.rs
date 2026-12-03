@@ -146,11 +146,19 @@ pub(crate) fn produce(
                             "a Build selection changed its exact protocol requirement",
                         ));
                     }
-                    if matches!(
-                        selection.operation,
-                        SelectionProtocolOperation::DescribeParameter
-                            | SelectionProtocolOperation::DescribeField
-                    ) {
+                    let query = match selection.operation {
+                        SelectionProtocolOperation::DescribeParameter => {
+                            Some(TerminalBuildQueryOperation::Parameter)
+                        }
+                        SelectionProtocolOperation::DescribeField => {
+                            Some(TerminalBuildQueryOperation::Field)
+                        }
+                        SelectionProtocolOperation::DescribeCase => {
+                            Some(TerminalBuildQueryOperation::Case)
+                        }
+                        _ => None,
+                    };
+                    if let Some(action) = query {
                         let BuildSelectionRequest::Declaration(request) = &selection.request else {
                             return Err(refused("a declaration query lost its selected operand"));
                         };
@@ -181,11 +189,7 @@ pub(crate) fn produce(
                             collect_shape(module, result.structural_type, &mut shapes)?;
                         companions.queries.push(TerminalBuildQueryCall {
                             site,
-                            action: if operation == SelectionProtocolOperation::DescribeParameter {
-                                TerminalBuildQueryOperation::Parameter
-                            } else {
-                                TerminalBuildQueryOperation::Field
-                            },
+                            action,
                             occurrence: request.source_span,
                             request: Some(Arc::clone(request)),
                             selecting_machine: Some(authored_span(
@@ -536,7 +540,7 @@ fn protocol_action(
     use SelectionProtocolOperation as Protocol;
     use TerminalBuildBindingOperation as Action;
     Ok(match operation {
-        Protocol::DescribeParameter | Protocol::DescribeField => {
+        Protocol::DescribeParameter | Protocol::DescribeField | Protocol::DescribeCase => {
             return Err(refused("a description query cannot mutate Build bindings"));
         }
         Protocol::AwaitProvider => Action::AwaitProvider,

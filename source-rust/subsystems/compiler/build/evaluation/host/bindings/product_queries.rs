@@ -37,6 +37,7 @@ pub enum BuildProductDescription {
     Provider(DescribedProductProvider),
     Parameter(semantic_vocabulary::ParameterDescription),
     Field(semantic_vocabulary::FieldInfoDescription),
+    Case(semantic_vocabulary::CaseInfoDescription),
 }
 
 pub(super) struct PendingQuery {
@@ -125,6 +126,9 @@ impl TerminalBuildBindingHost {
             ) | (
                 TerminalBuildQueryOperation::Field,
                 BuildProductDescription::Field(_)
+            ) | (
+                TerminalBuildQueryOperation::Case,
+                BuildProductDescription::Case(_)
             )
         );
         if !role_matches {
@@ -142,6 +146,14 @@ impl TerminalBuildBindingHost {
                 value.parameter_identity.len(),
                 value.qualified_type.len(),
                 value.source_revision.len(),
+            ]
+            .into_iter()
+            .try_fold(0usize, usize::checked_add),
+            BuildProductDescription::Case(value) => [
+                value.member_identity.len(),
+                value.owner_identity.len(),
+                value.owner_application.len(),
+                value.name.len(),
             ]
             .into_iter()
             .try_fold(0usize, usize::checked_add),
@@ -262,10 +274,7 @@ impl TerminalBuildBindingHost {
         let description = pending
             .answer
             .ok_or_else(|| refuse("Product query has no admitted answer"))?;
-        if matches!(
-            call.action,
-            TerminalBuildQueryOperation::Parameter | TerminalBuildQueryOperation::Field
-        ) {
+        if call.action.declaration_operation().is_some() {
             return description_contents(call, result.structural_type, description);
         }
         let identity = crate::host::descending_host_marker_identity(
@@ -301,10 +310,7 @@ impl TerminalBuildBindingHost {
         else {
             return Err(refuse("not a Product query effect"));
         };
-        if matches!(
-            call.action,
-            TerminalBuildQueryOperation::Parameter | TerminalBuildQueryOperation::Field
-        ) {
+        if let Some(expected) = call.action.declaration_operation() {
             let selected = call
                 .request
                 .as_ref()
@@ -312,11 +318,6 @@ impl TerminalBuildBindingHost {
             selected
                 .validate_shape()
                 .map_err(TerminalEffectRejection::new)?;
-            let expected = if call.action == TerminalBuildQueryOperation::Parameter {
-                source_compiler::representations::declaration_selection::BuildOperation::ParameterDescription
-            } else {
-                source_compiler::representations::declaration_selection::BuildOperation::FieldDescription
-            };
             if selected.operation != expected
                 || call.selecting_machine.is_none()
                 || call.result_shape.is_none()
@@ -354,7 +355,9 @@ impl TerminalBuildBindingHost {
         let arity = match call.action {
             TerminalBuildQueryOperation::Entry => 3,
             TerminalBuildQueryOperation::Schema | TerminalBuildQueryOperation::Provider => 2,
-            TerminalBuildQueryOperation::Parameter | TerminalBuildQueryOperation::Field => {
+            TerminalBuildQueryOperation::Parameter
+            | TerminalBuildQueryOperation::Field
+            | TerminalBuildQueryOperation::Case => {
                 unreachable!("designated queries returned above")
             }
             TerminalBuildQueryOperation::SchemaPath | TerminalBuildQueryOperation::ProviderPath => {
@@ -476,6 +479,15 @@ fn description_contents(
             ("qualified_type", bytes(value.qualified_type)),
             ("declaration_position", word(value.declaration_position)),
             ("source_revision", bytes(value.source_revision)),
+        ],
+        BuildProductDescription::Case(value) => vec![
+            ("member_identity", bytes(value.member_identity)),
+            ("owner_identity", bytes(value.owner_identity)),
+            ("owner_application", bytes(value.owner_application)),
+            ("name", bytes(value.name)),
+            ("declaration_position", word(value.declaration_position)),
+            ("has_stable_number", boolean(value.has_stable_number)),
+            ("stable_number", word(value.stable_number)),
         ],
         BuildProductDescription::Field(value) => vec![
             ("member_identity", bytes(value.member_identity)),

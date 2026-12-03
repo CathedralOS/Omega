@@ -357,4 +357,35 @@ impl ProductDeclarations {
             path_text(path, "field")?,
         )
     }
+
+    pub fn describe_case(
+        &self,
+        occurrence: SourceSpan,
+        selecting: SourceSpan,
+        path: &[u8],
+    ) -> Result<semantic_vocabulary::CaseInfoDescription, String> {
+        let program = self.typed.as_ref();
+        let declarations = crate::source_state::product_operand::product_candidates(
+            program,
+            crate::declaration_selection::ProductOperandRole::Case,
+        );
+        let selected = select_declaration(
+            program,
+            occurrence,
+            path,
+            "case",
+            "names no case in",
+            "is not a case visible from",
+            declarations.into_iter(),
+        )?;
+        let author = crate::source_state::product_operand::ProductRequestAuthors::new(program)
+            .resolve(selecting)?;
+        crate::source_state::reflection::construction::product_case_description_identity(
+            program,
+            selected,
+            author,
+            occurrence,
+            path_text(path, "case")?,
+        )
+    }
 }
