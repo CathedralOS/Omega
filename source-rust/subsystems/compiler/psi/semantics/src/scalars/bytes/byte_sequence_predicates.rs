@@ -638,8 +638,8 @@ fn concatenation_operand_predicates(
 
 fn may_change_owned_source(operation: &Operation, source: PlaceId) -> bool {
     match &operation.kind {
-        OperationKind::ByteSequenceWrite { destination, .. }
-        | OperationKind::ByteSequenceStore { destination, .. }
+        OperationKind::ByteSequenceWrite { destination, .. } => destination.place == source,
+        OperationKind::ByteSequenceStore { destination, .. }
         | OperationKind::WriteOnlyPrimitiveStore { destination, .. }
         | OperationKind::StructuralByteSequenceFieldStore { destination, .. }
         | OperationKind::StructuralByteSequenceFieldByteStore { destination, .. }

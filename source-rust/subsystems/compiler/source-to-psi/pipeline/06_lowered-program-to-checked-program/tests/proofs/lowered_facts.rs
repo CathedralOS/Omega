@@ -273,7 +273,8 @@ fn a_byte_read_keeps_its_own_measurement_when_the_other_length_is_equal() {
     let OperationKind::ByteSequenceRead { source, length, .. } = &read.kind else {
         unreachable!()
     };
-    assert_eq!(*source, left);
+    assert_eq!(source.place, left);
+    assert!(source.path.is_empty());
     let measure = machine
         .operations()
         .find(|op| {

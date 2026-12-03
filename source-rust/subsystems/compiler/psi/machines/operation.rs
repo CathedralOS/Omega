@@ -339,13 +339,13 @@ pub enum OperationKind {
         source: StructuralArgument,
     },
     ByteSequenceRead {
-        source: PlaceId,
+        source: StructuralArgument,
         index: ValueId,
         length: ValueId,
         obligation: ObligationId,
     },
     ByteSequenceWrite {
-        destination: PlaceId,
+        destination: StructuralArgument,
         index: ValueId,
         value: ValueId,
         length: ValueId,

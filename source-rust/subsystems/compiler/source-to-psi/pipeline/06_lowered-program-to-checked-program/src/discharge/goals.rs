@@ -418,6 +418,48 @@ pub(crate) fn decide_identity<T>(
     }
 }
 
+pub(crate) fn is_non_integer_declaration_identity(clause: &ClauseIdentity) -> bool {
+    !clause.is_float_meaning() && clause.integer_subjects().is_none()
+}
+
+pub(crate) fn contains_non_integer_declaration_identity(proposition: &Proposition) -> bool {
+    match proposition {
+        Proposition::DeclarationIdentity(clause) => is_non_integer_declaration_identity(clause),
+        Proposition::Conjunction(parts) => {
+            parts.iter().any(contains_non_integer_declaration_identity)
+        }
+        _ => false,
+    }
+}
+
+pub(crate) fn split_mixed_identity_conjunction(
+    proposition: &Proposition,
+) -> (Vec<&ClauseIdentity>, Vec<Proposition>) {
+    fn collect<'a>(
+        proposition: &'a Proposition,
+        identities: &mut Vec<&'a ClauseIdentity>,
+        others: &mut Vec<Proposition>,
+    ) {
+        match proposition {
+            Proposition::Conjunction(parts) => {
+                for part in parts {
+                    collect(part, identities, others);
+                }
+            }
+            Proposition::DeclarationIdentity(clause)
+                if is_non_integer_declaration_identity(clause) =>
+            {
+                identities.push(clause);
+            }
+            other => others.push(other.clone()),
+        }
+    }
+    let mut identities = Vec::new();
+    let mut others = Vec::new();
+    collect(proposition, &mut identities, &mut others);
+    (identities, others)
+}
+
 pub(crate) struct VerifiedArrivalEvidence {
     used_assumptions: Vec<Proposition>,
     used_axioms: Vec<Proposition>,

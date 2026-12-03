@@ -237,7 +237,7 @@ impl TerminalExecution<'_> {
         &mut self,
         operation: &terminal_psi::Operation,
     ) -> Result<OperationFlow, TerminalInterpretError> {
-        dispatched_operation!(operation => ByteSequenceRead { source, index, length, .. });
+        dispatched_operation!(operation => ByteSequenceRead { ref source, index, length, .. });
         let result = operation.result.expect_scalar();
         let byte_type = IntegerType::new(IntegerSign::Unsigned, 8).expect("u8 is valid");
         let count_type = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is valid");

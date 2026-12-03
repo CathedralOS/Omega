@@ -948,7 +948,8 @@ pub enum LegalizedScalarInstructionKind {
         accepted_fact: optimization_core::AcceptedObligationFactIdentity,
     },
     ByteSequenceWrite {
-        destination: semantic_vocabulary::PlaceId,
+        destination: terminal_psi::StructuralArgument,
+        indices: Vec<LegalizedRuntimeIndexOperand>,
         index: ValueId,
         value: ValueId,
         length: ValueId,
@@ -956,7 +957,8 @@ pub enum LegalizedScalarInstructionKind {
         accepted_fact: optimization_core::AcceptedObligationFactIdentity,
     },
     ByteSequenceRead {
-        source: semantic_vocabulary::PlaceId,
+        source: terminal_psi::StructuralArgument,
+        indices: Vec<LegalizedRuntimeIndexOperand>,
         index: ValueId,
         length: ValueId,
         obligation: semantic_vocabulary::ObligationId,

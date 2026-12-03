@@ -39,6 +39,12 @@ pub(super) enum Observation {
         Vec<Segment>,
         semantic_vocabulary::ByteSequencePredicate,
     ),
+    Case(
+        Version,
+        usize,
+        Vec<Segment>,
+        semantic_vocabulary::StructuralCaseId,
+    ),
     Computed(ScalarTerm),
 }
 
@@ -94,6 +100,7 @@ pub(super) struct Scope<'a, 'activity> {
     pub(super) subject_root: Option<(PlaceId, usize)>,
     pub(super) subject_prefix: Vec<Segment>,
     pub(super) completion: bool,
+    pub(super) connective_premises: bool,
     pub(super) facts: Facts,
     pub(super) activity: &'activity mut crate::ProofSearchActivity,
 }
@@ -126,6 +133,7 @@ impl<'a, 'activity> Scope<'a, 'activity> {
             subject_root: None,
             subject_prefix: Vec::new(),
             completion: false,
+            connective_premises: true,
             facts: Facts::default(),
             activity,
         }
@@ -153,6 +161,7 @@ impl<'a, 'activity> Scope<'a, 'activity> {
             subject_root: None,
             subject_prefix: Vec::new(),
             completion: false,
+            connective_premises: true,
             facts: Facts::default(),
             activity,
         }

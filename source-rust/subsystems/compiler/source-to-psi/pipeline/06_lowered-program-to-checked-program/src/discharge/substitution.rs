@@ -54,6 +54,7 @@ pub(crate) fn published(
                 Discharged::Certificate(_)
                 | Discharged::Identity(_)
                 | Discharged::Identities(_)
+                | Discharged::MixedConjunction { .. }
                 | Discharged::Law(_)
                 | Discharged::ConservedContent(_),
             ))) => exits.push(obligation),

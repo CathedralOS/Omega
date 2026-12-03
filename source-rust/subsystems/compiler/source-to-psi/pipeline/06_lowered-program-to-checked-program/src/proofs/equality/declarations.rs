@@ -689,6 +689,26 @@ impl<'a> Declarations<'a> {
                 let ty = self.carrier(written)?;
                 return self.entry(Named::BorrowedPlace(root, path.to_vec()), ty);
             }
+            // A path passing through a sum case, referent, or non-product enclosing
+            // carrier cannot be projected out of a product tuple for `enclosing`.
+            // Reconstruct the projected value directly at its written carrier.
+            let pure_record_projection = path
+                .iter()
+                .all(|segment| matches!(segment, CanonicalStructuralPathSegment::Field(_)))
+                && self
+                    .product(FieldCarrier::Clause(ClauseCarrier::Structural(enclosing)))?
+                    .is_some();
+            if binders.is_empty() && !pure_record_projection {
+                let ty = self.carrier(written)?;
+                if (self.product(FieldCarrier::Clause(written))?.is_some()
+                    || matches!(written, ClauseCarrier::Structural(sum) if self.sums.iter().any(|known| known.record == sum)))
+                    && let Some(contents) =
+                        self.contents_of(root, &mut path.to_vec(), FieldCarrier::Clause(written))?
+                {
+                    return Ok(contents);
+                }
+                return self.entry(Named::Field(root, path.to_vec()), ty);
+            }
             ClauseCarrier::Structural(enclosing)
         };
         let ty = self.carrier(carrier)?;

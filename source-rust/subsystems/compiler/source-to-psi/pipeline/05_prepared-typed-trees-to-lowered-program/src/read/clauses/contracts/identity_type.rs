@@ -140,9 +140,8 @@ impl Program<'_> {
                     let arguments = typed
                         .type_reference_table
                         .type_reference_handles(*arguments);
-                    if !lifetime_arguments.is_empty()
-                        || !definition.lifetime_parameters.is_empty()
-                        || arguments.is_empty()
+                    if lifetime_arguments.len() != definition.lifetime_parameters.len()
+                        || (lifetime_arguments.is_empty() && arguments.is_empty())
                         || parameters.len() != arguments.len()
                         || parameters
                             .iter()

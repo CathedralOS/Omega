@@ -434,31 +434,55 @@ pub(crate) fn lower(
     else {
         return Err(LoweringError::unsupported_control_flow(function.machine));
     };
-    if !live
-        .lengths
-        .get(length)
-        .is_some_and(|observed| observed.place == *destination && observed.path.is_empty())
-        || !(prepared.parameter(*destination).is_some()
-            || live.block_views.contains(*destination)
-            || live.views.contains_key(destination)
-            || live.structural_homes.contains_key(destination)
-            || bounded_owner_storage(function, structural_types, live, *destination))
+    let values =
+        super::observations::scalar_values(live, &prepared.scalar_parameters, structural_types)?;
+    if !crate::target_lowering::scalar::descriptor_operands::observes_count(
+        function,
+        &values,
+        *length,
+        destination,
+        true,
+    ) || !(function.arrival_parameter(destination.place).is_some()
+        || live.block_views.contains(destination.place)
+        || live.views.contains_key(&destination.place)
+        || live.structural_homes.contains_key(&destination.place)
+        || bounded_owner_storage(function, structural_types, live, destination.place))
     {
         return Err(LoweringError::unsupported_control_flow(function.machine));
     }
-    let values =
-        super::observations::scalar_values(live, &prepared.scalar_parameters, structural_types)?;
-    let (view, access) = crate::target_lowering::scalar::byte_views::resolve_byte_view(
-        function,
-        structural_types,
-        &prepared.parameters,
-        live.element_view_backings(),
-        &values,
-        &live.lengths,
-        *destination,
-        &mut Vec::new(),
-    )?;
-    if !matches!(access, terminal_psi::mutating_access_pair_pattern!()) {
+    let (selected, indices) =
+        crate::target_lowering::scalar::descriptor_operands::descriptor_projection(
+            function,
+            structural_types,
+            live.element_view_backings(),
+            destination,
+        )?;
+    let Some(terminal_psi::StructuralTypeDeclaration {
+        shape: terminal_psi::StructuralTypeShape::ByteSequence(carrier),
+        ..
+    }) = structural_types.get(selected).copied()
+    else {
+        return Err(LoweringError::unsupported_control_flow(function.machine));
+    };
+    let writable = matches!(
+        destination.access,
+        terminal_psi::mutating_access_pair_pattern!()
+    ) && match carrier {
+        terminal_psi::ByteSequenceCarrier::BorrowedView {
+            access: Some(terminal_psi::StructuralAccess::MutableBorrow),
+        }
+        | terminal_psi::ByteSequenceCarrier::BoundedView {
+            access: Some(terminal_psi::StructuralAccess::MutableBorrow),
+            ..
+        }
+        | terminal_psi::ByteSequenceCarrier::BoundedOwned { .. } => true,
+        terminal_psi::ByteSequenceCarrier::BorrowedView { access: None }
+        | terminal_psi::ByteSequenceCarrier::BoundedView { access: None, .. } => {
+            destination.path.is_empty()
+        }
+        _ => false,
+    };
+    if !writable {
         return Err(LoweringError::unsupported_control_flow(function.machine));
     }
     let index_value = *live
@@ -482,8 +506,8 @@ pub(crate) fn lower(
     }
     operations.push(TargetUnitOperation::ByteSequenceWrite {
         psi_operation: *psi_operation,
-        destination: *destination,
-        view,
+        destination: destination.clone(),
+        indices,
         index: index_value.into_target_source(*index),
         value: byte_value.into_target_source(*value),
         length: *length,

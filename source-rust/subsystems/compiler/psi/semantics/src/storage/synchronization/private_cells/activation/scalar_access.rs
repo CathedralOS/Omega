@@ -46,14 +46,21 @@ pub(super) fn resolve(
             ..
         } => Access::Write(place(*destination, path, Some(*field)), *value),
         ByteSequenceRead { source, index, .. } => {
-            Access::Read(element(place(*source, &[], None), index, &[]))
+            Access::Read(element(place(source.place, &source.path, None), index, &[]))
         }
         ByteSequenceWrite {
             destination,
             index,
             value,
             ..
-        } => Access::Write(element(place(*destination, &[], None), index, &[]), *value),
+        } => Access::Write(
+            element(
+                place(destination.place, &destination.path, None),
+                index,
+                &[],
+            ),
+            *value,
+        ),
         ElementViewRead {
             source,
             index,

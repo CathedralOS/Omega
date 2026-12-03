@@ -1013,8 +1013,13 @@ pub(super) fn collect_places(operation: &AbstractOperation, places: &mut BTreeSe
             places.insert(result.place);
             places.insert(source.place);
         }
-        O::ElementViewLength { source, .. } | O::ByteSequenceLength { source, .. } => {
+        O::ElementViewLength { source, .. }
+        | O::ByteSequenceLength { source, .. }
+        | O::ByteSequenceRead { source, .. } => {
             places.insert(source.place);
+        }
+        O::ByteSequenceWrite { destination, .. } => {
+            places.insert(destination.place);
         }
         O::DecomposeStructuralValue {
             subject: source, ..
@@ -1041,8 +1046,10 @@ pub(super) fn collect_places(operation: &AbstractOperation, places: &mut BTreeSe
             places.insert(*source);
         }
         abstract_operations::primitive_storage_observation_pattern!(source, ..)
-        | O::ByteSequenceRead { source, .. }
-        | abstract_operations::byte_sequence_write_pair_pattern!(destination: source, ..)
+        | O::StructuralByteSequenceFieldByteStore {
+            destination: source,
+            ..
+        }
         | abstract_operations::byte_len_or_field_read_pattern!(source, ..)
         | O::StructuralScalarFieldRead { source, .. }
         | O::ReturnStructural { source, .. } => {
