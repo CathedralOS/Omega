@@ -818,16 +818,29 @@ impl Replay<'_> {
             return Some(targets);
         }
         let Some(DescriptorContentsStep::Element { element, .. }) = steps.get(prefix_length) else {
-            return Some(BTreeSet::from([DescriptorPayloadTarget::Storage {
-                location: match account {
-                    Some(_) => selected.clone(),
-                    None => self.canonical_storage_with_depth(machine, state, &selected, depth)?,
-                },
-                completed: depth
-                    .captured
-                    .get()
-                    .or_else(|| self.location_capture(machine, &selected, depth)),
-            }]));
+            if account.is_some() {
+                return Some(BTreeSet::from([DescriptorPayloadTarget::Storage {
+                    location: selected.clone(),
+                    completed: depth
+                        .captured
+                        .get()
+                        .or_else(|| self.location_capture(machine, &selected, depth)),
+                }]));
+            }
+            let resolution = self.resolve_storage_with_depth(machine, state, &selected, depth)?;
+            if let Some(location) = resolution.local_coordinate() {
+                return Some(BTreeSet::from([DescriptorPayloadTarget::Storage {
+                    location: location.clone(),
+                    completed: depth
+                        .captured
+                        .get()
+                        .or_else(|| self.location_capture(machine, &selected, depth)),
+                }]));
+            }
+            let origins = self
+                .checked_storage_family(machine, state, resolution)
+                .ok()?;
+            return self.storage_family_targets(machine, state, &origins, depth);
         };
         let selected = match account {
             Some(_) => selected,
@@ -1338,6 +1351,122 @@ impl Replay<'_> {
         )
     }
 
+    /// Resolve validated captured-storage origins (from a `Projected` or
+    /// `Alternatives` `StorageResolution`) into canonical payload targets so
+    /// writes through borrowed element or family addresses update both local
+    /// aliased slots and caller `state.contents` stored effects.
+    pub(crate) fn storage_family_targets(
+        &self,
+        machine: &DescriptorMachine,
+        state: &State,
+        origins: &[DescriptorCallOrigin],
+        depth: &DescriptorReadDepth<'_>,
+    ) -> Option<BTreeSet<DescriptorPayloadTarget>> {
+        let _read = depth.enter()?;
+        let mut targets = BTreeSet::new();
+        for origin in origins {
+            let DescriptorCallOrigin::Argument { source, projection } = origin else {
+                return None;
+            };
+            if projection.indirect
+                || projection.is_native_enclosing_storage()
+                || projection.is_within_region_enclosing_storage()
+                || projection.is_resident_extent_view()
+            {
+                return None;
+            }
+            let raw_path = match projection
+                .validate_captured_storage_address(|at| machine.flow.contains_key(&at))
+            {
+                Ok(Some(path)) => path,
+                Ok(None) => {
+                    let (path, window_depth) = projection.captured_window_carrier_path()?;
+                    if !matches!(
+                        path.get(window_depth),
+                        Some(StructuralPathSegment::RuntimeIndex { .. })
+                    ) {
+                        return None;
+                    }
+                    path
+                }
+                Err(_) => return None,
+            };
+            // Collapse fixed-range subslice steps preceding an index step:
+            // `arr[start..end][runtime]` lies within `arr[*]`, and
+            // `arr[start..end][fixed]` is `arr[start + fixed]`.
+            let mut clean_path = Vec::with_capacity(raw_path.len());
+            let mut active_range: Option<(u64, u64)> = None;
+            for segment in raw_path {
+                match segment {
+                    StructuralPathSegment::FixedRange { start, end } if start <= end => {
+                        active_range = Some(match active_range {
+                            Some((outer_start, outer_end)) => {
+                                if end > outer_end.checked_sub(outer_start)? {
+                                    return None;
+                                }
+                                (
+                                    outer_start.checked_add(start)?,
+                                    outer_start.checked_add(end)?,
+                                )
+                            }
+                            None => (start, end),
+                        });
+                    }
+                    StructuralPathSegment::FixedRange { .. } => return None,
+                    StructuralPathSegment::RuntimeIndex { .. } => {
+                        active_range = None;
+                        clean_path.push(segment);
+                    }
+                    StructuralPathSegment::FixedIndex(offset) => {
+                        if let Some((start, end)) = active_range.take() {
+                            let translated = start.checked_add(offset)?;
+                            if translated >= end {
+                                return None;
+                            }
+                            clean_path.push(StructuralPathSegment::FixedIndex(translated));
+                        } else {
+                            clean_path.push(StructuralPathSegment::FixedIndex(offset));
+                        }
+                    }
+                    other => {
+                        if active_range.is_some() {
+                            return None;
+                        }
+                        clean_path.push(other);
+                    }
+                }
+            }
+            if active_range.is_some() {
+                return None;
+            }
+            let root_type = *machine.place_types.get(source)?;
+            let query =
+                crate::descriptors::descriptor_results::contents::descriptor_contents_query_indexed(
+                    &self.type_index,
+                    *source,
+                    root_type,
+                    &clean_path,
+                    None,
+                )?;
+            let origin_targets = self.contents_targets_with_depth(machine, state, &query, depth)?;
+            if origin_targets.is_empty()
+                || origin_targets.iter().any(|target| {
+                    matches!(
+                        target,
+                        DescriptorPayloadTarget::Storage {
+                            completed: Some(_),
+                            ..
+                        }
+                    )
+                })
+            {
+                return None;
+            }
+            targets.extend(origin_targets);
+        }
+        (!targets.is_empty()).then_some(targets)
+    }
+
     pub(crate) fn contents_replacements_with_depth(
         &self,
         machine: &DescriptorMachine,
@@ -1348,6 +1477,18 @@ impl Replay<'_> {
         reads: &DescriptorReadDepth<'_>,
     ) -> Option<()> {
         let targets = self.contents_targets_with_depth(machine, before, query, reads)?;
+        self.apply_target_replacements(machine, before, &targets, incoming, replacements, reads)
+    }
+
+    pub(crate) fn apply_target_replacements(
+        &self,
+        machine: &DescriptorMachine,
+        before: &State,
+        targets: &BTreeSet<DescriptorPayloadTarget>,
+        incoming: Value,
+        replacements: &mut BTreeMap<DescriptorPayloadTarget, Value>,
+        reads: &DescriptorReadDepth<'_>,
+    ) -> Option<()> {
         if targets.iter().any(|target| {
             matches!(
                 target,
@@ -1371,7 +1512,7 @@ impl Replay<'_> {
             let value = if strong {
                 incoming.clone()
             } else {
-                let previous = match &target {
+                let previous = match target {
                     DescriptorPayloadTarget::Storage {
                         location,
                         completed: None,
@@ -1389,9 +1530,9 @@ impl Replay<'_> {
                     _ => None,
                 }
             };
-            match replacements.get_mut(&target) {
+            match replacements.get_mut(target) {
                 None => {
-                    replacements.insert(target, value);
+                    replacements.insert(target.clone(), value);
                 }
                 Some(existing) => match (existing.as_mut(), value) {
                     (Some(existing), Some(value)) => existing.extend(value),

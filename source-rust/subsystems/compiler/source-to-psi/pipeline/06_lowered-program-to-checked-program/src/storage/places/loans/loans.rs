@@ -638,7 +638,13 @@ impl<'a> super::Storage<'a> {
         let active_loans = ActiveLoanIndex::build(&formed, tables.obligations.len());
         self.parents(references, module, &mut formed, &active_loans)?;
         self.successor_borrows(references, &formed, &active_loans)?;
-        self.reference_completions(references, module, &formed, flow.as_ref())?;
+        self.reference_completions(
+            references,
+            module,
+            &formed,
+            active_loans.by_obligation(),
+            flow.as_ref(),
+        )?;
         let escaped_callables =
             self.retain_projected_callables(module, &mut formed, &active_loans)?;
         self.retain_ancestors(&mut formed)?;

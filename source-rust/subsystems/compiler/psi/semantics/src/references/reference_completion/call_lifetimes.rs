@@ -351,6 +351,307 @@ pub fn reference_call_lifetimes_indexed(
     reference_call_lifetimes_with_index(module, caller, operation, analysis, Some(index))
 }
 
+/// Whether `parameter` gives a callee writable storage that can hold a
+/// reference or view descriptor (excluding bare byte views and slices of
+/// plain non-borrowing elements).
+fn parameter_accepts_stored_references(
+    module: &terminal_psi::TerminalModule,
+    parameter: &terminal_psi::StructuralParameterDeclaration,
+) -> bool {
+    let mutable_root = matches!(
+        parameter.access,
+        terminal_psi::exclusive_borrow_pair_pattern!()
+    );
+    let Some(decl) = module.structural_type(parameter.structural_type) else {
+        return false;
+    };
+    match decl.shape {
+        StructuralTypeShape::ByteSequence(_) => false,
+        StructuralTypeShape::ElementView {
+            element,
+            access: Some(terminal_psi::exclusive_borrow_pair_pattern!()),
+        } => terminal_psi::structural_type_has_borrowed_storage_by(
+            |id| module.structural_type(id),
+            element,
+        ),
+        StructuralTypeShape::ElementView {
+            element,
+            access: None,
+        } => {
+            mutable_root
+                && terminal_psi::structural_type_has_borrowed_storage_by(
+                    |id| module.structural_type(id),
+                    element,
+                )
+        }
+        StructuralTypeShape::ElementView { .. } => false,
+        StructuralTypeShape::Reference {
+            referent,
+            access: terminal_psi::exclusive_borrow_pair_pattern!(),
+        } => terminal_psi::structural_type_has_borrowed_storage_by(
+            |id| module.structural_type(id),
+            referent,
+        ),
+        StructuralTypeShape::Reference { .. } => false,
+        _ => {
+            mutable_root
+                && terminal_psi::structural_type_has_borrowed_storage_by(
+                    |id| module.structural_type(id),
+                    parameter.structural_type,
+                )
+        }
+    }
+}
+
+/// Whether `machine` accepts a writable parameter that can store a reference
+/// or view descriptor into caller-owned storage across return.
+pub fn callee_may_store_references(
+    module: &terminal_psi::TerminalModule,
+    machine: &terminal_psi::TerminalMachine,
+) -> bool {
+    machine
+        .structural_parameters
+        .iter()
+        .any(|parameter| parameter_accepts_stored_references(module, parameter))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn retain_stored_effect_loans(
+    module: &terminal_psi::TerminalModule,
+    caller: &terminal_psi::TerminalMachine,
+    callee: &terminal_psi::TerminalMachine,
+    operation: &terminal_psi::Operation,
+    arguments: &[terminal_psi::StructuralArgument],
+    at: crate::descriptor_lifetimes::DescriptorPosition,
+    analysis: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
+    index: Option<CallLifetimeIndex<'_>>,
+    retained: &mut Vec<RetainedCallLoan>,
+) -> Result<(), crate::descriptor_results::DescriptorGraphError> {
+    use crate::descriptor_results::DescriptorStoredOrigin;
+    let refuse = |detail| {
+        crate::descriptor_results::DescriptorGraphError::at_operation(
+            module, caller.id, operation, detail,
+        )
+    };
+    let Some(effects) = analysis.stored_effects(callee.id) else {
+        // Any callee body that actually retains a reference in caller storage
+        // is independently refused when checked without a complete summary;
+        // boundary-wrapping helpers that only invalidate contents keep caller
+        // loans conservative via `step.may_escape` in `append_invocation_flow`.
+        return Ok(());
+    };
+    let active_effects: Vec<_> = effects
+        .into_iter()
+        .filter(|effect| {
+            effect.origins.is_empty()
+                || !effect
+                    .origins
+                    .iter()
+                    .all(|origin| effect.keeps_incoming(origin))
+        })
+        .collect();
+    if active_effects.is_empty() {
+        return Ok(());
+    }
+    let parameters = callee.structural_parameters.as_slice();
+    if parameters.len() != arguments.len() {
+        return Err(refuse(
+            "stored reference effect differs from its input contract",
+        ));
+    }
+    let flow = analysis.flow_arc(caller.id)?;
+    let is_view = |shape: &StructuralTypeShape| {
+        matches!(
+            shape,
+            StructuralTypeShape::ElementView { .. }
+                | StructuralTypeShape::ByteSequence(
+                    terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
+                        | terminal_psi::ByteSequenceCarrier::BoundedView { .. }
+                )
+        )
+    };
+    for effect in &active_effects {
+        let destinations = analysis
+            .call_stored_effect_destinations(caller.id, at, operation.id, effect)
+            .ok_or_else(|| refuse("stored reference effect has no exact caller destination"))?;
+        for destination in &destinations {
+            let lifetime = indexed_descriptor_lifetime(&flow, at, destination, index);
+            if lifetime.live.contains(&at) {
+                return Err(refuse(
+                    "stored reference loan crosses its own call formation",
+                ));
+            }
+            let copy_lifetime = || crate::descriptor_lifetimes::DescriptorLifetime {
+                returned_origin: None,
+                recurring_authority: None,
+                live: lifetime.live.clone(),
+                demanded: lifetime.demanded.clone(),
+                surviving: lifetime.surviving.clone(),
+                authorized: lifetime.authorized.clone(),
+            };
+            for origin in &effect.origins {
+                match origin {
+                    DescriptorStoredOrigin::Parameter {
+                        position,
+                        projection,
+                    } => {
+                        let formal = parameters
+                            .get(*position)
+                            .and_then(|formal| module.structural_type(formal.structural_type))
+                            .ok_or_else(|| refuse("stored reference input has no typed formal"))?;
+                        let argument = arguments.get(*position).ok_or_else(|| {
+                            refuse("stored reference input has no actual argument")
+                        })?;
+                        let is_incoming_view = argument.access != StructuralAccess::Owned
+                            && argument.path.is_empty()
+                            && formal.shape.is_view_descriptor()
+                            && caller.structural_parameters.iter().any(|parameter| {
+                                parameter.place == argument.place
+                                    && parameter.access != StructuralAccess::Owned
+                            });
+                        if argument.access == StructuralAccess::Owned
+                            || (is_view(&formal.shape) && !is_incoming_view)
+                            || projection.path.contains(&StructuralPathSegment::Referent)
+                        {
+                            continue;
+                        }
+                        let mut actual_path = argument.path.clone();
+                        for segment in &projection.path {
+                            match segment {
+                                StructuralPathSegment::Field(_)
+                                | StructuralPathSegment::Case(_)
+                                | StructuralPathSegment::FixedIndex(_) => {
+                                    actual_path.push(segment.clone());
+                                }
+                                _ => break,
+                            }
+                        }
+                        retain_call_lifetime(
+                            retained,
+                            *position,
+                            actual_path,
+                            projection.upgraded_mutability,
+                            copy_lifetime(),
+                        );
+                    }
+                    DescriptorStoredOrigin::IncomingSlot { position, path } => {
+                        if !path.is_empty() {
+                            continue;
+                        }
+                        let formal = parameters
+                            .get(*position)
+                            .and_then(|formal| module.structural_type(formal.structural_type))
+                            .ok_or_else(|| refuse("stored view input has no typed formal"))?;
+                        let argument = arguments
+                            .get(*position)
+                            .ok_or_else(|| refuse("stored view input has no actual argument"))?;
+                        let is_incoming_view = argument.access != StructuralAccess::Owned
+                            && argument.path.is_empty()
+                            && formal.shape.is_view_descriptor()
+                            && caller.structural_parameters.iter().any(|parameter| {
+                                parameter.place == argument.place
+                                    && parameter.access != StructuralAccess::Owned
+                            });
+                        if is_incoming_view {
+                            retain_call_lifetime(
+                                retained,
+                                *position,
+                                argument.path.clone(),
+                                false,
+                                copy_lifetime(),
+                            );
+                        }
+                    }
+                    DescriptorStoredOrigin::IncomingContents {
+                        position, steps, ..
+                    } => {
+                        if !steps.is_empty() {
+                            continue;
+                        }
+                        let formal = parameters
+                            .get(*position)
+                            .and_then(|formal| module.structural_type(formal.structural_type))
+                            .ok_or_else(|| refuse("stored view input has no typed formal"))?;
+                        let argument = arguments
+                            .get(*position)
+                            .ok_or_else(|| refuse("stored view input has no actual argument"))?;
+                        let is_incoming_view = argument.access != StructuralAccess::Owned
+                            && argument.path.is_empty()
+                            && formal.shape.is_view_descriptor()
+                            && caller.structural_parameters.iter().any(|parameter| {
+                                parameter.place == argument.place
+                                    && parameter.access != StructuralAccess::Owned
+                            });
+                        if is_incoming_view {
+                            retain_call_lifetime(
+                                retained,
+                                *position,
+                                argument.path.clone(),
+                                false,
+                                copy_lifetime(),
+                            );
+                        }
+                    }
+                    DescriptorStoredOrigin::Provider(provider) => {
+                        let dependencies: Vec<_> = provider
+                            .lifetime_dependencies
+                            .iter()
+                            .map(|debt| &debt.origin)
+                            .collect();
+                        if !dependencies.is_empty() {
+                            retain_result_dependencies(
+                                module,
+                                parameters,
+                                arguments,
+                                dependencies,
+                                &lifetime,
+                                retained,
+                            )
+                            .map_err(refuse)?;
+                        }
+                    }
+                    DescriptorStoredOrigin::ProducedContents(contents) => {
+                        let dependencies: Vec<_> = contents
+                            .lifetime_dependencies
+                            .iter()
+                            .map(|debt| &debt.origin)
+                            .collect();
+                        if !dependencies.is_empty() {
+                            retain_result_dependencies(
+                                module,
+                                parameters,
+                                arguments,
+                                dependencies,
+                                &lifetime,
+                                retained,
+                            )
+                            .map_err(refuse)?;
+                        }
+                    }
+                    DescriptorStoredOrigin::OwnerBacking(query) => {
+                        retain_result_dependencies(
+                            module,
+                            parameters,
+                            arguments,
+                            vec![&query.owner],
+                            &lifetime,
+                            retained,
+                        )
+                        .map_err(refuse)?;
+                    }
+                    DescriptorStoredOrigin::Literal { .. }
+                    | DescriptorStoredOrigin::Empty
+                    | DescriptorStoredOrigin::Invocation { .. }
+                    | DescriptorStoredOrigin::AccessFormation { .. }
+                    | DescriptorStoredOrigin::NativeAddress { .. }
+                    | DescriptorStoredOrigin::Carried { .. } => {}
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 fn reference_call_lifetimes_with_index(
     module: &terminal_psi::TerminalModule,
     caller: &terminal_psi::TerminalMachine,
@@ -373,27 +674,21 @@ fn reference_call_lifetimes_with_index(
     if invocation.is_none() && runtime.is_none() {
         return Ok(Vec::new());
     }
-    let Some(result) = operation.result.as_structural().filter(|result| {
+    let borrowed_result = operation.result.as_structural().filter(|result| {
         terminal_psi::structural_type_has_borrowed_storage_by(
             |id| module.structural_type(id),
             result.structural_type,
         )
-    }) else {
+    });
+    let stored_effect_callee = invocation.and_then(|call| match call.callee {
+        terminal_psi::TargetMachineCallable::Machine(callee) => module
+            .machine(callee)
+            .filter(|body| !body.blocks.is_empty() && callee_may_store_references(module, body)),
+        terminal_psi::TargetMachineCallable::Boundary(_) => None,
+    });
+    if borrowed_result.is_none() && stored_effect_callee.is_none() {
         return Ok(Vec::new());
-    };
-    let has_reference_contents = terminal_psi::structural_type_contains_reference_by(
-        |id| module.structural_type(id),
-        result.structural_type,
-    );
-    let result_inventory = crate::reference_inventory(
-        module.types.structural_types.iter(),
-        result.structural_type,
-        usize::MAX,
-    )
-    .ok_or_else(|| refuse("returned contents have no complete reference inventory"))?;
-    // An opaque value packet carries its existing loans. It does not
-    // form a new reference to the storage that previously held the value.
-    let returns_reference = !result_inventory.references.is_empty();
+    }
     let arguments = operation.kind.structural_arguments();
     let at = if let Some(at) = index.map(|i| i.at) {
         at
@@ -421,6 +716,49 @@ fn reference_call_lifetimes_with_index(
             u32::try_from(ordinal).map_err(|_| refuse("call ordinal overflows"))?,
         )
     };
+    let mut retained = Vec::new();
+    let Some(result) = borrowed_result else {
+        if let Some(callee) = stored_effect_callee {
+            retain_stored_effect_loans(
+                module,
+                caller,
+                callee,
+                operation,
+                arguments,
+                at,
+                analysis,
+                index,
+                &mut retained,
+            )?;
+            if retained
+                .iter()
+                .any(|loan| loan.position >= callee.structural_parameters.len())
+            {
+                return Err(refuse("stored borrow dependency has no input position"));
+            }
+            retained.sort_by(|left, right| {
+                (left.position, left.path.len(), &left.path).cmp(&(
+                    right.position,
+                    right.path.len(),
+                    &right.path,
+                ))
+            });
+        }
+        return Ok(retained);
+    };
+    let has_reference_contents = terminal_psi::structural_type_contains_reference_by(
+        |id| module.structural_type(id),
+        result.structural_type,
+    );
+    let result_inventory = crate::reference_inventory(
+        module.types.structural_types.iter(),
+        result.structural_type,
+        usize::MAX,
+    )
+    .ok_or_else(|| refuse("returned contents have no complete reference inventory"))?;
+    // An opaque value packet carries its existing loans. It does not
+    // form a new reference to the storage that previously held the value.
+    let returns_reference = !result_inventory.references.is_empty();
     let (declared_parameters, slots, actual, public) = if let Some(call) = runtime {
         let contract = module
             .execution
@@ -654,7 +992,6 @@ fn reference_call_lifetimes_with_index(
     };
     let compute_lifetime =
         |descriptor: &DescriptorLocation| indexed_descriptor_lifetime(&flow, at, descriptor, index);
-    let mut retained = Vec::new();
     for (mapping_index, binding) in bindings.into_iter().enumerate() {
         let source_positions = if let Some(public) = &public {
             use terminal_psi::ReferenceResultShape;
@@ -966,6 +1303,19 @@ fn reference_call_lifetimes_with_index(
         &mut retained,
     )
     .map_err(refuse)?;
+    if let Some(callee) = stored_effect_callee {
+        retain_stored_effect_loans(
+            module,
+            caller,
+            callee,
+            operation,
+            arguments,
+            at,
+            analysis,
+            index,
+            &mut retained,
+        )?;
+    }
     if retained
         .iter()
         .any(|loan| loan.position >= parameters.len())
