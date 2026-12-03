@@ -68,18 +68,20 @@ def main():
         run_single_worker(rust, omega, directory)
         check(rust, omega, directory, released, False)
         check(rust, omega, directory, released.replace(release, ""), True)
-        # Lending the lock to the empty success helper leaves the flag unchanged.
-        success = released.replace("_ -> acquired()", "_ -> acquired(flag)")
-        success = success.replace("machine acquired() {}", "machine acquired(flag: @Flag) {}")
-        check(rust, omega, directory, success, False)
-        run_single_worker(rust, omega, directory)
-        held = success.replace(release, "")
-        check(rust, omega, directory, held, True)
+        # An empty success helper can receive the flag and the value the worker observed.
+        for arguments, parameters in (("flag", "flag: @Flag"), ("flag, prior", "flag: @Flag, prior: u32")):
+            success = released.replace("_ -> acquired()", f"_ -> acquired({arguments})")
+            empty_helper = f"machine acquired({parameters}) {{}}"
+            success = success.replace("machine acquired() {}", empty_helper)
+            check(rust, omega, directory, success, False)
+            run_single_worker(rust, omega, directory)
+            held = success.replace(release, "")
+            check(rust, omega, directory, held, True)
 
-        # Moving the release into the helper allows the same worker to acquire again.
-        helper_release = held.replace("machine acquired(flag: @Flag) {}", f"machine acquired(flag: @Flag) {{ {release} }}")
-        check(rust, omega, directory, helper_release, False)
-        run_single_worker(rust, omega, directory)
+            # Moving the release into the helper allows the same worker to acquire again.
+            helper_release = held.replace(empty_helper, f"machine acquired({parameters}) {{ {release} }}")
+            check(rust, omega, directory, helper_release, False)
+            run_single_worker(rust, omega, directory)
 
         # The same private cell remains usable after each borrow ends.
         one_cycle = f"acquire(@flag);\n    {release}"
