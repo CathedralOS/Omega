@@ -77,6 +77,12 @@ fn an_opaque_continuation_only_owes_progress_for_a_wait_that_can_block() {
         selected(&source),
         Some(ProgressFailure::UnprovedContinuation)
     );
+    let fresh = source.replace(
+        "await_change(@pair.first);",
+        "let mutable fresh: Signal; fresh.word.store(0, Publish); await_change(@fresh);",
+    );
+    assert_eq!(selected(&fresh), None);
+    reject_deadlock(&fresh.replace("fresh.word.store(0", "fresh.word.store(1"));
     let descriptor = source.replace(
         "await_change(@pair.first);",
         "let run: Wait = await_change; run(@pair.first);",

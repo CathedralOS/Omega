@@ -496,9 +496,27 @@ fn advance<'m>(
                             return Some(Advance::OpaqueReturn);
                         }
                         None => return None,
-                        Some(false) => path.coverage = control::Coverage::Partial,
-                        Some(true) => {}
+                        Some(opaque_calls::NormalReturn::UnknownServiceEffects) => {
+                            if scope != ProgressScope::Executable {
+                                return None;
+                            }
+                            if from_readiness {
+                                return Some(Advance::OpaqueReturn);
+                            }
+                            // The provider may have reached storage through another service.
+                            // Only newly established storage can prove a wait after it returns.
+                            for active in stack.iter_mut() {
+                                Rc::make_mut(active).forget_storage();
+                            }
+                            memory.forget_storage();
+                            path.coverage = control::Coverage::Partial;
+                        }
+                        Some(opaque_calls::NormalReturn::MayBlock) => {
+                            path.coverage = control::Coverage::Partial
+                        }
+                        Some(opaque_calls::NormalReturn::Guaranteed) => {}
                     }
+                    let frame = Rc::make_mut(stack.last_mut()?);
                     if let Some(result) = op.result.as_scalar() {
                         frame
                             .bindings
@@ -521,6 +539,16 @@ fn advance<'m>(
                 Some(SelectedCall::UnresolvedImport) => Err(ProgressFailure::UnprovedImport),
             };
             if let Err(cause) = progress {
+                if cause == ProgressFailure::Unproved
+                    && memory.after_opaque_return
+                    && structural_arguments.iter().any(|arg| {
+                        memory
+                            .locate(&frame.bindings, arg.place, &arg.path)
+                            .is_none()
+                    })
+                {
+                    return Some(Advance::OpaqueReturn);
+                }
                 return Some(blocked(frame.machine.id, op.id, cause));
             }
             frame.position += 1;

@@ -53,6 +53,12 @@ pub(super) fn returns_without_new_authority(
         && row.published_service_ceiling.is_empty()
 }
 
+pub(super) enum NormalReturn {
+    MayBlock,
+    Guaranteed,
+    UnknownServiceEffects,
+}
+
 pub(super) fn normal_return(
     module: &TerminalModule,
     row: &BoundaryMachineDeclaration,
@@ -61,18 +67,15 @@ pub(super) fn normal_return(
     bindings: &Bindings,
     memory: &mut Storage,
     pending_provider: bool,
-) -> Option<bool> {
+) -> Option<NormalReturn> {
     // Before provider selection, writes through these actual loans await
     // the installed provider even when its contract reaches another service.
     // The closed receipt must still judge that service composition.
-    let modeled = if pending_provider {
-        returns_without_escaping_loans(module, row, operation, call)
-    } else {
-        returns_without_new_authority(module, row, operation, call)
-    };
-    if !modeled {
+    if !returns_without_escaping_loans(module, row, operation, call) {
         return None;
     }
+    let unknown_effects = !pending_provider
+        && (!row.fixed_service_reach.is_empty() || !row.published_service_ceiling.is_empty());
     let contract = row.declaration.as_ref()?;
     let mut loans = Vec::new();
     for (formal, actual) in row
@@ -88,9 +91,12 @@ pub(super) fn normal_return(
         {
             return None;
         }
-        if formal.access != terminal_psi::StructuralAccess::Owned {
+        if !unknown_effects && formal.access != terminal_psi::StructuralAccess::Owned {
             loans.push(memory.locate(bindings, actual.place, &actual.path)?);
         }
+    }
+    if unknown_effects {
+        return Some(NormalReturn::UnknownServiceEffects);
     }
     for loan in loans {
         memory.set(
@@ -103,12 +109,17 @@ pub(super) fn normal_return(
         );
     }
     Some(
-        row.unconditional_termination
+        if row.unconditional_termination
             && row.scalar_requires.is_empty()
             && row.requires.is_empty()
             && row.scalar_domain_requirements.is_empty()
             && row.crash_routes.is_empty()
             && !contract.source.published_may_suspend
-            && !contract.source.published_may_block,
+            && !contract.source.published_may_block
+        {
+            NormalReturn::Guaranteed
+        } else {
+            NormalReturn::MayBlock
+        },
     )
 }

@@ -197,6 +197,13 @@ impl<'m> Frame<'m> {
             scalar_types: Rc::default(),
         })
     }
+    pub(super) fn forget_storage(&mut self) {
+        self.bindings.places = BranchFacts::default();
+        if let Some(arrival) = &mut self.arrival {
+            arrival.bindings.places = BranchFacts::default();
+        }
+    }
+
     pub(super) fn step(
         &mut self,
         module: &TerminalModule,
