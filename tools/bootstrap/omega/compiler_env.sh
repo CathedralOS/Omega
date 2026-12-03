@@ -18,9 +18,9 @@
 # implements Omega. Changing a member or the manifest invalidates the
 # dependent evidence and must update every record.
 OMEGA_COMPILER_MANIFEST_SIZE=9874
-OMEGA_COMPILER_MANIFEST_SHA256=aa80263624c26ceb156a1a534b9b92b021c30e5d6a8ac84812275f03109f2dc9
-OMEGA_COMPILER_PACKED_SIZE=1691255
-OMEGA_COMPILER_PACKED_SHA256=dea3347590aa6abd748b066cbdc10eeaafb5372a19480e76049c3d98eef13fde
+OMEGA_COMPILER_MANIFEST_SHA256=3caf02edcbfc23d2908441984e9bb9437c8fbb06a64dd0eb2ff12be238c484ea
+OMEGA_COMPILER_PACKED_SIZE=1691561
+OMEGA_COMPILER_PACKED_SHA256=5266db8008571d355b6ae7b80fe99f603a375fba55ae31e1ce939cb579426009
 
 # Bound gate-local entries packed on top of the bound member bytes. Each
 # omega-* gate appends its own customer entry after the packed D closure —
@@ -32,8 +32,8 @@ OMEGA_COMPILER_PACKED_SHA256=dea3347590aa6abd748b066cbdc10eeaafb5372a19480e76049
 # identity check on the entry source; it is not a proof of the gate's
 # judgment. Changing an entry changes the packed customer and must update
 # every record together.
-OMEGA_PARSER_ENTRY_SIZE=117341
-OMEGA_PARSER_ENTRY_SHA256=c7223452b9cf6ff47c7b133cefc4e10f6ff5462fde58496ea0e7d055feecee4a
+OMEGA_PARSER_ENTRY_SIZE=122374
+OMEGA_PARSER_ENTRY_SHA256=e5c49ad9fc7f671818d1769d551223409005690f6da0ebf4036e8b104bde17d7
 OMEGA_OUTCOME_ENTRY_SIZE=19720
 OMEGA_OUTCOME_ENTRY_SHA256=d73f6c2f1b055119c3d401392d92a15ab60f304aa6b09d19553f0a8a42fe8482
 OMEGA_REQUEST_ENTRY_SIZE=4140

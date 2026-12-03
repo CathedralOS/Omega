@@ -74,6 +74,9 @@ machine Main::main(@mutable self) {
     self.check_attached_name("machine | |flags|::or(a:u8,b:u8)->u8{a}", "|", "flags", "or");
     self.check_arm_condition("machine p(x:R) { transition { x.kind == 0 || x.ready -> pass(), _ -> fail() } }");
     self.check_invokes_rows("boundary trait Clock { machine sleep(ms:u32) reaches Clock invokes Raw invokes Other blocks crashes? Trap; machine idle(); } trait Reader { machine run() invokes First; } machine f(x:u8)->u8 requires x>0 invokes Last { 42 }");
+    self.check_qualified_invokes("machine f() reaches |effects|::Clock invokes |firmware|::Entry invokes |next|::Entry {}");
+    self.parser.parse_view("machine f() invokes |file|:: {}");
+    self.check_syntax_refused(20, 21);
     self.check_declared_domains("domain u8::Raw; public domain [u8]::Utf8 requires |byte_observation|::valid_utf8(@self[..]); domain u8::Checked requires true,;");
     self.check_policy_selections("domain i64::Handle requires self != -1 access HandleIssuance; domain u8::Other access |routes|::Policy<u32>; domain u8::Plain;");
     self.parser.parse_view("domain u8::D access ;");
@@ -1982,6 +1985,14 @@ machine Main::check_invokes_rows(@mutable self, source: @[u8]) {
     self.parser.member_count = 16383;
     self.parser.append_unit("machine f() invokes Entry {}", 0);
     self.check_full_path_arena(20, 25);
+}
+
+machine Main::check_qualified_invokes(@mutable self, source: @[u8]) {
+    self.parser.parse_view(source);
+    self.check_complete();
+    assert self.parser.machine_items[0].clause_count == 3;
+    self.check_invokes_row(source, 1, "|firmware|::Entry");
+    self.check_invokes_row(source, 2, "|next|::Entry");
 }
 
 machine Main::check_invokes_row(@mutable self, source: @[u8], index: i32, expected: @[u8]) {
