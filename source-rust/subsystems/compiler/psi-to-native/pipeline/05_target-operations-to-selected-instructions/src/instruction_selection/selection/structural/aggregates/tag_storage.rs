@@ -45,7 +45,7 @@ impl TagRead<'_> {
         pointer: VirtualRegisterId,
         observed: bool,
     ) -> Result<VirtualRegisterId, SelectedInstructionError> {
-        let mut bits = None;
+        let mut assembled = None;
         for (start, width) in chunks(self.width)? {
             let at = self.offset.checked_add(start).ok_or_else(invalid)?;
             let (base, displacement) = displaced_memory_pointer(
@@ -56,12 +56,12 @@ impl TagRead<'_> {
                 width,
                 self.provenance.clone(),
             )?;
-            let bits = if observed && width == self.width {
+            let register_bits = if observed && width == self.width {
                 (width * 8) as u16
             } else {
                 64
             };
-            let part = register(builder, self.place, at, bits, observed)?;
+            let part = register(builder, self.place, at, register_bits, observed)?;
             runtime_address::footprint_at_origin(
                 builder,
                 self.origin,
@@ -104,7 +104,7 @@ impl TagRead<'_> {
                 &[base, part],
                 self.provenance.clone(),
             )?;
-            bits = Some(if let Some(lower) = bits {
+            assembled = Some(if let Some(lower) = assembled {
                 let count = transport_register(builder, self.place, at)?;
                 builder.emit_materialize_i64(
                     IntegerValue::Unsigned(u128::from(start * 8)),
@@ -117,7 +117,7 @@ impl TagRead<'_> {
                 part
             });
         }
-        bits.ok_or_else(invalid)
+        assembled.ok_or_else(invalid)
     }
 
     pub(crate) fn low_bits(
