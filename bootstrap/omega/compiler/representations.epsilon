@@ -444,7 +444,13 @@ data OmegaDataMemberKind {
     case Case;
 }
 
+data OmegaGrammarGoal {
+    case SourceUnit;
+    case EqualityOperand;
+}
+
 data OmegaTypeConsumer {
+    case EqualityOperand;
     case StaticCallOperand;
     case ExpressionOperand;
     case ImplementationTrait;

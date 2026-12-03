@@ -77,6 +77,8 @@ machine Main::main(@mutable self) {
     self.check_attached_name("machine | |flags|::or(a:u8,b:u8)->u8{a}", "|", "flags", "or");
     self.check_arm_condition("machine p(x:R) { transition { x.kind == 0 || x.ready -> pass(), _ -> fail() } }");
     self.check_invokes_rows("boundary trait Clock { machine sleep(ms:u32) reaches Clock invokes Raw invokes Other blocks crashes? Trap; machine idle(); } trait Reader { machine run() invokes First; } machine f(x:u8)->u8 requires x>0 invokes Last { 42 }");
+    self.check_type_equalities("machine f()->u8 requires ((Left<[u8;2]>)) != |types|::Right<3> && true {42}");
+    self.check_comparison_after_type_probe("machine f()->u8 requires a == b < c {42}");
     self.check_type_operand("machine f<Kind,Element,const N:u64>()->bool requires Kind == [[Element;2];N] && true { true }");
     self.parser.parse_view("machine f()->u8{first([2, /* ; */ 3])}");
     self.check_complete();
@@ -2665,4 +2667,44 @@ machine Main::check_applied_static_arguments(@mutable self, source: @[u8]) {
     self.check_type_name(source, inner.payload0, "Item");
     self.check_integer_pattern_span(source, self.test_value_argument(right_type.payload1), "3");
     self.check_static_path(self.parser.static_machine_arguments[first + 2], 1);
+}
+
+machine Main::equality_type(@mutable self, index: i32) -> i32 {
+    let operand: OmegaExpressionSyntax = self.parser.expressions[index];
+    transition operand.kind {
+        OmegaExpressionKind::TypeExpression -> return operand.payload0
+        _ -> self.console.exit_process(1)
+    }
+}
+machine Main::check_type_equalities(@mutable self, source: @[u8]) {
+    self.parser.parse_view(source);
+    self.check_complete();
+    let equality: OmegaBinaryExpressionSyntax = self.parser.binary_expressions[0];
+    transition equality.operator {
+        OmegaBinaryOperatorKind::NotEqual -> applications(equality)
+        _ -> self.console.exit_process(1)
+    }
+    machine applications(equality: OmegaBinaryExpressionSyntax) {
+        let left: i32 = self.equality_type(equality.left);
+        let right: i32 = self.equality_type(equality.right);
+        let app: OmegaTypeReferenceSyntax = self.parser.type_references[left];
+        self.check_type_name(source, app.payload0, "Left");
+        let array: OmegaTypeReferenceSyntax = self.parser.type_references[app.payload1];
+        self.check_array_type(app.payload1, array.payload0);
+        self.check_span_bounds(source, array.payload1, array.payload2, "2");
+        let other: OmegaTypeReferenceSyntax = self.parser.type_references[right];
+        self.check_type_name(source, other.payload0, "|types|::Right");
+        self.check_integer_pattern_span(source, self.test_value_argument(right), "3");
+        assert self.parser.binary_expression_count == 2;
+    }
+}
+machine Main::check_comparison_after_type_probe(@mutable self, source: @[u8]) {
+    self.parser.parse_view(source);
+    self.check_complete();
+    assert self.parser.type_reference_count == 1;
+    assert self.parser.binary_expression_count == 2;
+    transition self.parser.binary_expressions[0].operator {
+        OmegaBinaryOperatorKind::Less -> return
+        _ -> self.console.exit_process(1)
+    }
 }
