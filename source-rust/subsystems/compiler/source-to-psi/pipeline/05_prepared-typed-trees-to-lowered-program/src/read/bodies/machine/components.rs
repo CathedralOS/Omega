@@ -245,10 +245,6 @@ impl<'t> Program<'t> {
         // subject helper without becoming one of this module's callers.
         // Any such use keeps the input boundary open. A reached subset is
         // never mistaken for the helper's complete possible-use set.
-        for (id, sym) in self.symbols.iter().filter(|(_,sym)| self.typed.symbols.display_path(**sym,"::") == "exercise::take") {
-            let scope = self.typed.symbols.get(*sym).parent;
-            eprintln!("BEFORE {id:?} entry={entry:?} fixed={:?} private={} incomplete={} status={:?} public={:?} fixed_list={:?} subj={:?}",fixed.get(id),private.contains(&id),incomplete_scopes.contains_key(&scope),self.typed.machine_by_symbol(scope).map(|m|m.body_status),self.typed.machine_by_symbol(*sym).map(|m|m.is_public),self.fixed_contracts.iter().map(|c|*c.machine()).collect::<Vec<_>>(),subjects.get(id));
-        }
         if private.is_empty() {
             return Ok(private);
         }
@@ -279,11 +275,6 @@ impl<'t> Program<'t> {
                 .declaration(*id, symbol)
                 .expect("candidate declaration was checked")
                 .1;
-            if self.typed.symbols.display_path(symbol,"::") == "exercise::take" {
-                for (s,caller) in &references.rows {
-                    if [symbol,state.symbol].contains(s) {eprintln!("REF {s:?} {:?} {:?}",caller,caller.map(|c|self.typed.symbols.display_path(c,"::")));}
-                }
-            }
             [symbol, state.symbol]
                 .iter()
                 .all(|symbol| !references.referenced_outside(*symbol, &lowered))

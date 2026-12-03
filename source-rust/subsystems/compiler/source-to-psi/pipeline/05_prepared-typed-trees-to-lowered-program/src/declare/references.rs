@@ -25,7 +25,7 @@ pub(crate) struct DeclarationReferences {
     /// (referenced symbol, declaring symbol), sorted by `key` of the
     /// referenced symbol and deduplicated. The declaring symbol is `None` for
     /// a reference reached before the walk asked about any declaration.
-    pub(crate) rows: Vec<(SymbolHandle, Option<SymbolHandle>)>,
+    rows: Vec<(SymbolHandle, Option<SymbolHandle>)>,
 }
 
 /// A handle as a sort key; handles have no order of their own. Generation
@@ -110,6 +110,10 @@ impl Extend<SymbolHandle> for Recorder {
 }
 
 impl TypedReferences for Recorder {
+    // The copy records its template for declaration identity. Its calls and
+    // callable selections are visited separately and still count as uses.
+    fn specialization_origin(&mut self, _: SymbolHandle) {}
+
     fn declaration(&mut self, symbol: SymbolHandle) -> bool {
         self.current = Some(symbol);
         true

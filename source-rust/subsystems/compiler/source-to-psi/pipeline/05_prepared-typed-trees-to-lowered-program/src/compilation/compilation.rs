@@ -1170,9 +1170,6 @@ fn prepare_generic_forms(
                 }
                 let Ok(forms) = result else { continue };
                 let Some(first) = forms.first() else { continue };
-                if matches!(typed.symbols.name(*owner),"exercise"|"take") {
-                    eprintln!("FORM {} {:?}",typed.symbols.name(*owner),first.program.machines.iter().map(|(id,s)| (typed.symbols.name(*s),*s,first.program.private_inputs.contains(&id))).collect::<Vec<_>>());
-                }
                 for id in &first.program.private_inputs {
                     let Some(&helper) = first.program.machines.get(*id) else {
                         continue;

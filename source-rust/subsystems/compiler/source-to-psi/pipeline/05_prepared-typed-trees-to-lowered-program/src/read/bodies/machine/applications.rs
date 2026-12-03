@@ -423,9 +423,6 @@ impl<'t> Program<'t> {
                 .typed
                 .machine_by_symbol(self.typed.symbols.get(symbol).parent)
                 .is_some();
-        if self.typed.symbols.name(symbol) == "take" {
-            eprintln!("APP {symbol:?} rigid={} inherited={inherited} lexical={lexical_helper} binders={:?} actual={:?}",self.rigid,self.generic_binders,self.typed.machine_by_symbol(symbol).map(|m| self.typed.machine_type_parameters(m).iter().map(|p| p.symbol).collect::<Vec<_>>()));
-        }
         if !lexical_helper {
             // The body is read under its own public input contract. Reading it
             // for effect inference does not let caller facts narrow that boundary.
