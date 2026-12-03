@@ -20,6 +20,7 @@ impl MaskState {
 
 #[derive(Clone)]
 pub(super) struct PreparedWorker {
+    pub(super) preparation: (MachineId, OperationId),
     pub(super) entry_machine: MachineId,
     pub(super) arguments: Vec<Option<LockBinding>>,
     pub(super) initial_stores: Vec<(LockResource, Scalar)>,
@@ -860,6 +861,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     .map(|arg| capture_argument_binding(places, arg))
                     .collect();
                 prepared_workers.push(PreparedWorker {
+                    preparation: (machine.id, op.id),
                     entry_machine: worker_entry,
                     arguments,
                     initial_stores: def_stores.clone(),
@@ -940,6 +942,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                 }
                             }
                             prepared_workers.push(PreparedWorker {
+                                preparation: worker.preparation,
                                 entry_machine: worker.entry_machine,
                                 arguments: remapped,
                                 initial_stores: remapped_stores,
