@@ -3,6 +3,6 @@
   "entry": "main.omg",
   "rejection_contains": [
     "cannot prove",
-    "contract"
+    "requires clause 1 of the called machine"
   ]
 }

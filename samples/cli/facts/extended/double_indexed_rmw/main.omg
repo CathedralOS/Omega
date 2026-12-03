@@ -1,33 +1,33 @@
-// A const write of 41 at grid[1][2] becomes 42 after grid[i][j] = grid[i][j] + 1 with i == 1 and j == 2, and rows[2].data[1] becomes 42 after the same increment while rows[2].tag stays 7.
+// A const write of 41 at grid[1][2] becomes 42 after grid[i][j] = grid[i][j] + 1 with i == 1 and j == 2, and rows[2].cells[1] becomes 42 after the same increment while rows[2].tag stays 7.
 // Expected exit: 0
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
-data Row { tag: i32 in |numeric_policy|::Wrapping; data: [i32 in |numeric_policy|::Wrapping; 2]; }
+data Row { tag: i32 in |numeric_policy|::Wrapping; cells: [i32 in |numeric_policy|::Wrapping; 2]; }
 machine main() crashes? Trap {
     let mutable grid: [[i32 in |numeric_policy|::Wrapping; 4]; 3];
     transition { _ -> grid_rmw(@mutable grid, 1, 2) }
-    machine grid_rmw(grid: @mutable [[i32 in |numeric_policy|::Wrapping; 4]; 3], i: u64, j: u64)
+    machine grid_rmw(grid: @mutable [[i32 in |numeric_policy|::Wrapping; 4]; 3], i: u64, j: u64) crashes? Trap
     requires i <= 2
     requires j <= 3 {
-        grid[1][2] = 41;
-        grid[i][j] = grid[i][j] + 1;
+        grid[1][2] = 41i32 as + |numeric_policy|::Wrapping;
+        grid[i][j] = grid[i][j] + (1i32 as + |numeric_policy|::Wrapping);
         let got: i32 in |numeric_policy|::Wrapping = grid[1][2];
-        transition got == 42 {
+        transition got == (42i32 as + |numeric_policy|::Wrapping) {
             true -> prepare_rows(),
             false -> bad()
         }
     }
-    machine prepare_rows() {
+    machine prepare_rows() crashes? Trap {
         let mutable rows: [Row; 3];
         transition { _ -> member_rmw(@mutable rows, 2, 1) }
     }
-    machine member_rmw(rows: @mutable [Row; 3], i: u64, rj: u64)
+    machine member_rmw(rows: @mutable [Row; 3], i: u64, rj: u64) crashes? Trap
     requires i <= 2
     requires rj <= 1 {
-        rows[2].data[1] = 41;
-        rows[2].tag = 7;
-        rows[i].data[rj] = rows[i].data[rj] + 1;
-        let got: i32 in |numeric_policy|::Wrapping = rows[2].data[1] + rows[2].tag;
-        transition got == 49 {
+        rows[2].cells[1] = 41i32 as + |numeric_policy|::Wrapping;
+        rows[2].tag = 7i32 as + |numeric_policy|::Wrapping;
+        rows[i].cells[rj] = rows[i].cells[rj] + (1i32 as + |numeric_policy|::Wrapping);
+        let got: i32 in |numeric_policy|::Wrapping = rows[2].cells[1] + rows[2].tag;
+        transition got == (49i32 as + |numeric_policy|::Wrapping) {
             true -> done(),
             false -> bad()
         }

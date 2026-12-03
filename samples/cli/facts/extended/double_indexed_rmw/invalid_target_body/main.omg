@@ -1,8 +1,8 @@
-// A const write of 41 at grid[1][2] becomes 42 after grid[i][j] = grid[i][j] + 1 with i == 1 and j == 2, and rows[2].data[1] becomes 42 after the same increment while rows[2].tag stays 7.
+// A const write of 41 at grid[1][2] becomes 42 after grid[i][j] = grid[i][j] + 1 with i == 1 and j == 2, and rows[2].cells[1] becomes 42 after the same increment while rows[2].tag stays 7.
 // The operation is that pair of read-modify-writes through borrowed caller storage.
 // Expected exit: 0
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
-data Row { tag: i32 in |numeric_policy|::Wrapping; data: [i32 in |numeric_policy|::Wrapping; 2]; }
+data Row { tag: i32 in |numeric_policy|::Wrapping; cells: [i32 in |numeric_policy|::Wrapping; 2]; }
 
 boundary trait SelectedBodyCheck {
     machine require_tag(tag: u64) reaches none crashes? Trap;
@@ -36,14 +36,14 @@ X86Rmw satisfies SelectedRmw {
         reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires i <= 2 requires j <= 3 requires ri <= 2 requires rj <= 1
     {
         SelectedBodyCheck::require_tag(17u64);
-        grid[1][2] = 41;
-        grid[i][j] = grid[i][j] + 1;
+        grid[1][2] = 41i32 as + |numeric_policy|::Wrapping;
+        grid[i][j] = grid[i][j] + (1i32 as + |numeric_policy|::Wrapping);
         let grid_got: i32 in |numeric_policy|::Wrapping = grid[1][2];
-        rows[2].data[1] = 41;
-        rows[2].tag = 7;
-        rows[ri].data[rj] = rows[ri].data[rj] + 1;
-        let rows_got: i32 in |numeric_policy|::Wrapping = rows[2].data[1] + rows[2].tag;
-        transition grid_got == 42 && rows_got == 49 { true -> done(), _ -> bad() }
+        rows[2].cells[1] = 41i32 as + |numeric_policy|::Wrapping;
+        rows[2].tag = 7i32 as + |numeric_policy|::Wrapping;
+        rows[ri].cells[rj] = rows[ri].cells[rj] + (1i32 as + |numeric_policy|::Wrapping);
+        let rows_got: i32 in |numeric_policy|::Wrapping = rows[2].cells[1] + rows[2].tag;
+        transition grid_got == (42i32 as + |numeric_policy|::Wrapping) && rows_got == (49i32 as + |numeric_policy|::Wrapping) { true -> done(), _ -> bad() }
         machine done() {}
         machine bad() crashes Trap { crash Trap; }
 
@@ -56,14 +56,14 @@ ArmRmw satisfies SelectedRmw {
         reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires i <= 2 requires j <= 3 requires ri <= 2 requires rj <= 1
     {
         SelectedBodyCheck::require_tag(29u64);
-        grid[1][2] = 41;
-        grid[i][j] = grid[i][j] + 1;
+        grid[1][2] = 41i32 as + |numeric_policy|::Wrapping;
+        grid[i][j] = grid[i][j] + (1i32 as + |numeric_policy|::Wrapping);
         let grid_got: i32 in |numeric_policy|::Wrapping = grid[1][2];
-        rows[2].data[1] = 41;
-        rows[2].tag = 7;
-        rows[ri].data[rj] = rows[ri].data[rj] + 1;
-        let rows_got: i32 in |numeric_policy|::Wrapping = rows[2].data[1] + rows[2].tag;
-        transition grid_got == 42 && rows_got == 49 { true -> done(), _ -> bad() }
+        rows[2].cells[1] = 41i32 as + |numeric_policy|::Wrapping;
+        rows[2].tag = 7i32 as + |numeric_policy|::Wrapping;
+        rows[ri].cells[rj] = rows[ri].cells[rj] + (1i32 as + |numeric_policy|::Wrapping);
+        let rows_got: i32 in |numeric_policy|::Wrapping = rows[2].cells[1] + rows[2].tag;
+        transition grid_got == (42i32 as + |numeric_policy|::Wrapping) && rows_got == (49i32 as + |numeric_policy|::Wrapping) { true -> done(), _ -> bad() }
         machine done() {}
         machine bad() crashes Trap { crash Trap; }
 
