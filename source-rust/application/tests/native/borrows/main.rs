@@ -777,7 +777,6 @@ machine main() {}
         fs::write(consumer.path().join("program.psi"), &bytes).unwrap();
         let built = producer
             .command(&[
-                "build",
                 "--trusted-artifact",
                 &manifest,
                 "--target",
