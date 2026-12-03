@@ -338,13 +338,15 @@ fn a_borrowed_record_field_uses_the_target_pointer_extent() {
             case_tag_alignment: 4,
             little_endian: true,
         };
-        let fields = super::reflection::record_fields(&typed, data("Packet"), &target).unwrap();
+        let fields = super::reflection::layout_schema(&typed, data("Packet"), &target)
+            .unwrap()
+            .fields;
         assert_eq!(fields.len(), 1);
         assert_eq!(
             (fields[0].byte_size, fields[0].byte_alignment),
             (pointer_size, pointer_size)
         );
-        assert!(super::reflection::record_fields(&typed, data("ScalarLoan"), &target).is_err());
+        assert!(super::reflection::layout_schema(&typed, data("ScalarLoan"), &target).is_err());
     }
 }
 
