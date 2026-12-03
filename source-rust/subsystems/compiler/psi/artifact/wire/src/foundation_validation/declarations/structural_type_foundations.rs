@@ -469,6 +469,74 @@ mod authored_storage_envelope_tests {
     }
 
     #[test]
+    fn a_whole_field_and_a_low_transfer_byte_overlap_according_to_the_target() {
+        let module = TerminalModule::for_entry(MachineId::new(1).unwrap());
+        let field = |id, storage| StructuralFieldDeclaration {
+            declaration_identity: Default::default(),
+            inline_carrier: None,
+            id: StructuralFieldId::new(id).unwrap(),
+            identity: TerminalIdentityIndex(id as u32),
+            relevance: BindingRelevance::Relevant,
+            field_type: StructuralFieldType::Scalar(ScalarType::Integer(
+                IntegerType::new(IntegerSign::Unsigned, 8).unwrap(),
+            )),
+            storage: Some(storage),
+        };
+        let low =
+            AuthoredFieldStorage::Fragmented(AuthoredBitFragments::new([AuthoredBitFragment {
+                container_byte_offset: 0,
+                container_width_bits: 16,
+                destination_lsb: 0,
+                source_lsb: 0,
+                width: 8,
+            }]));
+        for (little, low_byte) in [(true, 0), (false, 1)] {
+            for whole in [low_byte, 1 - low_byte] {
+                let received = StructuralTypeDeclaration {
+                    declaration_identity: Default::default(),
+                    requires: Vec::new(),
+                    quotient_carrier: None,
+                    owns_linear_claim: false,
+                    no_code_affine_cleanup: false,
+                    multiplicity: terminal_psi::StructuralMultiplicity::Affine,
+                    descriptor_cleanup: false,
+                    has_erased_lifetimes: false,
+                    nominal_cleanup: None,
+                    scalar_restriction: None,
+                    id: StructuralTypeId::new(1).unwrap(),
+                    identity: TerminalIdentityIndex(3),
+                    shape: StructuralTypeShape::Record {
+                        storage: StructuralRecordStorage::Authored(AuthoredRecordStorage {
+                            byte_size: 2,
+                            byte_alignment: 1,
+                        }),
+                        fields: vec![
+                            field(1, low.clone()),
+                            field(2, AuthoredFieldStorage::Direct { byte_offset: whole }),
+                        ],
+                    },
+                };
+                let result = super::validate_catalog_type_shape(
+                    &super::StructuralCatalog::from(&module),
+                    &received,
+                    &[],
+                    little,
+                );
+                if whole == low_byte {
+                    assert!(
+                        result
+                            .unwrap_err()
+                            .to_string()
+                            .contains("destination bits overlap")
+                    );
+                } else {
+                    result.expect("the other byte in the transfer container is disjoint");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn contiguous_fields_must_fit_the_whole_footprint() {
         let mut module = TerminalModule::for_entry(MachineId::new(1).expect("entry"));
         let scalar_type = StructuralTypeId::new(1).expect("scalar type");

@@ -110,44 +110,6 @@ fn split_bits_share_a_byte_and_preserve_their_neighbors_in_native_and_saved_psi(
         "{run:?}"
     );
 
-    // Both narrow fields use the low eight bits of one 16-bit transfer. Its
-    // physical byte changes with the target, as does the safe marker offset.
-    for (little, packed_byte) in [(true, 0), (false, 1)] {
-        for marker in [packed_byte, 1 - packed_byte] {
-            let mut received = module.clone();
-            let application = &mut received.layouts.target_layout_applications[application_index];
-            application.target_inputs[target_index].little_endian = little;
-            let realization = &mut application.realizations[target_index];
-            realization.little_endian = little;
-            for field in &mut realization.fields {
-                match &mut field.storage {
-                    AuthoredFieldStorage::Direct { byte_offset } => *byte_offset = marker,
-                    AuthoredFieldStorage::Fragmented(recipe) => {
-                        *recipe = AuthoredBitFragments::new(
-                            recipe.fragments().iter().copied().map(|mut part| {
-                                part.container_width_bits = 16;
-                                part
-                            }),
-                        );
-                    }
-                    _ => panic!("unexpected Header field storage"),
-                }
-            }
-            let encoded = ClosedTerminalModule::new(received).unwrap();
-            let reopened = ClosedTerminalModule::from_semantic_bytes(encoded.semantic_bytes());
-            if marker == packed_byte {
-                assert!(
-                    reopened
-                        .unwrap_err()
-                        .to_string()
-                        .contains("destination bits overlap")
-                );
-            } else {
-                reopened.expect("whole field shares the container but occupies disjoint bits");
-            }
-        }
-    }
-
     let mut corrupt = module.clone();
     let recipe = corrupt.layouts.target_layout_applications[application_index].realizations
         [target_index]
