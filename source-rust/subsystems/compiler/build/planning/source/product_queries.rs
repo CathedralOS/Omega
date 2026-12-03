@@ -89,59 +89,62 @@ impl PlanningSource {
                 inputs
             }
         };
-        let index = if let Some(existing) = self
-            .query_declarations
-            .iter()
-            .position(|prepared| prepared.inputs == inputs)
-        {
-            existing
-        } else {
-            let assembled = self.deferred.assemble_query(
-                &inputs,
-                &mut self.timings,
-                &mut *self.preparation.catalogue()?,
-            )?;
-            let base_inputs = inputs.without_declarations();
-            let frontier = assembled.frontier();
-            let declarations = if let Some(existing) =
-                self.query_declarations.iter().find(|prepared| {
-                    prepared.base_inputs == base_inputs && prepared.frontier == frontier
-                }) {
-                existing.declarations.clone()
-            } else {
-                assembled.prepare(
-                    &self.preparation,
-                    self.profile.target_name(),
-                    self.original.as_ref().map(|inputs| {
-                        Arc::new(
-                            inputs
-                                .declaration_scope(build_declarations::DependencyPurpose::Product),
-                        )
-                    }),
-                )?
-            };
-            self.query_declarations.push(super::PreparedProductQuery {
-                inputs: inputs.clone(),
-                base_inputs,
-                frontier,
-                declarations,
-            });
-            self.query_declarations.len() - 1
-        };
-        let authors = self
-            .query_authors
-            .as_deref()
-            .ok_or_else(|| refusal("Product query lost its authored source occurrence".into()))?;
-        let description = describe(
-            &mut self.query_declarations[index].declarations,
-            authors,
-            query,
-        )
-        .map_err(refusal)?;
+        let authors =
+            self.query_authors.as_ref().cloned().ok_or_else(|| {
+                refusal("Product query lost its authored source occurrence".into())
+            })?;
+        let description =
+            describe(self.product_declarations(&inputs)?, &authors, query).map_err(refusal)?;
         for (issuer, alias) in inputs.queried_file_aliases() {
             self.file_imports.use_queried_file(issuer, alias);
         }
         Ok((description, selections))
+    }
+
+    /// Queries selecting different source occurrences can admit the same
+    /// declarations. Keep their prepared applied types in that one frontier.
+    fn product_declarations(
+        &mut self,
+        inputs: &ProductQueryInputs,
+    ) -> Result<&mut ProductDeclarations, CompileFailure> {
+        if let Some((_, frontier)) = self
+            .query_inputs
+            .iter()
+            .find(|(previous, _)| previous == inputs)
+        {
+            return Ok(&mut self.query_frontiers[*frontier].declarations);
+        }
+        let assembled = self.deferred.assemble_query(
+            inputs,
+            &mut self.timings,
+            &mut *self.preparation.catalogue()?,
+        )?;
+        let base_inputs = inputs.without_declarations();
+        let frontier = assembled.frontier();
+        let index = if let Some(index) = self.query_frontiers.iter().position(|prepared| {
+            prepared.base_inputs == base_inputs && prepared.frontier == frontier
+        }) {
+            index
+        } else {
+            let declarations = assembled.prepare(
+                &self.preparation,
+                self.profile.target_name(),
+                self.original.as_ref().map(|inputs| {
+                    Arc::new(
+                        inputs.declaration_scope(build_declarations::DependencyPurpose::Product),
+                    )
+                }),
+            )?;
+            self.query_frontiers
+                .push(super::PreparedProductDeclarations {
+                    base_inputs,
+                    frontier,
+                    declarations,
+                });
+            self.query_frontiers.len() - 1
+        };
+        self.query_inputs.push((inputs.clone(), index));
+        Ok(&mut self.query_frontiers[index].declarations)
     }
 }
 

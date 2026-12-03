@@ -19,10 +19,26 @@ use symbols::SymbolHandle;
 /// Typed Product declarations available to a suspended Build query.
 #[derive(Clone)]
 pub struct ProductDeclarations {
-    pub(in crate::driver) typed: std::sync::Arc<TypedTrees>,
+    typed: std::sync::Arc<TypedTrees>,
+    member_owners: std::collections::HashMap<(SymbolHandle, SourceSpan), Vec<PreparedMemberOwner>>,
+}
+
+/// A repeated query at the same authored site reuses its exact prepared
+/// occurrence. A different argument graph or source author gets its own view.
+#[derive(Clone)]
+struct PreparedMemberOwner {
+    graph: crate::declaration_selection::product_operands::ProductStaticOperandGraph,
+    owner: crate::source_state::types::TypeReferenceHandle,
 }
 
 impl ProductDeclarations {
+    pub(in crate::driver) fn new(typed: std::sync::Arc<TypedTrees>) -> Self {
+        Self {
+            typed,
+            member_owners: Default::default(),
+        }
+    }
+
     /// Rejoin a Build query's authored locations to this admitted declaration
     /// frontier. Source correspondence is resolved by the owner of both states.
     pub fn rejoin_product_query_origin(
@@ -367,13 +383,21 @@ impl ProductDeclarations {
                 "an applied Product member lost the source correspondence of an argument".into(),
             );
         }
-        crate::source_state::product_operand::formation::prepare_member_owner(
+        let owners_at_occurrence = self.member_owners.entry((author, occurrence)).or_default();
+        if let Some(prepared) = owners_at_occurrence
+            .iter()
+            .find(|prepared| prepared.graph == graph)
+        {
+            return Ok(Some(prepared.owner));
+        }
+        let owner = crate::source_state::product_operand::formation::prepare_member_owner(
             std::sync::Arc::make_mut(&mut self.typed),
             &graph,
             author,
             occurrence,
-        )
-        .map(Some)
+        )?;
+        owners_at_occurrence.push(PreparedMemberOwner { graph, owner });
+        Ok(Some(owner))
     }
 
     pub fn describe_field(

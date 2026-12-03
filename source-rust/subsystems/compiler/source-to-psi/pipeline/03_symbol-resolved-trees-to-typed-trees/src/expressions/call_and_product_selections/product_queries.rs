@@ -82,7 +82,16 @@ pub(crate) fn description_request(
     } else {
         None
     };
-    let source_span = table.source_span(operand);
+    let leading = source_text::SourceSpan::new(
+        members[0].source_span().source_id,
+        source_text::Span::new(
+            members[0].source_span().span.start,
+            members[members.len() - 1].source_span().span.end,
+        ),
+    );
+    let source_span = application
+        .as_ref()
+        .map_or(leading, |graph| graph.authored_operand_span(leading));
     Ok(Some(crate::expressions::product_selections::Request {
         request: BuildSelectionRequest::Declaration(std::sync::Arc::new(
             ProductDeclarationRequest {
