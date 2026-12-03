@@ -273,9 +273,16 @@ data NllUses {
     val_last_use: [u16; 1024];  // max InstId that uses ValId v (0 if never used)
 }
 
-// Flat 1D arrays keep Psi 05/06 field-path tracking O(fields), and a 16-slot dynamic pool
-// (slot 0 = branch scratch, slots 1..=15 = active pending blocks across up to 255 CFG blocks)
-// keeps CfgStates ~340 KiB so Windows worker threads stay well under stack limits.
+// Only the lifetime and current carrier change between control-flow paths.
+data LoanOnPath [copy] {
+    active: u8;
+    carrier: u8;
+    val: u16;
+    children: u16;
+}
+
+// Slot 0 holds the state before a branch. Slots 1 through 15 hold pending
+// block inputs. Snapshot walks stop at the last identity present in the body.
 data CfgStates {
     // Later lock checks use the same branch facts as the ordinary checker.
     // Bit 0 rules out the true edge and bit 1 rules out the false edge.
@@ -283,7 +290,7 @@ data CfgStates {
     block_slot: [u8; 256];          // blk_id -> 0 (unreached) or active pool slot 1..=15
     slot_used: [u8; 16];            // 1 iff pool slot s (1..=15) is assigned to a pending future block
     place_flags: [u8; 2048];        // slot * 128 + p (bit0=live, bit1=lo_neg, bit2=hi_neg, bits4..5=place_state)
-    place_loan_id: [u8; 2048];      // slot * 128 + pid
+    place_loan_id: [u16; 2048];      // slot * 128 + pid
     place_val: [u16; 2048];         // slot * 128 + p
     slice_len_val: [u16; 2048];     // slot * 128 + pid
     place_init_mask: [u64; 2048];   // slot * 128 + pid
@@ -292,14 +299,7 @@ data CfgStates {
     place_lo: [u64; 2048];          // slot * 128 + p
     place_hi: [u64; 2048];          // slot * 128 + p
     place_tag_mask: [u64; 2048];    // slot * 128 + pid
-    loan_active_kind: [u8; 512];    // slot * 32 + lid (low 4 bits = active, high 4 bits = kind)
-    loan_root: [u16; 512];          // slot * 32 + lid
-    loan_field_mask: [u64; 512];    // slot * 32 + lid
-    loan_carrier: [u16; 512];       // slot * 32 + lid
-    loan_val: [u16; 512];           // slot * 32 + lid
-    loan_parent: [u8; 512];         // slot * 32 + lid
-    loan_child_cnt: [u8; 512];      // slot * 32 + lid
-    loan_origin_param: [u8; 512];   // slot * 32 + lid
+    loans: [LoanOnPath; 18432];     // snapshot * 1152 + body-wide LoanId
     loan_count: [u64; 16];          // slot
     val_flags: [u8; 16384];         // slot * 1024 + vid (bit0=known, bit1=lo_neg, bit2=hi_neg)
     val_lo: [u64; 16384];           // slot * 1024 + vid
@@ -332,7 +332,7 @@ public data CheckState {
     place_init_mask: [u64; 128];   // bit f == 1 iff field f (or bit 0 for scalar) is initialized
     place_linear_mask: [u64; 128]; // bit f == 1 iff field f holds an undischarged [linear] obligation
     place_rest_mask: [u64; 128];   // bit f == 1 iff @mutable borrow has open restoration window on field f
-    place_loan_id: [u8; 128];      // LoanId (1..=31) currently held by this borrow-typed Place, else 0
+    place_loan_id: [u16; 128];      // LoanId currently held by this borrow-typed Place, else 0
 
     // Engine B: per-Val exact sign-magnitude intervals (indexed by ValId 1..=val_count):
     val_lo: [u64; 1024];
@@ -341,19 +341,21 @@ public data CheckState {
     val_hi_neg: [u8; 1024]; // 0 = nonnegative (ZII), 1 = negative (mag > 0).
     val_known: [u8; 1024];  // 1 = interval populated.
     val_tag_place: [u64; 1024]; // Owning sum PlaceId if ValId came from OP_GET_TAG (0 otherwise).
-    val_loan_id: [u8; 1024];    // LoanId (1..=31) carried by this borrow-typed Val, else 0.
+    val_loan_id: [u16; 1024];    // LoanId carried by this borrow-typed Val, else 0.
 
-    // Engine C (M5): per-field NLL Loan Table (LoanId 1..=31):
-    loan_active: [u8; 32];       // LOAN_*
-    loan_kind: [u8; 32];         // ACCESS_SHARED(1) / ACCESS_MUT(2) / ACCESS_WRITE(3)
-    loan_root: [u16; 32];        // root PlaceId (1..=127), or 0 for image-backed literal
-    loan_field_mask: [u64; 32];  // bitmask of borrowed fields on loan_root
-    loan_carrier: [u16; 32];     // PlaceId storing this borrow (0 if temp Val only)
-    loan_val: [u16; 32];         // ValId that formed this loan
-    loan_parent: [u8; 32];       // parent LoanId (1..=31) if reborrow, 0 if root borrow
-    loan_child_cnt: [u8; 32];    // active direct child loans (must reach 0 before parent restores)
-    loan_origin_param: [u8; 32]; // 0 = local, 1..=param_count = param origin, 255 = caller-chosen/image
-    loan_count: u64;             // <= 31
+    // A body can create one loan per parameter or instruction. Identity and origin
+    // stay fixed while the checker visits its 127 places and 1023 instructions.
+    loan_active: [u8; 1152];       // LOAN_*
+    loan_kind: [u8; 1152];         // ACCESS_SHARED(1) / ACCESS_MUT(2) / ACCESS_WRITE(3)
+    loan_root: [u16; 1152];        // root PlaceId (1..=127), or 0 for image-backed literal
+    loan_field_mask: [u64; 1152];  // bitmask of borrowed fields on loan_root
+    loan_carrier: [u8; 1152];     // PlaceId storing this borrow (0 if temp Val only)
+    loan_val: [u16; 1152];         // ValId that formed this loan
+    loan_parent: [u16; 1152];       // parent LoanId if reborrow, 0 if root borrow
+    loan_child_cnt: [u16; 1152];    // active direct child loans (must reach 0 before parent restores)
+    loan_origin_param: [u8; 1152]; // 0 = local, 1..=param_count = param origin, 255 = caller-chosen/image
+    loan_count: u64;             // Highest identity allocated while checking this body.
+    path_loan_count: u64;        // Identities above this prefix occur only on sibling paths.
 
     // Engine B+: relational strict-less (`<`), non-strict (`<=`), sum-bound (`a + b <= K`), and slice length:
     rel_lhs: [u64; 32];
@@ -414,7 +416,7 @@ public data CheckState {
     opening_subject: [u16; 32];    // Stable subject PlaceId for opening 1..=opening_count
     opening_ver: [u16; 32];        // Captured storage version of subject at open
     opening_idx_val: [u16; 32];    // Captured index ValId (0 if non-indexed)
-    loan_owed_domain: [u64; 32];   // Lender-domain mask owed on `@mutable` lend (1..=31)
+    loan_owed_domain: [u64; 1152];   // Lender-domain mask owed on `@mutable` lend, indexed by LoanId
     witness_loan_place: [u16; 32]; // Pinned witness PlaceIds read-loaned by dependent borrows
     opening_count: u8;             // <= 31
     witness_loan_count: u8;        // <= 31
@@ -508,6 +510,7 @@ public machine reset_check_state(cs: @mutable CheckState) terminates? {
     cs.err_inst = 0;
     cs.err_pos = 0;
     cs.loan_count = 0;
+    cs.path_loan_count = 0;
     cs.rel_count = 0;
     cs.rel_le_count = 0;
     cs.sum_count = 0;
@@ -728,13 +731,13 @@ public machine reset_check_state(cs: @mutable CheckState) terminates? {
     }
 
     machine clear_loans(cs: @mutable CheckState, i: u64, lim: u64) terminates? {
-        transition i <= lim && lim > 0 && i < 32 {
+        transition i <= lim && lim > 0 && i < 1152 {
             true -> do_l(cs, i, lim),
             _ -> {}
         }
     }
     machine do_l(cs: @mutable CheckState, i: u64, lim: u64)
-    requires i < 32 terminates? {
+    requires i < 1152 terminates? {
         cs.loan_active[i] = 0;
         cs.loan_kind[i] = 0;
         cs.loan_root[i] = 0;
@@ -1197,13 +1200,13 @@ requires pid < 128 terminates? {
 machine has_loan_conflict(cs: @CheckState, root: u64, mask: u64, need_excl: bool) -> bool terminates? {
     walk(cs, root, mask, need_excl, 1)
     machine walk(cs: @CheckState, root: u64, mask: u64, need_excl: bool, lid: u64) -> bool terminates? {
-        transition lid <= cs.loan_count && lid < 32 {
+        transition lid <= cs.loan_count && lid < 1152 {
             true -> step(cs, root, mask, need_excl, lid),
             _ -> false
         }
     }
     machine step(cs: @CheckState, root: u64, mask: u64, need_excl: bool, lid: u64) -> bool
-    requires lid < 32 terminates? {
+    requires lid < 1152 terminates? {
         let is_self_param_loan: bool = (cs.loan_carrier[lid] as u64) == root && cs.loan_parent[lid] == 0;
         let hit: bool = cs.loan_active[lid] != LOAN_DEAD
             && !is_self_param_loan
@@ -1217,27 +1220,43 @@ machine has_loan_conflict(cs: @CheckState, root: u64, mask: u64, need_excl: bool
     }
 }
 
-// Allocate a new loan slot 1..=31 (returns 0 if capacity exceeded).
-machine alloc_loan(cs: @mutable CheckState, kind: u8, root: u64, mask: u64, carrier: u64, vid: u64, parent: u8, orig: u8) -> u8 terminates? {
-    let cur_lc: u64 = cs.loan_count;
-    transition cur_lc < 31 && root < 128 && carrier < 128 && vid < 1024 {
-        true -> write_l(cs, cur_lc + 1, kind, root, mask, carrier, vid, parent, orig),
+// Borrows on one path have distinct identities for the lifetime of the body.
+// Mutually exclusive arms can name the same loan at a join when both borrow
+// the same fields with the same parent, access and origin.
+machine alloc_loan(cs: @mutable CheckState, kind: u8, root: u64, mask: u64, carrier: u64, vid: u64, parent: u16, orig: u8) -> u16 terminates? {
+    let path_count: u64 = cs.path_loan_count;
+    transition path_count < 1151 && root < 128 && carrier < 128 && vid < 1024 {
+        true -> assign(cs, path_count + 1, kind, root, mask, carrier, vid, parent, orig),
         _ -> 0
     }
-    machine write_l(cs: @mutable CheckState, lid: u64, kind: u8, root: u64, mask: u64, carrier: u64, vid: u64, parent: u8, orig: u8) -> u8
-    requires lid < 32, root < 128, carrier < 128, vid < 1024 terminates? {
+    machine assign(cs: @mutable CheckState, lid: u64, kind: u8, root: u64, mask: u64, carrier: u64, vid: u64, parent: u16, orig: u8) -> u16
+    requires root < 128, carrier < 128, vid < 1024 terminates? {
+        let body_count: u64 = cs.loan_count;
+        transition {
+            lid >= 1152 -> 0,
+            lid > body_count -> write_l(cs, lid, kind, root, mask, carrier, vid, parent, orig),
+            cs.loan_root[lid] as u64 == root && cs.loan_kind[lid] == kind && cs.loan_field_mask[lid] == mask
+                && cs.loan_parent[lid] == parent && cs.loan_origin_param[lid] == orig
+                -> write_l(cs, lid, kind, root, mask, carrier, vid, parent, orig),
+            body_count < 1151 -> write_l(cs, body_count + 1, kind, root, mask, carrier, vid, parent, orig),
+            _ -> 0
+        }
+    }
+    machine write_l(cs: @mutable CheckState, lid: u64, kind: u8, root: u64, mask: u64, carrier: u64, vid: u64, parent: u16, orig: u8) -> u16
+    requires lid < 1152, root < 128, carrier < 128, vid < 1024 terminates? {
         cs.loan_active[lid] = LOAN_ACTIVE;
         cs.loan_kind[lid] = kind;
         cs.loan_root[lid] = root as u16;
         cs.loan_field_mask[lid] = mask;
-        cs.loan_carrier[lid] = carrier as u16;
+        cs.loan_carrier[lid] = carrier as u8;
         cs.loan_val[lid] = vid as u16;
         cs.loan_parent[lid] = parent;
         cs.loan_child_cnt[lid] = 0;
         cs.loan_origin_param[lid] = orig;
-        cs.loan_count = lid;
+        cs.path_loan_count = lid;
+        cs.loan_count = match lid > cs.loan_count { true -> lid, _ -> cs.loan_count };
         cs.dirty_loans = match lid > cs.dirty_loans { true -> lid, _ -> cs.dirty_loans };
-        lid as u8
+        lid as u16
     }
 }
 
@@ -1442,15 +1461,15 @@ machine expire_nll_loans(ir: @|fir|::FlatIR, uses: @NllUses, idx: u64, cs: @muta
     match ok1 { true -> scan_once(ir, uses, idx, 1, cs), _ -> false }
 
     machine scan_once(ir: @|fir|::FlatIR, uses: @NllUses, idx: u64, lid: u64, cs: @mutable CheckState) -> bool terminates? {
-        transition lid <= cs.loan_count && lid < 32 {
+        transition lid <= cs.loan_count && lid < 1152 {
             true -> step_l(ir, uses, idx, lid, cs),
             _ -> true
         }
     }
     machine step_l(ir: @|fir|::FlatIR, uses: @NllUses, idx: u64, lid: u64, cs: @mutable CheckState) -> bool
-    requires lid < 32 terminates? {
+    requires lid < 1152 terminates? {
         let active: u8 = cs.loan_active[lid];
-        let ccnt: u8 = cs.loan_child_cnt[lid];
+        let ccnt: u16 = cs.loan_child_cnt[lid];
         let car: u64 = cs.loan_carrier[lid] as u64;
         let lval: u64 = cs.loan_val[lid] as u64;
         let is_param_root: bool = cs.loan_origin_param[lid] > 0 && cs.loan_origin_param[lid] < 255 && cs.loan_parent[lid] == 0 && cs.loan_val[lid] == 0;
@@ -1465,7 +1484,7 @@ machine expire_nll_loans(ir: @|fir|::FlatIR, uses: @NllUses, idx: u64, cs: @muta
         }
     }
     machine close_loan(ir: @|fir|::FlatIR, uses: @NllUses, idx: u64, lid: u64, car: u64, cs: @mutable CheckState) -> bool
-    requires lid < 32 terminates? {
+    requires lid < 1152 terminates? {
         let rest_open: bool = car > 0 && car < 128 && cs.place_rest_mask[car] != 0;
         transition rest_open {
             true -> reject(cs, CHK_RESTORE_MISSING, idx, 0),
@@ -1473,7 +1492,7 @@ machine expire_nll_loans(ir: @|fir|::FlatIR, uses: @NllUses, idx: u64, cs: @muta
         }
     }
     machine do_close(ir: @|fir|::FlatIR, uses: @NllUses, idx: u64, lid: u64, cs: @mutable CheckState) -> bool
-    requires lid < 32 terminates? {
+    requires lid < 1152 terminates? {
         let kind: u8 = cs.loan_kind[lid];
         let root: u64 = cs.loan_root[lid] as u64;
         let plid: u64 = cs.loan_parent[lid] as u64;
@@ -1486,15 +1505,15 @@ machine expire_nll_loans(ir: @|fir|::FlatIR, uses: @NllUses, idx: u64, cs: @muta
         scan_once(ir, uses, idx, lid + 1, cs)
     }
     machine restore_parent(plid: u64, cs: @mutable CheckState) terminates? {
-        transition plid > 0 && plid < 32 {
+        transition plid > 0 && plid < 1152 {
             true -> dec_p(plid, cs),
             _ -> {}
         }
     }
     machine dec_p(plid: u64, cs: @mutable CheckState)
-    requires plid < 32 terminates? {
-        let cur: u8 = cs.loan_child_cnt[plid];
-        let nxt: u8 = match cur > 0 { true -> cur - 1, _ -> 0 };
+    requires plid < 1152 terminates? {
+        let cur: u16 = cs.loan_child_cnt[plid];
+        let nxt: u16 = match cur > 0 { true -> cur - 1, _ -> 0 };
         cs.loan_child_cnt[plid] = nxt;
         match nxt == 0 && cs.loan_active[plid] != LOAN_DEAD {
             true -> { cs.loan_active[plid] = LOAN_ACTIVE; },
@@ -1563,7 +1582,7 @@ machine seed_places(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @mutab
         let orig: u8 = ir.places[pid].lifetime_origin;
         match is_ref {
             true -> {
-                let lid: u8 = alloc_loan(cs, lkind, pid, U64_MAX, pid, 0, 0, orig);
+                let lid: u16 = alloc_loan(cs, lkind, pid, U64_MAX, pid, 0, 0, orig);
                 cs.place_loan_id[pid] = lid;
             },
             _ -> {}
@@ -1845,15 +1864,15 @@ machine check_move_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |
     }
     machine transfer_loan(dst: u64, pid: u64, lid: u64, cs: @mutable CheckState)
     requires dst < 1024, pid < 128 terminates? {
-        cs.val_loan_id[dst] = (lid & 255) as u8;
+        cs.val_loan_id[dst] = (lid & 65535) as u16;
         cs.place_loan_id[pid] = 0;
-        transition lid < 32 {
+        transition lid < 1152 {
             true -> upd_l(dst, lid, cs),
             _ -> {}
         }
     }
     machine upd_l(dst: u64, lid: u64, cs: @mutable CheckState)
-    requires dst < 1024, lid < 32 terminates? {
+    requires dst < 1024, lid < 1152 terminates? {
         cs.loan_carrier[lid] = 0;
         cs.loan_val[lid] = dst as u16;
     }
@@ -1962,8 +1981,8 @@ machine check_store_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: 
             true -> linear_fields_mask(prog, ir, pid),
             _ -> 0
         };
-        let vlid: u8 = cs.val_loan_id[vid];
-        match vlid > 0 && (vlid as u64) < 32 {
+        let vlid: u16 = cs.val_loan_id[vid];
+        match vlid > 0 && (vlid as u64) < 1152 {
             true -> bind_loan(pid, vlid as u64, cs),
             _ -> {}
         };
@@ -1996,9 +2015,9 @@ machine check_store_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: 
         true
     }
     machine bind_loan(pid: u64, lid: u64, cs: @mutable CheckState)
-    requires pid < 128, lid < 32 terminates? {
-        cs.loan_carrier[lid] = pid as u16;
-        cs.place_loan_id[pid] = lid as u8;
+    requires pid < 128, lid < 1152 terminates? {
+        cs.loan_carrier[lid] = pid as u8;
+        cs.place_loan_id[pid] = lid as u16;
     }
     machine mark_agg_fields(base: u64, fc: u64, k: u64, cs: @mutable CheckState) -> bool
     requires base < 128 terminates? {
@@ -2656,13 +2675,13 @@ machine check_return_obligations(ir: @|fir|::FlatIR, idx: u64, pos: u64, cs: @mu
         }
     }
     machine walk_lender_domains(idx: u64, pos: u64, l: u64, cs: @mutable CheckState) -> bool terminates? {
-        transition l <= cs.loan_count && l < 32 {
+        transition l <= cs.loan_count && l < 1152 {
             true -> step_ld(idx, pos, l, cs),
             _ -> true
         }
     }
     machine step_ld(idx: u64, pos: u64, l: u64, cs: @mutable CheckState) -> bool
-    requires l < 32 terminates? {
+    requires l < 1152 terminates? {
         transition cs.loan_owed_domain[l] != 0 {
             true -> reject(cs, CHK_LENDER_DOMAIN_UNRESTORED, idx, pos),
             _ -> walk_lender_domains(idx, pos, l + 1, cs)
@@ -2719,13 +2738,13 @@ machine check_return_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins:
     requires vid < 1024 terminates? {
         let lid: u64 = cs.val_loan_id[vid] as u64;
         let did: u64 = ir.decl_id;
-        transition lid > 0 && lid < 32 && did > 0 && did < 512 {
+        transition lid > 0 && lid < 1152 && did > 0 && did < 512 {
             true -> verify_orig(prog, did, lid, ins, idx, cs),
             _ -> reject(cs, CHK_ESCAPE_LOCAL, idx, ins.src_tok)
         }
     }
     machine verify_orig(prog: @|arena|::ProgramArena, did: u64, lid: u64, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool
-    requires did < 512, lid < 32 terminates? {
+    requires did < 512, lid < 1152 terminates? {
         let orig: u8 = cs.loan_origin_param[lid];
         let req_orig: u8 = prog.decls[did].ret_lifetime_origin;
         transition {
@@ -2803,6 +2822,7 @@ machine copy_check_state(src: @CheckState, dst: @mutable CheckState, max_p: u64,
     dst.err_inst = src.err_inst;
     dst.err_pos = src.err_pos;
     dst.loan_count = src.loan_count;
+    dst.path_loan_count = src.path_loan_count;
     dst.dirty_loans = match src.loan_count > dst.dirty_loans { true -> src.loan_count, _ -> dst.dirty_loans };
     dst.rel_count = src.rel_count;
     dst.rel_le_count = src.rel_le_count;
@@ -2877,13 +2897,13 @@ machine copy_check_state(src: @CheckState, dst: @mutable CheckState, max_p: u64,
         transition { _ -> cp_vals(src, dst, max_v, i + 1) }
     }
     machine cp_loans(src: @CheckState, dst: @mutable CheckState, lc: u64, i: u64) terminates? {
-        transition i <= lc && i < 32 {
+        transition i <= lc && i < 1152 {
             true -> l_one(src, dst, lc, i),
             _ -> {}
         }
     }
     machine l_one(src: @CheckState, dst: @mutable CheckState, lc: u64, i: u64)
-    requires i < 32 terminates? {
+    requires i < 1152 terminates? {
         dst.loan_active[i] = src.loan_active[i];
         dst.loan_kind[i] = src.loan_kind[i];
         dst.loan_root[i] = src.loan_root[i];
@@ -4020,13 +4040,13 @@ machine release_one_call_loan(ir: @|fir|::FlatIR, slot: u64, cs: @mutable CheckS
     machine check_def(ir: @|fir|::FlatIR, vid: u64, cs: @mutable CheckState)
     requires vid < 1024 terminates? {
         let lid: u64 = cs.val_loan_id[vid] as u64;
-        transition lid > 0 && lid < 32 {
+        transition lid > 0 && lid < 1152 {
             true -> release_loan_id(ir, lid, cs),
             _ -> {}
         }
     }
     machine release_loan_id(ir: @|fir|::FlatIR, lid: u64, cs: @mutable CheckState)
-    requires lid < 32 terminates? {
+    requires lid < 1152 terminates? {
         let is_temp: bool = cs.loan_active[lid] == LOAN_ACTIVE && cs.loan_carrier[lid] == 0 && cs.loan_child_cnt[lid] == 0;
         let is_param_root: bool = cs.loan_origin_param[lid] > 0 && cs.loan_origin_param[lid] < 255 && cs.loan_parent[lid] == 0 && cs.loan_val[lid] == 0;
         transition is_temp && !is_param_root {
@@ -4035,7 +4055,7 @@ machine release_one_call_loan(ir: @|fir|::FlatIR, slot: u64, cs: @mutable CheckS
         }
     }
     machine close_one(ir: @|fir|::FlatIR, lid: u64, cs: @mutable CheckState)
-    requires lid < 32 terminates? {
+    requires lid < 1152 terminates? {
         let kind: u8 = cs.loan_kind[lid];
         let root: u64 = cs.loan_root[lid] as u64;
         let plid: u64 = cs.loan_parent[lid] as u64;
@@ -4047,15 +4067,15 @@ machine release_one_call_loan(ir: @|fir|::FlatIR, slot: u64, cs: @mutable CheckS
         restore_p(plid, cs);
     }
     machine restore_p(plid: u64, cs: @mutable CheckState) terminates? {
-        transition plid > 0 && plid < 32 {
+        transition plid > 0 && plid < 1152 {
             true -> dec_p(plid, cs),
             _ -> {}
         }
     }
     machine dec_p(plid: u64, cs: @mutable CheckState)
-    requires plid < 32 terminates? {
-        let cur: u8 = cs.loan_child_cnt[plid];
-        let nxt: u8 = match cur > 0 { true -> cur - 1, _ -> 0 };
+    requires plid < 1152 terminates? {
+        let cur: u16 = cs.loan_child_cnt[plid];
+        let nxt: u16 = match cur > 0 { true -> cur - 1, _ -> 0 };
         cs.loan_child_cnt[plid] = nxt;
         match nxt == 0 && cs.loan_active[plid] != LOAN_DEAD {
             true -> { cs.loan_active[plid] = LOAN_ACTIVE; },
@@ -4310,12 +4330,12 @@ machine check_call_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |
     }
 
     machine finish_call(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, first_a: u64, argc: u64, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool terminates? {
-        let ret_lid: u8 = compute_ret_loan(prog, ir, first_a, argc, ins, cs);
+        let ret_lid: u16 = compute_ret_loan(prog, ir, first_a, argc, ins, cs);
         release_call_loans(ir, first_a, argc, cs);
         record_ret(prog, ins, ret_lid, idx, cs)
     }
 
-    machine compute_ret_loan(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, first_a: u64, argc: u64, ins: |fir|::Inst, cs: @mutable CheckState) -> u8 terminates? {
+    machine compute_ret_loan(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, first_a: u64, argc: u64, ins: |fir|::Inst, cs: @mutable CheckState) -> u16 terminates? {
         let is_ref: bool = |fir|::is_borrow_type(ins.type_id) || ins.type_id == |fir|::TY_SLICE;
         let cid: u64 = ins.arg0;
         transition is_ref && ins.dst > 0 && ins.dst < 1024 && cid > 0 && cid < 512 {
@@ -4324,7 +4344,7 @@ machine check_call_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |
         }
     }
 
-    machine resolve_rl(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, first_a: u64, argc: u64, cid: u64, dst: u64, ty: u16, cs: @mutable CheckState) -> u8
+    machine resolve_rl(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, first_a: u64, argc: u64, cid: u64, dst: u64, ty: u16, cs: @mutable CheckState) -> u16
     requires cid < 512, dst < 1024 terminates? {
         let rorig: u8 = prog.decls[cid].ret_lifetime_origin;
         let lkind: u8 = match ty == |fir|::TY_BORROW_MUT { true -> |fir|::ACCESS_MUT as u8, _ -> match ty == |fir|::TY_BORROW_WRITE { true -> |fir|::ACCESS_WRITE as u8, _ -> |fir|::ACCESS_SHARED as u8 } };
@@ -4336,7 +4356,7 @@ machine check_call_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |
         }
     }
 
-    machine copy_arg_loan(ir: @|fir|::FlatIR, slot: u64, cs: @CheckState) -> u8
+    machine copy_arg_loan(ir: @|fir|::FlatIR, slot: u64, cs: @CheckState) -> u16
     requires slot < 512 terminates? {
         let avid: u64 = ir.call_args[slot];
         transition avid > 0 && avid < 1024 {
@@ -4345,12 +4365,12 @@ machine check_call_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |
         }
     }
 
-    machine read_avl(avid: u64, cs: @CheckState) -> u8
+    machine read_avl(avid: u64, cs: @CheckState) -> u16
     requires avid < 1024 terminates? {
         cs.val_loan_id[avid]
     }
 
-    machine record_ret(prog: @|arena|::ProgramArena, ins: |fir|::Inst, ret_lid: u8, idx: u64, cs: @mutable CheckState) -> bool terminates? {
+    machine record_ret(prog: @|arena|::ProgramArena, ins: |fir|::Inst, ret_lid: u16, idx: u64, cs: @mutable CheckState) -> bool terminates? {
         transition {
             ins.type_id == |fir|::TY_NEVER -> mark_never_call(cs),
             ins.dst == 0 -> true,
@@ -4364,7 +4384,7 @@ machine check_call_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |
         true
     }
 
-    machine write_ret(dst: u64, ty: u16, ret_lid: u8, cs: @mutable CheckState) -> bool
+    machine write_ret(dst: u64, ty: u16, ret_lid: u16, cs: @mutable CheckState) -> bool
     requires dst < 1024 terminates? {
         cs.val_loan_id[dst] = ret_lid;
         set_val_bounds(dst, carrier_min(ty), carrier_max_sm(ty), cs)
@@ -4442,13 +4462,13 @@ machine check_borrow_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @m
     }
     machine record_loan(dst: u64, pid: u64, access: u8, mask: u64, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
     requires dst < 1024, pid < 128 terminates? {
-        let lid: u8 = alloc_loan(cs, access, pid, mask, 0, dst, 0, 0);
+        let lid: u16 = alloc_loan(cs, access, pid, mask, 0, dst, 0, 0);
         transition lid > 0 {
             true -> finish_b(dst, lid, cs),
             _ -> reject(cs, CHK_BAD_IR, idx, pos)
         }
     }
-    machine finish_b(dst: u64, lid: u8, cs: @mutable CheckState) -> bool
+    machine finish_b(dst: u64, lid: u16, cs: @mutable CheckState) -> bool
     requires dst < 1024 terminates? {
         cs.val_loan_id[dst] = lid;
         cs.val_lo[dst] = 0;
@@ -4480,13 +4500,13 @@ machine check_borrow_field_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, 
     }
     machine record_fb(dst: u64, pid: u64, access: u8, mask: u64, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
     requires dst < 1024, pid < 128 terminates? {
-        let lid: u8 = alloc_loan(cs, access, pid, mask, 0, dst, 0, 0);
+        let lid: u16 = alloc_loan(cs, access, pid, mask, 0, dst, 0, 0);
         transition lid > 0 {
             true -> finish_fb(dst, lid, cs),
             _ -> reject(cs, CHK_BAD_IR, idx, pos)
         }
     }
-    machine finish_fb(dst: u64, lid: u8, cs: @mutable CheckState) -> bool
+    machine finish_fb(dst: u64, lid: u16, cs: @mutable CheckState) -> bool
     requires dst < 1024 terminates? {
         cs.val_loan_id[dst] = lid;
         cs.val_lo[dst] = 0;
@@ -4509,12 +4529,12 @@ machine check_reborrow_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: 
         let plid: u64 = cs.place_loan_id[parent_p] as u64;
         transition {
             ps == PSTATE_MOVED || ps == PSTATE_PARTIAL -> reject(cs, CHK_USE_AFTER_MOVE, idx, ins.src_tok),
-            plid > 0 && plid < 32 -> check_matrix(ins, idx, dst, parent_p, plid, f_idx, child_acc, cs),
+            plid > 0 && plid < 1152 -> check_matrix(ins, idx, dst, parent_p, plid, f_idx, child_acc, cs),
             _ -> reject(cs, CHK_BORROW_CONFLICT, idx, ins.src_tok)
         }
     }
     machine check_matrix(ins: |fir|::Inst, idx: u64, dst: u64, parent_p: u64, plid: u64, f_idx: u64, child_acc: u8, cs: @mutable CheckState) -> bool
-    requires dst < 1024, parent_p < 128, plid < 32 terminates? {
+    requires dst < 1024, parent_p < 128, plid < 1152 terminates? {
         let p_act: u8 = cs.loan_active[plid];
         let p_kind: u8 = cs.loan_kind[plid];
         let is_whole: bool = f_idx == |fir|::FIELD_WHOLE;
@@ -4532,25 +4552,25 @@ machine check_reborrow_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: 
         }
     }
     machine alloc_child(dst: u64, plid: u64, p_kind: u8, child_acc: u8, cmask: u64, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
-    requires dst < 1024, plid < 32 terminates? {
+    requires dst < 1024, plid < 1152 terminates? {
         let root: u64 = cs.loan_root[plid] as u64;
         let orig: u8 = cs.loan_origin_param[plid];
         let sh: u8 = |fir|::ACCESS_SHARED as u8;
         let mut_k: u8 = |fir|::ACCESS_MUT as u8;
-        let clid: u8 = alloc_loan(cs, child_acc, root, cmask, 0, dst, plid as u8, orig);
+        let clid: u16 = alloc_loan(cs, child_acc, root, cmask, 0, dst, plid as u16, orig);
         transition clid > 0 {
             true -> suspend_parent(dst, plid, clid, p_kind, child_acc, sh, mut_k, cs),
             _ -> reject(cs, CHK_BAD_IR, idx, pos)
         }
     }
-    machine suspend_parent(dst: u64, plid: u64, clid: u8, p_kind: u8, child_acc: u8, sh: u8, mut_k: u8, cs: @mutable CheckState) -> bool
-    requires dst < 1024, plid < 32 terminates? {
+    machine suspend_parent(dst: u64, plid: u64, clid: u16, p_kind: u8, child_acc: u8, sh: u8, mut_k: u8, cs: @mutable CheckState) -> bool
+    requires dst < 1024, plid < 1152 terminates? {
         let next_act: u8 = match child_acc != sh {
             true -> LOAN_SUSPENDED,
             _ -> match p_kind == mut_k { true -> LOAN_FROZEN, _ -> cs.loan_active[plid] }
         };
         cs.loan_active[plid] = next_act;
-        cs.loan_child_cnt[plid] = match cs.loan_child_cnt[plid] < 255 { true -> cs.loan_child_cnt[plid] + 1, _ -> 255 };
+        cs.loan_child_cnt[plid] = match cs.loan_child_cnt[plid] < 1151 { true -> cs.loan_child_cnt[plid] + 1, _ -> 1151 };
         cs.val_loan_id[dst] = clid;
         cs.val_lo[dst] = 0;
         cs.val_hi[dst] = 0;
@@ -4575,12 +4595,12 @@ machine check_deref_read_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, 
             !check_rw_access_policy(prog, ir.decl_id, ety, true, false) -> reject(cs, CHK_ACCESS_POLICY_DENIED, idx, ins.src_tok),
             pty == |fir|::TY_BORROW_WRITE -> reject(cs, CHK_WRITE_ONLY_READ, idx, ins.src_tok),
             !|fir|::is_borrow_type(pty) -> reject(cs, CHK_BAD_IR, idx, ins.src_tok),
-            lid > 0 && lid < 32 -> check_l(prog, ir, ins, idx, dst, pid, lid, cs),
+            lid > 0 && lid < 1152 -> check_l(prog, ir, ins, idx, dst, pid, lid, cs),
             _ -> reject(cs, CHK_BORROW_CONFLICT, idx, ins.src_tok)
         }
     }
     machine check_l(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, pid: u64, lid: u64, cs: @mutable CheckState) -> bool
-    requires dst < 1024, pid < 128, lid < 32 terminates? {
+    requires dst < 1024, pid < 128, lid < 1152 terminates? {
         let act: u8 = cs.loan_active[lid];
         let sl: u64 = place_slot(ir, pid);
         let erased: bool = idx < 1024 && (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
@@ -4616,12 +4636,12 @@ machine check_deref_write_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR,
         transition {
             !check_rw_access_policy(prog, ir.decl_id, ety, false, true) -> reject(cs, CHK_ACCESS_POLICY_DENIED, idx, ins.src_tok),
             pty != |fir|::TY_BORROW_MUT && pty != |fir|::TY_BORROW_WRITE -> reject(cs, CHK_IMMUTABLE_WRITE, idx, ins.src_tok),
-            lid > 0 && lid < 32 -> check_l(prog, ir, ins, idx, pid, vid, lid, cs),
+            lid > 0 && lid < 1152 -> check_l(prog, ir, ins, idx, pid, vid, lid, cs),
             _ -> reject(cs, CHK_BORROW_CONFLICT, idx, ins.src_tok)
         }
     }
     machine check_l(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, pid: u64, vid: u64, lid: u64, cs: @mutable CheckState) -> bool
-    requires pid < 128, vid < 1024, lid < 32 terminates? {
+    requires pid < 128, vid < 1024, lid < 1152 terminates? {
         let vlo: SmInt = SmInt { neg: cs.val_lo_neg[vid], mag: cs.val_lo[vid] };
         let vhi: SmInt = SmInt { neg: cs.val_hi_neg[vid], mag: cs.val_hi[vid] };
         let is_agg: bool = |fir|::is_data_type(|fir|::strip_domains(prog, ins.type_id));
@@ -4635,7 +4655,7 @@ machine check_deref_write_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR,
         }
     }
     machine commit_dw(ir: @|fir|::FlatIR, pid: u64, vid: u64, lid: u64, cs: @mutable CheckState) -> bool
-    requires pid < 128, vid < 1024, lid < 32 terminates? {
+    requires pid < 128, vid < 1024, lid < 1152 terminates? {
         let root: u64 = cs.loan_root[lid] as u64;
         cs.place_rest_mask[pid] = 0;
         invalidate_root_facts(ir, root, cs);
@@ -4669,12 +4689,12 @@ machine check_deref_move_field_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u
         transition {
             pty == |fir|::TY_BORROW_WRITE -> reject(cs, CHK_WRITE_ONLY_READ, idx, ins.src_tok),
             pty != |fir|::TY_BORROW_MUT -> reject(cs, CHK_IMMUTABLE_WRITE, idx, ins.src_tok),
-            lid > 0 && lid < 32 -> check_l(ins, idx, dst, pid, f_idx, lid, cs),
+            lid > 0 && lid < 1152 -> check_l(ins, idx, dst, pid, f_idx, lid, cs),
             _ -> reject(cs, CHK_BORROW_CONFLICT, idx, ins.src_tok)
         }
     }
     machine check_l(ins: |fir|::Inst, idx: u64, dst: u64, pid: u64, f_idx: u64, lid: u64, cs: @mutable CheckState) -> bool
-    requires dst < 1024, pid < 128, f_idx < 64, lid < 32 terminates? {
+    requires dst < 1024, pid < 128, f_idx < 64, lid < 1152 terminates? {
         let mask: u64 = field_bit(f_idx);
         transition {
             cs.loan_active[lid] != LOAN_ACTIVE -> reject(cs, CHK_BORROW_CONFLICT, idx, ins.src_tok),
@@ -5193,12 +5213,12 @@ machine check_deref_field_read_inst(prog: @|arena|::ProgramArena, ir: @|fir|::Fl
             pty == |fir|::TY_BORROW_WRITE -> reject(cs, CHK_WRITE_ONLY_READ, idx, ins.src_tok),
             !|fir|::is_borrow_type(pty) -> reject(cs, CHK_BAD_IR, idx, ins.src_tok),
             (cs.place_rest_mask[pid] & mask) != 0 -> reject(cs, CHK_RESTORE_MISSING, idx, ins.src_tok),
-            lid > 0 && lid < 32 -> check_l(prog, ir, ins, idx, dst, pid, f_idx, lid, cs),
+            lid > 0 && lid < 1152 -> check_l(prog, ir, ins, idx, dst, pid, f_idx, lid, cs),
             true -> read_dfr_bounds(ir, dst, pid, f_idx, |fir|::strip_domains(prog, ins.type_id), cs)
         }
     }
     machine check_l(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, pid: u64, f_idx: u64, lid: u64, cs: @mutable CheckState) -> bool
-    requires dst < 1024, pid < 128, f_idx < 256, lid < 32 terminates? {
+    requires dst < 1024, pid < 128, f_idx < 256, lid < 1152 terminates? {
         let act: u8 = cs.loan_active[lid];
         let erased: bool = idx < 1024 && (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
         transition {
@@ -5248,15 +5268,15 @@ machine check_make_slice_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs
     machine record_sl(dst: u64, arr_pid: u64, access: u8, orig: u8, sl_len: u64, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
     requires dst < 1024, arr_pid < 128 terminates? {
         let plid: u64 = cs.place_loan_id[arr_pid] as u64;
-        let eff_orig: u8 = match orig == 0 && plid > 0 && plid < 32 { true -> cs.loan_origin_param[plid], _ -> orig };
-        let root: u64 = match eff_orig == 255 { true -> 0, _ -> match plid > 0 && plid < 32 { true -> cs.loan_root[plid] as u64, _ -> arr_pid } };
-        let lid: u8 = alloc_loan(cs, access, root, 1, 0, dst, 0, eff_orig);
+        let eff_orig: u8 = match orig == 0 && plid > 0 && plid < 1152 { true -> cs.loan_origin_param[plid], _ -> orig };
+        let root: u64 = match eff_orig == 255 { true -> 0, _ -> match plid > 0 && plid < 1152 { true -> cs.loan_root[plid] as u64, _ -> arr_pid } };
+        let lid: u16 = alloc_loan(cs, access, root, 1, 0, dst, 0, eff_orig);
         transition lid > 0 {
             true -> done_sl(dst, lid, sl_len, cs),
             _ -> reject(cs, CHK_BAD_IR, idx, pos)
         }
     }
-    machine done_sl(dst: u64, lid: u8, sl_len: u64, cs: @mutable CheckState) -> bool
+    machine done_sl(dst: u64, lid: u16, sl_len: u64, cs: @mutable CheckState) -> bool
     requires dst < 1024 terminates? {
         cs.val_loan_id[dst] = lid;
         set_val_bounds(dst, SmInt { neg: 0, mag: sl_len }, SmInt { neg: 0, mag: sl_len }, cs)
@@ -5317,16 +5337,16 @@ machine check_make_subslice_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64,
     machine record_sub(ir: @|fir|::FlatIR, dst: u64, arr_pid: u64, lo_v: u64, hi_v: u64, access: u8, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
     requires dst < 1024, arr_pid < 128, lo_v < 1024, hi_v < 1024 terminates? {
         let plid: u64 = cs.place_loan_id[arr_pid] as u64;
-        let eff_orig: u8 = match plid > 0 && plid < 32 { true -> cs.loan_origin_param[plid], _ -> 0 };
-        let root: u64 = match plid > 0 && plid < 32 { true -> cs.loan_root[plid] as u64, _ -> arr_pid };
-        let lid: u8 = alloc_loan(cs, access, root, 1, 0, dst, 0, eff_orig);
+        let eff_orig: u8 = match plid > 0 && plid < 1152 { true -> cs.loan_origin_param[plid], _ -> 0 };
+        let root: u64 = match plid > 0 && plid < 1152 { true -> cs.loan_root[plid] as u64, _ -> arr_pid };
+        let lid: u16 = alloc_loan(cs, access, root, 1, 0, dst, 0, eff_orig);
         let flen: u64 = compute_fixed_sub_len(ir, lo_v, hi_v, cs);
         transition lid > 0 {
             true -> done_sub(dst, lid, flen, cs),
             _ -> reject(cs, CHK_BAD_IR, idx, pos)
         }
     }
-    machine done_sub(dst: u64, lid: u8, flen: u64, cs: @mutable CheckState) -> bool
+    machine done_sub(dst: u64, lid: u16, flen: u64, cs: @mutable CheckState) -> bool
     requires dst < 1024 terminates? {
         cs.val_loan_id[dst] = lid;
         set_val_bounds(dst, SmInt { neg: 0, mag: flen }, SmInt { neg: 0, mag: flen }, cs)
@@ -5498,7 +5518,7 @@ machine check_deref_field_write_inst(prog: @|arena|::ProgramArena, ir: @|fir|::F
         let val_ok: bool = cs.val_known[vid] == 1 && (is_agg || (sm_le(carrier_min_p(prog, ins.type_id), vlo) && sm_le(vhi, carrier_max_sm_p(prog, ins.type_id))));
         transition {
             (p.type_id != |fir|::TY_BORROW_MUT && p.type_id != |fir|::TY_BORROW_WRITE) || p.mutable_flag != 1 -> reject(cs, CHK_IMMUTABLE_WRITE, idx, ins.src_tok),
-            lid > 0 && lid < 32 && cs.loan_active[lid] != LOAN_ACTIVE -> reject(cs, CHK_BORROW_CONFLICT, idx, ins.src_tok),
+            lid > 0 && lid < 1152 && cs.loan_active[lid] != LOAN_ACTIVE -> reject(cs, CHK_BORROW_CONFLICT, idx, ins.src_tok),
             (cs.place_rest_mask[pid] & mask) == 0 && type_is_linear(prog, ins.type_id) -> reject(cs, CHK_LINEAR_UNCONSUMED, idx, ins.src_tok),
             !val_ok -> reject(cs, CHK_CONST_RANGE, idx, ins.src_tok),
             true -> commit_dfw(ir, pid, lid, f_idx, mask, cs)
@@ -5510,14 +5530,14 @@ machine check_deref_field_write_inst(prog: @|arena|::ProgramArena, ir: @|fir|::F
             true -> { cs.place_rest_mask[pid] = cs.place_rest_mask[pid] & (~mask); },
             _ -> {}
         };
-        match lid > 0 && lid < 32 {
+        match lid > 0 && lid < 1152 {
             true -> inv_root(ir, lid, cs),
             _ -> {}
         };
         true
     }
     machine inv_root(ir: @|fir|::FlatIR, lid: u64, cs: @mutable CheckState)
-    requires lid < 32 terminates? {
+    requires lid < 1152 terminates? {
         let root: u64 = cs.loan_root[lid] as u64;
         invalidate_root_facts(ir, root, cs);
     }
@@ -6679,13 +6699,13 @@ machine check_native_borrow_at_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u
     }
     machine alloc_nb(ins: |fir|::Inst, idx: u64, dst: u64, cs: @mutable CheckState) -> bool
     requires dst < 1024 terminates? {
-        let lid: u8 = alloc_loan(cs, (ins.imm & 255) as u8, 0, 1, 0, dst, 0, 255);
+        let lid: u16 = alloc_loan(cs, (ins.imm & 255) as u8, 0, 1, 0, dst, 0, 255);
         transition lid > 0 {
             true -> record_nb(dst, lid, cs),
             _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
         }
     }
-    machine record_nb(dst: u64, lid: u8, cs: @mutable CheckState) -> bool
+    machine record_nb(dst: u64, lid: u16, cs: @mutable CheckState) -> bool
     requires dst < 1024 terminates? {
         cs.val_loan_id[dst] = lid;
         cs.val_lo[dst] = 0;
@@ -6713,12 +6733,12 @@ machine check_native_upgrade_mut_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx:
         transition {
             !reach_ok -> reject(cs, CHK_EFFECT_REACHES, idx, ins.src_tok),
             !adm_ok -> reject(cs, CHK_UNSAFE_NOT_ADMITTED, idx, ins.src_tok),
-            plid > 0 && plid < 32 -> check_parent(ins, idx, dst, plid, cs),
+            plid > 0 && plid < 1152 -> check_parent(ins, idx, dst, plid, cs),
             _ -> reject(cs, CHK_BORROW_CONFLICT, idx, ins.src_tok)
         }
     }
     machine check_parent(ins: |fir|::Inst, idx: u64, dst: u64, plid: u64, cs: @mutable CheckState) -> bool
-    requires dst < 1024, plid < 32 terminates? {
+    requires dst < 1024, plid < 1152 terminates? {
         let ok_p: bool = cs.loan_active[plid] == LOAN_ACTIVE && cs.loan_kind[plid] == (|fir|::ACCESS_SHARED as u8);
         transition ok_p {
             true -> alloc_up(ins, idx, dst, plid, cs),
@@ -6726,20 +6746,20 @@ machine check_native_upgrade_mut_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx:
         }
     }
     machine alloc_up(ins: |fir|::Inst, idx: u64, dst: u64, plid: u64, cs: @mutable CheckState) -> bool
-    requires dst < 1024, plid < 32 terminates? {
+    requires dst < 1024, plid < 1152 terminates? {
         let root: u64 = cs.loan_root[plid] as u64;
         let fmask: u64 = cs.loan_field_mask[plid];
         let orig: u8 = cs.loan_origin_param[plid];
-        let clid: u8 = alloc_loan(cs, |fir|::ACCESS_MUT as u8, root, fmask, 0, dst, plid as u8, orig);
+        let clid: u16 = alloc_loan(cs, |fir|::ACCESS_MUT as u8, root, fmask, 0, dst, plid as u16, orig);
         transition clid > 0 {
             true -> commit_up(dst, plid, clid, cs),
             _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
         }
     }
-    machine commit_up(dst: u64, plid: u64, clid: u8, cs: @mutable CheckState) -> bool
-    requires dst < 1024, plid < 32 terminates? {
+    machine commit_up(dst: u64, plid: u64, clid: u16, cs: @mutable CheckState) -> bool
+    requires dst < 1024, plid < 1152 terminates? {
         cs.loan_active[plid] = LOAN_SUSPENDED;
-        match cs.loan_child_cnt[plid] < 255 {
+        match cs.loan_child_cnt[plid] < 1151 {
             true -> { cs.loan_child_cnt[plid] = cs.loan_child_cnt[plid] + 1; },
             _ -> {}
         };
@@ -9654,11 +9674,12 @@ requires slot < 16 terminates? {
     let bp: u64 = slot * 128;
     let bv: u64 = slot * 1024;
     let br: u64 = slot * 32;
+    let bl: u64 = slot * 1152;
     let bs: u64 = slot * 16;
     let max_p: u64 = ir_max_p(ir);
     let max_v: u64 = match cs.dirty_vals < ir.val_count { true -> cs.dirty_vals, _ -> ir.val_count };
     let rmax: u64 = match cs.rel_le_count > cs.rel_count { true -> cs.rel_le_count, _ -> cs.rel_count };
-    let lc: u64 = cs.loan_count;
+    let lc: u64 = cs.path_loan_count;
     let sc: u64 = cs.sum_count;
     cs.cfg.val_max[slot] = match max_v < 1024 { true -> (max_v as u16), _ -> 1023 };
     cs.cfg.rel_count[slot] = cs.rel_count;
@@ -9667,7 +9688,7 @@ requires slot < 16 terminates? {
     cs.cfg.loan_count[slot] = lc;
     match max_p > 0 { true -> st_p(cs, bp, max_p, 1), _ -> {} };
     match max_v > 0 { true -> st_v(cs, bv, max_v, 1), _ -> {} };
-    match lc > 0 { true -> st_l(cs, br, lc, 1), _ -> {} };
+    match lc > 0 { true -> st_l(cs, bl, lc, 1), _ -> {} };
     match rmax > 0 { true -> st_r(cs, br, rmax, 0), _ -> {} };
     match sc > 0 { true -> st_s(cs, bs, sc, 0), _ -> {} };
 
@@ -9744,23 +9765,16 @@ requires slot < 16 terminates? {
         transition { _ -> st_v(cs, bv, max_v, i + 1) }
     }
     machine st_l(cs: @mutable CheckState, bl: u64, lc: u64, i: u64)
-    requires bl <= 480 terminates? {
-        transition i <= lc && i < 32 {
+    requires bl <= 17280 terminates? {
+        transition i <= lc && i < 1152 {
             true -> do_l(cs, bl, lc, i),
             _ -> {}
         }
     }
     machine do_l(cs: @mutable CheckState, bl: u64, lc: u64, i: u64)
-    requires bl <= 480, i < 32 terminates? {
+    requires bl <= 17280, i < 1152 terminates? {
         let idx: u64 = bl + i;
-        cs.cfg.loan_active_kind[idx] = (cs.loan_active[i] & 15) | ((cs.loan_kind[i] & 15) << 4);
-        cs.cfg.loan_root[idx] = cs.loan_root[i];
-        cs.cfg.loan_field_mask[idx] = cs.loan_field_mask[i];
-        cs.cfg.loan_carrier[idx] = cs.loan_carrier[i];
-        cs.cfg.loan_val[idx] = cs.loan_val[i];
-        cs.cfg.loan_parent[idx] = cs.loan_parent[i];
-        cs.cfg.loan_child_cnt[idx] = cs.loan_child_cnt[i];
-        cs.cfg.loan_origin_param[idx] = cs.loan_origin_param[i];
+        cs.cfg.loans[idx] = LoanOnPath { active: cs.loan_active[i], carrier: cs.loan_carrier[i], val: cs.loan_val[i], children: cs.loan_child_cnt[i] };
         transition { _ -> st_l(cs, bl, lc, i + 1) }
     }
     machine st_r(cs: @mutable CheckState, br: u64, rmax: u64, i: u64)
@@ -9801,6 +9815,7 @@ requires slot < 16 terminates? {
     let bp: u64 = slot * 128;
     let bv: u64 = slot * 1024;
     let br: u64 = slot * 32;
+    let bl: u64 = slot * 1152;
     let bs: u64 = slot * 16;
     let max_p: u64 = ir_max_p(ir);
     let cmv: u64 = cs.cfg.val_max[slot] as u64;
@@ -9815,12 +9830,11 @@ requires slot < 16 terminates? {
     cs.rel_count = rc;
     cs.rel_le_count = rlc;
     cs.sum_count = sc;
-    cs.loan_count = lc;
-    cs.dirty_loans = match lc > cs.dirty_loans { true -> lc, _ -> cs.dirty_loans };
+    cs.path_loan_count = lc;
     cs.blk_dead = 0;
     match max_p > 0 { true -> ld_p(cs, bp, max_p, 1), _ -> {} };
     match max_v > 0 { true -> ld_v(cs, bv, max_v, 1), _ -> {} };
-    match lc > 0 { true -> ld_l(cs, br, lc, 1), _ -> {} };
+    match cs.loan_count > 0 { true -> ld_l(cs, bl, lc, 1), _ -> {} };
     match rmax > 0 { true -> ld_r(cs, br, rmax, 0), _ -> {} };
     match sc > 0 { true -> ld_s(cs, bs, sc, 0), _ -> {} };
 
@@ -9910,25 +9924,20 @@ requires slot < 16 terminates? {
         transition { _ -> ld_v(cs, bv, max_v, i + 1) }
     }
     machine ld_l(cs: @mutable CheckState, bl: u64, lc: u64, i: u64)
-    requires bl <= 480 terminates? {
-        transition i <= lc && i < 32 {
+    requires bl <= 17280 terminates? {
+        transition i <= cs.loan_count && i < 1152 {
             true -> do_l(cs, bl, lc, i),
             _ -> {}
         }
     }
     machine do_l(cs: @mutable CheckState, bl: u64, lc: u64, i: u64)
-    requires bl <= 480, i < 32 terminates? {
+    requires bl <= 17280, i < 1152 terminates? {
         let idx: u64 = bl + i;
-        let ak: u8 = cs.cfg.loan_active_kind[idx];
-        cs.loan_active[i] = ak & 15;
-        cs.loan_kind[i] = (ak >> 4) & 15;
-        cs.loan_root[i] = cs.cfg.loan_root[idx];
-        cs.loan_field_mask[i] = cs.cfg.loan_field_mask[idx];
-        cs.loan_carrier[i] = cs.cfg.loan_carrier[idx];
-        cs.loan_val[i] = cs.cfg.loan_val[idx];
-        cs.loan_parent[i] = cs.cfg.loan_parent[idx];
-        cs.loan_child_cnt[i] = cs.cfg.loan_child_cnt[idx];
-        cs.loan_origin_param[i] = cs.cfg.loan_origin_param[idx];
+        let row: LoanOnPath = match i <= lc { true -> cs.cfg.loans[idx], _ -> LoanOnPath { active: LOAN_DEAD, carrier: 0, val: 0, children: 0 } };
+        cs.loan_active[i] = row.active;
+        cs.loan_carrier[i] = row.carrier;
+        cs.loan_val[i] = row.val;
+        cs.loan_child_cnt[i] = row.children;
         transition { _ -> ld_l(cs, bl, lc, i + 1) }
     }
     machine ld_r(cs: @mutable CheckState, br: u64, rmax: u64, i: u64)
@@ -9970,24 +9979,25 @@ requires slot < 16 terminates? {
     let bp: u64 = slot * 128;
     let bv: u64 = slot * 1024;
     let br: u64 = slot * 32;
+    let bl: u64 = slot * 1152;
     let max_p: u64 = ir_max_p(ir);
     let cmv: u64 = cs.cfg.val_max[slot] as u64;
     let max_v: u64 = match cmv < ir.val_count { true -> cmv, _ -> ir.val_count };
     let rcnt: u64 = cs.cfg.rel_count[slot];
     let rle_cnt: u64 = cs.cfg.rel_le_count[slot];
     let old_lc: u64 = cs.cfg.loan_count[slot];
-    let new_lc: u64 = match cs.loan_count > old_lc { true -> cs.loan_count, _ -> old_lc };
+    let new_lc: u64 = match cs.path_loan_count > old_lc { true -> cs.path_loan_count, _ -> old_lc };
     cs.cfg.loan_count[slot] = new_lc;
     let ok_p: bool = merge_p(ir, bp, cs, max_p, 1);
     transition ok_p {
-        true -> finish_merge(ir, bv, br, rcnt, rle_cnt, new_lc, max_v, cs),
+        true -> finish_merge(ir, bv, br, bl, rcnt, rle_cnt, old_lc, new_lc, max_v, cs),
         _ -> false
     }
 
-    machine finish_merge(ir: @|fir|::FlatIR, bv: u64, br: u64, rcnt: u64, rle_cnt: u64, new_lc: u64, max_v: u64, cs: @mutable CheckState) -> bool
-    requires bv <= 15360, br <= 480 terminates? {
+    machine finish_merge(ir: @|fir|::FlatIR, bv: u64, br: u64, bl: u64, rcnt: u64, rle_cnt: u64, old_lc: u64, new_lc: u64, max_v: u64, cs: @mutable CheckState) -> bool
+    requires bv <= 15360, br <= 480, bl <= 17280 terminates? {
         match max_v > 0 { true -> merge_v(bv, cs, max_v, 1), _ -> {} };
-        match new_lc > 0 { true -> merge_l(br, cs, new_lc, 1), _ -> {} };
+        match new_lc > 0 { true -> merge_l(bl, cs, old_lc, new_lc, 1), _ -> {} };
         match rcnt > 0 { true -> merge_r(ir, br, rcnt, cs, 0), _ -> {} };
         match rle_cnt > 0 { true -> merge_rle(ir, br, rle_cnt, cs, 0), _ -> {} };
         true
@@ -10039,43 +10049,36 @@ requires slot < 16 terminates? {
         let new_hn: u8 = match both_live { true -> max_hi.neg, _ -> 0 };
         cs.cfg.place_flags[idx] = new_live | ((new_ln & 1) << 1) | ((new_hn & 1) << 2) | ((new_ps & 3) << 4);
         cs.cfg.place_init_mask[idx] = merged_init;
-        let d_pl: u8 = cs.cfg.place_loan_id[idx];
-        let i_pl: u8 = cs.place_loan_id[i];
+        let d_pl: u16 = cs.cfg.place_loan_id[idx];
+        let i_pl: u16 = cs.place_loan_id[i];
         cs.cfg.place_loan_id[idx] = match d_pl > 0 && i_pl > 0 { true -> d_pl, _ -> 0 };
         cs.cfg.place_val[idx] = match both_live && (cs.cfg.place_val[idx] as u64) == cs.place_val[i] { true -> cs.cfg.place_val[idx], _ -> 0 };
         cs.cfg.place_lo[idx] = match both_live { true -> min_lo.mag, _ -> 0 };
         cs.cfg.place_hi[idx] = match both_live { true -> max_hi.mag, _ -> 0 };
         cs.cfg.place_tag_mask[idx] = cs.cfg.place_tag_mask[idx] | cs.place_tag_mask[i];
         cs.cfg.slice_len_val[idx] = match (cs.cfg.slice_len_val[idx] as u64) == cs.slice_len_val[i] { true -> cs.cfg.slice_len_val[idx], _ -> 0 };
-        merge_p(ir, bp, cs, max_p, i + 1)
-    }
-
-    machine merge_l(bl: u64, cs: @mutable CheckState, lc: u64, i: u64)
-    requires bl <= 480 terminates? {
-        transition i <= lc && i < 32 {
-            true -> step_l(bl, cs, lc, i),
-            _ -> {}
+        transition both_live && d_pl != i_pl && (d_pl != 0 || i_pl != 0) {
+            true -> reject(cs, CHK_BORROW_CONFLICT, 0, 0),
+            _ -> merge_p(ir, bp, cs, max_p, i + 1)
         }
     }
-    machine step_l(bl: u64, cs: @mutable CheckState, lc: u64, i: u64)
-    requires bl <= 480, i < 32 terminates? {
+
+    machine merge_l(bl: u64, cs: @mutable CheckState, saved: u64, lc: u64, i: u64)
+    requires bl <= 17280 terminates? {
+        transition i <= lc && i < 1152 { true -> step_l(bl, cs, saved, lc, i), _ -> {} }
+    }
+    machine step_l(bl: u64, cs: @mutable CheckState, saved: u64, lc: u64, i: u64)
+    requires bl <= 17280, i < 1152 terminates? {
         let idx: u64 = bl + i;
-        let ak: u8 = cs.cfg.loan_active_kind[idx];
-        let d_act: u8 = ak & 15;
-        let d_knd: u8 = (ak >> 4) & 15;
-        let i_act: u8 = cs.loan_active[i];
-        let i_knd: u8 = cs.loan_kind[i];
-        let new_act: u8 = match loan_act_prio(i_act) > loan_act_prio(d_act) { true -> i_act, _ -> d_act };
-        let new_knd: u8 = match d_act == LOAN_DEAD { true -> i_knd, _ -> d_knd };
-        cs.cfg.loan_active_kind[idx] = (new_act & 15) | ((new_knd & 15) << 4);
-        cs.cfg.loan_root[idx] = match d_act == LOAN_DEAD { true -> cs.loan_root[i], _ -> cs.cfg.loan_root[idx] };
-        cs.cfg.loan_field_mask[idx] = cs.cfg.loan_field_mask[idx] | cs.loan_field_mask[i];
-        cs.cfg.loan_carrier[idx] = match d_act == LOAN_DEAD { true -> cs.loan_carrier[i], _ -> cs.cfg.loan_carrier[idx] };
-        cs.cfg.loan_val[idx] = match d_act == LOAN_DEAD { true -> cs.loan_val[i], _ -> cs.cfg.loan_val[idx] };
-        cs.cfg.loan_parent[idx] = match d_act == LOAN_DEAD { true -> cs.loan_parent[i], _ -> cs.cfg.loan_parent[idx] };
-        cs.cfg.loan_child_cnt[idx] = match cs.loan_child_cnt[i] > cs.cfg.loan_child_cnt[idx] { true -> cs.loan_child_cnt[i], _ -> cs.cfg.loan_child_cnt[idx] };
-        cs.cfg.loan_origin_param[idx] = match d_act == LOAN_DEAD { true -> cs.loan_origin_param[i], _ -> cs.cfg.loan_origin_param[idx] };
-        transition { _ -> merge_l(bl, cs, lc, i + 1) }
+        let old: LoanOnPath = match i <= saved { true -> cs.cfg.loans[idx], _ -> LoanOnPath { active: LOAN_DEAD, carrier: 0, val: 0, children: 0 } };
+        let incoming: u8 = cs.loan_active[i];
+        cs.cfg.loans[idx] = LoanOnPath {
+            active: match loan_act_prio(incoming) > loan_act_prio(old.active) { true -> incoming, _ -> old.active },
+            carrier: match old.active == LOAN_DEAD && incoming != LOAN_DEAD { true -> cs.loan_carrier[i], _ -> old.carrier },
+            val: match old.active == LOAN_DEAD && incoming != LOAN_DEAD { true -> cs.loan_val[i], _ -> old.val },
+            children: match cs.loan_child_cnt[i] > old.children { true -> cs.loan_child_cnt[i], _ -> old.children }
+        };
+        transition { _ -> merge_l(bl, cs, saved, lc, i + 1) }
     }
 
     machine merge_v(bv: u64, cs: @mutable CheckState, max_v: u64, i: u64)

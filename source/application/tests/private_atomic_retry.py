@@ -52,6 +52,13 @@ def main():
         check(rust, omega, directory, ordered, False)
         check(rust, omega, directory, released, False)
         check(rust, omega, directory, released.replace(release, ""), True)
+        # The same private cell remains usable after each borrow ends.
+        one_cycle = f"acquire(@flag);\n    {release}"
+        assert released.count(one_cycle) == 1
+        repeated = released.replace(one_cycle, "\n    ".join([one_cycle] * 32))
+        check(rust, omega, directory, repeated, False)
+        last_release = repeated.rindex(release)
+        check(rust, omega, directory, repeated[:last_release] + repeated[last_release + len(release):], True)
         for condition, held in (("true", False), ("false", True)):
             conditional_release = f"match {condition} {{ true -> {{ {release} }}, _ -> {{}} }};"
             check(rust, omega, directory, released.replace(release, conditional_release), held)
