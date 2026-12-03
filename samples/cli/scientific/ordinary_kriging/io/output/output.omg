@@ -27,20 +27,25 @@ public machine number(value: f64) reaches |process_authority|::StandardOutput in
     }
 }
 machine integer(value: i64 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput invokes |console|::Console {
-    transition value < 0 { true -> negative(value), false -> digit(value, 1000000000000000000i64 as + |numeric_policy|::Wrapping, false, 19) }
-    machine negative(value: i64 in |numeric_policy|::Wrapping) { |console|::Console::write("-"); transition { _ -> digit(0 - value, 1000000000000000000i64 as + |numeric_policy|::Wrapping, false, 19) } }
-    machine digit(value: i64 in |numeric_policy|::Wrapping, place: i64 in |numeric_policy|::Wrapping, started: bool, remaining: u64) requires place > 0
+    transition value < 0 { true -> negative(value), false -> digit(value, 1000000000000000000i64, false, 19) }
+    machine negative(value: i64 in |numeric_policy|::Wrapping) { |console|::Console::write("-"); transition { _ -> digit(0 - value, 1000000000000000000i64, false, 19) } }
+    machine digit(value: i64 in |numeric_policy|::Wrapping, place: i64, started: bool, remaining: u64) requires place > 0
     terminates by remaining {
-        let character: i64 in |numeric_policy|::Wrapping = value / place;
+        let character: i64 in |numeric_policy|::Wrapping = value / (place as + |numeric_policy|::Wrapping);
         transition character != 0 || started || place == 1 { true -> write(value, place, character, remaining), false -> advance(value, place, false, remaining) }
     }
-    machine write(value: i64 in |numeric_policy|::Wrapping, place: i64 in |numeric_policy|::Wrapping, character: i64 in |numeric_policy|::Wrapping, remaining: u64) requires place > 0
+    machine write(value: i64 in |numeric_policy|::Wrapping, place: i64, character: i64 in |numeric_policy|::Wrapping, remaining: u64) requires place > 0
     terminates by remaining {
         |console|::Console::write_byte(|numeric_conversion|::narrow_i64_to_i32_saturating((character + 48) as - |numeric_policy|::Wrapping)); transition { _ -> advance(value, place, true, remaining) }
     }
-    machine advance(value: i64 in |numeric_policy|::Wrapping, place: i64 in |numeric_policy|::Wrapping, started: bool, remaining: u64) requires place > 0
+    machine advance(value: i64 in |numeric_policy|::Wrapping, place: i64, started: bool, remaining: u64) requires place > 0
     terminates by remaining {
-        transition remaining > 1 && place >= 10 { true -> digit(value % place, place / 10, started, remaining - 1), false -> done() }
+        let next_place: i64 = place / 10;
+        transition {
+            remaining <= 1 -> done(),
+            next_place <= 0 -> done(),
+            _ -> digit(value % (place as + |numeric_policy|::Wrapping), next_place, started, remaining - 1)
+        }
     }
     machine done() { }
 }
