@@ -25,7 +25,7 @@ fn assertion_selection_and_partial_crash_exclusions_match_spec_acceptance() {
     };
     let host_name = host.target_name();
     let base_program = r#"
-boundary trait Assert {
+public boundary trait Assert {
     machine check(ok: bool) reaches none crashes? Trap;
 }
 public Checking satisfies Assert {
@@ -160,7 +160,7 @@ machine build(builder: @mutable BuildPlan) {{
 "#
     );
     let template = r#"
-boundary trait Console {
+public boundary trait Console {
     machine write() reaches Console;
 }
 public SilentConsole satisfies Console {
@@ -244,7 +244,7 @@ machine build(builder: @mutable BuildPlan) {{
 
     // Clean program that never mentions Console still resolves `Build::exclude_service::<Console>`.
     let unused_service_program = r#"
-boundary trait Console {
+public boundary trait Console {
     machine write() reaches Console;
 }
 machine main() reaches none {}
@@ -273,11 +273,11 @@ fn semantic_service_calls_are_distinguished_from_physical_effects() {
     };
     let host_name = host.target_name();
     let program = r#"
-boundary trait OutputParent {}
-boundary trait Console: OutputParent {
+public boundary trait OutputParent {}
+public boundary trait Console: OutputParent {
     machine write() reaches Console;
 }
-boundary trait Logger {
+public boundary trait Logger {
     machine log() reaches <= Console;
 }
 public SilentConsole satisfies Console {
