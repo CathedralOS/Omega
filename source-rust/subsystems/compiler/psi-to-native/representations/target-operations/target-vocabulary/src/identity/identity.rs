@@ -235,9 +235,20 @@ pub fn encode_read_byte_payload(
 pub fn encode_layout(bytes: &mut Vec<u8>, layout: &ConventionalSumLayout) {
     calling::encode_shape(bytes, layout.shape);
     bytes.push(match layout.discriminant {
+        calling_conventions::SumDiscriminantEncoding::Tagged
+            if layout.case_tag_values.is_some() =>
+        {
+            2
+        }
         calling_conventions::SumDiscriminantEncoding::Tagged => 0,
         calling_conventions::SumDiscriminantEncoding::ZeroSentinel => 1,
     });
+    if let Some(tags) = &layout.case_tag_values {
+        encode_len(bytes, tags.len());
+        for tag in tags {
+            bytes.extend_from_slice(&tag.to_le_bytes());
+        }
+    }
     crate::codec_bytes::push_encoded(bytes, layout.tag_byte_offset.to_le_bytes());
     calling::encode_shape(bytes, layout.tag_shape);
     encode_len(bytes, layout.common_fields.len());

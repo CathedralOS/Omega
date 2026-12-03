@@ -149,23 +149,28 @@ pub(crate) fn field_shape(
                         1,
                     ))
                 }
+                // A whole-field placement changes only the offset. Preserve the
+                // integer or floating ABI shape of the declared value.
+                None | Some(semantic_vocabulary::AuthoredFieldStorage::Direct { .. }) => {
+                    calling_conventions::terminal_layout::register_storage_shape(scalar).or_else(
+                        || {
+                            let closed =
+                                semantic_vocabulary::ClosedScalarType::try_from(scalar).ok()?;
+                            let semantic_vocabulary::ClosedScalarType::Integer(int) = closed else {
+                                return None;
+                            };
+                            (int.carrier() == semantic_vocabulary::IntegerCarrier::Fixed
+                                && int.bits() > 64)
+                                .then(|| ValueShape::field_integer(int))
+                        },
+                    )
+                }
                 Some(storage) => {
                     let codec = runtime_abi::ScalarStorageCodec::from_scalar(
                         storage.stored_scalar().unwrap_or(scalar),
                     )?;
                     Some(ValueShape::integer(u32::from(codec.byte_size()), 1))
                 }
-                None => calling_conventions::terminal_layout::register_storage_shape(scalar)
-                    .or_else(|| {
-                        let closed =
-                            semantic_vocabulary::ClosedScalarType::try_from(scalar).ok()?;
-                        let semantic_vocabulary::ClosedScalarType::Integer(int) = closed else {
-                            return None;
-                        };
-                        (int.carrier() == semantic_vocabulary::IntegerCarrier::Fixed
-                            && int.bits() > 64)
-                            .then(|| ValueShape::field_integer(int))
-                    }),
             }
         }
         RecordFieldValue::Structural(argument) => {

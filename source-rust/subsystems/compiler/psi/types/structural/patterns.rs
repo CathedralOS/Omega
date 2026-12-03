@@ -9,6 +9,9 @@ macro_rules! record_or_mixed_shape_pattern {
         } | $crate::StructuralTypeShape::Mixed {
             fields: $fields,
             ..
+        } | $crate::StructuralTypeShape::TargetSum {
+            fields: $fields,
+            ..
         }
     };
 }
@@ -31,6 +34,13 @@ macro_rules! byte_sequence_view_carrier_pattern {
 #[macro_export]
 macro_rules! sum_or_mixed_shape_pattern {
     () => {
-        $crate::StructuralTypeShape::Sum { .. } | $crate::StructuralTypeShape::Mixed { .. }
+        $crate::StructuralTypeShape::Sum { .. }
+            | $crate::StructuralTypeShape::Mixed { .. }
+            | $crate::StructuralTypeShape::TargetSum { .. }
+    };
+    ($cases:ident) => {
+        $crate::StructuralTypeShape::Sum { cases: $cases }
+            | $crate::StructuralTypeShape::Mixed { cases: $cases, .. }
+            | $crate::StructuralTypeShape::TargetSum { cases: $cases, .. }
     };
 }

@@ -153,11 +153,28 @@ public machine inspect_policy_storage<const Policy: |layout|::FixedLayout<Pair>>
     let [realization] = plan.target_layouts(&source).as_array().unwrap();
     assert_eq!(realization.target_facts.profile, "windows_x86_64");
     assert_eq!(
-        realization.geometry.validated_layout.offsets.as_deref(),
+        realization
+            .geometry
+            .validated_layout
+            .record()
+            .unwrap()
+            .offsets
+            .as_deref(),
         Some([8, 0].as_slice())
     );
-    assert_eq!(realization.geometry.validated_layout.size, Some(16));
-    assert_eq!(realization.geometry.validated_layout.align, 8);
+    assert_eq!(
+        realization.geometry.validated_layout.record().unwrap().size,
+        Some(16)
+    );
+    assert_eq!(
+        realization
+            .geometry
+            .validated_layout
+            .record()
+            .unwrap()
+            .align,
+        8
+    );
     assert_eq!(accounting.receipts().len(), 1);
 }
 
@@ -220,11 +237,20 @@ fn generic_layout_policy_retains_its_declared_machine_and_observed_geometry() {
     };
     assert_eq!(layout.machine, member.realization_machine);
     assert_eq!(
-        layout.geometry.validated_layout.offsets.as_deref(),
+        layout
+            .geometry
+            .validated_layout
+            .record()
+            .unwrap()
+            .offsets
+            .as_deref(),
         Some([8, 0].as_slice())
     );
-    assert_eq!(layout.geometry.validated_layout.size, Some(16));
-    assert_eq!(layout.geometry.validated_layout.align, 8);
+    assert_eq!(
+        layout.geometry.validated_layout.record().unwrap().size,
+        Some(16)
+    );
+    assert_eq!(layout.geometry.validated_layout.record().unwrap().align, 8);
     assert!(!source.deferred_refusals_of(root).any(|row| row.request
         == crate::source_state::deferred_refusals::DeferredRequest::LayoutPolicyStorage));
     let [crate::compile_time_invocations::PureEvaluationRecord::Invocation(receipt)] =
@@ -282,7 +308,7 @@ machine packet_size<'target>(target: @'target |layout|::LayoutTarget, outer_alig
         .map(|row| {
             (
                 row.target_facts.profile.as_str(),
-                row.geometry.validated_layout.size,
+                row.geometry.validated_layout.record().unwrap().size,
             )
         })
         .collect();
@@ -323,7 +349,7 @@ fn repeated_inactive_fields_still_require_established_alignment() {
             .unwrap()
             .1
     }
-    let mut schema_value = schema::record_argument(&call.fields, &call.retired).unwrap();
+    let mut schema_value = schema::argument(&call.schema).unwrap();
     let schema = &mut schema_value;
     let BuildTimeValue::Array(fields) = member(schema, "fields") else {
         panic!("schema fields")
@@ -352,6 +378,72 @@ fn repeated_inactive_fields_still_require_established_alignment() {
         message.contains("require") || message.contains("invariant"),
         "{message}"
     );
+}
+
+#[test]
+fn an_authored_tagged_policy_keeps_its_scoped_payloads_and_case_mapping() {
+    let fixture = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../application/tests/fixtures/layouts/run/tagged_reading/main.omg"
+    ));
+    let mut source = with_reflection(fixture).unwrap();
+    let entry = query_machine(&source, "main");
+    let target = "linux_x86_64";
+    let scope = FixedLayoutTargetScope {
+        checks_subject: false,
+        target: target.into(),
+        facts: Some(layout_plans::LayoutTargetFacts {
+            profile: target.into(),
+            pointer_size: 8,
+            pointer_alignment: 8,
+            case_tag_size: 4,
+            case_tag_alignment: 4,
+            little_endian: true,
+        }),
+        entry_declarations: vec![entry],
+        provider_declarations: Vec::new(),
+    };
+    let mut accounting = SourceCompletionAccounting::default();
+    evaluate(&mut source, &[scope], &mut accounting)
+        .unwrap_or_else(|errors| panic!("{}", diagnostics::join_messages(&errors)));
+    let [plan] = source.plan_laid_layouts.as_slice() else {
+        panic!("one storage application")
+    };
+    let [row] = plan.target_layouts(&source).as_array().unwrap();
+    let FixedStoragePlan::Tagged(placement) = &row.geometry.validated_layout else {
+        panic!("tagged layout")
+    };
+    let geometry = placement.sum_geometry();
+    assert_eq!(
+        (geometry.storage.byte_size, geometry.storage.byte_alignment),
+        (2, 1)
+    );
+    assert_eq!(geometry.tag_for_case(0), Some(42));
+    assert_eq!(geometry.tag_for_case(1), Some(7));
+    assert_eq!(geometry.case_for_tag(1), None);
+    assert_eq!(geometry.case_field_offsets, [vec![1], vec![1]]);
+    let cases = source
+        .plan_laid_schema_cases
+        .span(row.schema_argument.unwrap().cases)
+        .unwrap();
+    assert_eq!(
+        cases
+            .iter()
+            .map(|case| (case.identity, case.ordinal))
+            .collect::<Vec<_>>(),
+        [(Some(3), 1), (Some(9), 0)]
+    );
+    let payload = |case: &PlanLaidSchemaCase| {
+        source.plan_laid_schema_fields.span(case.fields).unwrap()[0].clone()
+    };
+    assert_eq!(payload(&cases[0]).identity, Some(1));
+    assert_eq!(payload(&cases[1]).identity, Some(1));
+    assert_ne!(payload(&cases[0]).key, payload(&cases[1]).key);
+    assert_ne!(
+        payload(&cases[0]).schema_field,
+        payload(&cases[1]).schema_field
+    );
+    accounting.validate_charges().unwrap();
 }
 
 #[test]
@@ -395,13 +487,15 @@ fn record_field_capacity_admits_46_fields_and_refuses_65_fields() {
         panic!("expected one evaluated 46-field layout plan");
     };
     let [realization] = plan.target_layouts(&valid_source).as_array().unwrap();
-    assert_eq!(realization.geometry.validated_layout.size, Some(46 * 8));
-    assert_eq!(realization.geometry.validated_layout.align, 8);
+    let crate::source_state::FixedStoragePlan::Record(layout) =
+        &realization.geometry.validated_layout
+    else {
+        panic!("expected record storage for the 46-field CLayout");
+    };
+    assert_eq!(layout.size, Some(46 * 8));
+    assert_eq!(layout.align, 8);
     let expected_offsets: Vec<u64> = (0..46).map(|index| index * 8).collect();
-    assert_eq!(
-        realization.geometry.validated_layout.offsets.as_deref(),
-        Some(expected_offsets.as_slice())
-    );
+    assert_eq!(layout.offsets.as_deref(), Some(expected_offsets.as_slice()));
 
     let mut oversized_source = with_reflection(&wide_record_source(65)).unwrap();
     let oversized_entry = query_machine(&oversized_source, "entry");

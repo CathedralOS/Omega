@@ -83,8 +83,7 @@ impl TerminalExecution<'_> {
             let declaration = self.structural_declaration(parent_type)?;
             let children = match &declaration.shape {
                 StructuralTypeShape::Record { .. }
-                | StructuralTypeShape::Sum { .. }
-                | StructuralTypeShape::Mixed { .. } => {
+                | terminal_psi::sum_or_mixed_shape_pattern!() => {
                     let case = match &declaration.shape {
                         StructuralTypeShape::Record { .. } => None,
                         _ => Some(

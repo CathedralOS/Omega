@@ -100,8 +100,11 @@ pub(crate) fn parameter_homes(
                     mark(source.place)
                 }
                 LegalizedScalarInstructionKind::StructuralCaseMembership {
-                    source, path, ..
-                } if !path.is_empty() => mark(*source),
+                    source,
+                    path,
+                    tag_byte_offset,
+                    ..
+                } if !path.is_empty() || *tag_byte_offset != 0 => mark(*source),
                 LegalizedScalarInstructionKind::ActivateTaskRegister {
                     gdt,
                     task_state,
@@ -361,7 +364,8 @@ pub(crate) fn call_result<'a>(
         }
         terminal_psi::StructuralTypeShape::Reference { .. }
         | terminal_psi::StructuralTypeShape::Sum { .. }
-        | terminal_psi::StructuralTypeShape::Mixed { .. } => {
+        | terminal_psi::StructuralTypeShape::Mixed { .. }
+        | terminal_psi::StructuralTypeShape::TargetSum { .. } => {
             crate::instruction_selection::structural_inputs::structural_reference_input::shape(
                 result.structural_type,
                 source.geometry(),
@@ -897,11 +901,7 @@ pub(crate) fn fields(
     if declarations.next().is_some() {
         return None;
     }
-    let (common, cases) = match &declaration.shape {
-        terminal_psi::StructuralTypeShape::Sum { cases } => (&[][..], cases),
-        terminal_psi::StructuralTypeShape::Mixed { fields, cases } => (fields.as_slice(), cases),
-        _ => return None,
-    };
+    let (common, cases) = declaration.shape.sum_members()?;
     let common = common
         .iter()
         .filter(|field| !field.relevance.is_erased())

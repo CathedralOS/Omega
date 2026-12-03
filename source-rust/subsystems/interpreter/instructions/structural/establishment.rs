@@ -387,16 +387,12 @@ impl TerminalExecution<'_> {
         if self.structural_values.contains_key(&result.place) {
             return Err(malformed());
         }
-        let (common, cases) = match self
+        let (common, cases) = self
             .program
             .structural_types()
             .get(&result.structural_type)
-            .map(|declaration| &declaration.shape)
-        {
-            Some(StructuralTypeShape::Sum { cases }) => (&[][..], cases),
-            Some(StructuralTypeShape::Mixed { fields, cases }) => (fields.as_slice(), cases),
-            _ => return Err(malformed()),
-        };
+            .and_then(|declaration| declaration.shape.sum_members())
+            .ok_or(malformed())?;
         let Some(selected) = find_structural_case(cases, result_case) else {
             return Err(malformed());
         };

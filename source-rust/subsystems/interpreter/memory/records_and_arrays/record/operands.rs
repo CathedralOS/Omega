@@ -293,6 +293,7 @@ impl TerminalExecution<'_> {
                                     declaration.shape,
                                     terminal_psi::StructuralTypeShape::Record { .. }
                                         | terminal_psi::StructuralTypeShape::Sum { .. }
+                                        | terminal_psi::StructuralTypeShape::TargetSum { .. }
                                         | terminal_psi::StructuralTypeShape::Mixed { .. }
                                 )
                         }) =>

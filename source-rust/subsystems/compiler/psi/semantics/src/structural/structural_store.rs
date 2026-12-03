@@ -218,7 +218,8 @@ fn disposable_storage<'types>(
         StructuralTypeShape::Sum { cases } => cases.iter().all(|case| {
             fields_are_disposable(types.clone(), &case.fields, descriptor_cleanup, visiting)
         }),
-        StructuralTypeShape::Mixed { fields, cases } => {
+        StructuralTypeShape::Mixed { fields, cases }
+        | StructuralTypeShape::TargetSum { fields, cases, .. } => {
             fields_are_disposable(types.clone(), fields, descriptor_cleanup, visiting)
                 && cases.iter().all(|case| {
                     fields_are_disposable(types.clone(), &case.fields, descriptor_cleanup, visiting)

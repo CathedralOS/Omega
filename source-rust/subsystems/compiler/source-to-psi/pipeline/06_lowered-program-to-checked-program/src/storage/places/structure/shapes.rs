@@ -314,8 +314,7 @@ impl<'a> Storage<'a> {
                     return Err(self.foreign(concerns, "an extent is applied to a case namespace"));
                 }
                 (Shape::Typed(owner), Segment::Field(field)) => {
-                    let StructuralTypeShape::Record { fields, .. } =
-                        &self.declaration(owner, concerns)?.shape
+                    let Some(fields) = self.declaration(owner, concerns)?.shape.direct_fields()
                     else {
                         return Err(
                             self.unsupported(concerns, "a field of storage that is no record")
@@ -324,9 +323,7 @@ impl<'a> Storage<'a> {
                     self.field_shape(fields, *field, concerns)?
                 }
                 (Shape::Typed(owner), Segment::Case(case)) => {
-                    let StructuralTypeShape::Sum { cases } =
-                        &self.declaration(owner, concerns)?.shape
-                    else {
+                    let Some(cases) = self.declaration(owner, concerns)?.shape.sum_cases() else {
                         return Err(self.unsupported(concerns, "a case of storage that is no sum"));
                     };
                     Shape::Payload(

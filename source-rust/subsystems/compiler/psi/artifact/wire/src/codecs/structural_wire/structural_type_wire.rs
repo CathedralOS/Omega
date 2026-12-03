@@ -24,6 +24,8 @@ use crate::sections::semantic_module::wire::bounded_count;
 /// declarations without clauses keep their original shape encoding.
 const RECORD_WITH_REQUIRES: u8 = 17;
 const SUM_WITH_REQUIRES: u8 = 18;
+const TARGET_SUM: u8 = 22;
+const TARGET_SUM_WITH_REQUIRES: u8 = 23;
 
 delegated_fields! {
     FieldDecl: StructuralFieldDeclaration => encode_structural_field, decode_structural_field;
@@ -200,6 +202,25 @@ pub(crate) fn encode_structural_type(
             });
             List::<CaseDecl>::write(writer, cases)?;
         }
+        StructuralTypeShape::TargetSum {
+            storage,
+            fields,
+            cases,
+        } => {
+            let terminal_psi::StructuralSumStorage::Target(application) = storage else {
+                return Err(CodecError::MalformedStructuralFoundation(
+                    "resolved sum storage cannot replace its target policy application",
+                ));
+            };
+            writer.u8(if declaration.requires.is_empty() {
+                TARGET_SUM
+            } else {
+                TARGET_SUM_WITH_REQUIRES
+            });
+            writer.u32(application.0);
+            List::<FieldDecl>::write(writer, fields)?;
+            List::<CaseDecl>::write(writer, cases)?;
+        }
         StructuralTypeShape::Mixed { fields, cases } => {
             writer.u8(5);
             List::<FieldDecl>::write(writer, fields)?;
@@ -209,7 +230,9 @@ pub(crate) fn encode_structural_type(
     if !declaration.requires.is_empty() {
         if !matches!(
             declaration.shape,
-            StructuralTypeShape::Record { .. } | StructuralTypeShape::Sum { .. }
+            StructuralTypeShape::Record { .. }
+                | StructuralTypeShape::Sum { .. }
+                | StructuralTypeShape::TargetSum { .. }
         ) {
             return Err(CodecError::MalformedStructuralFoundation(
                 "only a record or a sum declares requires clauses",
@@ -235,7 +258,10 @@ pub(crate) fn decode_structural_type(
     let nominal_cleanup = Optional::<NominalCleanup>::read(reader)?;
     let mut scalar_restriction = None;
     let tag = reader.u8()?;
-    let declares_requires = matches!(tag, RECORD_WITH_REQUIRES | SUM_WITH_REQUIRES);
+    let declares_requires = matches!(
+        tag,
+        RECORD_WITH_REQUIRES | SUM_WITH_REQUIRES | TARGET_SUM_WITH_REQUIRES
+    );
     let shape_tag = if tag == RECORD_WITH_REQUIRES {
         let storage_tag = reader.u8()?;
         if !matches!(storage_tag, 1 | 10 | 13 | 14 | 15) {
@@ -259,6 +285,11 @@ pub(crate) fn decode_structural_type(
                 1 => ArrayExtent::Application(Id::read(reader)?),
                 tag => return Err(CodecError::InvalidTag("ArrayExtent", tag)),
             },
+        },
+        TARGET_SUM | TARGET_SUM_WITH_REQUIRES => StructuralTypeShape::TargetSum {
+            storage: terminal_psi::StructuralSumStorage::Target(LayoutApplicationId(reader.u32()?)),
+            fields: List::<FieldDecl>::read(reader)?,
+            cases: List::<CaseDecl>::read(reader)?,
         },
         3 | SUM_WITH_REQUIRES => StructuralTypeShape::Sum {
             cases: List::<CaseDecl>::read(reader)?,

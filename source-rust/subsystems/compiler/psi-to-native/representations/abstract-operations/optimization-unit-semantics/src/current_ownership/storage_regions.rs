@@ -28,7 +28,8 @@ pub(crate) fn storage_cannot_retain_loan(
         StructuralTypeShape::Sum { cases } => cases
             .iter()
             .all(|case| fields_cannot_retain_loan(types, &case.fields, established)),
-        StructuralTypeShape::Mixed { fields, cases } => {
+        StructuralTypeShape::Mixed { fields, cases }
+        | StructuralTypeShape::TargetSum { fields, cases, .. } => {
             fields_cannot_retain_loan(types, fields, established)
                 && cases
                     .iter()

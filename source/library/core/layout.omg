@@ -123,6 +123,9 @@ public data FieldPlan {
     );
     case Varint(tag: u64);
     case LengthPrefixed(tag: u64);
+    // A case key maps to an unsigned tag stored at this byte offset.
+    // Every case in the same sum names the same tag location and width.
+    case CaseTag(offset: u64, width: u64, value: u64);
 }
 
 public data FieldEntry {

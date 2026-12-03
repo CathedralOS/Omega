@@ -52,9 +52,7 @@ fn validate_reference_origin_path(
             if payload_fields.is_some() {
                 return malformed("structural case path requires its payload field");
             }
-            let (StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. }) =
-                &declaration.shape
-            else {
+            let Some(cases) = declaration.shape.sum_cases() else {
                 return malformed("structural case path requires a sum");
             };
             let Some(selected) = find_structural_case(cases, *case) else {
@@ -127,9 +125,9 @@ fn validate_reference_origin_path(
             (StructuralPathSegment::Field(identity), shape) => {
                 let fields = match payload_fields.take() {
                     Some(fields) => fields,
-                    None => match shape {
-                        record_or_mixed_shape_pattern!(fields) => fields.as_slice(),
-                        _ => {
+                    None => match shape.direct_fields() {
+                        Some(fields) => fields,
+                        None => {
                             return malformed(
                                 "structural field path requires a record or case payload",
                             );
@@ -173,18 +171,18 @@ fn validate_reference_origin_path(
                 StructuralPathSegment::RuntimeIndex { .. },
                 StructuralTypeShape::FixedArray { element, .. },
             ) => *element,
-            (StructuralPathSegment::FixedIndex(_), StructuralTypeShape::Record { .. }) => {
-                return malformed("structural path fixed index requires a fixed-array type");
-            }
-            (StructuralPathSegment::FixedIndex(_), StructuralTypeShape::Mixed { .. }) => {
-                return malformed("structural path fixed index requires a fixed-array type");
-            }
-            (StructuralPathSegment::RuntimeIndex { .. }, StructuralTypeShape::Record { .. }) => {
-                return malformed("structural path runtime index requires a fixed-array type");
-            }
-            (StructuralPathSegment::RuntimeIndex { .. }, StructuralTypeShape::Mixed { .. }) => {
-                return malformed("structural path runtime index requires a fixed-array type");
-            }
+            (
+                StructuralPathSegment::FixedIndex(_),
+                StructuralTypeShape::Record { .. }
+                | StructuralTypeShape::Mixed { .. }
+                | StructuralTypeShape::TargetSum { .. },
+            ) => return malformed("structural path fixed index requires a fixed-array type"),
+            (
+                StructuralPathSegment::RuntimeIndex { .. },
+                StructuralTypeShape::Record { .. }
+                | StructuralTypeShape::Mixed { .. }
+                | StructuralTypeShape::TargetSum { .. },
+            ) => return malformed("structural path runtime index requires a fixed-array type"),
             (_, StructuralTypeShape::Sum { .. }) => {
                 return malformed("structural path cannot traverse a payload-less sum");
             }

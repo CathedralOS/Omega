@@ -2199,20 +2199,29 @@ Marker 266 and older artifacts cannot be reinterpreted as this nested record
 encoding; marker 266's float conversion carrier and marker 265's field observation
 identities remain part of the current schema.
 
-A layout application encodes its `u32` id, record and schema type ids, policy
-identity string, ordinary checked policy callable, and `u16` Schema ABI version. Its counted
-Schema fields each carry record-field and schema-field ids, `u64` key, optional
-`u64` identity, `u64` byte size and alignment, and a kind byte (`0` scalar,
-`1` nested). Counted alternatives follow: deployment string, implementation machine id,
-`u64` record size and alignment, then counted field ids with non-absent authored
-field storage. The codec requires the complete declared alternative roster and validates
-every alternative against the retained invariant Schema argument. This is
-representation validation; semantic checking remains the producer's obligation.
-Deployment selection consumes one retained alternative without changing the
-canonical portable artifact or inferring default storage for an unresolved row.
-Target-dependent geometry remains supported, but its policy
-applications must name ordinary checked implementations and join target-keyed
-Build rows, not require target-prefixed source bodies.
+A target layout application carries its nonzero `u32` id, represented and
+semantic type ids, policy and plan identity indices, a counted list of target
+inputs, and a counted list of matching realizations. Each input records the
+target name, pointer size and alignment, case-tag size and alignment, and byte
+order. Each realization repeats those target facts and carries the schema ABI,
+common field arguments, retired numbers, storage size and alignment, and the
+placements identified by represented field id. Each field argument retains the
+represented and semantic field ids, key, optional stable number, size,
+alignment, kind and layout source.
+
+ABI 4 describes records. ABI 5 appends the tag byte offset and width as
+`u64`s and the counted cases. Each case row gives its represented and semantic
+case ids, key, optional stable number, declaration ordinal, physical tag value,
+payload field arguments and retired payload numbers. Numbered cases appear in
+stable-number order. The ordinal joins each row to its declaration. A payload
+field number belongs to its own case. Payloads in different cases can share
+bytes. The receiver checks each field against its owner, verifies tag coverage,
+range and uniqueness, and rejects overlap between simultaneously live regions.
+
+Structural shape tag `22` names a pending sum. It carries its `u32`
+application id, common fields and cases. Tag `23` adds nonempty `requires`
+clauses after the cases. Deployment selects the exact realization for its
+target. Only that step gives executable storage the corresponding tag mapping.
 
 The machine roster is strictly
 ordered by machine id. A machine row is its machine id followed, in order, by
@@ -2532,6 +2541,8 @@ bound strictly ordered.
 | 18 | Sum with requires | tag 3's fields + nonempty counted propositions |
 | 19 | Opaque | — |
 | 21 | BorrowingOpaque | Nonzero `u32` count of declared lifetime parameters. An owned occurrence retains the loans it receives from its producer; it exposes neither a reference field nor a concrete address. |
+| 22 | Sum (target layout) | `u32` layout application + counted common structural fields + counted structural cases |
+| 23 | Sum (target layout) with requires | tag 22's fields + nonempty counted propositions |
 
 Tags 9 and 11 are retired: a decoder rejects them rather than reinterpreting
 them. Checking rejects a boundary trait in every runtime value position, so no

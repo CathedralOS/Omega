@@ -346,7 +346,11 @@ impl<'a> CallObservations<'_, 'a> {
                 match terminal_psi::find_structural_type(types, structural_type)
                     .map(|declaration| &declaration.shape)
                 {
-                    Some(StructuralTypeShape::Record { fields, .. }) => {
+                    Some(
+                        StructuralTypeShape::Record { fields, .. }
+                        | StructuralTypeShape::Mixed { fields, .. }
+                        | StructuralTypeShape::TargetSum { fields, .. },
+                    ) => {
                         for field in fields {
                             let mut field_path: Vec<CanonicalStructuralPathSegment> = path.clone();
                             field_path.push(CanonicalStructuralPathSegment::Field(field.id));

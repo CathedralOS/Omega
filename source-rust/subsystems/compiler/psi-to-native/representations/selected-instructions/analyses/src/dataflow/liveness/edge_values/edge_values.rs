@@ -488,7 +488,6 @@ fn validate_case_transport(
         return Ok(());
     };
     if case.source.place().is_none()
-        || case.case_tag < 0
         || (edge.role == SelectedSuccessorRole::EdgeTransferContinuation
             && (!case.cleanup_actions.is_empty()))
     {

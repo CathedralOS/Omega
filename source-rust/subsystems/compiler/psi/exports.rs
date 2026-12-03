@@ -56,10 +56,10 @@ pub use crate::layouts::native_layouts::{
     NativeLayoutCatalog, NativeLayoutFieldIdentity, NativeLayoutRealization, NativeRecordLayout,
 };
 pub use crate::layouts::target_layouts::{
-    LayoutApplicationId, StructuralRecordStorage, TargetLayoutApplication,
+    LayoutApplicationId, StructuralRecordStorage, StructuralSumStorage, TargetLayoutApplication,
     TargetLayoutFieldLayoutSource, TargetLayoutFieldStorage, TargetLayoutInput,
     TargetLayoutRealization, TargetLayoutSchemaArgument, TargetLayoutSchemaField,
-    TargetLayoutSchemaFieldKind,
+    TargetLayoutSchemaFieldKind, TargetSumCase, TargetTaggedLayout,
 };
 pub use crate::layouts::{LayoutDeclarations, native_layouts};
 pub use crate::machines as control_flow;

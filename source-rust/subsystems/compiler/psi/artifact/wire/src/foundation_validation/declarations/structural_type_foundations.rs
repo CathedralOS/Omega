@@ -67,6 +67,16 @@ pub(crate) fn validate_catalog_type_shape(
     attachment_storage: &[StructuralTypeId],
     little_endian: bool,
 ) -> Result<(), CodecError> {
+    if matches!(
+        declaration.shape,
+        StructuralTypeShape::TargetSum {
+            storage: terminal_psi::StructuralSumStorage::Resolved(_),
+            ..
+        }
+    ) {
+        return malformed("resolved sum storage cannot replace its target policy application");
+    }
+
     terminal_semantics::validate_inline_carriers(module.structural_types, declaration)
         .map_err(|error| CodecError::MalformedStructuralFoundation(error.reason))?;
     if declaration.owns_linear_claim && declaration.multiplicity != StructuralMultiplicity::Linear {
@@ -78,6 +88,7 @@ pub(crate) fn validate_catalog_type_shape(
             StructuralTypeShape::Record { .. }
                 | StructuralTypeShape::Sum { .. }
                 | StructuralTypeShape::Mixed { .. }
+                | StructuralTypeShape::TargetSum { .. }
         )
     {
         return malformed("erased lifetime custody requires a record, sum, or mixed declaration");
@@ -280,7 +291,8 @@ pub(crate) fn validate_catalog_type_shape(
                 }
             }
         }
-        StructuralTypeShape::Mixed { fields, cases } => {
+        StructuralTypeShape::Mixed { fields, cases }
+        | StructuralTypeShape::TargetSum { fields, cases, .. } => {
             require_unique_nonempty_identities(
                 fields.iter().map(|field| field.identity),
                 "mixed structural field identity",
@@ -382,7 +394,9 @@ fn validate_field_storage_envelope(shape: &StructuralTypeShape) -> Result<(), Co
         .direct_fields()
         .is_some_and(|fields| fields.iter().any(|field| field.storage.is_some()));
     let case_storage = match shape {
-        StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. } => cases
+        StructuralTypeShape::Sum { cases }
+        | StructuralTypeShape::Mixed { cases, .. }
+        | StructuralTypeShape::TargetSum { cases, .. } => cases
             .iter()
             .flat_map(|case| &case.fields)
             .any(|field| field.storage.is_some()),

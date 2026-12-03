@@ -313,7 +313,7 @@ pub(super) fn validate(
     if geometry.private_callback_demands.is_empty() {
         return Ok(());
     }
-    let layout = &geometry.validated_layout;
+    let layout = geometry.validated_layout.record()?;
     let size = layout
         .size
         .ok_or("private callback slots require fixed storage")?;

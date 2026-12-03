@@ -965,7 +965,8 @@ impl<'a> Analysis<'a> {
                 }));
             }
             StructuralTypeShape::Sum { cases } => (&[][..], cases),
-            StructuralTypeShape::Mixed { fields, cases } => (fields.as_slice(), cases),
+            StructuralTypeShape::Mixed { fields, cases }
+            | StructuralTypeShape::TargetSum { fields, cases, .. } => (fields.as_slice(), cases),
             _ => return Ok(None),
         };
         let root = self

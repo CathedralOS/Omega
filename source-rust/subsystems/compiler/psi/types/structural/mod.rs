@@ -122,6 +122,13 @@ pub enum StructuralTypeShape {
         fields: Vec<StructuralFieldDeclaration>,
         cases: Vec<StructuralCaseDeclaration>,
     },
+    /// An authored sum retains the application required to obtain its physical
+    /// tag and payload regions for the selected target.
+    TargetSum {
+        storage: crate::StructuralSumStorage,
+        fields: Vec<StructuralFieldDeclaration>,
+        cases: Vec<StructuralCaseDeclaration>,
+    },
     AtomicCell(semantic_vocabulary::AtomicCellType),
     /// A checking form retains this exact source type parameter. Its
     /// contents and geometry remain unknown until specialization.
@@ -131,14 +138,43 @@ pub enum StructuralTypeShape {
 impl StructuralTypeShape {
     pub fn cases(&self) -> &[StructuralCaseDeclaration] {
         match self {
-            Self::Sum { cases } | Self::Mixed { cases, .. } => cases,
+            Self::Sum { cases } | Self::Mixed { cases, .. } | Self::TargetSum { cases, .. } => {
+                cases
+            }
             _ => &[],
         }
     }
 
+    /// The case established by an all-zero image. A pending policy has not
+    /// supplied its target's tag mapping and cannot establish a case.
+    pub fn zero_case(&self) -> Option<(&StructuralCaseDeclaration, ScalarType)> {
+        use semantic_vocabulary::{IntegerSign, IntegerType};
+        let (ordinal, sign, bits) = match self {
+            Self::Sum { .. } | Self::Mixed { .. } => (0, IntegerSign::Signed, 32),
+            Self::TargetSum {
+                storage: crate::StructuralSumStorage::Resolved(geometry),
+                ..
+            } => {
+                let bytes = u16::try_from(geometry.tag.byte_size).ok()?;
+                (
+                    geometry.case_for_tag(0)?,
+                    IntegerSign::Unsigned,
+                    bytes.checked_mul(8)?,
+                )
+            }
+            _ => return None,
+        };
+        Some((
+            self.cases().get(ordinal)?,
+            ScalarType::Integer(IntegerType::new(sign, bits).ok()?),
+        ))
+    }
+
     pub fn cases_mut(&mut self) -> &mut [StructuralCaseDeclaration] {
         match self {
-            Self::Sum { cases } | Self::Mixed { cases, .. } => cases,
+            Self::Sum { cases } | Self::Mixed { cases, .. } | Self::TargetSum { cases, .. } => {
+                cases
+            }
             _ => &mut [],
         }
     }
@@ -152,7 +188,9 @@ impl StructuralTypeShape {
         ),
     > {
         let fields = match self {
-            Self::Record { fields, .. } | Self::Mixed { fields, .. } => fields.as_slice(),
+            Self::Record { fields, .. }
+            | Self::Mixed { fields, .. }
+            | Self::TargetSum { fields, .. } => fields.as_slice(),
             _ => &[],
         };
         fields.iter().map(|field| (None, field)).chain(
@@ -173,7 +211,9 @@ impl StructuralTypeShape {
         ) = match self {
             Self::Record { fields, .. } => (fields, &mut []),
             Self::Sum { cases } => (&mut [], cases),
-            Self::Mixed { fields, cases } => (fields, cases),
+            Self::Mixed { fields, cases } | Self::TargetSum { fields, cases, .. } => {
+                (fields, cases)
+            }
             _ => (&mut [], &mut []),
         };
         fields
@@ -264,7 +304,9 @@ impl StructuralTypeShape {
 impl StructuralTypeShape {
     pub fn direct_fields(&self) -> Option<&[StructuralFieldDeclaration]> {
         match self {
-            Self::Record { fields, .. } | Self::Mixed { fields, .. } => Some(fields),
+            Self::Record { fields, .. }
+            | Self::Mixed { fields, .. }
+            | Self::TargetSum { fields, .. } => Some(fields),
             _ => None,
         }
     }
@@ -276,9 +318,17 @@ impl StructuralTypeShape {
         }
     }
 
+    pub fn sum_members(
+        &self,
+    ) -> Option<(&[StructuralFieldDeclaration], &[StructuralCaseDeclaration])> {
+        Some((self.direct_fields().unwrap_or(&[]), self.sum_cases()?))
+    }
+
     pub fn sum_cases(&self) -> Option<&[StructuralCaseDeclaration]> {
         match self {
-            Self::Sum { cases } | Self::Mixed { cases, .. } => Some(cases),
+            Self::Sum { cases } | Self::Mixed { cases, .. } | Self::TargetSum { cases, .. } => {
+                Some(cases)
+            }
             _ => None,
         }
     }

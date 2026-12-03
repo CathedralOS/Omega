@@ -8,7 +8,7 @@ use crate::source_state::{PlanLaidSchemaField, TypedTrees};
 use layout_plans::{LayoutFieldEntryReport, LayoutPlanReport};
 use semantic_vocabulary::AuthoredFieldStorage;
 
-fn field<'a>(value: &'a Value, name: &str) -> Result<&'a Value, String> {
+pub(super) fn field<'a>(value: &'a Value, name: &str) -> Result<&'a Value, String> {
     let Value::Struct { fields, .. } = value else {
         return Err(format!("layout result `{name}` requires a record"));
     };
@@ -32,13 +32,13 @@ pub(super) fn count(value: &Value, name: &str) -> Result<u64, String> {
     Ok(*value as u64)
 }
 
-pub(super) fn record_plan(
-    typed: &TypedTrees,
-    data: &DataDefinition,
-    schema: &[PlanLaidSchemaField],
-    result: &Value,
-    little_endian: bool,
-) -> Result<LayoutPlanReport, String> {
+pub(super) struct ReturnedPlan<'a> {
+    pub entries: &'a [Value],
+    pub size: u64,
+    pub align: u64,
+}
+
+pub(super) fn returned_plan(result: &Value) -> Result<ReturnedPlan<'_>, String> {
     let entry_count = count(field(result, "entry_count")?, "entry_count")?;
     let Value::Array(cells) = field(result, "entries")? else {
         return Err("layout entries are not an array".into());
@@ -62,8 +62,28 @@ pub(super) fn record_plan(
     if !align.is_power_of_two() || !size.is_multiple_of(align) {
         return Err("layout size and alignment do not describe aligned fixed storage".into());
     }
+    Ok(ReturnedPlan {
+        entries: &cells[..entry_count as usize],
+        size,
+        align,
+    })
+}
+
+pub(super) fn record_plan(
+    typed: &TypedTrees,
+    data: &DataDefinition,
+    schema: &[PlanLaidSchemaField],
+    plan: ReturnedPlan<'_>,
+    little_endian: bool,
+) -> Result<LayoutPlanReport, String> {
+    let ReturnedPlan {
+        entries: cells,
+        size,
+        align,
+    } = plan;
+    let entry_count = cells.len();
     let mut by_field = vec![Vec::new(); schema.len()];
-    for cell in cells.iter().take(entry_count as usize) {
+    for cell in cells {
         let key = count(field(cell, "key")?, "field key")?;
         let index = schema
             .iter()
@@ -77,13 +97,13 @@ pub(super) fn record_plan(
     let mut report = LayoutPlanReport {
         schema_report_fingerprint:
             crate::source_state::identity::normalized_schema_report_fingerprint(typed, data),
-        entries: Vec::with_capacity(entry_count as usize),
+        entries: Vec::with_capacity(entry_count),
         offsets: None,
         size: Some(size),
         align,
     };
     let mut offsets = Vec::with_capacity(schema.len());
-    let mut spans = Vec::with_capacity(entry_count as usize);
+    let mut spans = Vec::with_capacity(entry_count);
     for (source, mut entries) in schema.iter().zip(by_field) {
         let declared = typed
             .data_members(data)

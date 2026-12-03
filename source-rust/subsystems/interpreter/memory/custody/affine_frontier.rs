@@ -544,7 +544,7 @@ pub(crate) fn split_affine_frontier_at_projection(
             }
             selected
         }
-        StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. } => {
+        terminal_psi::sum_or_mixed_shape_pattern!(cases) => {
             let active_case = case_membership(&current).ok_or(malformed())?;
             let selected_case = find_structural_case(cases, active_case).ok_or(malformed())?;
             let mut selected = None;

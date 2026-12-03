@@ -92,7 +92,7 @@ fn contains_quotient_storage(module: &TerminalModule, root: StructuralTypeId) ->
                     pending.extend(children(&case.fields));
                 }
             }
-            S::Mixed { fields, cases } => {
+            S::Mixed { fields, cases } | S::TargetSum { fields, cases, .. } => {
                 pending.extend(children(fields));
                 for case in cases {
                     pending.extend(children(&case.fields));

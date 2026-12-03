@@ -869,7 +869,7 @@ pub enum LegalizedScalarInstructionKind {
         source: semantic_vocabulary::PlaceId,
         path: Vec<terminal_psi::StructuralPathSegment>,
         case: semantic_vocabulary::StructuralCaseId,
-        case_tag: u32,
+        case_tag: u64,
         tag_byte_offset: u32,
         tag_byte_size: u8,
         discriminant: calling_conventions::SumDiscriminantEncoding,

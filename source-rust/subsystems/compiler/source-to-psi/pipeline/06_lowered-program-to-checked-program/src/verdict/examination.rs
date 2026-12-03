@@ -60,6 +60,54 @@ pub(super) fn examine(
                 reason,
             ))
         })?;
+    // Descriptor replay can report a downstream use before examining the
+    // recast that failed to establish the tag. Diagnose the formation first.
+    for machine in &elaboration.module.machines {
+        for operation in machine.blocks.iter().flat_map(|block| &block.operations) {
+            let terminal_psi::OperationKind::EstablishReference {
+                storage: Some(storage),
+                ..
+            } = &operation.kind
+            else {
+                continue;
+            };
+            let Some(result) = operation.result.as_structural() else {
+                continue;
+            };
+            let reference = result.structural_type;
+            let Some(terminal_psi::StructuralTypeShape::Reference { referent, .. }) = elaboration
+                .module
+                .structural_type(reference)
+                .map(|row| &row.shape)
+            else {
+                continue;
+            };
+            if elaboration
+                .module
+                .structural_type(*referent)
+                .is_some_and(|row| {
+                    matches!(
+                        row.shape,
+                        terminal_psi::StructuralTypeShape::TargetSum { .. }
+                    )
+                })
+            {
+                terminal_semantics::validate_reference_view_target(
+                    &elaboration.module,
+                    reference,
+                    storage.stored_scalar,
+                )
+                .map_err(|detail| {
+                    fall_back_or_defect(Roster::of(&elaboration).locate(refusal(
+                        RefusalReason::Unsupported,
+                        machine.id,
+                        Construct::Operation(operation.id),
+                        detail,
+                    )))
+                })?;
+            }
+        }
+    }
     // A compilation's generic machines are judged as their own check forms
     // (`judge_compilation`). A closure that still lists them was judged
     // without them, so it decides nothing.

@@ -59,6 +59,315 @@ fn layout_queries_observe_the_selected_c_layout_in_native_and_psi() {
         .expect("the saved schema reconstructs the target's address field geometry");
 }
 
+const TAGGED_READING: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/layouts/run/tagged_reading/main.omg"
+));
+const TAGGED_BUILD: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/layouts/run/tagged_reading/build.omg"
+));
+
+fn check_tagged_reading(source: &str) -> (Output, String) {
+    let project = project::stage(
+        "tagged-reading",
+        &[("main.omg", source), ("build.omg", TAGGED_BUILD)],
+    );
+    check(project.path(), "build.omg")
+}
+
+fn assert_tagged_reading_refused(source: &str, expected: &str) {
+    let (output, report) = check_tagged_reading(source);
+    assert!(
+        !output.status.success() && report.contains(expected),
+        "{report}"
+    );
+}
+
+#[test]
+fn tagged_storage_preserves_cases_and_overlapping_payloads_in_saved_psi() {
+    let program = fixture("source-rust/application/tests/fixtures/layouts/run/tagged_reading");
+    declared_exit::assert_declared_exit(&program, "build.omg");
+
+    let consumer = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "saved-tagged-reading",
+        false,
+    )
+    .unwrap();
+    let file = consumer.path().join("reading.psi");
+    let target = target::TargetProfile::host().target_name();
+    let emitted = project::omega(
+        &program,
+        &[
+            "--emit-psi",
+            file.to_str().unwrap(),
+            "--target",
+            target,
+            "build.omg",
+        ],
+    );
+    assert!(emitted.status.success(), "{emitted:?}");
+    let bytes = std::fs::read(&file).unwrap();
+    let saved =
+        std::sync::Arc::new(terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes).unwrap());
+    let module = saved.semantic_module();
+    let mut layouts = module
+        .layouts
+        .target_layout_applications
+        .iter()
+        .flat_map(|application| {
+            application.realizations.iter().filter_map(move |layout| {
+                let tags = layout.tagged.as_ref()?;
+                (layout.target == target).then_some((application, layout, tags))
+            })
+        });
+    let (application, layout, tags) = layouts.next().expect("Reading has a saved layout");
+    assert!(layouts.next().is_none());
+    assert_eq!(
+        (layout.storage.byte_size, layout.storage.byte_alignment),
+        (2, 1)
+    );
+    assert_eq!((tags.tag_byte_offset, tags.tag_byte_size), (0, 1));
+    let [temperature, error] = &tags.cases[..] else {
+        panic!("both case declarations must survive")
+    };
+    assert_eq!(
+        (temperature.identity, temperature.ordinal, temperature.tag),
+        (Some(3), 1, 7)
+    );
+    assert_eq!((error.identity, error.ordinal, error.tag), (Some(9), 0, 42));
+    let [degrees] = &temperature.fields[..] else {
+        panic!("temperature has one payload field")
+    };
+    let [code] = &error.fields[..] else {
+        panic!("device error has one payload field")
+    };
+    assert_eq!((degrees.identity, code.identity), (Some(1), Some(1)));
+    assert_ne!(degrees.key, code.key);
+    let (fields, cases) = module
+        .structural_type(application.record)
+        .unwrap()
+        .shape
+        .sum_members()
+        .unwrap();
+    let geometry = layout.sum_geometry(fields, cases).unwrap();
+    assert_eq!(geometry.case_field_offsets, [vec![1], vec![1]]);
+    assert_eq!(geometry.case_for_tag(7), Some(1));
+    assert_eq!(geometry.case_for_tag(42), Some(0));
+    assert_eq!(geometry.case_for_tag(0), None);
+
+    assert_returned_error(saved.clone(), error, temperature);
+    let ran = project::omega(consumer.path(), &["run", "--target", target, "reading.psi"]);
+    let stderr = String::from_utf8_lossy(&ran.stderr);
+    assert!(
+        ran.status.success() && stderr.lines().any(|line| line == "Psi exit 0"),
+        "{ran:?}"
+    );
+}
+
+fn assert_returned_error(
+    saved: std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>,
+    error: &terminal_psi::TargetSumCase,
+    temperature: &terminal_psi::TargetSumCase,
+) {
+    use semantic_vocabulary::{CanonicalStructuralPathSegment as Segment, IntegerValue};
+    use terminal_interpreter::{
+        TerminalExecutionResult, TerminalExecutionStatus, TerminalObservationRoot::Result,
+        TerminalScalarValue, TerminalStorageContents as Contents,
+        TerminalStorageObservationValue::Storage,
+    };
+
+    let module = saved.semantic_module();
+    let entry = module
+        .machines
+        .iter()
+        .find(|machine| {
+            machine
+                .declaration
+                .as_ref()
+                .and_then(|declaration| module.identities.text(declaration.machine.identity()))
+                .is_some_and(|name| name.contains("returned_error"))
+        })
+        .expect("emitted returned_error machine")
+        .id;
+    let host = psi_authorization::HostProducerTrust::accept("tagged result test");
+    let authorized = psi_authorization::authorize_terminal_artifact(saved, Some(&host)).unwrap();
+    let program = terminal_interpreter::TerminalProgram::admit(&authorized);
+    let target = target::TargetProfile::host();
+    let artifact = authorized.artifact().view();
+    let machines = psi_target_layouts::terminal_target_context(artifact, target.target_name());
+    let layouts = psi_target_layouts::admit_target_layouts(
+        artifact,
+        &machines,
+        &target.layout_target_facts().unwrap(),
+    )
+    .unwrap();
+    let installation = program
+        .admit_runtime_supplies(terminal_interpreter::TerminalRuntimeSupplyRequest {
+            entry: Some(terminal_psi::TargetMachineCallable::Machine(entry)),
+            target_machines: Some(&machines),
+            target_layouts: Some(&layouts),
+            native_code_layouts: None,
+            x86_flags: None,
+            memory_ordering: None,
+            installation: None,
+            host_imports: &[],
+            external_completions: &[],
+        })
+        .unwrap();
+    let mut instance = program
+        .instantiate(terminal_interpreter::TerminalInstantiation {
+            installation: Some(&installation),
+            ..Default::default()
+        })
+        .unwrap();
+    let status = instance
+        .invoke(&mut terminal_work::WorkMeter::with_budget(100_000))
+        .unwrap();
+    assert!(
+        matches!(
+            status,
+            TerminalExecutionStatus::Complete(TerminalExecutionResult::ScalarCase(_))
+        ),
+        "{status:?}"
+    );
+    assert_eq!(
+        instance.observe_storage(Result, &[]).unwrap(),
+        Storage(Contents::Case(error.record_case))
+    );
+    let payload = |case: &terminal_psi::TargetSumCase| {
+        [
+            Segment::Case(case.record_case),
+            Segment::Field(case.fields[0].record_field),
+        ]
+    };
+    assert!(matches!(
+        instance.observe_storage(Result, &payload(error)).unwrap(),
+        Storage(Contents::Scalar {
+            value: TerminalScalarValue::Integer {
+                value: IntegerValue::Unsigned(255),
+                ..
+            },
+            ..
+        })
+    ));
+    assert_eq!(
+        instance
+            .observe_storage(Result, &payload(temperature))
+            .unwrap_err(),
+        terminal_interpreter::TerminalStorageObservationError::UnknownPath
+    );
+}
+
+#[test]
+fn tagged_layouts_refuse_invalid_placements_and_unproved_payload_access() {
+    let inputs = [
+        ("value: 42", "value: 7", "layout cases share a tag value"),
+        (
+            "value: 42",
+            "value: 256",
+            "layout case value exceeds the tag width",
+        ),
+        (
+            "At { offset: 1 }",
+            "At { offset: 0 }",
+            "simultaneously live layout placements overlap",
+        ),
+        ("entry_count: 4", "entry_count: 3", "layout omits field key"),
+        (
+            "degrees == -1i8",
+            "reading.code == 255u8",
+            "cannot prove selected case for payload access",
+        ),
+        (
+            "let temperature_bytes: @[u8; 2] = @temperature as @[u8; 2];",
+            "let raw: [u8; 2] = [8u8, 255u8];
+             let decoded: @|layout|::LayoutStorage<Reading, ReadingLayout> =
+                 @raw as @|layout|::LayoutStorage<Reading, ReadingLayout>;
+             let temperature_bytes: @[u8; 2] = decoded as @[u8; 2];",
+            "reference view requires target validity not established by its source bits",
+        ),
+    ];
+    for (before, after, expected) in inputs {
+        let twin = TAGGED_READING.replacen(before, after, 1);
+        assert_ne!(twin, TAGGED_READING);
+        assert_tagged_reading_refused(&twin, expected);
+    }
+
+    let write_during_byte_loan = TAGGED_READING
+        .replace("let temperature:", "let mutable temperature:")
+        .replace(
+            "let error_bytes:",
+            "temperature = Reading::DeviceError { code: 255u8 };\n    let error_bytes:",
+        );
+    assert_tagged_reading_refused(&write_during_byte_loan, "conflicting loans");
+}
+
+#[test]
+fn tagged_raw_views_require_every_case_to_initialize_the_observed_bytes() {
+    let (policy, _) = TAGGED_READING
+        .split_once("machine observed_degrees")
+        .unwrap();
+    let policy = policy.replace(
+        "#9 case DeviceError(#1 code: u8);",
+        "#9 case DeviceError(#1 code: u8, #2 detail: u8);",
+    ).replace(
+        "|layout|::LayoutPlan { entries: entries, entry_count: 4, size_fixed: 2",
+        "entries[4] = |layout|::FieldEntry { key: schema.cases[1].payload_fields[1].key, representation: |layout|::FieldPlan::At { offset: 2 } };
+        |layout|::LayoutPlan { entries: entries, entry_count: 5, size_fixed: 3",
+    );
+    let program = format!(
+        "{policy}
+public machine main() crashes? Trap {{
+            let value: |layout|::LayoutStorage<Reading, ReadingLayout> = Reading::Temperature {{ degrees: -1i8 }};
+            transition size_of::<|layout|::LayoutStorage<Reading, ReadingLayout>>() == 3u64 {{
+                true -> done(), false -> bad()
+            }}
+            machine done() {{}}
+            machine bad() crashes Trap {{ crash Trap; }}
+        }}"
+    );
+    let (checked, report) = check_tagged_reading(&program);
+    assert!(checked.status.success(), "{report}");
+    // DeviceError writes detail to byte two. Temperature has no field there.
+    let with_view = program.replace(
+        "transition size_of",
+        "let bytes: @[u8; 3] = @value as @[u8; 3];
+            transition bytes[2] == 0u8 && size_of",
+    );
+    assert_tagged_reading_refused(
+        &with_view,
+        "shared storage view contains bytes not initialized in every case",
+    );
+}
+
+#[test]
+fn tagged_storage_requires_the_constructor_of_its_exact_semantic_application() {
+    let wrong_declaration = TAGGED_READING.replace("public data Reading", "data OtherReading [copy] { #9 case DeviceError(#1 code: u8); #3 case Temperature(#1 degrees: i8); }\npublic data Reading")
+        .replace("= Reading::Temperature {", "= OtherReading::Temperature {");
+    assert_tagged_reading_refused(
+        &wrong_declaration,
+        "incompatible data types because their declarations differ",
+    );
+
+    let applied = TAGGED_READING
+        .replace(
+            "data Reading [copy]",
+            "data Reading<const Revision: u64> [copy]",
+        )
+        .replace("FixedLayout<Reading>", "FixedLayout<Reading<1u64>>")
+        .replace("LayoutStorage<Reading,", "LayoutStorage<Reading<1u64>,")
+        .replace("= Reading::", "= Reading::<1u64>::");
+    let (output, report) = check_tagged_reading(&applied);
+    assert!(output.status.success(), "{report}");
+    let wrong_argument = applied.replace(
+        "= Reading::<1u64>::Temperature",
+        "= Reading::<2u64>::Temperature",
+    );
+    assert_ne!(wrong_argument, applied);
+    assert_tagged_reading_refused(&wrong_argument, "Revision = 1");
+}
+
 #[test]
 fn a_layout_query_of_a_record_the_policy_cannot_lay_out_is_refused() {
     let project = fixture(

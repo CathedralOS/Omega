@@ -24,7 +24,7 @@ pub struct LegalizedStructuralCaseSuccessor {
     pub edge: EdgeId,
     pub target: BlockId,
     pub case: StructuralCaseId,
-    pub case_tag: i32,
+    pub case_tag: u64,
     pub payloads: Vec<LegalizedStructuralCasePayload>,
     pub structural_bindings: Vec<LegalizedStructuralBinding>,
     pub cleanup_actions: Vec<terminal_psi::TerminalAffineCleanupAction>,

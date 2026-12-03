@@ -79,7 +79,7 @@ pub(super) fn zero_defaults_supported(
         return false;
     };
     active.push(carrier);
-    let fields = match &types[position].shape {
+    let (common, payload) = match &types[position].shape {
         StructuralTypeShape::PrimitiveScalar(_) => {
             active.pop();
             return true;
@@ -126,42 +126,48 @@ pub(super) fn zero_defaults_supported(
             active.pop();
             return supported;
         }
-        StructuralTypeShape::Record { fields, .. } => fields.as_slice(),
-        StructuralTypeShape::Sum { cases } => {
-            let Some(first) = cases.first() else {
+        StructuralTypeShape::Record { fields, .. } => (fields.as_slice(), &[][..]),
+        shape @ terminal_psi::sum_or_mixed_shape_pattern!() => {
+            let Some((selected, _)) = shape.zero_case() else {
                 active.pop();
                 return false;
             };
-            &first.fields
+            (
+                shape.direct_fields().unwrap_or(&[]),
+                selected.fields.as_slice(),
+            )
         }
         _ => {
             active.pop();
             return false;
         }
     };
-    let supported = fields.iter().all(|field| match &field.field_type {
-        terminal_psi::StructuralFieldType::Scalar(_)
-        | terminal_psi::StructuralFieldType::Atomic(_) => true,
-        terminal_psi::StructuralFieldType::Structural(nested) => {
-            zero_defaults_supported(types, *nested, active)
-        }
-        field => {
-            let predicates_hold = match field {
-                terminal_psi::StructuralFieldType::ByteSequence(_) => true,
-                terminal_psi::StructuralFieldType::PredicateByteSequence { predicates, .. } => {
-                    predicates.holds_for(&[])
-                }
-                _ => false,
-            };
-            predicates_hold
-                && matches!(
-                    field.byte_sequence_carrier(),
-                    Some(terminal_psi::ByteSequenceCarrier::BorrowedView {
-                        access: Some(terminal_psi::StructuralAccess::SharedBorrow),
-                    })
-                )
-        }
-    });
+    let supported = common
+        .iter()
+        .chain(payload)
+        .all(|field| match &field.field_type {
+            terminal_psi::StructuralFieldType::Scalar(_)
+            | terminal_psi::StructuralFieldType::Atomic(_) => true,
+            terminal_psi::StructuralFieldType::Structural(nested) => {
+                zero_defaults_supported(types, *nested, active)
+            }
+            field => {
+                let predicates_hold = match field {
+                    terminal_psi::StructuralFieldType::ByteSequence(_) => true,
+                    terminal_psi::StructuralFieldType::PredicateByteSequence {
+                        predicates, ..
+                    } => predicates.holds_for(&[]),
+                    _ => false,
+                };
+                predicates_hold
+                    && matches!(
+                        field.byte_sequence_carrier(),
+                        Some(terminal_psi::ByteSequenceCarrier::BorrowedView {
+                            access: Some(terminal_psi::StructuralAccess::SharedBorrow),
+                        })
+                    )
+            }
+        });
     active.pop();
     supported
 }
@@ -290,11 +296,12 @@ pub(super) fn field_segments(
     let declaration = module.structural_type(structural_type)?;
     let (fields, prefix) = match (&declaration.shape, case) {
         (StructuralTypeShape::Record { fields, .. }, None)
-        | (StructuralTypeShape::Mixed { fields, .. }, None) => (fields.as_slice(), Vec::new()),
-        (
-            StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. },
-            Some(id),
-        ) => {
+        | (
+            StructuralTypeShape::Mixed { fields, .. }
+            | StructuralTypeShape::TargetSum { fields, .. },
+            None,
+        ) => (fields.as_slice(), Vec::new()),
+        (terminal_psi::sum_or_mixed_shape_pattern!(cases), Some(id)) => {
             let case = cases.iter().find(|case| case.id == id)?;
             (
                 case.fields.as_slice(),
@@ -334,13 +341,11 @@ pub(super) fn zero_active_path(
             .iter()
             .find(|row| row.id == carrier)
             .ok_or("a zero-initialized path names an absent carrier")?;
-        match &declaration.shape {
-            StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. } => {
-                if !cases.first().is_some_and(|first| first.id == *case_id) {
-                    return Ok(false);
-                }
-            }
-            _ => return Err("a zero-initialized path names a case on a non-sum carrier"),
+        if declaration.shape.sum_cases().is_none() {
+            return Err("a zero-initialized path names a case on a non-sum carrier");
+        }
+        if declaration.shape.zero_case().map(|(case, _)| case.id) != Some(*case_id) {
+            return Ok(false);
         }
     }
     Ok(true)

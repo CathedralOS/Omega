@@ -151,8 +151,11 @@ impl<'a> Storage<'a> {
                 };
                 if let Some(stored) = stored
                     && stored != selected
-                    && matches!(&self.declaration(sum, concerns)?.shape,
-                        StructuralTypeShape::Sum { cases } if cases.iter().any(|case| case.id == stored))
+                    && terminal_psi::find_structural_case(
+                        self.declaration(sum, concerns)?.shape.cases(),
+                        stored,
+                    )
+                    .is_some()
                 {
                     return self.reaching_backing_supply(
                         references,
