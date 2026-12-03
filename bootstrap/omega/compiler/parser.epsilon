@@ -9515,6 +9515,38 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
 
     machine retain_assignment_statement_bounded() {
+        let row: OmegaExpressionSyntax = self.expressions[self.assignment_target_expression];
+        transition row.kind {
+            OmegaExpressionKind::Path -> assignment_path(row)
+            _ -> ordinary_assignment()
+        }
+    }
+    machine assignment_path(row: OmegaExpressionSyntax) {
+        transition row.path_kind {
+            OmegaPathExpressionKind::Name -> assignment_members(row)
+            _ -> ordinary_assignment()
+        }
+    }
+    machine assignment_members(row: OmegaExpressionSyntax) {
+        transition (row.payload1 == 1) && (row.payload2 == 0) && (row.payload3 == 1) {
+            true -> assignment_name(self.members[row.payload0])
+            _ -> ordinary_assignment()
+        }
+    }
+    machine assignment_name(name: OmegaRelativeSpan) {
+        transition self.scan.span_equals(source, name.start, name.end, "_") {
+            1 -> discard_statement()
+            _ -> ordinary_assignment()
+        }
+    }
+    machine discard_statement() {
+        self.statements[self.statement_count].kind = OmegaStatementKind::Discard;
+        self.statements[self.statement_count].item_index = self.assignment_value_expression;
+        self.statement_count = self.statement_count + 1;
+        self.cursor = self.scan.next_cursor;
+        transition true { true -> resume_state_body() }
+    }
+    machine ordinary_assignment() {
         self.append_assignment(self.assignment_target_expression, self.assignment_value_expression,
             self.statement_start, self.scan.token_end);
         self.cursor = self.scan.next_cursor;

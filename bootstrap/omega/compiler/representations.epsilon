@@ -599,10 +599,11 @@ data OmegaStatementKind {
     case MatchTest;
     case MatchOtherwise;
     case MatchEnd;
+    case Discard;
 }
 
 // Call, Assignment, Transition, and LocalData select their dedicated row with
-// item_index. Expression selects the shared expression arena directly.
+// item_index. Expression and Discard select the shared expression arena directly.
 // A payload-free CrashTrap records the crash keyword coordinate there.
 data OmegaStatementSyntax {
     kind: OmegaStatementKind;

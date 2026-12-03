@@ -108,13 +108,13 @@ public machine level_arena_reset(la: @mutable LevelArena) terminates? {
         la.dirty = false;
         clr_c(la, 0);
     }
-    machine clr_c(la: @mutable LevelArena, i: u32) terminates? {
+    machine clr_c(la: @mutable LevelArena, i: u64) terminates? {
         transition i < 8 {
             true -> clr_one(la, i),
             _ -> done()
         }
     }
-    machine clr_one(la: @mutable LevelArena, i: u32)
+    machine clr_one(la: @mutable LevelArena, i: u64)
     requires i < 8 terminates? {
         la.const_has[i] = 0;
         la.param_has[i] = 0;

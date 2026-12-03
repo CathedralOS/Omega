@@ -113,10 +113,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,397,555 bytes with SHA-256
-`f19b5f1c978cfc5a6f037ad827cb3e2ec0bbaffe936e4229017c8c6f34a69b82`.
+The manifest materializes 1,397,108 bytes with SHA-256
+`5dfd9268fb38a6af052b5a51f0dda57b280256c9fc9b39cda37ab6678a073c4b`.
 The manifest itself is 3,249 bytes, SHA-256
-`7fe5166cae5932e03b0ed70472c68fbe1a666404657736508d21925d33f3b454`;
+`5a9bfd6c07ac2a8d86d9e8a777c2c6bed9438edfb814e81b172fb3a666ef15fc`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -279,11 +279,14 @@ and the crash and blocking ceilings described below, receivers,
 other runtime carriers/policies, arithmetic beyond the checked unsigned families below,
 and other dynamic subjects remain explicit coverage boundaries. Nested declarations use canonical `machine`; the retired `state`
 alias is no longer accepted. The spelling `state` remains an ordinary identifier.
-Expression calls to visible nested declarations use their own parameter and result
+Ordinary calls to visible nested declarations use their own parameter and result
 signature, entry requirements, effect acknowledgements and checked call loans.
 Lexical helpers take precedence over a free machine with the same name; a local
-value binding still takes precedence over a helper. Ordinary nested call statements
-remain an explicit coverage boundary.
+value binding still takes precedence over a helper. A Unit call resumes at the next
+statement. A caller discarding a copyable result writes `_ = call();`. The callee
+still executes and its loans, entry conditions and effects are checked.
+[Call result use](../../../wiki/spec/language/effects.md) ·
+[Call checker](checking/ordinary_calls.epsilon)
 
 Each machine owns the helpers declared after its executable body. Terminal
 transfers search the caller's children and then each enclosing declaration
