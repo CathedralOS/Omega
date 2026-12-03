@@ -265,23 +265,7 @@ machine OmegaLexScan::scan_whitespace(
 
     machine begin() {
         self.token_start = cursor;
-        transition true {
-            true -> scan(cursor)
-        }
-    }
-
-    machine scan(index: i32) {
-        transition index < source.len {
-            true -> classify(index)
-            _ -> finish(index)
-        }
-    }
-
-    machine classify(index: i32) {
-        transition omega_is_whitespace(source[index]) {
-            1 -> scan(index + 1)
-            _ -> finish(index)
-        }
+        transition true { true -> finish(omega_whitespace_end(source, cursor + 1)) }
     }
 
     machine finish(index: i32) {
@@ -315,23 +299,7 @@ machine OmegaLexScan::scan_identifier(
 
     machine begin() {
         self.token_start = cursor;
-        transition true {
-            true -> scan(cursor + 1)
-        }
-    }
-
-    machine scan(index: i32) {
-        transition index < source.len {
-            true -> classify(index)
-            _ -> finish(index)
-        }
-    }
-
-    machine classify(index: i32) {
-        transition omega_is_identifier_continue(source[index]) {
-            1 -> scan(index + 1)
-            _ -> finish(index)
-        }
+        transition true { true -> finish(omega_identifier_end(source, cursor + 1)) }
     }
 
     machine finish(index: i32) {
@@ -1575,8 +1543,24 @@ machine OmegaLexScan::validate_lexical(
 
     machine scan(cursor: i32) {
         transition cursor < source.len {
-            true -> token(cursor)
+            true -> check_byte(cursor, source[cursor])
             _ -> complete()
+        }
+    }
+
+    // Whole-view admission consumes the same identifier and trivia extents
+    // without constructing a token or classifying a keyword. A leading r can
+    // introduce an out-of-profile raw string and takes the ordinary token path.
+    machine check_byte(cursor: i32, byte: i32) {
+        transition omega_is_whitespace(byte) {
+            1 -> scan(omega_whitespace_end(source, cursor + 1))
+            _ -> check_identifier(cursor, byte)
+        }
+    }
+    machine check_identifier(cursor: i32, byte: i32) {
+        transition (byte != 'r') && (omega_is_identifier_start(byte) == 1) {
+            true -> scan(omega_identifier_end(source, cursor + 1))
+            _ -> token(cursor)
         }
     }
 
@@ -1609,5 +1593,25 @@ machine OmegaLexScan::validate_lexical(
 
     machine internal() {
         self.fail_stage();
+    }
+}
+
+machine omega_identifier_end(source: @[u8], first: i32) -> i32 {
+    transition (first >= 0) && (first <= source.len) { true -> scan(first) _ -> return -1 }
+    machine scan(index: i32) {
+        transition index < source.len { true -> classify(index) _ -> return index }
+    }
+    machine classify(index: i32) {
+        transition omega_is_identifier_continue(source[index]) { 1 -> scan(index + 1) _ -> return index }
+    }
+}
+
+machine omega_whitespace_end(source: @[u8], first: i32) -> i32 {
+    transition (first >= 0) && (first <= source.len) { true -> scan(first) _ -> return -1 }
+    machine scan(index: i32) {
+        transition index < source.len { true -> classify(index) _ -> return index }
+    }
+    machine classify(index: i32) {
+        transition omega_is_whitespace(source[index]) { 1 -> scan(index + 1) _ -> return index }
     }
 }

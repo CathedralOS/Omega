@@ -47,7 +47,10 @@ The parser asks `scan_significant_token` for the next grammar token. The method
 skips trivia, checks that the scanner advanced correctly, and distinguishes a
 token from end of input and an internal failure. The scalar compiler checks
 the parsed declarations and bodies and calls the Alpha encoder directly.
-These stages share one Epsilon translation unit.
+These stages share one Epsilon translation unit. Whole-file lexical validation
+and token production use the same identifier and whitespace extents. Only
+token production classifies keywords. A leading `r` goes through the full
+scanner in both passes because it can introduce a raw string.
 
 | Stage | Input and result | Implementation |
 | --- | --- | --- |
@@ -128,10 +131,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,562,224 bytes with SHA-256
-`37183e1ddf3365d1a6e82788632c37a94e5f09d123e8f419cde5d6f34b079e6d`.
+The manifest materializes 1,563,888 bytes with SHA-256
+`4f60b53c906ea5bd0ebf480ff21c1cc6bb81938e07993d5c54fd9e7ba0f9cd4c`.
 The manifest itself is 3,249 bytes, SHA-256
-`878de582b05f72b651d0bc32a3c0e21c8c8e04203f211b787143bfa6e49e302e`;
+`7ae096bb6d2d573b88b51d98ba285a1ebe8ef5d2ce23c82990675281824f7a4e`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.

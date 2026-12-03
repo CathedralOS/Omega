@@ -610,7 +610,9 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     self.resource = OmegaParserResource::None;
     self.resource_limit = 0;
     self.resource_requested = 0;
-    self.scan.validate_lexical(source[unit_start..source.len]);
+    let lexer: OmegaLexScan = self.scan;
+    lexer.validate_lexical(source[unit_start..source.len]);
+    self.scan = lexer;
     transition self.scan.accepted {
         1 -> scan_semantic(0)
         _ -> lexical_failure()
@@ -13371,35 +13373,43 @@ data OmegaParserScanResult {
 // append_unit has validated this source view. Advance the cursor past trivia
 // and leave the next token in self.scan for the active grammar continuation.
 machine OmegaParser::scan_significant_token(@mutable self, source: @[u8]) -> OmegaParserScanResult {
-    transition true { true -> scan() }
-    machine scan() {
-        self.scan.scan_preflighted_stage(source, self.cursor);
-        transition self.scan.accepted {
-            1 -> scanned()
+    let lexer: OmegaLexScan = self.scan;
+    let result: OmegaParserScanResult = lexer.scan_significant(source, self.cursor);
+    self.scan = lexer;
+    self.cursor = lexer.token_start;
+    return result;
+}
+
+machine OmegaLexScan::scan_significant(@mutable self, source: @[u8], first: i32) -> OmegaParserScanResult {
+    transition true { true -> scan(first) }
+    machine scan(cursor: i32) {
+        self.scan_preflighted_stage(source, cursor);
+        transition self.accepted {
+            1 -> scanned(cursor)
             _ -> return OmegaParserScanResult::Internal
         }
     }
 
-    machine scanned() {
-        transition self.scan.has_token {
-            1 -> token_progress()
-            _ -> end_progress()
+    machine scanned(cursor: i32) {
+        transition self.has_token {
+            1 -> token_progress(cursor)
+            _ -> end_progress(cursor)
         }
     }
 
-    machine token_progress() {
-        transition (self.scan.token_start == self.cursor) &&
-            (self.scan.token_end > self.cursor) &&
-            (self.scan.token_end <= source.len) &&
-            (self.scan.next_cursor > self.cursor) &&
-            (self.scan.next_cursor <= source.len) {
+    machine token_progress(cursor: i32) {
+        transition (self.token_start == cursor) &&
+            (self.token_end > cursor) &&
+            (self.token_end <= source.len) &&
+            (self.next_cursor > cursor) &&
+            (self.next_cursor <= source.len) {
             true -> token_advance_shape()
             _ -> return OmegaParserScanResult::Internal
         }
     }
 
     machine token_advance_shape() {
-        transition self.scan.token_end == self.scan.next_cursor {
+        transition self.token_end == self.next_cursor {
             true -> trivia()
             _ -> line_comment_advance()
         }
@@ -13408,36 +13418,36 @@ machine OmegaParser::scan_significant_token(@mutable self, source: @[u8]) -> Ome
     // A line comment excludes its terminating LF from the token span but owns
     // that byte's advance. No other scanner token may hide a span/advance gap.
     machine line_comment_advance() {
-        transition self.scan.token_kind {
+        transition self.token_kind {
             OmegaTokenKind::LineComment -> line_comment_extent()
             _ -> return OmegaParserScanResult::Internal
         }
     }
 
     machine line_comment_extent() {
-        transition (self.scan.token_end < source.len) &&
-            (self.scan.next_cursor == self.scan.token_end + 1) {
+        transition (self.token_end < source.len) &&
+            (self.next_cursor == self.token_end + 1) {
             true -> line_comment_newline()
             _ -> return OmegaParserScanResult::Internal
         }
     }
 
     machine line_comment_newline() {
-        transition source[self.scan.token_end] {
+        transition source[self.token_end] {
             10 -> trivia()
             _ -> return OmegaParserScanResult::Internal
         }
     }
 
-    machine end_progress() {
-        transition self.cursor == source.len {
+    machine end_progress(cursor: i32) {
+        transition cursor == source.len {
             true -> return OmegaParserScanResult::End
             _ -> return OmegaParserScanResult::Internal
         }
     }
 
     machine trivia() {
-        transition self.scan.token_kind {
+        transition self.token_kind {
             OmegaTokenKind::Whitespace -> advance_trivia()
             OmegaTokenKind::LineComment -> advance_trivia()
             OmegaTokenKind::BlockComment -> advance_trivia()
@@ -13446,8 +13456,7 @@ machine OmegaParser::scan_significant_token(@mutable self, source: @[u8]) -> Ome
     }
 
     machine advance_trivia() {
-        self.cursor = self.scan.next_cursor;
-        transition true { true -> scan() }
+        transition true { true -> scan(self.next_cursor) }
     }
 }
 

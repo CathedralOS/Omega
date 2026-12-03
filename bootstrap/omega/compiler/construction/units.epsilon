@@ -95,7 +95,9 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
     self.construction.ineligible_coordinate = -1;
     // Keep one syntax tree for all phases when the complete set fits. Only
     // a full arena can justify retrying with file-local expression storage.
-    self.parser.parse_set(source);
+    let parser: OmegaParser = self.parser;
+    parser.parse_set(source);
+    self.parser = parser;
     transition self.parser.status {
         OmegaParserStatus::ResourceFailure -> retry_multi_unit()
         _ -> return
@@ -124,7 +126,7 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
         }
     }
     machine declarations(unit: i32, eligible: i32) {
-        self.parser.append_unit(source[0..self.parser.sources.units[unit].end], self.parser.sources.units[unit].start);
+        self.parse_construction_suffix(source, unit, self.parser.sources.units[unit].start);
         transition self.parser.status {
             OmegaParserStatus::Complete -> index_unit(unit, eligible)
             OmegaParserStatus::ResourceFailure -> stream_large_unit(unit)
@@ -464,7 +466,7 @@ machine OmegaScalarCompiler::load_construction_unit(@mutable self, source: @[u8]
     self.parser.const_count = first.const_count;
     self.parser.unit_index = unit;
     let resume: i32 = self.restore_import_prefix(unit);
-    self.parser.append_unit(source[0..self.parser.sources.units[unit].end], resume);
+    self.parse_construction_suffix(source, unit, resume);
     transition (self.parser.machine_count == end.machine_count) && (self.parser.machine_state_count == end.state_count - first.state_count) &&
         (self.parser.machine_parameter_count == self.parameter_row_base(first.parameter_count) + end.parameter_count - first.parameter_count) && (self.parser.data_count == end.data_count) &&
         (self.parser.data_field_count == end.field_count) && (self.parser.data_case_count == end.case_count) &&
@@ -739,4 +741,12 @@ machine OmegaScalarCompiler::prepare_nested_parameters(@mutable self, source: @[
             _ -> return 0
         }
     }
+}
+
+// Indexing and replay use one parser-owned value for the entire immutable
+// file. Keep the syntax and diagnostics together when publishing it back.
+machine OmegaScalarCompiler::parse_construction_suffix(@mutable self, source: @[u8], unit: i32, start: i32) {
+    let parser: OmegaParser = self.parser;
+    parser.append_unit(source[0..parser.sources.units[unit].end], start);
+    self.parser = parser;
 }
