@@ -187,7 +187,7 @@ machine OmegaScalarCompiler::check_service_declarations(@mutable self, source: @
     }
     machine compare_const(index: i32, name: OmegaRelativeSpan, unit: i32, item_const: i32, other: OmegaRelativeSpan) {
         transition (self.parser.sources.equal_name(source, name, other) == 1) &&
-            (unit == self.parser.sources.unit_at(other.start)) {
+            (unit == self.parser.sources.unit_at(other.start)) && (self.package_level_name(OmegaDeclarationKind::Const, item_const) == 1) {
             true -> rejected(name.start)
             _ -> const_name(index, name, unit, item_const + 1)
         }
