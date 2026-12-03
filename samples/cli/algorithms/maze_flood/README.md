@@ -10,7 +10,7 @@ To compare the published native program with the interpreter, run
 `mbx xtask sample-gate --filter samples/cli/algorithms/maze_flood` from the repository root.
 
 Press Enter at the closing prompt (EOF also works). Native execution and the
-Terminal interpreter must both exit **0**. For the comparison, provide finite input
+Psi interpreter must both exit **0**. For the comparison, provide finite input
 ending at EOF before compilation. The maze's shortest distances are:
 
 ```text
@@ -28,14 +28,14 @@ each output line and the closing input buffer have their own local storage.
 
 Each displayed row has two trailing spaces, making 16 bytes before LF. The
 complete expected stdout, including banner, PASS line and closing prompt, is
-235 bytes.
+235 bytes. The sample gate compares the full stdout fixture and requires empty
+stderr for each engine. To check every distance and wall by breadth-first search,
+run `python3 samples/cli/algorithms/maze_flood/check_distances.py <captured-stdout>`.
 
 This example composes guarded array reads/writes, loops, integer arithmetic,
 and byte rendering. `render_row` returns a Boolean while mutating a borrowed
 ASCII-qualified byte owner. It must update the caller's actual line without
 changing its live length or losing its ASCII invariant.
 
-On Windows, use `target/release/omega.exe` for `--cli` and add
-`--target windows_x86_64`. The gate checks the
-authored exit/output fragments and accepts package review for measurement;
-it is not a package audit.
+On Windows x86-64, pass `--target windows_x86_64` to the sample gate.
+The gate accepts package review for measurement.
