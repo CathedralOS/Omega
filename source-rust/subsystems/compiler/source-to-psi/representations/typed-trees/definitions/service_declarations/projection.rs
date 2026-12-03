@@ -523,25 +523,43 @@ pub fn from_boundary_token<'program>(
             "the token must project one original requirement",
         ));
     };
-    let application = method.requirement_identity;
+    let requirement = method.requirement_identity;
+    let application = scope
+        .portable_application_identity(program)
+        .and_then(|identity| program.type_identity_text(identity))
+        .ok_or_else(|| {
+            projection_failure(
+                program,
+                symbol,
+                "the token receiver has no exact application",
+            )
+        })?;
+    let application = identities.intern(&application);
     let package = method.requirement_owner_package_identity;
-    let trait_name = identities.intern(&method.requirement_owner);
+    let receiver_name = identities.intern(&method.requirement_owner);
+    let receiver = service_surface::ServiceReceiverApplication {
+        application,
+        trait_name: receiver_name,
+        trait_package_identity: package,
+        argument_identities: Vec::new(),
+        lifetime_argument_identities: Vec::new(),
+        requirement_identities: vec![requirement],
+    };
+    // The selected slot is the exact member. The method still belongs to
+    // the real trait receiver used to validate and install its proved row.
+    let slot = service_surface::ServiceReceiverApplication {
+        trait_name: requirement,
+        ..receiver.clone()
+    };
     Ok(ProjectedServiceSurface {
         program,
         schema: ProviderSchemaDeclaration::BoundaryOperator(symbol),
         argument_owner: owner.symbol,
         requirements,
         declaration: Arc::new(ServiceSurface {
-            trait_name,
+            trait_name: requirement,
             trait_package_identity: package,
-            receiver_applications: vec![service_surface::ServiceReceiverApplication {
-                application,
-                trait_name,
-                trait_package_identity: package,
-                argument_identities: Vec::new(),
-                lifetime_argument_identities: Vec::new(),
-                requirement_identities: vec![application],
-            }],
+            receiver_applications: vec![slot, receiver],
             identities,
             methods,
         }),
