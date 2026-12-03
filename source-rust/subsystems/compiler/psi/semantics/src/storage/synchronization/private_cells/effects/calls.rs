@@ -11,6 +11,16 @@ pub(in crate::storage::synchronization) fn normal_effects(
     entry: MachineId,
     boundary: impl Fn(BoundaryMachineId) -> Option<SelectedCall>,
 ) -> Option<NormalEffects> {
+    let entry_body = module.machine(entry)?;
+    if let Some(result) = entry_body.result.structural()
+        && module
+            .structural_type(result.structural_type)?
+            .nominal_cleanup
+            .is_some()
+    {
+        return NormalEffects::returned_guard(module, entry_body);
+    }
+
     let mut seen = Facts::default();
     let mut completed = Facts::default();
     let mut pending = vec![(entry, false)];
@@ -29,9 +39,18 @@ pub(in crate::storage::synchronization) fn normal_effects(
         for op in body.operations() {
             program_size += 1;
             if let Some(call) = op.declared_invocation()
-                && !matches!(op.result, terminal_psi::OperationResult::Structural(_))
                 && let TargetMachineCallable::Machine(callee) = call.callee
             {
+                // A local guard has to keep its cleanup attached until it is dropped.
+                // The path interpreter handles those constructors at the call site.
+                if let Some(result) = op.result.structural()
+                    && module
+                        .structural_type(result.structural_type)?
+                        .nominal_cleanup
+                        .is_some()
+                {
+                    continue;
+                }
                 pending.push((callee, false));
             }
         }
