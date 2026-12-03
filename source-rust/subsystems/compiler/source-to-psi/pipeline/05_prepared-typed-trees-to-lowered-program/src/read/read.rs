@@ -98,6 +98,19 @@ pub(crate) struct TypeAlternative {
     pub remainder: Option<(usize, Vec<crate::source_state::types::TypeReferenceHandle>)>,
 }
 
+/// A generic check form's input for one computed length its signature
+/// leaves open, such as `[u8; Count + Bias]` under a rigid `Count`. The input
+/// has no definition: the form is checked for every length, and each closed
+/// use evaluates the expression at its actual arguments. Equal canonical
+/// type identities share one input, so `forward(value: Value) -> Value`
+/// returns the same type it received.
+#[derive(Debug, Clone)]
+pub(crate) struct OpenExtent {
+    identity: String,
+    owner: semantic_vocabulary::MachineId,
+    value: semantic_vocabulary::ValueId,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ConstBinding {
     symbol: SymbolHandle,
@@ -438,6 +451,7 @@ pub(crate) struct Program<'t> {
     /// Sorted by source symbol within this declaration's selected telescope.
     nominal_calls: Vec<nominal_applications::NominalCallSource>,
     const_scope: Vec<ConstBinding>,
+    open_extents: Vec<OpenExtent>,
     /// While a generic data declaration's template is read
     /// (`subjects::generic_data`), the next input identity for a type
     /// equation its rigid binders leave open. `None` everywhere else.
@@ -800,6 +814,7 @@ impl<'t> Program<'t> {
             witness_conformance: None,
             nominal_calls: Vec::new(),
             const_scope: Vec::new(),
+            open_extents: Vec::new(),
             open_equation_inputs: None,
             applications: Vec::new(),
             applied: Vec::new(),
