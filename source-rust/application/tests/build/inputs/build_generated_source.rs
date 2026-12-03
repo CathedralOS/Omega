@@ -118,12 +118,26 @@ machine copy<const N: u64>(source: @[u8], destination: @[u8]) blocks? {{
             assert_eq!(result.status.success(), valid, "{command}: {report}");
             if valid {
                 assert_returned(project.path(), command);
+                // The staged Product compiles `out/main.omg`, where `generated`
+                // is used by `launch()` and `unused` is still reported once.
+                let product_main = project.path().join("out/main.omg");
+                let product_main = product_main.display().to_string();
+                let product_warnings: Vec<&str> = report
+                    .split("warning: ")
+                    .skip(1)
+                    .filter(|entry| entry.contains(&product_main))
+                    .collect();
                 assert!(
-                    !report.contains("unused file import `generated`"),
+                    !product_warnings
+                        .iter()
+                        .any(|entry| entry.contains("unused file import `generated`")),
                     "{report}"
                 );
                 assert_eq!(
-                    report.matches("unused file import `unused`").count(),
+                    product_warnings
+                        .iter()
+                        .filter(|entry| entry.contains("unused file import `unused`"))
+                        .count(),
                     1,
                     "{report}"
                 );

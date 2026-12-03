@@ -24,7 +24,7 @@ machine build(plan: @mutable BuildPlan) suspends? {{
             ("dep/build.omg", dep),
             ("dep/main.omg", "public machine v() -> i32 { 7 }\n"),
         ],
-        &["run", "build.omg"],
+        &["run", "--target", "linux_x86_64", "build.omg"],
     )
 }
 
