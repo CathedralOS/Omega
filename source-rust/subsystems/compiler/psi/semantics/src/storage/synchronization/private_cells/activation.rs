@@ -221,7 +221,7 @@ impl<'m> Frame<'m> {
             && let Some(test) =
                 Assumption::of_operation(&op.kind, &bindings.values, &bindings.predicates)
         {
-            if let Some(answer) = test.bounded_answer() {
+            if let Some(answer) = test.known_answer() {
                 bindings
                     .values
                     .insert(result.id, ScalarFact::Literal(Scalar::Boolean(answer)));

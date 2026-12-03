@@ -226,3 +226,22 @@ fn an_unknown_checked_cast_returns_before_a_later_private_wait() {
     execute_with_input(&source, 256);
     reject_deadlock(&source.replace("store(0", "store(1"));
 }
+
+#[test]
+fn a_wait_observes_the_bounds_of_a_stored_slice_length() {
+    let wait = AWAIT_CHANGE
+        .replace("AtomicU32", "AtomicU64")
+        .replace("observed: u32", "observed: u64");
+    let source = format!(
+        r#"{wait}
+        machine build_entry(choice: u32) terminates? {{
+            let text: @[u8] = match choice == 0 {{ true -> "ab", false -> "cde" }};
+            let mutable signal: Signal;
+            signal.word.store(text.length, Publish);
+            await_change(@signal);
+        }}"#
+    );
+    execute_with_input(&source, 0);
+    execute_with_input(&source, 1);
+    expect_unproved_progress(&source.replace(r#""ab""#, r#""a""#));
+}

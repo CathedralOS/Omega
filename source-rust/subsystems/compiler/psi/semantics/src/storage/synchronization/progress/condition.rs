@@ -128,18 +128,8 @@ impl Assumption {
         })
     }
 
-    pub(in crate::storage::synchronization) fn bounded_answer(&self) -> Option<bool> {
-        if self.left.ty() != self.right.ty() {
-            return None;
-        }
-        let (a, b) = self.left.unsigned_bounds()?;
-        let (c, d) = self.right.unsigned_bounds()?;
-        let (possible, certain) = match self.order {
-            Ordering::Less => (a < d, b < c),
-            Ordering::Greater => (b > c, a > d),
-            Ordering::Equal => (a <= d && c <= b, a == b && b == c && c == d),
-        };
-        (certain || !possible).then_some(certain == self.positive)
+    pub(in crate::storage::synchronization) fn known_answer(&self) -> Option<bool> {
+        super::comparison::from_values(self.left, self.right, self.order, self.positive)
     }
 
     pub(super) fn permits(&self, left: ScalarFact, right: ScalarFact, candidate: Ordering) -> bool {
