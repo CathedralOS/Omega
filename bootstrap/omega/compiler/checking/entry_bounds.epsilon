@@ -66,7 +66,7 @@ machine OmegaScalarCompiler::decode_entry_predicate(
     machine binary(row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
             OmegaBinaryOperatorKind::And -> conjunction(row)
-            OmegaBinaryOperatorKind::Equal -> return self.decode_sum_bound(source, state_index, row)
+            OmegaBinaryOperatorKind::Equal -> return self.decode_unsigned_equality(source, state_index, row)
             OmegaBinaryOperatorKind::Less -> subject(row)
             OmegaBinaryOperatorKind::LessEqual -> subject(row)
             OmegaBinaryOperatorKind::Greater -> subject(row)
@@ -372,6 +372,8 @@ machine OmegaScalarCompiler::prove_call_bounds(
             OmegaEntryBoundKind::Interval -> scalar_or_reference(index, bound, argument)
             OmegaEntryBoundKind::UnsignedCeiling -> upper(index, bound, argument)
             OmegaEntryBoundKind::VariableSum{limit, projection, relation} -> variable(index, bound, argument, limit, projection, relation)
+            OmegaEntryBoundKind::Equation{term} -> proved_order(index,
+                self.prove_equation(state_index, term, argument, first_argument, count, target, stable_only))
             OmegaEntryBoundKind::SumCeiling -> sum(index, bound, argument)
             OmegaEntryBoundKind::StrictOrder -> pair(index, bound, argument, 1)
             OmegaEntryBoundKind::InclusiveOrder -> pair(index, bound, argument, 0)

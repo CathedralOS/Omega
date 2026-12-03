@@ -73,6 +73,7 @@ data OmegaEntryBoundKind {
     case StrictOrder;
     case InclusiveOrder;
     case UnsignedCeiling;
+    case Equation(term: i32);
     case SumCeiling;
     case VariableSum(limit: i32, projection: OmegaSumProjection, relation: OmegaSumRelation);
 }
@@ -234,6 +235,8 @@ data OmegaScalarCompiler {
     // One inferred fixed-index interval per private nested state, never authored.
     inferred_index_bound: [i32; 16384];
     bound_total: i32;
+    equation_term_count: i32;
+    equation_terms: [OmegaEquationTerm;16384];
     entry_bounds: [OmegaEntryBound; 16384];
     order_search: OmegaEntryOrderSearch;
     value_states: [i32; 16384];
@@ -4316,6 +4319,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         self.cell_count = 0;
         self.storage_size = 0;
         self.bound_total = 0;
+        self.equation_term_count = 0;
         self.effect_count = 0;
         transition true { true -> reset_case_names(0) }
     }
