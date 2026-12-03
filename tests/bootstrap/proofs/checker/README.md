@@ -28,7 +28,7 @@ is the ordered source authority: repacking it materializes 1,365 lines /
 The manifest itself is 9,046 bytes, SHA-256
 `21ba1a712dd68e3492abb46d435a906fab8bbc49b67557d13910512e2c975f5b`;
 `tests/bootstrap/proofs/sources_env.sh` checks both identities against every
-materialization. The [archived identity tests](../../../../_recycling/tests/bootstrap/proofs-identity.sh) record the refusal cases.
+materialization. The [archived identity tests](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/bootstrap/proofs-identity.sh) record the refusal cases.
 A digest is an identity check on the member bytes, not a proof of the checker
 or of any certificate it accepts.
 
@@ -50,13 +50,13 @@ terms, proof rows, root equality, or the authority of a Beta theory. Ground
 checking returns `Grounded` only after validating both term tables and the
 owner root's references/sorts; it does not establish the equality. There is
 deliberately no artifact-admitting production `main`. The
-[outer](../../../../_recycling/tests/gamma/derivation-admission/README.md),
-[layout](../../../../_recycling/tests/gamma/derivation-layout/README.md),
-[formation](../../../../_recycling/tests/gamma/derivation-formation/README.md),
-[ground](../../../../_recycling/tests/gamma/derivation-ground/README.md),
+[outer](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/gamma/derivation-admission/README.md),
+[layout](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/gamma/derivation-layout/README.md),
+[formation](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/gamma/derivation-formation/README.md),
+[ground](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/gamma/derivation-ground/README.md),
 [comparison](../derivation-comparison/README.md),
 [substitution](../derivation-substitution/README.md), and
-[checking](../../../../_recycling/tests/gamma/derivation-checking/README.md) gates supply
+[checking](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/gamma/derivation-checking/README.md) gates supply
 separate diagnostic entries and exercise the actual ordinary-Gamma source.
 
 The [inner format](FORMAT.md) specifies the theory, clause-local templates,

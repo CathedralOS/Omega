@@ -134,7 +134,7 @@ evaluator frame for the pinned checker source and four-byte source length. The
 canonical closure and diagnostic compositions are measured by their
 manifests/pins; the whole artifact owner must retain its exact entry
 composition and verify this framing requirement.
-The [checking diagnostic](../../../../_recycling/tests/gamma/derivation-checking/source.tsv)
+The [checking diagnostic](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/gamma/derivation-checking/source.tsv)
 is 1,391 lines and 63,512 bytes; an exact-limit checker input yields
 `4 + 63,512 + 136,314,880 = 136,382,496` framed bytes.
 

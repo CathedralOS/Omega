@@ -368,7 +368,7 @@ resolution. Complete grammar/depth checking precedes this count. Generated
 helpers and typed metadata copies do not add authored rows. Gamma's selected
 function table fits every source admitted by its request extent, independently
 of Delta's authored-row count.
-The [generated-census gate](../../_recycling/tests/delta/generated-function-census/README.md)
+The [generated-census gate](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/delta/generated-function-census/README.md)
 executes a complete receipt at the 32,768 authored-function allowance with
 additional Gamma runtime helpers. Complete payload admission bounds function
 storage, but does not close the other generated-program resources.

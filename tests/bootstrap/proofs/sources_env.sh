@@ -210,35 +210,35 @@ require_derivation_admission_entry_identity() {
   require_bound_identity "main.gamma" \
     "$OMEGA_PATH_DERIVATION_ADMISSION_ENTRY" \
     "$DERIVATION_ADMISSION_ENTRY_SIZE" "$DERIVATION_ADMISSION_ENTRY_SHA256" \
-    "_recycling/tests/gamma/derivation-admission/README.md"
+    "https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/gamma/derivation-admission/README.md"
 }
 
 require_derivation_checking_entry_identity() {
   require_bound_identity "main.gamma" \
     "$OMEGA_PATH_DERIVATION_CHECKING_ENTRY" \
     "$DERIVATION_CHECKING_ENTRY_SIZE" "$DERIVATION_CHECKING_ENTRY_SHA256" \
-    "_recycling/tests/gamma/derivation-checking/README.md"
+    "https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/gamma/derivation-checking/README.md"
 }
 
 require_derivation_formation_entry_identity() {
   require_bound_identity "main.gamma" \
     "$OMEGA_PATH_DERIVATION_FORMATION_ENTRY" \
     "$DERIVATION_FORMATION_ENTRY_SIZE" "$DERIVATION_FORMATION_ENTRY_SHA256" \
-    "_recycling/tests/gamma/derivation-formation/README.md"
+    "https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/gamma/derivation-formation/README.md"
 }
 
 require_derivation_ground_entry_identity() {
   require_bound_identity "main.gamma" \
     "$OMEGA_PATH_DERIVATION_GROUND_ENTRY" \
     "$DERIVATION_GROUND_ENTRY_SIZE" "$DERIVATION_GROUND_ENTRY_SHA256" \
-    "_recycling/tests/gamma/derivation-ground/README.md"
+    "https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/gamma/derivation-ground/README.md"
 }
 
 require_derivation_layout_entry_identity() {
   require_bound_identity "main.gamma" \
     "$OMEGA_PATH_DERIVATION_LAYOUT_ENTRY" \
     "$DERIVATION_LAYOUT_ENTRY_SIZE" "$DERIVATION_LAYOUT_ENTRY_SHA256" \
-    "_recycling/tests/gamma/derivation-layout/README.md"
+    "https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/gamma/derivation-layout/README.md"
 }
 
 # require_derivation_substitution_prefixes_identity : the shared diagnostic

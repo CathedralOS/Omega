@@ -246,7 +246,7 @@ the
 `omega --version` reports the compiler version, source commit (when the
 packager supplies it) and Rust host target. Release bundles carry their
 library beside the executable; Cargo development builds fall back to the
-checkout. See [release packaging](../../_recycling/tools/release/README.md#build-a-relocatable-bundle)
+checkout. See [release packaging](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tools/release/README.md#build-a-relocatable-bundle)
 for installation layout, explicit library selection and relocation tests.
 
 `omega psi inspect --artifact <file>` reads an existing portable Psi artifact

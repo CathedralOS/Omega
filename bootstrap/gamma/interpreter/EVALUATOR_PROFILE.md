@@ -152,7 +152,7 @@ other live region. Static validation resets this environment for every function
 and visits unreachable bodies; runtime non-tail calls retain caller rows,
 whereas tail calls replace the current activation.
 
-The [Delta generated-environment control](../../../_recycling/tests/delta/resource-boundary/README.md#generated-validation-environments)
+The [Delta generated-environment control](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/delta/resource-boundary/README.md#generated-validation-environments)
 requires this headroom: 65,534 authored parameters plus three checked-arithmetic
 bindings exceeded the former 65,536-row provision even though Delta admitted
 the source. This fixes that measured admission gap, not all generated-Gamma
@@ -237,7 +237,7 @@ syntax-depth, and call-context boundaries; the fixed identity makes the remainin
 arithmetic extent arguments above reviewable against one immutable subject
 rather than a host model.
 
-The separate [heap-boundary gate](../../../_recycling/tests/gamma/heap-boundary/README.md)
+The separate [heap-boundary gate](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/gamma/heap-boundary/README.md)
 executes ordinary Gamma allocation loops past the entire retired V4 arena
 under scalar and application publication; the 3.4-billion-node exact boundary
 is no longer executable in gate time. It also crosses the
@@ -287,7 +287,7 @@ attempted and fails at depth 256 under this profile; do not repeat it.
 ## Expression scanning
 
 Retain structural scanning for the
-[complete-D customer](../../../_recycling/tests/bootstrap/omega-parser/README.md#gamma-scanning-review).
+[complete-D customer](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/bootstrap/omega-parser/README.md#gamma-scanning-review).
 `skip_expression` has four call sites: declaration census, false tail `if`,
 and the two ordinary `if` paths. Census establishes the syntax-depth bound;
 ordinary evaluation must leave the cursor after the complete expression.

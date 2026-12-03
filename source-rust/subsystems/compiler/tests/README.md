@@ -7,7 +7,7 @@ Keep compiler-owned programs in [fixtures/](fixtures/), grouped by feature, then
 Nothing runs every fixture and nothing records outcomes. The owner's ruling
 of 2026-11-13 removed the fixture corpus in `tests/omega/`, its runner
 (`corpus_runner.rs`) and its ledger;
-[tests/README.md](../../../../_recycling/tests/README.md) says how to read a deleted
+[tests/README.md](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/README.md) says how to read a deleted
 fixture from history. A file in a kept fixture that only the runner read (for
 example `expected_terminal_inspections.txt`) is now a note about the program,
 not a checked expected result.

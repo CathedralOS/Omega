@@ -11,10 +11,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from compiled import ROOT, add_invocation_budget, execute, stamp
 
 
-# These inputs exercise the original compiler's concrete records and contracts.
-# Keep them reproducible after that source tree moved out of the product.
-PROTOTYPE = ROOT / "_recycling/source-alpha-prototype"
-PROTOTYPE_FRONTEND = PROTOTYPE / "subsystems/compiler/source_to_psi"
+# These fixture declarations preserve the records used by the original constructor tests.
+PROTOTYPE = Path(__file__).parent / "fixtures/prototype"
 
 
 def cases():
@@ -423,7 +421,7 @@ def construction_unit_cases(encode):
 
 def nominal_record_cases(encode):
     # Keep the actual product declarations, including their integer domains.
-    definitions = (PROTOTYPE_FRONTEND / "representations/source_files/source.omg").read_bytes()
+    definitions = (PROTOTYPE / "source.omg").read_bytes()
 
     caller = b"""use {packets}/combined.omg; use {packets}/source_id.omg; use {packets}/span.omg; use {packets}/pass.omg;
 machine main()->u8 {
@@ -484,7 +482,7 @@ machine main()->u8 {
 def record_bound_cases(encode):
     # Each length belongs to a different declaration. The enclosing record's
     # own bound must survive laying out both of its forward-declared fields.
-    source = (PROTOTYPE_FRONTEND / "representations/source_files/source.omg").read_bytes()
+    source = (PROTOTYPE / "source.omg").read_bytes()
     source_unit = import_types(declaration(source, b"public data SourceUnit\n"), SourceId="id")
     module_path = declaration(source, b"public data ModulePath\n")
     source_id = declaration(source, b"public data SourceId ")
@@ -562,7 +560,7 @@ machine main()->u8{
 def record_reference_cases(encode):
     # The supplier mutates the caller's actual SourceUnit and later borrows
     # it shared. Both signatures precede the imported record's declaration.
-    text = (PROTOTYPE_FRONTEND / "representations/source_files/source.omg").read_bytes()
+    text = (PROTOTYPE / "source.omg").read_bytes()
     unit = import_types(declaration(text, b"public data SourceUnit\n"), SourceId="id")
     identifier = declaration(text, b"public data SourceId ")
     clear = declaration(text, b"machine source_unit_clear(").replace(b"SourceUnit", b"|unit|::SourceUnit").replace(b"SourceId", b"|id|::SourceId")
@@ -642,7 +640,7 @@ def nominal_sum_cases(encode):
                                     units, 0, b"main", paths=paths)
         return result, rows
 
-    numeric = (PROTOTYPE_FRONTEND / "representations/tokens/numeric.omg").read_bytes()
+    numeric = (PROTOTYPE / "numeric.omg").read_bytes()
     main = (b"use {numeric}/numeric.omg;use {numeric}/classify.omg;"
             b"machine main()->u8{let b:|numeric|::NumericBase=|numeric|::NumericBase::Hexadecimal;"
             b"let s:|numeric|::IntegerSuffix=|numeric|::IntegerSuffix::U8;|classify|::classify(b,s)}")
@@ -655,7 +653,7 @@ def nominal_sum_cases(encode):
 
     # Exercise the exact return alternatives that blocked the original
     # resolver, retaining all of ValueBinding's other cases and payload types.
-    definitions = (PROTOTYPE_FRONTEND / "representations/symbol_resolved_trees/symbol_resolved_trees.omg").read_bytes()
+    definitions = (PROTOTYPE / "symbol_resolved_trees.omg").read_bytes()
 
     main = (b"use {psi}/ValueBinding.omg;use {psi}/select.omg;use {psi}/observe.omg;machine main()->u8{"
             b"let h:u64 in Trapping=42 as u64 +Trapping;let yes:|ValueBinding|::ValueBinding=|select|::select(true,h);"
@@ -697,11 +695,10 @@ SOURCE_FILE = "representations/source_files/source.omg"
 
 def syntax_units(definitions, declarations, *, source_spans=False):
     """Keep product types and functions in the files that declare them."""
-    product = PROTOTYPE_FRONTEND
-    numeric = (product / NUMERIC_FILE).read_bytes()
+    numeric = (PROTOTYPE / "numeric.omg").read_bytes()
     units = [(NUMERIC_FILE, copy_declaration(numeric, b"IntegerSuffix"))]
     if source_spans:
-        source = (product / SOURCE_FILE).read_bytes()
+        source = (PROTOTYPE / "source.omg").read_bytes()
         units.append((SOURCE_FILE, b"\n".join(copy_declaration(source, name)
                       for name in (b"SourceId", b"Span", b"SourceSpan"))))
     imports = [f"use {path};".encode() for path, _ in units]
@@ -763,7 +760,7 @@ def sum_equality_cases(encode):
 
     # Preserve the actual product's declarations. The projection guard is the
     # front of syntax_trees::same_type_form; unrelated fields are omitted here.
-    definitions = (PROTOTYPE_FRONTEND / "representations/syntax_trees/syntax_trees.omg").read_bytes()
+    definitions = (PROTOTYPE / "syntax_trees.omg").read_bytes()
     units = syntax_units(definitions, [copy_declaration(definitions, b"IntegerLiteral"),
                                      declaration(definitions, b"public machine static_integer_is_valid(")])
     for name, exact, empty, suffix, negate in [
@@ -944,7 +941,7 @@ def storage_window_cases(encode):
         wire, start = packet(source)
         yield name, wire, struct.pack("<BII", 0, 2, start + source.index(marker))
 
-    definitions = (PROTOTYPE_FRONTEND / SYNTAX_FILE).read_bytes()
+    definitions = (PROTOTYPE / "syntax_trees.omg").read_bytes()
     units = syntax_units(definitions, full_syntax_data(definitions), source_spans=True)
     # Both complete 45,156,664-byte owners are live at once. Calls touch the
     # final word and an earlier constrained field independently; aliasing or
@@ -969,7 +966,7 @@ def nominal_array_cases(encode):
         return encode(packages, dependencies, sources, 0, b"main", paths=paths)
 
     # Compile the unedited declaration and reach both ends of its eight-MiB field.
-    definitions = (PROTOTYPE / "application/construction/input.omg").read_bytes()
+    definitions = (PROTOTYPE / "input.omg").read_bytes()
     storage = declaration(definitions, b"data ConstructionInput {")
     caller = b"""use input.omg;machine main()->u8{
     let mutable a:|input|::ConstructionInput;
@@ -982,7 +979,7 @@ def nominal_array_cases(encode):
     data, _, _, _ = packet([(0, caller), (0, storage)], ["caller.omg", "input.omg"])
     yield "forward-product-construction-array", data, 42
 
-    definitions = (PROTOTYPE / "subsystems/compiler/alpha/emit.omg").read_bytes()
+    definitions = (PROTOTYPE / "emit.omg").read_bytes()
     emitter = declaration(definitions, b"public data AlphaEmitter {")
     caller = b"""use {alpha}/emit.omg;machine main()->u8{
     let mutable a:|emit|::AlphaEmitter;
@@ -1355,7 +1352,7 @@ def private_arrival_sources():
 
 
 def private_arrival_full_cases(encode):
-    syntax = (PROTOTYPE_FRONTEND / SYNTAX_FILE).read_bytes()
+    syntax = (PROTOTYPE / "syntax_trees.omg").read_bytes()
     operations = [declaration(syntax, b"public machine " + name + b"(") for name in
                   (b"static_integer_is_valid", b"same_type_form", b"syntax_trees_integer_literal")]
     units = syntax_units(syntax, full_syntax_data(syntax) + operations, source_spans=True)

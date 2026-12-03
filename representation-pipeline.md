@@ -991,13 +991,6 @@ When an agent finds a recurrence, add the commit, caller or failing fixture to t
 
 ## What this plan replaces
 
-The single implementation PR updates the following records where the merged behavior or ownership changes. Search for the old terms before landing.
-
-- [rulings.md](_recycling/tools/atlas/rulings.md): record any newly adopted stage-ownership rulings with their dates and evidence. The integrated delivery and in-memory handoff are already recorded in this plan.
-- `tools/atlas/artifacts/diagrams.json`: add an entry for each of this page's four diagrams (claim, node kinds, edge labels).
-- [questions.md](_recycling/tools/atlas/questions.md): close Q-C, Q-F and Q-G individually when their implementation proofs pass. Record the owning stages, positive and negative fixtures, and remaining exceptions.
-- [foundation-and-backend.md](_recycling/tools/atlas/plans/foundation-and-backend.md): mark it historical. Its design history stays readable.
-- The [00–10 map](_recycling/tools/atlas/artifacts/architecture.md) and the table in the atlas [README](_recycling/tools/atlas/README.md). Register this Markdown source in the Atlas builder’s page list and rebuild with `python3 tools/atlas/build_pages.py`.
 - Record any divergence between the final stage map and the existing root instructions in this plan for owner review. Keep the migration laws in this Markdown.
 - `omega-rust/pipeline.md` and `omega-rust/psi/compilation/pipeline/README.md`: every "stage 01" and `01_source-compilation` reference.
 - `TASKS.md`: **PIPELINE-ARCHITECTURE-ENFORCEMENT**, which names "the connected 00–10 route".

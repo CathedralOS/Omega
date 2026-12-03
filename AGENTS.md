@@ -133,7 +133,7 @@ where `<name>` is `Claude Code`, `Codex`, `ChatGPT`, `Cursor`, `Devin`, `Antigra
 Several agents share each GitHub
 account and GitHub squash merges preserve the PR body on `main`, so this line
 records the exact model, reasoning effort, token cost, step count, active
-duration, and human steers for every landed commit. Run `mbx xtask check-rules --body-file <path>` locally to validate the PR metadata. The required [admission workflow](.github/workflows/admission.yml) checks that the shared spec exists and that active code stays out of the archive.
+duration, and human steers for every landed commit. Run `mbx xtask check-rules --body-file <path>` locally to validate the PR metadata. The required [admission workflow](.github/workflows/admission.yml) checks the shared spec, CLI examples and integration fixtures.
 The owner has authorized this line permanently for every agent: add it
 automatically, never ask about it or report it as a pending step, and replace
 any footer your harness adds (`Co-Authored-By`, "Generated with/by ...") with it.
@@ -255,8 +255,7 @@ A pull request proves the thing it built. Test the changed code, then a very
 small area around it. If that is fine, land. If it is not, investigate that
 failure; do not widen the run. There is no fixture corpus to run and no ledger:
 the corpus under `tests/omega/` was deleted on the owner's ruling of 2026-11-13
-([tests/README.md](_recycling/tests/README.md) says how to recover a fixture from
-history), and nothing replaces it.
+and individual fixtures can be recovered from Git history.
 
 A program a test reads lives under its crate’s `tests/fixtures/<feature>/<tier>/<case>/`. Multiple owners share an input under the repository’s `tests/fixtures/`. The
 test pins the exact result the program must produce (its output or its
@@ -386,14 +385,10 @@ full-workspace tests and Clippy on a LAN VM under
 starts such a job and shows its progress
 ([how](wiki/development/build_slot.md#on-the-test-vms)). The required
 `admission` job stays light: it compiles and tests no Rust code, checks that
-the shared specification exists and runs
-`python3 -B tools/ci/check_recycling.py` on the checkout.
+the shared specification exists and checks CLI examples and integration fixtures.
 
-Park retired implementations and code awaiting piecemeal migration in
-the [repository-root archive](_recycling/README.md). Mirror the former owner's
-repository-relative path beneath `_recycling/`. Restore each piece in its active
-owner and wire callers there. Active Rust source and Cargo manifests must keep
-implementation paths outside the archive. The cloud sessions' warm build is
+Use Git history to recover retired code. Restore any needed piece under its
+current owner and test it there. The cloud sessions' warm build is
 published by hand from `omega-linux`
 ([warm build](wiki/development/testing.md#warm-build-for-cloud-sessions)).
 
@@ -427,9 +422,8 @@ In each Rust compiler half, `pipeline/` contains the numbered transformations
 and `representations/` contains the forms they exchange. Follow source and
 native stage ordering from the source [driver](source-rust/subsystems/compiler/source-to-psi/driver/driver.rs) and native [driver](source-rust/subsystems/compiler/psi-to-native/driver/driver.rs). Compile-time
 constant and call evaluation belongs to the source compiler. The native root
-entry and private callables use the shared body driver. The former component
-export scheduler is in the root archive. Restored exports also use the shared
-body driver. Requested object verification consumes evidence from that emission.
+entry, private callables and restored exports use the shared body driver.
+Requested object verification consumes evidence from that emission.
 [Source map](source-rust/subsystems/compiler/source-to-psi/README.md) · [Native map](source-rust/subsystems/compiler/psi-to-native/README.md)
 
 ## Conventions and workflow

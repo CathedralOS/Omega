@@ -9,8 +9,7 @@ Later stages compare those inputs directly: the unit identity, which already
 digests the Terminal program and its work schedule, the selection identity and
 the budget. The archived native optimizer, which issued separate optimization,
 projection and manifest identities from a rule set, decision log and
-transformation ledger, is under
-`_recycling/source-rust/subsystems/compiler/psi-to-native/pipeline/03_abstract-operations-to-abstract-operations/`.
+transformation ledger, is available in Git history.
 */
 
 use std::sync::Arc;

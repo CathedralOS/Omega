@@ -79,9 +79,9 @@ must then rebuild the same Omega compiler source reproducibly.
   evaluator's current construct coverage. Complete-D composition and
   `RunEpsilon` refinement over the exact D closure member sources share
   each base execution in
-  [`tests/bootstrap/interpreted/epsilon/d-composition/`](../../../_recycling/tests/epsilon/d-composition/README.md).
+  [`tests/bootstrap/interpreted/epsilon/d-composition/`](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/epsilon/d-composition/README.md).
   The independent model and synthetic language corpus remain in
-  [`tests/bootstrap/interpreted/epsilon/refinement/`](../../../_recycling/tests/epsilon/refinement/README.md).
+  [`tests/bootstrap/interpreted/epsilon/refinement/`](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/epsilon/refinement/README.md).
   The
   current fact pass does enforce contextual receiver/result relation and
   separate array-view extra-call rejection.
@@ -130,7 +130,7 @@ invocation. This library entrance is the evaluator's semantic core, not the
 physical request boundary; the canonical `main` is
 [`interpreter.delta`](../interpreter.delta)
 and this file still exposes no artifact on its own.
-The [private execution driver](../../../_recycling/tests/epsilon/interpreted-omega-experiment/README.md#private-execution-observations)
+The [private execution driver](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/epsilon/interpreted-omega-experiment/README.md#private-execution-observations)
 preserves full `i32` exit codes, trap kinds and stdout prefixes, and rejection
 reasons and coordinates in distinct tagged results. Its transport is not a new
 normative Epsilon request or observation envelope.
@@ -142,7 +142,7 @@ separately: [`EVALUATOR_ENTRY.md`](EVALUATOR_ENTRY.md) defines EREQ v1, the
 canonical observation grammar, the EEOUT refusal frame, the carry of every
 lower-chain refusal status to the outer `Incomplete`, and the bound
 canonical receipt, gated by
-[`tests/bootstrap/interpreted/epsilon/evaluator-entry/`](../../../_recycling/tests/epsilon/evaluator-entry/README.md).
+[`tests/bootstrap/interpreted/epsilon/evaluator-entry/`](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/epsilon/evaluator-entry/README.md).
 
 ## Follow the program
 
@@ -253,7 +253,7 @@ fact. A resolved callable head has no value result to find, so this case avoids
 searching the accumulated whole-source expression ledger. Other heads retain
 the original value-category lookup and diagnostic ordering. This adds no index,
 cache, representation, or language/profile change. The
-[checking controls](../../../_recycling/tests/epsilon/checking/README.md) cover nested
+[checking controls](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/epsilon/checking/README.md) cover nested
 same-start calls, grouped/local value heads, and independent argument errors.
 
 From the repository root:
@@ -298,18 +298,18 @@ still distinguish runtime instances. Replacing two syntax payloads with four
 coordinates and a type adds three Gamma payload pairs per new projection;
 existing projections and immutable child lists remain shared. There is no new
 index, primitive, or resource provision.
-The [complete-D comparison](../../../_recycling/tests/bootstrap/omega-parser/README.md#field-identity-comparison)
+The [complete-D comparison](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/bootstrap/omega-parser/README.md#field-identity-comparison)
 supports retaining this representation: both runs pass, with 43.25% less
 wall time and 0.40% more cumulative pair allocation in the measured pair.
 Those results are customer-specific and include concurrent-run caveats.
-The [field controls](../../../_recycling/tests/epsilon/runtime-invariants/README.md) isolate
+The [field controls](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/epsilon/runtime-invariants/README.md) isolate
 all four coordinates and reject invalid projection owners and sum cases.
 Record snapshots and nested-place updates retain their ordinary execution tests;
 array children use an immutable interval tree keyed by element index. Reads and
 updates traverse at most 31 partitions, independent of the number of populated
 elements, and updates share untouched branches. Parent reconstruction has its
 own stack, separate from either child representation. The
-[array-storage gate](../../../_recycling/tests/epsilon/array-storage/README.md) covers an
+[array-storage gate](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/epsilon/array-storage/README.md) covers an
 ordinary fill/read workload and private malformed-path controls.
 Sum constructors, first-case zero defaults, checked case
 transitions, and copied payload binders have staging execution paths. The
@@ -317,10 +317,10 @@ transitions, and copied payload binders have staging execution paths. The
 traps as `ByteRange` at a failing byte payload before later arguments run,
 preserving earlier output. This is not full evaluator completion. Remaining
 conformance obligations and final composition with D remain open.
-The [runtime-invariant controls](../../../_recycling/tests/epsilon/runtime-invariants/README.md)
+The [runtime-invariant controls](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/epsilon/runtime-invariants/README.md)
 exercise internal-failure defenses with synthetic state that bypasses checking;
 they do not claim additional admitted Epsilon behavior or final publication.
-The [source-window controls](../../../_recycling/tests/epsilon/source-views/README.md) compare
+The [source-window controls](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/epsilon/source-views/README.md) compare
 raw and bounded source routes, source-relative diagnostics, validated extents,
 and failure before publication for invalid internal source indexes.
 [LANGUAGE.md](../LANGUAGE.md) governs semantics;

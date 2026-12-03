@@ -1,1 +1,0 @@
-data Cell {value:u8;} machine f(view:@write Cell) {view.value=7;}

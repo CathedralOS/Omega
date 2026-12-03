@@ -169,10 +169,10 @@ of the selected lower chain, now charged against the canonical receipt.
 | Counter | Owner | Limit | Refusal | Witness |
 | --- | --- | ---: | --- | --- |
 | complete request | Gamma evaluator | 137,363,456 bytes | `Incomplete` via status 253, empty stdout | adjacent pinned by [EVALUATOR_PROFILE.md](EVALUATOR_PROFILE.md) and `tests/bootstrap/proofs` boundary gates |
-| sealed input | `ConformanceBytesV1` adapter | 4,194,304 bytes | `Incomplete` via status 253, empty stdout | exact/adjacent executed in [`tests/bootstrap/interpreted/epsilon/evaluator-entry/`](../../../_recycling/tests/epsilon/evaluator-entry/README.md) |
+| sealed input | `ConformanceBytesV1` adapter | 4,194,304 bytes | `Incomplete` via status 253, empty stdout | exact/adjacent executed in [`tests/bootstrap/interpreted/epsilon/evaluator-entry/`](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/epsilon/evaluator-entry/README.md) |
 | EREQ envelope fields | canonical entry | fixed 52-byte header, declared sections, exact end | EEOUT outcome 1 | exact/adjacent executed in the same gate |
-| published observation | `ConformanceBytesV1` adapter | 4,194,304 bytes | `Incomplete` via status 254, empty stdout | adjacent pinned by [`tests/bootstrap/interpreted/delta/staged-compiler/run.sh`](../../../_recycling/tests/delta/staged-compiler/run.sh) |
-| cumulative immutable pairs | Gamma evaluator | 3,422,453,760 nodes | `Incomplete` via status 252, empty stdout | boundary no longer executable in gate time; [`tests/bootstrap/proofs/heap-boundary/`](../../../_recycling/tests/gamma/heap-boundary/README.md) crosses the entire retired V4 arena and [`tests/bootstrap/interpreted/epsilon/pair-boundary/`](../../../_recycling/tests/epsilon/pair-boundary/README.md) retains the refused fixture for opt-in execution |
+| published observation | `ConformanceBytesV1` adapter | 4,194,304 bytes | `Incomplete` via status 254, empty stdout | adjacent pinned by [`tests/bootstrap/interpreted/delta/staged-compiler/run.sh`](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/delta/staged-compiler/run.sh) |
+| cumulative immutable pairs | Gamma evaluator | 3,422,453,760 nodes | `Incomplete` via status 252, empty stdout | boundary no longer executable in gate time; [`tests/bootstrap/proofs/heap-boundary/`](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/gamma/heap-boundary/README.md) crosses the entire retired V4 arena and [`tests/bootstrap/interpreted/epsilon/pair-boundary/`](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/epsilon/pair-boundary/README.md) retains the refused fixture for opt-in execution |
 | live call contexts | Gamma evaluator | 256 contexts | `Incomplete` via status 250, empty stdout | exact/adjacent executed in the entry gate: 34 nested calls admitted, the 35th refused |
 | temporary value stack | Gamma evaluator | 524,288 entries | `Incomplete` via status 250, empty stdout | dominated by the context bound |
 | lexical environment rows | Gamma evaluator | 131,072 rows | `Incomplete` via status 250, empty stdout | dominated likewise |
@@ -202,14 +202,14 @@ peaked at 181,156 KiB RSS. The native evaluator built with the cursor took
 same program and input. Only the evaluator identity differed in the request.
 These times cover one invocation on a shared host.
 
-The [pair-boundary test](../../../_recycling/tests/epsilon/pair-boundary/README.md)
+The [pair-boundary test](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/epsilon/pair-boundary/README.md)
 exercises cumulative allocation through repeated sparse-array writes. An
 earlier macOS arm64 run reached its 40,265,319th pair during execution
 and returned status 252 with empty stdout and stderr in 4,250.673 seconds.
 
 ## Refusal witnesses
 
-The [archived entry gate](../../../_recycling/tests/epsilon/evaluator-entry/README.md)
+The [archived entry gate](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/epsilon/evaluator-entry/README.md)
 records these request and execution boundaries. Its admitted Console programs
 use the historical `@` spelling. Replay those programs with the current `&`
 spelling to exercise the same execution boundaries.
@@ -242,12 +242,12 @@ sealed stdin, this profile, and the complete
 coverage the evaluator currently implements. The last two legs are now
 covered by these gates. The following measurements describe an earlier
 compiler and evaluator composition.
-[`tests/bootstrap/interpreted/epsilon/d-composition/`](../../../_recycling/tests/epsilon/d-composition/README.md)
+[`tests/bootstrap/interpreted/epsilon/d-composition/`](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/epsilon/d-composition/README.md)
 checks and executes the whole 569,920-byte D closure — all eight manifested
 members — through this canonical edge, including D's own
 `OmegaScalarCompiler::compile` publishing the exact emitted Alpha tape, and
 records the checking-versus-execution allocation split (8e63b21300), while
-[`tests/bootstrap/interpreted/epsilon/refinement/`](../../../_recycling/tests/epsilon/refinement/README.md)
+[`tests/bootstrap/interpreted/epsilon/refinement/`](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/epsilon/refinement/README.md)
 refines `RunEpsilon` over the exact D closure member sources: the
 contract-derived model's observations agree with this edge byte-for-byte on
 the same eight customers, with discriminating member mutations spanning

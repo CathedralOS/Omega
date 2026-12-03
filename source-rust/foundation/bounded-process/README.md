@@ -31,7 +31,7 @@ Windows queries the primary process handle before closing it. Each
 `ProcessResourceUsage` names its source and scope; an unavailable metric is
 `None`, including cycles on Unix. Windows peak working set is resident memory,
 and its fault total does not separate minor from major faults. See the
-[benchmark guide](../../../_recycling/tools/benchmark/README.md#cpu-resident-memory-and-faults) for units and uses.
+[benchmark guide](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tools/benchmark/README.md#cpu-resident-memory-and-faults) for units and uses.
 
 Windows uses a kill-on-close Job Object that caps processes, memory and CPU.
 Unix applies the tighter of each inherited and requested limit, launches a

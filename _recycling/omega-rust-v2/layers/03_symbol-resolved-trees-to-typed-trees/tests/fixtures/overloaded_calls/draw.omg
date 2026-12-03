@@ -1,2 +1,0 @@
-machine draw(x: u32) -> u32 { x }
-machine draw(x: bool) -> bool { x }
