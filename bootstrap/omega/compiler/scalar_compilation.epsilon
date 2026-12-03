@@ -260,6 +260,8 @@ data OmegaScalarCompiler {
     cell_count: i32;
     cell_sizes: [i32; 65536];
     cell_offsets: [i32; 65536];
+    frame_offsets: [i32; 65536];
+    frame_sizes: [i32; 4096];
     storage_size: i32;
     // Structural places retain their root and exact projected byte range.
     // A reference root is dereferenced once when its location is captured.
@@ -1693,7 +1695,7 @@ machine OmegaScalarCompiler::check_value_arguments(
         }
     }
     machine storage(offset: i32, first_loan: i32) {
-        transition self.require_cell(source, 32768 + first_argument + offset,
+        transition self.require_cell(source, state_index, 32768 + first_argument + offset,
             self.parameter_types[first_parameter + offset]) {
             1 -> value(offset, first_loan)
             _ -> failed(first_loan)
@@ -1749,7 +1751,7 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine value_storage(row: OmegaExpressionSyntax) {
-        transition self.require_cell(source, 49152 + expression, expected) {
+        transition self.require_cell(source, state_index, 49152 + expression, expected) {
             1 -> expression_kind(row)
             _ -> return 0
         }
@@ -2100,7 +2102,7 @@ machine OmegaScalarCompiler::check_value(
     }
     machine console_read_call(call: OmegaCallExpressionSyntax) {
         transition (self.check_console_read(source, owner, state_index, call, expected) == 1) &&
-            (self.require_cell(source, 49152 + expression, expected) == 1) {
+            (self.require_cell(source, state_index, 49152 + expression, expected) == 1) {
             true -> retain(OmegaCheckedValueKind::IoIntrinsic, 6 * 16384 + expression)
             _ -> return 0
         }
@@ -3267,7 +3269,7 @@ machine omega_storage_capacity() -> i32 { return 1073741824; }
 // load their word; aggregate values are represented during emission by the
 // address of established copyable backing and copied at each value boundary.
 machine OmegaScalarCompiler::emit_value_load(@mutable self, cell: i32) -> i32 {
-    transition self.tape.emit_imm(0, omega_storage_base() + self.cell_offsets[cell], 0) {
+    transition self.emit_cell_address(0, self.cell_address(cell)) {
         1 -> value()
         _ -> return 0
     }
@@ -3281,15 +3283,15 @@ machine OmegaScalarCompiler::emit_value_load(@mutable self, cell: i32) -> i32 {
 }
 // Address capture uses one word, even when this expression's eventual value fills a record.
 machine OmegaScalarCompiler::emit_save_address(@mutable self, cell: i32) -> i32 {
-    return (self.tape.emit_imm(1, omega_storage_base() + self.cell_offsets[cell], 0) == 1) &&
+    return (self.emit_cell_address(1, self.cell_address(cell)) == 1) &&
         (self.tape.emit_rr(11, 1, 0) == 1);
 }
 machine OmegaScalarCompiler::emit_restore_address(@mutable self, cell: i32) -> i32 {
-    return (self.tape.emit_imm(0, omega_storage_base() + self.cell_offsets[cell], 0) == 1) &&
+    return (self.emit_cell_address(0, self.cell_address(cell)) == 1) &&
         (self.tape.emit_rr(10, 0, 0) == 1);
 }
 machine OmegaScalarCompiler::emit_value_store(@mutable self, cell: i32) -> i32 {
-    transition self.tape.emit_imm(1, omega_storage_base() + self.cell_offsets[cell], 0) {
+    transition self.emit_cell_address(1, self.cell_address(cell)) {
         1 -> return self.emit_store_at(self.cell_types[cell], self.cell_sizes[cell])
         _ -> return 0
     }
@@ -3352,9 +3354,9 @@ machine OmegaScalarCompiler::emit_value(@mutable self, expression: i32) -> i32 {
         let target: i32 = self.value_payloads[expression];
         transition self.uninhabited_type(self.state_types[target]) {
             1 -> return self.emit_arguments(call.first_argument, call.argument_count,
-                self.state_first_parameter(target), self.state_labels[target], 12)
+                target, self.state_labels[target], OmegaInvocationKind::NonreturningCall)
             _ -> return self.emit_arguments(call.first_argument, call.argument_count,
-                self.state_first_parameter(target), self.state_labels[target], 19)
+                target, self.state_labels[target], OmegaInvocationKind::ReturningCall)
         }
     }
     machine call(call: OmegaCallExpressionSyntax) {
@@ -3400,25 +3402,11 @@ machine OmegaScalarCompiler::emit_value(@mutable self, expression: i32) -> i32 {
 machine OmegaScalarCompiler::emit_word_operands(
     @mutable self, expression: i32, row: OmegaBinaryExpressionSyntax
 ) -> i32 {
-    transition self.allow_recursion {
-        1 -> rec_operands()
-        _ -> return (self.emit_value(row.left) == 1) &&
-            (self.emit_value_store(49152 + expression) == 1) &&
-            (self.emit_value(row.right) == 1) &&
-            (self.tape.emit_rr(2, 2, 0) == 1) &&
-            (self.emit_value_load(49152 + expression) == 1)
-    }
-    machine rec_operands() {
-        transition self.value_kinds[row.right] {
-            OmegaCheckedValueKind::Literal -> return (self.emit_value(row.left) == 1) &&
-                (self.tape.emit_imm(2, self.value_payloads[row.right], 0) == 1)
-            _ -> return (self.emit_value(row.left) == 1) &&
-                (self.emit_fp_push(0) == 1) &&
-                (self.emit_value(row.right) == 1) &&
-                (self.tape.emit_rr(2, 2, 0) == 1) &&
-                (self.emit_fp_pop(0) == 1)
-        }
-    }
+    return (self.emit_value(row.left) == 1) &&
+        (self.emit_value_store(49152 + expression) == 1) &&
+        (self.emit_value(row.right) == 1) &&
+        (self.tape.emit_rr(2, 2, 0) == 1) &&
+        (self.emit_value_load(49152 + expression) == 1);
 }
 
 // Sum operands produce addresses, unlike scalar operands. Observe each tag
@@ -3560,48 +3548,9 @@ machine OmegaScalarCompiler::emit_value_call(
         // A no-return transfer stages the same checked arguments but has no
         // return address or result. Calls to returning machines retain both.
         1 -> return self.emit_arguments(first_argument, count,
-            self.state_first_parameter(entry), self.machine_labels[callee], 12)
+            entry, self.machine_labels[callee], OmegaInvocationKind::NonreturningCall)
         _ -> return self.emit_arguments(first_argument, count,
-            self.state_first_parameter(entry), self.machine_labels[callee], 19)
-    }
-}
-
-// Stage every operand before overwriting any destination parameter. This
-// applies equally to ordinary calls, same-state loops and sibling transfers.
-machine OmegaScalarCompiler::emit_arguments(
-    @mutable self, first_argument: i32, count: i32, first_parameter: i32,
-    label: i32, opcode: i32
-) -> i32 {
-    transition self.allow_recursion {
-        1 -> return self.emit_arguments_recursive(first_argument, count, first_parameter, label, opcode)
-        _ -> evaluate(0)
-    }
-    machine evaluate(offset: i32) {
-        transition offset < count {
-            true -> argument(offset)
-            _ -> transfer(0)
-        }
-    }
-    machine argument(offset: i32) {
-        let slot: i32 = first_argument + offset;
-        transition (self.emit_value(self.parser.call_arguments[slot]) == 1) &&
-            (self.emit_value_store(32768 + slot) == 1) {
-            true -> evaluate(offset + 1)
-            _ -> return 0
-        }
-    }
-    machine transfer(offset: i32) {
-        transition offset < count {
-            true -> parameter(offset)
-            _ -> return self.tape.emit_jump_label(opcode, label)
-        }
-    }
-    machine parameter(offset: i32) {
-        transition (self.emit_value_load(32768 + first_argument + offset) == 1) &&
-            (self.emit_value_store(first_parameter + offset) == 1) {
-            true -> transfer(offset + 1)
-            _ -> return 0
-        }
+            entry, self.machine_labels[callee], OmegaInvocationKind::ReturningCall)
     }
 }
 
@@ -3627,7 +3576,7 @@ machine OmegaScalarCompiler::emit_transition_target(@mutable self, row_index: i3
     }
     machine target(row: OmegaTransitionStatementSyntax, target: i32) {
         return self.emit_arguments(row.first_argument, row.argument_count,
-            self.state_first_parameter(target), self.state_labels[target], 12);
+            target, self.state_labels[target], OmegaInvocationKind::Transfer);
     }
 }
 
@@ -4039,13 +3988,7 @@ machine OmegaScalarCompiler::check_signatures(@mutable self, source: @[u8], owne
             ((kind >= 400000) && (kind < 404096)) ||
             ((kind >= 500000) && (kind < 504096)) || (omega_array_reference_row(kind) >= 0) ||
             (kind == omega_shared_byte_slice()) {
-            true -> parameter_storage(index, offset, slot, kind)
-            _ -> unsupported(self.parser.machine_parameters[self.parameter_syntax_row(slot)].name.start)
-        }
-    }
-    machine parameter_storage(index: i32, offset: i32, slot: i32, kind: i32) {
-        transition self.reference_signature(source, owner, index, kind) {
-            1 -> allocate_parameter(index, offset, slot, kind)
+            true -> allocate_parameter(index, offset, slot, kind)
             _ -> unsupported(self.parser.machine_parameters[self.parameter_syntax_row(slot)].name.start)
         }
     }
@@ -4059,7 +4002,7 @@ machine OmegaScalarCompiler::check_signatures(@mutable self, source: @[u8], owne
         }
     }
     machine permanent_parameter(index: i32, offset: i32, slot: i32, kind: i32) {
-        transition self.require_cell(source, slot, kind) {
+        transition self.require_cell(source, index, slot, kind) {
             1 -> parameter_scope(index, offset, self.parser.machine_parameters[self.parameter_syntax_row(slot)].name)
             _ -> return 0
         }
@@ -4390,6 +4333,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine reset_call_node(index: i32) {
         self.call_edge_heads[index] = -1;
         self.call_colors[index] = 0;
+        self.frame_sizes[index] = 0;
         self.block_bounds[index] = -1;
         transition true { true -> reset_call_graph(index + 1) }
     }
@@ -4841,7 +4785,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine local_storage(index: i32, state_index: i32, statement_offset: i32,
         local: OmegaLocalDataStatementSyntax, local_index: i32, kind: i32) {
-        transition self.require_cell(source, 16384 + local_index, kind) {
+        transition self.require_cell(source, state_index, 16384 + local_index, kind) {
             1 -> local_initial_value(index, state_index, statement_offset, local)
             _ -> return
         }
@@ -4879,7 +4823,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine assignment_available(index: i32, state_index: i32, statement_offset: i32,
         row: OmegaAssignmentStatementSyntax) {
         transition (self.place_available(source, row.target, 1) == 1) &&
-            (self.require_cell(source, 49152 + row.target, 32) == 1) {
+            (self.require_cell(source, state_index, 49152 + row.target, 32) == 1) {
             true -> assignment_copy(index, state_index, statement_offset, row)
             _ -> return
         }
@@ -5774,7 +5718,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine emit_adapter_recursive() {
-        transition (self.tape.emit_imm(200, 1610874880, 0) == 1) &&
+        transition (self.tape.emit_imm(199, 0, 1) == 1) &&
             (self.tape.emit_jump_label(19, self.machine_labels[self.selected_machine]) == 1) &&
             (self.tape.emit_r(0, 0) == 1) {
             true -> adapter_ready()
@@ -6675,11 +6619,11 @@ machine OmegaScalarCompiler::check_case_value(@mutable self, source: @[u8], expr
 // Both bare cases and case literals begin with their checked ordinal. A literal
 // then establishes its active fields in authored order before returning the value.
 machine OmegaScalarCompiler::emit_case_value(@mutable self, expression: i32) -> i32 {
-    let address: i32 = omega_storage_base() + self.cell_offsets[49152 + expression];
+    let address: i32 = self.cell_address(49152 + expression);
     transition (self.tape.emit_imm(0, self.value_payloads[expression], 0) == 1) &&
-        (self.tape.emit_imm(1, address, 0) == 1) &&
+        (self.emit_cell_address(1, address) == 1) &&
         (self.tape.emit_rr(11, 1, 0) == 1) &&
-        (self.tape.emit_imm(0, address, 0) == 1) {
+        (self.emit_cell_address(0, address) == 1) {
         true -> return 1
         _ -> return 0
     }
@@ -7045,7 +6989,7 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
 }
 
 machine OmegaScalarCompiler::require_cell(
-    @mutable self, source: @[u8], cell: i32, kind: i32
+    @mutable self, source: @[u8], state_index: i32, cell: i32, kind: i32
 ) -> i32 {
     transition self.cell_sizes[cell] > 0 {
         true -> return 1
@@ -7062,6 +7006,9 @@ machine OmegaScalarCompiler::require_cell(
         self.cell_count = self.cell_count + 1;
         self.cell_types[cell] = kind;
         self.cell_sizes[cell] = size;
+        let owner: i32 = self.state_owners[state_index];
+        self.frame_offsets[cell] = self.frame_sizes[owner];
+        self.frame_sizes[owner] = self.frame_sizes[owner] + size;
         self.cell_offsets[cell] = self.storage_size;
         self.storage_size = self.storage_size + size;
         return 1;
@@ -7502,17 +7449,17 @@ machine OmegaScalarCompiler::check_array_literal(
 
 machine OmegaScalarCompiler::emit_array_literal(@mutable self, expression: i32) -> i32 {
     let row: OmegaExpressionSyntax = self.parser.expressions[expression];
-    let home: i32 = omega_storage_base() + self.cell_offsets[49152 + expression];
+    let home: i32 = self.cell_address(49152 + expression);
     transition true { true -> elements(row, home, self.index_plans[expression].stride, 0) }
     machine elements(row: OmegaExpressionSyntax, home: i32, stride: i32, index: i32) {
         transition index < row.payload1 {
             true -> value(row, home, stride, index)
-            _ -> return self.tape.emit_imm(0, home, 0)
+            _ -> return self.emit_cell_address(0, home)
         }
     }
     machine value(row: OmegaExpressionSyntax, home: i32, stride: i32, index: i32) {
         transition (self.emit_value(self.parser.call_arguments[row.payload0 + index]) == 1) &&
-            (self.tape.emit_imm(1, home + index * stride, 0) == 1) &&
+            (self.emit_cell_address(1, home + index * stride) == 1) &&
             (self.emit_store_at(self.value_payloads[expression], stride) == 1) {
             true -> elements(row, home, stride, index + 1)
             _ -> return 0
@@ -7699,7 +7646,7 @@ machine OmegaScalarCompiler::emit_zero_cell(@mutable self, cell: i32) -> i32 {
     machine emit(loop: i32) {
         self.emission_resource = 12;
         transition (self.tape.emit_imm(0, 0, 0) == 1) &&
-            (self.tape.emit_imm(1, omega_storage_base() + self.cell_offsets[cell], 0) == 1) &&
+            (self.emit_cell_address(1, self.cell_address(cell)) == 1) &&
             (self.tape.emit_imm(5, self.cell_sizes[cell], 0) == 1) &&
             (self.tape.emit_imm(6, 8, 0) == 1) &&
             (self.tape.define_label(loop) == 1) &&
@@ -7719,8 +7666,7 @@ machine OmegaScalarCompiler::emit_place_address(@mutable self, expression: i32) 
         _ -> address()
     }
     machine address() {
-        transition self.tape.emit_imm(0,
-            omega_storage_base() + self.cell_offsets[self.place_roots[expression]], 0) {
+        transition self.emit_cell_address(0, self.cell_address(self.place_roots[expression])) {
             1 -> root()
             _ -> return 0
         }
@@ -7801,7 +7747,7 @@ machine OmegaScalarCompiler::emit_record_literal(@mutable self, expression: i32)
     machine field(row: OmegaStructLiteralSyntax, offset: i32) {
         transition offset < row.field_count {
             true -> value(row, offset, row.first_field + offset)
-            _ -> return self.tape.emit_imm(0, omega_storage_base() + self.cell_offsets[49152 + expression], 0)
+            _ -> return self.emit_cell_address(0, self.cell_address(49152 + expression))
         }
     }
     machine value(row: OmegaStructLiteralSyntax, offset: i32, slot: i32) {
@@ -7811,8 +7757,8 @@ machine OmegaScalarCompiler::emit_record_literal(@mutable self, expression: i32)
         }
     }
     machine store(row: OmegaStructLiteralSyntax, offset: i32, field: i32) {
-        transition (self.tape.emit_imm(1, omega_storage_base() + self.cell_offsets[49152 + expression] +
-            self.field_offsets[field], 0) == 1) &&
+        transition (self.emit_cell_address(1, self.cell_address(49152 + expression) +
+            self.field_offsets[field]) == 1) &&
             (self.emit_store_at(self.field_types[field], self.field_extents[field]) == 1) {
             true -> field(row, offset + 1)
             _ -> return 0
@@ -7981,7 +7927,7 @@ machine OmegaScalarCompiler::check_index(
     }
     machine read_only(row: OmegaIndexedExpressionSyntax) { self.record_reject(-1, 4, row.start); return 0; }
     machine storage(row: OmegaIndexedExpressionSyntax) {
-        transition self.require_cell(source, 49152 + expression, 8) {
+        transition self.require_cell(source, state_index, 49152 + expression, 8) {
             1 -> collection(row.base)
             _ -> return 0
         }
@@ -8239,28 +8185,6 @@ machine OmegaScalarCompiler::emit_index_address(@mutable self, expression: i32) 
             (self.tape.emit_rr(3, 0, 2) == 1) {
             true -> return 1
             _ -> return 0
-        }
-    }
-}
-
-// Nested transfers may carry only the enclosing invocation's original reference.
-// No nested reference can begin from an owned local whose static cell a later
-// transfer reuses. Kinds retain the exact referent declaration and access mode.
-machine OmegaScalarCompiler::reference_signature(@mutable self, source: @[u8], owner: i32, state_index: i32, kind: i32) -> i32 {
-    transition (kind < 400000) || (state_index == self.parser.machine_items[owner].first_state) {
-        true -> return 1
-        _ -> original(self.parser.machine_items[owner].first_state, 0)
-    }
-    machine original(entry: i32, offset: i32) {
-        transition offset < self.state_parameter_count(entry) {
-            true -> parameter(entry, offset, self.parameter_types[self.state_first_parameter(entry) + offset])
-            _ -> return 0
-        }
-    }
-    machine parameter(entry: i32, offset: i32, incoming: i32) {
-        transition self.can_forward_reference(source, incoming, kind) {
-            true -> return 1
-            _ -> original(entry, offset + 1)
         }
     }
 }
@@ -9392,167 +9316,6 @@ machine OmegaScalarCompiler::io_intrinsic_id(@mutable self, source: @[u8], start
     }
 }
 
-machine OmegaScalarCompiler::emit_fp_push(@mutable self, reg: i32) -> i32 {
-    return (self.tape.emit_rr(11, 200, reg) == 1) &&
-        (self.tape.emit_imm(201, 8, 0) == 1) &&
-        (self.tape.emit_rr(3, 200, 201) == 1);
-}
-
-machine OmegaScalarCompiler::emit_fp_pop(@mutable self, reg: i32) -> i32 {
-    return (self.tape.emit_imm(201, 8, 0) == 1) &&
-        (self.tape.emit_rr(4, 200, 201) == 1) &&
-        (self.tape.emit_rr(10, reg, 200) == 1);
-}
-
-machine OmegaScalarCompiler::emit_arguments_recursive(
-    @mutable self, first_argument: i32, count: i32, first_parameter: i32,
-    label: i32, opcode: i32
-) -> i32 {
-    transition count {
-        0 -> check_call_kind()
-        1 -> eval_single_arg()
-        _ -> eval_arg(0)
-    }
-    machine eval_single_arg() {
-        transition (self.emit_value(self.parser.call_arguments[first_argument]) == 1) &&
-            (self.tape.emit_rr(2, 10, 0) == 1) {
-            true -> check_call_kind()
-            _ -> return 0
-        }
-    }
-    machine eval_arg(offset: i32) {
-        transition offset < count {
-            true -> push_arg(offset)
-            _ -> pop_arg(count - 1)
-        }
-    }
-    machine push_arg(offset: i32) {
-        transition (self.emit_value(self.parser.call_arguments[first_argument + offset]) == 1) &&
-            (self.emit_fp_push(0) == 1) {
-            true -> eval_arg(offset + 1)
-            _ -> return 0
-        }
-    }
-    machine pop_arg(offset: i32) {
-        transition offset >= 0 {
-            true -> pop_one_arg(offset)
-            _ -> check_call_kind()
-        }
-    }
-    machine pop_one_arg(offset: i32) {
-        transition self.emit_fp_pop(10 + offset) {
-            1 -> pop_arg(offset - 1)
-            _ -> return 0
-        }
-    }
-    machine check_call_kind() {
-        transition opcode == 19 {
-            true -> save_caller_params(0, self.state_first_parameter(self.emit_current_state),
-                self.state_parameter_count(self.emit_current_state))
-            _ -> store_callee_params(0)
-        }
-    }
-    machine save_caller_params(offset: i32, base: i32, total: i32) {
-        transition offset < total {
-            true -> save_one_param(offset, base, total)
-            _ -> save_caller_locals(0,
-                self.parser.machine_states[self.local_state_row(self.emit_current_state)].first_statement,
-                self.parser.machine_states[self.local_state_row(self.emit_current_state)].statement_count)
-        }
-    }
-    machine save_one_param(offset: i32, base: i32, total: i32) {
-        transition (self.emit_value_load(base + offset) == 1) && (self.emit_fp_push(0) == 1) {
-            true -> save_caller_params(offset + 1, base, total)
-            _ -> return 0
-        }
-    }
-    machine save_caller_locals(offset: i32, first_stmt: i32, total: i32) {
-        transition offset < total {
-            true -> check_save_local(offset, first_stmt, total)
-            _ -> store_callee_params(0)
-        }
-    }
-    machine check_save_local(offset: i32, first_stmt: i32, total: i32) {
-        let stmt: OmegaStatementSyntax = self.parser.statements[first_stmt + offset];
-        transition stmt.kind {
-            OmegaStatementKind::LocalData -> save_one_local(offset, first_stmt, total, stmt.item_index)
-            _ -> save_caller_locals(offset + 1, first_stmt, total)
-        }
-    }
-    machine save_one_local(offset: i32, first_stmt: i32, total: i32, local_idx: i32) {
-        transition (self.emit_value_load(16384 + local_idx) == 1) && (self.emit_fp_push(0) == 1) {
-            true -> save_caller_locals(offset + 1, first_stmt, total)
-            _ -> return 0
-        }
-    }
-    machine store_callee_params(offset: i32) {
-        transition offset < count {
-            true -> store_one_param(offset)
-            _ -> emit_transfer()
-        }
-    }
-    machine store_one_param(offset: i32) {
-        transition (self.tape.emit_rr(2, 0, 10 + offset) == 1) &&
-            (self.emit_value_store(first_parameter + offset) == 1) {
-            true -> store_callee_params(offset + 1)
-            _ -> return 0
-        }
-    }
-    machine emit_transfer() {
-        transition self.tape.emit_jump_label(opcode, label) {
-            1 -> after_transfer()
-            _ -> return 0
-        }
-    }
-    machine after_transfer() {
-        transition opcode == 19 {
-            true -> save_result()
-            _ -> return 1
-        }
-    }
-    machine save_result() {
-        transition self.tape.emit_rr(2, 202, 0) {
-            1 -> restore_caller_locals(
-                self.parser.machine_states[self.local_state_row(self.emit_current_state)].statement_count - 1,
-                self.parser.machine_states[self.local_state_row(self.emit_current_state)].first_statement)
-            _ -> return 0
-        }
-    }
-    machine restore_caller_locals(offset: i32, first_stmt: i32) {
-        transition offset >= 0 {
-            true -> check_restore_local(offset, first_stmt)
-            _ -> restore_caller_params(
-                self.state_parameter_count(self.emit_current_state) - 1,
-                self.state_first_parameter(self.emit_current_state))
-        }
-    }
-    machine check_restore_local(offset: i32, first_stmt: i32) {
-        let stmt: OmegaStatementSyntax = self.parser.statements[first_stmt + offset];
-        transition stmt.kind {
-            OmegaStatementKind::LocalData -> restore_one_local(offset, first_stmt, stmt.item_index)
-            _ -> restore_caller_locals(offset - 1, first_stmt)
-        }
-    }
-    machine restore_one_local(offset: i32, first_stmt: i32, local_idx: i32) {
-        transition (self.emit_fp_pop(0) == 1) && (self.emit_value_store(16384 + local_idx) == 1) {
-            true -> restore_caller_locals(offset - 1, first_stmt)
-            _ -> return 0
-        }
-    }
-    machine restore_caller_params(offset: i32, base: i32) {
-        transition offset >= 0 {
-            true -> restore_one_param(offset, base)
-            _ -> return self.tape.emit_rr(2, 0, 202)
-        }
-    }
-    machine restore_one_param(offset: i32, base: i32) {
-        transition (self.emit_fp_pop(0) == 1) && (self.emit_value_store(base + offset) == 1) {
-            true -> restore_caller_params(offset - 1, base)
-            _ -> return 0
-        }
-    }
-}
-
 machine OmegaScalarCompiler::emit_match_expr(@mutable self, expression: i32) -> i32 {
     let row: OmegaExpressionSyntax = self.parser.expressions[expression];
     let done: i32 = self.tape.new_label();
@@ -9578,9 +9341,11 @@ machine OmegaScalarCompiler::emit_match_expr(@mutable self, expression: i32) -> 
 
 machine OmegaScalarCompiler::emit_io_out_set(@mutable self, first_arg: i32) -> i32 {
     return (self.emit_value(self.parser.call_arguments[first_arg]) == 1) &&
-        (self.emit_fp_push(0) == 1) &&
+        (self.emit_save_address(49152 + self.parser.call_arguments[first_arg]) == 1) &&
         (self.emit_value(self.parser.call_arguments[first_arg + 1]) == 1) &&
-        (self.emit_fp_pop(1) == 1) &&
+        (self.tape.emit_rr(2, 2, 0) == 1) &&
+        (self.emit_restore_address(49152 + self.parser.call_arguments[first_arg]) == 1) &&
+        (self.tape.emit_rr(2, 1, 0) == 1) && (self.tape.emit_rr(2, 0, 2) == 1) &&
         (self.tape.emit_imm(2, 1610678272, 0) == 1) &&
         (self.tape.emit_rr(3, 1, 2) == 1) &&
         (self.tape.emit_rr(9, 1, 0) == 1);
@@ -9603,7 +9368,7 @@ machine OmegaScalarCompiler::emit_io_intrinsic(@mutable self, packed: i32) -> i3
         }
     }
     machine emit_console_read_byte(expr_idx: i32) {
-        let addr: i32 = omega_storage_base() + self.cell_offsets[49152 + expr_idx];
+        let addr: i32 = self.cell_address(49152 + expr_idx);
         let eof_lbl: i32 = self.tape.new_label();
         let err_lbl: i32 = self.tape.new_label();
         let byte_lbl: i32 = self.tape.new_label();
@@ -9617,28 +9382,28 @@ machine OmegaScalarCompiler::emit_io_intrinsic(@mutable self, packed: i32) -> i3
             (self.tape.emit_imm(4, 256, 0) == 1) &&
             (self.tape.emit_rrx_label(15, 5, 4, byte_lbl) == 1) &&
             (self.tape.define_label(err_lbl) == 1) &&
-            (self.tape.emit_imm(1, addr, 0) == 1) &&
+            (self.emit_cell_address(1, addr) == 1) &&
             (self.tape.emit_imm(2, 2, 0) == 1) &&
             (self.tape.emit_rr(11, 1, 2) == 1) &&
-            (self.tape.emit_imm(1, addr + 8, 0) == 1) &&
+            (self.emit_cell_address(1, addr + 8) == 1) &&
             (self.tape.emit_imm(2, 0, 0) == 1) &&
             (self.tape.emit_rr(11, 1, 2) == 1) &&
             (self.tape.emit_jump_label(12, dn_lbl) == 1) &&
             (self.tape.define_label(eof_lbl) == 1) &&
-            (self.tape.emit_imm(1, addr, 0) == 1) &&
+            (self.emit_cell_address(1, addr) == 1) &&
             (self.tape.emit_imm(2, 0, 0) == 1) &&
             (self.tape.emit_rr(11, 1, 2) == 1) &&
-            (self.tape.emit_imm(1, addr + 8, 0) == 1) &&
+            (self.emit_cell_address(1, addr + 8) == 1) &&
             (self.tape.emit_rr(11, 1, 2) == 1) &&
             (self.tape.emit_jump_label(12, dn_lbl) == 1) &&
             (self.tape.define_label(byte_lbl) == 1) &&
-            (self.tape.emit_imm(1, addr, 0) == 1) &&
+            (self.emit_cell_address(1, addr) == 1) &&
             (self.tape.emit_imm(2, 1, 0) == 1) &&
             (self.tape.emit_rr(11, 1, 2) == 1) &&
-            (self.tape.emit_imm(1, addr + 8, 0) == 1) &&
+            (self.emit_cell_address(1, addr + 8) == 1) &&
             (self.tape.emit_rr(11, 1, 5) == 1) &&
             (self.tape.define_label(dn_lbl) == 1) &&
-            (self.tape.emit_imm(0, addr, 0) == 1);
+            (self.emit_cell_address(0, addr) == 1);
     }
     machine emit_read_in() {
         let lp: i32 = self.tape.new_label();

@@ -187,7 +187,7 @@ machine OmegaScalarCompiler::check_byte_subrange(
         _ -> unsupported()
     }
     machine storage(slot: i32) {
-        transition self.require_cell(source, 49152 + expression, omega_shared_byte_slice()) {
+        transition self.require_cell(source, state_index, 49152 + expression, omega_shared_byte_slice()) {
             1 -> base(slot)
             _ -> return 0
         }
@@ -297,7 +297,7 @@ machine OmegaScalarCompiler::byte_subrange_endpoint(
 // No endpoint is evaluated twice and no call parameter is overwritten early.
 machine OmegaScalarCompiler::emit_byte_subrange(@mutable self, expression: i32) -> i32 {
     let range: OmegaByteSubrange = self.byte_subranges[expression];
-    let cell: i32 = omega_storage_base() + self.cell_offsets[49152 + expression];
+    let cell: i32 = self.cell_address(49152 + expression);
     transition (self.emit_value_load(range.slot) == 1) &&
         (self.emit_value_store(49152 + expression) == 1) {
         true -> start(range, cell)
@@ -320,32 +320,32 @@ machine OmegaScalarCompiler::emit_byte_subrange(@mutable self, expression: i32) 
     }
     machine omitted_end(cell: i32) {
         transition (self.tape.emit_rr(2, 2, 0) == 1) && (self.emit_byte_subrange_pointer(cell) == 1) &&
-            (self.tape.emit_imm(0, cell + 8, 0) == 1) && (self.tape.emit_rr(10, 0, 0) == 1) &&
+            (self.emit_cell_address(0, cell + 8) == 1) && (self.tape.emit_rr(10, 0, 0) == 1) &&
             (self.tape.emit_rr(4, 0, 2) == 1) {
             true -> finish(cell)
             _ -> return 0
         }
     }
     machine save_start(range: OmegaByteSubrange, cell: i32) {
-        transition (self.tape.emit_imm(1, cell + 8, 0) == 1) && (self.tape.emit_rr(11, 1, 0) == 1) &&
+        transition (self.emit_cell_address(1, cell + 8) == 1) && (self.tape.emit_rr(11, 1, 0) == 1) &&
             (self.emit_byte_subrange_pointer(cell) == 1) && (self.emit_value(range.end) == 1) &&
-            (self.tape.emit_imm(1, cell + 8, 0) == 1) && (self.tape.emit_rr(10, 1, 1) == 1) &&
+            (self.emit_cell_address(1, cell + 8) == 1) && (self.tape.emit_rr(10, 1, 1) == 1) &&
             (self.tape.emit_rr(4, 0, 1) == 1) {
             true -> finish(cell)
             _ -> return 0
         }
     }
     machine finish(cell: i32) {
-        return (self.tape.emit_imm(1, cell + 8, 0) == 1) && (self.tape.emit_rr(11, 1, 0) == 1) &&
-            (self.tape.emit_imm(0, cell, 0) == 1);
+        return (self.emit_cell_address(1, cell + 8) == 1) && (self.tape.emit_rr(11, 1, 0) == 1) &&
+            (self.emit_cell_address(0, cell) == 1);
     }
 }
 
 // r0 holds the checked start and is replaced by the captured pointer plus start.
 // r2 is preserved for the omitted-end case's captured length subtraction.
 machine OmegaScalarCompiler::emit_byte_subrange_pointer(@mutable self, cell: i32) -> i32 {
-    return (self.tape.emit_imm(1, cell, 0) == 1) && (self.tape.emit_rr(10, 1, 1) == 1) &&
-        (self.tape.emit_rr(3, 0, 1) == 1) && (self.tape.emit_imm(1, cell, 0) == 1) &&
+    return (self.emit_cell_address(1, cell) == 1) && (self.tape.emit_rr(10, 1, 1) == 1) &&
+        (self.tape.emit_rr(3, 0, 1) == 1) && (self.emit_cell_address(1, cell) == 1) &&
         (self.tape.emit_rr(11, 1, 0) == 1);
 }
 
@@ -354,13 +354,13 @@ machine OmegaScalarCompiler::emit_byte_subrange_pointer(@mutable self, cell: i32
 // word points into the original array and the second holds the live length.
 machine OmegaScalarCompiler::emit_byte_range(@mutable self, expression: i32) -> i32 {
     let range: OmegaByteRange = self.byte_ranges[expression];
-    let cell: i32 = omega_storage_base() + self.cell_offsets[49152 + expression];
+    let cell: i32 = self.cell_address(49152 + expression);
     return (self.emit_place_address(range.collection) == 1) &&
         (self.tape.emit_imm(1, range.start, 0) == 1) && (self.tape.emit_rr(3, 0, 1) == 1) &&
-        (self.tape.emit_imm(1, cell, 0) == 1) && (self.tape.emit_rr(11, 1, 0) == 1) &&
+        (self.emit_cell_address(1, cell) == 1) && (self.tape.emit_rr(11, 1, 0) == 1) &&
         (self.tape.emit_imm(0, range.length, 0) == 1) &&
-        (self.tape.emit_imm(1, cell + 8, 0) == 1) && (self.tape.emit_rr(11, 1, 0) == 1) &&
-        (self.tape.emit_imm(0, cell, 0) == 1);
+        (self.emit_cell_address(1, cell + 8) == 1) && (self.tape.emit_rr(11, 1, 0) == 1) &&
+        (self.emit_cell_address(0, cell) == 1);
 }
 
 // Only names from this invocation establish a relation. A parameter with

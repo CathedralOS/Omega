@@ -113,10 +113,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,398,857 bytes with SHA-256
-`f7d719d77c0dabe31e6a3e1dc92783da772b870e1be25ea314e9cd0ac819c14a`.
+The manifest materializes 1,394,534 bytes with SHA-256
+`d3a01a934063e72c977d8baa3ab3226f439954f2779bf0ac2adc5c8913e1a0e1`.
 The manifest itself is 3,249 bytes, SHA-256
-`2bb16ef9b16f94fb4ddf4ce496e7cb9e04693997f849363853631c27dfef7c9a`;
+`27093ca0d2945acb8ecaae02b35e7180232f51fd37bc2ffcb13779142ffffc20`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -316,12 +316,10 @@ The interval checker accepts nonnegative literal endpoints through
 A direct out-of-range `u8` literal and division by zero reject. Full rational
 folding, broader explicit landing, and other typed runtime operations remain work.
 
-Private static storage separates parameter, local, pending-argument and
-expression-scratch cells within a checked 1 GiB backing window
-`[0x20000000, 0x60000000)`, above Alpha's downward-growing return stack.
-`omega_storage_base()` and `omega_storage_capacity()` supply this private map
-to every backing-address emitter and layout/allocation check, including borrowed
-byte-view descriptors. The Alpha tape limit remains **16,777,212 bytes**.
+The compiler assigns checked homes to parameters, locals, pending arguments
+and expression temporaries. The acyclic profile places each home in a fixed
+1 GiB window above Alpha's downward-growing return stack. Reentrant code uses
+the same layouts relative to an invocation base. The Alpha tape limit remains **16,777,212 bytes**.
 This map describes the emitted Omega program, not the Epsilon evaluator or
 Gamma runtime that executes the compiler; those have separate memory profiles.
 
@@ -329,9 +327,10 @@ Gamma runtime that executes the compiler; those have separate memory profiles.
 | --- | --- | --- |
 | Tape and inline data | `[0, L)`, `L <= 0x00fffffc` | Existing encoder and seed materializer check the unchanged raw tape limit. |
 | Alpha return stack | Origin `0x10000000`, grows downward | Alpha checks each complete eight-byte push and pop against its memory extent. |
-| Checked value backing | `[0x20000000, 0x60000000)` | Nonzero rounded extents and the accumulated arena must fit `0x40000000` bytes. |
+| Acyclic checked value backing | `[0x20000000, 0x60000000)` | Nonzero rounded extents and the accumulated arena must fit `0x40000000` bytes. |
+| Reentrant invocation frames | Origin `0x100000000`, grows upward | Each frame uses its checked machine layout. Alpha bounds each access to its memory extent. |
 
-The backing window is disjoint from tape and stack, and its exclusive end is
+The acyclic backing window is disjoint from tape and stack, and its exclusive end is
 below signed `i32`'s maximum and AlphaBootstrapV5's `0x2000000000` memory extent.
 Array products are admitted by `count <= capacity / stride` before multiplying;
 record/payload growth and cell allocation use `extent <= capacity - used`
@@ -353,17 +352,22 @@ an unused parameter region, so testing a 1 GiB reservation does not execute a
 1 GiB initialization loop. Source-owned seed observations require a replay
 against the exact selected compiler identity.
 
-Each call evaluates arguments left to right into
-its own pending cells before copying them into destination parameters, including
-same-state transfers. This preserves
-earlier arguments and caller locals across nested calls. A whole-owner call
-DAG collects free-machine calls from every state. Nested expression calls retain
-exact declaration identities in the state-invocation graph. For each such call,
-a bounded reverse walk through ordinary calls and terminal transfers refuses
-any route from the callee back into its suspended caller. Each state is queued
-once per walk. Terminal-only cycles remain admitted, including within a called
-helper. Both checks cover unused declarations as well as the selected entry.
-At most 16,384 distinct state invocations can be suspended by ordinary calls.
+Each call evaluates arguments left to right and copies each value into a pending
+cell before evaluating the next. With reentrant emission enabled by
+`terminates?`, ordinary calls get a fresh frame for their parameters, locals
+and expression temporaries. A borrowed parameter holds its caller's address,
+so a write through a mutable loan is visible when the caller resumes. A
+terminal transition reuses the current frame after staging all arguments. On
+a transfer to another machine the emitter first assembles the target parameters
+above that frame, then copies them down before jumping. Only an incoming loan can be forwarded by such a transition.
+An ordinary nested call can borrow an owned local while its caller is suspended.
+
+The acyclic emission profile uses fixed addresses and checks the call graph for
+reentry into a suspended invocation, including reentry through a combination of
+ordinary and terminal edges. Terminal-only cycles remain admissible. The
+[activation frame tests](../../../tests/bootstrap/independent/activation_frames.py)
+execute recursive aggregate locals, overlapping evaluation of by-value arguments
+and loans through calls and transitions on Alpha.
 No admitted source operation converts these private addresses to numeric values.
 An `i32` value retains its sign through local storage, parameters, and returns.
 Comparisons between `i32` and `i32`, `u8`, or `u32` use signed Alpha word order.
