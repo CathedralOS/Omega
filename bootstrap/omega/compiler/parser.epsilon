@@ -7841,10 +7841,42 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     machine call_static_argument_tail_punctuation() {
         transition self.scan.punctuation {
             OmegaPunctuationKind::ColonColon -> continue_static_path()
+            OmegaPunctuationKind::Less -> applied_static_operand()
             OmegaPunctuationKind::Comma -> retain_call_static_argument()
             OmegaPunctuationKind::Greater -> retain_call_static_argument()
             _ -> incomplete_root()
         }
+    }
+
+    // A plain path already has member rows. Once its '<' is visible, the
+    // type application tree owns the head and every nested argument.
+    machine applied_static_operand() {
+        transition self.static_argument.kind {
+            OmegaStaticMachineArgumentKind::Path{first, count} -> read_applied_static_operand(first)
+            _ -> bad_static_operand_end()
+        }
+    }
+    machine read_applied_static_operand(first: i32) {
+        self.member_count = first;
+        self.cursor = self.static_argument.start;
+        self.type_consumer = OmegaTypeConsumer::StaticCallOperand;
+        transition true { true -> initialize_type(13) }
+    }
+    machine static_operand_type_end() {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::Comma -> retain_type_nodes(self.type_end, self.scan.token_start)
+            OmegaPunctuationKind::Greater -> retain_type_nodes(self.type_end, self.scan.token_start)
+            _ -> bad_static_operand_end()
+        }
+    }
+    machine bad_static_operand_end() {
+        transition true { true -> syntax_failure(OmegaParseDiagnosticCode::ExpectedStaticArgumentEnd,
+            self.scan.token_start, self.scan.token_end) }
+    }
+    machine retain_static_application() {
+        self.static_argument.kind = OmegaStaticMachineArgumentKind::Application(self.type_root);
+        self.static_argument.end = self.type_end;
+        transition true { true -> retain_call_static_argument() }
     }
 
     machine continue_static_path() {
@@ -13100,6 +13132,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     machine type_consumer_punctuation() {
         transition self.type_consumer {
             OmegaTypeConsumer::ExpressionOperand -> retain_type_nodes(self.type_end, self.scan.token_start)
+            OmegaTypeConsumer::StaticCallOperand -> static_operand_type_end()
             OmegaTypeConsumer::ImplementationTrait -> implementation_trait_end()
             OmegaTypeConsumer::DomainPolicy -> domain_policy_end()
             OmegaTypeConsumer::DirectDataField -> direct_data_field_end()
@@ -13775,6 +13808,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     machine retain_type_consumer_row(member_end: i32, next_cursor: i32) {
         transition self.type_consumer {
             OmegaTypeConsumer::ExpressionOperand -> type_operand_node()
+            OmegaTypeConsumer::StaticCallOperand -> retain_static_application()
             OmegaTypeConsumer::ImplementationTrait -> retain_implementation_trait()
             OmegaTypeConsumer::DomainPolicy -> retain_domain_policy()
             OmegaTypeConsumer::DirectDataField -> retain_direct_data_field_bounded(

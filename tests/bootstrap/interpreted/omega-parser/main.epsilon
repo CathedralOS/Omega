@@ -389,6 +389,7 @@ machine Main::main(@mutable self) {
     assert self.parser.call_expressions[1].first_machine_argument == 0;
     assert self.parser.call_expressions[1].machine_argument_count == 1;
     self.check_static_path(self.parser.static_machine_arguments[2], 1);
+    self.check_applied_static_arguments("machine f()->u8 {choose::<left<[u8;2]>, right<Item<3>>, plain>(9)}");
     self.check_static_call_literals("machine p() { let x:u8 = |path_io|::Disk::encode::<4096, 0x2fu32, T, true, 0.5f32>(1); }");
     self.parser.parse_view("machine p() { let x:u8 = f::<3::bad>(1); }");
     self.check_static_path_error();
@@ -2632,4 +2633,36 @@ machine Main::check_reference_layers(@mutable self, source: @[u8]) {
     let element: i32 = self.check_test_reference(box_type.payload1, 1);
     self.check_type_name(source, self.check_test_reference(element, 0), "u8");
     self.check_type_name(source, self.parser.machine_parameters[2].type_reference, "u32");
+}
+
+machine Main::applied_static_root(@mutable self, source: @[u8], index: i32, text: @[u8]) -> i32 {
+    let arg: OmegaStaticMachineArgumentSyntax = self.parser.static_machine_arguments[index];
+    self.check_span_bounds(source, arg.start, arg.end, text);
+    transition arg.kind {
+        OmegaStaticMachineArgumentKind::Application{root} -> return root
+        _ -> self.console.exit_process(1)
+    }
+}
+
+machine Main::check_applied_static_arguments(@mutable self, source: @[u8]) {
+    self.parser.parse_view(source);
+    self.check_complete();
+    let call: OmegaCallExpressionSyntax = self.parser.call_expressions[0];
+    assert call.machine_argument_count == 3;
+    assert call.argument_count == 1;
+    let first: i32 = call.first_machine_argument;
+    let left: i32 = self.applied_static_root(source, first, "left<[u8;2]>");
+    let left_type: OmegaTypeReferenceSyntax = self.parser.type_references[left];
+    self.check_type_name(source, left_type.payload0, "left");
+    let array: OmegaTypeReferenceSyntax = self.parser.type_references[left_type.payload1];
+    self.check_array_type(left_type.payload1, array.payload0);
+    self.check_type_name(source, array.payload0, "u8");
+    self.check_span_bounds(source, array.payload1, array.payload2, "2");
+    let right: i32 = self.applied_static_root(source, first + 1, "right<Item<3>>");
+    let right_type: OmegaTypeReferenceSyntax = self.parser.type_references[right];
+    self.check_type_name(source, right_type.payload0, "right");
+    let inner: OmegaTypeReferenceSyntax = self.parser.type_references[right_type.payload1];
+    self.check_type_name(source, inner.payload0, "Item");
+    self.check_integer_pattern_span(source, self.test_value_argument(right_type.payload1), "3");
+    self.check_static_path(self.parser.static_machine_arguments[first + 2], 1);
 }
