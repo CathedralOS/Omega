@@ -6,7 +6,8 @@ use {omega}/language/core/wait_wake.omg as core_wait;
 //   - Windows (`windows_x86_64`, `windows_arm64`): `kernel32.dll`
 //     (`GetLogicalProcessorInformation`, with `GetSystemInfo` fallback).
 //   - Linux (`linux_x86_64`, `linux_arm64`): `libc.so.6`
-//     (`sysconf` for `_SC_NPROCESSORS_ONLN`, `_SC_LEVEL1_DCACHE_LINESIZE`,
+//     (sysfs online CPU sibling lists for physical cores, and `sysconf` for
+//     `_SC_NPROCESSORS_ONLN`, `_SC_LEVEL1_DCACHE_LINESIZE`,
 //     `_SC_LEVEL1_DCACHE_SIZE`, `_SC_LEVEL2_CACHE_SIZE`).
 //   - macOS (`macos_arm64`, `macos_x86_64`): `/usr/lib/libSystem.B.dylib`
 //     (`_sysctlbyname` for `hw.physicalcpu`, `hw.logicalcpu`, `hw.cachelinesize`,
@@ -15,7 +16,9 @@ use {omega}/language/core/wait_wake.omg as core_wait;
 // All fields are guaranteed positive after normalization with safe fallback
 // defaults when an OS query is unavailable on a target:
 //   - logical_cores    >= 1
-//   - physical_cores   >= 1
+//   - physical_cores   >= 1; Linux returns logical_cores when it cannot read
+//     a complete topology. Equal counts may mean one online thread per core
+//     or unavailable topology.
 //   - cache_line_bytes >= 64  (default 64)
 //   - l1d_cache_bytes  >= 1   (default 32768 = 32 KiB)
 //   - l2_cache_bytes   >= 1   (default 524288 = 512 KiB)
