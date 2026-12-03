@@ -180,6 +180,8 @@ fn returned_cell_and_its_input_share_the_same_lock_state() {
     let release_first_field = two_inputs
         .replace("acquire(borrowed.cell);", "acquire(borrowed.other);")
         .replace("first.word.store", "borrowed.cell.word.store");
+    let release_sibling =
+        release_first_field.replace("borrowed.cell.word.store", "sibling.word.store");
     for (name, provider, consumer, stuck) in [
         ("release through input", SOURCE, LOCK_USER, false),
         (
@@ -219,6 +221,12 @@ fn returned_cell_and_its_input_share_the_same_lock_state() {
             release_first_field.as_str(),
             true,
         ),
+        (
+            "second returned field selects the sibling",
+            distinct_fields.as_str(),
+            release_sibling.as_str(),
+            false,
+        ),
         ("missing release", SOURCE, missing_release.as_str(), true),
         ("provider sets held", already_held.as_str(), LOCK_USER, true),
     ] {
@@ -236,6 +244,18 @@ fn returned_cell_and_its_input_share_the_same_lock_state() {
             } else {
                 let executable = format!("omega-program{}", std::env::consts::EXE_SUFFIX);
                 project::assert_native_returns(&app.join("out").join(executable), name);
+                let (ran, report) = project::status(&project::omega(
+                    app,
+                    &[
+                        "run",
+                        "--target",
+                        target,
+                        "--psi-work-budget",
+                        "10000",
+                        "build.omg",
+                    ],
+                ));
+                assert!(ran && report.contains("Psi exit 0"), "{name}: {report}");
             }
         });
     }
