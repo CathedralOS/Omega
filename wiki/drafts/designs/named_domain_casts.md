@@ -66,7 +66,7 @@ declaration later turns every cast that ignores it into an error at that cast.
 10. Through a mutable reference a cast removes a domain exactly when the
     lender could add it again itself. The end of the loan is that unwritten
     `+D`, checked for the current contents under the invariant-window rules.
-11. After `as` come an optional carrier and the longest run of entries.
+11. In the unbracketed form, `as` takes an optional carrier and the longest run of entries.
     Parsing uses no name lookup, so arithmetic on a cast result takes
     parentheses.
 12. Open remains the default and `access` restricts. Result-domain overloads
@@ -142,10 +142,12 @@ Acceptance: these pass the native and interpreted checks, the existing weakening
 still reject, and no whole-type cast target remains in `source/library`,
 `samples` or `tests/fixtures`.
 
+The subsequent [slice element cast decision](../../spec/language/domains.md#slice-element-domain-casts)
+settles removal on a borrowed slice: `samples as [-Km]` lends `@[f32 in Km]`
+as `@[f32]`.
+
 ## Left open
 
-- The spelling that removes a domain attached to an element type behind a
-  view, such as `@[f32 in Km]` read as `@[f32]`.
 - A shorthand for a domain that wants every comparison passed through to its
   carrier, in place of one declaration per operator.
 - Which qualified operand shapes core declares for indexing.
