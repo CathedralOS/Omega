@@ -544,6 +544,22 @@ impl Stored {
         }
     }
 
+    pub(super) fn index_target(
+        &self,
+        element: impl Fn(Option<Resident>) -> Option<Location>,
+    ) -> Option<Location> {
+        match self {
+            Self::Observed { value, .. } => value.index_target(element),
+            Self::Uniform(FieldDefault::Zero) => element(Some(Resident::Zero)),
+            Self::Scalar(value) => element(Some(Resident::Value(*value))),
+            Self::Alternatives {
+                pending_provider: false,
+                values,
+            } if !values.is_empty() => Location::from_indices(values, |word| element(Some(*word))),
+            _ => element(None),
+        }
+    }
+
     /// A provider can publish a single comparison for this boolean when both
     /// answers establish opposite sides of that comparison.
     pub(in super::super) fn predicate(&self) -> Option<Assumption> {

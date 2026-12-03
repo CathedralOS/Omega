@@ -14,6 +14,7 @@ pub(super) use views::Views;
 
 use super::super::facts::BranchFacts;
 use crate::synchronization::progress::condition::Assumption;
+use contents::Resident;
 pub(super) use contents::Stored;
 use semantic_vocabulary::{PlaceId, StructuralCaseId};
 use std::cell::Cell;
@@ -198,14 +199,15 @@ impl Storage {
         let mut location = bindings.places.get(&root)?.clone();
         for (i, segment) in path.iter().enumerate() {
             if let Segment::RuntimeIndex { index, .. } = segment {
-                let operand = bindings.fact(index).copied();
+                let operand = bindings.contents(index).under(&self.conditions);
                 location = if let Stored::View(views) = self.get(&location) {
-                    views.element(operand)?
+                    operand.index_target(|word| views.element(word))?
                 } else {
                     let root_type = bindings.machine.structural_place_type(root)?;
                     let extent =
                         super::super::spin::fixed_extent(bindings.module, root_type, &path[..i])?;
-                    Self::index(location, operand, extent)?
+                    operand
+                        .index_target(|word| Self::index_in(location.clone(), word, 0..extent))?
                 };
             } else {
                 location = self.project(location, std::slice::from_ref(segment))?;
@@ -217,13 +219,16 @@ impl Storage {
     pub(super) fn view_element(
         &self,
         view: &Location,
-        index: Option<super::super::progress::ScalarFact>,
+        index: Stored,
         path: &[Segment],
     ) -> Option<Location> {
         let Stored::View(views) = self.get(view) else {
             return None;
         };
-        self.project(views.element(index)?, path)
+        let location = index
+            .under(&self.conditions)
+            .index_target(|word| views.element(word))?;
+        self.project(location, path)
     }
 
     pub(super) fn index(
@@ -231,22 +236,26 @@ impl Storage {
         operand: Option<super::super::progress::ScalarFact>,
         extent: u64,
     ) -> Option<Location> {
-        Self::index_in(location, operand, 0..extent)
+        Self::index_in(location, operand.map(Resident::Value), 0..extent)
     }
 
     /// The index is relative to the checked window. Translate it back to the
     /// backing allocation so overlapping views read and write the same element.
     fn index_in(
         mut location: Location,
-        operand: Option<super::super::progress::ScalarFact>,
+        operand: Option<Resident>,
         window: std::ops::Range<u64>,
     ) -> Option<Location> {
         if window.is_empty() {
             return None;
         }
-        let index = match operand.and_then(|value| value.literal()) {
-            Some(value) => {
-                let offset = super::super::progress::ScalarFact::Literal(value).index()?;
+        let offset = match operand {
+            Some(Resident::Zero) => Some(0),
+            Some(Resident::Value(word)) if word.literal().is_some() => Some(word.index()?),
+            _ => None,
+        };
+        let index = match offset {
+            Some(offset) => {
                 let index = window.start.checked_add(offset)?;
                 if index >= window.end {
                     return None;
@@ -256,7 +265,9 @@ impl Storage {
             None if window.end - window.start == 1 => window.start,
             None => {
                 let id = operand.and_then(|value| match value {
-                    super::super::progress::ScalarFact::EntryInput(input) => Some(input.id),
+                    Resident::Value(super::super::progress::ScalarFact::EntryInput(input)) => {
+                        Some(input.id)
+                    }
                     _ => None,
                 });
                 location.select(window, id);

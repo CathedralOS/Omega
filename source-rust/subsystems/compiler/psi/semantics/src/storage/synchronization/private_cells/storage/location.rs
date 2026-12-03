@@ -178,28 +178,69 @@ impl Location {
         }
         let mut candidates = Vec::new();
         for (selection, arm, other_arm) in [(&*self, left, right), (other, right, left)] {
-            selection.each_candidate(|allocation, path, paths| {
-                let selected = paths.map_or(BranchConditions::ANY, |branches| branches.selected);
-                selected.visit(|prior| {
-                    arm.visit(|edge| {
-                        let mut when = prior.to_vec();
-                        for guard in edge {
-                            if !other_arm.requires(guard) && !when.contains(guard) {
-                                when.push(*guard);
-                            }
-                        }
-                        Witness::include(
-                            &mut candidates,
-                            Home {
-                                allocation,
-                                path: path.to_vec(),
-                            },
-                            when,
-                        );
-                    })
-                });
-            });
+            selection.collect_candidates(&mut candidates, arm, other_arm);
         }
+        self.replace_candidates(candidates);
+    }
+
+    /// An index may have a different concrete value on each incoming branch.
+    /// Preserve those guards when turning the index into an array location.
+    pub(super) fn from_indices<T>(
+        indices: &[Witness<T>],
+        mut element: impl FnMut(&T) -> Option<Self>,
+    ) -> Option<Self> {
+        let (first, rest) = indices.split_first()?;
+        let mut result = element(&first.value)?;
+        if rest.is_empty() {
+            return Some(result);
+        }
+        let mut candidates = Vec::with_capacity(indices.len());
+        result.collect_candidates(
+            &mut candidates,
+            BranchConditions::Edge(&first.when),
+            BranchConditions::ANY,
+        );
+        for row in rest {
+            element(&row.value)?.collect_candidates(
+                &mut candidates,
+                BranchConditions::Edge(&row.when),
+                BranchConditions::ANY,
+            );
+        }
+        result.replace_candidates(candidates);
+        Some(result)
+    }
+
+    fn collect_candidates(
+        &self,
+        candidates: &mut Vec<Witness<Home>>,
+        arm: BranchConditions,
+        other_arm: BranchConditions,
+    ) {
+        self.each_candidate(|allocation, path, paths| {
+            let selected = paths.map_or(BranchConditions::ANY, |branches| branches.selected);
+            selected.visit(|prior| {
+                arm.visit(|edge| {
+                    let mut when = prior.to_vec();
+                    for guard in edge {
+                        if !other_arm.requires(guard) && !when.contains(guard) {
+                            when.push(*guard);
+                        }
+                    }
+                    Witness::include(
+                        candidates,
+                        Home {
+                            allocation,
+                            path: path.to_vec(),
+                        },
+                        when,
+                    );
+                })
+            });
+        });
+    }
+
+    fn replace_candidates(&mut self, mut candidates: Vec<Witness<Home>>) {
         self.indices.clear();
         candidates.sort_unstable_by(|left, right| left.value.cmp(&right.value));
         if let Some(first) = candidates.first()
