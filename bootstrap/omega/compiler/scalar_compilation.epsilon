@@ -161,6 +161,9 @@ data OmegaDataLayoutStatus {
 }
 
 data OmegaScalarCompiler {
+    aliases_ready: i32;
+    alias_carriers: [i32; 4096];
+    alias_links: [i32; 4096];
     build: ConstructionBuildResult;
     // A nonempty site belongs to the independently supplied standalone
     // deployment. It is scoped to this compilation and cleared on return.
@@ -956,7 +959,15 @@ machine OmegaScalarCompiler::primitive_type(
         _ -> return 0
     }
     machine named(row: OmegaTypeReferenceSyntax) {
-        return self.scalar_name(source, row.payload0, row.payload1);
+        let scalar: i32 = self.scalar_name(source, row.payload0, row.payload1);
+        transition (scalar == 0) && (self.aliases_ready == 1) {
+            true -> alias(row)
+            _ -> return scalar
+        }
+    }
+    machine alias(row: OmegaTypeReferenceSyntax) {
+        let carrier: i32 = self.named_alias_carrier(source, row.payload0, row.payload1);
+        transition carrier < 100000 { true -> return carrier _ -> return 0 }
     }
     machine constrained(row: OmegaTypeReferenceSyntax) {
         let base: OmegaTypeReferenceSyntax = self.parser.type_references[row.payload0];
@@ -4174,8 +4185,10 @@ machine OmegaScalarCompiler::compile_process_entry(@mutable self, source: @[u8],
 }
 
 machine OmegaScalarCompiler::compile_prepared_set(@mutable self, source: @[u8], entry_unit: i32, entry: @[u8]) {
+    self.aliases_ready = 0;
     self.names.active = 0;
     self.compile_closed_units(source, entry_unit, entry);
+    self.aliases_ready = 0;
     self.names.active = 0;
     transition self.status {
         OmegaScalarCompilationStatus::Complete -> return
@@ -4272,7 +4285,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine check_known_roots() {
         transition (self.parser.root_count == self.parser.machine_count + self.parser.data_count + self.parser.use_count +
             self.parser.boundary_trait_count + self.parser.implementation_count + self.parser.boundary_machine_count +
-            self.parser.const_count) &&
+            self.parser.const_count + self.parser.type_alias_count) &&
             (self.parser.machine_count > 0) && (self.entry_unit >= 0) &&
             (self.entry_unit < self.parser.sources.unit_count) {
             true -> imports()
@@ -4293,6 +4306,12 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine terminal_suppliers() {
         transition self.check_terminal_suppliers(source) {
+            1 -> aliases()
+            _ -> return
+        }
+    }
+    machine aliases() {
+        transition self.resolve_type_aliases(source) {
             1 -> reset_storage(0)
             _ -> return
         }
@@ -4465,6 +4484,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
             OmegaRootKind::Implementation -> incomplete(4, self.parser.implementations[self.parser.roots[index].item_index].start)
             OmegaRootKind::BoundaryMachine -> incomplete(4,
                 self.parser.owned_machines[self.parser.boundary_machines[self.parser.roots[index].item_index]].start)
+            OmegaRootKind::TypeAlias -> non_machine_root(index + 1)
             OmegaRootKind::Data -> non_machine_root(index + 1)
             OmegaRootKind::Const -> non_machine_root(index + 1)
             OmegaRootKind::Domain -> incomplete(4, self.parser.domains[self.parser.roots[index].item_index].keyword_start)
@@ -4495,7 +4515,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine unit_imports(unit: i32) {
         transition unit < self.parser.sources.unit_count {
             true -> unit_import_view(unit)
-            _ -> reset_storage(0)
+            _ -> aliases()
         }
     }
     machine unit_import_view(unit: i32) {
@@ -6293,7 +6313,14 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
 machine OmegaScalarCompiler::resolve_data(
     @mutable self, source: @[u8], start: i32, end: i32
 ) -> i32 {
-    return self.resolve_declaration(source, start, end, OmegaDeclarationKind::Data);
+    let nominal: i32 = self.resolve_declaration(source, start, end, OmegaDeclarationKind::Data);
+    transition (nominal == -1) && (self.aliases_ready == 1) {
+        true -> alias(self.named_alias_carrier(source, start, end))
+        _ -> return nominal
+    }
+    machine alias(carrier: i32) {
+        transition carrier >= 100000 { true -> return carrier - 100000 _ -> return -1 }
+    }
 }
 
 // Arrays use one band of 100000 syntax rows per qualification. Reject a row

@@ -3,6 +3,7 @@
 // The admitted profile still has free machines and copy records: attached declarations and overload families remain unsupported.
 machine OmegaScalarCompiler::declaration_count(@mutable self, kind: OmegaDeclarationKind) -> i32 {
     transition kind {
+        OmegaDeclarationKind::Alias -> return self.parser.type_alias_count
         OmegaDeclarationKind::Data -> return self.parser.data_count
         OmegaDeclarationKind::Machine -> return self.parser.machine_count
         OmegaDeclarationKind::Service -> return self.parser.boundary_trait_count
@@ -16,12 +17,19 @@ machine OmegaScalarCompiler::declaration_name(
     @mutable self, kind: OmegaDeclarationKind, index: i32
 ) -> OmegaRelativeSpan {
     transition kind {
+        OmegaDeclarationKind::Alias -> alias_name()
         OmegaDeclarationKind::Data -> record_name()
         OmegaDeclarationKind::Service -> service_name()
         OmegaDeclarationKind::BoundaryMachine -> return self.parser.members[self.parser.owned_machines[self.parser.boundary_machines[index]].first_path_member]
         OmegaDeclarationKind::Implementation -> return self.parser.implementations[index].name
         OmegaDeclarationKind::Machine -> machine_name()
         OmegaDeclarationKind::Const -> const_name()
+    }
+    machine alias_name() {
+        transition self.construction.active {
+            1 -> return self.construction.aliases[index].name
+            _ -> return self.parser.type_aliases[index].name
+        }
     }
     machine record_name() {
         transition self.construction.active {
@@ -53,12 +61,19 @@ machine OmegaScalarCompiler::declaration_public(
     @mutable self, kind: OmegaDeclarationKind, index: i32
 ) -> i32 {
     transition kind {
+        OmegaDeclarationKind::Alias -> alias_visibility()
         OmegaDeclarationKind::Data -> record_visibility()
         OmegaDeclarationKind::Service -> service_visibility()
         OmegaDeclarationKind::BoundaryMachine -> return self.parser.owned_machines[self.parser.boundary_machines[index]].is_public
         OmegaDeclarationKind::Implementation -> return self.parser.implementations[index].is_public
         OmegaDeclarationKind::Machine -> machine_visibility()
         OmegaDeclarationKind::Const -> const_visibility()
+    }
+    machine alias_visibility() {
+        transition self.construction.active {
+            1 -> return self.construction.aliases[index].is_public
+            _ -> return self.parser.type_aliases[index].is_public
+        }
     }
     machine record_visibility() {
         transition self.construction.active {
@@ -241,6 +256,18 @@ machine OmegaScalarCompiler::public_type(@mutable self, source: @[u8], index: i3
         _ -> return 0
     }
     machine named(row: OmegaTypeReferenceSyntax) {
+        transition self.parser.type_alias_count > 0 {
+            true -> exposure(row, self.resolve_declaration(source, row.payload0, row.payload1, OmegaDeclarationKind::Alias))
+            _ -> ordinary(row)
+        }
+    }
+    machine exposure(row: OmegaTypeReferenceSyntax, alias: i32) {
+        transition alias >= 0 {
+            true -> return self.declaration_public(OmegaDeclarationKind::Alias, alias)
+            _ -> ordinary(row)
+        }
+    }
+    machine ordinary(row: OmegaTypeReferenceSyntax) {
         transition self.primitive_type(source, index) > 0 {
             true -> return 1
             _ -> record(self.resolve_data(source, row.payload0, row.payload1))

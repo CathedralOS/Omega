@@ -11,6 +11,7 @@ data Main {
 }
 
 machine Main::main(@mutable self) {
+    self.check_type_aliases("public data Outer<'a> [copy] = Box<Inner<'a>>; data Byte=u8; data Record { byte:Byte; }");
     self.parser.parse_view("data Outer<'a> { x: [Box<Inner<'a>>; 2]; }");
     self.check_complete();
     self.check_application_node(2, 0, 1);
@@ -2083,5 +2084,29 @@ machine Main::check_application_node(@mutable self, node:i32, constructor:i32, a
     machine children(row: OmegaTypeReferenceSyntax) {
         assert row.payload0 == constructor;
         assert row.payload1 == argument;
+    }
+}
+
+machine Main::check_type_aliases(@mutable self, source: @[u8]) {
+    self.parser.parse_view(source);
+    self.check_complete();
+    assert self.parser.root_count == 3;
+    assert self.parser.type_alias_count == 2;
+    assert self.parser.data_count == 1;
+    let outer: OmegaTypeAliasSyntax = self.parser.type_aliases[0];
+    let byte_alias: OmegaTypeAliasSyntax = self.parser.type_aliases[1];
+    self.check_span(source, outer.name, "Outer");
+    self.check_span(source, byte_alias.name, "Byte");
+    assert outer.start == 0;
+    assert outer.end == byte_alias.start - 1;
+    assert outer.is_public == 1;
+    assert outer.lifetime_count == 1;
+    assert outer.asserts_multiplicity == 1;
+    assert byte_alias.asserts_multiplicity == 0;
+    assert byte_alias.lifetime_count == 0;
+    self.check_application_node(outer.target, 0, 1);
+    transition self.parser.roots[0].kind {
+        OmegaRootKind::TypeAlias -> return
+        _ -> self.console.exit_process(5)
     }
 }
