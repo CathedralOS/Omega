@@ -77,7 +77,7 @@ impl WindowsJobChild {
         Self::spawn_with_config(command, WindowsJobLimits::from_limits(limits)?)
     }
 
-    pub(super) fn spawn_with_config(
+    fn spawn_with_config(
         command: &mut Command,
         limits: WindowsJobLimits,
     ) -> io::Result<Self> {
