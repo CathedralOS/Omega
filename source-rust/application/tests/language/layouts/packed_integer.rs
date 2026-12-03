@@ -1308,3 +1308,38 @@ public machine main() crashes? Trap {
 "#,
     );
 }
+
+#[test]
+fn signed_word_absolute_difference_keeps_all_sixteen_bits() {
+    let left: [i16; 8] = [i16::MIN, i16::MAX, i16::MIN, 0, i16::MIN, -1, 21, 8];
+    let right: [i16; 8] = [i16::MAX, i16::MIN, 0, i16::MIN, -1, -1, -12, -7];
+    // The library stores the unsigned distance in the bits of an i16 lane.
+    let expected: [i16; 8] =
+        std::array::from_fn(|i| i32::from(left[i]).abs_diff(i32::from(right[i])) as u16 as i16);
+    let source = format!(
+        r#"
+use {{system}}/simd/i16x8.omg as words;
+use {{system}}/simd/simd.omg as simd;
+
+public machine main() crashes? Trap {{
+    let a: [i16; 8] = {left};
+    let b: [i16; 8] = {right};
+    let l: |simd|::Lanes<i16, 8> = |words|::load(@a);
+    let r: |simd|::Lanes<i16, 8> = |words|::load(@b);
+    let distance: |simd|::Lanes<i16, 8> = |words|::abs_diff(@l, @r);
+    let mutable lanes: [i16; 8];
+    |words|::store(@mutable lanes, @distance);
+{checks}    transition ok {{
+        true -> done(),
+        false -> wrong()
+    }}
+    machine done() {{}}
+    machine wrong() crashes Trap {{ crash Trap; }}
+}}
+"#,
+        left = i16_array(&left),
+        right = i16_array(&right),
+        checks = i16_checks("ok", "lanes", &expected),
+    );
+    assert_silent_return_under_each_selection(&source);
+}

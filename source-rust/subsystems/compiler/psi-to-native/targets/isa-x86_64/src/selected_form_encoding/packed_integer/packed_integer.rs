@@ -80,6 +80,33 @@ fn carryless_fold(left: u8, right: u8, result: u8, scratch: u8) -> [Insn; 3] {
     ]
 }
 
+// a + b - 2 * min(a, b) preserves the unsigned distance modulo 2^16.
+// Compute the minimum before writing the result in case it aliases an input.
+fn signed_word_distance(left: u8, right: u8, result: u8, scratch: u8) -> [Insn; 4] {
+    [
+        Insn::Vpminsw {
+            destination_xmm: scratch,
+            left_xmm: left,
+            right_xmm: right,
+        },
+        Insn::Vpaddw {
+            destination_xmm: result,
+            left_xmm: left,
+            right_xmm: right,
+        },
+        Insn::Vpaddw {
+            destination_xmm: scratch,
+            left_xmm: scratch,
+            right_xmm: scratch,
+        },
+        Insn::Vpsubw {
+            destination_xmm: result,
+            left_xmm: result,
+            right_xmm: scratch,
+        },
+    ]
+}
+
 // Widen before multiplying so the unsigned products never saturate at i16::MAX.
 // Each multiply-add forms two-byte sums. Horizontal add groups adjacent pairs.
 fn unsigned_dot(left: u8, right: u8, result: u8, [lo, tmp, hi]: [u8; 3]) -> [Insn; 9] {
@@ -621,6 +648,77 @@ fn spec(
         | Kind::PackedNarrowPairI16x8ToU8x16SaturatingReg
         | Kind::PackedRoundingShiftRightArithmeticI32x4Reg { .. } => {
             width_changes::register(physical, kind, alternative, operands)
+        }
+        Kind::PackedAbsDiffI16x8 => {
+            let [left, right, dst] = loop_regs::<3>(
+                physical,
+                alternative,
+                Family::PackedAbsDiffI16x8,
+                operands,
+                3,
+            )?;
+            Ok(mem_spec(
+                vec![
+                    Insn::LoadUnaligned {
+                        destination_xmm: 0,
+                        base: left,
+                    },
+                    Insn::LoadUnaligned {
+                        destination_xmm: 1,
+                        base: right,
+                    },
+                    // Keep the memory form on SSE2. XMM2 starts as a copy
+                    // of the left input so it can hold twice the minimum.
+                    Insn::XorPacked {
+                        destination_xmm: 2,
+                        source_xmm: 2,
+                    },
+                    Insn::BitwiseOrPacked {
+                        destination_xmm: 2,
+                        source_xmm: 0,
+                    },
+                    Insn::MinWordsSigned {
+                        destination_xmm: 2,
+                        source_xmm: 1,
+                    },
+                    Insn::AddWords {
+                        destination_xmm: 2,
+                        source_xmm: 2,
+                    },
+                    Insn::AddWords {
+                        destination_xmm: 0,
+                        source_xmm: 1,
+                    },
+                    Insn::SubWords {
+                        destination_xmm: 0,
+                        source_xmm: 2,
+                    },
+                    Insn::StoreUnaligned {
+                        base: dst,
+                        source_xmm: 0,
+                    },
+                ],
+                operands,
+                &["xmm0", "xmm1", "xmm2"],
+                BINARY_MEM,
+            ))
+        }
+        Kind::PackedAbsDiffI16x8Reg => {
+            check_alt(physical, alternative, Family::PackedAbsDiffI16x8Reg)?;
+            let &[l, r, d] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let (l, r, d) = (
+                resolve_xmm(physical, l)?,
+                resolve_xmm(physical, r)?,
+                resolve_xmm(physical, d)?,
+            );
+            let scratch = (0..4)
+                .find(|&candidate| candidate != l && candidate != r && candidate != d)
+                .expect("four candidates minus at most three operands");
+            let mut spec = pure_spec(signed_word_distance(l, r, d, scratch).to_vec(), operands, 2);
+            spec.clobbers = &["xmm0", "xmm1", "xmm2", "xmm3"];
+            Ok(spec)
         }
         Kind::PackedUdotU8x16ToU32x4 | Kind::PackedUdotU8x16ToU32x4Reg => {
             const CLOBBERS: &[&str] = &["xmm0", "xmm1", "xmm2", "xmm3", "xmm4"];

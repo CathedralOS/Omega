@@ -181,6 +181,8 @@ pub(super) fn declaration(
                 crate::encoder_resolved(17, Some(23))
             } else if semantic == Semantic::PackedUdotU8x16ToU32x4 {
                 crate::encoder_resolved(53, Some(59))
+            } else if semantic == Semantic::PackedAbsDiffI16x8 {
+                crate::encoder_resolved(36, Some(42))
             } else if semantic == Semantic::PackedClmulStepU64x2 {
                 crate::encoder_resolved(28, Some(34))
             } else if matches!(
