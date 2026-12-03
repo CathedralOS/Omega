@@ -6,5 +6,6 @@
     "configure.omg",
     "depdir",
     "main.omg"
-  ]
+  ],
+  "package_workflow": "staged"
 }
