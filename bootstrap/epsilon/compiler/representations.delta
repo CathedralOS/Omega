@@ -37,6 +37,12 @@
   (EpsilonDeltaProgramUnsupported Int)
   (EpsilonDeltaProgramInternal Int))
 
+; While lowering a field chain, keep its leaf type and the path from the base.
+(data EpsilonDeltaFieldSuffix
+  (NoEpsilonDeltaFieldSuffix)
+  (LastEpsilonDeltaField EpsilonType Bytes Bytes)
+  (MoreEpsilonDeltaFieldSuffix EpsilonType Bytes Bytes))
+
 ; A compiled place retains its checked leaf type with native target syntax.
 (data EpsilonDeltaPlaceCompilation
   (EpsilonDeltaPlaceCompiled EpsilonType Bytes)
