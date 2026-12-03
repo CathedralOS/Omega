@@ -67,17 +67,31 @@ def check_capture(case, stdout, stderr, exit_code, expected):
     return stdout
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("native", type=Path)
-    parser.add_argument("psi", type=Path)
-    args = parser.parse_args()
+def checked_predictions():
     expected = list(predictions())
     frozen = json.loads((SAMPLE / "validation/frozen.json").read_text())
     rows = frozen["cases"]["two_point"]["expected"]["queries"]
     for reference, row in zip(expected, rows, strict=True):
         for observed, number in zip(reference, [row["prediction"], row["variance"], *row["weights"]], strict=True):
             close(observed, Decimal(number))
+    return expected
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check-oracle", action="store_true", help="compare analytic and frozen predictions only")
+    parser.add_argument("native", type=Path, nargs="?", help="published native executable")
+    parser.add_argument("psi", type=Path, nargs="?", help="Psi batch output directory")
+    args = parser.parse_args()
+    if args.check_oracle:
+        if args.native or args.psi:
+            parser.error("--check-oracle accepts no executable or capture directory")
+        for index, (prediction, variance, w1, w2) in enumerate(checked_predictions(), 1):
+            print(f"query {index}: prediction={prediction:.15g} variance={variance:.15g} weights={w1:.15g},{w2:.15g}")
+        return
+    if not args.native or not args.psi:
+        parser.error("provide the native executable and Psi batch output directory")
+    expected = checked_predictions()
     with (args.psi / "results.tsv").open(newline="") as results:
         cases = sorted(csv.DictReader(results, delimiter="\t"), key=lambda row: row["case"])
     require([row["case"] for row in cases] == ["empty", "two_point"], "expected two Psi cases")
