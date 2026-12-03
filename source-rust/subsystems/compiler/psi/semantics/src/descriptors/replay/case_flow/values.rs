@@ -91,14 +91,15 @@ impl Copies {
     }
 
     pub(crate) fn retain(&mut self, keep: impl Fn(&DescriptorLocation) -> bool) {
-        let classes = std::mem::take(&mut self.classes)
-            .into_iter()
-            .map(|mut members| {
-                members.retain(&keep);
-                members
-            })
-            .collect();
-        *self = Self::normalized(classes);
+        let mut changed = false;
+        for members in &mut self.classes {
+            let before = members.len();
+            members.retain(&keep);
+            changed |= members.len() != before;
+        }
+        if changed {
+            *self = Self::normalized(std::mem::take(&mut self.classes));
+        }
     }
 
     pub(crate) fn meet(&self, other: &Self) -> Self {
