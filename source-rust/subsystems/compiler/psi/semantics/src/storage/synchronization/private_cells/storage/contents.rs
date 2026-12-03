@@ -3,6 +3,7 @@
 
 mod indices;
 
+use super::paths::{Paths, Witness};
 use super::{Assumption, CaseEffect, Location, Storage};
 use crate::synchronization::Scalar;
 use crate::synchronization::progress::ScalarFact;
@@ -43,7 +44,7 @@ pub(in super::super) enum Stored {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Resident {
+pub(in super::super) enum Resident {
     Zero,
     Value(ScalarFact),
 }
@@ -57,12 +58,7 @@ impl Resident {
     }
 }
 
-/// Every condition on a resident held on every incoming path that supplied it.
-#[derive(Clone)]
-pub(in super::super) struct ScalarWitness {
-    value: Resident,
-    when: Vec<Assumption>,
-}
+type ScalarWitness = Witness<Resident>;
 
 impl ScalarWitness {
     fn possible(prior: &[Assumption], path: &[Assumption]) -> bool {
@@ -76,29 +72,20 @@ impl ScalarWitness {
         value: Resident,
         prior: &[Assumption],
         path: &[Assumption],
-        other_path: &[Assumption],
+        other_path: Paths,
     ) {
         if !Self::possible(prior, path) {
             return;
         }
-        if let Some(existing) = values.iter_mut().find(|candidate| candidate.value == value) {
-            existing
-                .when
-                .retain(|fact| prior.contains(fact) || path.contains(fact));
-        } else {
-            // A branch can decide which constant was stored even when its
-            // condition mentions neither the constant nor the storage.
-            let mut when = prior.to_vec();
-            for &condition in path {
-                let constrains_value = matches!(value, Resident::Value(v) if v.literal().is_none() && condition.mentions(v));
-                if (constrains_value || !other_path.contains(&condition))
-                    && !when.contains(&condition)
-                {
-                    when.push(condition);
-                }
+        let mut when = prior.to_vec();
+        for &condition in path {
+            let constrains_value = matches!(value, Resident::Value(v) if v.literal().is_none() && condition.mentions(v));
+            if (constrains_value || !other_path.requires(&condition)) && !when.contains(&condition)
+            {
+                when.push(condition);
             }
-            values.push(Self { value, when });
         }
+        Self::include(values, value, when);
     }
 }
 
@@ -300,14 +287,14 @@ impl Stored {
     // Identical cells keep all values established at incoming edges. Zero
     // remains untyped until a checked operation supplies its scalar type.
     pub(in super::super) fn join(&mut self, other: &Self) {
-        self.join_with(other, &mut Location::join, (&[], &[]), None);
+        self.join_with(other, &mut Location::join, (Paths::ANY, Paths::ANY), None);
     }
 
     pub(super) fn join_with(
         &mut self,
         other: &Self,
         borrow: &mut impl FnMut(&mut Location, &Location),
-        paths: (&[Assumption], &[Assumption]),
+        paths: (Paths, Paths),
         arrival: Option<&Storage>,
     ) {
         // Arrivals retain the correlation only if both refer to the same
@@ -453,7 +440,9 @@ impl Stored {
                     (other, right_facts, left_facts),
                 ] {
                     let mut record = |value, prior: &[Assumption]| {
-                        ScalarWitness::record(&mut values, value, prior, path, other_path);
+                        path.visit(|edge| {
+                            ScalarWitness::record(&mut values, value, prior, edge, other_path)
+                        });
                     };
                     match item {
                         Self::Uniform(FieldDefault::Zero) => record(Resident::Zero, &[]),
@@ -565,19 +554,17 @@ impl Stored {
         else {
             return None;
         };
-        let [a, b] = values.as_slice() else {
-            return None;
+        let answer = |w: &ScalarWitness| match w.value.scalar(ScalarType::Boolean)?.literal()? {
+            Scalar::Boolean(bit) => Some(bit),
+            _ => None,
         };
-        let literal = |w: &ScalarWitness| w.value.scalar(ScalarType::Boolean)?.literal();
-        let (yes, no) = match (literal(a)?, literal(b)?) {
-            (Scalar::Boolean(true), Scalar::Boolean(false)) => (a, b),
-            (Scalar::Boolean(false), Scalar::Boolean(true)) => (b, a),
-            _ => return None,
-        };
-        yes.when
-            .iter()
-            .copied()
-            .find(|guard| no.when.contains(&guard.selected(false)))
+        let yes = values.iter().find(|w| answer(w) == Some(true))?;
+        values.iter().find(|w| answer(w) == Some(false))?;
+        yes.when.iter().copied().find(|guard| {
+            values
+                .iter()
+                .all(|w| answer(w).is_some_and(|bit| w.when.contains(&guard.selected(bit))))
+        })
     }
 
     pub(in super::super) fn scalar_when(value: ScalarFact, when: &[Assumption]) -> Self {
@@ -642,7 +629,7 @@ impl Stored {
         let visited = self.visit_witnesses(ty, |prior, when| {
             // Updating a word changes its bits on the path that supplied it.
             if let Some(word) = apply(prior) {
-                ScalarWitness::record(&mut values, Resident::Value(word), when, &[], &[]);
+                ScalarWitness::record(&mut values, Resident::Value(word), when, &[], Paths::ANY);
             } else {
                 known = false;
             }

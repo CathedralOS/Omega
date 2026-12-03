@@ -4,6 +4,7 @@
 mod contents;
 mod join;
 mod location;
+mod paths;
 mod views;
 pub(super) use join::Arrivals;
 use location::Allocation;
