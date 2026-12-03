@@ -1,17 +1,29 @@
+#[path = "definitions/data_types.rs"]
 mod data_types;
 mod expressions;
+#[path = "definitions/functions.rs"]
 mod functions;
+#[path = "definitions/indexed_families.rs"]
 mod indexed_families;
+#[path = "laws/laws.rs"]
 mod laws;
 mod lifted_operations;
+#[path = "definitions/named_data.rs"]
 mod named_data;
+#[path = "definitions/named_definitions.rs"]
 mod named_definitions;
+#[path = "laws/named_laws.rs"]
 mod named_laws;
+#[path = "laws/natural_order.rs"]
 mod natural_order;
+#[path = "definitions/quotients.rs"]
 mod quotients;
 mod recursion_fuel;
+#[path = "laws/scripts.rs"]
 mod scripts;
+#[path = "laws/theorems_and_integers.rs"]
 mod theorems_and_integers;
+#[path = "definitions/value_types.rs"]
 mod value_types;
 
 use crate::read::refuse_at;

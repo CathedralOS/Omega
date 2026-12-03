@@ -46,6 +46,7 @@ const MAX_ELABORATION_NODES: u64 = 1 << 16;
 
 mod data_subjects;
 #[cfg(test)]
+#[path = "tests/law_arithmetic.rs"]
 mod law_arithmetic;
 mod theorems;
 pub use data_subjects::{DataFieldShape, DataSubject, DataSubjectShape};
@@ -220,13 +221,19 @@ pub(crate) fn verify_bounded_certificate_with_machine_parameters(
     Ok(denoted)
 }
 
+#[path = "arithmetic/bounds.rs"]
 mod arithmetic_bounds;
+#[path = "propositions/booleans.rs"]
 mod booleans;
 mod denotation;
 mod elaboration;
+#[path = "propositions/equality.rs"]
 mod equality;
+#[path = "arithmetic/forbidden_root_chains.rs"]
 mod forbidden_root_chains;
+#[path = "propositions/logical.rs"]
 mod logical;
+#[path = "arithmetic/numerals.rs"]
 mod numerals;
 mod source_theories;
 mod vocabulary;
@@ -250,6 +257,7 @@ use vocabulary::{
 };
 
 #[cfg(test)]
+#[path = "tests/utilities.rs"]
 pub(crate) mod test_utilities;
 
 #[cfg(test)]
@@ -267,4 +275,5 @@ impl BoundedDenotation {
 }
 
 #[cfg(test)]
+#[path = "tests/tests.rs"]
 mod tests;

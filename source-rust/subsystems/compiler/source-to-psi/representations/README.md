@@ -10,7 +10,7 @@ shows which records its operations produce and what the next operation reads.
 | Program form | Producer | Next consumer |
 | --- | --- | --- |
 | [Tokens](tokens/token_stream.rs) | [Lexer](../pipeline/00_source-files-to-tokens/src/lexer.rs) | [Parser](../pipeline/01_tokens-to-syntax-trees/src/parser.rs) |
-| [Syntax trees](syntax-trees/syntax_trees.rs) | [Parser](../pipeline/01_tokens-to-syntax-trees/src/parser.rs) | [Name resolution](../pipeline/02_syntax-trees-to-symbol-resolved-trees/src/resolver.rs) |
+| [Syntax trees](syntax-trees/syntax_trees.rs) | [Parser](../pipeline/01_tokens-to-syntax-trees/src/parser.rs) | [Name resolution](../pipeline/02_syntax-trees-to-symbol-resolved-trees/resolve.rs) |
 | [Resolved source](symbol-resolved-trees/symbol_resolved_trees.rs) and its [symbol table](symbol-resolved-trees/symbol-table/symbol_table.rs) | Name resolution | [Typing](../pipeline/03_symbol-resolved-trees-to-typed-trees/src/lowerer/lowerer.rs) |
 | [Typed source](typed-trees/typed_trees.rs) | Typing | [Stage 04 preparation](../pipeline/04_typed-trees-to-prepared-typed-trees/src/preparation.rs) |
 | [Prepared typed trees](prepared-source/lib.rs) | [Stage 04](../pipeline/04_typed-trees-to-prepared-typed-trees/src/preparation.rs) runs specialization and domain preparation, retaining typing's record-pattern identities | [Stage 05 lowering](../pipeline/05_prepared-typed-trees-to-lowered-program/src/compilation/compilation.rs) |

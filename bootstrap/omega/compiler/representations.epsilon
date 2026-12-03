@@ -371,8 +371,17 @@ data OmegaTraitParentSyntax {
     argument_count: i32;
 }
 
-// Inline provider members use ordinary machine syntax under the exact
-// declaring implementation. They never enter the free machine namespace.
+// Every binding owns one member name in the parser path table. Inline bodies
+// keep their declaration identity. A selection names an existing realization.
+data OmegaImplementationBinding {
+    slot: i32;
+    realization: OmegaMemberRealization;
+}
+data OmegaMemberRealization {
+    case Inline(machine_index: i32);
+    case Selected(owner: OmegaRelativeSpan, target: OmegaRelativeSpan);
+}
+
 data OmegaImplementationSyntax {
     name: OmegaRelativeSpan;
     trait_name: OmegaRelativeSpan;
@@ -1253,8 +1262,12 @@ data OmegaParser {
     boundary_requirement_count: i32;
     in_trait: i32;
     implementations: [OmegaImplementationSyntax; 4096];
-    // Every owned machine consumes a state row. Inline implementation
-    // members form a contiguous range. A boundary root names one ordinal.
+    implementation_bindings: [OmegaImplementationBinding; 16384];
+    implementation_binding_count: i32;
+    pending_binding_owner: OmegaRelativeSpan;
+    pending_binding_slot: i32;
+    pending_binding_target: OmegaRelativeSpan;
+    // Every owned machine consumes a state row. A boundary root names one ordinal.
     owned_machines: [OmegaMachineSyntax; 4096];
     owned_machine_count: i32;
     boundary_machines: [i32; 4096];
