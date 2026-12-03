@@ -371,6 +371,7 @@ fn spec(
         | Kind::PackedBitAndNotU32x4
         | Kind::PackedBitXorU64x2
         | Kind::PackedBitXorU32x4
+        | Kind::PackedBitOrU8x16
         | Kind::PackedBitOrU32x4
         | Kind::PackedAddU32x4 => {
             let (family, op) = match kind {
@@ -462,8 +463,12 @@ fn spec(
                         source_xmm: 1,
                     },
                 ),
-                Kind::PackedBitOrU32x4 => (
-                    Family::PackedBitOrU32x4,
+                Kind::PackedBitOrU8x16 | Kind::PackedBitOrU32x4 => (
+                    if matches!(kind, Kind::PackedBitOrU8x16) {
+                        Family::PackedBitOrU8x16
+                    } else {
+                        Family::PackedBitOrU32x4
+                    },
                     Insn::BitwiseOrPacked {
                         destination_xmm: 0,
                         source_xmm: 1,
@@ -1233,6 +1238,7 @@ fn spec(
         | Kind::PackedBitAndNotU32x4Reg
         | Kind::PackedBitXorU64x2Reg
         | Kind::PackedBitXorU32x4Reg
+        | Kind::PackedBitOrU8x16Reg
         | Kind::PackedBitOrU32x4Reg
         | Kind::PackedAddU32x4Reg => {
             let family = match kind {
@@ -1255,6 +1261,7 @@ fn spec(
                 Kind::PackedBitAndNotU32x4Reg => Family::PackedBitAndNotU32x4Reg,
                 Kind::PackedBitXorU64x2Reg => Family::PackedBitXorU64x2Reg,
                 Kind::PackedBitXorU32x4Reg => Family::PackedBitXorU32x4Reg,
+                Kind::PackedBitOrU8x16Reg => Family::PackedBitOrU8x16Reg,
                 Kind::PackedBitOrU32x4Reg => Family::PackedBitOrU32x4Reg,
                 Kind::PackedAddU32x4Reg => Family::PackedAddU32x4Reg,
                 _ => Family::PackedBitAndNotI16x8Reg,
@@ -1319,7 +1326,7 @@ fn spec(
                     left_xmm: l,
                     right_xmm: r,
                 },
-                Kind::PackedBitOrU32x4Reg => Insn::Vpor {
+                Kind::PackedBitOrU8x16Reg | Kind::PackedBitOrU32x4Reg => Insn::Vpor {
                     destination_xmm: d,
                     left_xmm: l,
                     right_xmm: r,
