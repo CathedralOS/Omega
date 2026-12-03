@@ -113,10 +113,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,398,922 bytes with SHA-256
-`0cba14b4a993c5f641c7f4298c21daaa25ddad25450abfbc3c9c5e56e9684fb2`.
+The manifest materializes 1,398,857 bytes with SHA-256
+`f7d719d77c0dabe31e6a3e1dc92783da772b870e1be25ea314e9cd0ac819c14a`.
 The manifest itself is 3,249 bytes, SHA-256
-`76e694c0f7e924f07ea561647aaa5092389f4e0af5c7550263bfd5b805deeb7f`;
+`2bb16ef9b16f94fb4ddf4ce496e7cb9e04693997f849363853631c27dfef7c9a`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -303,10 +303,11 @@ negative, and wider intermediates return `Incomplete`; division never silently
 truncates. Anonymous remainder and width-dependent bitwise/shift operations
 also return `Incomplete`. Typed operations need their own checked lowering.
 
-For plain `u64` subtraction, the compiler checks both operands as `u64`
-and proves the result is nonnegative. In `capacity - used`, a declared
+For plain unsigned subtraction, the compiler checks both operands against
+the same carrier and proves the result is nonnegative. A checked ordering
+premise such as `low <= high` admits `high - low`. In `capacity - used`, a declared
 ceiling on `used` can establish the proof. In `value - count`, a floor on
-`value` can establish it. Subtracting zero preserves every bit of a `u64`.
+`value` can establish it. Subtracting zero preserves every bit of the value.
 An unsigned difference that returns is at least zero and at most its left
 operand. Calls and state transfers can use a checked ceiling on that operand.
 A Trapping subtraction still checks for underflow on Alpha.
