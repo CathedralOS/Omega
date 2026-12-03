@@ -35,11 +35,18 @@ impl<'a> Prover<'a> {
             IntegerMathTerm::Add(Box::new(right.clone()), Box::new(addend.clone()));
         let translated_conclusion =
             Proposition::IntegerMathLessOrEqual(translated_left.clone(), translated_right.clone());
-        let left_equality = self.closed(sorted_math_equal(translated_left, goal_left.clone()))?;
+        // Translation already has a proved order and a chosen addend. The kernel
+        // checks that rewriting its endpoints preserves that same order.
+        let endpoint_equality = |translated, endpoint: &IntegerMathTerm| {
+            let equality = sorted_math_equal(translated, endpoint.clone());
+            let judgment = PrimitiveJudgment::ClosedIntegerRelation;
+            decide_primitive(self.context, &equality, judgment).ok()?;
+            Some(primitive(equality, judgment))
+        };
+        let left_equality = endpoint_equality(translated_left, goal_left)?;
         let left_substituted_conclusion =
             Proposition::IntegerMathLessOrEqual(goal_left.clone(), translated_right.clone());
-        let right_equality =
-            self.closed(sorted_math_equal(translated_right, goal_right.clone()))?;
+        let right_equality = endpoint_equality(translated_right, goal_right)?;
         Some(MathematicalOrderTranslation {
             addend,
             translated_conclusion,

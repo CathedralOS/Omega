@@ -169,15 +169,31 @@ impl Prover<'_> {
         direction: Direction,
     ) -> Option<ProofNode> {
         let fact = &self.facts[index];
-        let (_, left, right) = ordering::premise_order::math_order(fact.proposition())?;
+        let lifted = match fact.proposition() {
+            scalar @ (Proposition::LessThan(..) | Proposition::LessOrEqual(..)) => {
+                Some(proof_admission::lift_fixed_integer_relation(scalar)?)
+            }
+            _ => None,
+        };
+        let order = lifted.as_ref().unwrap_or(fact.proposition());
+        let (_, left, right) = ordering::premise_order::math_order(order)?;
         let actual = match direction {
             Direction::Upper => left,
             Direction::Lower => right,
         };
-        if compare_integer_math_terms(actual, term).ok().flatten() != Some(Ordering::Equal) {
+        if actual != term
+            && compare_integer_math_terms(actual, term).ok().flatten() != Some(Ordering::Equal)
+        {
             return None;
         }
-        self.mathematical_order_image(fact.proof(&self.facts), term, direction)
+        let proof = fact.proof(&self.facts);
+        let proof = match lifted {
+            Some(order) => {
+                proof_admission::restate_integer_relation(order, proof, self.assumptions.len())
+            }
+            None => proof,
+        };
+        self.mathematical_order_image(proof, term, direction)
     }
 
     /// Express an order as an inclusive bound on the requested term. Strict
