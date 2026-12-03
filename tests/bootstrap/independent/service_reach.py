@@ -33,6 +33,15 @@ def cases():
         coordinate = units[unit][1] + rows[unit][1].rindex(token)
         return name, packet, b'\0' + struct.pack('<II', 1, coordinate)
 
+    # An imported parent denotes the exact declaration in the dependency.
+    parent_source = b'public boundary trait Device {}'
+    child_app = app_import + b'boundary trait LocalDevice: |read|::Device {}\n' + (
+        b'machine read()->u8 reaches |read|::Device {42}\n'
+        b'machine main()->u8 reaches LocalDevice {read()}')
+    yield trial('exported-boundary-parent', child_app, helper_source=parent_source)
+    yield trial('private-boundary-parent', app_import + b'boundary trait LocalDevice: |read|::Device {} machine main()->u8 {42}',
+                (0, b'|read|::Device'), helper_source=parent_source.replace(b'public ', b''))
+
     relay = b'machine relay()->u8 {|read|::read_value()}\n'
     main = b'machine main()->u8 reaches |process_authority|::StandardOutput + |process_authority|::StandardOutput {relay()}'
     app = app_import + core_import + relay + main

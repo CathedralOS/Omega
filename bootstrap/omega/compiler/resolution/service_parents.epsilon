@@ -149,13 +149,19 @@ machine OmegaScalarCompiler::check_service_parents(@mutable self, source: @[u8],
     }
     machine lookup(index: i32, name: OmegaRelativeSpan, target: i32) {
         transition target >= 0 {
-            true -> marker(index, name, target)
+            true -> visible(index, name, target)
             _ -> absent(name.start)
         }
     }
     machine absent(coordinate: i32) {
         // An ordinary trait parent needs conformance checking before admission.
         transition self.parser.ordinary_trait_count > 0 { true -> unsupported(coordinate) _ -> rejected(coordinate) }
+    }
+    machine visible(index: i32, name: OmegaRelativeSpan, target: i32) {
+        transition (row.is_public == 0) || (self.declaration_public(OmegaDeclarationKind::Service, target) == 1) {
+            true -> marker(index, name, target)
+            _ -> rejected(name.start)
+        }
     }
     machine marker(index: i32, name: OmegaRelativeSpan, target: i32) {
         transition self.construction.active {
