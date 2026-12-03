@@ -201,6 +201,44 @@ fn tagged_layouts_refuse_invalid_placements_and_unproved_payload_access() {
 }
 
 #[test]
+fn tagged_raw_views_require_every_case_to_initialize_the_observed_bytes() {
+    let (policy, _) = TAGGED_READING
+        .split_once("machine observed_degrees")
+        .unwrap();
+    let policy = policy.replace(
+        "#9 case DeviceError(#1 code: u8);",
+        "#9 case DeviceError(#1 code: u8, #2 detail: u8);",
+    ).replace(
+        "|layout|::LayoutPlan { entries: entries, entry_count: 4, size_fixed: 2",
+        "entries[4] = |layout|::FieldEntry { key: schema.cases[1].payload_fields[1].key, representation: |layout|::FieldPlan::At { offset: 2 } };
+        |layout|::LayoutPlan { entries: entries, entry_count: 5, size_fixed: 3",
+    );
+    let program = format!(
+        "{policy}
+public machine main() crashes? Trap {{
+            let value: |layout|::LayoutStorage<Reading, ReadingLayout> = Reading::Temperature {{ degrees: -1i8 }};
+            transition size_of::<|layout|::LayoutStorage<Reading, ReadingLayout>>() == 3u64 {{
+                true -> done(), false -> bad()
+            }}
+            machine done() {{}}
+            machine bad() crashes Trap {{ crash Trap; }}
+        }}"
+    );
+    let (checked, report) = check_tagged_reading(&program);
+    assert!(checked.status.success(), "{report}");
+    // DeviceError writes detail to byte two. Temperature has no field there.
+    let with_view = program.replace(
+        "transition size_of",
+        "let bytes: @[u8; 3] = @value as @[u8; 3];
+            transition bytes[2] == 0u8 && size_of",
+    );
+    assert_tagged_reading_refused(
+        &with_view,
+        "shared storage view contains bytes not initialized in every case",
+    );
+}
+
+#[test]
 fn tagged_storage_requires_the_constructor_of_its_exact_semantic_application() {
     let wrong_declaration = TAGGED_READING.replace("public data Reading", "data OtherReading [copy] { #9 case DeviceError(#1 code: u8); #3 case Temperature(#1 degrees: i8); }\npublic data Reading")
         .replace("= Reading::Temperature {", "= OtherReading::Temperature {");
