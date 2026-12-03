@@ -19,6 +19,11 @@ public ReadingLayout satisfies |layout|::FixedLayout<Reading> {
 
 machine observed_degrees(value: @i8) -> i8 { $value }
 
+public machine returned_error() -> |layout|::LayoutStorage<Reading, ReadingLayout> {
+    let value: |layout|::LayoutStorage<Reading, ReadingLayout> = Reading::DeviceError { code: 255u8 };
+    value
+}
+
 machine temperature_matches(reading: @|layout|::LayoutStorage<Reading, ReadingLayout>) -> bool {
     match $reading {
         Reading::Temperature { degrees } -> degrees == -1i8 && observed_degrees(@reading.degrees) == -1i8,
@@ -39,7 +44,7 @@ public machine main() crashes? Trap {
     let temperature: |layout|::LayoutStorage<Reading, ReadingLayout> = Reading::Temperature { degrees: -1i8 };
     let mutable error: |layout|::LayoutStorage<Reading, ReadingLayout> = Reading::Temperature { degrees: -1i8 };
     let was_temperature: bool = temperature_matches(@error);
-    error = Reading::DeviceError { code: 255u8 };
+    error = returned_error();
     let temperature_bytes: @[u8; 2] = @temperature as @[u8; 2];
     let error_bytes: @[u8; 2] = @error as @[u8; 2];
     let temperature_tag: @u8 = hold::<u8>(@temperature_bytes[0]);

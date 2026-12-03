@@ -101,7 +101,8 @@ fn tagged_storage_preserves_cases_and_overlapping_payloads_in_saved_psi() {
     );
     assert!(emitted.status.success(), "{emitted:?}");
     let bytes = std::fs::read(&file).unwrap();
-    let saved = terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes).unwrap();
+    let saved =
+        std::sync::Arc::new(terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes).unwrap());
     let module = saved.semantic_module();
     let mut layouts = module
         .layouts
@@ -148,11 +149,106 @@ fn tagged_storage_preserves_cases_and_overlapping_payloads_in_saved_psi() {
     assert_eq!(geometry.case_for_tag(42), Some(0));
     assert_eq!(geometry.case_for_tag(0), None);
 
+    assert_returned_error(saved.clone(), error, temperature);
     let ran = project::omega(consumer.path(), &["run", "--target", target, "reading.psi"]);
     let stderr = String::from_utf8_lossy(&ran.stderr);
     assert!(
         ran.status.success() && stderr.lines().any(|line| line == "Psi exit 0"),
         "{ran:?}"
+    );
+}
+
+fn assert_returned_error(
+    saved: std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>,
+    error: &terminal_psi::TargetSumCase,
+    temperature: &terminal_psi::TargetSumCase,
+) {
+    use semantic_vocabulary::{CanonicalStructuralPathSegment as Segment, IntegerValue};
+    use terminal_interpreter::{
+        TerminalExecutionResult, TerminalExecutionStatus, TerminalObservationRoot::Result,
+        TerminalScalarValue, TerminalStorageContents as Contents,
+        TerminalStorageObservationValue::Storage,
+    };
+
+    let module = saved.semantic_module();
+    let entry = module
+        .machines
+        .iter()
+        .find(|machine| {
+            machine
+                .declaration
+                .as_ref()
+                .and_then(|declaration| module.identities.text(declaration.machine.identity()))
+                .is_some_and(|name| name.contains("returned_error"))
+        })
+        .expect("emitted returned_error machine")
+        .id;
+    let host = psi_authorization::HostProducerTrust::accept("tagged result test");
+    let authorized = psi_authorization::authorize_terminal_artifact(saved, Some(&host)).unwrap();
+    let program = terminal_interpreter::TerminalProgram::admit(&authorized);
+    let target = target::TargetProfile::host();
+    let artifact = authorized.artifact().view();
+    let machines = psi_target_layouts::terminal_target_context(artifact, target.target_name());
+    let layouts = psi_target_layouts::admit_target_layouts(
+        artifact,
+        &machines,
+        &target.layout_target_facts().unwrap(),
+    )
+    .unwrap();
+    let installation = program
+        .admit_runtime_supplies(terminal_interpreter::TerminalRuntimeSupplyRequest {
+            entry: Some(terminal_psi::TargetMachineCallable::Machine(entry)),
+            target_machines: Some(&machines),
+            target_layouts: Some(&layouts),
+            native_code_layouts: None,
+            x86_flags: None,
+            memory_ordering: None,
+            installation: None,
+            host_imports: &[],
+            external_completions: &[],
+        })
+        .unwrap();
+    let mut instance = program
+        .instantiate(terminal_interpreter::TerminalInstantiation {
+            installation: Some(&installation),
+            ..Default::default()
+        })
+        .unwrap();
+    let status = instance
+        .invoke(&mut terminal_work::WorkMeter::with_budget(100_000))
+        .unwrap();
+    assert!(
+        matches!(
+            status,
+            TerminalExecutionStatus::Complete(TerminalExecutionResult::ScalarCase(_))
+        ),
+        "{status:?}"
+    );
+    assert_eq!(
+        instance.observe_storage(Result, &[]).unwrap(),
+        Storage(Contents::Case(error.record_case))
+    );
+    let payload = |case: &terminal_psi::TargetSumCase| {
+        [
+            Segment::Case(case.record_case),
+            Segment::Field(case.fields[0].record_field),
+        ]
+    };
+    assert!(matches!(
+        instance.observe_storage(Result, &payload(error)).unwrap(),
+        Storage(Contents::Scalar {
+            value: TerminalScalarValue::Integer {
+                value: IntegerValue::Unsigned(255),
+                ..
+            },
+            ..
+        })
+    ));
+    assert_eq!(
+        instance
+            .observe_storage(Result, &payload(temperature))
+            .unwrap_err(),
+        terminal_interpreter::TerminalStorageObservationError::UnknownPath
     );
 }
 
