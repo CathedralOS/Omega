@@ -133,6 +133,30 @@ fn a_ranked_prefix_bounds_a_variable_cell_of_a_fixed_array() {
     );
 }
 
+/// A ranked call in a requirement must retain its value at a symbolic
+/// argument. Calling the consumer still owes that requirement.
+#[test]
+fn a_ranked_requirement_keeps_its_symbolic_argument() {
+    let program = |caller: &str| {
+        format!(
+            "machine positive(n: u64) -> bool terminates by n {{
+             transition n > 1 {{ true -> positive(n - 1), false -> (n == 1) }}
+         }}
+         machine needs(n: u64) requires positive(n) {{}}
+         {caller}"
+        )
+    };
+    accepted(&program(
+        "machine forward(n: u64) requires positive(n) { needs(n); }",
+    ));
+    accepted(&program("machine good() { needs(3); }"));
+    let zero = rejected(&program("machine bad() { needs(0); }"));
+    assert!(
+        unproved(&zero) && zero.contains("CallRequirement"),
+        "{zero}"
+    );
+}
+
 /// Recursive descent retains a variable selector into the shared slice.
 #[test]
 fn a_ranked_slice_call_retains_the_selected_cells_bound() {
