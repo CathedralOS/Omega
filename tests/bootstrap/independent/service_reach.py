@@ -218,6 +218,12 @@ def provider_cases():
     yield trial('mixed-duplicate-binding', wrapper=provider.replace(b'    machine exit_process',
                 binding + b'\n    machine exit_process'), outcome=(1, 4, b'NativeProcessExit satisfies'))
     yield trial('unselected-provider')
+    yield trial('generic-inline-provider', wrapper=provider.replace(
+        b'machine exit_process(', b'machine exit_process<const Count: u64>('),
+        outcome=(2, 4, b'Count'))
+    yield trial('duplicate-inline-binder', wrapper=provider.replace(
+        b'machine exit_process(', b'machine exit_process<const Count: u64, const Count: u64>('),
+        outcome=(1, 4, b'Count'))
     yield trial('forwarded-name', wrapper=provider.replace(b'return_code', b'status'))
     body = b'{|process_exit|::ProcessExit::exit_process(253);}'
     yield trial('provider-does-not-install', marker.replace(b'{42}', body), (2, 1, b'boundary trait ProcessExit'))

@@ -10545,7 +10545,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         }
     }
     machine machine_static_list() {
-        transition (self.in_trait == 0) && (self.in_implementation == 0) && (self.machine_is_boundary == 0) {
+        transition (self.in_trait == 0) && (self.machine_is_boundary == 0) {
             true -> first_machine_static_list()
             _ -> incomplete_root()
         }

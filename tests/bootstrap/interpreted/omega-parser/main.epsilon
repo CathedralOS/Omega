@@ -119,6 +119,7 @@ machine Main::main(@mutable self) {
         "public boundary trait Service { machine stop(code:i32)->Never reaches Service crashes? Abort terminates; machine stop()->u8; } boundary trait Other {} machine entry()->u8{42}"
     );
     self.check_trait_static_parameters("public trait Calling<const Policy: CallingPolicy, const Limit: u64> { machine apply(x: u8); } trait Empty {} trait Separate<const Policy: Other> {}");
+    self.check_member_binders("public Printer satisfies Device { machine send<const Count:u64>(bytes:@[u8;Count])->u8 {42} machine next<T>(x:T)->u8 {7} } machine plain()->u8 {42}");
     self.check_machine_static_parameters("machine route<const Raw: Backend, const Limit: u64>(count:u32)->u32 {count machine nested<const Raw: Other>(bytes:@[u8])->u8 terminates by bytes -> Slice::Length {42}} machine plain()->u8 {42}");
     self.parser.parse_view("machine bad<const P: u8, const P: u8>() {}");
     self.check_syntax_refused(31, 32);
@@ -2377,6 +2378,34 @@ machine Main::check_transition_block(@mutable self, source: @[u8]) {
         assert arm.result_expression == -1;
         assert self.parser.transition_statements[1].subject == arm.subject;
         self.check_span(source, arm.target, "{let item:u8=42; item}");
+    }
+    machine fail() { assert false; }
+}
+
+machine Main::check_member_binders(@mutable self, source: @[u8]) {
+    self.parser.parse_view(source);
+    self.check_complete();
+    assert self.parser.implementation_count == 1;
+    assert self.parser.owned_machine_count == 2;
+    assert self.parser.machine_count == 1;
+    let implementation: OmegaImplementationSyntax = self.parser.implementations[0];
+    assert implementation.member_count == 2;
+    self.check_bound_member(source, implementation.first_member, "send", "Count");
+    self.check_bound_member(source, implementation.first_member + 1, "next", "T");
+    assert self.parser.machine_states[self.parser.machine_items[0].first_state].static_parameter_count == 0;
+}
+
+machine Main::check_bound_member(@mutable self, source: @[u8], slot: i32, name: @[u8], binder: @[u8]) {
+    let binding: OmegaImplementationBinding = self.parser.implementation_bindings[slot];
+    self.check_span(source, self.parser.members[binding.slot], name);
+    transition binding.realization {
+        OmegaMemberRealization::Inline{member} -> header(self.parser.owned_machines[member])
+        _ -> fail()
+    }
+    machine header(item: OmegaMachineSyntax) {
+        let state: OmegaMachineStateSyntax = self.parser.machine_states[item.first_state];
+        assert state.static_parameter_count == 1;
+        self.check_span(source, self.parser.static_parameters[state.first_static_parameter].name, binder);
     }
     machine fail() { assert false; }
 }
