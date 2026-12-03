@@ -113,10 +113,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,411,919 bytes with SHA-256
-`b94856694702bb16b73c934f8ff1086beffa2435730b9899bdafb11080c973b0`.
+The manifest materializes 1,412,167 bytes with SHA-256
+`39f2ac7e85e658c1f700e2192b236ed45b6e36c07f1444cbe30b9a266d7468d3`.
 The manifest itself is 3,249 bytes, SHA-256
-`f575766c237be8e3466c81536c6d9de2fe8e6a4fac8d70e045e174498a2c0887`;
+`10af340cb8786cce11a6e90cf30b50adf09542eed2731ccbc509c678cbc5526f`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -275,7 +275,7 @@ A signature census runs before bodies resolve calls or transfers. Unsupported
 overload families refuse; identical admitted signatures reject as duplicates
 regardless of binder spelling. Every body and arm is checked, including those
 unreachable from the selected entry. Machine clauses beyond the requirements
-and the crash and blocking ceilings described below, receivers,
+and the crash and blocking ceilings described below,
 other runtime carriers/policies, arithmetic beyond the checked unsigned families below,
 and other dynamic subjects remain explicit coverage boundaries. Nested declarations use canonical `machine`; the retired `state`
 alias is no longer accepted. The spelling `state` remains an ordinary identifier.
@@ -805,16 +805,19 @@ The parser rejects the retired subject binder and brace body. The compiler
 reports incomplete at the domain keyword until it checks the carrier and its
 proof obligations.
 
-An ordinary `trait` retains its ordered typed static parameters. For example,
-`trait Calling<const Policy: CallingPolicy> {}` preserves the parameter name
-and declared type. The parser rejects repeated parameter names and the retired
-`Policy satisfies CallingPolicy` binder. The compiler still reports incomplete
-for an ordinary trait until it can check and publish its contract.
+Ordinary traits, free machines, and nested machine states retain their ordered
+typed static parameters. For example, `posix_console_read_byte<const Raw:
+PosixConsoleRawOperations>()` in `source/library/system/console.omg` owns a
+parameter named `Raw` with that declared type. Nested states and sibling
+declarations own separate parameter ranges and may reuse a name. A duplicate
+within a list and the retired `Policy satisfies CallingPolicy` binder are syntax
+errors. Executable construction reports incomplete at a machine's first
+static binder until it can check and instantiate its arguments.
 [Typed static parameters](../../../wiki/spec/language/generics.md#typed-static-parameters)
-govern the source spelling. The installed `std/calling.omg` still uses the
-retired binder. Its migration belongs to `TYPED-STATIC-PARAMETERS` in
-[TASKS.md](../../../TASKS.md), alongside the product compiler's checks on callers
-such as `Calling<LinuxX86_64CallingPolicy>`.
+
+A nested state's `terminates by` clause retains its subject and view through the
+same parser as a top-level machine. Executable construction reports incomplete
+at a nested ranking witness until the checker can verify the decrease.
 
 An ordinary `trait` retains each bodyless machine signature in
 its declaring trait's range. `ConsoleByteOperations` and
@@ -899,17 +902,16 @@ eventual-terminal guarantee. Tuple or non-path subjects, an omitted or
 argumented view, ranking ranges, the bare guarantee on ordinary machines,
 generic satisfies arguments, aliases, other external binding cases, and empty or
 installation-bound reach rows remain incomplete. The parameter list
-retains canonical optional `const` and leading
-`mutable`, consuming or borrowed `self`, and shared/mutable/write-only
+retains optional `const`, leading `mutable`, and shared/mutable/write-only
 binding-reference forms. Omega writes these as `@T`, `@mutable T` and
 `@write T`. Borrow expressions use the same `@` marker. Binary `&`
 computes bitwise AND.
-Non-receiver parameters retain `name: Type`. Non-receiver parameter types, data
+Machine parameters retain `name: Type`. The parser rejects the retired `self` receiver. Parameter types, data
 fields, case-payload fields, and immediate machine return types share one engine
 for bare named/Self/Unit, outer references, unqualified domains, inclusive
 literal ranges, and nested fixed arrays and slices. References may retain an
-exact explicit lifetime, and general `Self` uses the same `SelfType` base as
-receivers. Every parameter row records its canonical const/mutable/self flags;
+exact explicit lifetime. The type `Self` retains its own syntax node. Every
+parameter row records its const and mutability flags;
 the owning implicit or explicit state owns the optional return node.
 
 The retained nonempty-body slices include ordinary semicolon-terminated call
