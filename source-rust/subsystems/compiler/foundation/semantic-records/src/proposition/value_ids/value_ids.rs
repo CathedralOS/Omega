@@ -112,6 +112,15 @@ impl ScalarTerm {
     }
 }
 
+const INLINE_WALK_DEPTH: u8 = 32;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WalkOutcome {
+    Continue,
+    Stopped,
+    Exhausted,
+}
+
 fn walk(
     start: Pending<'_>,
     mut visit: impl FnMut(ValueId) -> bool,
@@ -120,6 +129,329 @@ fn walk(
     mut math: impl FnMut(&IntegerMathTerm) -> bool,
 ) -> (bool, bool) {
     let mut complete = true;
+    let outcome = match start {
+        Pending::Proposition(proposition) => walk_prop_bounded(
+            proposition,
+            INLINE_WALK_DEPTH,
+            &mut complete,
+            &mut visit,
+            &mut step,
+            &mut scalar,
+            &mut math,
+        ),
+        Pending::Scalar(term) => walk_scalar_bounded(
+            term,
+            INLINE_WALK_DEPTH,
+            &mut complete,
+            &mut visit,
+            &mut step,
+            &mut scalar,
+            &mut math,
+        ),
+        Pending::IntegerMath(term) => walk_math_bounded(
+            term,
+            INLINE_WALK_DEPTH,
+            &mut complete,
+            &mut visit,
+            &mut step,
+            &mut scalar,
+            &mut math,
+        ),
+        Pending::Propositions(_) => walk_iterative(
+            start,
+            &mut complete,
+            &mut visit,
+            &mut step,
+            &mut scalar,
+            &mut math,
+        ),
+    };
+    match outcome {
+        WalkOutcome::Continue => (false, complete),
+        WalkOutcome::Stopped => (true, complete),
+        WalkOutcome::Exhausted => (false, false),
+    }
+}
+
+fn walk_prop_bounded(
+    proposition: &Proposition,
+    depth: u8,
+    complete: &mut bool,
+    visit: &mut impl FnMut(ValueId) -> bool,
+    step: &mut impl FnMut() -> bool,
+    scalar: &mut impl FnMut(&ScalarTerm) -> bool,
+    math: &mut impl FnMut(&IntegerMathTerm) -> bool,
+) -> WalkOutcome {
+    if depth == 0 {
+        return walk_iterative(
+            Pending::Proposition(proposition),
+            complete,
+            visit,
+            step,
+            scalar,
+            math,
+        );
+    }
+    if !step() {
+        return WalkOutcome::Exhausted;
+    }
+    let next_depth = depth - 1;
+    match proposition {
+        Proposition::Truth | Proposition::Falsehood => WalkOutcome::Continue,
+        Proposition::Atom(_)
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::ContentConservation(_) => {
+            *complete = false;
+            WalkOutcome::Continue
+        }
+        Proposition::DeclarationIdentity(clause) => {
+            for value in &clause.values {
+                if matches!(
+                    value.operand,
+                    crate::ClauseOperand::Input(_) | crate::ClauseOperand::Formal(_)
+                ) {
+                    *complete = false;
+                }
+            }
+            for value in &clause.values {
+                if let crate::ClauseOperand::Scalar(source) = &value.operand {
+                    let outcome = walk_scalar_bounded(
+                        source, next_depth, complete, visit, step, scalar, math,
+                    );
+                    if outcome != WalkOutcome::Continue {
+                        return outcome;
+                    }
+                }
+            }
+            for source in clause.float_sources() {
+                let outcome =
+                    walk_scalar_bounded(source, next_depth, complete, visit, step, scalar, math);
+                if outcome != WalkOutcome::Continue {
+                    return outcome;
+                }
+            }
+            WalkOutcome::Continue
+        }
+        Proposition::IsMere(inner)
+        | Proposition::Squash(inner)
+        | Proposition::Boxed(inner)
+        | Proposition::Universal { body: inner, .. } => {
+            walk_prop_bounded(inner, next_depth, complete, visit, step, scalar, math)
+        }
+        Proposition::FloatIntegerConversion(clause) => {
+            let outcome = walk_scalar_bounded(
+                &clause.source,
+                next_depth,
+                complete,
+                visit,
+                step,
+                scalar,
+                math,
+            );
+            if outcome != WalkOutcome::Continue {
+                return outcome;
+            }
+            walk_scalar_bounded(
+                &clause.result,
+                next_depth,
+                complete,
+                visit,
+                step,
+                scalar,
+                math,
+            )
+        }
+        Proposition::IeeeFloatIntegerExact { source, .. }
+        | Proposition::IntegerIeeeFloatExact { source, .. } => {
+            walk_scalar_bounded(source, next_depth, complete, visit, step, scalar, math)
+        }
+        crate::scalar_comparison_operands!(left, right)
+        | Proposition::PortWritten {
+            port: left,
+            byte: right,
+        }
+        | Proposition::ModelSpecificWritten {
+            index: left,
+            value: right,
+        } => {
+            let outcome =
+                walk_scalar_bounded(left, next_depth, complete, visit, step, scalar, math);
+            if outcome != WalkOutcome::Continue {
+                return outcome;
+            }
+            walk_scalar_bounded(right, next_depth, complete, visit, step, scalar, math)
+        }
+        crate::integer_math_comparison_operands!(left, right) => {
+            let outcome = walk_math_bounded(left, next_depth, complete, visit, step, scalar, math);
+            if outcome != WalkOutcome::Continue {
+                return outcome;
+            }
+            walk_math_bounded(right, next_depth, complete, visit, step, scalar, math)
+        }
+        Proposition::Conjunction(parts) | Proposition::Disjunction(parts) => {
+            for part in parts {
+                let outcome =
+                    walk_prop_bounded(part, next_depth, complete, visit, step, scalar, math);
+                if outcome != WalkOutcome::Continue {
+                    return outcome;
+                }
+            }
+            WalkOutcome::Continue
+        }
+        Proposition::Implication {
+            premise,
+            conclusion,
+        } => {
+            let outcome =
+                walk_prop_bounded(premise, next_depth, complete, visit, step, scalar, math);
+            if outcome != WalkOutcome::Continue {
+                return outcome;
+            }
+            walk_prop_bounded(conclusion, next_depth, complete, visit, step, scalar, math)
+        }
+    }
+}
+
+fn walk_math_bounded(
+    term: &IntegerMathTerm,
+    depth: u8,
+    complete: &mut bool,
+    visit: &mut impl FnMut(ValueId) -> bool,
+    step: &mut impl FnMut() -> bool,
+    scalar: &mut impl FnMut(&ScalarTerm) -> bool,
+    math: &mut impl FnMut(&IntegerMathTerm) -> bool,
+) -> WalkOutcome {
+    if depth == 0 {
+        return walk_iterative(
+            Pending::IntegerMath(term),
+            complete,
+            visit,
+            step,
+            scalar,
+            math,
+        );
+    }
+    if !step() {
+        return WalkOutcome::Exhausted;
+    }
+    if math(term) {
+        return WalkOutcome::Stopped;
+    }
+    let next_depth = depth - 1;
+    match term {
+        IntegerMathTerm::Embed(inner) => {
+            walk_scalar_bounded(inner, next_depth, complete, visit, step, scalar, math)
+        }
+        IntegerMathTerm::IntegerLiteral(_) => WalkOutcome::Continue,
+        IntegerMathTerm::MathValue { value, source_type } => {
+            if scalar(&ScalarTerm::value(
+                *value,
+                crate::ScalarType::Integer(*source_type),
+            )) || visit(*value)
+            {
+                return WalkOutcome::Stopped;
+            }
+            WalkOutcome::Continue
+        }
+        IntegerMathTerm::Add(left, right)
+        | IntegerMathTerm::Subtract(left, right)
+        | IntegerMathTerm::Multiply(left, right)
+        | IntegerMathTerm::Quotient(left, right)
+        | IntegerMathTerm::Remainder(left, right)
+        | IntegerMathTerm::ShiftLeft {
+            value: left,
+            count: right,
+        } => {
+            let outcome = walk_math_bounded(left, next_depth, complete, visit, step, scalar, math);
+            if outcome != WalkOutcome::Continue {
+                return outcome;
+            }
+            walk_math_bounded(right, next_depth, complete, visit, step, scalar, math)
+        }
+    }
+}
+
+fn walk_scalar_bounded(
+    term: &ScalarTerm,
+    depth: u8,
+    complete: &mut bool,
+    visit: &mut impl FnMut(ValueId) -> bool,
+    step: &mut impl FnMut() -> bool,
+    scalar: &mut impl FnMut(&ScalarTerm) -> bool,
+    math: &mut impl FnMut(&IntegerMathTerm) -> bool,
+) -> WalkOutcome {
+    if depth == 0 {
+        return walk_iterative(Pending::Scalar(term), complete, visit, step, scalar, math);
+    }
+    if !step() {
+        return WalkOutcome::Exhausted;
+    }
+    if scalar(term) {
+        return WalkOutcome::Stopped;
+    }
+    let next_depth = depth - 1;
+    match term {
+        ScalarTerm::Value { id, .. } => {
+            if visit(*id) {
+                return WalkOutcome::Stopped;
+            }
+            WalkOutcome::Continue
+        }
+        ScalarTerm::StructuralRead { path, .. } => {
+            *complete = false;
+            for segment in path {
+                if let crate::ScalarReadProjection::Index(index) = segment {
+                    let outcome =
+                        walk_scalar_bounded(index, next_depth, complete, visit, step, scalar, math);
+                    if outcome != WalkOutcome::Continue {
+                        return outcome;
+                    }
+                }
+            }
+            WalkOutcome::Continue
+        }
+        crate::scalar_term_predicate_quint_pattern!(..) => {
+            *complete = false;
+            WalkOutcome::Continue
+        }
+        ScalarTerm::Boolean(_)
+        | crate::scalar_integer_literal!()
+        | ScalarTerm::IeeeFloatLiteral(_)
+        | ScalarTerm::Application { .. } => WalkOutcome::Continue,
+        ScalarTerm::DeclarationApplication { arguments, .. } => {
+            for arg in arguments {
+                let outcome =
+                    walk_scalar_bounded(arg, next_depth, complete, visit, step, scalar, math);
+                if outcome != WalkOutcome::Continue {
+                    return outcome;
+                }
+            }
+            WalkOutcome::Continue
+        }
+        crate::scalar_term_unary_operand!(operand) => {
+            walk_scalar_bounded(operand, next_depth, complete, visit, step, scalar, math)
+        }
+        crate::scalar_term_binary_operands!(left, right) => {
+            let outcome =
+                walk_scalar_bounded(left, next_depth, complete, visit, step, scalar, math);
+            if outcome != WalkOutcome::Continue {
+                return outcome;
+            }
+            walk_scalar_bounded(right, next_depth, complete, visit, step, scalar, math)
+        }
+    }
+}
+
+#[cold]
+fn walk_iterative(
+    start: Pending<'_>,
+    complete: &mut bool,
+    visit: &mut impl FnMut(ValueId) -> bool,
+    step: &mut impl FnMut() -> bool,
+    scalar: &mut impl FnMut(&ScalarTerm) -> bool,
+    math: &mut impl FnMut(&IntegerMathTerm) -> bool,
+) -> WalkOutcome {
     let mut pending = vec![start];
     // One operand buffer serves the whole walk; the stack pops the
     // operands in declaration order.
@@ -127,7 +459,7 @@ fn walk(
     let mut math_operands = Vec::new();
     while let Some(node) = pending.pop() {
         if !matches!(node, Pending::Propositions(_)) && !step() {
-            return (false, false);
+            return WalkOutcome::Exhausted;
         }
         match node {
             Pending::Propositions(mut parts) => {
@@ -141,7 +473,7 @@ fn walk(
                 Proposition::Atom(_)
                 | Proposition::IeeeFloatComparison { .. }
                 | Proposition::StructuralCaseMembership { .. }
-                | Proposition::ContentConservation(_) => complete = false,
+                | Proposition::ContentConservation(_) => *complete = false,
                 Proposition::DeclarationIdentity(clause) => {
                     for source in clause.float_sources().rev() {
                         pending.push(Pending::Scalar(source));
@@ -152,7 +484,7 @@ fn walk(
                                 pending.push(Pending::Scalar(source))
                             }
                             crate::ClauseOperand::Input(_) | crate::ClauseOperand::Formal(_) => {
-                                complete = false
+                                *complete = false
                             }
                             crate::ClauseOperand::Application { .. }
                             | crate::ClauseOperand::MathematicalApplication { .. }
@@ -201,7 +533,7 @@ fn walk(
             },
             Pending::IntegerMath(term) => {
                 if math(term) {
-                    return (true, complete);
+                    return WalkOutcome::Stopped;
                 }
                 match term {
                     IntegerMathTerm::Embed(term) => pending.push(Pending::Scalar(term)),
@@ -212,7 +544,7 @@ fn walk(
                             crate::ScalarType::Integer(*source_type),
                         )) || visit(*value)
                         {
-                            return (true, complete);
+                            return WalkOutcome::Stopped;
                         }
                     }
                     term => {
@@ -223,20 +555,20 @@ fn walk(
             }
             Pending::Scalar(term) => {
                 if scalar(term) {
-                    return (true, complete);
+                    return WalkOutcome::Stopped;
                 }
                 match term {
                     ScalarTerm::Value { id, .. } => {
                         if visit(*id) {
-                            return (true, complete);
+                            return WalkOutcome::Stopped;
                         }
                     }
                     ScalarTerm::StructuralRead { .. } => {
-                        complete = false;
+                        *complete = false;
                         term.append_operands(&mut scalar_operands);
                         pending.extend(scalar_operands.drain(..).rev().map(Pending::Scalar));
                     }
-                    crate::scalar_term_predicate_quint_pattern!(..) => complete = false,
+                    crate::scalar_term_predicate_quint_pattern!(..) => *complete = false,
                     ScalarTerm::Boolean(_)
                     | crate::scalar_integer_literal!()
                     | ScalarTerm::IeeeFloatLiteral(_) => {}
@@ -248,7 +580,7 @@ fn walk(
             }
         }
     }
-    (false, complete)
+    WalkOutcome::Continue
 }
 
 #[cfg(test)]
