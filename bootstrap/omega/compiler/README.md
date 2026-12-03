@@ -125,10 +125,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,493,831 bytes with SHA-256
-`3bd6d8f37a72aa0f965d336434ee4f5c103dcddd7faa7e3ac8b0f7791db6079b`.
+The manifest materializes 1,500,541 bytes with SHA-256
+`a345e868a0df74aca4fca547ac0a5601c6b2bc46c376c1351eb77bd66119841d`.
 The manifest itself is 3,249 bytes, SHA-256
-`201f37ac67e6fed4287e1d5e8d588b237b2cd33173210ba96974a280069968a4`;
+`40428d64bdfdb8850db5d7c848f1d15035aae43050450291ac01de96d04def9f`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -157,9 +157,11 @@ The compiler parses a source set once and retains its syntax for resolution,
 checking, and Alpha emission. If a multi-file set fills a syntax arena, it
 retries with file-local arenas and a shared declaration directory. A single
 file retains its original resource diagnostic. Free machines may take or return by-value scalars, records or sums,
-and may contain nested states. Machines with scalar inputs can return shared slices
-backed by quoted image bytes. Each reachable return path must supply storage
-that survives the call. A machine without a result completes with Unit.
+and may contain nested states. A [returned shared slice](../../../tests/bootstrap/independent/returned_views.py)
+can borrow quoted image bytes or the signature’s single shared reference input.
+The call keeps the actual input borrowed while its result is in use. Terminal
+calls retain the caller’s frame when a result argument borrows its local
+storage. A machine without a result completes with Unit.
 The declaration directory retains names, visibility, owner files and disjoint
 ranges for data declarations, fields, sum cases, payloads, machines, states
 and parameters. Up to 16,384 state labels can span a construction request.

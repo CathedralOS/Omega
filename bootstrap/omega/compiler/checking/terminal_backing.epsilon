@@ -26,8 +26,21 @@ machine OmegaScalarCompiler::terminal_argument_backing(
     }
     machine computed(offset: i32, retain: i32, expression: i32) {
         transition (omega_slice_element(self.parameter_types[parameters + offset]) > 0) &&
-            (self.image_backed_view(expression) == 1) {
+            (self.view_backed_by(expression, OmegaViewOrigin::AnyIncoming) == 1) {
             true -> next(offset + 1, retain)
+            _ -> computed_frame(offset, expression)
+        }
+    }
+    machine computed_frame(offset: i32, expression: i32) {
+        transition omega_slice_element(self.parameter_types[parameters + offset]) > 0 {
+            true -> local_view(offset, expression)
+            _ -> return -1
+        }
+    }
+    machine local_view(offset: i32, expression: i32) {
+        transition self.value_kinds[expression] {
+            OmegaCheckedValueKind::Call -> next(offset + 1, 1)
+            OmegaCheckedValueKind::MatchExpr -> next(offset + 1, 1)
             _ -> return -1
         }
     }

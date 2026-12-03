@@ -1,33 +1,68 @@
-// Without a reference input an elided result lifetime is caller-chosen.
-// Admit scalar inputs here. A reference or aggregate needs its own checked
-// result-to-input correspondence before it can enter this profile.
-machine OmegaScalarCompiler::image_result_signature(@mutable self, source: @[u8], state: i32) -> i32 {
-    transition true { true -> parameter(0) }
-    machine parameter(offset: i32) {
+// The signature identifies the input argument whose backing a result may use.
+// A transfer checks the instantiated backing separately from its frame choice.
+data OmegaReturnedViewSource {
+    case Image;
+    case Input(offset: i32);
+}
+
+data OmegaViewOrigin {
+    case Image;
+    case Input(slot: i32);
+    case AnyIncoming;
+}
+
+// An elided slice result can use one unambiguous incoming shared reference.
+// With scalar inputs alone its backing must outlive every invocation. Owned
+// aggregates and multiple incoming reference leaves need further correspondence.
+machine OmegaScalarCompiler::view_input_offset(@mutable self, source: @[u8], state: i32) -> i32 {
+    transition true { true -> parameter(0, -1) }
+    machine parameter(offset: i32, selected: i32) {
         transition offset < self.state_parameter_count(state) {
-            true -> scalar(offset, self.parameter_type(source, self.state_first_parameter(state) + offset))
-            _ -> return 1
+            true -> classify(offset, selected, self.parameter_type(source, self.state_first_parameter(state) + offset))
+            _ -> return selected
         }
     }
-    machine scalar(offset: i32, kind: i32) {
+    machine classify(offset: i32, selected: i32, kind: i32) {
         transition (kind > 0) && (kind < 100000) {
-            true -> parameter(offset + 1)
-            _ -> return 0
+            true -> parameter(offset + 1, selected)
+            _ -> reference(offset, selected, kind)
+        }
+    }
+    machine reference(offset: i32, selected: i32, kind: i32) {
+        transition (selected < 0) && (kind / 100000 == 4) &&
+            ((omega_slice_element(kind) > 0) || (omega_reference_target(kind) > 0)) {
+            true -> parameter(offset + 1, offset)
+            _ -> return -2
         }
     }
 }
 
-// Every normal exit checks the backing after establishing the expression
-// type. A call inherits the callee's checked result promise. A match must
-// establish the promise on each possible value path.
+machine OmegaScalarCompiler::view_uses_argument(@mutable self, target: i32, argument: i32) -> i32 {
+    transition self.result_view_sources[target] {
+        OmegaReturnedViewSource::Input{offset} -> return offset == argument
+        OmegaReturnedViewSource::Image -> return 0
+    }
+}
+
+machine OmegaScalarCompiler::return_origin(@mutable self, state: i32) -> OmegaViewOrigin {
+    transition self.result_view_sources[state] {
+        OmegaReturnedViewSource::Input{offset} -> return OmegaViewOrigin::Input(self.state_first_parameter(state) + offset)
+        OmegaReturnedViewSource::Image -> return OmegaViewOrigin::Image
+    }
+}
+
+// A result expression finishes its own loan scope. A caller that consumes the
+// result acquires the loans on its actual backing argument in its own scope.
 machine OmegaScalarCompiler::check_result_value(@mutable self, source: @[u8], owner: i32,
     state: i32, before: i32, expression: i32, expected: i32) -> i32 {
+    let floor: i32 = self.loan_count;
     transition self.check_value(source, owner, state, before, expression, expected) {
-        1 -> backing()
+        1 -> backing(floor)
         _ -> return 0
     }
-    machine backing() {
-        transition (omega_slice_element(expected) == 0) || (self.image_backed_view(expression) == 1) {
+    machine backing(floor: i32) {
+        self.loan_count = floor;
+        transition (omega_slice_element(expected) == 0) || (self.view_backed_by(expression, self.return_origin(state)) == 1) {
             true -> return 1
             _ -> invalid()
         }
@@ -35,20 +70,73 @@ machine OmegaScalarCompiler::check_result_value(@mutable self, source: @[u8], ow
     machine invalid() { self.record_reject(-1, 4, self.diagnostic_offset); return 0; }
 }
 
-machine OmegaScalarCompiler::image_backed_view(@mutable self, expression: i32) -> i32 {
+// Image storage always survives. A returned input must match its signature;
+// a terminal call can reuse its frame with any caller-supplied backing.
+machine OmegaScalarCompiler::view_backed_by(@mutable self, expression: i32, permitted: OmegaViewOrigin) -> i32 {
     transition self.value_kinds[expression] {
         OmegaCheckedValueKind::QuotedBytes -> return 1
-        OmegaCheckedValueKind::Call -> return omega_slice_element(self.state_types[self.value_payloads[expression]]) > 0
+        OmegaCheckedValueKind::Call -> application(self.parser.call_expressions[self.parser.expressions[expression].payload0])
         OmegaCheckedValueKind::MatchExpr -> choose(self.parser.expressions[expression])
+        OmegaCheckedValueKind::ForwardedReference -> incoming(self.value_payloads[expression])
+        OmegaCheckedValueKind::Borrow -> backed_place(self.value_payloads[expression])
+        OmegaCheckedValueKind::SharedSliceRange -> backed_place(self.slice_ranges[expression].collection)
+        OmegaCheckedValueKind::SharedSliceSubrange -> subrange(self.slice_subranges[expression].backing)
         _ -> return 0
     }
+    machine application(row: OmegaCallExpressionSyntax) {
+        return self.view_call_backing(self.value_payloads[expression], row.first_argument, permitted);
+    }
     machine choose(row: OmegaExpressionSyntax) {
-        transition self.image_backed_view(row.payload1) { 1 -> arms(row.payload0) _ -> return 0 }
+        transition self.view_backed_by(row.payload1, permitted) { 1 -> arms(row.payload0) _ -> return 0 }
     }
     machine arms(handle: i32) {
         transition handle >= 0 { true -> arm(self.parser.match_arms[handle]) _ -> return 1 }
     }
     machine arm(row: OmegaValueMatchArm) {
-        transition self.image_backed_view(row.value) { 1 -> arms(row.next_arm) _ -> return 0 }
+        transition self.view_backed_by(row.value, permitted) { 1 -> arms(row.next_arm) _ -> return 0 }
     }
+    machine subrange(backing: OmegaSliceBacking) {
+        transition backing {
+            OmegaSliceBacking::Array{place, extent} -> backed_place(place)
+            OmegaSliceBacking::Incoming{slot} -> incoming(slot)
+        }
+    }
+    machine backed_place(base: i32) {
+        transition self.place_indirect[base] { 1 -> incoming(self.place_roots[base]) _ -> return 0 }
+    }
+    machine incoming(input: i32) {
+        transition permitted {
+            OmegaViewOrigin::Image -> return 0
+            OmegaViewOrigin::Input{slot} -> return input == slot
+            OmegaViewOrigin::AnyIncoming -> return 1
+        }
+    }
+}
+
+machine OmegaScalarCompiler::view_call_backing(@mutable self, target: i32, first: i32, permitted: OmegaViewOrigin) -> i32 {
+    transition omega_slice_element(self.state_types[target]) > 0 { true -> source() _ -> return 0 }
+    machine source() {
+        transition self.result_view_sources[target] {
+            OmegaReturnedViewSource::Input{offset} -> return self.view_backed_by(self.parser.call_arguments[first + offset], permitted)
+            OmegaReturnedViewSource::Image -> return 1
+        }
+    }
+}
+
+// Move the selected argument's loans down across temporary earlier arguments.
+// Every other argument has finished at this call boundary.
+machine OmegaScalarCompiler::retain_result_loans(@mutable self, floor: i32, begin: i32, end: i32) {
+    transition begin == floor { true -> finish(end) _ -> move_loan(floor, begin) }
+    machine move_loan(to: i32, from: i32) {
+        transition from < end { true -> copy(to, from) _ -> finish(to) }
+    }
+    machine copy(to: i32, from: i32) {
+        self.loan_access[to] = self.loan_access[from];
+        self.loan_context[to] = self.loan_context[from];
+        self.loan_roots[to] = self.loan_roots[from];
+        self.loan_offsets[to] = self.loan_offsets[from];
+        self.loan_sizes[to] = self.loan_sizes[from];
+        transition true { true -> move_loan(to + 1, from + 1) }
+    }
+    machine finish(top: i32) { self.loan_count = top; }
 }
