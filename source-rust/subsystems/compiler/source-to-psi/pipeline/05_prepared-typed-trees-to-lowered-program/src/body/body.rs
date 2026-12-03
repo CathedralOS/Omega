@@ -323,6 +323,14 @@ impl ValueType {
     }
 }
 
+/// Construction must preserve all initializers together when a target can
+/// assign the same physical bits to more than one field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AuthoredLayout {
+    SeparateFields,
+    Overlay,
+}
+
 /// One structural type with its fields and declared multiplicity. Plain owned
 /// records remain affine even with scalar fields; contained claims stay separate.
 /// A field is named by its position here and by its `StructuralFieldId`,
@@ -358,13 +366,7 @@ pub struct RecordType {
     /// whether the place is that case, before it states a goal
     /// (`terminal-psi-to-terminal-psi`).
     pub requires: Vec<Proposition>,
-    /// The record is `LayoutStorage<T, Policy>` storage: its bytes follow a
-    /// selected plan and a byte view can observe all of them, padding
-    /// included. Construction therefore zeroes the storage before storing
-    /// its fields, as `let x: T;` followed by field stores does, so no byte
-    /// is left without contents (constants.md: "Semantically unobservable
-    /// padding is emitted as zero").
-    pub authored_layout: bool,
+    pub authored_layout: Option<AuthoredLayout>,
     /// Whether this record or sum declares at least one lifetime parameter that
     /// does not appear in any runtime reference or view field.
     pub has_erased_lifetimes: bool,

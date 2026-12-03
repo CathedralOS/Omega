@@ -1303,11 +1303,10 @@ impl<'a> Storage<'a> {
             // relate the read byte to the written Boolean (or `{0, 1}`).
             let begin = self.log.partition_point(|row| row.block < point.0);
             let end = self.log.partition_point(|row| row.block <= point.0);
-            let Some(row) = self.log[begin..end]
-                .iter()
-                .rev()
-                .find(|row| row.position <= point.1 && overlap(&row.backing, &backing))
-            else {
+            let Some(row) = self.log[begin..end].iter().rev().find(|row| {
+                row.position <= point.1
+                    && crate::places::overlap(&self.field_overlaps, &row.backing, &backing)
+            }) else {
                 return Ok(None);
             };
             let Some(written) = row.backing.single_place() else {

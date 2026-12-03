@@ -97,7 +97,7 @@ impl TerminalExecution<'_> {
         );
         let parent = StructuralRuntimePlace::from(&copied);
         let mut result_row =
-            RuntimeRows::from_rows(self.account.as_ref(), [(result.place, copied)])?;
+            RuntimeRows::from_rows(self.account.as_ref(), [(result.place, copied.clone())])?;
         let mut cells = ScalarStorageRows::new(self.account.as_ref());
         for (field, scalar) in fields_to_publish {
             cells.insert(
@@ -105,6 +105,7 @@ impl TerminalExecution<'_> {
                 scalar,
             )?;
         }
+        cells.bind_overlay_subtree(self, &copied)?;
         self.structural_scalar_fields.append(&mut cells)?;
         self.structural_values.append(&mut result_row)?;
         self.local_structural_identities.commit_cursor(cursor);

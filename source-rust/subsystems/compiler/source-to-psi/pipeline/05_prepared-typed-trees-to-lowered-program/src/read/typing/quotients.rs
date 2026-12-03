@@ -445,7 +445,7 @@ impl<'t> Program<'t> {
             identity: identity.clone(),
             shape: StorageShape::Sum(Vec::new()),
             requires: Vec::new(),
-            authored_layout: false,
+            authored_layout: None,
             has_erased_lifetimes: false,
             erased: Vec::new(),
         };
@@ -723,7 +723,7 @@ impl<'t> Program<'t> {
                 byte_predicates: semantic_vocabulary::ByteSequencePredicateSet::EMPTY,
             }]),
             requires: Vec::new(),
-            authored_layout: false,
+            authored_layout: None,
             has_erased_lifetimes: false,
             erased: Vec::new(),
         };

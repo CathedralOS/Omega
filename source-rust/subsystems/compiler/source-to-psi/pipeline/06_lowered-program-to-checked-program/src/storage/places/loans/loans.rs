@@ -63,7 +63,6 @@ mod conflicts;
 mod projected_callables;
 mod site_effects;
 mod sources;
-use super::overlap;
 use language_core::ReferenceAccess;
 use semantic_vocabulary::{EdgeId, MachineId, ObligationId, PlaceId};
 use site_effects::{ActiveLoanIndex, PostRetentionLoanIndex, PreparedSiteEffects, holds};
@@ -202,9 +201,9 @@ impl Formed {
     /// A joined descriptor can select loans formed on different arms against
     /// exactly the same backing. If neither loan survives at the other's
     /// formation, they cannot govern the same execution of the joined use.
-    fn can_govern_same_use(&self, parent: &Self) -> bool {
+    fn can_govern_same_use(&self, storage: &Storage, parent: &Self) -> bool {
         if let (LoanRegion::Storage(a), LoanRegion::Storage(b)) = (&self.lineage, &parent.lineage)
-            && !overlap(a, b)
+            && !crate::places::overlap(&storage.field_overlaps, a, b)
         {
             return false;
         }
@@ -321,6 +320,7 @@ fn loan_lender(source: terminal_semantics::BorrowedLoanSource) -> Lender {
 }
 
 fn competing_borrows(
+    storage: &Storage,
     left: ReferenceAccess,
     left_place: &LoanRegion,
     right: ReferenceAccess,
@@ -361,7 +361,7 @@ fn competing_borrows(
     let same_address = left_place
         .native_operand
         .is_some_and(|address| right_place.native_operand == Some(address));
-    if (!same_address && !overlap(left_place, right_place))
+    if (!same_address && !crate::places::overlap(&storage.field_overlaps, left_place, right_place))
         || (!left.is_exclusive() && !right.is_exclusive())
     {
         None
@@ -744,6 +744,7 @@ impl<'a> super::Storage<'a> {
                         continue;
                     }
                     if let Some(conflict) = competing_borrows(
+                        self,
                         loan.access,
                         &loan.lineage,
                         earlier.access,

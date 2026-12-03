@@ -286,18 +286,6 @@ fn validate_storage_fragments<'types>(
     recipe.validate(source_width, record_size)
 }
 
-/// Check occupied destination bits after all recipes are computed. Scratch
-/// is proportional to those recipes, never to the declared byte extent.
-pub fn validate_storage_destination_intervals(
-    mut destinations: Vec<(u128, u128)>,
-) -> Result<(), &'static str> {
-    destinations.sort_unstable();
-    if destinations.windows(2).any(|pair| pair[1].0 < pair[0].1) {
-        return Err("authored field destination bits overlap");
-    }
-    Ok(())
-}
-
 /// Classify the representation source of one field. This describes
 /// geometry only; an explicit child still needs the caller's exact
 /// selected realization and supplies no storage or access permission.

@@ -689,7 +689,7 @@ fn zeroed_array_after(length: u64, dynamic: bool, bound: u128, preceding: &[u128
     use crate::lowering::{Qualification, StorageShape};
     fn record(identity: &str, shape: StorageShape) -> RecordType {
         RecordType {
-            authored_layout: false,
+            authored_layout: None,
             has_erased_lifetimes: false,
             multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
             cleanup: None,
@@ -900,7 +900,7 @@ fn a_zeroed_float_holds_positive_zero_regardless_of_the_preceding_constant() {
         let scalar = ScalarType::IeeeFloat(value.format());
         let mut types = IdTable::default();
         types.push(RecordType {
-            authored_layout: false,
+            authored_layout: None,
             has_erased_lifetimes: false,
             erased: Vec::new(),
             multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,

@@ -496,7 +496,7 @@ pub(crate) fn overlaps(left: &DescriptorLocation, right: &DescriptorLocation) ->
     if left.root != right.root {
         return false;
     }
-    crate::storage::place_paths::may_overlap(&left.path, &right.path)
+    crate::storage::place_paths::may_overlap(&Default::default(), &left.path, &right.path)
 }
 
 /// A store to a payload field can change its contents while preserving

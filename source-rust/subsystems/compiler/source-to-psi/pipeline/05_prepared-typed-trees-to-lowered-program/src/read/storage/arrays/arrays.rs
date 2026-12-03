@@ -953,7 +953,7 @@ impl Program<'_> {
             identity,
             shape,
             requires: Vec::new(),
-            authored_layout: false,
+            authored_layout: None,
             has_erased_lifetimes: false,
             erased: Vec::new(),
         };
@@ -1391,7 +1391,7 @@ impl Program<'_> {
                             identity: id_text,
                             shape: frame_shape,
                             requires: Vec::new(),
-                            authored_layout: false,
+                            authored_layout: None,
                             erased: Vec::new(),
                             has_erased_lifetimes: false,
                         };
@@ -1448,7 +1448,7 @@ impl Program<'_> {
             identity,
             shape,
             requires: Vec::new(),
-            authored_layout: false,
+            authored_layout: None,
             has_erased_lifetimes: false,
             erased: Vec::new(),
         };
@@ -1499,7 +1499,7 @@ impl Program<'_> {
             identity,
             shape,
             requires: Vec::new(),
-            authored_layout: false,
+            authored_layout: None,
             has_erased_lifetimes: false,
             erased: Vec::new(),
         };
@@ -1549,7 +1549,7 @@ impl Program<'_> {
             identity,
             shape,
             requires: Vec::new(),
-            authored_layout: false,
+            authored_layout: None,
             has_erased_lifetimes: false,
             erased: Vec::new(),
         };
@@ -1646,7 +1646,7 @@ impl Program<'_> {
                 qualification,
             },
             requires: Vec::new(),
-            authored_layout: false,
+            authored_layout: None,
             has_erased_lifetimes: false,
             erased: Vec::new(),
         };

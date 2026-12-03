@@ -15,7 +15,7 @@ fn copy_permission_does_not_hide_an_owned_nested_record() {
         identity: "Owned".into(),
         shape: crate::StorageShape::Record(Vec::new()),
         requires: Vec::new(),
-        authored_layout: false,
+        authored_layout: None,
         has_erased_lifetimes: false,
         erased: Vec::new(),
     });

@@ -761,3 +761,54 @@ fn record_field_capacity_admits_46_fields_and_refuses_65_fields() {
         "expected capacity refusal, got: {message}"
     );
 }
+
+#[test]
+fn overlapping_integer_fields_require_an_explicit_shared_group() {
+    let fixture = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../application/tests/fixtures/layouts/run/untagged_reading/main.omg"
+    ));
+    let evaluate_reading = |fixture: &str| {
+        let mut source = with_reflection(fixture).unwrap();
+        let main = query_machine(&source, "main");
+        let facts = layout_plans::LayoutTargetFacts {
+            profile: "linux_x86_64".into(),
+            pointer_size: 8,
+            pointer_alignment: 8,
+            case_tag_size: 4,
+            case_tag_alignment: 4,
+            little_endian: true,
+        };
+        let scope = FixedLayoutTargetScope {
+            checks_subject: false,
+            target: facts.profile.clone(),
+            facts: Some(facts),
+            entry_declarations: vec![main],
+            provider_declarations: Vec::new(),
+        };
+        let mut accounting = SourceCompletionAccounting::default();
+        evaluate(&mut source, &[scope], &mut accounting)
+            .map_err(|errors| diagnostics::join_messages(&errors))?;
+        let [plan] = source.plan_laid_layouts.as_slice() else {
+            panic!("expected one selected layout")
+        };
+        let [target] = plan.target_layouts(&source).as_array().unwrap();
+        Ok::<_, String>(target.geometry.validated_layout.clone())
+    };
+
+    let FixedStoragePlan::Overlay { record, members } = evaluate_reading(fixture).unwrap() else {
+        panic!("expected an overlay")
+    };
+    assert_eq!(record.offsets.as_deref(), Some([0, 0].as_slice()));
+    assert_eq!(record.size, Some(1));
+    assert_eq!(members.len(), 2);
+    assert_ne!(members[0].0, members[1].0);
+    assert!(members.iter().all(|&(_, group)| group == 7));
+    for source in [
+        fixture.replace("entry_count: 4", "entry_count: 3"),
+        fixture.replacen("group: 7", "group: 8", 1),
+    ] {
+        let reason = evaluate_reading(&source).unwrap_err();
+        assert!(reason.contains("overlap"), "{reason}");
+    }
+}

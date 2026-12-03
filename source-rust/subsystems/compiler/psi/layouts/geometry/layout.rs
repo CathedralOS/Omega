@@ -19,6 +19,7 @@ macro_rules! numbered_constructor {
 }
 
 mod geometry;
+pub mod overlay;
 pub mod packing;
 pub mod tagged;
 

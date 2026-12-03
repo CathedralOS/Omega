@@ -13,15 +13,33 @@ mod tests {
             structural_type: StructuralTypeId::new(1).unwrap(),
             stored_scalar: None,
         };
-        assert!(may_overlap(&[view, Segment::FixedIndex(0)], &[field(1)]));
-        assert!(may_overlap(&[field(1)], &[view, Segment::FixedIndex(0)]));
-        assert!(!may_overlap(&[field(1), view], &[field(2), view]));
-        assert!(may_overlap(&[], &[view, Segment::FixedIndex(0)]));
+        assert!(may_overlap(
+            &Default::default(),
+            &[view, Segment::FixedIndex(0)],
+            &[field(1)]
+        ));
+        assert!(may_overlap(
+            &Default::default(),
+            &[field(1)],
+            &[view, Segment::FixedIndex(0)]
+        ));
         assert!(!may_overlap(
+            &Default::default(),
+            &[field(1), view],
+            &[field(2), view]
+        ));
+        assert!(may_overlap(
+            &Default::default(),
+            &[],
+            &[view, Segment::FixedIndex(0)]
+        ));
+        assert!(!may_overlap(
+            &Default::default(),
             &[view, Segment::FixedIndex(0)],
             &[view, Segment::FixedIndex(1)]
         ));
         assert!(may_overlap(
+            &Default::default(),
             &[view, Segment::FixedIndex(0)],
             &[
                 view,
