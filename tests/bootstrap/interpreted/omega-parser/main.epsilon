@@ -39,8 +39,15 @@ machine Main::main(@mutable self) {
     self.check_syntax_refused(11, 11);
     self.parser.parse_view("domain u8::D");
     self.check_syntax_refused(12, 12);
-    self.parser.parse_view("domain<T> T::D;");
-    self.check_incomplete(6, 7);
+    self.check_generic_binders("public domain<T> T::Wrapping requires |integer|::is_fixed_width_integer::<T>(); domain u8::Plain; machine use_type<U,const N:u64>(n:U)->U {n} trait Relation<C> {}");
+    self.parser.parse_view("domain<T,T> T::D;");
+    self.check_syntax_refused(9, 10);
+    self.parser.parse_view("machine p<T,const T:u64>() {}");
+    self.check_syntax_refused(18, 19);
+    self.parser.parse_view("domain<T><U> T::D;");
+    self.check_syntax_refused(9, 10);
+    self.parser.parse_view("domain<T,> T::D;");
+    self.check_syntax_refused(9, 10);
     // Even a carrier outside the executable subset keeps its complete token and suffix.
     self.parser.parse_view("machine p()->u8 {42u18446744073709551615}");
     self.check_complete();
@@ -1937,5 +1944,37 @@ machine Main::check_borrow_tag(@mutable self, source: @[u8], index: i32) {
     machine read_tag(row: OmegaTypeReferenceSyntax) {
         assert row.payload2 == 1;
         assert self.parser.scan.span_equals(source, row.payload3, row.payload4, "a") == 1;
+    }
+}
+
+machine Main::check_generic_binders(@mutable self, source: @[u8]) {
+    self.parser.parse_view(source);
+    self.check_complete();
+    assert self.parser.static_parameter_count == 4;
+    let family: OmegaDomainSyntax = self.parser.domains[0];
+    let plain: OmegaDomainSyntax = self.parser.domains[1];
+    let state: OmegaMachineStateSyntax = self.parser.machine_states[0];
+    let relation: OmegaTraitSyntax = self.parser.ordinary_traits[0];
+    assert family.first_static_parameter == 0;
+    assert family.static_parameter_count == 1;
+    assert family.requirement_count == 1;
+    assert plain.first_static_parameter == 1;
+    assert plain.static_parameter_count == 0;
+    assert state.first_static_parameter == 1;
+    assert state.static_parameter_count == 2;
+    assert relation.first_static_parameter == 3;
+    assert relation.static_parameter_count == 1;
+    self.check_type_binder(source, 0, "T");
+    self.check_type_binder(source, 1, "U");
+    self.check_static_parameter(source, 2, "N", "u64");
+    self.check_type_binder(source, 3, "C");
+}
+machine Main::check_type_binder(@mutable self, source: @[u8], slot: i32, name: @[u8]) {
+    let parameter: OmegaStaticParameterSyntax = self.parser.static_parameters[slot];
+    assert self.parser.scan.span_equals(source, parameter.name.start, parameter.name.end, name) == 1;
+    assert parameter.type_reference == -1;
+    transition parameter.kind {
+        OmegaStaticParameterKind::Type -> return
+        _ -> self.console.exit_process(1)
     }
 }
