@@ -23,10 +23,10 @@ bound, or restores an Epsilon Alpha backend.
 | Artifact | Bytes | SHA-256 |
 | --- | ---: | --- |
 | Gamma evaluator tape `gamma_evaluator_bytecode.tape` | 8,447 | `b2d35f99f8886985306dba1c5bc5309fb2c389b1c80b1fe79b79ed69f7042a0a` |
-| packed Epsilon evaluator closure | 619,886 | `c97a0293df8f8a84f25497ce3bc38a2eed2600f78b6cd4a5df04c8baabe0f25b` |
+| packed Epsilon evaluator closure | 619,450 | `bbf6f78512d47e0451a20e0e7adc6ccfba2b8bc967b7c0c425adc9e1519f2e0c` |
 | execution driver `execution_driver.delta` | 2,150 | `ab79416b4278d3b132a4fd432485f1b90e868c0549af96e604e2e8da570d1baa` |
 | Delta support section | 4,301 | `439fef90e10007baec81920e84b89f50ad815a27af80499e4240e1dcd55f9243` |
-| reconstructed evaluator receipt | 699,038 | `8db28911b4760ea554c409191ca2485079962144dd3b0a5a3ea6cfb840c334c3` |
+| reconstructed evaluator receipt | 698,641 | `994c3c93a8f45721f235817edd6593144982be0a9541996f0af76418ef0e8875` |
 
 Compilation of the packed evaluator plus driver plus the bound support
 section through the bound Delta compiler (`DCREQ`, profile 1) reconstructs
@@ -45,7 +45,7 @@ declared result buffer.
 The edge consumes one Gamma evaluator request:
 
 ```text
-0..4    little-endian u32 receipt length = 699,038
+0..4    little-endian u32 receipt length = 698,641
 4..     exact receipt bytes
 ...     sealed input = the private driver frame:
 
@@ -101,8 +101,8 @@ counter names its owner, limit, refusal observation, and witness.
 Two bounds therefore dominate this composition by construction:
 
 - The adapter's 4,194,304-byte sealed-input bound binds before the request
-  extent can: the largest admitted request is `4 + 699,038 + 4,194,304 =
-  4,893,346` bytes, far below 137,363,456. The request extent refuses only
+  extent can: the largest admitted request is `4 + 698,641 + 4,194,304 =
+  4,892,949` bytes, far below 137,363,456. The request extent refuses only
   requests the adapter would already refuse, so it is a dominated outer
   bound - still pinned by the executed adjacent witness.
 - The adapter's 4,194,304-byte output bound binds before the evaluator's
@@ -128,11 +128,10 @@ allocation:
 - `epsilon_runtime_array_index_valid` enforces the declared extent `E in
   1..2147483647` on every access; unwritten indexes read the typed zero home
   and allocate nothing.
-- `epsilon_runtime_array_insert` descends at most 31 canonical-midpoint
-  partitions. On return it rebuilds the visited path and shares each
-  untouched sibling. The bounded call stack holds the reconstruction path. One indexed update
-  therefore allocates `O(log E)` new nodes - a bounded path count
-  independent of `E` - plus the value and place-path wrappers.
+- An indexed store first reads the selected path, validating its extent,
+  split points and leaf. Reconstruction uses the same immutable parent
+  snapshots. `epsilon_runtime_array_insert` rebuilds at most 31 midpoint
+  partitions and shares the untouched sibling at each split.
 - Record field updates rebuild a path in an AVL tree ordered by checked
   field identity. Each update copies O(log F) nodes for F stored fields.
 

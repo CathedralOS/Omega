@@ -57,6 +57,11 @@ machine Main::pick_and_log(@mutable self, byte: i32, index: i32) -> i32 {
     }
 }
 
+machine Main::update_grid(@mutable self) -> i32 {
+    self.grid[1][0].inner.total = 35;
+    return 0;
+}
+
 machine Main::log_and_val(@mutable self, byte: i32, value: i32) -> i32 {
     self.console.write_byte(byte);
     return value;
@@ -112,6 +117,10 @@ machine Main::main(@mutable self) {
         assert self.grid[1][0].value == 11;
 
         self.console.write_byte(79);
+        let snapshot: [[Slot; 2]; 2] = self.grid;
+        let observed: i32 = self.grid[1][self.update_grid()].inner.total;
+        assert snapshot[1][0].inner.total == 0;
+        assert observed == 35;
         self.console.exit_process(42);
     }
 
