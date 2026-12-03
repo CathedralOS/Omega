@@ -5,12 +5,13 @@ This file implements MARK III's `build.omg` target/provider parser and
 standalone CLI commands. The source compiler driver checks each selected body
 before the CLI passes it to the interpreter or native emitter.
 
-Recognizes all 5 hosted targets:
+Recognizes all 6 hosted targets:
   - `TGT_LINUX_X86_64   = 1` (`linux_x86_64`)
   - `TGT_LINUX_ARM64    = 2` (`linux_arm64`)
   - `TGT_MACOS_ARM64    = 3` (`macos_arm64`)
   - `TGT_WINDOWS_X86_64 = 4` (`windows_x86_64`)
   - `TGT_WINDOWS_ARM64  = 5` (`windows_arm64`)
+  - `TGT_MACOS_X86_64   = 6` (`macos_x86_64`)
 
 Fail-closed build & CLI error codes:
   - `CHK_BUILD_UNKNOWN_TARGET = 77`
@@ -49,6 +50,7 @@ public const TGT_LINUX_ARM64: u8    = 2;
 public const TGT_MACOS_ARM64: u8    = 3;
 public const TGT_WINDOWS_X86_64: u8 = 4;
 public const TGT_WINDOWS_ARM64: u8  = 5;
+public const TGT_MACOS_X86_64: u8   = 6;
 
 public const CHK_BUILD_UNKNOWN_TARGET: u8 = 77;
 public const CHK_BUILD_DUP_ENTRY: u8      = 78;
@@ -65,8 +67,8 @@ public data BuildConfig {
     entry_src_start: u64;
     entry_src_len: u64;
     bound_targets: u8;            // Bitmask (1 << TGT_*) of bound ProgramEntry targets
-    target_entry_start: [u64; 6];
-    target_entry_len: [u64; 6];
+    target_entry_start: [u64; 7];
+    target_entry_len: [u64; 7];
     provider_count: u64;
     native_bind_count: u64;
     err_code: u8;
@@ -105,6 +107,7 @@ public machine reset_build_config(cfg: @mutable BuildConfig) terminates? {
     cfg.target_entry_start[3] = 0; cfg.target_entry_len[3] = 0;
     cfg.target_entry_start[4] = 0; cfg.target_entry_len[4] = 0;
     cfg.target_entry_start[5] = 0; cfg.target_entry_len[5] = 0;
+    cfg.target_entry_start[6] = 0; cfg.target_entry_len[6] = 0;
 }
 
 // --- Span matching helpers ---
@@ -136,12 +139,14 @@ public machine parse_target_name(src: @[u8], start: u64, len: u64) -> u8 termina
     let t3: [u8; 11] = "macos_arm64";
     let t4: [u8; 14] = "windows_x86_64";
     let t5: [u8; 13] = "windows_arm64";
+    let t6: [u8; 12] = "macos_x86_64";
     transition {
         span_eq(src, start, len, @t1[..]) -> TGT_LINUX_X86_64,
         span_eq(src, start, len, @t2[..]) -> TGT_LINUX_ARM64,
         span_eq(src, start, len, @t3[..]) -> TGT_MACOS_ARM64,
         span_eq(src, start, len, @t4[..]) -> TGT_WINDOWS_X86_64,
         span_eq(src, start, len, @t5[..]) -> TGT_WINDOWS_ARM64,
+        span_eq(src, start, len, @t6[..]) -> TGT_MACOS_X86_64,
         _ -> TGT_NONE
     }
 }
@@ -153,13 +158,14 @@ public machine target_bit(tgt: u8) -> u8 terminates? {
         3 -> 8,
         4 -> 16,
         5 -> 32,
+        6 -> 64,
         _ -> 0
     }
 }
 
 public machine validate_build_target(cfg: @BuildConfig, target: u8) -> u8 terminates? {
     transition {
-        target < 1 || target > 5 -> CHK_BUILD_UNKNOWN_TARGET,
+        target < 1 || target > 6 -> CHK_BUILD_UNKNOWN_TARGET,
         (cfg.bound_targets & target_bit(target)) == 0 -> CHK_BUILD_MISSING_ENTRY,
         _ -> 0
     }
@@ -210,13 +216,13 @@ machine parse_build_call(src: @[u8], ts: @|lex|::TokenStream, idx: u64, cfg: @mu
     }
     machine record_bind(ts: @|lex|::TokenStream, i: u64, tgt: u8, cfg: @mutable BuildConfig) -> u64
     requires i < 4090 terminates? {
-        transition tgt >= 1 && tgt <= 5 {
+        transition tgt >= 1 && tgt <= 6 {
             true -> write_bind(ts, i, tgt as u64, tgt, cfg),
             _ -> fail_cfg(cfg, CHK_BUILD_UNKNOWN_TARGET, 0)
         }
     }
     machine write_bind(ts: @|lex|::TokenStream, i: u64, ti: u64, tgt: u8, cfg: @mutable BuildConfig) -> u64
-    requires i < 4090, ti < 6 terminates? {
+    requires i < 4090, ti < 7 terminates? {
         cfg.bound_targets = cfg.bound_targets | target_bit(tgt);
         let etok: |lex|::Token = ts.tokens[i + 6];
         cfg.target_entry_start[ti] = etok.start;
@@ -728,7 +734,7 @@ public machine cli_build_loaded_prog_emit_opt(
     |emit|::reset_output(out);
     let mutable mt: |mono|::MonoTable;
     |mono|::reset_mono(@mutable mt);
-    let result: u64 = match target >= 1 && target <= 5 && |driver|::prepare_private_progress(src, entry_fid, entry_name_s, entry_name_l, true, ts, prog, ir, cs) {
+    let result: u64 = match target >= 1 && target <= 6 && |driver|::prepare_private_progress(src, entry_fid, entry_name_s, entry_name_l, true, ts, prog, ir, cs) {
         true -> walk(src, entry_fid, entry_name_s, entry_name_l, target, disable_opt, ts, prog, @mutable mt, 1, 0, ir, cs, out),
         _ -> 0
     };
@@ -854,7 +860,7 @@ public machine cli_run_source_psi(
     }
 }
 
-// Compiles all machines in `src` into `out` for any of the 5 hosted targets. Returns `main` DeclId (>0) on success, 0 on failure.
+// Compiles all machines in `src` into `out` for any of the 6 hosted targets. Returns `main` DeclId (>0) on success, 0 on failure.
 public machine cli_build_emit_code(
     src: @[u8],
     target: u8,
@@ -867,7 +873,7 @@ public machine cli_build_emit_code(
     |emit|::reset_output(out);
     let mutable mt: |mono|::MonoTable;
     |mono|::reset_mono(@mutable mt);
-    let result: u64 = match target >= 1 && target <= 5 && |index|::scan_file(src, ts, prog) && |driver|::prepare_private_progress(src, 0, 0, 0, false, ts, prog, ir, cs) {
+    let result: u64 = match target >= 1 && target <= 6 && |index|::scan_file(src, ts, prog) && |driver|::prepare_private_progress(src, 0, 0, 0, false, ts, prog, ir, cs) {
         true -> walk(src, target, ts, prog, @mutable mt, 1, 0, ir, cs, out),
         _ -> 0
     };
