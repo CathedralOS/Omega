@@ -3458,3 +3458,63 @@ fn affine_type_parameter_allows_template_discard_while_linear_type_parameter_ref
         Err(Error::Unconsumed { .. })
     ));
 }
+
+#[test]
+fn affine_type_parameter_component_allows_residual_discard_while_linear_component_refuses() {
+    let mut types = reconvergence_types();
+    types[0].no_code_affine_cleanup = false;
+    types[0].descriptor_cleanup = false;
+    types[1].shape = StructuralTypeShape::TypeParameter;
+    types[1].multiplicity = terminal_psi::StructuralMultiplicity::Affine;
+    types[1].no_code_affine_cleanup = false;
+    types[1].descriptor_cleanup = false;
+
+    let mut analysis = owned_analysis(&types);
+    analysis.dispositions = vec![Some(
+        prepare_disposition(
+            &types,
+            None,
+            id(1),
+            &mut vec![None; types.len()],
+            &mut vec![false; types.len()],
+        )
+        .unwrap(),
+    )];
+    assert_eq!(
+        analysis.dispose(id(1), &Region::new(true), 4).unwrap(),
+        vec![
+            TerminalAffineCleanupAction::DiscardResidual(terminal_psi::StructuralAffineDiscard {
+                place: id(1),
+                path: vec![StructuralPathSegment::Field(
+                    terminal_psi::TerminalIdentityIndex(2),
+                )],
+                structural_type: StructuralTypeId::new(2).unwrap(),
+            }),
+            TerminalAffineCleanupAction::DiscardResidual(terminal_psi::StructuralAffineDiscard {
+                place: id(1),
+                path: vec![StructuralPathSegment::Field(
+                    terminal_psi::TerminalIdentityIndex(1),
+                )],
+                structural_type: StructuralTypeId::new(2).unwrap(),
+            }),
+            TerminalAffineCleanupAction::RetireHome(id(1)),
+        ]
+    );
+
+    types[1].multiplicity = terminal_psi::StructuralMultiplicity::Linear;
+    let mut linear = owned_analysis(&types);
+    linear.dispositions = vec![Some(
+        prepare_disposition(
+            &types,
+            None,
+            id(1),
+            &mut vec![None; types.len()],
+            &mut vec![false; types.len()],
+        )
+        .unwrap(),
+    )];
+    assert!(matches!(
+        linear.dispose(id(1), &Region::new(true), 4),
+        Err(Error::Unconsumed { .. })
+    ));
+}

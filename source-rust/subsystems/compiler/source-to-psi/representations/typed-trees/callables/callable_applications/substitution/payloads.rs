@@ -657,11 +657,13 @@ impl CallableApplication {
                                     ) => self.type_reference(program, *type_reference)?,
                                     _ => types::TypeReferenceHandle::invalid(),
                                 };
+                                let owner = if self.owned_signature.is_valid() {
+                                    self.owned_signature
+                                } else {
+                                    self.region_scope
+                                };
                                 let replacement = Self::selected_value_expression(
-                                    program,
-                                    argument,
-                                    carrier,
-                                    self.region_scope,
+                                    program, argument, carrier, owner,
                                 )?;
                                 Some(program.expression_table.expression(replacement).clone())
                             }

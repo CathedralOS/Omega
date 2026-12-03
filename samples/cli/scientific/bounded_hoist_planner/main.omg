@@ -15,33 +15,33 @@ data Clearance {
     certificate: |model|::Certificate;
 }
 
-machine main(clearance: @mutable Clearance) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(clearance: @mutable Clearance) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let read: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable clearance.input[..]);
     transition read {
         |console|::LineReadResult::LineComplete { count } -> newline(clearance, count),
         |console|::LineReadResult::EndOfInput { count } -> eof(clearance, count),
         _ -> invalid(clearance)
     }
-    machine newline(clearance: @mutable Clearance, count: u64) {
+    machine newline(clearance: @mutable Clearance, count: u64) terminates? {
         transition count == 11 && clearance.input[10] == 10 {
             true -> decode(clearance),
             false -> invalid(clearance)
         }
     }
-    machine eof(clearance: @mutable Clearance, count: u64) {
+    machine eof(clearance: @mutable Clearance, count: u64) terminates? {
         transition count == 10 {
             true -> decode(clearance),
             false -> invalid(clearance)
         }
     }
-    machine decode(clearance: @mutable Clearance) {
+    machine decode(clearance: @mutable Clearance) terminates? {
         let valid: bool = |parse|::parse(@clearance.input, @mutable clearance.plan);
         transition valid {
             true -> route(clearance),
             false -> invalid(clearance)
         }
     }
-    machine route(clearance: @mutable Clearance) {
+    machine route(clearance: @mutable Clearance) terminates? {
         |search|::solve(@clearance.plan, @mutable clearance.certificate);
         |certificate|::report(@clearance.certificate);
     }
@@ -52,7 +52,7 @@ machine main(clearance: @mutable Clearance) reaches |process_exit|::ProcessExit 
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Clearance;
     blocks? main(@mutable entry_storage);
 }

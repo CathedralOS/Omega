@@ -437,9 +437,12 @@ impl<'program> Program<'program> {
                     .any(|reference| {
                         typed.type_reference_mentions_any(reference, &scope.source.rigid_parameters)
                     });
-            let template = if self.checked_as_template(signature) {
+            let template = if self.checked_as_template(signature)
+                || (!declaration.lifetime_parameters.is_empty() && !has_const_parameters)
+            {
                 Some(signature.symbol)
             } else if ((has_const_parameters || formal_or_result_is_rigid) && has_clauses)
+                || !declaration.lifetime_parameters.is_empty()
                 || (!owns_binders
                     && formals
                         .iter()
@@ -1502,7 +1505,7 @@ fn schema_local_shape(
     crate::read::subjects::served_trait_header(typed, schema)
         .map_err(|reason| crate::read::unavailable(context, reason))?;
     if !typed.symbols.symbols().nodes().is_valid(schema.symbol)
-        || !schema.lifetime_parameters.is_empty()
+        || (schema.is_boundary && !schema.lifetime_parameters.is_empty())
     {
         let resolved = typed.symbols.symbols().nodes().is_valid(schema.symbol);
         let declaration = if resolved {

@@ -30,12 +30,14 @@ ArmBodyCheck satisfies SelectedBodyCheck {
 
 boundary trait SelectedApply {
     machine apply(chosen: @mutable i64, other: @mutable i64, visits: @mutable u64) -> i64
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap;
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
+        requires $visits == 0;
 }
 
 X86Apply satisfies SelectedApply {
     machine apply(chosen: @mutable i64, other: @mutable i64, visits: @mutable u64) -> i64
         reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
+        requires $visits == 0
     {
         SelectedBodyCheck::require_tag(17u64);
         let selected: @mutable i64 = match choose(visits) {
@@ -43,13 +45,14 @@ X86Apply satisfies SelectedApply {
             false -> other
         };
         $selected = 41;
-        selected
+        $selected
     }
 }
 
 ArmApply satisfies SelectedApply {
     machine apply(chosen: @mutable i64, other: @mutable i64, visits: @mutable u64) -> i64
         reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
+        requires $visits == 0
     {
         SelectedBodyCheck::require_tag(29u64);
         let selected: @mutable i64 = match choose(visits) {
@@ -57,7 +60,7 @@ ArmApply satisfies SelectedApply {
             false -> other
         };
         $selected = 41;
-        selected
+        $selected
     }
 }
 

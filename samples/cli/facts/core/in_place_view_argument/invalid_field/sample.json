@@ -1,0 +1,8 @@
+{
+  "role": "intended-invalid",
+  "entry": "build.omg",
+  "rejection_contains": [
+    "cannot prove requires contract for call read_third",
+    "packet.bytes.length >= 4"
+  ]
+}

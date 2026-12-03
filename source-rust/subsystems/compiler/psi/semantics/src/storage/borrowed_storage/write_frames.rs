@@ -265,6 +265,13 @@ fn derive_write_frames(
         (0..=module.machines.len())
             .map(|_| std::sync::OnceLock::new())
             .collect();
+    let validated_graphs: Vec<
+        std::sync::OnceLock<
+            Option<std::sync::Arc<[crate::descriptors::descriptor_results::DescriptorPosition]>>,
+        >,
+    > = (0..=module.machines.len())
+        .map(|_| std::sync::OnceLock::new())
+        .collect();
     let scc_results: Vec<
         std::sync::OnceLock<
             Result<Vec<(MachineId, Option<terminal_psi::PublishedWriteFrame>)>, WriteFrameError>,
@@ -283,6 +290,9 @@ fn derive_write_frames(
         completed: &'scope [std::sync::OnceLock<
             Option<std::sync::Arc<crate::descriptors::replay::engine::Summary>>,
         >],
+        validated_graphs: &'scope [std::sync::OnceLock<
+            Option<std::sync::Arc<[crate::descriptors::descriptor_results::DescriptorPosition]>>,
+        >],
         sccs: &'scope [Vec<usize>],
         scc_callers: &'scope [Vec<usize>],
         remaining: &'scope [std::sync::atomic::AtomicUsize],
@@ -296,6 +306,7 @@ fn derive_write_frames(
             graph,
             slice_rows,
             completed,
+            validated_graphs,
         );
         let mut current = start_scc;
         loop {
@@ -355,6 +366,7 @@ fn derive_write_frames(
                                 graph,
                                 slice_rows,
                                 completed,
+                                validated_graphs,
                                 sccs,
                                 scc_callers,
                                 remaining,
@@ -375,6 +387,7 @@ fn derive_write_frames(
     let graph_ref: &[DescriptorMachine] = &graph;
     let slice_rows_ref = &slice_rows;
     let completed_ref: &[_] = &completed;
+    let validated_graphs_ref: &[_] = &validated_graphs;
     let sccs_ref: &[_] = &sccs;
     let scc_callers_ref: &[_] = &scc_callers;
     let remaining_ref: &[_] = &remaining;
@@ -392,6 +405,7 @@ fn derive_write_frames(
                     graph_ref,
                     slice_rows_ref,
                     completed_ref,
+                    validated_graphs_ref,
                     sccs_ref,
                     scc_callers_ref,
                     remaining_ref,

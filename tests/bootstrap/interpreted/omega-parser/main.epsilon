@@ -11,6 +11,20 @@ data Main {
 }
 
 machine Main::main(@mutable self) {
+    self.check_bound_operator("public machine + Wrapping::add<T>(left:T,right:T)->T {left} machine plain()->u8{42}", "+", "Wrapping");
+    self.check_bound_operator("machine [..] slice(a:u8,b:u8)->u8{a} machine plain()->u8{42}", "[..]", "slice");
+    self.check_bound_operator("machine [] index(a:u8,b:u8)->u8{b} machine plain()->u8{42}", "[]", "index");
+    self.check_bound_operator("machine >> shift(a:u8,b:u8)->u8{a} machine plain()->u8{42}", ">>", "shift");
+    self.check_bound_operator("machine | bit_or(a:u8,b:u8)->u8{a} machine plain()->u8{42}", "|", "bit_or");
+    self.parser.parse_view("machine +% add(a:u8,b:u8)->u8{a}");
+    self.check_syntax_refused(9, 10);
+    self.parser.parse_view("machine [ .. ] slice(a:u8)->u8{a}");
+    self.check_syntax_refused(8, 9);
+    self.parser.parse_view("machine && op(a:u8)->u8{a}");
+    self.check_syntax_refused(8, 10);
+    self.check_attached_name("machine + |units|::Distance::add(a:u8,b:u8)->u8{a}", "+", "units", "Distance");
+    self.check_attached_name("machine |units|::Distance::get(a:u8)->u8{a}", "", "units", "Distance");
+    self.check_attached_name("machine | |flags|::or(a:u8,b:u8)->u8{a}", "|", "flags", "or");
     self.check_arm_condition("machine p(x:R) { transition { x.kind == 0 || x.ready -> pass(), _ -> fail() } }");
     self.check_invokes_rows("boundary trait Clock { machine sleep(ms:u32) reaches Clock invokes Raw invokes Other blocks crashes? Trap; machine idle(); } trait Reader { machine run() invokes First; } machine f(x:u8)->u8 requires x>0 invokes Last { 42 }");
     self.check_declared_domains("domain u8::Raw; public domain [u8]::Utf8 requires |byte_observation|::valid_utf8(@self[..]); domain u8::Checked requires true,;");
@@ -39,8 +53,15 @@ machine Main::main(@mutable self) {
     self.check_syntax_refused(11, 11);
     self.parser.parse_view("domain u8::D");
     self.check_syntax_refused(12, 12);
-    self.parser.parse_view("domain<T> T::D;");
-    self.check_incomplete(6, 7);
+    self.check_generic_binders("public domain<T> T::Wrapping requires |integer|::is_fixed_width_integer::<T>(); domain u8::Plain; machine use_type<U,const N:u64>(n:U)->U {n} trait Relation<C> {}");
+    self.parser.parse_view("domain<T,T> T::D;");
+    self.check_syntax_refused(9, 10);
+    self.parser.parse_view("machine p<T,const T:u64>() {}");
+    self.check_syntax_refused(18, 19);
+    self.parser.parse_view("domain<T><U> T::D;");
+    self.check_syntax_refused(9, 10);
+    self.parser.parse_view("domain<T,> T::D;");
+    self.check_syntax_refused(9, 10);
     // Even a carrier outside the executable subset keeps its complete token and suffix.
     self.parser.parse_view("machine p()->u8 {42u18446744073709551615}");
     self.check_complete();
@@ -238,8 +259,7 @@ machine Main::main(@mutable self) {
     self.parser.parse_view("machine p() { x = self { tag: 1 }; }");
     self.check_incomplete(23, 24);
 
-    self.parser.parse_view("machine p() { x = value as @u8; }");
-    self.check_incomplete(27, 28);
+    self.check_recast_target("machine p() { x = value as @u8; }");
 
     self.parser.parse_view("data Bound [copy] requires self.b > 0 requires self.b in Positive requires b <= (3 + 6) || false { b: u32; } data Plain { value: u32; } data Flag requires ready { ready: bool; }");
     self.check_requirement_owners();
@@ -1937,5 +1957,72 @@ machine Main::check_borrow_tag(@mutable self, source: @[u8], index: i32) {
     machine read_tag(row: OmegaTypeReferenceSyntax) {
         assert row.payload2 == 1;
         assert self.parser.scan.span_equals(source, row.payload3, row.payload4, "a") == 1;
+    }
+}
+
+machine Main::check_generic_binders(@mutable self, source: @[u8]) {
+    self.parser.parse_view(source);
+    self.check_complete();
+    assert self.parser.static_parameter_count == 4;
+    let family: OmegaDomainSyntax = self.parser.domains[0];
+    let plain: OmegaDomainSyntax = self.parser.domains[1];
+    let state: OmegaMachineStateSyntax = self.parser.machine_states[0];
+    let relation: OmegaTraitSyntax = self.parser.ordinary_traits[0];
+    assert family.first_static_parameter == 0;
+    assert family.static_parameter_count == 1;
+    assert family.requirement_count == 1;
+    assert plain.first_static_parameter == 1;
+    assert plain.static_parameter_count == 0;
+    assert state.first_static_parameter == 1;
+    assert state.static_parameter_count == 2;
+    assert relation.first_static_parameter == 3;
+    assert relation.static_parameter_count == 1;
+    self.check_type_binder(source, 0, "T");
+    self.check_type_binder(source, 1, "U");
+    self.check_static_parameter(source, 2, "N", "u64");
+    self.check_type_binder(source, 3, "C");
+}
+machine Main::check_type_binder(@mutable self, source: @[u8], slot: i32, name: @[u8]) {
+    let parameter: OmegaStaticParameterSyntax = self.parser.static_parameters[slot];
+    assert self.parser.scan.span_equals(source, parameter.name.start, parameter.name.end, name) == 1;
+    assert parameter.type_reference == -1;
+    transition parameter.kind {
+        OmegaStaticParameterKind::Type -> return
+        _ -> self.console.exit_process(1)
+    }
+}
+
+machine Main::check_bound_operator(@mutable self, source: @[u8], symbol: @[u8], name: @[u8]) {
+    self.parser.parse_view(source);
+    self.check_complete();
+    assert self.parser.machine_count == 2;
+    let bound: OmegaMachineSyntax = self.parser.machine_items[0];
+    self.check_span(source, bound.bound_operator, symbol);
+    self.check_span(source, self.parser.members[bound.first_path_member], name);
+    assert self.parser.machine_items[1].bound_operator.end == 0;
+}
+
+machine Main::check_attached_name(@mutable self, source: @[u8], symbol: @[u8], file: @[u8], name: @[u8]) {
+    self.parser.parse_view(source);
+    self.check_complete();
+    let row: OmegaMachineSyntax = self.parser.machine_items[0];
+    self.check_span(source, row.bound_operator, symbol);
+    self.check_span(source, row.file_qualifier, file);
+    self.check_span(source, self.parser.members[row.first_path_member], name);
+}
+
+machine Main::check_recast_target(@mutable self, source: @[u8]) {
+    self.parser.parse_view(source);
+    self.check_complete();
+    assert self.parser.cast_expression_count == 1;
+    let target: OmegaTypeReferenceSyntax =
+        self.parser.type_references[self.parser.cast_expressions[0].target_type];
+    transition target.kind {
+        OmegaTypeReferenceKind::Reference -> pointee(target)
+        _ -> self.console.exit_process(1)
+    }
+    machine pointee(target: OmegaTypeReferenceSyntax) {
+        assert target.payload1 == 0;
+        self.check_type_name(source, target.payload0, "u8");
     }
 }

@@ -1,0 +1,34 @@
+// Alpha integer arithmetic already wraps at 64 bits. Smaller unsigned
+// carriers use the Euclidean remainder at their declared width.
+machine OmegaScalarCompiler::emit_wrapping_primitive(@mutable self, expression: i32,
+    row: OmegaBinaryExpressionSyntax) -> i32 {
+    transition self.emit_word_operands(expression, row) {
+        1 -> operation()
+        _ -> return 0
+    }
+    machine operation() {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> result(3)
+            OmegaBinaryOperatorKind::Subtract -> result(4)
+            OmegaBinaryOperatorKind::Multiply -> result(5)
+            _ -> return self.tape.fail_internal(expression)
+        }
+    }
+    machine result(opcode: i32) {
+        transition self.tape.emit_rr(opcode, 0, 2) {
+            1 -> narrow(self.value_payloads[expression])
+            _ -> return 0
+        }
+    }
+    machine narrow(width: i32) {
+        transition width {
+            64 -> return 1
+            32 -> modulo(0, 1)
+            _ -> modulo(1 << width, 0)
+        }
+    }
+    machine modulo(low: i32, high: i32) {
+        return (self.tape.emit_imm(2, low, high) == 1) && (self.tape.emit_rr(7, 0, 2) == 1) &&
+            (self.tape.emit_rr(3, 0, 2) == 1) && (self.tape.emit_rr(7, 0, 2) == 1);
+    }
+}

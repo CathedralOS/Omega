@@ -384,10 +384,27 @@ def construction_unit_cases(encode):
     data, _, _, _ = encode(packages, dependency, sources, 0, b"main", paths=paths)
     yield "imports-fit-one-unit-at-a-time", data, 42
 
+    # A declaration ends the retained prefix. An import in the reparsed
+    # suffix still shares its file's alias scope with the first import.
+    declaration = b"machine main()->u8{42}"
+    first = imports[0] + declaration
+    duplicate = first + imports[0] + b"".join(imports[2:32])
+    data, _, _, rows = encode(packages, dependency, [(0, duplicate), *sources[1:]],
+                              0, b"main", paths=paths)
+    yield "duplicate-alias-after-declaration", data, struct.pack("<BII", 0, 1, rows[0][1] + len(first))
+
     combined = b"".join(imports)
     sources = [(0, combined + b"machine main()->u8{42}"), (1, provider)]
     data, _, _, rows = encode(packages, dependency, sources, 0, b"main", paths=["main.omg", "answer.omg"])
-    yield "imports-exceed-one-unit", data, struct.pack("<BII", 0, 3, rows[0][1] + len(combined))
+    # The streaming parser finishes the valid file. The constructor still
+    # cannot keep its imports and bodies together for checking and emission.
+    yield "imports-exceed-one-unit", data, struct.pack("<BII", 0, 2, rows[0][1])
+
+    # Syntax errors in the uncompiled tail take precedence over that refusal.
+    unterminated = sources[0][1][:-1] + b" "
+    data, _, _, rows = encode(packages, dependency, [(0, unterminated), sources[1]],
+                              0, b"main", paths=["main.omg", "answer.omg"])
+    yield "imports-exceed-one-unit-invalid-tail", data, struct.pack("<BII", 0, 1, rows[0][2])
 
 
 def nominal_record_cases(encode):

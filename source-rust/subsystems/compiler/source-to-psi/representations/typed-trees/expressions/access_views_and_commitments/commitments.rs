@@ -34,6 +34,7 @@ pub struct MachineSpecialization {
     pub states: HandleSpan<CapturedMachineState>,
     pub conformance_arguments: Vec<symbols::SymbolHandle>,
     pub conformance_applications: Vec<ClosedConformanceApplication>,
+    pub operand_region_formals: Vec<crate::source_state::type_identity::LifetimeParameterIdentity>,
 }
 
 #[derive(Debug, Clone, Default, record_storage::Record)]

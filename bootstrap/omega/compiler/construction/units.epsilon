@@ -36,7 +36,18 @@ data OmegaConstructionState {
     name_start: i32;
 }
 
+data OmegaConstructionImportPrefix {
+    first: i32;
+    count: i32;
+    end: i32;
+}
+
 data OmegaConstructionDirectory {
+    import_prefixes: [OmegaConstructionImportPrefix; 512];
+    prefix_imports: [OmegaUseSyntax; 8192];
+    prefix_members: [OmegaRelativeSpan; 32768];
+    prefix_import_count: i32;
+    prefix_member_count: i32;
     states: [OmegaConstructionState; 16384];
     state_first: i32;
     // Root parameters have permanent argument homes across files. For larger
@@ -67,6 +78,8 @@ data OmegaConstructionDirectory {
 
 machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], entry: @[u8]) {
     self.construction.active = 0;
+    self.construction.prefix_import_count = 0;
+    self.construction.prefix_member_count = 0;
     self.construction.total.machine_count = 0;
     self.construction.total.state_count = 0;
     self.construction.total.parameter_count = 0;
@@ -140,6 +153,7 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
         transition true { true -> units(unit + 1, 0) }
     }
     machine index_unit(unit: i32, eligible: i32) {
+        self.retain_import_prefix(unit);
         // Lifetime arguments refer to their owner's binder spans in the pooled syntax tables.
         transition (eligible == 1) && (self.parser.first_data_lifetime < 0) &&
             (self.parser.root_count == self.parser.machine_count + self.parser.use_count +
@@ -331,7 +345,7 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
         }
     }
     machine name(unit: i32, local: i32, row: OmegaMachineSyntax) {
-        transition (row.path_member_count == 1) && (row.state_count >= 1) &&
+        transition (row.bound_operator.end == 0) && (row.file_qualifier.end == 0) && (row.path_member_count == 1) && (row.state_count >= 1) &&
             (row.is_bodyless == 0) && (row.has_target == 0) {
             true -> clauses(unit, local, row, 0)
             _ -> mark_ineligible(unit, row.start)
@@ -449,7 +463,8 @@ machine OmegaScalarCompiler::load_construction_unit(@mutable self, source: @[u8]
     self.parser.boundary_trait_count = first.service_count;
     self.parser.const_count = first.const_count;
     self.parser.unit_index = unit;
-    self.parser.append_unit(source[0..self.parser.sources.units[unit].end], self.parser.sources.units[unit].start);
+    let resume: i32 = self.restore_import_prefix(unit);
+    self.parser.append_unit(source[0..self.parser.sources.units[unit].end], resume);
     transition (self.parser.machine_count == end.machine_count) && (self.parser.machine_state_count == end.state_count - first.state_count) &&
         (self.parser.machine_parameter_count == self.parameter_row_base(first.parameter_count) + end.parameter_count - first.parameter_count) && (self.parser.data_count == end.data_count) &&
         (self.parser.data_field_count == end.field_count) && (self.parser.data_case_count == end.case_count) &&

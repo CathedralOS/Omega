@@ -395,6 +395,9 @@ impl<'a> DescriptorAnalysis<'a> {
         machines: &'a [DescriptorMachine],
         slice_rows: &'a super::engine::SliceRowsById<'a>,
         precomputed: &'a [std::sync::OnceLock<Option<std::sync::Arc<super::engine::Summary>>>],
+        precomputed_graphs: &'a [std::sync::OnceLock<
+            Option<std::sync::Arc<[DescriptorPosition]>>,
+        >],
     ) -> Self {
         let mut replay = Replay::with_type_index_and_rows(
             types,
@@ -404,6 +407,7 @@ impl<'a> DescriptorAnalysis<'a> {
             DescriptorSlotKind::BorrowedStorage,
         );
         replay.precomputed = Some(precomputed);
+        replay.precomputed_graphs = Some(precomputed_graphs);
         Self {
             replay,
             nominal_calls: &[],

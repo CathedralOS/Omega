@@ -1,0 +1,8 @@
+{
+  "role": "intended-invalid",
+  "entry": "main.omg",
+  "rejection_contains": [
+    "cannot prove the `terminates by` measure decreases at this call",
+    "the caller and successor measures are provably equal here; the component contains a complete cycle of such transfers"
+  ]
+}

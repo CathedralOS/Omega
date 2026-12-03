@@ -60,7 +60,7 @@ impl Replay<'_> {
             if !body.unresolved_contents_writes.is_empty() {
                 return None;
             }
-            super::case_flow::validate_graph(self, body)?;
+            self.validate_graph_cached(body)?;
             for (_, call) in body.known_invocations() {
                 if call.argument_contents.iter().any(Option::is_none) {
                     return None;

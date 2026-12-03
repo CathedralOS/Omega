@@ -1,0 +1,36 @@
+use {kernel}/levels.omg;
+use {kernel}/term.omg;
+use {kernel}/subst.omg;
+use {kernel}/whnf.omg;
+
+machine main() -> u8 terminates? {
+    let mutable levels: |levels|::LevelArena;
+    let mutable terms: |term|::TermArena;
+    let mutable signature: |term|::SignatureArena;
+    let mutable remap: |subst|::RemapScratch;
+    let mutable scratch: |whnf|::WhnfScratch;
+    |levels|::level_arena_reset(@mutable levels);
+    |term|::term_arena_reset(@mutable terms);
+    |term|::sig_arena_reset(@mutable signature);
+    |subst|::remap_scratch_reset(@mutable remap);
+
+    let ty: u32 = |term|::term_two(@mutable terms);
+    let variable: u32 = |term|::term_var(@mutable terms, 0);
+    let identity: u32 = |term|::term_lam(@mutable terms, ty, variable);
+    let argument: u32 = |term|::term_two_one(@mutable terms);
+    let application: u32 = |term|::term_app(@mutable terms, identity, argument);
+    let under_lambda: u32 = |term|::term_lam(@mutable terms, ty, application);
+
+    let mutable steps: |levels|::Budget = |levels|::budget_new(128);
+    let mutable empty: |levels|::Budget = |levels|::budget_new(0);
+    let reduced: |subst|::TermRes = |whnf|::weak_head_normalize(
+        @mutable levels, @mutable terms, @signature, @mutable remap, @mutable scratch, application, @mutable steps);
+    let stopped: |subst|::TermRes = |whnf|::weak_head_normalize(
+        @mutable levels, @mutable terms, @signature, @mutable remap, @mutable scratch, under_lambda, @mutable steps);
+    let refused: |subst|::TermRes = |whnf|::weak_head_normalize(
+        @mutable levels, @mutable terms, @signature, @mutable remap, @mutable scratch, application, @mutable empty);
+
+    match reduced.err == |levels|::ERR_OK && reduced.handle == argument
+        && stopped.err == |levels|::ERR_OK && stopped.handle == under_lambda
+        && refused.err == |levels|::ERR_STEP_CEILING { true -> 42, _ -> 7 }
+}

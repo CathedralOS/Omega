@@ -452,7 +452,9 @@ impl ReplayScope<'_> {
             row.inputs.take();
             row.structure.join_plan.discard_checked();
         }
-        if let Some(slot) = self.machine_slot(id) {
+        if self.reusable_analyses.is_some()
+            && let Some(slot) = self.machine_slot(id)
+        {
             self.invalidated_analyses.push(slot);
         }
     }
@@ -585,6 +587,9 @@ impl ReplayScope<'_> {
         &mut self,
         proposals: Vec<crate::result_summaries::ResultProposal>,
     ) -> Checked<()> {
+        if proposals.is_empty() {
+            return Ok(());
+        }
         // This publisher also forms the complete replacement before use.
         // A machine's new result summary is observed only by its callers
         // (including itself if it is directly recursive). Deduplicate callers

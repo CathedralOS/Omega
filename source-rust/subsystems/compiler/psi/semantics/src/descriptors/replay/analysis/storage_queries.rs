@@ -463,16 +463,7 @@ impl<'a> DescriptorAnalysis<'a> {
             .ok_or("descriptor backing has no captured value")?;
         let resolution = self
             .replay
-            .captured_value_storage(
-                machine,
-                state,
-                location,
-                &values,
-                &depth,
-                None,
-                BTreeMap::new(),
-                None,
-            )
+            .descriptor_backing_storage(machine, state, location, &values, &depth)
             .ok_or("descriptor backing has missing or unresolved captured storage")?;
         self.replay
             .checked_storage_family(machine, state, resolution)

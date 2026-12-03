@@ -8,22 +8,22 @@ use {system}/console.omg;
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 data Main { }
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
+machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
     let mutable configuration: |settings|::Settings;
     let accepted: bool = blocks? |settings|::settings(@mutable configuration);
     transition accepted { true -> blocks? header(@configuration), _ -> invalid() }
-    machine header(configuration: @|settings|::Settings) blocks? {
+    machine header(configuration: @|settings|::Settings) terminates? blocks? crashes? Trap {
         |console|::Console::write_line("raw,code,reconstructed_num,reconstructed_den,clip,error_num,error_den,bound_num,bound_den");
-        transition { _ -> blocks? sample(configuration, 0) }
+        transition { _ -> blocks? sample(configuration, 0 as + |numeric_policy|::Wrapping) }
     }
-    machine sample(configuration: @|settings|::Settings, index: i64 in |numeric_policy|::Wrapping) blocks? {
+    machine sample(configuration: @|settings|::Settings, index: i64 in |numeric_policy|::Wrapping) terminates? blocks? crashes? Trap {
         transition index < configuration.count { true -> blocks? read(configuration, index), _ -> blocks? trailing() }
     }
-    machine read(configuration: @|settings|::Settings, index: i64 in |numeric_policy|::Wrapping) blocks? {
+    machine read(configuration: @|settings|::Settings, index: i64 in |numeric_policy|::Wrapping) terminates? blocks? crashes? Trap {
         let raw: i64 in |numeric_policy|::Wrapping = blocks? |input|::number();
         transition raw >= -1000 && raw <= 1000 { true -> blocks? convert(configuration, index, raw), _ -> invalid() }
     }
-    machine convert(configuration: @|settings|::Settings, index: i64 in |numeric_policy|::Wrapping, raw: i64 in |numeric_policy|::Wrapping) blocks? {
+    machine convert(configuration: @|settings|::Settings, index: i64 in |numeric_policy|::Wrapping, raw: i64 in |numeric_policy|::Wrapping) terminates? blocks? crashes? Trap {
         let mutable result: |adc|::Conversion;
         |adc|::quantize(configuration, raw, @mutable result);
         |output|::integer(raw); |console|::Console::write(",");
@@ -37,7 +37,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         |output|::integer(result.bound_denominator); |console|::Console::write_line("");
         transition { _ -> blocks? sample(configuration, index + 1) }
     }
-    machine trailing() blocks? {
+    machine trailing() terminates? blocks? crashes? Trap {
         let extra: i64 in |numeric_policy|::Wrapping = blocks? |input|::number();
         transition extra == 2002 { true -> done(), _ -> invalid() }
     }
@@ -46,7 +46,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

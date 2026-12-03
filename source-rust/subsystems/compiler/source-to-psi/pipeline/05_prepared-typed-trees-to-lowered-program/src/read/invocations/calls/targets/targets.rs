@@ -393,7 +393,36 @@ impl<'t> Program<'t> {
         let owner = member.implementation;
         let row = member.row;
         self.visible_to(id, row.requirement)?;
-        self.visible_declaration_to(id, owner.symbol, owner.is_public)?;
+        if call.application().is_valid()
+            && self
+                .typed
+                .expression_table
+                .static_machine_application_is_valid(call.application())
+            && self
+                .typed
+                .expression_table
+                .static_machine_application(call.application())
+                .source_record_receiver
+                .is_some()
+        {
+            let supplying_argument = self
+                .typed
+                .static_record_source_receiver_argument(call.application())
+                .map_err(|reason| {
+                    let mut refusal = refuse_at(id, Unserved::Call("static record receiver"));
+                    refusal.detail.push_str(": ");
+                    refusal.detail.push_str(&reason);
+                    refusal
+                })?
+                .and_then(|(_, _, argument)| argument);
+            if let Some(argument) = supplying_argument {
+                self.static_conformance_selection(id, argument, owner.symbol)?;
+            } else {
+                self.visible_declaration_to(id, owner.symbol, owner.is_public)?;
+            }
+        } else {
+            self.visible_declaration_to(id, owner.symbol, owner.is_public)?;
+        }
         let template = row.realization_machine;
         if owner.type_parameters.is_empty() {
             let body = self.selected_member_instance(id, call, template, row.requirement)?;

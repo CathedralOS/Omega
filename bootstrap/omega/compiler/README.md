@@ -34,6 +34,9 @@ separately allocated trees, free-variable lookup and recursor arity.
 The [substitution regression](../../../tests/bootstrap/independent/kernel_substitution.py)
 adds the complete substitution module and executes capture-avoiding substitution
 under a lambda, including a free variable that must shift across the binder.
+The [weak-head normalization regression](../../../tests/bootstrap/independent/kernel_normalization.py)
+compiles the complete normalizer with those three modules. It applies an
+identity function, stops under a lambda and checks the exact budget error.
 The [quotient regression](../../../tests/bootstrap/independent/kernel_quotient.py)
 constructs all twenty quotient declarations. It checks that each has a type and
 that exactly the seven axiom declarations omit a body.
@@ -125,10 +128,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,510,051 bytes with SHA-256
-`a9a156dfa885ed2cc71b40ce83c9c5124052a686492e831fa41c87589f07c343`.
+The manifest materializes 1,562,224 bytes with SHA-256
+`37183e1ddf3365d1a6e82788632c37a94e5f09d123e8f419cde5d6f34b079e6d`.
 The manifest itself is 3,249 bytes, SHA-256
-`f46d02bbb28ff8f2123745425b5e965578ef142ebd2c929cde178e46ba8fd25d`;
+`878de582b05f72b651d0bc32a3c0e21c8c8e04203f211b787143bfa6e49e302e`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -160,8 +163,14 @@ file retains its original resource diagnostic. Free machines may take or return 
 and may contain nested states. A [returned shared slice](../../../tests/bootstrap/independent/returned_views.py)
 can borrow quoted image bytes or the signature’s single shared reference input.
 The call keeps the actual input borrowed while its result is in use. Terminal
-calls retain the caller’s frame when a result argument borrows its local
-storage. An [immutable local slice](../../../tests/bootstrap/independent/local_views.py)
+calls can lend a local to another state of the same machine in their shared
+activation. The checker verifies that the receiving state consumes the loan
+before its next terminal transfer. It can still forward unrelated input
+references. Transfers that need the local beyond that point retain the caller’s
+frame, which the bootstrap checker refuses on a recursive cycle.
+[Terminal loan checks](../../../tests/bootstrap/independent/terminal_backing.py)
+
+An [immutable local slice](../../../tests/bootstrap/independent/local_views.py)
 copies the descriptor and preserves its backing through aliases and returns.
 Image bytes and shared incoming storage outlive that local. A slice into
 owned local storage or an exclusive input still requires a retained loan.
@@ -170,6 +179,13 @@ The declaration directory retains names, visibility, owner files and disjoint
 ranges for data declarations, fields, sum cases, payloads, machines, states
 and parameters. Up to 16,384 state labels can span a construction request.
 Each file still parses at most 4,096 states.
+
+When the pooled syntax arena fills, the directory can retain each file's
+leading imports. Reloading a file restores their syntax rows and resumes
+parsing after the last retained semicolon. The ordinary resolver checks the
+whole file, including aliases on either side of that point. The cache holds
+up to 8,192 imports and 32,768 member spans across the request. Once it fills,
+the parser reads the remaining source on each visit.
 The parser admits at most 16,384 parameters in one file. A multi-file request
 can exceed that total. Machine roots keep permanent argument slots across
 files, and nested machines reuse the remaining slots while their file is
@@ -434,8 +450,10 @@ so a write through a mutable loan is visible when the caller resumes. A
 terminal transition forwarding incoming loans reuses the current frame after
 staging all arguments. On a transfer to another machine the emitter first
 assembles the target parameters above that frame, then copies them down before
-jumping. When the transfer borrows a caller place, the emitter uses a returning
-call and forwards its result. The caller's backing survives the callee's
+jumping. States of the same machine occupy disjoint storage in that frame.
+A receiving state can consume a loan of another state's local before
+transferring again. For loans that require the caller's frame, the emitter
+uses a returning call and forwards its result. The caller's backing survives the callee's
 terminal chain. The invocation checker refuses this lowering if the lending
 edge lies on a cycle, where preserving another caller on each turn could
 accumulate frames. [Terminal backing](checking/terminal_backing.epsilon) ·
@@ -490,12 +508,23 @@ carrier mask. Both operands execute once in source order.
 Plain `u64` addition by a nonnegative literal is admitted when
 checked upper bounds prove the complete result at most 2147483647. The emitted
 word addition is then exact; unproved plain arithmetic remains unsupported.
+For plain `u32` and `u64`, a [three-operand bound](../../../tests/bootstrap/independent/variable_sum.py)
+such as `a + b <= limit` also proves the sum fits its carrier. Callers can
+supply the bound using the checked remaining capacity `limit - b`. Equality
+requires both directions or an exact subtraction with the same operands.
 Qualified `u32 in Trapping` supports addition, subtraction and multiplication;
 qualified `u64 in Trapping` supports addition and subtraction. Each selected
 core operator checks overflow or underflow and realizes an abnormal Alpha Trap.
 For unsigned subtraction by a nonnegative literal, a checked lower bound on the
 left operand can discharge the underflow route. Both operands still contribute
 their own effects and Alpha still performs the runtime check.
+The explicit `+%`, `-%`, and `*%` operators accept unqualified unsigned
+operands of width 1 through 32 or 64. At least one operand establishes the
+carrier. Both operands evaluate once, left to right, and the result is the
+bare carrier reduced modulo its width. An enclosing Exact operation must
+establish its own bounds. The [wrapping operator gate](../../../tests/bootstrap/independent/wrapping_operators.py)
+exercises word overflow, narrow underflow, precedence and carrier mismatches.
+
 Qualified `u64 in Wrapping` supports addition, subtraction and multiplication
 modulo 2^64. These operations introduce no crash effect and retain the policy
 on the result. The qualified operand selects the family; a same-carrier plain peer is allowed,
@@ -640,6 +669,13 @@ the live length in two words. The caller retains the shared loan through
 argument evaluation. The storage test forwards the final two bytes of the
 construction input and reads the last byte through a nested call.
 [Shared slice checking](checking/shared_slices.epsilon) · [Alpha slice emission](alpha/shared_slices.epsilon)
+
+For a shared fixed-array parameter `block: @[T; N]`, `block as @[T]`
+yields a descriptor spanning the same `N` elements. An explicit borrow of an
+owned array place can form the same view. Both use the checked range's backing,
+element stride, loan and return provenance. The parser retains other reference
+cast targets for later checking. General layout reinterpretation and mutable
+slice results remain outside this construction profile.
 
 A shared incoming slice can also be narrowed with pure, checked `u64`
 endpoints. The compiler proves `start <= end <= source.length` for that exact
@@ -855,6 +891,15 @@ the retained statement slice. An optional leading target selector is
 retained as an exact span on the same machine row; selection and activation
 remain later phases.
 
+A free machine may bind one of the fixed operator spellings before its name.
+The [parser gate](../../../tests/bootstrap/interpreted/omega-parser/main.epsilon)
+checks the operator span, optional file alias and ordinary declaration path
+independently. In `machine + |units|::Distance::add` the name ends in `add`.
+In `machine |units|::Distance::get` the first pipe opens the file alias.
+Construction of an operator declaration or an externally attached machine
+requires checked operand selection and attachment. This compiler reports
+incomplete for those declarations and for operator-bearing trait rows.
+
 A data declaration can bind lifetimes and forward them through a named field
 type. In `source/library/system/calling.omg`, the `Rejected` case of
 `BoundaryPlanResult<'reason>` stores a `CallingPolicyRejection<'reason>`.
@@ -870,8 +915,10 @@ provider signature.
 
 See [lifetimes and carried borrows](../../../wiki/spec/language/lifetimes.md).
 
-A nongeneric domain declaration retains its visibility, name, carrier type,
-and ordered predicate expressions. For example,
+A domain declaration retains its visibility, binders, carrier type and ordered
+predicate expressions. The core numeric policy declaration
+`public domain<T> T::Wrapping requires |integer|::is_fixed_width_integer::<T>();`
+owns one type binder and one predicate. For example,
 `public domain [u8]::Utf8 requires |bytes|::valid_utf8(@self[..]);`
 in `source/library/system/calling.omg` retains the slice carrier and the call on
 its borrowed subject. A declaration ending directly in `;` has zero predicates.
@@ -879,8 +926,9 @@ The parser rejects the retired subject binder and brace body. The compiler
 reports incomplete at the domain keyword until it checks the carrier and its
 proof obligations.
 
-Ordinary traits, free machines, and nested machine states retain their ordered
-typed static parameters. For example, `posix_console_read_byte<const Raw:
+Domains, ordinary traits, free machines and nested states use the same ordered
+parameter list. A bare type binder such as `T` and a typed `const` binder
+have distinct kinds and share duplicate-name checking. For example, `posix_console_read_byte<const Raw:
 PosixConsoleRawOperations>()` in `source/library/system/console.omg` owns a
 parameter named `Raw` with that declared type. Nested states and sibling
 declarations own separate parameter ranges and may reuse a name. A duplicate

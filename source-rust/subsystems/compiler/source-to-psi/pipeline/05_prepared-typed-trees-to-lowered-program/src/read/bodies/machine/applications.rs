@@ -104,7 +104,7 @@ impl<'t> Program<'t> {
                 Unserved::Declaration("machine admission after storage metadata"),
             ));
         }
-        if self.unapplied_map_body(symbol)
+        if self.unapplied_type_map_body(symbol)
             && !matches!(reading, Reading::GenericEntry)
             && !(self.rigid && matches!(&reading, Reading::Applied(_)))
             && !(self.rigid && matches!(reading, Reading::Implementation))

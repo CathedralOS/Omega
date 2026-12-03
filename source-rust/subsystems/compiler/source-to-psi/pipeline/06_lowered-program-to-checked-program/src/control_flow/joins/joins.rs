@@ -276,8 +276,9 @@ impl JoinPlan {
     }
 
     pub(crate) fn discard_checked(&self) {
-        artifacts::compile_timings::counters::record_join_plan_discard();
-        self.checked.lock().expect("join facts").take();
+        if self.checked.lock().expect("join facts").take().is_some() {
+            artifacts::compile_timings::counters::record_join_plan_discard();
+        }
     }
 
     /// Drop inference caches once final discharge has taken its verdicts so
