@@ -11,7 +11,7 @@ use {system}/console.omg;
 data Main { }
 
 // The entry owns input, private codec storage, decoding and certification.
-machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
     let mutable input: |model|::InputBuffer;
     let success: bool = blocks? |input|::read_input(@mutable input);
     transition success && input.length > 0 {
@@ -81,7 +81,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

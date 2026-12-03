@@ -266,7 +266,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         transition { _ -> audit_loop(main) }
     }
     machine emit_audit(main: @mutable Main)
-    requires main.event >= 0 && main.event < 3  terminates? {
+    terminates? {
         |console|::Console::write("event="); |report|::number(main.event);
         |console|::Console::write(" marginal_ppm="); |report|::number(main.marginal as - |numeric_policy|::Wrapping);
         |console|::Console::write(" repaired_ppm="); |report|::number(main.repaired as - |numeric_policy|::Wrapping);

@@ -4,19 +4,19 @@ use {omega}/language/core/process_authority.omg;
 use {system}/console.omg;
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Decimal output is authored here rather than relying on a numeric library.
-public machine write_number(value: i64 in |numeric_policy|::Saturating) terminates? reaches |process_authority|::StandardOutput
+public machine write_number(value: i64 in |numeric_policy|::Saturating) reaches |process_authority|::StandardOutput
 invokes |console|::Console
 {
     transition value < 0 {
         true -> negative(value),
         false -> digit(value, 1000000000, false)
     }
-    machine negative(value: i64 in |numeric_policy|::Saturating) terminates? {
+    machine negative(value: i64 in |numeric_policy|::Saturating) {
         |console|::Console::write("-");
         transition { _ -> digit(0 - value, 1000000000, false) }
     }
     machine digit(value: i64 in |numeric_policy|::Saturating, place: i64 in |numeric_policy|::Saturating, started: bool)
-    requires place > 0  terminates? {
+    requires place > 0 {
         let number: i64 in |numeric_policy|::Saturating = value / place;
         let remaining: i64 in |numeric_policy|::Saturating = value % place;
         transition number > 0 || started || place == 1 {
@@ -24,20 +24,20 @@ invokes |console|::Console
             false -> next(remaining, place, started)
         }
     }
-    machine emit(value: i64 in |numeric_policy|::Saturating, place: i64 in |numeric_policy|::Saturating, number: i64 in |numeric_policy|::Saturating) terminates? {
+    machine emit(value: i64 in |numeric_policy|::Saturating, place: i64 in |numeric_policy|::Saturating, number: i64 in |numeric_policy|::Saturating) {
         |console|::Console::write_byte(|numeric_conversion|::narrow_i64_to_i32_saturating((number + 48) as - |numeric_policy|::Saturating));
         transition { _ -> next(value, place, true) }
     }
-    machine next(value: i64 in |numeric_policy|::Saturating, place: i64 in |numeric_policy|::Saturating, started: bool) terminates? {
+    machine next(value: i64 in |numeric_policy|::Saturating, place: i64 in |numeric_policy|::Saturating, started: bool) {
         let following: i64 in |numeric_policy|::Saturating = place / 10;
         transition following > 0 {
             true -> digit(value, following, started),
             false -> done()
         }
     }
-    machine done() terminates? {}
+    machine done() {}
 }
-public machine write_echo(index: u64 in |numeric_policy|::Saturating, result: |records|::EchoResult) terminates? reaches |process_authority|::StandardOutput
+public machine write_echo(index: u64 in |numeric_policy|::Saturating, result: |records|::EchoResult) reaches |process_authority|::StandardOutput
 invokes |console|::Console
 {
     |console|::Console::write("echo ");
@@ -49,15 +49,15 @@ invokes |console|::Console
         result.order == 1 -> primary(result),
         _ -> multiple(result)
     }
-    machine unmatched() terminates? { |console|::Console::write_line("unmatched"); }
-    machine ambiguous(result: |records|::EchoResult) terminates? {
+    machine unmatched() { |console|::Console::write_line("unmatched"); }
+    machine ambiguous(result: |records|::EchoResult) {
         |console|::Console::write("ambiguous paths="); write_number(result.matches); |console|::Console::write_line("");
     }
-    machine primary(result: |records|::EchoResult) terminates? {
+    machine primary(result: |records|::EchoResult) {
         |console|::Console::write("primary layer="); write_number(result.layer);
         |console|::Console::write(" thickness_um="); write_number(result.thickness); |console|::Console::write_line("");
     }
-    machine multiple(result: |records|::EchoResult) terminates? {
+    machine multiple(result: |records|::EchoResult) {
         |console|::Console::write("multiple layer="); write_number(result.layer);
         |console|::Console::write(" order="); write_number(result.order); |console|::Console::write_line("");
     }
