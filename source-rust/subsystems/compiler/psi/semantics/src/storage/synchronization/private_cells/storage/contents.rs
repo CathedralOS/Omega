@@ -287,10 +287,14 @@ impl Stored {
     // Identical cells keep all values established at incoming edges. Zero
     // remains untyped until a checked operation supplies its scalar type.
     pub(in super::super) fn join(&mut self, other: &Self) {
+        self.join_on(other, (BranchConditions::ANY, BranchConditions::ANY));
+    }
+
+    pub(super) fn join_on(&mut self, other: &Self, paths: (BranchConditions, BranchConditions)) {
         self.join_with(
             other,
-            &mut Location::join,
-            (BranchConditions::ANY, BranchConditions::ANY),
+            &mut |left, right| left.join_on(right, paths.0, paths.1),
+            paths,
             None,
         );
     }
