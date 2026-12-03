@@ -17,6 +17,7 @@ use crate::source_state::types::TypeReferenceHandle;
 /// arenas and the place where the answer is retained differ.
 pub(super) struct CallInput {
     pub(super) target: SymbolHandle,
+    pub(super) trait_receiver: SymbolHandle,
     pub(super) name: Identifier,
     pub(super) application:
         crate::source_state::static_applications::StaticMachineApplicationHandle,
@@ -36,8 +37,22 @@ impl CallInput {
         expected_result: Option<TypeReferenceHandle>,
     ) -> Option<Self> {
         let call = program.expression_table.call_node(expression)?;
+        let trait_receiver = if call.selects_only_nominal_route()
+            && call.carries_only_positional_arguments()
+            && !call.requirement_application.is_valid()
+        {
+            program
+                .expression_table
+                .name_path_node(call.receiver)
+                .map(|path| path.symbol)
+                .filter(|&symbol| program.trait_definition_by_symbol(symbol).is_some())
+                .unwrap_or_default()
+        } else {
+            SymbolHandle::invalid()
+        };
         Some(CallInput {
             target: call.target_symbol,
+            trait_receiver,
             name: call.target.clone(),
             application: call.authored_machine_application,
             explicit: !call.machine_arguments.is_empty(),
@@ -343,8 +358,7 @@ pub(super) fn select_call(
     if !call.target.is_valid()
         && !call.application.is_valid()
         && call.binding.is_none()
-        && call.ordinary
-        && ordinary_scope
+        && (call.trait_receiver.is_valid() || (call.ordinary && ordinary_scope))
         && let Some(target) =
             select_closed_call(program, call, caller, call.expected_result, mutated)?
     {
@@ -566,51 +580,77 @@ pub(super) fn select_closed_call(
     expected_result: Option<TypeReferenceHandle>,
     mutated: &mut Vec<ExpressionHandle>,
 ) -> Result<Option<SymbolHandle>, Diagnostic> {
-    let Some(candidates) =
-        source_call_candidates(program, caller, call.name.as_str(), call.source_span)
-    else {
-        return Ok(None);
+    let candidates = if let Some(owner) = program.trait_definition_by_symbol(call.trait_receiver) {
+        if !owner.type_parameters.is_empty() || !owner.lifetime_parameters.is_empty() {
+            return Ok(None);
+        }
+        program
+            .trait_machine_signatures(owner)
+            .iter()
+            .filter(|signature| signature.name == call.name)
+            .map(|signature| signature.symbol)
+            .collect()
+    } else {
+        let Some(candidates) =
+            source_call_candidates(program, caller, call.name.as_str(), call.source_span)
+        else {
+            return Ok(None);
+        };
+        candidates
     };
-    if candidates.is_empty() {
-        return Ok(None);
-    }
     let expected_dispatch = program.normalized_result_dispatch_set(
         expected_result.unwrap_or_else(TypeReferenceHandle::invalid),
     );
     let mut headers = Vec::with_capacity(candidates.len());
     for candidate in candidates {
-        let Some(machine) = program.machine_by_symbol(candidate) else {
-            return Ok(None);
+        let (result, parameters): (_, Vec<_>) = if call.trait_receiver.is_valid() {
+            let Some((_, signature)) = program.trait_machine_signature(candidate) else {
+                return Ok(None);
+            };
+            if !signature.type_parameters.is_empty() {
+                return Ok(None);
+            }
+            (
+                signature.return_type,
+                program
+                    .state_signature_parameters(signature)
+                    .iter()
+                    .map(|parameter| parameter.type_reference)
+                    .collect(),
+            )
+        } else {
+            let Some(machine) = program.machine_by_symbol(candidate) else {
+                return Ok(None);
+            };
+            let Some(state) = program.machine_states(machine).first() else {
+                return Ok(None);
+            };
+            let parameters = program.state_parameters(state);
+            if parameters.len() != call.arguments.len()
+                || program.normalized_result_dispatch_set(state.return_type) != expected_dispatch
+            {
+                continue;
+            }
+            if !program.machine_type_parameters(machine).is_empty()
+                || machine.has_data_owner()
+                || program.symbols.get(candidate).declaration_owner.is_valid()
+                || !program.machine_callable_identity(machine).is_valid()
+            {
+                return Ok(None);
+            }
+            (
+                state.return_type,
+                parameters
+                    .iter()
+                    .map(|parameter| parameter.type_reference)
+                    .collect(),
+            )
         };
-        let Some(state) = program.machine_states(machine).first() else {
-            return Ok(None);
-        };
-        let parameters = program.state_parameters(state);
-        if parameters.len() != call.arguments.len()
-            || program.normalized_result_dispatch_set(state.return_type) != expected_dispatch
+        if parameters.len() == call.arguments.len()
+            && program.normalized_result_dispatch_set(result) == expected_dispatch
         {
-            continue;
+            headers.push((candidate, parameters));
         }
-        // Lifetime names do not choose a carrier overload. The existing
-        // carrier identity compares type, access and domains; ordinary call
-        // formation must still instantiate and check the selected lifetimes.
-        if !program.machine_type_parameters(machine).is_empty()
-            || machine.has_data_owner()
-            || program.symbols.get(candidate).declaration_owner.is_valid()
-        {
-            return Ok(None);
-        }
-        let identity = program.machine_callable_identity(machine);
-        if !identity.is_valid() {
-            return Ok(None);
-        }
-        headers.push((
-            candidate,
-            parameters
-                .iter()
-                .map(|parameter| parameter.type_reference)
-                .collect::<Vec<_>>(),
-        ));
     }
     let mut selected = None;
     for (candidate, parameters) in headers {
