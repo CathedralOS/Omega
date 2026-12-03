@@ -73,7 +73,7 @@ pub fn validate_frame_root(
             Err(Error::ArtifactMismatch)
         };
     };
-    if frame.post_allocation_machine != *machine
+    if !frame.post_allocation_machine.names(machine)
         || frame.target != machine.target
         || frame.register_environment != machine.register_environment
         || frame.physical_register_model != machine.physical_register_model

@@ -8,30 +8,28 @@ use optimization_core::{
     OptimizationSelectionIdentity, OptimizationUnitIdentity, OptimizationWorkBudget,
 };
 use register_model::TargetRegisterEnvironmentIdentity;
+use selected_instructions::SelectedInstructionPlan;
 use selected_instructions::test_support::placeholder_plan;
 use std::sync::Arc;
 use target::NativeTarget;
 
-fn record() -> PostAllocationOptimizationManifest {
-    let selected = placeholder_plan(1);
+fn record(
+    selected: &Arc<SelectedInstructionPlan>,
+    homes: &Arc<RegisterHomePlan>,
+) -> PostAllocationOptimizationManifest {
     PostAllocationOptimizationManifest {
         stage: PostAllocationManifestStage::RegisterHomes,
         optimization_unit: OptimizationUnitIdentity::from_canonical_bytes(b"unit"),
         selection: OptimizationSelectionIdentity::from_bytes([3; 32]),
         budget_per_pass: OptimizationWorkBudget::new(1, 1, 1, 1, 1).unwrap(),
         target: NativeTarget::linux_x64(),
-        selected: Arc::clone(&selected),
+        selected: selected_instructions::SelectedInstructionPlanHandle::of(selected),
         selected_lowering_output: None,
         pre_allocation_output: None,
         selected_transformations: Vec::new(),
         register_environment: TargetRegisterEnvironmentIdentity::from_bytes([4; 32]),
         allocator_availability: AllocatorAvailabilityIdentity::from_bytes([6; 32]),
-        homes: Arc::new(RegisterHomePlan {
-            selected,
-            register_environment: TargetRegisterEnvironmentIdentity::from_bytes([4; 32]),
-            allocator_availability: AllocatorAvailabilityIdentity::from_bytes([6; 32]),
-            functions: Vec::new(),
-        }),
+        homes: crate::RegisterHomePlanHandle::of(homes),
         spills: PostAllocationSpillStatus::NotRequiredForValidatedHomePlan,
         frame: PostAllocationUnavailableData::Unavailable,
         emission: PostAllocationUnavailableData::Unavailable,
@@ -50,47 +48,71 @@ fn record() -> PostAllocationOptimizationManifest {
 /// decision, its order or a shared plan makes two manifests differ.
 #[test]
 fn manifest_comparison_sees_every_recorded_decision() {
-    let baseline = record();
-    assert_eq!(baseline, record());
-    let mutations: Vec<fn(&mut PostAllocationOptimizationManifest)> = vec![
-        |record| {
+    let selected = placeholder_plan(1);
+    let other_selected = placeholder_plan(2);
+    let homes = Arc::new(RegisterHomePlan {
+        selected: Arc::clone(&selected),
+        register_environment: TargetRegisterEnvironmentIdentity::from_bytes([4; 32]),
+        allocator_availability: AllocatorAvailabilityIdentity::from_bytes([6; 32]),
+        functions: Vec::new(),
+    });
+    let other_homes = Arc::new(RegisterHomePlan {
+        selected: Arc::clone(&selected),
+        register_environment: TargetRegisterEnvironmentIdentity::from_bytes([11; 32]),
+        allocator_availability: AllocatorAvailabilityIdentity::from_bytes([6; 32]),
+        functions: Vec::new(),
+    });
+    let baseline = record(&selected, &homes);
+    assert_eq!(baseline, record(&selected, &homes));
+    let mutations: Vec<Box<dyn Fn(&mut PostAllocationOptimizationManifest)>> = vec![
+        Box::new(|record| {
             record.optimization_unit = OptimizationUnitIdentity::from_canonical_bytes(b"other")
-        },
-        |record| record.selection = OptimizationSelectionIdentity::from_bytes([8; 32]),
-        |record| record.budget_per_pass = OptimizationWorkBudget::new(2, 1, 1, 1, 1).unwrap(),
-        |record| record.target = NativeTarget::linux_arm64(),
-        |record| record.selected = placeholder_plan(2),
-        |record| record.selected_lowering_output = Some(placeholder_plan(1)),
-        |record| record.pre_allocation_output = Some(placeholder_plan(1)),
-        |record| {
+        }),
+        Box::new(|record| record.selection = OptimizationSelectionIdentity::from_bytes([8; 32])),
+        Box::new(|record| {
+            record.budget_per_pass = OptimizationWorkBudget::new(2, 1, 1, 1, 1).unwrap()
+        }),
+        Box::new(|record| record.target = NativeTarget::linux_arm64()),
+        Box::new(|record| {
+            record.selected =
+                selected_instructions::SelectedInstructionPlanHandle::of(&other_selected)
+        }),
+        Box::new(|record| {
+            record.selected_lowering_output = Some(
+                selected_instructions::SelectedInstructionPlanHandle::of(&selected),
+            )
+        }),
+        Box::new(|record| {
+            record.pre_allocation_output = Some(
+                selected_instructions::SelectedInstructionPlanHandle::of(&selected),
+            )
+        }),
+        Box::new(|record| {
             record.selected_transformations = vec![
                 PostAllocationSelectedTransformation::RuntimeSpill,
                 PostAllocationSelectedTransformation::LiteralFold,
             ]
-        },
-        |record| {
+        }),
+        Box::new(|record| {
             record.register_environment = TargetRegisterEnvironmentIdentity::from_bytes([10; 32])
-        },
-        |record| {
+        }),
+        Box::new(|record| {
             record.allocator_availability = AllocatorAvailabilityIdentity::from_bytes([12; 32])
-        },
-        |record| {
-            Arc::make_mut(&mut record.homes).register_environment =
-                TargetRegisterEnvironmentIdentity::from_bytes([11; 32])
-        },
-        |record| record.spills = PostAllocationSpillStatus::RealizedInSelectedProgram,
-        |record| record.statistics.functions += 1,
-        |record| record.statistics.assignments += 1,
-        |record| record.statistics.distinct_physical_views += 1,
-        |record| record.statistics.virtual_interferences += 1,
-        |record| record.statistics.fixed_view_transitions += 1,
+        }),
+        Box::new(|record| record.homes = crate::RegisterHomePlanHandle::of(&other_homes)),
+        Box::new(|record| record.spills = PostAllocationSpillStatus::RealizedInSelectedProgram),
+        Box::new(|record| record.statistics.functions += 1),
+        Box::new(|record| record.statistics.assignments += 1),
+        Box::new(|record| record.statistics.distinct_physical_views += 1),
+        Box::new(|record| record.statistics.virtual_interferences += 1),
+        Box::new(|record| record.statistics.fixed_view_transitions += 1),
     ];
     for mutate in mutations {
-        let mut changed = record();
+        let mut changed = record(&selected, &homes);
         mutate(&mut changed);
         assert_ne!(baseline, changed);
     }
-    let mut ordered = record();
+    let mut ordered = record(&selected, &homes);
     ordered.selected_transformations = vec![
         PostAllocationSelectedTransformation::RuntimeSpill,
         PostAllocationSelectedTransformation::LiteralFold,

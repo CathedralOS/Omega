@@ -50,8 +50,8 @@ fn derive_frame_layout(
     if machine_plan.target != environment.target()
         || machine_plan.register_environment != environment.identity()
         || machine_plan.physical_register_model != environment.physical().identity()
-        || !eq_arc(&requirement_plan.selected, &machine_plan.selected)
-        || !eq_arc(&requirement_plan.homes, &machine_plan.homes)
+        || !requirement_plan.selected.names(&machine_plan.selected)
+        || requirement_plan.homes != machine_plan.homes
         || !eq_arc(
             &requirement_plan.post_allocation_manifest,
             &machine_plan.post_allocation_manifest,
@@ -133,7 +133,9 @@ fn derive_frame_layout(
     };
 
     Ok(TargetFrameLayoutPlan {
-        post_allocation_machine: Arc::clone(machine),
+        post_allocation_machine: post_allocation_machine::PostAllocationMachinePlanHandle::of(
+            machine,
+        ),
         callee_saved_requirements: Arc::clone(requirements),
         callee_save_storage: storage.shared_plan(),
         register_environment: environment.identity(),

@@ -72,15 +72,17 @@ fn apply_frame_protocol_to_fragments(
                         && row.normalized_foreign_call_fixup.is_none()
                 );
                 let fixup = row.internal_machine_fixup.as_ref();
-                origins.instructions.push(FragmentInstructionOrigin {
-                    id: row.instruction,
-                    provenance: row.provenance.clone(),
-                    control: Ok(row.control.clone()),
-                    callee: fixup.map(|f| f.callee),
-                    foreign: None,
-                    image_reference: None,
-                    import_free: Ok(false),
-                });
+                origins
+                    .instructions
+                    .push(FragmentInstructionOrigin::from_parts(
+                        row.instruction,
+                        row.provenance.clone(),
+                        Ok(row.control.clone()),
+                        fixup.map(|f| f.callee),
+                        None,
+                        None,
+                        Ok(false),
+                    ));
                 rows.instructions.push(ResolvedSelectedFormRow { instruction: row.instruction, alternative: row.alternative, offset: row.offset,
                     bytes: row.bytes.clone(), branch: row.branch.clone(), image_address_fixup: None, normalized_foreign_call_fixup: None,
                     internal_machine_fixup: fixup.map(|f| Box::new(machine_code::SelectedFormInternalMachineFixup {
@@ -281,7 +283,9 @@ fn source_plan() -> FunctionFragmentEmissionPlan {
             program_fingerprint: SemanticFingerprint::from_bytes([3; 32]),
         },
         work_schedule: WorkScheduleIdentity::new(1).unwrap(),
-        selected: selected_instructions::test_support::placeholder_plan(1),
+        selected: selected_instructions::SelectedInstructionPlanHandle::of(
+            &selected_instructions::test_support::placeholder_plan(1),
+        ),
         target: NativeTarget::linux_x64(),
         entry: machine,
         functions: vec![FunctionFragment {

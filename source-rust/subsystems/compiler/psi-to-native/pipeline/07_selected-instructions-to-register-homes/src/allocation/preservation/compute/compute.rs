@@ -28,10 +28,8 @@ pub(crate) fn derive(
     let environment = source.register_environment();
     let homes = source.homes();
     let manifest = source.post_allocation_manifest().record();
-    if (!std::ptr::eq(&*manifest.selected, selected.selected_plan())
-        && *manifest.selected != *selected.selected_plan())
-        || (!std::sync::Arc::ptr_eq(&manifest.homes, homes.plan_handle())
-            && manifest.homes != *homes.plan_handle())
+    if !manifest.selected.names(selected.selected_plan())
+        || !manifest.homes.names(homes.plan())
         || manifest.register_environment != environment.identity()
         || manifest.target != environment.target()
     {
@@ -60,8 +58,10 @@ pub(crate) fn derive(
         });
     }
     Ok(AllocatedCalleeSavedRequirementPlan {
-        selected: selected.shared_selected_plan(),
-        homes: homes.shared_plan(),
+        selected: selected_instructions::SelectedInstructionPlanHandle::of(
+            &selected.shared_selected_plan(),
+        ),
+        homes: register_homes::RegisterHomePlanHandle::of(homes.plan_handle()),
         post_allocation_manifest: std::sync::Arc::clone(manifest),
         register_environment: environment.identity(),
         physical_register_model: environment.physical().identity(),

@@ -224,14 +224,6 @@ pub(crate) fn emit_realization_object(
         .map(native_encoding::encode)
         .transpose()
         .map_err(|error| vec![error])?;
-    let encoded = BodyRoster {
-        root: physical,
-        private: private_bodies,
-    }
-    .try_map(
-        |body| compile_body::encode_physical_body(body, observation).map_err(root_error),
-        |body| body.encode(),
-    )?;
     let runtime_provisions = runtime_provisions
         .map(|runtime| runtime.map_adapters(crate::driver::runtime::foreign_adapters::place));
     let hosted_entry = hosted_entry
@@ -242,20 +234,41 @@ pub(crate) fn emit_realization_object(
         .map(placement::resolve)
         .transpose()
         .map_err(|error| vec![error])?;
-    let layouts = encoded.try_map(
-        |body| compile_body::layout_encoded_body(body, observation).map_err(root_error),
-        |body| body.layout(),
-    )?;
     let runtime_provisions = runtime_provisions
         .map(|runtime| runtime.map_adapters(crate::driver::runtime::foreign_adapters::construct));
     let hosted_entry = hosted_entry.map(object_file::publish);
     let physical_entry = physical_entry.map(object_file::publish);
-    let objects = observation.timings.measure(
-        artifacts::compile_timings::StageMeta::new("Native 14", "PlacedFunctions", "BodyObjects"),
-        || {
-            layouts.try_map(
-                |body| compile_body::construct_body_object(body).map_err(root_error),
-                |body| body.construct_object(),
+    // Pipeline encode -> layout -> object construction per body so only one body's
+    // encoding, resolved layout, and placed fragments stay live at a time.
+    let objects = BodyRoster {
+        root: physical,
+        private: private_bodies,
+    }
+    .try_map(
+        |body| {
+            let encoded =
+                compile_body::encode_physical_body(body, observation).map_err(root_error)?;
+            let laid_out =
+                compile_body::layout_encoded_body(encoded, observation).map_err(root_error)?;
+            observation.timings.measure(
+                artifacts::compile_timings::StageMeta::new(
+                    "Native 14",
+                    "PlacedFunctions",
+                    "BodyObjects",
+                ),
+                || compile_body::construct_body_object(laid_out).map_err(root_error),
+            )
+        },
+        |body| {
+            let encoded = body.encode()?;
+            let laid_out = encoded.layout()?;
+            observation.timings.measure(
+                artifacts::compile_timings::StageMeta::new(
+                    "Native 14",
+                    "PlacedFunctions",
+                    "BodyObjects",
+                ),
+                || laid_out.construct_object(),
             )
         },
     )?;

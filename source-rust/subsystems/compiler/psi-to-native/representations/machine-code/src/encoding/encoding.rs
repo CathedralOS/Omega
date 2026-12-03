@@ -27,7 +27,7 @@ pub mod import_code;
 pub mod program_context;
 
 use crate::SelectedFormInternalMachineFixup;
-use post_allocation_machine::PostAllocationMachinePlan;
+use post_allocation_machine::PostAllocationMachinePlanHandle;
 use register_model::{RegisterUnitId, RegisterViewId};
 use selected_instructions::{MachineAlternativeKey, MachineEncodedEffects, SelectedInstructionId};
 use std::collections::HashMap;
@@ -36,7 +36,7 @@ use std::sync::{Arc, Weak};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectedFormEncoding {
-    pub machine: Arc<PostAllocationMachinePlan>,
+    pub machine: PostAllocationMachinePlanHandle,
     pub rows: Vec<SelectedFormEncodingRow>,
     pub encoded: Arc<SelectedFormEncodedRowStore>,
     pub frame: Option<Arc<crate::TargetFrameLayoutPlan>>,
@@ -44,7 +44,7 @@ pub struct SelectedFormEncoding {
 }
 
 impl SelectedFormEncoding {
-    pub fn machine(&self) -> &Arc<PostAllocationMachinePlan> {
+    pub fn machine(&self) -> &PostAllocationMachinePlanHandle {
         &self.machine
     }
 
@@ -121,12 +121,12 @@ pub struct SelectedFormDecodedFootprint {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SelectedFormEncodedByteSpan {
-    pub offset: u64,
-    pub byte_count: u64,
+    pub offset: u32,
+    pub byte_count: u32,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct SelectedFormDecodedFootprintHandle(u64);
+pub struct SelectedFormDecodedFootprintHandle(u32);
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SelectedFormEncodedRowStore {
@@ -139,11 +139,16 @@ impl SelectedFormEncodedRowStore {
         Self::default()
     }
 
-    pub fn with_row_capacity(row_count: usize) -> Self {
+    pub fn with_row_capacity(_row_count: usize) -> Self {
         Self {
             bytes: Vec::new(),
-            footprints: SharedFootprints::with_row_capacity(row_count),
+            footprints: SharedFootprints::default(),
         }
+    }
+
+    /// Release the deduplication index after encoding completes; lookups only read `rows`.
+    pub fn seal(&mut self) {
+        self.footprints.seal();
     }
 
     pub fn intern(
@@ -155,22 +160,20 @@ impl SelectedFormEncodedRowStore {
         SelectedFormDecodedFootprintHandle,
     ) {
         let span = SelectedFormEncodedByteSpan {
-            offset: self.bytes.len() as u64,
-            byte_count: bytes.len() as u64,
+            offset: u32::try_from(self.bytes.len()).expect("encoded byte store exceeds u32"),
+            byte_count: u32::try_from(bytes.len()).expect("encoded row exceeds u32"),
         };
         self.bytes.extend_from_slice(bytes);
         let index = self.footprints.intern(footprint);
-        let handle = SelectedFormDecodedFootprintHandle(index as u64 + 1);
+        let handle = SelectedFormDecodedFootprintHandle(
+            u32::try_from(index + 1).expect("footprint handle exceeds u32"),
+        );
         (span, handle)
     }
 
     pub fn bytes(&self, span: SelectedFormEncodedByteSpan) -> &[u8] {
-        let Ok(offset) = usize::try_from(span.offset) else {
-            return &[];
-        };
-        let Ok(byte_count) = usize::try_from(span.byte_count) else {
-            return &[];
-        };
+        let offset = span.offset as usize;
+        let byte_count = span.byte_count as usize;
         offset
             .checked_add(byte_count)
             .and_then(|end| self.bytes.get(offset..end))
@@ -178,12 +181,8 @@ impl SelectedFormEncodedRowStore {
     }
 
     pub fn bytes_mut(&mut self, span: SelectedFormEncodedByteSpan) -> &mut [u8] {
-        let Ok(offset) = usize::try_from(span.offset) else {
-            return &mut [];
-        };
-        let Ok(byte_count) = usize::try_from(span.byte_count) else {
-            return &mut [];
-        };
+        let offset = span.offset as usize;
+        let byte_count = span.byte_count as usize;
         match offset.checked_add(byte_count) {
             Some(end) => self.bytes.get_mut(offset..end).unwrap_or(&mut []),
             None => &mut [],
@@ -197,7 +196,7 @@ impl SelectedFormEncodedRowStore {
         self.footprints.get(Self::index(handle)?)
     }
 
-    pub(crate) fn share_footprint(
+    pub fn share_footprint(
         &self,
         handle: SelectedFormDecodedFootprintHandle,
     ) -> Option<Arc<SelectedFormDecodedFootprint>> {
@@ -220,16 +219,22 @@ impl SelectedFormEncodedRowStore {
     }
 
     pub fn append_from(&mut self, other: &Self, rows: &mut [SelectedFormEncodingRow]) {
-        let byte_base = self.bytes.len() as u64;
+        let byte_base = u32::try_from(self.bytes.len()).expect("encoded byte store exceeds u32");
         self.bytes.extend_from_slice(&other.bytes);
         let mut handle_map = Vec::with_capacity(other.footprints.rows.len());
         for footprint in &other.footprints.rows {
-            let index = self.footprints.intern((**footprint).clone());
-            handle_map.push(SelectedFormDecodedFootprintHandle(index as u64 + 1));
+            let index = self.footprints.intern_shared(Arc::clone(footprint));
+            handle_map.push(SelectedFormDecodedFootprintHandle(
+                u32::try_from(index + 1).expect("footprint handle exceeds u32"),
+            ));
         }
         for row in rows {
             if row.code.byte_count > 0 {
-                row.code.offset += byte_base;
+                row.code.offset = row
+                    .code
+                    .offset
+                    .checked_add(byte_base)
+                    .expect("encoded byte store exceeds u32");
             }
             if let Some(old_index) = Self::index(row.footprint)
                 && let Some(&mapped) = handle_map.get(old_index)
@@ -315,20 +320,32 @@ pub struct ResolvedPhysicalAddress {
 #[derive(Clone, Default)]
 pub(super) struct SharedFootprints {
     rows: Vec<Arc<SelectedFormDecodedFootprint>>,
-    interned: HashMap<[u8; 32], Vec<Weak<SelectedFormDecodedFootprint>>>, // Weak entries allow detached/mutated proposals to drop without poisoning shared buckets.
+    interned: HashMap<[u8; 32], Vec<usize>>,
 }
 
 impl SharedFootprints {
-    pub(super) fn with_row_capacity(row_count: usize) -> Self {
-        Self {
-            rows: Vec::with_capacity(row_count),
-            interned: HashMap::new(),
-        }
+    pub(super) fn seal(&mut self) {
+        self.interned = HashMap::new();
     }
 
     pub(super) fn intern(&mut self, footprint: SelectedFormDecodedFootprint) -> usize {
         let digest = footprint_bucket::footprint_bucket(&footprint);
         self.intern_in_bucket(footprint, digest)
+    }
+
+    pub(super) fn intern_shared(&mut self, footprint: Arc<SelectedFormDecodedFootprint>) -> usize {
+        let digest = footprint_bucket::footprint_bucket(&footprint);
+        let bucket = self.interned.entry(digest).or_default();
+        if let Some(&existing) = bucket
+            .iter()
+            .find(|&&idx| self.rows[idx].as_ref() == footprint.as_ref())
+        {
+            return existing;
+        }
+        let index = self.rows.len();
+        self.rows.push(footprint);
+        bucket.push(index);
+        index
     }
 
     fn intern_in_bucket(
@@ -337,19 +354,24 @@ impl SharedFootprints {
         digest: [u8; 32],
     ) -> usize {
         let bucket = self.interned.entry(digest).or_default();
-        bucket.retain(|candidate| candidate.strong_count() != 0);
-        let shared = bucket
+        if let Some(&existing) = bucket
             .iter()
-            .filter_map(Weak::upgrade)
-            .find(|candidate| candidate.as_ref() == &footprint)
-            .unwrap_or_else(|| {
-                let shared = Arc::new(footprint);
-                bucket.push(Arc::downgrade(&shared));
-                shared
-            });
+            .find(|&&idx| self.rows[idx].as_ref() == &footprint)
+        {
+            return existing;
+        }
         let index = self.rows.len();
-        self.rows.push(shared);
+        self.rows.push(Arc::new(footprint));
+        bucket.push(index);
         index
+    }
+
+    #[cfg(test)]
+    pub(super) fn detach_for_mut(&mut self, index: usize) -> Option<usize> {
+        let existing = self.rows.get(index)?.clone();
+        let fresh = self.rows.len();
+        self.rows.push(Arc::new((*existing).clone()));
+        Some(fresh)
     }
 
     pub(super) fn get(&self, index: usize) -> Option<&SelectedFormDecodedFootprint> {

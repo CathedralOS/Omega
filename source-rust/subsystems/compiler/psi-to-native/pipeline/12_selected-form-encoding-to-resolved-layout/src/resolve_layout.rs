@@ -194,11 +194,12 @@ fn compute(
         return Err(OptimizedResolvedSelectedFormLayoutError::RootMismatch);
     }
 
-    let machine_root = Arc::clone(&input.machine);
+    let machine_root = input.machine.clone();
     let pre_layout_root = machine_code::SelectedFormEncodingHandle::of(pre_layout);
     let target = input.target;
     Ok(ResolvedMachineLayout {
         machine: machine_root,
+        selected: input.selected.clone(),
         pre_layout: pre_layout_root,
         target,
         policy,

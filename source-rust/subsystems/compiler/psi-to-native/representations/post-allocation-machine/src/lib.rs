@@ -32,7 +32,7 @@ pub use instructions::{
 };
 pub use operands::{PhysicalOperandFootprint, QualifiedPhysicalRead};
 
-use register_homes::{PostAllocationOptimizationManifest, RegisterHomePlan};
+use register_homes::PostAllocationOptimizationManifest;
 use register_model::{
     PhysicalRegisterModelIdentity, RegisterConstraintCatalogIdentity,
     TargetRegisterEnvironmentIdentity,
@@ -46,7 +46,7 @@ pub struct PostAllocationMachinePlan {
     /// The final selected program this plan assigns machine choices to. Its
     /// functions are the same shared rows the physical program keeps.
     pub selected: Arc<SelectedInstructionPlan>,
-    pub homes: Arc<RegisterHomePlan>,
+    pub homes: register_homes::RegisterHomePlanHandle,
     pub post_allocation_manifest: Arc<PostAllocationOptimizationManifest>,
     pub target: NativeTarget,
     pub register_environment: TargetRegisterEnvironmentIdentity,
@@ -75,6 +75,45 @@ impl PostAllocationMachinePlan {
         self.functions
             .iter()
             .flat_map(|function| function.instructions())
+    }
+}
+
+/// Names a `PostAllocationMachinePlan` without keeping its machine instructions alive.
+#[derive(Clone)]
+pub struct PostAllocationMachinePlanHandle(std::sync::Weak<PostAllocationMachinePlan>);
+
+impl PostAllocationMachinePlanHandle {
+    pub fn of(plan: &Arc<PostAllocationMachinePlan>) -> Self {
+        Self(Arc::downgrade(plan))
+    }
+
+    pub fn names(&self, plan: &PostAllocationMachinePlan) -> bool {
+        std::ptr::eq(self.0.as_ptr(), plan) || self.0.upgrade().is_some_and(|named| *named == *plan)
+    }
+
+    pub fn upgrade(&self) -> Option<Arc<PostAllocationMachinePlan>> {
+        self.0.upgrade()
+    }
+}
+
+impl PartialEq for PostAllocationMachinePlanHandle {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Weak::ptr_eq(&self.0, &other.0)
+            || match (self.0.upgrade(), other.0.upgrade()) {
+                (Some(left), Some(right)) => left == right,
+                _ => false,
+            }
+    }
+}
+
+impl Eq for PostAllocationMachinePlanHandle {}
+
+impl std::fmt::Debug for PostAllocationMachinePlanHandle {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_tuple("PostAllocationMachinePlanHandle")
+            .field(&self.0.as_ptr())
+            .finish()
     }
 }
 

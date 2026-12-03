@@ -15,7 +15,9 @@ pub fn prepare_fragment_origins(
     FragmentOrigins {
         psi: program.psi,
         work_schedule: program.work_schedule,
-        selected: std::sync::Arc::clone(&program.machine.selected),
+        selected: selected_instructions::SelectedInstructionPlanHandle::of(
+            &program.machine.selected,
+        ),
         target: program.target,
         entry: program.entry,
         functions: program
@@ -66,10 +68,7 @@ pub fn prepare_function_origin(function: &SelectedFunction) -> FragmentFunctionO
                         } else {
                             Ok(false)
                         };
-                        let mut origin = prepare_fixup_origin(instruction);
-                        origin.control = control;
-                        origin.import_free = import_free;
-                        origin
+                        prepare_instruction_origin(instruction, control, import_free)
                     })
                     .collect(),
             })
@@ -77,27 +76,36 @@ pub fn prepare_function_origin(function: &SelectedFunction) -> FragmentFunctionO
     }
 }
 pub fn prepare_fixup_origin(instruction: &SelectedInstruction) -> FragmentInstructionOrigin {
-    FragmentInstructionOrigin {
-        id: instruction.id,
-        provenance: instruction.provenance.clone(),
-        control: Ok(FunctionFragmentControlProvenance::None),
-        callee: instruction.kind.machine_callee(),
-        foreign: if let SelectedInstructionKind::NormalizedForeignCall { boundary, ordinal } =
+    prepare_instruction_origin(
+        instruction,
+        Ok(FunctionFragmentControlProvenance::None),
+        Ok(false),
+    )
+}
+fn prepare_instruction_origin(
+    instruction: &SelectedInstruction,
+    control: Result<FunctionFragmentControlProvenance, ResolvedFragmentEmissionError>,
+    import_free: Result<bool, ResolvedFragmentEmissionError>,
+) -> FragmentInstructionOrigin {
+    FragmentInstructionOrigin::from_parts(
+        instruction.id,
+        instruction.provenance.clone(),
+        control,
+        instruction.kind.machine_callee(),
+        if let SelectedInstructionKind::NormalizedForeignCall { boundary, ordinal } =
             instruction.kind
         {
             Some((boundary, ordinal))
         } else {
             None
         },
-        image_reference: if let SelectedInstructionKind::ImageAddress { reference } =
-            instruction.kind
-        {
+        if let SelectedInstructionKind::ImageAddress { reference } = instruction.kind {
             Some(reference)
         } else {
             None
         },
-        import_free: Ok(false),
-    }
+        import_free,
+    )
 }
 fn require(condition: bool) -> Result<(), ResolvedFragmentEmissionError> {
     if condition {

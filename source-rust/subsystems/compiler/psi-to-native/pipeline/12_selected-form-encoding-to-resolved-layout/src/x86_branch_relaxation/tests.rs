@@ -180,8 +180,10 @@ fn reflow_production_functions(
 }
 
 fn baseline(functions: Vec<ResolvedSelectedFunctionLayout>) -> machine_code::ResolvedMachineLayout {
+    let machine = machine_code::test_support::placeholder_machine();
     machine_code::ResolvedMachineLayout {
-        machine: post_allocation_machine::test_support::placeholder_plan(),
+        machine: post_allocation_machine::PostAllocationMachinePlanHandle::of(machine),
+        selected: selected_instructions::SelectedInstructionPlanHandle::of(&machine.selected),
         pre_layout: machine_code::test_support::placeholder_encoding(),
         target: sweep_roots().target,
         policy: machine_code::SelectedFunctionLayoutPolicy::PerFunctionCanonicalShapeV1,
@@ -1092,21 +1094,25 @@ fn retained_relaxation_record_rejects_changed_roots_trace_and_layout() {
     // A record whose machine plan names another selected program does not
     // belong to this baseline.
     let mut changed = record.clone();
-    std::sync::Arc::make_mut(&mut changed.machine).selected =
-        selected_instructions::test_support::placeholder_plan(99);
+    let mut other_machine = (**machine_code::test_support::placeholder_machine()).clone();
+    other_machine.selected = selected_instructions::test_support::placeholder_plan(99);
+    let other_machine = std::sync::Arc::new(other_machine);
+    changed.machine = post_allocation_machine::PostAllocationMachinePlanHandle::of(&other_machine);
     assert_eq!(
         verify(&changed),
         Err(OptimizedX86BranchRelaxationError::ArtifactMismatch)
     );
     // A record naming another machine plan does not belong to this baseline.
     let mut changed = record.clone();
-    std::sync::Arc::make_mut(&mut changed.machine).functions =
-        vec![post_allocation_machine::PostAllocationMachineFunction {
-            machine: semantic_vocabulary::MachineId::new(1).unwrap(),
-            local_storage_slots: Vec::new(),
-            outgoing_arguments: Vec::new(),
-            blocks: Vec::new(),
-        }];
+    let mut other_machine = (**machine_code::test_support::placeholder_machine()).clone();
+    other_machine.functions = vec![post_allocation_machine::PostAllocationMachineFunction {
+        machine: semantic_vocabulary::MachineId::new(1).unwrap(),
+        local_storage_slots: Vec::new(),
+        outgoing_arguments: Vec::new(),
+        blocks: Vec::new(),
+    }];
+    let other_machine = std::sync::Arc::new(other_machine);
+    changed.machine = post_allocation_machine::PostAllocationMachinePlanHandle::of(&other_machine);
     assert_eq!(
         verify(&changed),
         Err(OptimizedX86BranchRelaxationError::ArtifactMismatch)

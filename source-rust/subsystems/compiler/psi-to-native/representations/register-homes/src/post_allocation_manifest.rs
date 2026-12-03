@@ -9,11 +9,9 @@ use optimization_core::{
     OptimizationSelectionIdentity, OptimizationUnitIdentity, OptimizationWorkBudget,
 };
 use register_model::TargetRegisterEnvironmentIdentity;
-use selected_instructions::SelectedInstructionPlan;
-use std::sync::Arc;
 use target::NativeTarget;
 
-use crate::{AllocatorAvailabilityIdentity, RegisterHomePlan};
+use crate::AllocatorAvailabilityIdentity;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PostAllocationManifestStage {
@@ -73,13 +71,13 @@ pub struct PostAllocationOptimizationManifest {
     pub selection: OptimizationSelectionIdentity, // Optimization selections it was lowered under
     pub budget_per_pass: OptimizationWorkBudget, // Per-pass work budget it was lowered under
     pub target: NativeTarget,               // Target architecture and format
-    pub selected: Arc<SelectedInstructionPlan>, // Final selected plan
-    pub selected_lowering_output: Option<Arc<SelectedInstructionPlan>>, // Program the selected-lowering phase ended with, if it ran
-    pub pre_allocation_output: Option<Arc<SelectedInstructionPlan>>, // Program the pre-allocation phase ended with, if it ran
+    pub selected: selected_instructions::SelectedInstructionPlanHandle, // Final selected plan
+    pub selected_lowering_output: Option<selected_instructions::SelectedInstructionPlanHandle>, // Program the selected-lowering phase ended with, if it ran
+    pub pre_allocation_output: Option<selected_instructions::SelectedInstructionPlanHandle>, // Program the pre-allocation phase ended with, if it ran
     pub selected_transformations: Vec<PostAllocationSelectedTransformation>, // Ordered physical-form rewrites
     pub register_environment: TargetRegisterEnvironmentIdentity, // Register environment digest
     pub allocator_availability: AllocatorAvailabilityIdentity,   // Allocator availability digest
-    pub homes: Arc<RegisterHomePlan>,                            // Validated register homes
+    pub homes: crate::RegisterHomePlanHandle,                    // Validated register homes
     pub spills: PostAllocationSpillStatus,                       // Spill realization status
     pub frame: PostAllocationUnavailableData, // Frame status (unavailable at this stage)
     pub emission: PostAllocationUnavailableData, // Emission status (unavailable at this stage)

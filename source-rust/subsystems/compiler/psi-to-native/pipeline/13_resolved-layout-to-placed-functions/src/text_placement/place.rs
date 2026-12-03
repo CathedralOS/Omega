@@ -240,7 +240,7 @@ pub(crate) fn place_fixed_frame(
     Ok(RelocationFreeTextSectionPlacement {
         psi: fragments.psi,
         work_schedule: fragments.work_schedule,
-        selected: Arc::clone(&fragments.selected),
+        selected: fragments.selected.clone(),
         target: fragments.target,
         semantic_entry: fragments.entry,
         semantic_entry_offset,

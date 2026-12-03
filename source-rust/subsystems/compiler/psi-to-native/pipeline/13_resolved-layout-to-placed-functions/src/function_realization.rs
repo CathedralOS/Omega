@@ -88,12 +88,12 @@ pub(super) fn checked_exits(
     let layout = layout.layout();
     let post_allocation = selections.for_phase(OptimizationExecutionPhase::PostAllocationMachine);
     let post = facts.record();
-    let selected = &machine.plan.selected;
+    let selected = &machine.selected;
     let post_allocation_run = program.context.phase;
     if post_allocation_run.complete_selection() != selections.identity()
         || post_allocation_run.phase_selections() != post_allocation.identity()
         || post.selected != *selected
-        || machine.plan.post_allocation_manifest != *post
+        || machine.post_allocation_manifest != *post
         || encoding.machine != machine.plan
         || baseline_roots.machine != machine.plan
         || baseline_roots.pre_layout != encoding.pre_layout

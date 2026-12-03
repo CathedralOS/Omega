@@ -32,7 +32,7 @@ use crate::{SelectedFormInternalMachineFixupKind, SelectedFormNormalizedForeignC
 pub struct FunctionFragmentEmissionPlan {
     pub psi: TerminalPsiIdentity,
     pub work_schedule: WorkScheduleIdentity,
-    pub selected: std::sync::Arc<selected_instructions::SelectedInstructionPlan>,
+    pub selected: selected_instructions::SelectedInstructionPlanHandle,
     pub target: NativeTarget,
     pub entry: MachineId,
     pub functions: Vec<FunctionFragment>,

@@ -68,7 +68,7 @@ pub fn validate_current_program(
     }
     let preservation = &program.preservation;
     if &program.preservation != original_preservation
-        || preservation.selected != machine.selected
+        || !preservation.selected.names(&machine.selected)
         || preservation.homes != machine.homes
         || preservation.post_allocation_manifest != machine.post_allocation_manifest
         || preservation.register_environment != machine.register_environment
@@ -112,7 +112,7 @@ pub fn validate_current_program_integrity(
         return Err(Error::RegisterMismatch);
     }
     let requirements = &program.preservation;
-    if requirements.selected != machine.selected
+    if !requirements.selected.names(&machine.selected)
         || requirements.homes != machine.homes
         || requirements.post_allocation_manifest != machine.post_allocation_manifest
         || requirements.register_environment != machine.register_environment
@@ -124,7 +124,7 @@ pub fn validate_current_program_integrity(
     }
     let publication = program.publication.record();
     if *publication != machine.post_allocation_manifest
-        || publication.selected != machine.selected
+        || !publication.selected.names(&machine.selected)
         || publication.homes != machine.homes
         || publication.target != machine.target
         || publication.register_environment != machine.register_environment
@@ -294,13 +294,13 @@ mod tests {
             selection: selections.identity(),
             budget_per_pass: budget,
             target: selected.target,
-            selected: Arc::clone(&shared_selected),
+            selected: selected_instructions::SelectedInstructionPlanHandle::of(&shared_selected),
             selected_lowering_output: None,
             pre_allocation_output: None,
             selected_transformations: Vec::new(),
             register_environment: environment.identity(),
             allocator_availability,
-            homes: Arc::clone(&homes),
+            homes: register_homes::RegisterHomePlanHandle::of(&homes),
             spills: register_homes::PostAllocationSpillStatus::NotRequiredForValidatedHomePlan,
             frame: register_homes::PostAllocationUnavailableData::Unavailable,
             emission: register_homes::PostAllocationUnavailableData::Unavailable,
@@ -312,7 +312,7 @@ mod tests {
         });
         let machine = PostAllocationMachinePlan {
             selected: shared_selected,
-            homes,
+            homes: register_homes::RegisterHomePlanHandle::of(&homes),
             post_allocation_manifest: Arc::clone(&publication_record),
             target: selected.target,
             register_environment: environment.identity(),
@@ -343,8 +343,8 @@ mod tests {
         );
         let convention = register_environment::selected_abi_preservation(&environment).unwrap();
         let preservation_plan = register_homes::AllocatedCalleeSavedRequirementPlan {
-            selected: Arc::clone(&machine.selected),
-            homes: Arc::clone(&machine.homes),
+            selected: selected_instructions::SelectedInstructionPlanHandle::of(&machine.selected),
+            homes: machine.homes.clone(),
             post_allocation_manifest: Arc::clone(&machine.post_allocation_manifest),
             register_environment: machine.register_environment,
             physical_register_model,

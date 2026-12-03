@@ -135,7 +135,7 @@ fn assemble_object(
     let object = RelocationFreeObjectPlan {
         psi: text.psi,
         work_schedule: text.work_schedule,
-        selected: std::sync::Arc::clone(&text.selected),
+        selected: text.selected.clone(),
         selections,
         target: text.target,
         text_section: RelocationFreeObjectTextSection::new(
@@ -186,7 +186,9 @@ mod tests {
                 program_fingerprint: SemanticFingerprint::from_bytes([4; 32]),
             },
             work_schedule: WorkScheduleIdentity::new(1).unwrap(),
-            selected: selected_instructions::test_support::placeholder_plan(5),
+            selected: selected_instructions::SelectedInstructionPlanHandle::of(
+                &selected_instructions::test_support::placeholder_plan(5),
+            ),
             target,
             semantic_entry: machine,
             semantic_entry_offset: 0,

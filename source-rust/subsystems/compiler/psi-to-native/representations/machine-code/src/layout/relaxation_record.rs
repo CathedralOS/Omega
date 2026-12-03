@@ -15,7 +15,7 @@ use target::NativeTarget;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct X86BranchRelaxationRecord {
-    pub machine: Arc<post_allocation_machine::PostAllocationMachinePlan>, // Upstream post-allocation machine plan.
+    pub machine: post_allocation_machine::PostAllocationMachinePlanHandle, // Upstream post-allocation machine plan.
     pub pre_layout: crate::SelectedFormEncodingHandle, // Upstream pre-layout encoding.
     pub target: NativeTarget, // Target platform for which relaxation was performed.
     pub policy: X86BranchRelaxationPolicy, // Relaxation policy applied during the sweep.
@@ -35,7 +35,7 @@ pub struct X86BranchRelaxationAudit {
 }
 
 impl X86BranchRelaxationRecord {
-    pub fn machine(&self) -> &Arc<post_allocation_machine::PostAllocationMachinePlan> {
+    pub fn machine(&self) -> &post_allocation_machine::PostAllocationMachinePlanHandle {
         &self.machine
     }
 

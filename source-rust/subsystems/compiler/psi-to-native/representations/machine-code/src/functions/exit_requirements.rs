@@ -57,7 +57,7 @@ pub struct EncodedExitRequirements {
 /// encoder's declarations. The byte and footprint arenas are immutable and shared.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExitEncoding {
-    pub machine: std::sync::Arc<post_allocation_machine::PostAllocationMachinePlan>,
+    pub machine: post_allocation_machine::PostAllocationMachinePlanHandle,
     /// The encoding these requirements were read from; layouts name the same one.
     pub pre_layout: crate::SelectedFormEncodingHandle,
     pub frame: Option<std::sync::Arc<crate::TargetFrameLayoutPlan>>,
@@ -74,7 +74,7 @@ pub enum ExitInstructionDisposition {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExitInstructionForm {
     Encoded,
-    InternalCall(crate::SelectedFormInternalMachineFixup),
+    InternalCall(Box<crate::SelectedFormInternalMachineFixup>),
     ForeignCall(Box<crate::SelectedFormNormalizedForeignCallFixup>),
     DeferredControl,
     ImageAddress,
@@ -99,7 +99,7 @@ impl ExitInstructionEncoding {
             State::Encoded => ExitInstructionForm::Encoded,
             State::DeferredControl { .. } => ExitInstructionForm::DeferredControl,
             State::UnresolvedInternalMachineCall { fixup } => {
-                ExitInstructionForm::InternalCall(**fixup)
+                ExitInstructionForm::InternalCall(fixup.clone())
             }
             State::UnresolvedNormalizedForeignCall { fixup } => {
                 ExitInstructionForm::ForeignCall(fixup.clone())
@@ -154,20 +154,66 @@ pub struct ExitRowRequirements {
     pub encoding: ExitInstructionEncoding,
     pub instruction: SelectedInstructionId,
     pub alternative: EncodedAlternativeDeclaration,
-    pub unit_defs: Vec<RegisterUnitId>,
-    pub unit_clobbers: Vec<RegisterUnitId>,
+    pub unit_defs: Box<[RegisterUnitId]>,
+    pub unit_clobbers: Box<[RegisterUnitId]>,
     pub source: ExitSourceRequirements,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ExitSourceRequirements {
-    pub id: SelectedInstructionId,
+pub struct ExitSpecialSourceRequirements {
     pub comparison_branch: Option<MachineAlternativeFamily>,
     pub call: Option<selected_instructions::SelectedCallTarget>,
     pub foreign: Option<register_model::RegisterConstraintKey>,
     pub returned: Result<WholeFunctionReturnValueEvidence, WholeFunctionExitContractError>,
     pub trap: Result<TrapRequirements, WholeFunctionExitContractError>,
     pub process_exit: Result<ProcessExitRequirements, WholeFunctionExitContractError>,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExitSourceRequirements {
+    pub id: SelectedInstructionId,
     pub non_return: Result<NonReturnRequirements, WholeFunctionExitContractError>,
+    pub special: Option<Box<ExitSpecialSourceRequirements>>,
+}
+impl ExitSourceRequirements {
+    pub fn comparison_branch(&self) -> Option<MachineAlternativeFamily> {
+        self.special.as_deref().and_then(|s| s.comparison_branch)
+    }
+
+    pub fn call(&self) -> Option<selected_instructions::SelectedCallTarget> {
+        self.special.as_deref().and_then(|s| s.call)
+    }
+
+    pub fn foreign(&self) -> Option<register_model::RegisterConstraintKey> {
+        self.special.as_deref().and_then(|s| s.foreign)
+    }
+
+    pub fn returned(
+        &self,
+    ) -> Result<&WholeFunctionReturnValueEvidence, WholeFunctionExitContractError> {
+        match self.special.as_deref() {
+            Some(special) => special.returned.as_ref().map_err(Clone::clone),
+            None => Err(WholeFunctionExitContractError::NonReturnControlEffect(
+                self.id,
+            )),
+        }
+    }
+
+    pub fn trap(&self) -> Result<&TrapRequirements, WholeFunctionExitContractError> {
+        match self.special.as_deref() {
+            Some(special) => special.trap.as_ref().map_err(Clone::clone),
+            None => Err(WholeFunctionExitContractError::NonReturnControlEffect(
+                self.id,
+            )),
+        }
+    }
+
+    pub fn process_exit(&self) -> Result<&ProcessExitRequirements, WholeFunctionExitContractError> {
+        match self.special.as_deref() {
+            Some(special) => special.process_exit.as_ref().map_err(Clone::clone),
+            None => Err(WholeFunctionExitContractError::NonReturnControlEffect(
+                self.id,
+            )),
+        }
+    }
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrapRequirements {
@@ -182,7 +228,20 @@ pub enum ProcessExitRequirements {
     Trap(TrapRequirements),
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NonReturnExpectedEffects {
+    Shared(std::sync::Arc<crate::SelectedFormDecodedFootprint>),
+    Inline(Box<MachineEncodedEffects>),
+}
+impl NonReturnExpectedEffects {
+    pub fn encoded(&self) -> &MachineEncodedEffects {
+        match self {
+            Self::Shared(footprint) => &footprint.encoded,
+            Self::Inline(effects) => effects,
+        }
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NonReturnRequirements {
-    pub effects: MachineEncodedEffects,
-    pub address: Option<crate::ResolvedPhysicalAddress>,
+    pub effects: NonReturnExpectedEffects,
+    pub address: Option<Box<crate::ResolvedPhysicalAddress>>,
 }
