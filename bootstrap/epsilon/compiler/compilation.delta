@@ -57,7 +57,7 @@
     (NoEpsilonDeclarations (EpsilonDeltaCompiled ""))
     ((MoreEpsilonDeclarations declaration rest)
       (match (epsilon_delta_declaration
-        (EpsilonDeltaContextAt source catalog references declaration)
+        (EpsilonDeltaContextAt source catalog references declaration (epsilon_delta_declaration_writes declaration references))
         declaration runtime)
         ((EpsilonDeltaCompiled text)
           (epsilon_delta_append (EpsilonDeltaCompiled text)
@@ -79,7 +79,7 @@
 
 (def epsilon_delta_context_source ((context EpsilonDeltaContext)) EpsilonSourceView
   (match context
-    ((EpsilonDeltaContextAt source catalog references declaration) source)))
+    ((EpsilonDeltaContextAt source catalog references declaration writes) source)))
 
 (def epsilon_delta_program_result ((runtime EpsilonDeltaRuntime)
   (compilation EpsilonDeltaCompilation)) EpsilonDeltaProgramCompilation

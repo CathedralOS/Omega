@@ -1,12 +1,12 @@
 ; Tail continuations receive assignable locals by home and read-only view
 ; parameters by value. The view retains its checked backing across transfers.
-(def epsilon_delta_parameter_captures ((parameters EpsilonParameterList)
+(def epsilon_delta_parameter_captures ((writes EpsilonDeltaWrittenParameters) (parameters EpsilonParameterList)
   (rest EpsilonDeltaCaptures)) EpsilonDeltaCaptures
   (match parameters
     (NoEpsilonParameters rest)
     ((MoreEpsilonParameters parameter remaining)
-      (MoreEpsilonDeltaCaptures (epsilon_delta_parameter_capture parameter)
-        (epsilon_delta_parameter_captures remaining rest)))))
+      (MoreEpsilonDeltaCaptures (epsilon_delta_parameter_capture writes parameter)
+        (epsilon_delta_parameter_captures writes remaining rest)))))
 
 (def epsilon_delta_stored_capture_values ((source EpsilonSourceView)
   (names EpsilonDeltaCaptures)) Bytes

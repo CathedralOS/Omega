@@ -97,5 +97,7 @@ and borrowed views and appends one LF, including for an empty view.
 
 A machine or state taking a read-only view carries its descriptor directly
 through transfers and statement continuations. The descriptor still names its
-original backing. Assignable parameters keep their independent storage homes.
+original backing. Integer parameters also travel by value when the checked
+machine and its states never assign to that binding. Assigned parameters and
+aggregate parameters keep their independent storage homes.
 [Storage and live-view tests](../../../tests/bootstrap/independent/epsilon/storage_main.epsilon)
