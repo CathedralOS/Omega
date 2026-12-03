@@ -1209,8 +1209,10 @@ impl<'a> DestinationPreparation<'a> {
             // A value index is a type argument like a `const` one: this
             // type-only landing names the application, and construction
             // still owes the declaration's `requires` at it.
-            let exact_template = matches!(program.type_reference_table.type_reference(carrier),
-        TypeReferenceNode::Generic { base_symbol, .. } if *base_symbol == literal.type_symbol);
+            let layout = program.layout_storage_arguments(carrier);
+            let semantic = layout.map_or(carrier, |storage| storage.semantic_type);
+            let exact_template = matches!(program.type_reference_table.type_reference(semantic),
+                TypeReferenceNode::Generic { base_symbol, .. } if *base_symbol == literal.type_symbol);
             if !exact_template
                 && program
                     .closed_data_constructor_definition(destination, literal.type_symbol)
@@ -1252,11 +1254,36 @@ impl<'a> DestinationPreparation<'a> {
                     .set_construction_required_type_reference(value, carrier);
                 mutated = true;
             }
-            if !literal.application_type.is_valid()
+            // Inference can already have supplied the semantic record's type.
+            // A fresh literal of that exact record constructs the destination's
+            // storage directly, including when it has an authored layout.
+            let forms_layout = layout.is_some() && {
+                let identity = |reference| {
+                    let supplied = program
+                        .type_reference_table
+                        .operand_lifetime_owner(reference);
+                    let owner = if supplied.is_valid() {
+                        supplied
+                    } else {
+                        lifetime_owner
+                    };
+                    crate::source_state::SourceTypeScope::default()
+                        .type_identity_in_region_scope(program, reference, owner)
+                };
+                !literal.application_type.is_valid()
+                    || identity(semantic).is_some_and(|expected| {
+                        identity(literal.application_type) == Some(expected)
+                    })
+            };
+            if (!literal.application_type.is_valid() || forms_layout)
                 && let ExpressionNode::StructLiteral(retained) =
                     expression_table_mut(program).expression_mut(value)
             {
                 retained.application_type = carrier;
+                if forms_layout {
+                    expression_table_mut(program)
+                        .set_constructed_value_type_reference(value, carrier);
+                }
                 mutated = true;
             }
             if mutated {
