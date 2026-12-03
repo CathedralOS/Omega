@@ -509,7 +509,7 @@ machine OmegaScalarCompiler::parameter_order(
     machine bound(index: i32) {
         transition index < self.bound_count[state_index] {
             true -> pair(index, self.entry_bounds[self.bound_first[state_index] + index])
-            _ -> return 0
+            _ -> return self.entry_order_path(state_index, left, right, offset, -1, strict)
         }
     }
     machine pair(index: i32, row: OmegaEntryBound) {
