@@ -1005,18 +1005,10 @@ impl<'a> Prover<'a> {
         direction: Direction,
     ) -> Result<ComparisonSide, Unproven> {
         match term {
-            ScalarTerm::Integer { value, .. } => Ok(ComparisonSide {
-                literal: (*value).into(),
+            semantic_vocabulary::scalar_integer_literal!() => Ok(ComparisonSide {
+                literal: BoundLiteral::from_scalar(term).ok_or("invalid integer literal")?,
                 expression_proof: None,
             }),
-            ScalarTerm::WideInteger { .. } => {
-                let (integer, value) = term.integer_big().ok_or("invalid wide literal")?;
-                Ok(ComparisonSide {
-                    literal: BoundLiteral::from_big(integer, value)
-                        .ok_or("bound outside the carrier")?,
-                    expression_proof: None,
-                })
-            }
             ScalarTerm::Value { id, .. } => Ok(ComparisonSide {
                 literal: self
                     .bound_endpoint(*id, direction)

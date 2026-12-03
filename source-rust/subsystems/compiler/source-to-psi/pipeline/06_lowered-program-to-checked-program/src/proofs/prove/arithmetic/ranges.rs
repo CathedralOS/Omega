@@ -59,7 +59,7 @@ use semantic_vocabulary::{
 };
 
 use super::super::{
-    Bound, BoundFactCursor, Direction, ProofNode, Prover, Unproven, node, primitive,
+    Bound, BoundFactCursor, BoundLiteral, Direction, ProofNode, Prover, Unproven, node, primitive,
 };
 
 /// The operand an endpoint chain can root at and the one it must land, for
@@ -962,7 +962,11 @@ impl Prover<'_> {
             .map_err(|_| "the kernel refuses this mathematical carrier bound")?;
             return Ok(primitive(goal, PrimitiveJudgment::IntegerCarrierBound));
         };
-        let literal = bound.literal.math();
+        let literal = bound
+            .literal
+            .scalar(source_type)
+            .and_then(IntegerMathTerm::embed)
+            .ok_or("the bound is outside the declared carrier")?;
         let (restated, endpoint) = match direction {
             Direction::Upper => (
                 Proposition::IntegerMathLessOrEqual(term.clone(), literal),

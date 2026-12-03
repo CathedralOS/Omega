@@ -18,7 +18,7 @@ impl<'a> Prover<'a> {
                 expression.clone(),
             ))
             .ok_or("the kernel refuses the expression identity")?;
-        Self::carrier_bound_from_image(term, relation, equality, direction)
+        self.carrier_bound_from_image(term, relation, equality, direction)
             .ok_or("the image bound is outside the comparison carrier")
     }
 
@@ -810,7 +810,7 @@ impl<'a> Prover<'a> {
                     return None;
                 };
                 let image = self.arithmetic_image(expression, direction).ok()?;
-                Self::carrier_bound_from_image(
+                self.carrier_bound_from_image(
                     subject,
                     image,
                     self.facts[index].proof(&self.facts),
@@ -842,7 +842,7 @@ impl<'a> Prover<'a> {
                     Proposition::IntegerMathEqual(embedded.clone(), embedded),
                     PrimitiveJudgment::ReflexiveEquality,
                 );
-                Self::carrier_bound_from_image(subject, chained, unchanged, direction)
+                self.carrier_bound_from_image(subject, chained, unchanged, direction)
             }
             // Relations to another value: chain through its bound.
             (Proposition::LessOrEqual(near, far), _) | (Proposition::LessThan(near, far), _)

@@ -437,6 +437,14 @@ impl BoundLiteral {
         )
     }
 
+    fn from_scalar(term: &ScalarTerm) -> Option<Self> {
+        if let Some((_, value)) = term.integer_value() {
+            return Some(Self::Compact(value));
+        }
+        let (integer, value) = term.integer_big()?;
+        Self::from_big(integer, value)
+    }
+
     fn compact(&self) -> Option<IntegerValue> {
         match self {
             Self::Compact(value) => Some(*value),
@@ -458,17 +466,21 @@ impl BoundLiteral {
         }
     }
 
+    fn stepped(&self, integer: IntegerType, direction: Direction) -> Option<Self> {
+        let increase = direction == Direction::Lower;
+        if let Self::Compact(value) = self
+            && let Some(next) = step(*value, increase)
+        {
+            return integer.admits(next).then_some(Self::Compact(next));
+        }
+        let delta = bignum::BigInt::from_i128(if increase { 1 } else { -1 });
+        Self::from_big(integer, self.big().add(&delta))
+    }
+
     fn scalar(&self, integer: IntegerType) -> Option<ScalarTerm> {
         match self {
             Self::Compact(value) => ScalarTerm::integer(integer, *value).ok(),
             Self::Wide(value) => ScalarTerm::integer_literal(integer, value.clone()).ok(),
-        }
-    }
-
-    fn math(&self) -> IntegerMathTerm {
-        match self {
-            Self::Compact(value) => IntegerMathTerm::literal(*value),
-            Self::Wide(value) => IntegerMathTerm::big_literal(value),
         }
     }
 }

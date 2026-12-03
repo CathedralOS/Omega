@@ -181,11 +181,13 @@ impl<'a> Prover<'a> {
         let ScalarTerm::Value { id, .. } = other else {
             return None;
         };
-        let mut literal = self.bound_literal(*id, direction)?;
+        let mut literal = self.bound_endpoint(*id, direction)?;
         if matches!(self.facts[index].proposition(), Proposition::LessThan(..)) {
-            literal = step(literal, direction == Direction::Lower)?;
+            literal = literal.stepped(integer, direction)?;
         }
-        if current.is_some_and(|current| !direction.prefers(integer.compare(literal, current))) {
+        if current
+            .is_some_and(|current| !direction.prefers(literal.compare(integer, &current.into())))
+        {
             return None;
         }
         let proof = self.facts[index].proof(&self.facts);
@@ -224,15 +226,15 @@ impl<'a> Prover<'a> {
         if matches!(proof.conclusion, Proposition::LessThan(..)) {
             let (_, left, right) = order(&proof.conclusion)?;
             let (left, right) = (left.clone(), right.clone());
-            let literal = step(bound.literal.compact()?, direction == Direction::Lower)?;
             let integer = left.scalar_type().as_integer()?;
-            let literal_term = ScalarTerm::integer(integer, literal).ok()?;
+            let literal = bound.literal.stepped(integer, direction)?;
+            let literal_term = literal.scalar(integer)?;
             let conclusion = match direction {
                 Direction::Upper => Proposition::LessOrEqual(left, literal_term),
                 Direction::Lower => Proposition::LessOrEqual(literal_term, right),
             };
             return Some(Bound {
-                literal: literal.into(),
+                literal,
                 proof: node(
                     conclusion,
                     ProofRule::IntegerOrderDiscreteness {
@@ -469,9 +471,9 @@ impl<'a> Prover<'a> {
             Direction::Upper => right,
             Direction::Lower => left,
         };
-        let (_, literal) = limit.integer_value()?;
+        let literal = BoundLiteral::from_scalar(limit)?;
         Some(Bound {
-            literal: literal.into(),
+            literal,
             proof: image,
         })
     }
@@ -538,6 +540,7 @@ impl<'a> Prover<'a> {
 
     /// Restate a checked mathematical image at its exact carrier endpoint.
     pub(in crate::proofs::prove) fn carrier_bound_from_image(
+        &self,
         subject: &ScalarTerm,
         image: ProofNode,
         equality: ProofNode,
@@ -550,8 +553,10 @@ impl<'a> Prover<'a> {
         };
         let integer = subject.scalar_type().as_integer()?;
         let literal = match limit {
-            IntegerMathTerm::IntegerLiteral(limit) => {
-                BoundLiteral::Compact(limit.as_integer_value(integer)?)
+            IntegerMathTerm::IntegerLiteral(limit)
+                if let Some(value) = limit.as_integer_value(integer) =>
+            {
+                BoundLiteral::Compact(value)
             }
             _ => BoundLiteral::from_big(
                 integer,
@@ -560,7 +565,31 @@ impl<'a> Prover<'a> {
                     .ok()??,
             )?,
         };
-        let goal = Self::oriented(subject, literal.scalar(integer)?, direction);
+        let carrier_literal = literal.scalar(integer)?;
+        let carrier_limit = IntegerMathTerm::embed(carrier_literal.clone())?;
+        // Substitution changes the subject. Its other endpoint must already
+        // name the same literal in the target carrier.
+        let image = if limit == &carrier_limit {
+            image
+        } else {
+            match direction {
+                Direction::Upper => {
+                    let step = self.closed(Proposition::IntegerMathLessOrEqual(
+                        limit.clone(),
+                        carrier_limit,
+                    ))?;
+                    chain_math(image, step)?
+                }
+                Direction::Lower => {
+                    let step = self.closed(Proposition::IntegerMathLessOrEqual(
+                        carrier_limit,
+                        limit.clone(),
+                    ))?;
+                    chain_math(step, image)?
+                }
+            }
+        };
+        let goal = Self::oriented(subject, carrier_literal, direction);
         Some(Bound {
             literal,
             proof: node(
@@ -595,9 +624,9 @@ impl<'a> Prover<'a> {
                 Direction::Upper => right,
                 Direction::Lower => left,
             };
-            let (_, literal) = limit.integer_value()?;
+            let literal = BoundLiteral::from_scalar(limit)?;
             return Some(Bound {
-                literal: literal.into(),
+                literal,
                 proof: node(
                     Self::oriented(subject, limit.clone(), direction),
                     ProofRule::ValueEqualityTransport {
@@ -634,7 +663,7 @@ impl<'a> Prover<'a> {
             Proposition::IntegerMathEqual(output.clone(), output),
             PrimitiveJudgment::ReflexiveEquality,
         );
-        Self::carrier_bound_from_image(subject, transported, unchanged, direction)
+        self.carrier_bound_from_image(subject, transported, unchanged, direction)
     }
 
     /// The kernel's image of the operands' bounds through `target`, an exact
