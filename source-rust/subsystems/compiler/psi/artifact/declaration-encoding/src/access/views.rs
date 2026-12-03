@@ -202,6 +202,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn whole_and_fragment_placements_keep_their_wire_tags() {
+        use LayoutPlacementReport::{At, Bits};
+        for (placement, tag) in [
+            (At { offset: 3 }, 0),
+            (
+                Bits {
+                    container: 1,
+                    container_width: 8,
+                    destination_lsb: 3,
+                    source_lsb: 0,
+                    width: 2,
+                },
+                2,
+            ),
+        ] {
+            let mut writer = Writer::default();
+            LayoutSlot::write(&mut writer, &placement).unwrap();
+            let bytes = writer.finish();
+            assert_eq!(bytes[0], tag);
+            assert_eq!(
+                LayoutSlot::read(&mut Reader::new(&bytes)).unwrap(),
+                placement
+            );
+        }
+        assert!(matches!(
+            LayoutSlot::read(&mut Reader::new(&[1])),
+            Err(CodecError::InvalidTag("placement layout", 1))
+        ));
+    }
+
+    #[test]
     fn repeated_permissions_preserve_destructive_read_and_identify_stable_swap() {
         for (bits, operations) in [
             ([false, true, false, false], [0, 1, 0]),

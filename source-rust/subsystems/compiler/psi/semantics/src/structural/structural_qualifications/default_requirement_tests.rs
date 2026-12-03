@@ -211,6 +211,45 @@ fn a_whole_stored_value_delivers_the_content_domain_its_destination_displays() {
 }
 
 #[test]
+fn member_store_in_a_record_view_restores_the_record_and_its_underlying_scalar() {
+    let mut types = types(1);
+    let mut record = ty(
+        3,
+        StructuralTypeShape::Record {
+            fields: vec![terminal_psi::StructuralFieldDeclaration {
+                id: StructuralFieldId::new(1).unwrap(),
+                identity: TerminalIdentityIndex(1),
+                declaration_identity: TerminalIdentityIndex::ABSENT,
+                relevance: Default::default(),
+                inline_carrier: None,
+                field_type: terminal_psi::StructuralFieldType::Structural(types[0].id),
+                storage: None,
+            }],
+            storage: terminal_psi::StructuralRecordStorage::Packed,
+        },
+    );
+    types[0].requires.push(Proposition::Truth);
+    record.requires.push(Proposition::Truth);
+    let path = [
+        StructuralPathSegment::FixedIndex(0),
+        StructuralPathSegment::RepresentationView {
+            structural_type: record.id,
+            stored_scalar: None,
+        },
+    ];
+    types.push(record);
+    let machine = machine();
+    let defaults = DefaultRequirements::new(&types, &[], &machine).unwrap();
+    let root = machine.structural_parameters[0].place;
+    let owners = defaults.owners(root, &path).unwrap();
+    let paths = owners
+        .iter()
+        .map(|row| row.path.as_slice())
+        .collect::<Vec<_>>();
+    assert_eq!(paths, [path.as_slice(), &path[..1]]);
+}
+
+#[test]
 fn named_defaults_are_rerooted_goals_not_membership_truth() {
     let mut types = types(2);
     types[1].requires.push(Proposition::Truth);
