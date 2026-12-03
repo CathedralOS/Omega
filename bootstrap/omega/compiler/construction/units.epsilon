@@ -273,7 +273,14 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
     machine referent_kind(unit: i32, index: i32, type_index: i32, inner: OmegaTypeReferenceSyntax) {
         transition inner.kind {
             OmegaTypeReferenceKind::Named -> parameter(unit, index + 1)
+            OmegaTypeReferenceKind::FixedArray -> array_shape(unit, index, inner)
             _ -> reference_parameter(unit, index, self.scalar_type(source, type_index))
+        }
+    }
+    machine array_shape(unit: i32, index: i32, array: OmegaTypeReferenceSyntax) {
+        transition self.construction_value_type(source, array.payload0) {
+            1 -> parameter(unit, index + 1)
+            _ -> mark_ineligible(unit, self.parser.machine_parameters[index].name.start)
         }
     }
     machine reference_parameter(unit: i32, index: i32, kind: i32) {
