@@ -186,7 +186,11 @@ impl<'a> ElementViewBackings<'a> {
                 |identity| structural_types.get(identity).copied(),
             )
             || !source.access.admits_referent(descriptor_access)
-            || !parameter.projected_qualifications.is_empty()
+            || !terminal_semantics::view_descriptor_projected_qualifications(
+                structural_types.values().copied(),
+                parameter.structural_type,
+                &parameter.projected_qualifications,
+            )
         {
             return None;
         }
