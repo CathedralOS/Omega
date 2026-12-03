@@ -18,7 +18,37 @@ from compiled import execute, stamp
 
 encode = runpy.run_path(str(ROOT / "tests/bootstrap/independent/construct.py"))["encode"]
 
+# The CLI selects its command with nested matches whose subjects call predicates.
+def command_selection(first, second, third):
+    return f"""machine same(a:u8, b:u8)->bool {{a == b}}
+        machine main()->u8 {{
+            let command:u8 = match same({first}, 1) || same({first}, 2) {{
+                true -> 41,
+                _ -> match same({second}, 3) {{
+                    true -> 42,
+                    _ -> match same({third}, 4) {{ true -> 43, _ -> 44, }},
+                }},
+            }};
+            command
+        }}"""
+
+
 CASES = (
+    ("first-match-arm", command_selection(2, 3, 4), 41),
+    ("nested-match-arm", command_selection(0, 3, 4), 42),
+    ("deep-match-arm", command_selection(0, 0, 4), 43),
+    ("nested-match-fallback", command_selection(0, 0, 0), 44),
+    ("nested-match-subject", """machine yes()->bool{true}
+        machine main()->u8{
+            match match yes() {true -> false, _ -> true} {
+                true -> 40, _ -> 42
+            }
+        }""", 42),
+    ("match-in-boolean-operand", """machine yes()->bool{true}
+        machine main()->u8{
+            let result:bool = false && (match yes() {true -> true, _ -> false});
+            match result {true -> 40, _ -> 42}
+        }""", 42),
     ("constant", """machine main() -> u8 { helper() machine helper() -> u8 { 42 } }""", 42),
     ("explicit-argument", """machine main() -> u8 {
         let value: u8 = 41;
@@ -95,6 +125,9 @@ CASES = (
 )
 
 REFUSALS = (
+    ("wrong-nested-match-arm", command_selection(2, 3, 4).replace("_ -> 44,", "_ -> true,")),
+    ("too-many-nested-matches", "machine main()->u8{" + "match true {true -> 1,_ -> " * 129
+        + "42" + "}" * 129 + "}"),
     ("argument-type", "machine main() -> u8 { helper(true) machine helper(value: u8) -> u8 { value } }"),
     ("argument-count", "machine main() -> u8 { helper() machine helper(value: u8) -> u8 { value } }"),
     ("scalar-shadow", "machine main() -> u8 { let helper: u8 = 42; helper() machine helper() -> u8 { 41 } }"),
@@ -136,6 +169,8 @@ REFUSALS = (
 
 
 REFUSAL_CODES = {
+    "wrong-nested-match-arm": 1,
+    "too-many-nested-matches": 3,
     "argument-type": 1,
     "argument-count": 1,
     "scalar-shadow": 1,
