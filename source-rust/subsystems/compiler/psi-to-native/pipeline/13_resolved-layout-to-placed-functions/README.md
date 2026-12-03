@@ -81,7 +81,7 @@ target's full storage view may cover more preserved units than those
 modified. Neither calculation alone fixes SP/FP offsets, actual
 loads and stores, unwind, probing, faults or execution authority.
 
-[Frame planning](../09_post-allocation-machine-to-framed-machine/src/frame_protocol.rs)
+[Frame planning](../09_post-allocation-machine-to-framed-machine/src/frame_protocol/frame_protocol.rs)
 selects the protocol. [Frame encoding](../11_bound-framed-machine-to-selected-form-encoding/src/body/frame_protocol.rs)
 uses target encoders and produces protocol bytes over one packed byte buffer with a span per function. It leaves out
 the selected return instruction.
@@ -104,7 +104,7 @@ uses this stage to place the callable body. The driver then asks object and
 image construction to bind the callback entry to that placed body.
 
 An x86 interrupt handler needs to return with the interrupted program's registers
-and flags intact. The [native entry adapter](../09_post-allocation-machine-to-framed-machine/entry-planning/src/native_entry_bridge.rs) saves
+and flags intact. The [native entry adapter](../09_post-allocation-machine-to-framed-machine/entry-planning/src/bridges/native_entry_bridge/native_entry_bridge.rs) saves
 all fifteen ordinary integer registers, clears the direction flag before calling
 the compiled body, restores those registers, and returns with `iretq`. The CPU's
 five-word return frame restores the original flags, instruction pointer and stack
