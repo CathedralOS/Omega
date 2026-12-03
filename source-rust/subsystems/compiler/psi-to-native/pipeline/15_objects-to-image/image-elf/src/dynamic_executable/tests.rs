@@ -192,7 +192,7 @@ fn dynamic_image_resolves_callback_address_and_data_pointer_to_the_private_funct
         let text_file_offset = file_offset_of(&output.bytes, text_address);
         assert_eq!(
             &output.bytes[text_file_offset..text_file_offset + 64],
-            output.final_text_bytes.as_slice()
+            output.final_text_bytes.as_ref()
         );
         let data_file_offset = file_offset_of(&output.bytes, data_address);
         assert_eq!(

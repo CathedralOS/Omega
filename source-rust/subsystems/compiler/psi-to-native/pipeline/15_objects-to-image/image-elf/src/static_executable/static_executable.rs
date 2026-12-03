@@ -89,17 +89,22 @@ pub fn emit_elf_executable(mut image: FinalImage) -> Result<ExecutableImageOutpu
         sections.data_memory_size,
     );
     bytes.resize(sections.text_offset, 0);
-    bytes.extend(&image.memory.text);
+    let text_start = bytes.len();
+    bytes.extend_from_slice(&image.memory.text);
+    let text = text_start..bytes.len();
+    drop(image.memory.text);
     bytes.resize(sections.data_offset, 0);
-    bytes.extend(&image.memory.data);
+    let data_start = bytes.len();
+    bytes.extend_from_slice(&image.memory.data);
+    let data = data_start..bytes.len();
+    let bytes = image::ImageBytes::from(bytes);
 
-    // The writer owns the image, so the output takes its final section bytes.
-    let text_bytes = image.memory.text.len();
-    let data_bytes = image.memory.data.len();
+    let text_bytes = text.len();
+    let data_bytes = data.len();
     Ok(ExecutableImageOutput {
         final_image_layout: layout,
-        final_text_bytes: std::mem::take(&mut image.memory.text),
-        final_data_bytes: std::mem::take(&mut image.memory.data),
+        final_text_bytes: bytes.slice(text),
+        final_data_bytes: bytes.slice(data),
         final_import_data_bytes: Vec::new(),
         bytes,
         file_name: "omega-program".to_owned(),

@@ -6,14 +6,14 @@ use image::{
 
 fn emitted_output(final_text_bytes: Vec<u8>, text_address: u64) -> EmittedImageOutput {
     EmittedImageOutput {
-        bytes: Vec::new(),
+        bytes: Default::default(),
         final_image_layout: FinalImageLayout {
             text_address,
             data_address: 0,
             bss_address: 0,
         },
-        final_text_bytes,
-        final_data_bytes: Vec::new(),
+        final_text_bytes: final_text_bytes.into(),
+        final_data_bytes: Default::default(),
         final_import_data_bytes: Vec::new(),
         callback_placement_identity_report_fingerprint: 0,
         file_name: String::new(),

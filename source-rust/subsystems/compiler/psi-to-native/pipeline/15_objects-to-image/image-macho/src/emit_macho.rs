@@ -107,10 +107,10 @@ pub fn emit_macho_executable_signed(
     let data_bytes = image.memory.data.len();
     Ok(ExecutableImageOutput {
         final_image_layout: layout,
-        final_text_bytes: std::mem::take(&mut image.memory.text),
-        final_data_bytes: std::mem::take(&mut image.memory.data),
+        final_text_bytes: std::mem::take(&mut image.memory.text).into(),
+        final_data_bytes: std::mem::take(&mut image.memory.data).into(),
         final_import_data_bytes: Vec::new(),
-        bytes,
+        bytes: bytes.into(),
         file_name: OMEGA_EXECUTABLE_LEAF.to_owned(),
         format: isa.format_name().to_owned(),
         text_bytes,

@@ -199,8 +199,8 @@ pub(crate) fn validate_dynamic_elf_image_emission(
     validate_terminal_image(artifact, &prepared, output)?;
     let mut replayed_image = super::build_entry_image(artifact, &prepared)?;
     let symbol_digest = final_image_symbol_digest(&replayed_image);
-    replayed_image.memory.text = output.final_text_bytes.clone();
-    replayed_image.memory.data = output.final_data_bytes.clone();
+    replayed_image.memory.text = output.final_text_bytes.to_vec();
+    replayed_image.memory.data = output.final_data_bytes.to_vec();
     if replayed_image != *admitted.image()
         || symbol_digest != final_image_symbol_digest(admitted.image())
     {

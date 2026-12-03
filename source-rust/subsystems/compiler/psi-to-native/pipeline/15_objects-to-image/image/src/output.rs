@@ -4,12 +4,14 @@ writer and `EmittedImageOutput`, which also carries the final-image counts that
 native artifacts bind into their identity.
 */
 
+pub use bytes::Bytes as ImageBytes;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExecutableImageOutput {
-    pub bytes: Vec<u8>,
+    pub bytes: ImageBytes,
     pub final_image_layout: crate::FinalImageLayout,
-    pub final_text_bytes: Vec<u8>,
-    pub final_data_bytes: Vec<u8>,
+    pub final_text_bytes: ImageBytes,
+    pub final_data_bytes: ImageBytes,
     pub final_import_data_bytes: Vec<u8>,
     pub file_name: String,
     pub format: String,
@@ -26,10 +28,10 @@ pub struct ExecutableImageOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EmittedImageOutput {
-    pub bytes: Vec<u8>,
+    pub bytes: ImageBytes,
     pub final_image_layout: crate::FinalImageLayout,
-    pub final_text_bytes: Vec<u8>,
-    pub final_data_bytes: Vec<u8>,
+    pub final_text_bytes: ImageBytes,
+    pub final_data_bytes: ImageBytes,
     pub final_import_data_bytes: Vec<u8>,
     pub callback_placement_identity_report_fingerprint: u64,
     pub file_name: String,
