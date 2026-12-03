@@ -21,9 +21,7 @@ pub use driver::parse_source_batch::{
     RetainedSourceParse, SourceImport, SourceImportTarget, SourceInput, SourceItems, SourceSyntax,
 };
 pub use driver::stage_sources::ParsedStageSources;
-pub use driver::{compile_product, registered_tests};
-#[path = "compile_time_invocations/compile_time_invocations.rs"]
-pub mod compile_time_invocations;
+pub use driver::{compile_product, compile_time_invocations, registered_tests};
 pub use representations::{PublishedTargetProgram, RuntimePermissionDeclarations, publication};
 
 pub mod representations;
