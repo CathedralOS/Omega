@@ -9,7 +9,7 @@ normalization and witness checks a producer can call. [proof.rs](proof/proof.rs)
 admits certificates, walking them with an explicit work list rather than the
 host call stack.
 
-Admission re-decides each judgment from the supplied mathematical evidence
+[Obligation admission](admission/admission.rs) re-decides each judgment from the supplied mathematical evidence
 and runs no proof search of its own. These checks serve source proof obligations; the
 Terminal artifact carries no certificate of the compiler's translation.
 
@@ -24,7 +24,7 @@ the exact value equalities that closed its operands.
 
 A raw `Identity<f32>` or `Identity<f64>` of two float literals denotes
 equality of their exact bits, in admission and in the
-[closed guard](../../closed-predicates/guard.rs) alike: one NaN encoding is
+[closed guard](../../closed-predicates/closed_predicates.rs) alike: one NaN encoding is
 identical to itself, while other NaN payloads or signs and the two zeros are
 not ([float equality and source identity](../../../../../../../wiki/spec/terminal-psi/mathematical_values.md#float-equality-and-source-identity)).
 IEEE comparison and `FloatMeaning` identity keep their own rules.

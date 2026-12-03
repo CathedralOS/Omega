@@ -58,6 +58,6 @@ It also orders machine selections by operation so publication can look up the ex
 For native compilation, stage 07 publishes the checked provider demand and completed Build bindings for the exact Psi manifest and deployment target. Native stage 00 verifies both before consuming the record. [Published target providers](../../representations/published-target-providers/publication.rs)
 
 Source publication binds no application roots and issues no entry receipt.
-Native preparation [attaches application roots](../../../psi/artifact/codec/src/entry_receipt/application.rs)
-and checks the [entry receipt](../../../psi/artifact/codec/src/entry_receipt/entry_receipt.rs)
+Native preparation [attaches application roots](../../../psi/artifact/codec/entry_receipt/application.rs)
+and checks the [entry receipt](../../../psi/artifact/codec/entry_receipt/entry_receipt.rs)
 against its own execution view.

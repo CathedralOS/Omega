@@ -1,3 +1,5 @@
+//! Check the selected evidence route against the obligation and its authorized premises.
+
 use std::collections::BTreeSet;
 pub use terminal_psi::ProofSystemMarker;
 pub use terminal_psi::{AdmissionEvidence, AdmissionKind, CertificateEnvelope, EvidenceRoute};

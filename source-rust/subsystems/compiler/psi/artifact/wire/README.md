@@ -39,7 +39,7 @@ Do not infer one section's identity from another section's current version.
 
 Current markers live with their users: semantic format in [semantic_module.rs](src/semantic_module/semantic_module.rs),
 vocabulary in [VocabularyMarker](../../identities/program/identity.rs),
-[canonical_artifact.rs](../codec/src/canonical_artifact.rs), and manifest in
+[codec.rs](../codec/codec.rs), and manifest in
 [sections.rs](src/sections.rs). Installation section commitments are separate from
 semantic identity and grant a receiver no installation rights.
 The [module wire decoder](src/codecs/module_wire/module_wire.rs) rejects incompatible markers.
@@ -85,7 +85,7 @@ observer. A proof of equivalent execution requires additional evidence.
 The codec refuses operations and schemas whose observations it cannot describe.
 The inspection CLI writes and checks profiles on request.
 [Observation contract](../../../../../../wiki/spec/terminal-psi/observations.md) ·
-[Wire codec](src/observation_profile/mod.rs) · [CLI](../../../../../application/README.md#command-surface)
+[Profile verification](src/observation_profile/observation_profile.rs) · [CLI](../../../../../application/README.md#command-surface)
 
 ## Current-only decoding
 

@@ -33,19 +33,19 @@ decoding, structural validation and carried proof data.
 
 pub use terminal_wire::*;
 
-mod canonical_artifact;
 mod closed_module;
+mod codec;
 mod observation;
 pub use closed_module::ClosedTerminalModule;
 #[path = "entry_receipt/entry_receipt.rs"]
 pub mod entry_receipt;
-pub(crate) use canonical_artifact::execution_code;
+pub(crate) use codec::execution_code;
 #[cfg(test)]
 mod qualified_cleanup_tests;
 
 pub(crate) use ::wire::{codec_bytes, cursor};
 
-pub use canonical_artifact::{
+pub use codec::{
     CanonicalTerminalArtifact, CanonicalTerminalArtifactEnvelopeError,
     CanonicalTerminalArtifactError, TerminalArtifactView,
 };

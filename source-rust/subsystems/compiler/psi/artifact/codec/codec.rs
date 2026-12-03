@@ -718,7 +718,7 @@ mod tests {
             let marker = u16::from_le_bytes([bytes[8], bytes[9]]);
             let row = format!(r"| {name} | `PSIART\0\0` | {marker} | no |");
             assert!(
-                include_str!("../../wire/encoding.md")
+                include_str!("../wire/encoding.md")
                     .lines()
                     .any(|line| line == row)
             );
@@ -737,8 +737,9 @@ mod tests {
         };
 
         let program = CanonicalTerminalArtifact::from_bytes(include_bytes!(
-            "../../../../../../../tests/fixtures/calls/run/scalar_contract_route_exit/linux_x86_64.psi"
-        )).unwrap();
+            "../../../../../../tests/fixtures/calls/run/scalar_contract_route_exit/linux_x86_64.psi"
+        ))
+        .unwrap();
         let closed = ClosedTerminalModule::new(program.semantic_module().clone()).unwrap();
         let identity = closed.identity();
         let file = DebugFileId::new(1).unwrap();
@@ -866,7 +867,7 @@ mod tests {
     #[test]
     fn pre_namespace_linux_program_is_refused_by_its_retired_format_marker() {
         let bytes = include_bytes!(
-            "../../../../../../../tests/fixtures/calls/run/scalar_contract_route_exit/linux_x86_64.pre_namespace.psi"
+            "../../../../../../tests/fixtures/calls/run/scalar_contract_route_exit/linux_x86_64.pre_namespace.psi"
         );
         assert!(matches!(
             CanonicalTerminalArtifact::from_bytes(bytes),
@@ -881,7 +882,7 @@ mod tests {
         use ::wire::digest_encoder::{content_identity, hex};
 
         let bytes = include_bytes!(
-            "../../../../../../../tests/fixtures/calls/run/scalar_contract_route_exit/linux_x86_64.psi"
+            "../../../../../../tests/fixtures/calls/run/scalar_contract_route_exit/linux_x86_64.psi"
         );
         let received = CanonicalTerminalArtifact::from_bytes(bytes).unwrap();
         // A fresh seal encodes the decoded fields without retaining the received semantic bytes.
@@ -930,7 +931,7 @@ mod tests {
     #[test]
     fn host_load_limits_admit_or_refuse_a_saved_program_by_resource() {
         let bytes = include_bytes!(
-            "../../../../../../../tests/fixtures/calls/run/scalar_contract_route_exit/linux_x86_64.psi"
+            "../../../../../../tests/fixtures/calls/run/scalar_contract_route_exit/linux_x86_64.psi"
         );
         let size = bytes.len() as u64;
         let admitted = CanonicalTerminalArtifact::from_bytes_within(
