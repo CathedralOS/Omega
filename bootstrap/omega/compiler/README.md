@@ -113,10 +113,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,412,167 bytes with SHA-256
-`39f2ac7e85e658c1f700e2192b236ed45b6e36c07f1444cbe30b9a266d7468d3`.
+The manifest materializes 1,416,372 bytes with SHA-256
+`82149daed9b27cc8011b01f61b6a58d98b9fefff3221852efa8fede79256ea42`.
 The manifest itself is 3,249 bytes, SHA-256
-`10af340cb8786cce11a6e90cf30b50adf09542eed2731ccbc509c678cbc5526f`;
+`2f8aae2360480df496b65687bc11bd50bfe474e8fb3054c2ce4ea299313df59f`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -304,6 +304,12 @@ can use the authored entry bound or an immutable snapshot to prove the other
 operand fits. The upper limit is the carrier maximum minus the addend. Entry
 predicates and branch guards retain both words of a wide endpoint, including
 the borrow across a low zero word in a strict comparison.
+
+An integer value match evaluates its subject once and tries literal patterns
+in source order. Every arm and the fallback must produce the expected type.
+The math kernel uses this form to dispatch on term tags in
+`term_subterm_count` and `whnf_focus_slot`.
+[Integer match regressions](../../../tests/bootstrap/independent/integer_matches.py)
 
 A selected Boolean match or transition arm can use its predicate for exact
 arithmetic and fixed-array indexing. The final match fallback can use the last
