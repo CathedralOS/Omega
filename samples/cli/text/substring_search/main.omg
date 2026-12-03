@@ -34,7 +34,7 @@ data Main {
     pause: [u8; 256];
 }
 
-machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
     |console|::Console::write_line("substring_search: naive search finds cad inside abracadabra");
     main.text = "abracadabra" as +Utf8;
     main.pat = "cad" as +Utf8;
@@ -42,36 +42,36 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     main.found = (0 - 1) as + |numeric_policy|::Wrapping;
     transition { _ -> blocks? outer(main) }
 
-    machine outer(main: @mutable Main) terminates? blocks? {
+    machine outer(main: @mutable Main) terminates? blocks? crashes? Trap {
         transition (main.found as - |numeric_policy|::Wrapping) < 0 {
             true -> blocks? outer_pos(main),
             false -> blocks? done(main)
         }
     }
-    machine outer_pos(main: @mutable Main) terminates? blocks? {
+    machine outer_pos(main: @mutable Main) terminates? blocks? crashes? Trap {
         transition (main.i as - |numeric_policy|::Wrapping) < main.text.length {
             true -> blocks? start_inner(main),
             false -> blocks? done(main)
         }
     }
-    machine start_inner(main: @mutable Main) terminates? blocks? {
+    machine start_inner(main: @mutable Main) terminates? blocks? crashes? Trap {
         main.j = 0 as + |numeric_policy|::Wrapping;
         main.k = main.i;
         transition { _ -> blocks? inner(main) }
     }
-    machine inner(main: @mutable Main) terminates? blocks? {
+    machine inner(main: @mutable Main) terminates? blocks? crashes? Trap {
         transition (main.j as - |numeric_policy|::Wrapping) < main.pat.length {
             true -> blocks? check_bound(main),
             false -> blocks? matched(main)
         }
     }
-    machine check_bound(main: @mutable Main) terminates? blocks? {
+    machine check_bound(main: @mutable Main) terminates? blocks? crashes? Trap {
         transition (main.k as - |numeric_policy|::Wrapping) < main.text.length {
             true -> blocks? compare(main),
             false -> blocks? mismatch(main)
         }
     }
-    machine compare(main: @mutable Main) terminates? blocks? {
+    machine compare(main: @mutable Main) terminates? blocks? crashes? Trap {
         let k: u32 = main.k as - |numeric_policy|::Wrapping;
         let j: u32 = main.j as - |numeric_policy|::Wrapping;
         transition k < main.text.length && j < main.pat.length {
@@ -81,7 +81,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     }
     machine compare_in_bounds(main: @mutable Main, k: u32, j: u32)
     requires k < main.text.length && j < main.pat.length
-    terminates? blocks?
+    terminates? blocks? crashes? Trap
     {
         main.tb = (main.text as -Utf8)[k] as u8 + |numeric_policy|::Wrapping;
         main.pb = (main.pat as -Utf8)[j] as u8 + |numeric_policy|::Wrapping;
@@ -90,16 +90,16 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
             false -> blocks? mismatch(main)
         }
     }
-    machine adv_inner(main: @mutable Main) terminates? blocks? {
+    machine adv_inner(main: @mutable Main) terminates? blocks? crashes? Trap {
         main.k = main.k + 1;
         main.j = main.j + 1;
         transition { _ -> blocks? inner(main) }
     }
-    machine matched(main: @mutable Main) terminates? blocks? {
+    machine matched(main: @mutable Main) terminates? blocks? crashes? Trap {
         main.found = |numeric_conversion|::narrow_u32_to_i32_trapping(main.i as - |numeric_policy|::Wrapping) as i32 + |numeric_policy|::Wrapping;
         transition { _ -> blocks? done(main) }
     }
-    machine mismatch(main: @mutable Main) terminates? blocks? {
+    machine mismatch(main: @mutable Main) terminates? blocks? crashes? Trap {
         main.i = main.i + 1;
         transition { _ -> blocks? outer(main) }
     }
@@ -112,7 +112,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

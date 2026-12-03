@@ -67,7 +67,6 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     }
 
     machine show_valid(output: @mutable [u8; 5])
-    requires |bytes|::valid_utf8(@output[..])
     terminates? blocks?
     {
         |console|::Console::write_line(@output[..]);
