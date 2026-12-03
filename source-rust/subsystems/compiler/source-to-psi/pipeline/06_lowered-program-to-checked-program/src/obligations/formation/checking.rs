@@ -163,10 +163,10 @@ pub(crate) fn module(
         })?;
     }
     for machine in &module.machines {
-        contract(module, machine.id, &machine.contract, activity)?;
+        super::contract(module, machine.id, &machine.contract, activity)?;
     }
     for declared in &module.execution.declaration_contracts {
-        contract(module, diagnostic, declared, activity)?;
+        super::contract(module, diagnostic, declared, activity)?;
     }
     for boundary in &module.interfaces.boundary_machines {
         content_guarantees::boundary(module, boundary).map_err(|detail| {
