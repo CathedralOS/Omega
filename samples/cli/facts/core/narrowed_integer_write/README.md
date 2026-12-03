@@ -3,12 +3,15 @@
 Each program passes an `i64` value to `store`, which converts it to `i8`
 before writing through a mutable reference. `PortableByte.value` is declared
 as `i8`, and the [fixed layout](../../../../../wiki/spec/layouts/plans.md#placement-vocabulary)
-places that field at offset zero. A successful run observes 70 in the original
-byte and 85 in the adjacent byte.
+places that field at offset zero. The local pair views the entire two-byte array
+as a record. The other programs view its first byte as `LayoutStorage`.
+A successful run observes 70 in the original byte and 85 in the adjacent byte.
 
-Each rejection twin supplies 200 in place of 70. The compiler must reject
-the conversion to `i8` at the store. The target-body pair binds the same
-interface to separate x86 and Arm implementations.
+Each rejection twin supplies 200 in place of 70. In the generic helper and
+target-selected interface, callers must prove the `i8` range required by
+the signature. In the other programs, the exact cast in `store` checks the
+range. The target-body pair binds the same interface to separate x86 and Arm
+implementations.
 
 | Value reaches the store through | Positive | Rejection twin |
 | --- | --- | --- |

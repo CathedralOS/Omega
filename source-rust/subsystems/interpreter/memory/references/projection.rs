@@ -525,6 +525,7 @@ impl TerminalExecution<'_> {
                     projection_home.as_ref(),
                     access.is_some_and(|access| access != StructuralAccess::SharedBorrow),
                 )?;
+                // Keep the recast's scalar encoding when the backing home is an array loan.
                 primitive_storage = Some(storage);
                 let structural_type =
                     crate::engine::custody::resolve_structural_path_type_with_leaf(
@@ -562,7 +563,8 @@ impl TerminalExecution<'_> {
                     Some(StructuralTypeShape::FixedArray { .. })
                 ) {
                     array_loan = Some(loan.project_array(&types, prefix, &value)?);
-                } else if !prefix.is_empty()
+                } else if primitive_storage.is_none()
+                    && !prefix.is_empty()
                     && matches!(
                         types.get(&value.structural_type).map(|row| &row.shape),
                         Some(StructuralTypeShape::PrimitiveScalar(_))

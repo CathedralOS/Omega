@@ -16,15 +16,29 @@ SignedByte satisfies |layout|::FixedLayout<PortableByte> {
 }
 data PortableByte [copy] { value: i8; }
 data Memory { bytes: [u8; 2]; }
-machine store(destination: @mutable i8, value: i64) { $destination = value as i8; }
+machine store(destination: @mutable i8, value: i64)
+    requires value >= -128i64 && value <= 127i64
+{
+    $destination = value as i8;
+}
 boundary trait SelectedPerform {
-    machine perform(destination: @mutable i8, value: i64) reaches none;
+    machine perform(destination: @mutable i8, value: i64)
+        requires value >= -128i64 && value <= 127i64
+        reaches none;
 }
 X86Perform satisfies SelectedPerform {
-    machine perform(destination: @mutable i8, value: i64) { store(destination, value); }
+    machine perform(destination: @mutable i8, value: i64)
+        requires value >= -128i64 && value <= 127i64
+    {
+        store(destination, value);
+    }
 }
 ArmPerform satisfies SelectedPerform {
-    machine perform(destination: @mutable i8, value: i64) { store(destination, value); }
+    machine perform(destination: @mutable i8, value: i64)
+        requires value >= -128i64 && value <= 127i64
+    {
+        store(destination, value);
+    }
 }
 machine main(memory: @mutable Memory) crashes? Trap {
     memory.bytes[1] = 85;

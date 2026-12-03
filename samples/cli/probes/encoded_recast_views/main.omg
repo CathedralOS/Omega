@@ -3,6 +3,7 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // The selected signed-byte layout shares the original scalar storage. Writes
 // through the view must preserve the neighboring byte and the same backing.
 // A failed observation traps.
+// Expected exit: 0
 SignedByte satisfies |layout|::FixedLayout<PortableByte> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
     reaches none {

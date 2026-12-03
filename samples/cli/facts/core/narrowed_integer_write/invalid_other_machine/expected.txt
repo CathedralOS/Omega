@@ -1,2 +1,2 @@
-Exact integer cast
-to `i8` is not provably representable
+cannot prove requires contract for call forward from main
+value >= -128 && value <= 127
