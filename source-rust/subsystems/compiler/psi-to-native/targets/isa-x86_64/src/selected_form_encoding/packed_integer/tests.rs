@@ -290,11 +290,27 @@ fn packed_forms_match_golden_bytes_and_reject_corruptions() {
             ],
         ),
         (
+            Kind::PackedShiftRightArithmeticI32x4 { count: 0 },
+            Family::PackedShiftRightArithmeticI32x4,
+            &["rdi", "rsi"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xc5, 0xf9, 0x72, 0xe0, 0x00, 0xf3, 0x0f, 0x7f, 0x06,
+            ],
+        ),
+        (
             Kind::PackedShiftRightLogicalU32x4 { count: 0 },
             Family::PackedShiftRightLogicalU32x4,
             &["rdi", "rsi"],
             &[
                 0xf3, 0x0f, 0x6f, 0x07, 0x66, 0x0f, 0x72, 0xd0, 0x00, 0xf3, 0x0f, 0x7f, 0x06,
+            ],
+        ),
+        (
+            Kind::PackedShiftRightArithmeticI32x4 { count: 31 },
+            Family::PackedShiftRightArithmeticI32x4,
+            &["rdi", "rsi"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xc5, 0xf9, 0x72, 0xe0, 0x1f, 0xf3, 0x0f, 0x7f, 0x06,
             ],
         ),
         (
@@ -354,10 +370,22 @@ fn packed_forms_match_golden_bytes_and_reject_corruptions() {
             &[0xc5, 0xf9, 0x72, 0xf1, 0x1f],
         ),
         (
+            Kind::PackedShiftRightArithmeticI32x4Reg { count: 0 },
+            Family::PackedShiftRightArithmeticI32x4Reg,
+            &["xmm1", "xmm0"],
+            &[0xc5, 0xf9, 0x72, 0xe1, 0x00],
+        ),
+        (
             Kind::PackedShiftRightLogicalU32x4Reg { count: 0 },
             Family::PackedShiftRightLogicalU32x4Reg,
             &["xmm1", "xmm0"],
             &[0xc5, 0xf9, 0x72, 0xd1, 0x00],
+        ),
+        (
+            Kind::PackedShiftRightArithmeticI32x4Reg { count: 31 },
+            Family::PackedShiftRightArithmeticI32x4Reg,
+            &["xmm1", "xmm0"],
+            &[0xc5, 0xf9, 0x72, 0xe1, 0x1f],
         ),
         (
             Kind::PackedShiftRightLogicalU32x4Reg { count: 31 },
@@ -442,6 +470,11 @@ fn packed_forms_match_golden_bytes_and_reject_corruptions() {
             [v("rdi"), v("rsi")],
         ),
         (
+            Kind::PackedShiftRightArithmeticI32x4 { count: 32 },
+            Family::PackedShiftRightArithmeticI32x4,
+            [v("rdi"), v("rsi")],
+        ),
+        (
             Kind::PackedShiftRightLogicalU32x4 { count: 32 },
             Family::PackedShiftRightLogicalU32x4,
             [v("rdi"), v("rsi")],
@@ -449,6 +482,11 @@ fn packed_forms_match_golden_bytes_and_reject_corruptions() {
         (
             Kind::PackedShiftLeftU32x4Reg { count: 32 },
             Family::PackedShiftLeftU32x4Reg,
+            [v("xmm1"), v("xmm0")],
+        ),
+        (
+            Kind::PackedShiftRightArithmeticI32x4Reg { count: 32 },
+            Family::PackedShiftRightArithmeticI32x4Reg,
             [v("xmm1"), v("xmm0")],
         ),
         (
