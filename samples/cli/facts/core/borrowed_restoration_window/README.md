@@ -29,7 +29,7 @@ Every positive place (and root `main.omg`) binds `ProgramEntry` for all four hos
 The sample gate verifies Terminal Psi interpreter and native execution agreement:
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/borrowed_restoration_window
+mbx xtask sample-gate --facts-core --filter borrowed_restoration_window --target linux_x86_64
 ```
 
 Every positive place and the root witness observe `native exit 0` and `interp exit: 0`.
@@ -109,7 +109,7 @@ reject twins break.
 - **Pinned fixtures:**
 ### Specification and Lowering Layers
 
-1. **Establishment:** Passing a mutable borrow `@mutable cell` to mutating callee `write_cell` stores `cell.value = 100u64`. Upon callee return, the loan window retires and restored owner access establishes post-borrow invariant `val >= 100u64 && val <= 100u64` directly from the restored storage state without any post-hoc caller equality guard (`transition x == 100`).
+1. **Establishment:** Passing a mutable borrow `@mutable cell` to mutating callee `write_cell` stores `cell.value = 100u64`. Upon return, the owner can read the updated storage. The caller’s transition guard proves the value bound on the edge to subtraction.
 2. **Identity and lifetime:** The borrow tracks the exact storage identity and version of `cell` during the active loan window. The owner cannot access or reborrow `cell` while the borrow is active; once the call retires, the borrow restoration window closes and restores full owner access to the identical storage version across all 9 places.
 3. **Composition:** The borrow restoration window composes through all 9 places (`local`, `field`, `parameter`, `call_result`, `match_join`, `const_name`, `other_state`, `other_machine`, `target_body`) into the consuming exact subtraction operation `v - 100u64`. In each place, `<place>/main.omg` vs. `<place>/invalid/main.omg` differ strictly in introducing a competing borrow (`let held: @mutable Cell = @mutable cell;`) that remains live across the write call site, keeping the construct, bound, and operation identical.
 4. **Soundness boundaries:** All nine `<place>/invalid/main.omg` reject twins fail closed at compile time (`--check`) with `error: state \`write_cell\` receives \`cell\` while local borrow \`held\` is still active` (or `receives \`holder.cell\`` / `state \`forward\` receives \`cell\``), enforcing borrow exclusivity and preventing overlapping mutable loans before storage restoration completes.
