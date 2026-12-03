@@ -207,6 +207,7 @@ impl ExactFactWork {
 /// searches, including contradiction, still read the complete fact context.
 pub(in crate::proofs::prove) struct BoundFacts {
     pub(in crate::proofs::prove) has_mixed_or_shifted_order: bool,
+    pub(in crate::proofs::prove) literal_order_sources: std::cell::OnceCell<Vec<usize>>,
     pub(in crate::proofs::prove) by_value: ValueRows<Vec<usize>>,
     pub(in crate::proofs::prove) fallback: Vec<usize>,
 }
@@ -224,6 +225,7 @@ impl BoundFacts {
     ) -> Self {
         let mut result = Self {
             has_mixed_or_shifted_order: false,
+            literal_order_sources: std::cell::OnceCell::new(),
             by_value: declarations.like(Vec::new()),
             fallback: Vec::new(),
         };
@@ -248,12 +250,12 @@ impl BoundFacts {
                 Proposition::Equal(l, r)
                 | Proposition::LessThan(l, r)
                 | Proposition::LessOrEqual(l, r) => {
-                    [l, r].into_iter().all(|t| {
-                        t.scalar_type().as_integer().is_some()
-                            && !matches!(t, ScalarTerm::Integer { .. })
-                    }) && [l, r]
+                    [l, r]
                         .into_iter()
-                        .any(|t| !matches!(t, ScalarTerm::Value { .. }))
+                        .all(|t| t.scalar_type().as_integer().is_some())
+                        && [l, r]
+                            .into_iter()
+                            .any(|t| !matches!(t, ScalarTerm::Value { .. }))
                 }
                 _ => false,
             };

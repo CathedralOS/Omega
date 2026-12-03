@@ -85,6 +85,34 @@ fn only_a_positive_cycle_proves_an_unreachable_order() {
 }
 
 #[test]
+fn incompatible_literal_bounds_prove_an_unrelated_order() {
+    use Proposition::{
+        IntegerMathEqual as eq, IntegerMathLessOrEqual as le, IntegerMathLessThan as lt,
+    };
+    let (a, b) = (subject(1), subject(2));
+    let limit = Term::literal(IntegerValue::Unsigned(7));
+    let goal = lt(subject(3), subject(4));
+    let by_contradiction = |prover: &Prover<'_>| prover.inconsistent_orders(&goal);
+    let facts = |bound| {
+        [
+            eq(a.clone(), limit.clone()),
+            le(a.clone(), b.clone()),
+            bound,
+        ]
+    };
+    assert!(admits(
+        &facts(lt(b.clone(), limit.clone())),
+        &goal,
+        by_contradiction
+    ));
+    assert!(!admits(
+        &facts(le(b.clone(), limit.clone())),
+        &goal,
+        by_contradiction
+    ));
+}
+
+#[test]
 fn reverse_equality_and_path_sums_larger_than_a_literal_replay() {
     use Proposition::{IntegerMathEqual as eq, IntegerMathLessOrEqual as le};
     let (a, b, c) = (subject(1), subject(2), subject(3));

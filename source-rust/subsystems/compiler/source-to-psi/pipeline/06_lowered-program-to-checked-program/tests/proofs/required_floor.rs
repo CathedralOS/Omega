@@ -386,7 +386,13 @@ machine main() { separated(0u257, 340282366920938463463374607431768211457u257); 
         "separated(0u257",
         "separated(340282366920938463463374607431768211456u257",
     );
-    for source in [valid, &extra_bound, &exact] {
+    let linked = "machine separated(low: u257, middle: u257, high: u257)
+requires low <= middle
+requires middle <= 340282366920938463463374607431768211456u257
+requires high >= 340282366920938463463374607431768211457u257
+ensures low < high {}
+machine main() { separated(0u257, 1u257, 340282366920938463463374607431768211457u257); }";
+    for source in [valid, &extra_bound, &exact, linked] {
         let verdict = Program::of(source).judged_floor_only();
         assert!(
             matches!(verdict, source::Verdict::Accepted),
