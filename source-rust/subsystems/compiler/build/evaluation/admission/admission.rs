@@ -1,3 +1,9 @@
+// Pre-effect semantic and package admission for the `Build` program (`checking`,
+// `program`, `provider_execution`).
+
+pub(crate) mod checking;
+pub(crate) mod provider_execution;
+
 /*
 Bind the exact accepted invocation source and selected Build entry to the actual
 host filesystem scope before authored code runs. The source-owned selection,
@@ -21,7 +27,7 @@ pub(crate) struct AdmittedBuildProgram {
     pub(crate) programs: std::sync::Arc<crate::host::programs::ProgramInstallation>,
     pub(crate) prepared: std::sync::Arc<source_compiler::publication::AcceptedTerminalSource>,
     pub(crate) produced: std::sync::Arc<source_compiler::publication::ProducedTerminalProgram>,
-    pub(crate) providers: super::provider_execution::BuildProviderInstallation,
+    pub(crate) providers: provider_execution::BuildProviderInstallation,
     pub(crate) machine: SelectedBuildMachine,
     pub(crate) filesystem_scope: BuildMachineFilesystemScope,
     pub(crate) evaluation_sponsor: Option<BuildEvaluationSponsor>,
@@ -68,7 +74,7 @@ impl AdmittedBuildProgram {
 pub(crate) fn admit_build_program(
     invocation: source_compiler::CheckedBuildInvocation,
     diagnostic_output_bytes: Option<u64>,
-    providers: super::provider_execution::BuildProviderScope,
+    providers: provider_execution::BuildProviderScope,
     machine_symbol: SymbolHandle,
     filesystem_scope: &BuildMachineFilesystemScope,
     evaluation_sponsor: Option<&BuildEvaluationSponsor>,

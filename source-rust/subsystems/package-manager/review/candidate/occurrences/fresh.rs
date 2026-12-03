@@ -76,8 +76,7 @@ impl PackageReviewRound<'_> {
                 },
             )
         };
-        let policy =
-            super::super::super::review_set::encode_policy(&checked.policy).map_err(encoding)?;
+        let policy = super::super::review_set::encode_policy(&checked.policy).map_err(encoding)?;
         let policy_bytes = policy.bytes.len();
         let facts = OccurrenceFacts {
             consumed_units: subject.consumed_units().to_vec(),

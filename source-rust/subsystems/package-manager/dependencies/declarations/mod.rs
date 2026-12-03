@@ -10,6 +10,7 @@ arrays shared across package workflows.
 */
 
 pub(crate) mod dependencies;
+#[path = "editable_build/editable_build.rs"]
 mod editable_build;
 mod identity;
 

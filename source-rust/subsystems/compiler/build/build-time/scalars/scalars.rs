@@ -1,6 +1,18 @@
-//! Execute admitted scalar observations from immutable Psi and target inputs.
-//! Source completion owns preparation and charging records; this engine has no
-//! source, declaration-selection or compilation callback.
+//! Execute the scalar observations requested for a published Psi program against its sealed target inputs.
+//! Source completion prepares these inputs and charges each evaluation.
+
+mod demand;
+mod receipts;
+mod scopes;
+
+pub use receipts::{
+    CanonicalScalarEvaluationReceipt, PURE_PSI_WORK_BUDGET, PureTerminalEvaluationOutcome,
+};
+pub use scopes::{ScalarApplicationCompletion, ScalarScopeEvaluation, prepare_scalar_applications};
+
+#[cfg(test)]
+mod tests;
+
 use build_model::work::EvaluationWorkMeter;
 use psi_scalar_applications::{ScalarApplicationObservations, ScalarConditionSelection};
 use semantic_vocabulary::ScalarApplicationId;
@@ -9,8 +21,6 @@ use terminal_interpreter::{
     TerminalInstantiation, TerminalProgram, TerminalScalarApplicationRequest,
 };
 use terminal_semantics::entry_values::TerminalScalarValue;
-
-mod demand;
 
 /// The selected target's execution of imports that have no checked body.
 ///

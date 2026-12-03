@@ -1,7 +1,11 @@
-// Source acquisition and report assembly for read-only package source inspection (`inspect_package_source` and `inspect_package_source_locator`), verifying private resolver storage path identity before and after resolution.
+// Read-only package-source locator parsing, acquisition, and summary reporting.
 
-use super::report::PackageSourceInspection;
-use super::request::{PackageSourceInspectionError, PackageSourceRequest, SourceAdapter};
+mod report;
+mod request;
+
+pub use request::{PackageSourceInspectionError, PackageSourceRequest, SourceAdapter};
+
+use report::PackageSourceInspection;
 use source_acquisition::git::resolution::resolve_git_source_in_lane;
 use source_acquisition::{
     LocalSourceLimits, SourceResolveError, SourceResolver, resolve_local_source,

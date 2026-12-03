@@ -1,21 +1,26 @@
-// We validate the complete canonical source-closure graph using borrowed rows
-// and bounded scratch storage, checking package-count and request-count limits,
-// canonical ordering, root selection, dependency projection agreement, alias
-// uniqueness per requester and purpose, and reachability/acyclic walk.
+//! Check the complete source closure before it can enter a package review or lock.
 
-use super::super::{
+mod dependency;
+mod root;
+mod source;
+mod walk;
+
+pub(super) use dependency::{validate_dependency_request, validate_dependency_selection_kind};
+pub(super) use root::canonical_root_request;
+pub(super) use source::{validate_package_key, validate_source_lineage};
+pub(super) use source::{validate_package_navigation, validate_source_identity};
+
+use super::{
     CanonicalDependencySourceSelection, CanonicalRootSourceSelection,
     CanonicalSourceClosureSubjectError as Error, CanonicalSourceClosureSubjectLimits as Limits,
     usage::Budget,
 };
-use super::dependency::{validate_dependency_request, validate_dependency_selection_kind};
-use super::root::validate_root_request;
-use super::source::{validate_package_navigation, validate_source_identity};
 use crate::declarations::dependencies::read::{DependencyProjections, DependencyPurpose};
 use crate::resolution::graph::ResolvedSourceIdentity;
 use crate::resolution::source::PackageSourceNavigation;
+use root::validate_root_request;
 
-pub(in super::super) fn validate_subject(
+pub(super) fn validate_subject(
     root: &CanonicalRootSourceSelection,
     packages: &[ResolvedSourceIdentity],
     navigations: &[PackageSourceNavigation],
@@ -161,7 +166,7 @@ pub(in super::super) fn validate_subject(
             }
         }
     }
-    super::walk::validate(packages, edges, root_index, budget)
+    walk::validate(packages, edges, root_index, budget)
 }
 
 pub(super) fn selected_edges<'a>(

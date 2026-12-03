@@ -1,3 +1,78 @@
+// In-process Git object-graph parsing, SHA-1/SHA-256 cryptographic
+// authentication, selective member projection, and bounded `cat-file --batch`
+// transfer.
+
+pub(crate) mod authentication;
+#[path = "batch/batch.rs"]
+pub(crate) mod batch;
+pub(crate) mod identity;
+mod object_rows;
+mod projection;
+pub(crate) mod tree;
+
+use self::authentication::authenticate_git_tree_graph;
+use crate::error::SourceResolveError;
+pub(in crate::git) use batch::{
+    ExactGitObjectAvailability, ExactGitObjectKind, probe_exact_git_object,
+};
+pub(crate) use object_rows::{GitBlobBytes, GitTreeEntry, GitTreeEntryKind};
+pub(crate) use projection::GitTreeProjectionRequest;
+
+#[cfg(test)]
+mod tests;
+
+use std::ffi::OsStr;
+
+use crate::error::cache_invalid;
+use crate::git::cache::repository::VerifiedGitRepository;
+use crate::git::executable::GitExecutor;
+use crate::limits::LocalSourceLimits;
+
+use authentication::authenticate_git_tree_payloads;
+use batch::read_git_blobs_batch;
+use identity::is_object_id;
+use projection::AuthenticatedGitTreeProjection;
+use projection::{GitTreeProjectionPlan, select_regular_files};
+use tree::{parse_git_tree_entries, parse_git_tree_graph_entries};
+
+// Authenticated, payload-free view (`AuthenticatedGitTreeGraph`) of one
+// complete recursive Git tree graph, supporting binary-search lookup by exact
+// slash-separated path bytes.
+
+#[derive(Debug)]
+struct AuthenticatedGitTreeGraph {
+    root_tree_oid: String,
+    entries: Vec<GitTreeEntry>,
+}
+
+impl AuthenticatedGitTreeGraph {
+    pub(super) fn authenticate(
+        root_tree_oid: &str,
+        entries: Vec<GitTreeEntry>,
+    ) -> Result<Self, SourceResolveError> {
+        authenticate_git_tree_graph(root_tree_oid, &entries)?;
+        Ok(Self {
+            root_tree_oid: root_tree_oid.to_owned(),
+            entries,
+        })
+    }
+
+    pub(super) fn root_tree_oid(&self) -> &str {
+        &self.root_tree_oid
+    }
+
+    pub(super) fn entries(&self) -> &[GitTreeEntry] {
+        &self.entries
+    }
+
+    pub(super) fn entry(&self, exact_path: &[u8]) -> Option<&GitTreeEntry> {
+        self.entries
+            .binary_search_by(|entry| entry.relative_bytes.as_slice().cmp(exact_path))
+            .ok()
+            .map(|index| &self.entries[index])
+    }
+}
+
 // Whole-tree and selective graph inspection over a retained Git repository.
 //
 // `AuthenticatedGitTreeInspection` holds a payload-free authenticated tree
@@ -6,23 +81,6 @@
 // declaration paths, and batch-read only the selected payload closure without
 // repeating graph authentication. `open_catalog_inventory` filters out inert
 // foreign `Gitlink` edges while authenticating all supported repository blobs.
-
-use std::ffi::OsStr;
-
-use crate::error::SourceResolveError;
-use crate::error::cache_invalid;
-use crate::git::cache::repository::VerifiedGitRepository;
-use crate::git::executable::GitExecutor;
-use crate::limits::LocalSourceLimits;
-
-use super::AuthenticatedGitTreeGraph;
-use super::GitTreeEntry;
-use super::authentication::{authenticate_git_tree_graph, authenticate_git_tree_payloads};
-use super::batch::read_git_blobs_batch;
-use super::identity::is_object_id;
-use super::projection::AuthenticatedGitTreeProjection;
-use super::projection::{GitTreeProjectionPlan, GitTreeProjectionRequest, select_regular_files};
-use super::tree::{parse_git_tree_entries, parse_git_tree_graph_entries};
 
 #[derive(Debug)]
 pub(crate) struct AuthenticatedGitTreeInspection {
@@ -40,7 +98,7 @@ impl AuthenticatedGitTreeInspection {
             .graph
             .entries()
             .iter()
-            .filter(|entry| !matches!(entry.kind, super::GitTreeEntryKind::Gitlink))
+            .filter(|entry| !matches!(entry.kind, GitTreeEntryKind::Gitlink))
             .cloned()
             .collect::<Vec<_>>();
         read_git_blobs_batch(executor, repository, &mut entries, limits)?;

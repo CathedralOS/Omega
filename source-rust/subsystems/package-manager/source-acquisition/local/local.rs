@@ -1,18 +1,33 @@
-// Public local resolution, in-memory capture, and package-snapshot verification
-// operations.
-//
-// `capture_local_source_input` acquires a local package once into a closed
-// in-memory `CapturedLocalSource` inventory so downstream consumers never
-// reopen the live checkout. `capture_verified_package_source_snapshot` and
-// `verify_package_source_snapshot` re-verify an already-published snapshot tree
-// under `SourceTreePolicy::ExactMaterialized` against its expected
-// `SourceContentDigest`, enabling review-only consumers to inspect exact
-// custody-backed bytes without re-evaluating ignore rules.
-// `resolve_local_source_snapshot_in_lane` captures and publishes a local
-// snapshot inside a retained storage lane, checking lane path identity before
-// and after publication.
+//! Capture a local package in memory with [`capture_local_source_input`] or publish a read-only
+//! snapshot with [`resolve_local_source_snapshot_in_lane`]. Snapshots bind the canonical live
+//! root and content digest so identical checkouts can diverge independently. Recovery verifies
+//! the original bytes when a live checkout changes or disappears.
+//!
+//! Staging retains the original source identity and materializes an edited candidate separately.
 
-pub use super::recovery::recover_cached_local_source_in_lane;
+pub mod operations {
+    pub use super::{
+        capture_local_source_input, capture_selected_local_source_input,
+        capture_verified_package_source_snapshot, recover_cached_local_source_in_lane,
+        resolve_local_source, resolve_local_source_snapshot_in_lane,
+        verify_package_source_snapshot,
+    };
+}
+
+mod frozen_package;
+pub(crate) mod observation;
+
+#[path = "recovery/recovery.rs"]
+mod recovery;
+pub mod resolution_observations;
+#[path = "snapshot/snapshot.rs"]
+pub(crate) mod snapshot;
+pub mod staging;
+
+#[cfg(test)]
+mod tests;
+
+pub use recovery::recover_cached_local_source_in_lane;
 
 use crate::selection::{SourceCaptureObligation, SourceCaptureRequest};
 use std::path::Path;
@@ -28,16 +43,16 @@ use crate::limits::LocalSourceLimits;
 use crate::snapshot::permissions::verify_open_snapshot_tree_modes;
 use crate::storage::RetainedStorageLane;
 
-use super::resolution_observations::{
-    CapturedLocalSource, ResolvedLocalSnapshot, ResolvedLocalSource, VerifiedPackageSourceEntry,
-    VerifiedPackageSourceEntryKind,
-};
-use super::snapshot::publish_local_snapshot_in_lane;
 use crate::tree::capture::{
     CapturedLocalEntryKind, SourceTreePolicy, capture_local_source,
     capture_local_source_from_open_root, capture_selected_local_source,
 };
 use crate::tree::filesystem::open_absolute_directory_nofollow;
+use resolution_observations::{
+    CapturedLocalSource, ResolvedLocalSnapshot, ResolvedLocalSource, VerifiedPackageSourceEntry,
+    VerifiedPackageSourceEntryKind,
+};
+use snapshot::publish_local_snapshot_in_lane;
 
 pub fn resolve_local_source(
     root: impl AsRef<Path>,

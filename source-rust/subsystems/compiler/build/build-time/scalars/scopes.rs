@@ -1,5 +1,5 @@
 //! Prepare and extend scalar work for a published program using the target inputs that produced each receipt.
-use crate::scalars::execution::TargetImportRealizations;
+use crate::scalars::TargetImportRealizations;
 use crate::scalars::receipts::CanonicalScalarEvaluationReceipt;
 use psi_scalar_applications::{ScalarApplicationClosure, ScalarApplicationObservations};
 use semantic_vocabulary::ScalarApplicationId;
@@ -177,7 +177,7 @@ fn complete_scopes(
             &selected.providers,
             selected.carrier_layout,
         )?;
-        let (conditions, executions) = crate::scalars::execution::evaluate_accounted_scope(
+        let (conditions, executions) = crate::scalars::evaluate_accounted_scope(
             &mut observations,
             primary,
             demand,

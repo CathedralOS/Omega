@@ -41,6 +41,7 @@ pub(crate) mod executable;
 pub mod execution;
 #[path = "git_command/git_command.rs"]
 pub(crate) mod git_command;
+#[path = "objects/objects.rs"]
 pub(crate) mod objects;
 pub mod request;
 #[path = "resolution/resolution.rs"]

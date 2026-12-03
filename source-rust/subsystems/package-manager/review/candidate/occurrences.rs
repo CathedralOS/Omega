@@ -5,7 +5,7 @@ use crate::build_session::dependency_first_package_order;
 use package_compilation::build_execution::BuildSnapshotRequest;
 use source_completion_accounting::SourceCompletionAccounting;
 
-use super::super::{
+use super::{
     CompileResolvedPackageReviewsError, CompilerIssuedPackageReview, CompilerIssuedPackageReviewSet,
 };
 use crate::declarations::PackageKey;
@@ -554,7 +554,7 @@ impl<'pass> PackageReviewRound<'pass> {
             let length = if review.policy.service_audits() != services {
                 review.policy.apply_service_audit_policy(&services);
                 let encoded =
-                    super::super::review_set::encode_policy(&review.policy).map_err(|error| {
+                    super::review_set::encode_policy(&review.policy).map_err(|error| {
                         CompileResolvedPackageReviewsError::new(
                             crate::review::CompileResolvedPackageReviewCause::Encoding {
                                 package: review.key.clone(),

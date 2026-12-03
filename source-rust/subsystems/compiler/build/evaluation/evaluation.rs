@@ -1,43 +1,56 @@
-/*
-Admission-to-execution protocol for a single `Build` activation
-(`prepare_build_evaluation`, `PreparedBuildEvaluation`).
+//! Admit a checked Build invocation, run it in the interpreter with its granted
+//! services, and return its settings, requests and execution receipts.
+//! [`prepare_build_evaluation`] checks and binds the Build before its first host effect.
 
-`prepare_build_evaluation` enforces the strict ordering required before any
-authored `build.omg` code can run:
-1. Entry selection (`select_build_machine`) and package source-consumption
-   commitment derivation require no interpreter or host filesystem resources.
-   When a synthesized default `build` machine is used, we reject `artifact_only`
-   applications or non-empty `required_outputs` requests up front because a
-   default `build` machine cannot stage outputs.
-2. Semantic checking (`admission::checking::prepare_admitted_build`) validates the
-   `Build` machine and its helpers before any snapshot capture or host effects.
-   Package authority narrows what is allowed on top of that semantic floor;
-   standalone source never bypasses it. A complete root with no package owner
-   yet is also checked whole, before it runs, under a check-only owner
-   (`admission::checking::check_subject_before_execution`), and checked again
-   under its real owner once Build returns.
-3. Filesystem scope preparation (`prepare_filesystem_scope`) and program
-   admission (`admit_build_program`) project any restricted host requests
-   (`RestrictedBuildRequest`). If the caller supplied `restricted_grants`, each
-   request must be admitted before execution; otherwise any non-empty request
-   list halts immediately with `CompileFailure::BuildConsentRequired` before the
-   reviewed action can execute.
-4. The accepted invocation executes under its fresh admission and account.
-   The old result cache is deleted; no prior checked result substitutes
-   for this source owner, accepted module, or invocation authority.
+#[path = "activation/activation.rs"]
+mod activation;
+#[path = "admission/admission.rs"]
+mod admission;
+mod catalog_declaration;
+pub mod host;
 
-`PreparedBuildEvaluation` holds the admitted execution
-without borrowing the source map or compiler session, allowing the project Build driver
-to compile dependency packages while the activation is suspended and then rejoin
-its returned activation with the acquired source graph in `complete_with_sources`.
-*/
+pub use catalog_declaration::SourceBuildDeclaration;
 
-use crate::PreparedBuildExecution;
+pub use activation::preparation::PreparedBuildExecution;
+pub use activation::{
+    BuildDependencySelection, BuildSourceResult, DependencyBacking, ReturnedBuild,
+    TerminalBuildActivation, TerminalBuildHost, TerminalBuildStep,
+};
+pub use admission::checking::settle_rejoined_build_slice;
+use admission::{AdmittedBuildProgram, admit_build_program};
+pub use build_evaluation_result::{
+    BuildConfig, BuildConstants, BuildSubjectValidation, CompileFailure, ComputedBuildConfig,
+    DependencyValidationSubject, EvaluatedBuild,
+};
+pub use build_model::behavior_exclusions::AuthoredBehaviorExclusion;
+pub use build_output::BuildStagedOutputEntryKind;
+pub use package_compilation::build_execution::{
+    BUILD_OBSERVATION_SCHEMA_VERSION, BUILD_OUTPUT_ROOT_IDENTITY, BUILD_SOURCE_ROOT_IDENTITY,
+    BuildActivation, BuildCanonicalSourceMetadataIdentity, BuildCapturedSourceInventory,
+    BuildEvaluationUsage, BuildFilesystemAuthorizedPath, BuildFilesystemGrantAccess,
+    BuildFilesystemGrantRefusal, BuildFilesystemGrantRefusalReason,
+    BuildFilesystemLogicalHandleIdentity, BuildFilesystemLogicalHandleInput,
+    BuildFilesystemLogicalHandleInputResolution, BuildFilesystemLogicalHandleKind,
+    BuildFilesystemLogicalHandleOutput, BuildFilesystemLogicalHandleOutputSource,
+    BuildFilesystemOperationAttempt, BuildFilesystemOperationResult, BuildFilesystemProvider,
+    BuildFilesystemRoot, BuildMachineFilesystemScope, BuildObservationIdentity,
+    BuildObservationSummary, BuildRequiredOutputSettlement, BuildSnapshotCapture,
+    BuildSnapshotRequest, RestrictedBuildRequest, prepare_filesystem_scope,
+};
+pub use source_compiler::WireCompatibilityDemand;
+pub use source_compiler::publication::ProducedBuildProvider;
+pub use target::{ApplicationIdentifier, HostedApplicationIntent};
+
+pub use source_compiler::RootBinding;
+
+#[cfg(test)]
+#[path = "../../../../../tests/support/frontend.rs"]
+mod frontend_fixture;
+
 use artifacts::compile_timings::CompileTimings;
-use build_evaluation_result::CompileFailure;
 use diagnostics::Diagnostic;
 pub use package_compilation::build_execution::RestrictedBuildGrants;
-use package_compilation::build_execution::{RestrictedBuildRequest, select_build_machine};
+use package_compilation::build_execution::select_build_machine;
 use package_compilation::{
     BuildExecutionInputs, PackageCompilationInputs, PackageSourceConsumptionCommitment,
 };
@@ -66,9 +79,6 @@ pub struct BuildEvaluationRequest<'request> {
     pub artifact_only: bool,
 }
 
-use build_evaluation_result::BuildSubjectValidation;
-pub use build_evaluation_result::EvaluatedBuild;
-
 pub struct PreparedBuildEvaluation {
     execution: PreparedBuildExecution,
     restricted_build_requests: Vec<RestrictedBuildRequest>,
@@ -81,9 +91,6 @@ pub struct PreparedBuildEvaluation {
     subject_validation: BuildSubjectValidation,
     declaration_usage: source_compiler::DeclarationUsageAdvisories,
 }
-
-mod catalog_declaration;
-pub use catalog_declaration::SourceBuildDeclaration;
 
 impl PreparedBuildEvaluation {
     pub fn used_programs(&self) -> package_compilation::ProgramLaunchTable {
@@ -218,6 +225,39 @@ impl PreparedBuildEvaluation {
     }
 }
 
+/*
+Admission-to-execution protocol for a single `Build` activation
+(`prepare_build_evaluation`, `PreparedBuildEvaluation`).
+
+`prepare_build_evaluation` enforces the strict ordering required before any
+authored `build.omg` code can run:
+1. Entry selection (`select_build_machine`) and package source-consumption
+   commitment derivation require no interpreter or host filesystem resources.
+   When a synthesized default `build` machine is used, we reject `artifact_only`
+   applications or non-empty `required_outputs` requests up front because a
+   default `build` machine cannot stage outputs.
+2. Semantic checking (`admission::checking::prepare_admitted_build`) validates the
+   `Build` machine and its helpers before any snapshot capture or host effects.
+   Package authority narrows what is allowed on top of that semantic floor;
+   standalone source never bypasses it. A complete root with no package owner
+   yet is also checked whole, before it runs, under a check-only owner
+   (`admission::checking::check_subject_before_execution`), and checked again
+   under its real owner once Build returns.
+3. Filesystem scope preparation (`prepare_filesystem_scope`) and program
+   admission (`admit_build_program`) project any restricted host requests
+   (`RestrictedBuildRequest`). If the caller supplied `restricted_grants`, each
+   request must be admitted before execution; otherwise any non-empty request
+   list halts immediately with `CompileFailure::BuildConsentRequired` before the
+   reviewed action can execute.
+4. The accepted invocation executes under its fresh admission and account.
+   The old result cache is deleted; no prior checked result substitutes
+   for this source owner, accepted module, or invocation authority.
+
+`PreparedBuildEvaluation` holds the admitted execution
+without borrowing the source map or compiler session, allowing the project Build driver
+to compile dependency packages while the activation is suspended and then rejoin
+its returned activation with the acquired source graph in `complete_with_sources`.
+*/
 pub fn prepare_build_evaluation(
     request: BuildEvaluationRequest<'_>,
     timings: &mut CompileTimings,

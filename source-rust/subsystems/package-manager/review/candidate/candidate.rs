@@ -1,20 +1,26 @@
-//! Resolve the review's dependency roster and discover its consumer-scoped bindings.
-//! A bound pass recovers evidence against the final inputs and shares the invocation's
-//! accounting with the discovery pass.
+//! Review the packages in one resolved source closure. The first pass discovers consumer
+//! bindings and the second records evidence against those bindings. Both share the same accounting.
+
+mod custody;
+mod error;
+mod occurrences;
+mod review_set;
+mod semantic_bindings;
+
+pub(crate) use custody::verify_transitive_source_custody;
+pub use error::{CompileResolvedPackageReviewCause, CompileResolvedPackageReviewsError};
+pub use review_set::PackageSourceVerificationPhase;
+pub(crate) use review_set::{CompilerIssuedPackageReview, CompilerIssuedPackageReviewSet};
+pub(crate) use semantic_bindings::ConsumerScopedSemanticBindingReviewInput;
 
 use crate::resolution::graph::CanonicalSourceClosureSubject;
 use package_compilation::build_execution::BuildSnapshotRequest;
-mod occurrences;
 
-use super::semantic_bindings::{candidate_semantic_binding_inputs, semantic_bindings_by_consumer};
-use super::{
-    CompileResolvedPackageReviewsError, CompilerIssuedPackageReviewSet,
-    ConsumerScopedSemanticBindingReviewInput,
-};
 use crate::build_session::PackageBuildSession;
 use crate::resolution::graph::ExactTargetPackageSourceClosure;
 use crate::review::timings;
 use occurrences::{PackageReviewPass, RetainedPackageReviews};
+use semantic_bindings::{candidate_semantic_binding_inputs, semantic_bindings_by_consumer};
 
 pub(crate) use crate::build_session::PackageSourceBindings;
 
@@ -166,6 +172,12 @@ fn review_pass(
         root_build_snapshot,
     )?;
     plan.review(source_bindings, builds, prior)
+}
+
+pub(crate) fn build_observation_commitment(
+    summary: &package_compilation::build_execution::BuildObservationSummary,
+) -> [u8; 32] {
+    summary.identity().digest()
 }
 
 #[cfg(test)]
