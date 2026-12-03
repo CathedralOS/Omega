@@ -2542,6 +2542,8 @@ bound strictly ordered.
 | 18 | Sum with requires | tag 3's fields + nonempty counted propositions |
 | 19 | Opaque | — |
 | 21 | BorrowingOpaque | Nonzero `u32` count of declared lifetime parameters. An owned occurrence retains the loans it receives from its producer; it exposes neither a reference field nor a concrete address. |
+| 22 | Sum (target layout) | `u32` layout application + counted common structural fields + counted structural cases |
+| 23 | Sum (target layout) with requires | tag 22's fields + nonempty counted propositions |
 
 Tags 9 and 11 are retired: a decoder rejects them rather than reinterpreting
 them. Checking rejects a boundary trait in every runtime value position, so no
