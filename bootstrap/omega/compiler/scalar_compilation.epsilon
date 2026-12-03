@@ -1513,7 +1513,7 @@ machine OmegaScalarCompiler::check_private_arrivals(@mutable self, source: @[u8]
     }
     machine prove(index: i32, row: OmegaStateInvocation) {
         transition self.check_call_bounds(source, row.caller, row.before,
-            row.first_argument, row.argument_count, index, row.guard, row.truth) {
+            row.first_argument, row.argument_count, index, row.guard, row.truth, row.coordinate) {
             1 -> incoming(index, row.next)
             _ -> return 0
         }
@@ -3232,7 +3232,7 @@ machine OmegaScalarCompiler::check_transition_target(
     }
     machine prove(row: OmegaTransitionStatementSyntax, target: i32, guard: i32, truth: i32) {
         transition self.check_call_bounds(source, state_index, before, row.first_argument, row.argument_count,
-            target, guard, truth) {
+            target, guard, truth, row.target.start) {
             1 -> retain(row, target, guard, truth)
             _ -> return 0
         }

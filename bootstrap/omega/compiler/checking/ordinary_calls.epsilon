@@ -24,7 +24,7 @@ machine OmegaScalarCompiler::check_ordinary_call(
         }
     }
     machine obligation(condition: i32, truth: i32) {
-        transition self.check_call_bounds(source, caller, before, first, count, target, condition, truth) {
+        transition self.check_call_bounds(source, caller, before, first, count, target, condition, truth, coordinate) {
             1 -> edge(condition, truth)
             _ -> return 0
         }

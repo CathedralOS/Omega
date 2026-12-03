@@ -18,7 +18,7 @@ machine OmegaScalarCompiler::decode_entry_bounds(@mutable self, source: @[u8], s
     }
     machine contract_row(offset: i32, row: OmegaRequirementSyntax) {
         transition row.direction {
-            OmegaPredicateDirection::Entry -> predicate(offset, row.expression)
+            OmegaPredicateDirection::Entry -> predicate(offset, row.expression, row.start)
             OmegaPredicateDirection::Exit -> postcondition(offset, row.start,
                 self.parser.machine_states[self.local_state_row(state_index)])
         }
@@ -41,8 +41,8 @@ machine OmegaScalarCompiler::decode_entry_bounds(@mutable self, source: @[u8], s
         }
     }
     machine unsupported_exit(start: i32) { self.record_incomplete(4, start); return 0; }
-    machine predicate(offset: i32, expression: i32) {
-        transition self.decode_entry_predicate(source, state_index, expression) {
+    machine predicate(offset: i32, expression: i32, site: i32) {
+        transition self.decode_entry_predicate(source, state_index, expression, site) {
             1 -> next(offset + 1)
             _ -> return 0
         }
@@ -54,7 +54,7 @@ machine OmegaScalarCompiler::decode_entry_bounds(@mutable self, source: @[u8], s
 }
 
 machine OmegaScalarCompiler::decode_entry_predicate(
-    @mutable self, source: @[u8], state_index: i32, expression: i32
+    @mutable self, source: @[u8], state_index: i32, expression: i32, site: i32
 ) -> i32 {
     let value: OmegaExpressionSyntax = self.parser.expressions[expression];
     transition value.kind {
@@ -75,8 +75,8 @@ machine OmegaScalarCompiler::decode_entry_predicate(
         }
     }
     machine conjunction(row: OmegaBinaryExpressionSyntax) {
-        transition (self.decode_entry_predicate(source, state_index, row.left) == 1) &&
-            (self.decode_entry_predicate(source, state_index, row.right) == 1) {
+        transition (self.decode_entry_predicate(source, state_index, row.left, site) == 1) &&
+            (self.decode_entry_predicate(source, state_index, row.right, site) == 1) {
             true -> return 1
             _ -> return 0
         }
@@ -302,13 +302,13 @@ machine OmegaScalarCompiler::decode_entry_predicate(
         self.bound_total = self.bound_total + 1;
         return 1;
     }
-    machine unsupported() { self.record_incomplete(4, self.diagnostic_offset); return 0; }
+    machine unsupported() { self.record_incomplete(4, site); return 0; }
 }
 // A sibling argument can call another machine before arrival. Only facts about
 // immutable integers and literals survive such an evaluation unconditionally.
 machine OmegaScalarCompiler::check_call_bounds(
     @mutable self, source: @[u8], state_index: i32, before: i32,
-    first_argument: i32, count: i32, target: i32, guard: i32, truth: i32
+    first_argument: i32, count: i32, target: i32, guard: i32, truth: i32, site: i32
 ) -> i32 {
     transition self.bound_count[target] == 0 { true -> return 1 _ -> arguments() }
     machine arguments() {
@@ -319,14 +319,14 @@ machine OmegaScalarCompiler::check_call_bounds(
     }
     machine effectful() {
         transition self.stable_predicate(state_index, guard) {
-            1 -> return self.prove_call_bounds(source, state_index, before, first_argument, count, target, guard, truth, 1)
-            _ -> return self.prove_call_bounds(source, state_index, before, first_argument, count, target, -1, 0, 1)
+            1 -> return self.prove_call_bounds(source, state_index, before, first_argument, count, target, guard, truth, 1, site)
+            _ -> return self.prove_call_bounds(source, state_index, before, first_argument, count, target, -1, 0, 1, site)
         }
     }
     machine condition() {
         transition (guard >= 0) && (self.pure_value(guard) == 0) {
-            true -> return self.prove_call_bounds(source, state_index, before, first_argument, count, target, -1, 0, 0)
-            _ -> return self.prove_call_bounds(source, state_index, before, first_argument, count, target, guard, truth, 0)
+            true -> return self.prove_call_bounds(source, state_index, before, first_argument, count, target, -1, 0, 0, site)
+            _ -> return self.prove_call_bounds(source, state_index, before, first_argument, count, target, guard, truth, 0, site)
         }
     }
 }
@@ -345,7 +345,7 @@ machine OmegaScalarCompiler::stable_bound_argument(@mutable self, state: i32, ex
 
 machine OmegaScalarCompiler::prove_call_bounds(
     @mutable self, source: @[u8], state_index: i32, before: i32,
-    first_argument: i32, count: i32, target: i32, guard: i32, truth: i32, stable_only: i32
+    first_argument: i32, count: i32, target: i32, guard: i32, truth: i32, stable_only: i32, site: i32
 ) -> i32 {
     transition true { true -> requirement(0) }
     machine requirement(index: i32) {
@@ -533,7 +533,7 @@ machine OmegaScalarCompiler::prove_call_bounds(
             _ -> unsupported()
         }
     }
-    machine unsupported() { self.record_incomplete(4, self.diagnostic_offset); return 0; }
+    machine unsupported() { self.record_incomplete(4, site); return 0; }
 }
 
 // Both facts describe the same entry. Only the indexed operand has to keep
