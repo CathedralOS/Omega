@@ -18,7 +18,7 @@ machine build(builder: @mutable BuildPlan) {
     Build::select_provider::<|app|::LocalEntry, |app|::LocalMap>(builder, macos_arm64);
     Build::select_provider::<|app|::LocalEntry, |app|::LocalMap>(builder, macos_x86_64);
     Build::select_provider::<|app|::ValuePlan, |app|::AapcsValuePlan>(builder, macos_arm64);
-    Build::select_provider::<|app|::ValuePlan, |app|::AapcsValuePlan>(builder, macos_x86_64);
+    Build::select_provider::<|app|::ValuePlan, |app|::SysVValuePlan>(builder, macos_x86_64);
     Build::select_provider::<|app|::Acquire, |app|::AcquireCode>(builder, macos_arm64);
     Build::select_provider::<|app|::Acquire, |app|::AcquireCode>(builder, macos_x86_64);
     Build::select_provider::<|app|::LocalEntry, |app|::LocalMap>(builder, linux_arm64);

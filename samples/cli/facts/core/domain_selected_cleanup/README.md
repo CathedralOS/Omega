@@ -162,3 +162,12 @@ unexecuted here.
 [Computed static applications](local/computed_application/README.md) continue the
 same cleanup fact through an open `Code + 0` recipe in all nine places, with
 caller-visible invocation counts, neighboring canaries and code-6 twins.
+
+## macOS x86_64 qualification
+
+Measured on `macos_x86_64` with the current-source release producer built from
+`d9dc29006c78`:
+`mbx xtask sample-gate --filter samples/cli/facts/core/domain_selected_cleanup`
+passed all 18 samples (9/9 positives passed with native wait status 0 and Psi
+returned unit, giving native/Psi agreement; 9/9 `invalid_*` twins rejected at
+their pinned obligation).
