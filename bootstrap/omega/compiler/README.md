@@ -131,10 +131,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,580,346 bytes with SHA-256
-`444b23930f75cdba8d984f0084038089244fea60aeb8ab5f85e324a75dd9a6cd`.
+The manifest materializes 1,590,527 bytes with SHA-256
+`619eb5e30a81d3a6a4fba6799d0899c1933928039ccf1f00254739b9879035c8`.
 The manifest itself is 3,249 bytes, SHA-256
-`e0f9cbc3eb4df45c233ac0a8d44b6cc617a4863c66cee98478e5969a4b9b634d`;
+`8a368da7d98e60278f6f7b7e4bc9982169ca938ecc460b0d18a176de16913d08`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -908,6 +908,13 @@ In `machine |units|::Distance::get` the first pipe opens the file alias.
 Construction of an operator declaration or an externally attached machine
 requires checked operand selection and attachment. This compiler reports
 incomplete for those declarations and for operator-bearing trait rows.
+
+A named type can take type arguments. The parser records each application as
+a constructor and one argument, so `Pair<u8, List<@[u16]>>` retains the
+argument order and the reference to the inner slice. A leading lifetime list
+belongs to its named constructor. Both closers in `>>` keep their own positions
+in type syntax. Generic layout and substitution still require resolution.
+[Type syntax tests](../../../tests/bootstrap/interpreted/omega-parser/main.epsilon)
 
 A data declaration can bind lifetimes and forward them through a named field
 type. In `source/library/system/calling.omg`, the `Rejected` case of

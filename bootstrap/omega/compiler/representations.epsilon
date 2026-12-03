@@ -436,6 +436,7 @@ data OmegaDataMemberKind {
 }
 
 data OmegaTypeConsumer {
+    case Argument;
     case DirectDataField;
     case CasePayloadField;
     case MachineParameter;
@@ -448,6 +449,7 @@ data OmegaTypeConsumer {
 }
 
 data OmegaTypeReferenceKind {
+    case Applied;
     case Named;
     case SelfType;
     case Unit;
@@ -479,6 +481,7 @@ data OmegaTypeArrayKind {
 // Named and NamedWithLifetimes use payload0/payload1 as the name span.
 // NamedWithLifetimes adds the first member span and count in payload2/payload3;
 // these ordered arguments remain separate from runtime type arguments.
+// Applied uses payload0 for the constructor or preceding application and payload1 for one type argument.
 // Constrained uses payload0 for its base and payload1/payload2 for its domain.
 // FixedArray uses payload0 for its element and payload1/payload2 for its length.
 // Slice uses payload0 for its element.
@@ -1251,7 +1254,35 @@ data OmegaSuspendedExpressionSlot {
     prefix_end: i32;
 }
 
+// Parsing an argument temporarily gives the ordinary type parser a new consumer.
+// On return, the enclosing array, domain and reference wrap the entire application.
+data OmegaTypeApplicationFrame {
+    applied: i32;
+    consumer: OmegaTypeConsumer;
+    name_start: i32;
+    name_end: i32;
+    end: i32;
+    first_lifetime: i32;
+    lifetime_count: i32;
+    constraint_depth: i32;
+    domain_name_start: i32;
+    domain_name_end: i32;
+    array_first: i32;
+    array_frame_count: i32;
+    array_depth: i32;
+    base_kind: OmegaTypeBaseKind;
+    has_reference: i32;
+    reference_access: OmegaReferenceAccess;
+    reference_is_exclusive: i32;
+    reference_has_lifetime: i32;
+    reference_lifetime_start: i32;
+    reference_lifetime_end: i32;
+}
+
 data OmegaParser {
+    application_depth: i32;
+    application_frames: [OmegaTypeApplicationFrame; 128];
+    applied_type: i32;
     selector_alias: OmegaRelativeSpan;
     selector_member: OmegaRelativeSpan;
     sources: OmegaSourceSet;
@@ -1345,6 +1376,7 @@ data OmegaParser {
     data_payload_fields: [OmegaDataFieldSyntax; 16384];
     data_cases: [OmegaDataCaseSyntax; 16384];
     type_references: [OmegaTypeReferenceSyntax; 16384];
+    type_array_first: i32;
     type_array_frames: [OmegaTypeArrayFrame; 128];
     suspended_expression_frames: [OmegaSuspendedExpressionFrame; 128];
     suspended_expression_slots: [OmegaSuspendedExpressionSlot; 128];
