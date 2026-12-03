@@ -177,7 +177,7 @@ public Both satisfies BufferAccess {
 }
 machine entry() crashes? Trap {
     let buffer: Buffer = Buffer { byte: 17u8 };
-    transition BufferAccess::index(@buffer, 0u32) == 17u8 && BufferAccess::index(@buffer, 0u64) == 43u8 {
+    transition BufferAccess::index(@buffer, 0u32) == 17u8 && BufferAccess::index(@buffer, 0u64) == 43u8 && BufferAccess::index(true, 19u8) == 19u8 {
         true -> done(), false -> bad()
     }
     machine done() {}
