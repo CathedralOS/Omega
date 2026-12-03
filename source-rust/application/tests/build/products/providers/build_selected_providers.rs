@@ -160,14 +160,17 @@ fn a_selected_boundary_index_family_runs_both_overloads() {
     let program = r#"
 public data Buffer { byte: u8; }
 public boundary trait BufferAccess {
+    machine index<Value>(first: Value, width: u8) -> u8 reaches none;
     machine index<First, Second>(value: First, other: Second, last: First) -> First reaches none;
     machine [] index(items: @Buffer, index: u32) -> u8 reaches none;
     machine [] index(items: @Buffer, index: u64) -> u8 reaches none;
 }
 machine narrow_impl(items: @Buffer, index: u32) -> u8 satisfies BufferAccess::index { items.byte }
 machine wide_impl(items: @Buffer, index: u64) -> u8 satisfies BufferAccess::index { 43u8 }
+machine byte_impl<Item>(first: Item, width: u8) -> u8 satisfies BufferAccess::index { width }
 machine generic_impl<Item, Extra>(value: Item, other: Extra, last: Item) -> Item satisfies BufferAccess::index { value }
 public Both satisfies BufferAccess {
+    BufferAccess::index = byte_impl;
     BufferAccess::index = generic_impl;
     BufferAccess::index = wide_impl;
     BufferAccess::index = narrow_impl;
