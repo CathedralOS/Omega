@@ -323,7 +323,7 @@ fn repeated_inactive_fields_still_require_established_alignment() {
             .unwrap()
             .1
     }
-    let mut schema_value = schema::record_argument(&call.fields, &call.retired).unwrap();
+    let mut schema_value = schema::argument(&call.schema).unwrap();
     let schema = &mut schema_value;
     let BuildTimeValue::Array(fields) = member(schema, "fields") else {
         panic!("schema fields")

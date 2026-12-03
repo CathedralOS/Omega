@@ -26,6 +26,7 @@ mod placements;
 mod recasts;
 mod reflection;
 mod schema;
+mod tagged;
 #[cfg(test)]
 mod tests;
 mod validation;
@@ -293,7 +294,7 @@ impl<'scope> Layouts<'scope> {
         let Some(facts) = self.scopes.iter().find_map(|scope| scope.facts.as_ref()) else {
             return Vec::new();
         };
-        let Ok(dummy_schema) = schema::record_argument(&[], &[]) else {
+        let Ok(dummy_schema) = schema::argument(&reflection::LayoutSchema::default()) else {
             return Vec::new();
         };
         let arguments: Arc<[BuildTimeValue]> =
@@ -475,8 +476,7 @@ impl DemandedValues for Layouts<'_> {
 struct LayoutCall {
     plan: PlannedCall,
     policy: crate::source_state::expression::StaticMachineArgument,
-    fields: Vec<crate::source_state::PlanLaidSchemaField>,
-    retired: Vec<u64>,
+    schema: reflection::LayoutSchema,
 }
 
 /// Names the call of `storage`'s policy for `scope`'s target. The call
@@ -496,13 +496,8 @@ fn layout_call(
     let data = typed
         .closed_data_definition(storage.semantic_type)
         .ok_or("layout application lost its closed semantic type")?;
-    let fields = reflection::record_fields(typed, data, facts)?;
-    let mut retired = data.retired_identities.clone();
-    retired.sort_unstable();
-    if retired.windows(2).any(|pair| pair[0] == pair[1]) {
-        return Err("layout schema repeats a retired identity".into());
-    }
-    let argument = schema::record_argument(&fields, &retired)?;
+    let schema = reflection::layout_schema(typed, data, facts)?;
+    let argument = schema::argument(&schema)?;
     // The public call entrance checks the selected plan and its body using
     // this exact policy application.
     let plan = program
@@ -517,8 +512,7 @@ fn layout_call(
     Ok(LayoutCall {
         plan,
         policy,
-        fields,
-        retired,
+        schema,
     })
 }
 
@@ -539,8 +533,7 @@ fn evaluate_application(
     let LayoutCall {
         plan,
         policy,
-        fields,
-        retired,
+        schema,
     } = match planned {
         Some(call) => call,
         None => layout_call(typed, program, requester, storage, facts)?,
@@ -576,7 +569,15 @@ fn evaluate_application(
         },
         accounting,
     )?;
-    let validated_layout = validation::record_plan(typed, data, &fields, &result.value)?;
+    let returned = validation::returned_plan(&result.value)?;
+    if !schema.cases.is_empty() {
+        let _placement = tagged::placement(&schema, &returned)?;
+        return Err("checked tagged placements require a sum storage consumer".into());
+    }
+    let reflection::LayoutSchema {
+        fields, retired, ..
+    } = schema;
+    let validated_layout = validation::record_plan(typed, data, &fields, returned)?;
     let data_symbol = data.symbol;
     let data_name = data.name.to_string();
     let geometry = PlanLaidGeometry {
