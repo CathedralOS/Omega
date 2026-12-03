@@ -8491,8 +8491,23 @@ machine OmegaScalarCompiler::pure_arguments(@mutable self, first: i32, count: i3
 
 machine OmegaScalarCompiler::preserve_entry_place(@mutable self, state_index: i32, before: i32, root: i32, offset: i32) -> i32 {
     transition self.entry_effects_preserve(state_index, before, root, offset) {
-        1 -> next(0)
+        1 -> binding(self.parser.machine_states[self.local_state_row(state_index)])
         _ -> return 0
+    }
+    machine binding(state: OmegaMachineStateSyntax) {
+        transition (offset == 0) && (root >= state.first_parameter) && (root < state.first_parameter + state.parameter_count) {
+            true -> formal(self.parameter_types[root])
+            _ -> next(0)
+        }
+    }
+    machine formal(kind: i32) {
+        // A scalar received by value has no writable place when its binding
+        // is immutable. Nested branches can still mutate other parameters.
+        transition ((omega_unsigned_width(kind) > 0) || (kind == 33)) &&
+            (self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0) {
+            true -> return 1
+            _ -> next(0)
+        }
     }
     machine next(cursor: i32) {
         transition cursor < before {
