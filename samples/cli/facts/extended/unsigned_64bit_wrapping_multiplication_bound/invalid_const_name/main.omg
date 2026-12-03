@@ -29,7 +29,7 @@ ensures result == 0u64
     machine ok() -> u64 {
         0u64
     }
-    machine bad() -> u64 {
+    machine bad() -> u64 crashes Trap {
         crash Trap;
     }
 }

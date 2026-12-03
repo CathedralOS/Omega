@@ -17,7 +17,7 @@ public SelectedBody satisfies Selected {
         true -> value.count,
         _ -> bad()
     }
-    machine bad() -> u64 { crash Trap; }
+    machine bad() -> u64 crashes Trap { crash Trap; }
     }
 }
 machine entry(token: |producer|::Token) -> u64 reaches Selected |producer|::Lending |producer|::Reading |producer|::Observation suspends? crashes? Trap { suspends? Selected::perform(token) }
