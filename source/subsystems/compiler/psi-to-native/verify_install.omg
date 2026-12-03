@@ -115,3 +115,7 @@ public machine verify_installation_admission(tbl: @InstallHandlerTable) -> Insta
         }
     }
 }
+
+public machine verify_installation_admission_code(tbl: @InstallHandlerTable) -> u8 terminates? {
+    verify_installation_admission(tbl).err_code
+}
