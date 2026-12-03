@@ -135,10 +135,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,629,975 bytes with SHA-256
-`af4495303ff047bc2bf0b189558d09ddabe88c7c30ede86c10bce0c3ef3dca60`.
+The manifest materializes 1,632,662 bytes with SHA-256
+`103e8bdbcf718d3fc29b689f3a0153495c2b4353d45a45585d3ae15d34d35455`.
 The manifest itself is 3,249 bytes, SHA-256
-`2312107b9ee1f4adc6a867c0d42748d44992e75b3a9c0a5c09f66d75fff28053`;
+`c8be151d587edfd2e6df0eecf495be60b22215e007d6a130e48c22c3a77d7e73`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -724,6 +724,12 @@ plain scalars occupy one Alpha word per element. A string literal supplies
 `@[u8]`. The production level-parameter lookup takes `@[u16]`, compares an
 immutable local index with that slice's length, and returns the original
 16-bit handle. [Typed slice tests](../../../tests/bootstrap/independent/typed_slices.py)
+
+A shared slice of records retains the declared element identity across files.
+A range advances by the checked record size. Indexing it as a value requires a
+copyable record and a proof that the index is within the live element count.
+The resulting record can outlive a later write to the source array.
+[Record slice tests](../../../tests/bootstrap/independent/record_slices.py)
 
 Mutable slices, effectful or inclusive range endpoints, other domains and
 structural equivalence of separately spelled array value types remain outside
