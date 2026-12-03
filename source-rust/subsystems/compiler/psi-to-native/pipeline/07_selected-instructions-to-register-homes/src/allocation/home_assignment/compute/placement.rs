@@ -754,7 +754,8 @@ fn preferred_view_mask(
         for affinity in neighbor_affinities {
             if let Some(view) = homes.get(affinity.partner.0 as usize).copied().flatten() {
                 let bit = 1u128 << view.0;
-                if (common_mask & bit) != 0 && conflicts.conflicts_with_pair(rev_pair, view, view) {
+                if (common_mask & bit) != 0 && (conflicts.conflict_mask(rev_pair, view) & bit) != 0
+                {
                     let idx = usize::from(view.0);
                     if (stolen_mask & bit) == 0 {
                         stolen_mask |= bit;

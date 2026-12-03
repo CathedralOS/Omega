@@ -36,7 +36,7 @@ machine verify(correct: bool) crashes? Trap {
         _ -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 machine exercise(main: @mutable Main) reaches Acknowledgement crashes? Trap {
@@ -48,13 +48,13 @@ machine exercise(main: @mutable Main) reaches Acknowledgement crashes? Trap {
         _ -> consume_second(main, receipt)
     }
 
-    machine consume_first(main: @mutable Main, receipt: Receipt) {
+    machine consume_first(main: @mutable Main, receipt: Receipt) crashes? Trap {
         let code: i32 = Acknowledgement::ack(receipt);
         main.hits = (1i32) as + |numeric_policy|::Wrapping;
         verify(code == 7);
     }
 
-    machine consume_second(main: @mutable Main, receipt: Receipt) {
+    machine consume_second(main: @mutable Main, receipt: Receipt) crashes? Trap {
         let code: i32 = Acknowledgement::ack(receipt);
         main.hits = (2i32) as + |numeric_policy|::Wrapping;
         verify(false);

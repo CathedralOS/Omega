@@ -142,7 +142,7 @@ impl<'source> FileQualifiers<'source> {
             .as_str(trees)
             .strip_prefix('|')
             .and_then(|path| path.split_once("|::"))
-            && matches!(member, "parameter" | "field")
+            && matches!(member, "parameter" | "field" | "case_of")
             && call.target_is_static
             && !call.receiver.is_valid()
             && call.machine_arguments.is_empty()

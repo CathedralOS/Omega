@@ -21,6 +21,7 @@ machine Main::main(@mutable self) {
     self.parser.parse_view("domain u8::D requires ;");
     self.check_syntax_refused(22, 23);
     self.check_data_lifetime_names("public data CallingPolicyRejection<'reason> { reason: @'reason [u8] in Utf8; } public data BoundaryPlanResult<'other, 'chosen> { case Rejected(reason: CallingPolicyRejection<'chosen>); case Again(reason: CallingPolicyRejection<'other>); } data Plain { n: u8; }");
+    self.check_process_arguments("public boundary trait ProcessArguments { machine count(args: @Arguments) -> u64 ensures result == args.count reaches none;  machine argument<'a>(args: @'a Arguments, index: u64) -> @'a [u8] requires index < args.count ensures |bytes|::no_nul(result) reaches none; }");
     self.check_field_lifetime_order("data Uses<'a, 'b> { p: [Pair<'b, 'a>; 2]; }");
     self.parser.parse_view("data A<'left,'left> {}");
     self.check_syntax_refused(14, 18);
@@ -1909,5 +1910,32 @@ machine Main::check_predicate_directions(@mutable self) {
             OmegaPredicateDirection::Exit -> return
             _ -> self.console.exit_process(1)
         }
+    }
+}
+
+machine Main::check_process_arguments(@mutable self, source: @[u8]) {
+    self.parser.parse_view(source);
+    self.check_complete();
+    assert self.parser.boundary_requirement_count == 2;
+    let count: OmegaBoundaryRequirementSyntax = self.parser.boundary_requirements[0];
+    assert count.lifetime_count == 0;
+    let argument: OmegaBoundaryRequirementSyntax = self.parser.boundary_requirements[1];
+    assert argument.lifetime_count == 1;
+    assert argument.parameter_count == 2;
+    assert argument.has_return_type == 1;
+    self.check_span(source, self.parser.members[argument.first_lifetime], "a");
+    self.check_borrow_tag(source, self.parser.machine_parameters[argument.first_parameter].type_reference);
+    self.check_borrow_tag(source, argument.return_type);
+}
+
+machine Main::check_borrow_tag(@mutable self, source: @[u8], index: i32) {
+    let row: OmegaTypeReferenceSyntax = self.parser.type_references[index];
+    transition row.kind {
+        OmegaTypeReferenceKind::Reference -> read_tag(row)
+        _ -> self.console.exit_process(1)
+    }
+    machine read_tag(row: OmegaTypeReferenceSyntax) {
+        assert row.payload2 == 1;
+        assert self.parser.scan.span_equals(source, row.payload3, row.payload4, "a") == 1;
     }
 }

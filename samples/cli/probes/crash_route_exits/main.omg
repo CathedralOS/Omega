@@ -23,7 +23,7 @@ crashes? Trap {
         transition { _ -> true }
     }
 
-    machine bad() -> bool {
+    machine bad() -> bool crashes Trap {
         crash Trap;
     }
 }
@@ -41,5 +41,5 @@ machine crash_route_exits() crashes? Trap {
     }
 
     machine passed() {}
-    machine failed() { crash Trap; }
+    machine failed() crashes Trap { crash Trap; }
 }

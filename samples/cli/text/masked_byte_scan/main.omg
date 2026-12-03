@@ -5,50 +5,50 @@ use {omega}/language/core/option.omg;
 data Nibble [copy] requires value < 16, mask < 16 { value: u8; mask: u8; }
 data PatternByte [copy] { value: u8; mask: u8; }
 
-machine nibble(character: u8) -> |option|::Optional<Nibble> {
+machine nibble(character: u8) -> |option|::Optional<Nibble>  terminates? crashes? Trap{
     transition character == 63 {
         true -> |option|::Optional::Some { value: Nibble { value: 0, mask: 0 } },
         false -> decimal(character)
     }
-    machine decimal(character: u8) -> |option|::Optional<Nibble> {
+    machine decimal(character: u8) -> |option|::Optional<Nibble>  terminates? crashes? Trap{
         transition character >= 48 && character <= 57 {
             true -> digit(character),
             false -> upper(character)
         }
     }
     machine digit(character: u8) -> |option|::Optional<Nibble>
-    requires character >= 48 && character <= 57 {
+    requires character >= 48 && character <= 57 terminates? crashes? Trap{
         |option|::Optional::Some { value: Nibble { value: character - 48, mask: 15 } }
     }
-    machine upper(character: u8) -> |option|::Optional<Nibble> {
+    machine upper(character: u8) -> |option|::Optional<Nibble>  terminates? crashes? Trap{
         transition character >= 65 && character <= 70 {
             true -> upper_digit(character),
             false -> lower(character)
         }
     }
     machine upper_digit(character: u8) -> |option|::Optional<Nibble>
-    requires character >= 65 && character <= 70 {
+    requires character >= 65 && character <= 70 terminates? crashes? Trap{
         |option|::Optional::Some { value: Nibble { value: character - 55, mask: 15 } }
     }
-    machine lower(character: u8) -> |option|::Optional<Nibble> {
+    machine lower(character: u8) -> |option|::Optional<Nibble>  terminates? crashes? Trap{
         transition character >= 97 && character <= 102 {
             true -> lower_digit(character),
             false -> |option|::Optional::None
         }
     }
     machine lower_digit(character: u8) -> |option|::Optional<Nibble>
-    requires character >= 97 && character <= 102 {
+    requires character >= 97 && character <= 102 terminates? crashes? Trap{
         |option|::Optional::Some { value: Nibble { value: character - 87, mask: 15 } }
     }
 }
 
-machine pair(upper: u8, lower: u8) -> |option|::Optional<PatternByte> {
+machine pair(upper: u8, lower: u8) -> |option|::Optional<PatternByte>  terminates? crashes? Trap{
     let high: |option|::Optional<Nibble> = nibble(upper);
     transition high {
         |option|::Optional::Some { value } -> second(value, lower),
         |option|::Optional::None -> |option|::Optional::None
     }
-    machine second(high: Nibble, lower: u8) -> |option|::Optional<PatternByte> {
+    machine second(high: Nibble, lower: u8) -> |option|::Optional<PatternByte>  terminates? crashes? Trap{
         let low: |option|::Optional<Nibble> = nibble(lower);
         transition low {
             |option|::Optional::Some { value } -> |option|::Optional::Some { value: PatternByte {
@@ -60,23 +60,23 @@ machine pair(upper: u8, lower: u8) -> |option|::Optional<PatternByte> {
     }
 }
 
-machine parse(input: @[u8], output: @mutable [PatternByte]) -> |option|::Optional<u64> {
+machine parse(input: @[u8], output: @mutable [PatternByte]) -> |option|::Optional<u64>  terminates? crashes? Trap{
     transition { _ -> next(input, output, 0) }
     machine next(input: @[u8], output: @mutable [PatternByte], count: u64) -> |option|::Optional<u64>
-    requires count <= output.length {
+    requires count <= output.length terminates? crashes? Trap{
         transition input.length == 0 {
             true -> |option|::Optional::Some { value: count },
             false -> available(input, output, count)
         }
     }
-    machine available(input: @[u8], output: @mutable [PatternByte], count: u64) -> |option|::Optional<u64> {
+    machine available(input: @[u8], output: @mutable [PatternByte], count: u64) -> |option|::Optional<u64>  terminates? crashes? Trap{
         transition input.length >= 2 && count < output.length {
             true -> decode(input, output, count),
             false -> |option|::Optional::None
         }
     }
     machine decode(input: @[u8], output: @mutable [PatternByte], count: u64) -> |option|::Optional<u64>
-    requires input.length >= 2 && count < output.length {
+    requires input.length >= 2 && count < output.length terminates? crashes? Trap{
         let decoded: |option|::Optional<PatternByte> = pair(input[0], input[1]);
         transition decoded {
             |option|::Optional::Some { value } -> save(input, output, count, value),
@@ -85,26 +85,26 @@ machine parse(input: @[u8], output: @mutable [PatternByte]) -> |option|::Optiona
     }
     machine save(input: @[u8], output: @mutable [PatternByte], count: u64, value: PatternByte)
         -> |option|::Optional<u64>
-    requires input.length >= 2 && count < output.length {
+    requires input.length >= 2 && count < output.length terminates? crashes? Trap{
         output[count] = value;
         transition { _ -> next(input[2..], output, count + 1) }
     }
 }
 
-machine prefix(bytes: @[u8], pattern: @[PatternByte]) -> bool {
+machine prefix(bytes: @[u8], pattern: @[PatternByte]) -> bool  terminates? crashes? Trap{
     transition pattern.length == 0 {
         true -> true,
         false -> available(bytes, pattern)
     }
     machine available(bytes: @[u8], pattern: @[PatternByte]) -> bool
-    requires pattern.length > 0 {
+    requires pattern.length > 0 terminates? crashes? Trap{
         transition bytes.length > 0 {
             true -> compare(bytes, pattern),
             false -> false
         }
     }
     machine compare(bytes: @[u8], pattern: @[PatternByte]) -> bool
-    requires bytes.length > 0 && pattern.length > 0 {
+    requires bytes.length > 0 && pattern.length > 0 terminates? crashes? Trap{
         transition (bytes[0] & pattern[0].mask) == pattern[0].value {
             true -> prefix(bytes[1..], pattern[1..]),
             false -> false
@@ -113,43 +113,43 @@ machine prefix(bytes: @[u8], pattern: @[PatternByte]) -> bool {
 }
 
 machine scan(bytes: @[u8], pattern: @[PatternByte], positions: @mutable [u64]) -> u64
-requires pattern.length > 0 {
+requires pattern.length > 0 terminates? crashes? Trap{
     transition { _ -> next(bytes, pattern, positions, 0, 0) }
     machine next(bytes: @[u8], pattern: @[PatternByte], positions: @mutable [u64], start: u64, count: u64) -> u64
-    requires start <= bytes.length && count <= positions.length {
+    requires start <= bytes.length && count <= positions.length terminates? crashes? Trap{
         transition start < bytes.length && count < positions.length {
             true -> inspect(bytes, pattern, positions, start, count),
             false -> count
         }
     }
     machine inspect(bytes: @[u8], pattern: @[PatternByte], positions: @mutable [u64], start: u64, count: u64) -> u64
-    requires start < bytes.length && count < positions.length {
+    requires start < bytes.length && count < positions.length terminates? crashes? Trap{
         transition prefix(bytes[start..], pattern) {
             true -> record(bytes, pattern, positions, start, count),
             false -> next(bytes, pattern, positions, start + 1, count)
         }
     }
     machine record(bytes: @[u8], pattern: @[PatternByte], positions: @mutable [u64], start: u64, count: u64) -> u64
-    requires start < bytes.length && count < positions.length {
+    requires start < bytes.length && count < positions.length terminates? crashes? Trap{
         positions[count] = start;
         transition { _ -> next(bytes, pattern, positions, start + 1, count + 1) }
     }
 }
 
-machine count_is(parsed: |option|::Optional<u64>, expected: u64) -> bool {
+machine count_is(parsed: |option|::Optional<u64>, expected: u64) -> bool  terminates? crashes? Trap{
     transition parsed {
         |option|::Optional::Some { value } -> (value == expected),
         |option|::Optional::None -> false
     }
 }
-machine rejected(parsed: |option|::Optional<u64>) -> bool {
+machine rejected(parsed: |option|::Optional<u64>) -> bool  terminates? crashes? Trap{
     transition parsed {
         |option|::Optional::Some { value } -> false,
         |option|::Optional::None -> true
     }
 }
 
-machine main() crashes? Trap {
+machine main() terminates? crashes? Trap {
     let mutable pattern: [PatternByte; 3];
     let parsed: bool = count_is(parse("4???7F", @mutable pattern[..]), 3);
     let masks: bool = pattern[0].value == 64 && pattern[0].mask == 240
@@ -178,6 +178,6 @@ machine main() crashes? Trap {
         true -> done(),
         false -> wrong()
     }
-    machine done() {}
-    machine wrong() { crash Trap; }
+    machine done() terminates? crashes? Trap {}
+    machine wrong() terminates? crashes Trap { crash Trap; }
 }

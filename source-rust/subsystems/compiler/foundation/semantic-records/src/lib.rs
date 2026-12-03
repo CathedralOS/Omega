@@ -58,7 +58,7 @@ pub use declaration_contracts::{
     SynchronousInvocationInterface, SynchronousInvocationPlan,
 };
 pub use declaration_descriptions::{
-    FieldInfoDescription, FunctionFieldBinding, ParameterDescription,
+    CaseInfoDescription, FieldInfoDescription, FunctionFieldBinding, ParameterDescription,
 };
 pub use synchronous_invocation::{
     InvocationPathSegment, SynchronousInvocation, display_invocation_path,

@@ -14,7 +14,7 @@ machine check_handle(main: @mutable Main) crashes? Trap {
     close_handle(handle);
     transition value == 41 { true -> done(), false -> wrong() }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

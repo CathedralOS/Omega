@@ -43,6 +43,9 @@ pub(crate) fn description_request(
         CoreVocabulary::Reflection(ReflectionDeclaration::Field) => {
             BuildOperation::FieldDescription
         }
+        CoreVocabulary::Reflection(ReflectionDeclaration::CaseOf) => {
+            BuildOperation::CaseDescription
+        }
         _ => return None,
     };
     let crate::source_resolved::expression::ExpressionNode::Name(path) = operand? else {

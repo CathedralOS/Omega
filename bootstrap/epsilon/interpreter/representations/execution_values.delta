@@ -73,6 +73,12 @@
   (NoEpsilonRuntimePlace)
   (SomeEpsilonRuntimePlace EpsilonRuntimePlace))
 
+; A write that reaches the same scalar keeps the original root and its siblings.
+(data EpsilonRuntimePathUpdate
+  (EpsilonRuntimePathInvalid)
+  (EpsilonRuntimePathUnchanged)
+  (EpsilonRuntimePathChanged EpsilonRuntimeValue))
+
 (data EpsilonRuntimeValueLookup
   (NoEpsilonRuntimeValue)
   (SomeEpsilonRuntimeValue EpsilonRuntimeValue))

@@ -255,12 +255,25 @@ pub(crate) fn storage_argument(
             Some(declaration.structural_type),
             types,
         )?;
+    let types_match = selected == declaration.structural_type
+        || (terminal_semantics::borrowed_referent_matches(
+            types.values().copied(),
+            selected,
+            declaration.structural_type,
+        ) && terminal_semantics::descriptor_source_projection_accessible(
+            types.values().copied(),
+            root_type,
+            root.declaration.multiplicity,
+            access,
+            &argument.path,
+            argument.access,
+        ));
     if !allowed
-        || selected != declaration.structural_type
+        || !types_match
         || destination.shape
             != crate::target_lowering::structural_signature::StructuralCallSignature::parameter_shape(
                 crate::target_lowering::structural_signature::ParameterLane::Internal,
-                selected,
+                declaration.structural_type,
                 referent,
                 declaration.access,
                 types,
@@ -280,7 +293,7 @@ pub(crate) fn storage_argument(
         access: argument.access,
         path: argument.path.clone(),
         root_structural_type: root_type,
-        structural_type: selected,
+        structural_type: declaration.structural_type,
         shape: destination.shape,
         source_byte_offset: offset,
         fixed_array_length: None,

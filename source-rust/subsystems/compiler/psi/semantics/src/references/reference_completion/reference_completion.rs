@@ -6,8 +6,8 @@ pub use call_lifetimes::{
 };
 pub(crate) use loan_sources::provider_loan_access;
 pub use loan_sources::{
-    BorrowedLoanSource, BorrowedLoanSources, borrowed_loan_source, borrowed_loan_sources,
-    incoming_view_occurrence,
+    BorrowedLoanSource, BorrowedLoanSources, borrowed_contents_loan_sources, borrowed_loan_source,
+    borrowed_loan_sources, incoming_view_occurrence, incoming_view_query,
 };
 
 use crate::descriptor_lifetimes::{

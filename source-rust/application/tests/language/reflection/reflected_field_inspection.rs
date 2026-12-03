@@ -91,7 +91,23 @@ fn generic_reflection_queries_require_visible_subjects_and_selected_members() {
     let fixture = include_str!("../../fixtures/reflection/run/field_enumeration/main.omg");
     let schema = "schema::<Ledger<Balance>>()";
     let field = "field(Ledger::<Balance>::balance)";
+    let case = "case_of(|option|::Optional::<Payload>::Some)";
     for (original, replacement, expected) in [
+        (
+            case,
+            "case_of(|option|::Optional::<Payload>::None {})",
+            "requires an uninvoked path",
+        ),
+        (
+            case,
+            "case_of(|option|::Optional::<Payload>::Some::value)",
+            "requires its exact resolved case declaration",
+        ),
+        (
+            case,
+            "case_of(|extent|::ExtentSlot::Live)",
+            "not public to a foreign package",
+        ),
         (
             schema,
             "schema::<@Balance>()",

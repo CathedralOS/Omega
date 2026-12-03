@@ -269,8 +269,40 @@ impl<'a> DescriptorAnalysis<'a> {
         position: DescriptorPosition,
         location: &DescriptorLocation,
     ) -> Result<Vec<DescriptorSourceOrigin>, String> {
-        let context =
-            || format!("view loan in {identity:?} at {position:?}, descriptor {location:?}");
+        self.try_symbolic_read_at(
+            identity,
+            position,
+            || format!("view loan in {identity:?} at {position:?}, descriptor {location:?}"),
+            |replay, machine, state| replay.read(machine, state, location),
+        )
+    }
+
+    /// Preserve the failing stage for a descriptor query that may step
+    /// through an indexed collection element before reaching its descriptor.
+    pub fn try_symbolic_contents_origins(
+        &mut self,
+        identity: MachineId,
+        position: DescriptorPosition,
+        query: &DescriptorContentsQuery,
+    ) -> Result<Vec<DescriptorSourceOrigin>, String> {
+        if let Some(location) = query.exact_location() {
+            return self.try_symbolic_source_origins(identity, position, &location);
+        }
+        self.try_symbolic_read_at(
+            identity,
+            position,
+            || format!("view loan in {identity:?} at {position:?}, query {query:?}"),
+            |replay, machine, state| replay.read_contents(machine, state, query),
+        )
+    }
+
+    fn try_symbolic_read_at(
+        &mut self,
+        identity: MachineId,
+        position: DescriptorPosition,
+        context: impl Fn() -> String,
+        read: impl FnOnce(&Replay<'_>, &DescriptorMachine, &State) -> super::super::engine::Value,
+    ) -> Result<Vec<DescriptorSourceOrigin>, String> {
         self.replay.prepare_states(identity).ok_or_else(|| {
             format!(
                 "{}: descriptor snapshots cannot be reconstructed",
@@ -290,7 +322,7 @@ impl<'a> DescriptorAnalysis<'a> {
         let state = prepared
             .state_at(&position)
             .ok_or_else(|| format!("{}: the query point is unreachable", context()))?;
-        let value = self.replay.read(machine, state, location);
+        let value = read(&self.replay, machine, state);
         let missing_value = value.is_none();
         if let Some(value) = value
             && let Some(origins) = self.replay.symbolic(machine, value)
