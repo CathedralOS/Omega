@@ -85,8 +85,8 @@ pub(super) fn function_exits(
     let program = &layout.program;
     let custody = match layout.relaxation.as_deref().map(|issued| issued.policy()) {
         Some(
-            machine_code::layout::X86BranchRelaxationPolicy::X86RelaxConditionalBranchesToRel8V1,
-        ) => WholeFunctionExitLayoutCustody::X86RelaxConditionalBranchesToRel8V1,
+            machine_code::layout::X86BranchRelaxationPolicy::X86RelaxConditionalBranchesToRel8,
+        ) => WholeFunctionExitLayoutCustody::X86RelaxConditionalBranchesToRel8,
         None => machine_code::WholeFunctionExitLayoutCustody::BaselineNearLayoutV1,
     };
     FunctionExitLayout {
