@@ -1595,3 +1595,35 @@ machine main() reaches none {
     );
     assert!(!report.contains("not supported yet"), "{report}");
 }
+
+#[test]
+fn borrowed_callback_result_relation_tracks_the_runtime_element_index() {
+    let wrapper = r#"
+public data Reader = machine(value: @u64) -> u64 reaches none;
+public machine forward<const F: Reader>(words: @[u64; 2], which: u64, other: u64) -> u64
+requires which < 2u64 && other < 2u64
+ensures F::ensures(@words[which], result)
+reaches none { F(@words[which]) }
+"#;
+    let selected = r#"
+machine read(value: @u64) -> u64 ensures result == $value reaches none { $value }
+machine expect(value: u64, wanted: u64) requires value == wanted reaches none {}
+machine main() reaches none {
+    let words: [u64; 2] = [7u64, 9u64];
+    expect(forward::<read>(@words, 0u64, 1u64), 7u64);
+    expect(forward::<read>(@words, 1u64, 0u64), 9u64);
+}
+"#;
+    program::assert_silent_return(&[wrapper, selected].concat());
+    let open = [wrapper, "machine main() reaches none {}"].concat();
+    let (output, report) = program::invoke(&open, &["--check"]);
+    assert!(output.status.success(), "{report}");
+    let wrong = open.replace("F::ensures(@words[which]", "F::ensures(@words[other]");
+    let (output, report) = program::invoke(&wrong, &["--check"]);
+    assert!(
+        !output.status.success()
+            && report.contains("cannot prove ensures contract for exit from forward")
+            && report.contains("words[other]"),
+        "{report}"
+    );
+}
