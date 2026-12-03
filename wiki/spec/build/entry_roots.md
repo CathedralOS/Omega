@@ -23,8 +23,17 @@ without becoming one undifferentiated kind. Binding shape comes from the slot,
 not the trait's current requirement count. An exact-requirement consumer may
 use that requirement's contract, not conformance identity or unrelated trait laws.
 
-Every required build-bound slot must have exactly one selection. Only rows owned
-by the selected profile enter the durable child projection. Inactive rows must
+Every required build-bound slot must have exactly one selection. A target
+profile may declare mutually exclusive entry-root slots for distinct
+lifecycles—for example, `uefi_x86_64::ProgramEntry` for a returning UEFI
+application behind the target adapter and `uefi_x86_64::PhysicalEntry` for a
+freestanding UEFI image or OS loader—in which case an executable application
+must bind exactly one of them via `Build::bind`. Binding `PhysicalEntry`
+installs the loader directly as the external root under the target's physical
+arrival contract, so its transitive runtime `reaches` and `terminates?` obey
+ordinary Build/deployment admission rather than a closed adapter-trait ceiling
+([UEFI entry and firmware handoff](uefi_entry.md#physical-arrival-and-semantic-roots)).
+Only rows owned by the selected profile enter the durable child projection. Inactive rows must
 resolve their profile and slot ownership, but do not require checking or emission
 support for that profile. Target-specific entry and calling-plan validation
 belongs to the selected child; [implementation availability](configuration.md#target-recognition-and-implementation-availability)

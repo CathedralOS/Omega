@@ -34,57 +34,99 @@ a firmware-specific intrinsic.
 
 ## Physical arrival and semantic roots
 
-The UEFI x64 profile's physical `UefiPhysicalEntry::enter` accepts the platform's
-image handle and system-table occurrence and returns `EfiStatus` under
-the UEFI x64 convention and its exact selected calling policy. The adapter supplies two `Extent in Granted` occurrences, image and initial
-storage, to the selected semantic entry. The OS handoff uses
-`ProgramStorageEntry::enter`. A [returning application](#returning-application-versus-os-handoff)
-also receives a borrow of the live console output protocol.
+Named decision: `uefi-physical-entry-session`, ratified 2026-12-03.
 
-A generated physical shell invokes the exact source-authored target bootstrap
-adapter. The adapter validates arrival, installs lifecycle-scoped providers, obtains
-root geometry and correspondence evidence, then crosses the semantic
-installation edge. The source continuation receives only the semantic schema's
-visible arguments. There is no optional automatically provisioned receiver or
-context object. Additional state uses ordinary storage or an argument explicitly
-established by that installed contract. The continuation does not receive hidden
-firmware arguments or project the private system table.
+The `uefi_x86_64` target exposes two mutually exclusive Build-bound entry slots
+over the same UEFI 2.11 §4.1 physical arrival ABI (`EFI_IMAGE_ENTRY_POINT`
+under the Microsoft x64 convention: `RCX` image handle, `RDX` System Table
+pointer, `RAX` status):
+
+- `uefi_x86_64::ProgramEntry` binds a returning UEFI application
+  (`UefiApplicationEntry::enter`) or a two-root semantic continuation
+  (`ProgramStorageEntry::enter`) behind the target's checked adapter.
+- `uefi_x86_64::PhysicalEntry` binds a freestanding UEFI image or OS loader
+  directly via `Build::bind(builder, uefi_x86_64::PhysicalEntry, |loader|::efi_main)`.
+
+Both slots share the same generated physical shell, which switches from the
+incoming firmware stack to an image-backed private BSS stack sized to WCSU,
+saves return state, and exposes `ProgramImage::retained_suffix_start()`.
+Binding `uefi_x86_64::PhysicalEntry` makes the loader an ordinary installed
+external root: its transitive `reaches` and `terminates?` obey `build.omg`
+dependency ceilings and target supply rather than a closed physical-adapter
+trait ceiling in `system`. When the loader and kernel live in the same Omega
+program, the loader collects the memory map, exits Boot Services, establishes
+its storage grants, and calls its own kernel directly with typed arguments
+rather than serializing boot metadata across `ProgramStorageEntry::enter`.
+
+The target's minimal physical arrival contract carries:
+
+- a linear `EfiBootSession in Active` (holding the opaque `EFI_HANDLE` in `RCX`);
+- a shared borrow `@EfiSystemTable in FirmwareArrival` (`RDX`), whose embedded
+  pointer fields (`boot_services`, `console_out`, `runtime_services`,
+  `configuration_table`, and so on) stay inert `address`/`Ptr<T>` values
+  rather than pre-assumed non-null borrows; and
+- a return value `EfiReturn in PreExitReturn` (`RAX`), which can be produced
+  only by consuming `EfiBootSession in Active` prior to any `ExitBootServices`
+  attempt.
 
 The physical arrival contract retains pointer validity, alignment and lifetime,
 the paging/CPU regime, entry/exit control, and firmware lifecycle assumptions.
 An ABI-compatible pointer or register arrangement establishes none of these.
+Raw pointer fields inside `EfiSystemTable` grant no dereference or call
+authority; turning an embedded firmware-table pointer field (such as
+`SystemTable.boot_services`) into a checked borrow follows the
+[provider-owned views contract](foreign_storage.md#provider-owned-views-and-completion),
+where the admitted boundary contract—not a null check alone—establishes
+pointee validity and lifetime.
+
+For `uefi_x86_64::ProgramEntry`, the generated physical shell invokes the
+source-authored target bootstrap adapter. The adapter validates arrival,
+installs lifecycle-scoped providers, obtains root geometry and correspondence
+evidence, then crosses the semantic installation edge (`UefiApplicationEntry::enter`
+for a returning application, supplying two `Extent in Granted` occurrences and
+a live console output borrow, or `ProgramStorageEntry::enter` for a two-root
+semantic continuation). The source continuation receives only the semantic
+schema's visible arguments. There is no optional automatically provisioned
+receiver or context object, and the continuation does not receive hidden
+firmware arguments or project the private system table.
 
 ### Firmware API authority and storage grants
 
-The installed physical entry contract establishes which firmware operations the
-adapter may invoke through the handles and table borrows received on this call.
-The adapter delegates that authority to the subsystem doing the work by passing
-a qualified handle or borrow. The subsystem may use it only for the permitted
-operations and within its firmware phase. Each protected domain uses
-`Issuance::Only` in its `AccessPlan` to name its authorized issuers. The installed
-physical requirement permits the `UefiBootServices` reach. Allocating or
-freeing pages, reading the firmware memory map, and exiting Boot Services each
-publish that reach. The adapter’s synchronous handoff to the
-Build-bound continuation contributes `invokes UefiApplicationEntry` for a
-returning application or `invokes ProgramStorageEntry` for the OS handoff. Calls to
-outbound firmware and grant providers contribute their published effect rows. [Initial-call authority](../resources/authority.md#initial-call-authority)
+The installed physical entry contract establishes `EfiBootSession::Active` and
+`EfiSystemTable::FirmwareArrival` via `Issuance::Only` in their `AccessPlan`.
+Ordinary code cannot mint either domain by constructing equal fields. A loader
+or adapter delegates firmware authority to a subsystem by lending
+`@'p EfiBootSession in Active` (or a qualified handle/table view tied to `'p`).
+The target package owns the minimal physical arrival types and the
+phase-transitioning Boot Services contracts (`return_to_firmware`,
+`ExitBootServices`, and the `ExitRetry`-permitted Memory Allocation Services);
+ordinary packages author any additional UEFI protocols (`SimpleTextOutput`,
+`LoadedImage`, `GraphicsOutput`, `SimpleFileSystem`, `AcpiTable`, and so on)
+as Build-admitted boundary traits gated on `@'p EfiBootSession in Active`,
+using [function-table bindings](foreign_bindings.md#function-table-bindings)
+and [provider-owned views](foreign_storage.md#provider-owned-views-and-completion).
+Allocating or freeing pages, reading the firmware memory map, and exiting Boot
+Services publish `UefiBootServices` reach; calls to outbound firmware and
+grant providers contribute their published effect rows.
+[Initial-call authority](../resources/authority.md#initial-call-authority)
 
-Firmware supplies the image handle for this invocation. The selected Loaded Image
-operation establishes which mapping belongs to that handle. A successful page
-allocation establishes exclusive custody of the pages returned by that call.
-A successful release returns that custody. A single target package may implement
-both lookup and allocation. Each storage grant must retain its own evidence for
-the exact range, including when a checked helper forwards the pair. The
-provider and invocation records retain the inputs, postconditions, firmware
-phase, schema, calling plan, continuation and receipts.
+Firmware supplies the image handle for this invocation inside `EfiBootSession`.
+The selected Loaded Image operation establishes which mapping belongs to that
+handle. A successful page allocation establishes exclusive custody of the
+pages returned by that call. A successful release returns that custody. A
+single target package may implement both lookup and allocation. Each storage
+grant must retain its own evidence for the exact range, including when a
+checked helper forwards the pair. The provider and invocation records retain
+the inputs, postconditions, firmware phase, schema, calling plan, continuation
+and receipts.
 [External roots and issuance](../resources/authority.md#external-roots-and-issuance)
 
-Before introducing either complete root, the checked adapter proves that both
-ranges fit their backing, are disjoint and exclude the live stack and retained
-state. It then forwards both grants to the selected semantic entry. Failure
-before installation calls no continuation and returns all moved bootstrap inputs.
-Target result mapping specifies recoverable bootstrap errors; normal Unit return maps to success. Crash, trap, or abort
-does not manufacture a returning status result.
+Before introducing either complete root, the checked loader or adapter proves
+that both ranges fit their backing, are disjoint and exclude the live stack
+and retained state. On `ProgramEntry`, failure before installation calls no
+continuation and returns all moved bootstrap inputs; normal Unit return maps
+to `PreExitReturn` success by consuming `EfiBootSession in Active`. Crash,
+trap, or abort does not manufacture a returning status result.
 
 Initial storage is a separately owned reserved region proved disjoint from the
 image root or an admitted allocation. Image sections are subextents, not fresh
@@ -111,13 +153,19 @@ firmware ledger cannot replace that exact evidence.
 
 ## Returning application versus OS handoff
 
-A returning `UefiApplication` keeps Boot Services live, reclaims adapter-owned
-allocations, and returns through its physical result map. A successful OS-loader
-handoff is non-returning and has a different lifecycle, despite sharing the
-physical calling convention. One cannot be inferred from the other's Unit
-source signature.
+A returning `UefiApplication` bound to `uefi_x86_64::ProgramEntry` keeps
+`EfiBootSession in Active` live, reclaims adapter-owned allocations, and
+returns to firmware by consuming `Active` into `EfiReturn in PreExitReturn`.
+An OS loader bound to `uefi_x86_64::PhysicalEntry` has a distinct lifecycle
+governed by three linear session phases (per UEFI 2.11 §7.4 `ExitBootServices`):
 
-The target owns the returning application's entry contract:
+| Phase | Linear state | Permitted operations |
+| --- | --- | --- |
+| Pre-exit | `EfiBootSession in Active` | Full Boot Services and boot-phase protocols borrowing `@'p EfiBootSession in Active`, pre-exit firmware return (`return_to_firmware` → `EfiReturn in PreExitReturn`), or the first `ExitBootServices` attempt. |
+| Stale-key retry | `EfiBootSession in ExitRetry` | Entered when `ExitBootServices` fails (for example, stale map key). Because firmware may already have partially shut down non-memory-allocation services, only UEFI Memory Allocation Services (`GetMemoryMap`, `AllocatePages`, `FreePages`, `AllocatePool`, `FreePool`) and retry `ExitBootServices` are permitted. Neither arbitrary Boot Services nor `return_to_firmware` are permitted; exhausting retries or hitting an unrecoverable error halts, resets, or aborts (permitted by `terminates?`). |
+| Post-exit | `BootServicesExited in Exited` | Boot Services are permanently consumed. Neither Boot Services calls nor `return_to_firmware` can compile. The loader establishes its storage grants and enters its kernel directly with typed arguments. |
+
+The target owns the returning application's semantic entry contract:
 
 ```omega
 public boundary trait UefiApplicationEntry {
@@ -134,22 +182,32 @@ The adapter obtains `ConsoleOut` from the invocation's system table. UEFI
 spells the protocol pointer `EFI_SYSTEM_TABLE.ConOut`. The separate
 `ConsoleOutHandle` field names the device handle. The adapter calls
 `UefiApplicationEntry::enter(image, initial_storage, console_output)` and
-lends the protocol for that call within its valid firmware phase. Build
+lends the protocol for that call within its `Active` firmware phase. Build
 selects the output operation. The application supplies the live receiver
 when it calls `TextOutput::output_string(console_output, @message)`.
 
-For an OS handoff, an ordinary source-authored adapter implements the bounded linear
-`GetMemoryMap`/`ExitBootServices` cycle under the selected target/provider contract:
+For an OS handoff, an ordinary source-authored loader implements the bounded
+linear `GetMemoryMap`/`ExitBootServices` cycle under the selected
+target/provider contract:
 
-1. Acquire explicit map-buffer storage and retain allocations, Boot Services,
-   surviving-stack evidence, physical invocation, and remaining attempts.
-2. Read the map using its returned descriptor stride/version and retain the
-   exact snapshot and map key. Every projection fits the returned byte range.
-3. Attempt exit. A stale-key outcome retires that snapshot and returns the
-   unchanged live custody for retry, decreasing the measure only under
-   `1 <= remaining`. Exhaustion returns the target-authored EFI error.
-4. Success consumes Boot Services and the final map into the exit receipt,
-   transitions allocation custody, and retains the final-map obligation.
+1. Validate `EfiSystemTable` header fields while holding `EfiBootSession in
+   Active`. Failures before the first `ExitBootServices` attempt may return to
+   firmware by consuming `Active` via `return_to_firmware`.
+2. Acquire explicit map-buffer storage and retain allocations, the live
+   session, surviving-stack evidence, physical invocation, and remaining
+   attempts. Read the map using its returned descriptor stride/version and
+   retain the exact snapshot and map key; every projection fits the returned
+   byte range.
+3. Attempt `ExitBootServices`, consuming `Active` (or `ExitRetry` on a retry).
+   A stale-key outcome retires that snapshot and returns
+   `EfiBootSession in ExitRetry`—never `Active`—decreasing the measure only
+   under `1 <= remaining`. In `ExitRetry`, the loader may call only Memory
+   Allocation Services to obtain a fresh map and retry `ExitBootServices`.
+   Exhaustion or a non-stale error in `ExitRetry` cannot return to firmware
+   and halts, resets, or aborts.
+4. Success consumes `Active` or `ExitRetry` and the final map into
+   `BootServicesExited in Exited`, transitions allocation custody, and retains
+   the final-map obligation for direct typed kernel entry.
 
 No destructor conceals that fallible protocol. Boot-scoped providers end;
 already allocated storage preserves its occurrence lineage while custody

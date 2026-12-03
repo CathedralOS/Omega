@@ -20,6 +20,8 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 ## Immediate product closure
 
+- **UEFI-PHYSICAL-ENTRY.** Implement `uefi_x86_64::PhysicalEntry` (mutually exclusive with `uefi_x86_64::ProgramEntry`) and the minimal three-state linear `EfiBootSession` (`Active`, `ExitRetry`, `Exited`) plus `EfiReturn::PreExitReturn` per [UEFI entry and firmware handoff](wiki/spec/build/uefi_entry.md#physical-arrival-and-semantic-roots) and [target slots](wiki/spec/build/entry_roots.md#slots). Use `SystemTable.boot_services` as the concrete test case for expressing foreign data-pointer field projection under [provider-owned views](wiki/spec/build/foreign_storage.md#provider-owned-views-and-completion) before deciding whether any new native binding form is needed.
+
 - **SAMPLE-CORPUS.** (covers **CANARY-CORPUS**, **SQUALR-HEADLESS**, **MACOS-APPLICATION-PUBLICATION**) Run the release programs, [Squalr](samples/apps/README.md) and [macOS application bundles](wiki/spec/build/macos_application.md) under the [release matrix](wiki/drafts/reference/rust_compiler_completion.md#release-matrix).
   - Build [Hollow](samples/gui/dungeon_crawler/README.md) on Windows x86-64. With the game window focused, capture the player’s position or framebuffer pixels before and after a movement key and verify that they change. [Earlier Windows build and desktop checks](https://github.com/CathedralOS/Omega/pull/7785)
 
