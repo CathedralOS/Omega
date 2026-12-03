@@ -6,7 +6,7 @@ mod scalar_access;
 use super::super::facts::BranchFacts;
 use super::super::progress::ScalarFact;
 use super::super::spin::{AtomicWordUpdate, constant};
-use super::storage::{Location, Storage, Stored};
+use super::storage::{Location, Storage, Stored, Views};
 use crate::synchronization::Scalar;
 use crate::synchronization::progress::condition::Assumption;
 use semantic_vocabulary::{BlockId, EdgeId, PlaceId, ValueId};
@@ -221,6 +221,11 @@ impl<'m> Frame<'m> {
             && let Some(test) =
                 Assumption::of_operation(&op.kind, &bindings.values, &bindings.predicates)
         {
+            if let Some(answer) = test.known_answer() {
+                bindings
+                    .values
+                    .insert(result.id, ScalarFact::Literal(Scalar::Boolean(answer)));
+            }
             bindings.predicates.insert(result.id, test);
         }
         if let Some(access) = scalar_access::resolve(bindings, memory, &op.kind) {
@@ -255,11 +260,10 @@ impl<'m> Frame<'m> {
                 destination, bytes, ..
             } => {
                 let backing = memory.allocate(Stored::LiteralBytes(Rc::from(bytes.as_slice())));
-                let view = memory.allocate(Stored::View {
+                let view = memory.allocate(Stored::View(Views::new(
                     backing,
-                    start: 0,
-                    end: u64::try_from(bytes.len()).ok()?,
-                });
+                    0..u64::try_from(bytes.len()).ok()?,
+                )));
                 bindings.places.insert(*destination, view);
             }
             terminal_psi::element_view_establish_pair_pattern!(
@@ -271,11 +275,7 @@ impl<'m> Frame<'m> {
                     self.machine.structural_place_type(source.place)?,
                     &source.path,
                 )?;
-                let view = Stored::View {
-                    backing,
-                    start: 0,
-                    end,
-                };
+                let view = Stored::View(Views::new(backing, 0..end));
                 bindings
                     .places
                     .insert(op.result.structural()?.place, memory.allocate(view));
@@ -287,24 +287,12 @@ impl<'m> Frame<'m> {
                 source, start, end, ..
             } => {
                 let location = memory.locate(bindings, source.place, &source.path)?;
-                let Stored::View {
-                    backing,
-                    start: base,
-                    end: limit,
-                } = memory.get(&location)
-                else {
+                let Stored::View(views) = memory.get(&location) else {
                     return None;
                 };
-                let start = base.checked_add(bindings.values.get(start)?.index()?)?;
-                let end = base.checked_add(bindings.values.get(end)?.index()?)?;
-                if start > end || end > limit {
-                    return None;
-                }
-                let view = memory.allocate(Stored::View {
-                    backing,
-                    start,
-                    end,
-                });
+                let start = bindings.values.get(start)?.index()?;
+                let end = bindings.values.get(end)?.index()?;
+                let view = memory.allocate(Stored::View(views.subslice(start..end)?));
                 bindings.places.insert(op.result.structural()?.place, view);
             }
             OperationKind::EstablishReference {
@@ -320,10 +308,7 @@ impl<'m> Frame<'m> {
             }
             OperationKind::ReleaseReference { source, path } => {
                 if let Some(slot) = memory.locate(bindings, *source, path)
-                    && matches!(
-                        memory.get(&slot),
-                        Stored::Reference(_) | Stored::View { .. }
-                    )
+                    && matches!(memory.get(&slot), Stored::Reference(_) | Stored::View(_))
                 {
                     memory.set(&slot, Stored::Unknown);
                 }

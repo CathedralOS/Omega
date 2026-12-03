@@ -187,6 +187,11 @@ fn a_private_wait_can_be_released_by_a_known_literal_byte() {
     execute_with_input(&branches, 0);
     execute_with_input(&branches, 1);
     reject_deadlock(&branches.replace("98u8", "99u8"));
+    let lengths = branches.replace(r#""cb""#, r#""cbz""#);
+    execute_with_input(&lengths, 0);
+    execute_with_input(&lengths, 1);
+    expect_unproved_progress(&lengths.replace("> 1u64", "== 2u64"));
+    expect_unproved_progress(&lengths.replace(r#""cbz""#, r#""caz""#));
 }
 
 #[test]
@@ -220,4 +225,23 @@ fn an_unknown_checked_cast_returns_before_a_later_private_wait() {
     );
     execute_with_input(&source, 256);
     reject_deadlock(&source.replace("store(0", "store(1"));
+}
+
+#[test]
+fn a_wait_observes_the_bounds_of_a_stored_slice_length() {
+    let wait = AWAIT_CHANGE
+        .replace("AtomicU32", "AtomicU64")
+        .replace("observed: u32", "observed: u64");
+    let source = format!(
+        r#"{wait}
+        machine build_entry(choice: u32) terminates? {{
+            let text: @[u8] = match choice == 0 {{ true -> "ab", false -> "cde" }};
+            let mutable signal: Signal;
+            signal.word.store(text.length, Publish);
+            await_change(@signal);
+        }}"#
+    );
+    execute_with_input(&source, 0);
+    execute_with_input(&source, 1);
+    expect_unproved_progress(&source.replace(r#""ab""#, r#""a""#));
 }

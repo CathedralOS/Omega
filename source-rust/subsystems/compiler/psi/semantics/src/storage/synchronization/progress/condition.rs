@@ -128,6 +128,10 @@ impl Assumption {
         })
     }
 
+    pub(in crate::storage::synchronization) fn known_answer(&self) -> Option<bool> {
+        super::comparison::from_values(self.left, self.right, self.order, self.positive)
+    }
+
     pub(super) fn permits(&self, left: ScalarFact, right: ScalarFact, candidate: Ordering) -> bool {
         let actual = if self.left == left && self.right == right {
             candidate

@@ -29,11 +29,7 @@ pub(in super::super) enum Stored {
     /// Immutable backing for a byte literal. Subviews share the same allocation.
     LiteralBytes(Rc<[u8]>),
     Reference(Location),
-    View {
-        backing: Location,
-        start: u64,
-        end: u64,
-    },
+    View(super::Views),
     Ready {
         worker: terminal_psi::TerminalPreparedActivationEntry,
         argument: Location,
@@ -311,25 +307,10 @@ impl Stored {
             }
             (Self::Scalar(a), Self::Scalar(b)) if a == b => {}
             (Self::LiteralBytes(a), Self::LiteralBytes(b)) if Rc::ptr_eq(a, b) || a == b => {}
-            (
-                Self::View {
-                    backing,
-                    start,
-                    end,
-                },
-                Self::View {
-                    backing: incoming,
-                    start: left,
-                    end: right,
-                },
-            ) if start == left && end == right => {
-                let mut joined = backing.clone();
-                borrow(&mut joined, incoming);
-                *self = Self::View {
-                    backing: joined,
-                    start: *start,
-                    end: *end,
-                };
+            (Self::View(left), Self::View(right)) => {
+                let mut views = left.clone();
+                views.join(right, borrow);
+                *self = Self::View(views);
             }
             (Self::Guard(a), Self::Guard(b)) if a == b => {}
             (
