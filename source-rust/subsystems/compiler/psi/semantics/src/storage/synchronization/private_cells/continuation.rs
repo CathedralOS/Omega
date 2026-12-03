@@ -98,6 +98,27 @@ pub(super) fn unproved(
             let Some(call) = op.declared_invocation() else {
                 continue;
             };
+            // Losing a caller's storage before a step also loses the proof that
+            // its worker can finish. A later prepared worker cannot supply it.
+            if let TargetMachineCallable::Boundary(id) = call.callee
+                && let Some(row) = module.boundary_machine(id)
+                && super::owned_steps::is_step(row)
+            {
+                use crate::calls::owned_activation::{preparation_for, step_shape};
+                let selected =
+                    preparation_for(module, row).and_then(|origin| step_shape(module, row, origin));
+                let Ok(step) = selected else {
+                    return Some(PrivateWaitFailure {
+                        machine: machine_id,
+                        operation: op.id,
+                        cause: ProgressFailure::UnprovedContinuation,
+                    });
+                };
+                if let Some(failure) = visit(step.selected.entry_machine, op.id) {
+                    return Some(failure);
+                }
+                continue;
+            }
             match SelectedCall::resolve(call.callee, boundary) {
                 Some(call) if call.owes_import_progress() => {
                     return Some(PrivateWaitFailure {

@@ -85,6 +85,31 @@ fn find_machine(
         })
 }
 
+// The two source arguments select the workers in both prepare and step.
+fn reverse_steps(source: &str, first: &str, second: &str) -> String {
+    source
+        .replace(&format!("u8, {first}"), "u8, FIRST_WORKER")
+        .replace(&format!("u8, {second}"), &format!("u8, {first}"))
+        .replace("u8, FIRST_WORKER", &format!("u8, {second}"))
+}
+
+// The waiter starts with a set signal. Only a reset before its step can block it.
+fn check_reset_order(source: &str, writer: &str, core: &[(&str, &str, &str)]) {
+    let check = |source| {
+        judge_build_published(source, core, terminal_codec::TerminalPublication::Portable).unwrap()
+    };
+    assert!(
+        matches!(check(source), RouteVerdict::Accepted(_)),
+        "the waiter returns before {writer} runs"
+    );
+    let reset_first = reverse_steps(source, "waiter", writer);
+    let verdict = check(&reset_first);
+    assert!(
+        matches!(verdict, RouteVerdict::Rejected { ref unproved, .. } if unproved.iter().any(|item| matches!(item.source, crate::ObligationSource::SynchronizationProgress(_)))),
+        "{writer} can clear the signal before the waiter runs"
+    );
+}
+
 #[test]
 fn lock_order_summaries_compose_across_concurrent_participants_and_aliases() {
     let RouteVerdict::Accepted(accepted) = judge_build_published(
@@ -252,7 +277,7 @@ machine build_entry() terminates? {
 }
 
 #[test]
-fn concurrent_prepared_activations_reject_ab_ba_and_accept_consistent_lock_order() {
+fn synchronously_stepped_workers_can_acquire_released_locks_in_either_order() {
     let template = r#"
 use {omega}/language/core/activation.omg;
 use {omega}/language/core/task.omg;
@@ -406,14 +431,9 @@ machine build_entry() blocks? crashes? Abort crashes? Trap terminates? {
         terminal_codec::TerminalPublication::Portable,
     )
     .unwrap();
-    let RouteVerdict::Rejected { unproved, .. } = verdict else {
-        panic!("inverted AB-BA lock order across prepared activations must reject: {verdict:?}");
-    };
     assert!(
-        unproved
-            .iter()
-            .any(|item| item.detail.contains("lock acquisition order forms a cycle")),
-        "expected lock-order cycle detail, got: {unproved:?}"
+        matches!(verdict, RouteVerdict::Accepted(_)),
+        "the first worker returns both locks before the second acquires either: {verdict:?}"
     );
 }
 
@@ -630,7 +650,7 @@ machine build_entry() terminates? {
 }
 
 #[test]
-fn concurrent_prepared_activations_enforce_protocol_composition_for_completion_promises() {
+fn stepped_workers_require_the_signal_before_the_waiting_step() {
     let template = r#"
 use {omega}/language/core/activation.omg;
 use {omega}/language/core/task.omg;
@@ -730,6 +750,7 @@ machine build_entry() blocks? crashes? Abort crashes? Trap terminates? {
         core!("foundation.omg"),
         core!("layout.omg"),
         core!("nat.omg"),
+        core!("never.omg"),
         core!("option.omg"),
         core!("reflect/reflect.omg"),
         core!("run.omg"),
@@ -751,7 +772,7 @@ machine build_entry() blocks? crashes? Abort crashes? Trap terminates? {
         "mutually dependent completion promises across prepared activations must reject with unproved progress: {verdict:?}"
     );
 
-    // 2. Cyclic request/reply (W1 publishes a then waits b; W2 waits a then publishes b; both 0) -> ACCEPTED.
+    // The requester waits for its reply before the caller can step the responder.
     let request_reply = template
         .replace("INITIAL_B", "0")
         .replace("FIRST_WORKER", "pub_a_then_wait_b");
@@ -762,8 +783,8 @@ machine build_entry() blocks? crashes? Abort crashes? Trap terminates? {
     )
     .unwrap();
     assert!(
-        matches!(verdict, RouteVerdict::Accepted(_)),
-        "cyclic request/reply protocol across prepared activations must pass: {verdict:?}"
+        matches!(verdict, RouteVerdict::Rejected { ref unproved, .. } if unproved.iter().any(|fact| matches!(fact.source, crate::ObligationSource::SynchronizationProgress(_)))),
+        "the later step cannot publish a reply before the requester returns: {verdict:?}"
     );
 
     // 3. Pre-initialized signal (b initialized to 1 before preparing W1 and W2) -> ACCEPTED.
@@ -779,6 +800,39 @@ machine build_entry() blocks? crashes? Abort crashes? Trap terminates? {
     assert!(
         matches!(verdict, RouteVerdict::Accepted(_)),
         "pre-initialized signal enabling W1 must pass: {verdict:?}"
+    );
+
+    // The same initial state enables only the worker that waits for b.
+    let reversed = template
+        .replace("INITIAL_B", "1")
+        .replace("u8, wait_a_then_pub_b", "u8, wait_b_then_pub_a")
+        .replace("FIRST_WORKER", "wait_a_then_pub_b");
+    let verdict = judge_build_published(
+        &reversed,
+        &core,
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .unwrap();
+    assert!(
+        matches!(verdict, RouteVerdict::Rejected { ref unproved, .. } if unproved.iter().any(|fact| matches!(fact.source, crate::ObligationSource::SynchronizationProgress(_)))),
+        "the first worker waits on a, which the second worker has yet to publish: {verdict:?}"
+    );
+    // A split step that rejects its execution backing has not run the worker.
+    // Only its Returned case can establish the signal used by the next step.
+    let split = include_str!(
+        "../../../../tests/fixtures/synchronization/pass/split_worker_order/build.omg"
+    );
+    let reversed = reverse_steps(split, "signaler", "waiter");
+    let check = |source| {
+        judge_build_published(source, &core, terminal_codec::TerminalPublication::Portable).unwrap()
+    };
+    assert!(
+        matches!(check(split), RouteVerdict::Accepted(_)),
+        "a returned split step published the signal"
+    );
+    assert!(
+        matches!(check(&reversed), RouteVerdict::Rejected { ref unproved, .. } if unproved.iter().any(|fact| matches!(fact.source, crate::ObligationSource::SynchronizationProgress(_)))),
+        "the waiting split step cannot reach its signaler"
     );
 }
 
@@ -1228,7 +1282,7 @@ fn redteam_round3_concurrent_and_guard_deadlocks() {
         core!("task.omg"),
     ];
 
-    // Attack 12: 3-way Dining Philosophers (A->B, B->C, C->A) across 3 prepared activations.
+    // Each philosopher releases both locks before the caller steps the next.
     let dining_template = r#"
 use {omega}/language/core/activation.omg;
 use {omega}/language/core/task.omg;
@@ -1304,13 +1358,16 @@ machine build_entry() blocks? crashes? Abort crashes? Trap terminates? {
     let _: u8 = blocks? run_dining(@t, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64], @mutable s3[0u64..65536u64]);
 }
 "#;
-    let v12_neg = judge_build_published(
+    let circular_order = judge_build_published(
         &dining_template.replace("THIRD_PHIL", "phil3_cycle"),
         &core,
         terminal_codec::TerminalPublication::Portable,
     )
     .unwrap();
-    assert_sync_rejected("Attack 12: 3-way Dining Philosophers cycle", &v12_neg);
+    assert_accepted(
+        "three sequential workers can acquire AB, BC, then CA",
+        &circular_order,
+    );
     let v12_pos = judge_build_published(
         &dining_template.replace("THIRD_PHIL", "phil3_ordered"),
         &core,
@@ -1419,8 +1476,8 @@ machine build_entry() blocks? crashes? Abort crashes? Trap terminates? {
         terminal_codec::TerminalPublication::Portable,
     )
     .unwrap();
-    assert_sync_rejected(
-        "Attack 13b: Mixed Lock+Signal deadlock [notifier, waiter]",
+    assert_accepted(
+        "the notifier returns after publishing and releasing the lock",
         &v13_nw,
     );
     let v13_pos = judge_build_published(
@@ -1431,7 +1488,10 @@ machine build_entry() blocks? crashes? Abort crashes? Trap terminates? {
         terminal_codec::TerminalPublication::Portable,
     )
     .unwrap();
-    assert_accepted("Attack 13: Lock released before await", &v13_pos);
+    assert_sync_rejected(
+        "releasing the lock cannot start the later notifier",
+        &v13_pos,
+    );
 
     // Attack 14: Transitive 3-worker Lock-Signal-Lock deadlock:
     // W1: acquire(L1); await(S1); release(L1)
@@ -1942,12 +2002,31 @@ machine build_entry() terminates? {
     .unwrap();
     assert_sync_rejected("Attack 17: Conditional PublishSignal", &v17);
 
-    // Positive twin for Attack 17: unconditional publish after branch passes.
+    // The notifier must execute before its publication can reach the waiter.
+    let unconditional = attack_17.replace(
+        "match r.cond {\n        true -> { publish_signal(r.sig); },\n        false -> {},\n    };",
+        "publish_signal(r.sig);",
+    );
+    let later = judge_build_published(
+        &unconditional,
+        &core,
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .unwrap();
+    assert_sync_rejected(
+        "a later publication cannot release the current worker",
+        &later,
+    );
+    let notifier_first = reverse_steps(attack_17, "waiter", "maybe_notifier");
+    let verdict = judge_build_published(
+        &notifier_first,
+        &core,
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .unwrap();
+    assert_sync_rejected("the notifier can leave the signal clear", &verdict);
     let v17_pos = judge_build_published(
-        &attack_17.replace(
-            "match r.cond {\n        true -> { publish_signal(r.sig); },\n        false -> {},\n    };",
-            "publish_signal(r.sig);",
-        ),
+        &reverse_steps(&unconditional, "waiter", "maybe_notifier"),
         &core,
         terminal_codec::TerminalPublication::Portable,
     )
@@ -2269,11 +2348,30 @@ machine build_entry() blocks? crashes? Abort crashes? Trap terminates? {
     .unwrap();
     assert_sync_rejected("Attack 21: Signal flicker/reset", &v21);
 
+    let unconditional = attack_21.replace(
+        "publish_signal(r.sig);\n    reset_signal(r.sig);",
+        "publish_signal(r.sig);",
+    );
+    let later = judge_build_published(
+        &unconditional,
+        &core,
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .unwrap();
+    assert_sync_rejected(
+        "a later publication cannot release the current worker",
+        &later,
+    );
+    let notifier_first = reverse_steps(attack_21, "waiter", "flicker");
+    let verdict = judge_build_published(
+        &notifier_first,
+        &core,
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .unwrap();
+    assert_sync_rejected("the notifier can leave the signal clear", &verdict);
     let v21_pos = judge_build_published(
-        &attack_21.replace(
-            "publish_signal(r.sig);\n    reset_signal(r.sig);",
-            "publish_signal(r.sig);",
-        ),
+        &reverse_steps(&unconditional, "waiter", "flicker"),
         &core,
         terminal_codec::TerminalPublication::Portable,
     )
@@ -2283,13 +2381,7 @@ machine build_entry() blocks? crashes? Abort crashes? Trap terminates? {
         "Attack 21 positive twin (publish without reset) must pass: {v21_pos:?}"
     );
 
-    let v22 = judge_build_published(
-        &attack_22,
-        &core,
-        terminal_codec::TerminalPublication::Portable,
-    )
-    .unwrap();
-    assert_sync_rejected("Attack 22: Reset of pre-initialized signal", &v22);
+    check_reset_order(&attack_22, "flicker", &core);
 
     let v23 = judge_build_published(
         attack_23,
@@ -2305,7 +2397,10 @@ machine build_entry() blocks? crashes? Abort crashes? Trap terminates? {
         terminal_codec::TerminalPublication::Portable,
     )
     .unwrap();
-    assert_sync_rejected("Attack 24: Runtime callback hiding AB-BA cycle", &v24);
+    assert!(
+        matches!(v24, RouteVerdict::Accepted(_)),
+        "the selected callback acquires two locks already released by the first step"
+    );
 
     let v24_pos = judge_build_published(
         &attack_24.replace(
@@ -2513,32 +2608,14 @@ machine build_entry(val: u32) blocks? crashes? Abort crashes? Trap terminates? {
     let _: u8 = blocks? run_pair(@sig, val, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
 }
 "#;
-    let v26 = judge_build_published(
-        attack_26,
-        &core,
-        terminal_codec::TerminalPublication::Portable,
-    )
-    .unwrap();
-    assert_sync_rejected(
-        "Attack 26: Non-literal runtime store resetting pre-initialized signal",
-        &v26,
-    );
+    check_reset_order(attack_26, "writer", &core);
 
     // Attack 27: Atomic RMW (`swap`) resetting a pre-initialized completion signal.
     let attack_27 = attack_26.replace(
         "sig.ready.store(v, Publish);",
         "let _: u32 = sig.ready.swap(0u32, ReceivePublish);",
     );
-    let v27 = judge_build_published(
-        &attack_27,
-        &core,
-        terminal_codec::TerminalPublication::Portable,
-    )
-    .unwrap();
-    assert_sync_rejected(
-        "Attack 27: Atomic RMW swap resetting pre-initialized signal",
-        &v27,
-    );
+    check_reset_order(&attack_27, "writer", &core);
 }
 
 #[test]
@@ -2809,16 +2886,7 @@ machine build_entry(cond: bool) blocks? crashes? Abort crashes? Trap terminates?
     let _: u8 = blocks? run_pair(@sig, cond, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
 }
 "#;
-    let v30 = judge_build_published(
-        attack_30,
-        &core,
-        terminal_codec::TerminalPublication::Portable,
-    )
-    .unwrap();
-    assert_sync_rejected(
-        "Attack 30: Conditional reset of pre-initialized signal",
-        &v30,
-    );
+    check_reset_order(attack_30, "maybe_reset", &core);
 
     // Attack 31: Single-worker self-deadlock (L < L) through a runtime callback.
     let attack_31 = r#"
