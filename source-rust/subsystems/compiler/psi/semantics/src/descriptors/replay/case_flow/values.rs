@@ -550,22 +550,27 @@ mod tests {
             .collect()
     }
 
-    #[test]
-    fn copy_groups_agree_after_extensions_reordering_and_merges() {
-        let mut copies = Copies::default();
-        for group in [&[3, 6], &[8, 9], &[7, 8], &[1, 9], &[2, 10], &[3, 7]] {
-            copies.insert_class(locations(group), 8).unwrap();
-        }
-
+    fn assert_groups(copies: &Copies, groups: &[&[u64]]) {
         let mut expected = Copies::default();
-        for group in [&[1, 3, 6, 7, 8, 9][..], &[2, 10]] {
+        for group in groups {
             let members = locations(group);
             expected.insert_class(members.clone(), 8).unwrap();
             for subject in &members {
                 assert_eq!(copies.equivalents(subject, 8).unwrap(), members);
             }
         }
-        assert!(copies == expected);
+        assert!(copies == &expected);
+    }
+
+    #[test]
+    fn copy_groups_agree_after_extensions_reordering_and_merges() {
+        let mut copies = Copies::default();
+        for group in [&[3, 6], &[8, 9], &[7, 8], &[1, 9], &[2, 10]] {
+            copies.insert_class(locations(group), 8).unwrap();
+        }
+        assert_groups(&copies, &[&[1, 7, 8, 9], &[2, 10], &[3, 6]]);
+        copies.insert_class(locations(&[3, 7]), 8).unwrap();
+        assert_groups(&copies, &[&[1, 3, 6, 7, 8, 9], &[2, 10]]);
         assert!(copies.insert_class(locations(&[11, 12]), 8).is_none());
     }
 }
