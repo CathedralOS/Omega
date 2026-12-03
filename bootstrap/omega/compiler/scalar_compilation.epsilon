@@ -51,7 +51,7 @@ data OmegaCastPolicyStatus {
 data OmegaStateInvocation {
     caller: i32;
     target: i32;
-    nested_call: i32;
+    ordinary_call: i32;
     // Exact checked operands are retained for deferred private-entry obligations.
     before: i32;
     first_argument: i32;
@@ -294,14 +294,7 @@ data OmegaScalarCompiler {
     cast_input_policy: i32;
     cast_output_policy: i32;
     cast_policy_error: i32;
-    // Ordinary calls to free machines contribute owner edges. Nested ordinary
-    // calls retain their exact state identity in state_invocations instead;
-    // both checks prevent a suspended invocation's cells from being re-entered.
-    call_edge_heads: [i32; 4096];
-    call_edge_targets: [i32; 32768];
-    call_edge_next: [i32; 32768];
-    call_edge_offsets: [i32; 32768];
-    call_edge_count: i32;
+    cycles: OmegaInvocationCycles;
     // A declared crash ceiling admits Trap and publishes it to callers.
     machine_allows_trap: [i32; 4096];
     // -1 = omitted, 0 = blocks false, 1 = blocks. A private omitted
@@ -315,7 +308,6 @@ data OmegaScalarCompiler {
     state_invocation_count: i32;
     effect_work: [i32; 16384];
     invocation_seen: [i32; 16384];
-    call_colors: [i32; 4096];
     // An omitted ceiling is -1; an authored ceiling records its first reach_members slot.
     reach_clauses: [i32; 16384];
     service_parents: OmegaServiceParents;
@@ -364,7 +356,7 @@ data OmegaScalarCompiler {
     outcome_limit: i32;
     outcome_requested: i32;
     emission_resource: i32;
-    allow_recursion: i32;
+    dynamic_frames: i32;
     emit_current_state: i32;
     word_helper_labels: [i32; 4];
     // Checked top-level scalar constants survive per-file syntax resets.
@@ -1257,26 +1249,6 @@ machine OmegaScalarCompiler::value_cell(
     }
 }
 
-machine OmegaScalarCompiler::retain_edge(
-    @mutable self, caller: i32, state_index: i32, callee: i32, coordinate: i32, acknowledgements: i32
-) -> i32 {
-    transition self.call_edge_count < 32768 {
-        true -> retain()
-        _ -> fail()
-    }
-    machine retain() {
-        let edge: i32 = self.call_edge_count;
-        self.call_edge_targets[edge] = callee;
-        self.call_edge_offsets[edge] = coordinate;
-        self.call_edge_next[edge] = self.call_edge_heads[caller];
-        self.call_edge_heads[caller] = edge;
-        self.call_edge_count = edge + 1;
-        return self.retain_state_invocation(state_index, self.parser.machine_items[callee].first_state,
-            coordinate, acknowledgements);
-    }
-    machine fail() { self.record_internal(); return 0; }
-}
-
 machine OmegaScalarCompiler::retain_state_invocation(
     @mutable self, caller: i32, target: i32, coordinate: i32, acknowledgements: i32
 ) -> i32 {
@@ -1287,7 +1259,7 @@ machine OmegaScalarCompiler::retain_state_invocation(
     machine retain(edge: i32) {
         self.state_invocations[edge].caller = caller;
         self.state_invocations[edge].target = target;
-        self.state_invocations[edge].nested_call = 0;
+        self.state_invocations[edge].ordinary_call = 0;
         self.state_invocations[edge].before = -1;
         self.state_invocations[edge].first_argument = -1;
         self.state_invocations[edge].argument_count = -1;
@@ -1380,8 +1352,8 @@ machine OmegaScalarCompiler::infer_private_index(
 }
 
 // Incoming-edge cycles cannot prove their own proposed entry assumptions.
-// Stop at this owner's boundary; ordinary cross-owner recursion is separately
-// refused by the existing call graph. Shared predecessors are not cycles.
+// Only arrivals in the same owner participate in this private proof. External
+// entries carry their own obligations. Shared predecessors are not cycles.
 machine OmegaScalarCompiler::private_arrival_acyclic(@mutable self, owner: i32, target: i32) -> i32 {
     transition true { true -> clear(self.parser.machine_items[owner].first_state) }
     machine clear(index: i32) {
@@ -2891,136 +2863,6 @@ machine OmegaScalarCompiler::check_exact_word(
     machine unsupported() { self.record_incomplete(4, row.operator_start); return 0; }
 }
 
-// Three-color DFS over every state-owned ordinary call. All admitted state
-// transfers remain inside that same owner machine, so they cannot evade this
-// reentrancy check. The explicit walk is bounded by the machine arena.
-machine OmegaScalarCompiler::check_call_graph(@mutable self) -> i32 {
-    transition true { true -> root(0) }
-    machine root(index: i32) {
-        transition index < self.parser.machine_count {
-            true -> root_color(index)
-            _ -> return 1
-        }
-    }
-    machine root_color(index: i32) {
-        transition self.call_colors[index] {
-            0 -> begin(index)
-            _ -> root(index + 1)
-        }
-    }
-    machine begin(index: i32) {
-        self.call_walk[0] = index;
-        self.call_cursors[0] = self.call_edge_heads[index];
-        self.call_colors[index] = 1;
-        transition true { true -> walk(index, 0) }
-    }
-    machine walk(root_index: i32, depth: i32) {
-        transition self.call_cursors[depth] >= 0 {
-            true -> edge(root_index, depth, self.call_cursors[depth])
-            _ -> finish(root_index, depth)
-        }
-    }
-    machine edge(root_index: i32, depth: i32, edge_index: i32) {
-        self.call_cursors[depth] = self.call_edge_next[edge_index];
-        let callee: i32 = self.call_edge_targets[edge_index];
-        transition self.call_colors[callee] {
-            0 -> descend(root_index, depth, callee)
-            1 -> cycle_or_skip(root_index, depth, edge_index)
-            _ -> walk(root_index, depth)
-        }
-    }
-    machine cycle_or_skip(root_index: i32, depth: i32, edge_index: i32) {
-        transition self.allow_recursion {
-            1 -> walk(root_index, depth)
-            _ -> cycle(edge_index)
-        }
-    }
-    machine descend(root_index: i32, depth: i32, callee: i32) {
-        transition depth + 1 < 4096 {
-            true -> enter(root_index, depth + 1, callee)
-            _ -> internal()
-        }
-    }
-    machine enter(root_index: i32, depth: i32, callee: i32) {
-        self.call_walk[depth] = callee;
-        self.call_cursors[depth] = self.call_edge_heads[callee];
-        self.call_colors[callee] = 1;
-        transition true { true -> walk(root_index, depth) }
-    }
-    machine finish(root_index: i32, depth: i32) {
-        self.call_colors[self.call_walk[depth]] = 2;
-        transition depth {
-            0 -> root(root_index + 1)
-            _ -> walk(root_index, depth - 1)
-        }
-    }
-    machine cycle(edge_index: i32) {
-        self.record_incomplete(4, self.call_edge_offsets[edge_index]);
-        return 0;
-    }
-    machine internal() { self.record_internal(); return 0; }
-}
-
-// A nested ordinary call suspends its caller, unlike a terminal transfer.
-// Walk incoming calls and transfers from that caller: reaching the callee means
-// it can re-enter the suspended invocation and overwrite its static cells.
-// Terminal-only cycles remain admitted. Each state enters this bounded worklist
-// once per nested call; generation marks avoid clearing the arena between calls.
-machine OmegaScalarCompiler::check_nested_call_graph(@mutable self) -> i32 {
-    transition self.allow_recursion { 1 -> return 1 _ -> next(0) }
-    machine next(edge: i32) {
-        transition edge < self.state_invocation_count {
-            true -> kind(edge, self.state_invocations[edge])
-            _ -> return 1
-        }
-    }
-    machine kind(edge: i32, row: OmegaStateInvocation) {
-        transition row.nested_call { 1 -> seed(edge, row) _ -> next(edge + 1) }
-    }
-    machine seed(edge: i32, row: OmegaStateInvocation) {
-        self.effect_work[0] = row.caller;
-        self.invocation_seen[row.caller] = edge + 1;
-        transition true { true -> walk(edge, row.target, 0, 1) }
-    }
-    machine walk(edge: i32, target: i32, cursor: i32, count: i32) {
-        transition cursor < count {
-            true -> current(edge, target, cursor, count, self.effect_work[cursor])
-            _ -> next(edge + 1)
-        }
-    }
-    machine current(edge: i32, target: i32, cursor: i32, count: i32, state_index: i32) {
-        transition state_index == target {
-            true -> cycle(edge)
-            _ -> incoming(edge, target, cursor, count, self.state_incoming[state_index])
-        }
-    }
-    machine incoming(edge: i32, target: i32, cursor: i32, count: i32, predecessor: i32) {
-        transition predecessor >= 0 {
-            true -> predecessor_row(edge, target, cursor, count, self.state_invocations[predecessor])
-            _ -> walk(edge, target, cursor + 1, count)
-        }
-    }
-    machine predecessor_row(edge: i32, target: i32, cursor: i32, count: i32, row: OmegaStateInvocation) {
-        transition self.invocation_seen[row.caller] == edge + 1 {
-            true -> incoming(edge, target, cursor, count, row.next)
-            _ -> enqueue(edge, target, cursor, count, row)
-        }
-    }
-    machine enqueue(edge: i32, target: i32, cursor: i32, count: i32, row: OmegaStateInvocation) {
-        transition count < self.program_state_count() {
-            true -> retain(edge, target, cursor, count, row)
-            _ -> internal()
-        }
-    }
-    machine retain(edge: i32, target: i32, cursor: i32, count: i32, row: OmegaStateInvocation) {
-        self.invocation_seen[row.caller] = edge + 1;
-        self.effect_work[count] = row.caller;
-        transition true { true -> incoming(edge, target, cursor, count + 1, row.next) }
-    }
-    machine cycle(edge: i32) { self.record_incomplete(4, self.state_invocations[edge].coordinate); return 0; }
-    machine internal() { self.record_internal(); return 0; }
-}
-
 // The anonymous folder has a deliberately smaller implementation range.
 // Exceeding it is coverage refusal, not a claim that Omega rejects the value.
 machine OmegaScalarCompiler::is_bounded_constant(@mutable self, source: @[u8], expression: i32) -> i32 {
@@ -3120,20 +2962,11 @@ machine OmegaScalarCompiler::check_transition_target(
             _ -> return 0
         }
     }
-    // Ordinary terminal calls may name globals, but this static-cell slice
-    // only emits transfers within one owner. A visible global is outside
-    // coverage, not a missing machine; do not misreport a valid terminal call.
     machine outside_owner(row: OmegaTransitionStatementSyntax) {
         let callee: i32 = self.resolve_machine(source, row.target.start, row.target.end);
         transition callee >= 0 {
-            true -> outside_owner_machine(row, callee)
+            true -> signature(row, self.parser.machine_items[callee].first_state)
             _ -> reject(row.target.start)
-        }
-    }
-    machine outside_owner_machine(row: OmegaTransitionStatementSyntax, callee: i32) {
-        transition self.allow_recursion {
-            1 -> signature(row, self.parser.machine_items[callee].first_state)
-            _ -> unsupported(row.target.start)
         }
     }
     machine signature(row: OmegaTransitionStatementSyntax, target: i32) {
@@ -4059,8 +3892,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     self.outcome_limit = 0;
     self.outcome_requested = 0;
     self.emission_resource = 12;
-    self.call_edge_count = 0;
-    self.allow_recursion = 0;
+    self.dynamic_frames = 0;
     self.emit_current_state = 0;
     self.word_helper_labels[0] = -1;
     self.word_helper_labels[1] = -1;
@@ -4237,7 +4069,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine layouts(index: i32) {
         transition index < self.parser.data_count {
             true -> layout(index)
-            _ -> reset_call_graph(0)
+            _ -> reset_machine_layouts(0)
         }
     }
     machine layout(index: i32) {
@@ -4247,7 +4079,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
 
-    machine reset_call_graph(index: i32) {
+    machine reset_machine_layouts(index: i32) {
         transition index < self.parser.machine_count {
             true -> reset_call_node(index)
             _ -> reset_state_graph(0)
@@ -4255,11 +4087,9 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
 
     machine reset_call_node(index: i32) {
-        self.call_edge_heads[index] = -1;
-        self.call_colors[index] = 0;
         self.frame_sizes[index] = 0;
         self.block_bounds[index] = -1;
-        transition true { true -> reset_call_graph(index + 1) }
+        transition true { true -> reset_machine_layouts(index + 1) }
     }
 
     machine reset_state_graph(index: i32) {
@@ -4269,6 +4099,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine reset_state_node(index: i32) {
+        self.dynamic_frames = self.dynamic_frames | self.state_may_diverge(index);
         self.reach_clauses[index] = -1;
         self.reach_counts[index] = 0;
         self.terminal_calls[index] = -1;
@@ -4447,13 +4278,9 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
             OmegaMachineClauseKind::BlocksFalse -> block_ceiling(index, cursor, end, empty, trap, 0)
             OmegaMachineClauseKind::CrashesNone -> merge_crash_ceiling(index, cursor, end, 1, trap)
             OmegaMachineClauseKind::CrashesTrap -> merge_crash_ceiling(index, cursor, end, empty, 1)
-            OmegaMachineClauseKind::EventualTermination -> eventual_termination_clause(index, cursor, end, empty, trap)
+            OmegaMachineClauseKind::EventualTermination -> machine_clauses(index, cursor + 1, end, empty, trap)
             _ -> incomplete(4, clause.start)
         }
-    }
-    machine eventual_termination_clause(index: i32, cursor: i32, end: i32, empty: i32, trap: i32) {
-        self.allow_recursion = 1;
-        transition true { true -> machine_clauses(index, cursor + 1, end, empty, trap) }
     }
     machine reach_ceiling(index: i32, cursor: i32, end: i32, empty: i32, trap: i32) {
         transition self.check_reach_clause(source, self.parser.machine_items[index].first_state, self.parser.machine_items[index].is_public, cursor) {
@@ -5450,13 +5277,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
 
     machine call_graph() {
-        transition self.check_call_graph() {
-            1 -> nested_call_graph()
-            _ -> return
-        }
-    }
-    machine nested_call_graph() {
-        transition self.check_nested_call_graph() { 1 -> service_reach() _ -> return }
+        transition self.check_invocation_cycles() { 1 -> service_reach() _ -> return }
     }
     machine service_reach() {
         transition self.check_service_calls() {
@@ -5620,7 +5441,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine emit_adapter() {
         self.emission_resource = 12;
-        transition self.allow_recursion {
+        transition self.dynamic_frames {
             1 -> emit_adapter_recursive()
             _ -> emit_adapter_plain()
         }

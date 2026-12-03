@@ -113,10 +113,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,408,188 bytes with SHA-256
-`dde2b04ebe8c57b91d71d50e571a1a3cb67f66cfc8bba31eecca1a416e7f8ef4`.
+The manifest materializes 1,406,454 bytes with SHA-256
+`505c2a2969b662f3d9c784c97b6cf90d5cea4fa1b8ddc03266854c2a4f9d3a36`.
 The manifest itself is 3,249 bytes, SHA-256
-`af1812b5e90a2d2bf6c0a1d57b2c5489a38841c862ff55c193cf2d49c0a2f031`;
+`4923f9b9f67b6ddcc82fab29dbd4a5e6e5f0cec871ff55926666b573615ded91`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -295,8 +295,9 @@ Parameters and locals belong to the individual invocation. A child receives
 an enclosing value through an explicit argument. The parser admits up to
 4,096 state bodies per file. Construction can address 16,384 states across files.
 
-A terminal transfer naming a visible global is `Incomplete` in this same-owner
-subset; only an absent target is reported as missing.
+Terminal transfers can name a visible global machine. The destination receives
+the staged argument values and inherits the current return address. Its entry
+contract, reach and loan checks apply at the transfer.
 
 For an Exact `u32` or `u64` addition with a literal addend, the compiler
 can use the authored entry bound or an immutable snapshot to prove the other
@@ -375,9 +376,16 @@ a transfer to another machine the emitter first assembles the target parameters
 above that frame, then copies them down before jumping. Only an incoming loan can be forwarded by such a transition.
 An ordinary nested call can borrow an owned local while its caller is suspended.
 
-The acyclic emission profile uses fixed addresses and checks the call graph for
-reentry into a suspended invocation, including reentry through a combination of
-ordinary and terminal edges. Terminal-only cycles remain admissible. The
+The [invocation checker](checking/invocation_cycles.epsilon) groups states
+that can call or transfer back to each other. In this bootstrap profile a cycle
+containing an ordinary call or a transfer between machine owners needs
+`terminates?` on each participating state. An unrelated machine's annotation
+cannot discharge that obligation. Same-owner cycles consisting entirely of
+terminal transitions keep their existing admission rule. The bounded checker
+returns `Incomplete` for ordinary recursion whose termination would require a
+separate proof. [Cycle tests](../../../tests/bootstrap/independent/invocation_cycles.py)
+
+The acyclic emission profile uses fixed addresses. The
 [activation frame tests](../../../tests/bootstrap/independent/activation_frames.py)
 execute recursive aggregate locals, overlapping evaluation of by-value arguments
 and loans through calls and transitions on Alpha.

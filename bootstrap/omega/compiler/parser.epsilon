@@ -455,6 +455,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     self.state_first_requirement = 0;
     self.state_block_bound = -1;
     self.state_crash_bound = 0;
+    self.state_may_diverge = 0;
     self.machine_parameter_has_more = 0;
     self.machine_path_member_count = 0;
     self.machine_is_public = 0;
@@ -1812,6 +1813,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         self.state_first_requirement = self.requirement_count;
         self.state_block_bound = -1;
         self.state_crash_bound = 0;
+        self.state_may_diverge = 0;
         self.state_first_statement = self.statement_count;
         self.state_has_body_syntax = 0;
         self.state_is_explicit = 0;
@@ -2939,6 +2941,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
 
     machine retain_terminates_question() {
+        self.state_may_diverge = 1;
         self.members[self.member_count].start = self.machine_clause_start;
         self.members[self.member_count].end = self.scan.token_end;
         self.member_count = self.member_count + 1;
@@ -3767,6 +3770,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         self.state_first_requirement = self.requirement_count;
         self.state_block_bound = -1;
         self.state_crash_bound = 0;
+        self.state_may_diverge = 0;
         self.state_first_statement = self.statement_count;
         self.state_has_body_syntax = 0;
         self.state_has_return_type = 0;
@@ -3854,6 +3858,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         }
     }
     machine finish_nested_terminates_question() {
+        self.state_may_diverge = 1;
         self.cursor = self.scan.next_cursor;
         transition true { true -> scan_semantic(59) }
     }
@@ -3897,7 +3902,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
 
     machine explicit_state_parameters_position() {
         transition (self.state_first_reach_clause == self.machine_clause_count) && (self.requirement_count == self.state_first_requirement) && (self.state_block_bound < 0) &&
-            (self.state_crash_bound == 0) {
+            (self.state_crash_bound == 0) && (self.state_may_diverge == 0) {
             true -> begin_machine_parameters()
             _ -> incomplete_root()
         }
@@ -9621,6 +9626,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         self.machine_states[self.machine_state_count].reach_clause_count = 0;
         self.machine_states[self.machine_state_count].block_bound = -1;
         self.machine_states[self.machine_state_count].crash_bound = 0;
+        self.machine_states[self.machine_state_count].may_diverge = self.state_may_diverge;
         self.machine_states[self.machine_state_count].name.start = 0;
         self.machine_states[self.machine_state_count].name.end = 0;
         self.machine_states[self.machine_state_count].first_parameter =
@@ -9681,6 +9687,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         self.machine_states[self.machine_state_count].reach_clause_count = self.machine_clause_count - self.state_first_reach_clause;
         self.machine_states[self.machine_state_count].block_bound = self.state_block_bound;
         self.machine_states[self.machine_state_count].crash_bound = self.state_crash_bound;
+        self.machine_states[self.machine_state_count].may_diverge = self.state_may_diverge;
         self.machine_states[self.machine_state_count].name_kind =
             OmegaMachineStateNameKind::Authored;
         self.machine_states[self.machine_state_count].name.start =
@@ -12303,7 +12310,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     machine check_machine_return_position() {
         transition ((self.in_trait == 0) || (self.machine_clause_count == self.machine_first_clause)) &&
             (self.state_has_return_type == 0) && (self.state_block_bound < 0) &&
-            (self.state_crash_bound == 0) &&
+            (self.state_crash_bound == 0) && (self.state_may_diverge == 0) &&
             (self.requirement_count == self.state_first_requirement) {
             true -> begin_machine_return_type()
             _ -> incomplete_root()

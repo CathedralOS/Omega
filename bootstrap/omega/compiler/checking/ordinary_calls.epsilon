@@ -19,30 +19,24 @@ machine OmegaScalarCompiler::check_ordinary_call(
     }
     machine contract() {
         transition self.check_call_bounds(source, caller, before, first, count, target, -1, 0) {
-            1 -> edge(self.state_owners[target])
+            1 -> edge()
             _ -> return 0
         }
     }
-    machine edge(owner: i32) {
-        transition target == self.parser.machine_items[owner].first_state {
-            true -> global(owner)
-            _ -> nested()
-        }
-    }
-    machine global(owner: i32) {
-        transition self.retain_edge(self.state_owners[caller], caller, owner, coordinate, acknowledgements) {
-            1 -> effects()
-            _ -> return 0
-        }
-    }
-    machine nested() {
+    machine edge() {
         transition self.retain_state_invocation(caller, target, coordinate, acknowledgements) {
-            1 -> arrival()
+            1 -> recorded()
             _ -> return 0
+        }
+    }
+    machine recorded() {
+        self.state_invocations[self.state_invocation_count - 1].ordinary_call = 1;
+        transition target == self.parser.machine_items[self.state_owners[target]].first_state {
+            true -> effects()
+            _ -> arrival()
         }
     }
     machine arrival() {
-        self.state_invocations[self.state_invocation_count - 1].nested_call = 1;
         self.retain_arrival_context(before, first, count, -1, 0);
         transition true { true -> effects() }
     }
