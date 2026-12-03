@@ -29,7 +29,7 @@ machine main(main: @mutable Main) terminates? blocks? {
         }
     }
 
-    machine shutdown(main: @mutable Main) {
+    machine shutdown(main: @mutable Main) terminates? {
     }
 }
 

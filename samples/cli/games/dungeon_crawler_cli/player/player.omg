@@ -15,6 +15,7 @@ machine create(
     player: @mutable |player_state|::Player
 )
 requires name.length <= 16
+terminates?
 {
     player_name_set(@mutable player.name, name);
     player.level = 1u32 as + |numeric_policy|::Wrapping;
@@ -42,7 +43,7 @@ machine grant_reward(
     player_system: @mutable PlayerSystem,
     player: @mutable |player_state|::Player,
     reward: |rewards|::Reward
-) {
+) terminates? {
     |inventory|::add_reward(@mutable player_system.inventory, @mutable player.inventory, reward);
 }
 
@@ -50,7 +51,7 @@ machine grant_xp(
     player_system: @mutable PlayerSystem,
     player: @mutable |player_state|::Player,
     amount: u32 in |numeric_policy|::Wrapping
-) {
+) terminates? {
     player.xp = player.xp + amount;
 
     transition player.xp >= xp_required(player.level) {
@@ -62,7 +63,7 @@ machine grant_xp(
     machine level_up(
         player_system: @mutable PlayerSystem,
         player: @mutable |player_state|::Player
-    ) {
+    ) terminates? {
         player.xp = |math|::max_u32(0, (player.xp - (xp_required(player.level) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping) as + |numeric_policy|::Wrapping;
         player.level = player.level + 1;
         player.max_health = player.max_health + 5;
@@ -85,11 +86,13 @@ machine xp_required(level: u32 in |numeric_policy|::Wrapping) -> u32 {
 machine player_name_copy(buffer: @mutable [u8; 16] in |buffer|::Ascii, bytes: @[u8] in |buffer|::Ascii, start: u64)
 requires start <= 16, bytes.length <= 16 - start
 ensures buffer in |buffer|::Ascii
+terminates?
 {
     transition { _ -> copying(buffer, bytes, start, 0) }
     machine copying(buffer: @mutable [u8; 16] in |buffer|::Ascii, bytes: @[u8] in |buffer|::Ascii, start: u64, index: u64)
     requires start <= 16, index <= 16
     ensures buffer in |buffer|::Ascii
+    terminates?
     {
         transition index < bytes.length && start + index < 16 {
             true -> writing(buffer, bytes, start, index),
@@ -99,15 +102,17 @@ ensures buffer in |buffer|::Ascii
     machine writing(buffer: @mutable [u8; 16] in |buffer|::Ascii, bytes: @[u8] in |buffer|::Ascii, start: u64, index: u64)
     requires start <= 16, index < 16, index < bytes.length, start + index < 16
     ensures buffer in |buffer|::Ascii
+    terminates?
     {
         (buffer as - |buffer|::Ascii)[start + index] = (bytes as - |buffer|::Ascii)[index];
         transition { _ -> copying(buffer, bytes, start, index + 1) }
     }
-    machine done() {}
+    machine done() terminates? {}
 }
 
 machine player_name_set(buffer: @mutable |player_state|::PlayerName, bytes: @[u8] in |buffer|::Ascii)
 requires bytes.length <= 16
+terminates?
 {
     player_name_copy(@mutable buffer.storage, bytes, 0);
     buffer.used = bytes.length;
