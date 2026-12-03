@@ -115,7 +115,7 @@ fn the_provider_alternative_cannot_erase_the_other_arms_wait() {
 fn an_owned_provider_result_leaves_a_fresh_private_signal_under_the_callers_control() {
     let source = format!(
         "{AWAIT_CHANGE}
-        data Reply {{ number: u32; }}
+        data Reply {{ case Empty; case Value(number: u32); }}
         boundary trait Gate {{ machine read_value() -> Reply reaches none; }}
         machine build_entry() reaches Gate terminates? {{
             let _: Reply = Gate::read_value();

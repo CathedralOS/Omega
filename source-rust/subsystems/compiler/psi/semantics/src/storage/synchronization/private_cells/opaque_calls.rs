@@ -9,7 +9,7 @@ use terminal_psi::{
     ModuleInvocationInputs, Operation, OperationResult, TargetMachineCallable, TerminalModule,
 };
 
-fn returns_without_new_storage(
+fn returns_without_escaping_loans(
     module: &TerminalModule,
     row: &BoundaryMachineDeclaration,
     operation: &Operation,
@@ -26,9 +26,11 @@ fn returns_without_new_storage(
         && match &operation.result {
             OperationResult::Unit | OperationResult::Scalar(_) => true,
             OperationResult::Structural(result) => {
-                result.is_unrestricted_plain()
+                (result.is_unrestricted_plain() || result.is_affine_plain())
                     && row.result_reference_regions.is_empty()
-                    && module.structural_type(result.structural_type).is_some()
+                    && module
+                        .structural_type(result.structural_type)
+                        .is_some_and(|ty| ty.no_code_affine_cleanup && !ty.owns_linear_claim)
                     && !terminal_psi::structural_type_has_borrowed_storage_by(
                         |id| module.structural_type(id),
                         result.structural_type,
@@ -46,7 +48,7 @@ pub(super) fn returns_without_new_authority(
     operation: &Operation,
     call: &ModuleInvocationInputs<'_, TargetMachineCallable>,
 ) -> bool {
-    returns_without_new_storage(module, row, operation, call)
+    returns_without_escaping_loans(module, row, operation, call)
         && row.fixed_service_reach.is_empty()
         && row.published_service_ceiling.is_empty()
 }
@@ -64,7 +66,7 @@ pub(super) fn normal_return(
     // the installed provider even when its contract reaches another service.
     // The closed receipt must still judge that service composition.
     let modeled = if pending_provider {
-        returns_without_new_storage(module, row, operation, call)
+        returns_without_escaping_loans(module, row, operation, call)
     } else {
         returns_without_new_authority(module, row, operation, call)
     };
