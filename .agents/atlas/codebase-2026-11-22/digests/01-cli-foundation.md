@@ -14,7 +14,7 @@ This area is the `omega` program and the leaf crates every other area builds on.
 
 **`compiler` (`source-rust/subsystems/compiler`, 5 files, 795 lines).** In: `CompileRequest` (`compiler.rs:111`: `Psi`, `Runtime`, `Native`) over `Program` (`:135`: `Source`, `CheckedSource`, `Psi`). Out: `CompileOutput { artifact, validations }` (`:168`). Work in `compile` (`:175`) and `Program::prepare` (`:248`), which calls `source_to_psi::compile_for_target`, `authorize_current_compilation` (`:103`) and `native_compiler::prepare_source_program`. `request_outcome.rs` maps diagnostics to `Complete`/`Reject`/`Incomplete`/`InternalFailure` and halt values 0..3 (`of_refusal` `:17`, `halt_value` `:42`). `runtime_consent.rs` compares the permissions a native program needs with those the lock accepted (`compare` `:29`).
 
-**`record-storage` and `record-storage-derive` (1,625 + 168 lines).** In: any `T: Record`; out: bounded bytes and back. `#[derive(Record)]` (`derive/derive.rs:32`) writes fields in declaration order and enum variants as a positional `u32` tag (`:138`, `:143`). `RecordReader` (`lib.rs:384`) charges `RecordLimits` (defaults 64 MiB bytes, 512 MiB allocation, 4 Mi elements, depth 128, `:146-155`) before allocating (`:432`, `:440-455`).
+**`record-storage` and `record-storage-derive` (1,625 + 168 lines).** In: any `T: Record`; out: bounded bytes and back. `#[derive(Record)]` (`derive/src/lib.rs:32`) writes fields in declaration order and enum variants as a positional `u32` tag (`:138`, `:143`). `RecordReader` (`lib.rs:384`) charges `RecordLimits` (defaults 64 MiB bytes, 512 MiB allocation, 4 Mi elements, depth 128, `:146-155`) before allocating (`:432`, `:440-455`).
 
 **`wire` (585 lines).** Bounded `Cursor` (`cursor.rs:17`), domain-tagged SHA-256 `DomainDigestEncoder` (`digest_encoder.rs:11`), `Fnv1a` (`fnv1a.rs:4`) and the macros `tagged_vocabulary!`, `tag_from_all!`, `record_views!`. No compiler vocabulary (`lib.rs:1-4`).
 
@@ -81,7 +81,7 @@ Counts are places cited by the records (and by this digest where it adds one), p
 **Keyed on position** (table order, ordinals, tags).
 - `language-core` (3): `BuiltinFunction` ordinal is its position in `ALL`, recorded in package review evidence, append-only (`builtin_function.rs:222-225`); `SealedIntrinsicCatalog::match_declaration` returns the first matching row, so an exact row must precede a `MemberOf` row (`sealed_intrinsics.rs:602-619`, e.g. `:272` before `:314`); `CoreVocabularyCatalog::match_declaration` first match (`core_vocabulary.rs:724-766`).
 - `semantic-vocabulary` (3): `ProductTarget::code()` is its position in `ALL`, pinned 0..8 (`source_selections.rs:39-57`); `InvocationSite::from_tagged_identity` tags 0..2 (`identity.rs:54-61`); `SegmentTag::from_byte` (`structural_path_encoding.rs:20`).
-- `record-storage-derive` (1): enum variants written by position, so reordering changes bytes (`derive/derive.rs:138`, `:143`; consequence inferred).
+- `record-storage-derive` (1): enum variants written by position, so reordering changes bytes (`derive/src/lib.rs:138`, `:143`; consequence inferred).
 - `symbols` (1): `roster_ordinal` hand tag table that skips 8 (`builtin.rs:107-141`).
 - `optimization-selections` (1): wire tags 1..54, decode refuses out-of-order tags (`lib.rs:533-571`).
 - `wire` (1): `tag_from_all!` scans `ALL` (`tagged_vocabulary.rs:56-60`).
@@ -118,11 +118,11 @@ CLI (`omega`):
 
 Storage and encoding:
 - Four copy-on-write forkable tables: `PagedArenaSet` (`paged.rs:186`, `share_pages` `:250`), `RetainedArena` (`retained.rs:50`), `RootedArena` (`rooted.rs:60`), `RetainedRows` (`retained_rows.rs:14`); `RetainedRows::retain` overlaps `RootedArena::project` (`rooted.rs:494`); `append_epoch` is defined at `arena.rs:848`, `retained.rs:182`, `rooted.rs:265` (unit_001 B2, unit_002).
-- Two bounded byte readers: `RecordReader` (`record-storage/record_storage.rs:384`) and `wire::Cursor` (`cursor.rs:17`) (unit_002).
+- Two bounded byte readers: `RecordReader` (`record-storage/src/lib.rs:384`) and `wire::Cursor` (`cursor.rs:17`) (unit_002).
 - Two stage-then-install writers that share no code: `file_publication` (rename, `file_publication.rs:98-101`) and `record_file::stage` (rename or hard link) (unit_002).
 - `DomainDigestEncoder` and `build/providers/plans/digest_encoder.rs`: suspected duplicate, not read (unit_002).
 - Two parse paths in `bignum`: `DecimalChunks` (`lib.rs:1260`) and `from_str_radix` (`:402`) (unit_002).
-- Allocation-budget test style repeated in `rooted.rs:1335-1365`, `record-storage/record_storage.rs:759-855`, `paged.rs:2996-3035` (gap record).
+- Allocation-budget test style repeated in `rooted.rs:1335-1365`, `record-storage/src/lib.rs:759-855`, `paged.rs:2996-3035` (gap record).
 
 Processes:
 - `ToolCommandChild` (`process_child.rs:65`) reuses `BoundedProcessChild` without limits; Windows `WindowsJobLimits::from_limits` (`windows/limits.rs:20`) re-derives job limits from `BoundedProcessLimits` (unit_002).
@@ -130,7 +130,7 @@ Processes:
 
 Vocabularies:
 - Declaration custody judged twice with different arm order. `require_declaration_selection` (`declaration-scope/custody.rs:14-49`) tests `UnownedUser` (`:18-20`) before `Toolchain` (`:28`), so `(UnownedUser, Toolchain)` is refused. `declaration_authority_request` (`semantic-records/src/lib.rs:865-887`) tests `Toolchain` (`:877-879`) before `UnownedUser` (`:883`), so the same pair returns `Ok(None)`. Each record flagged its own function (unit_005 C4, unit_006 SR lib.rs); neither compared them. Found in section 10.
-- Integer helpers: `BuiltinTypeAtom::fixed_integer` (`builtin.rs:144`) and `PrimitiveType::fixed_integer` (`primitive.rs:44`); `PrimitiveType::integer_bounds` (`:69`), `LandedIntegerType::bounds` (`numeric-literals/numeric_literals.rs:48`) and `FixedInteger::bounds_i128`; `is_builtin_type_spelling` is wrapped again at `source_symbols/builtin.rs:5` and accepts more than `FixedInteger::from_decimal_spelling` (`integer_carrier.rs:79-95`) (unit_005 C3).
+- Integer helpers: `BuiltinTypeAtom::fixed_integer` (`builtin.rs:144`) and `PrimitiveType::fixed_integer` (`primitive.rs:44`); `PrimitiveType::integer_bounds` (`:69`), `LandedIntegerType::bounds` (`numeric-literals/src/lib.rs:48`) and `FixedInteger::bounds_i128`; `is_builtin_type_spelling` is wrapped again at `source_symbols/builtin.rs:5` and accepts more than `FixedInteger::from_decimal_spelling` (`integer_carrier.rs:79-95`) (unit_005 C3).
 - `asm#` names listed in both `BuiltinFunction::ALL` (`builtin_function.rs:227-350`) and `inline_assembly.rs`; `AsmControlRegister` and `AsmSystemRegister::Control` repeat name/mnemonic methods (`:723-792`, `:887-987`); `asm_intrinsic_mnemonic` (`:1381`) duplicates `from_intrinsic_name` (`:150-170`) (unit_005 C11).
 - `core_vocabulary.rs` and `sealed_intrinsics.rs` share one row structure (`SealedDeclaration`, `BundledFile`) (unit_005 C9, C13).
 - Four float-operation rosters: `FLOAT_SEMANTIC_OPERATIONS` (41), `CANONICAL_FLOAT_DECLARATIONS` (104), `intrinsics::FloatBuiltin::ALL` (29), and the float entries of `BuiltinFunction::ALL`; two `FloatFormat` types (`float_semantics.rs:29`, `intrinsics.rs:159`) (unit_005 F1).
@@ -147,7 +147,7 @@ Vocabularies:
 Compiler and identity:
 - `Program::prepare` for `Source` re-enters itself as `CheckedSource` (`compiler.rs:262-273`) (unit_005 B).
 - `compiler-identity/build.rs` and `package-compilation/build.rs` both record library identity: suspected, other side not read (unit_005 C2).
-- `ExecutionBudget` claims to be the single owner of workers (`worker-budget/worker_budget.rs:8`); 42 other thread-creation hits in 17 files, production ones not read (unit_006 WB).
+- `ExecutionBudget` claims to be the single owner of workers (`worker-budget/src/lib.rs:8`); 42 other thread-creation hits in 17 files, production ones not read (unit_006 WB).
 
 ## 4. Fixed lists of shapes
 
@@ -168,7 +168,7 @@ Compiler:
 
 Foundation:
 - `ExceededProvision` round-trips only the seven coverage forms; any other resource refuses on read (`diagnostics/src/provision.rs:10-18`, `:56-88`).
-- `record-storage`: tuples up to arity 8 (`values.rs:322-329`); the derive refuses `union` (`derive/derive.rs:151-155`).
+- `record-storage`: tuples up to arity 8 (`values.rs:322-329`); the derive refuses `union` (`derive/src/lib.rs:151-155`).
 - `arena`: one contiguous child span per `HierarchyArena` parent (`arena.rs:1773-1776`); `relocate_fresh_generation` refuses an arena ever freed or rewritten (`:881-883`); `relocate_single_page` needs one page (`paged.rs:240`); `GenerationalPagedArena::new` needs `max_capacity >= 16` (`:1377-1380`); `RootRows::as_array::<N>` is `None` for any other length (`rooted.rs:669`).
 - `bounded-process`: `private_root` is Linux only (`private_root.rs:27-35`); streams must be null or piped (`preparation.rs:209-221`).
 - `platform-custody`: macOS ACL only, elsewhere `Unsupported` (`lib.rs:199-214`).
@@ -254,8 +254,8 @@ Vocabularies:
 - `encode_canonical_structural_path_segment` writes only four segment kinds (`structural_path_encoding.rs:36`); what happens to the others is not traced.
 - `scratch_register` returns `None` for indexes 14..21 (`inline_assembly.rs:498-512`).
 - `OwnedIndex` writes nothing and decodes empty (`owned_index.rs:147-159`); traced: rebuilt on demand.
-- `#[record(skip)]` fields are rebuilt from `Default` (`derive/derive.rs:89-91`), by design.
-- `FloatLiteral` and `IntegerLiteral` equality ignore landing (`numeric-literals/numeric_literals.rs:95-99`, `:347-371`).
+- `#[record(skip)]` fields are rebuilt from `Default` (`derive/src/lib.rs:89-91`), by design.
+- `FloatLiteral` and `IntegerLiteral` equality ignore landing (`numeric-literals/src/lib.rs:95-99`, `:347-371`).
 - `IdTable::from_rows_with_gaps` fills gaps with `T::default()` within `maximum_span` (`id_table.rs:81-111`), by design.
 - `application/build.rs` declares `OMEGA_RELEASE_LIBRARY_SHA256` for `rerun-if-env-changed` and never reads it (`build.rs:5-7`).
 - `--timings` prints only a "validator rows" count (`commands/compile.rs`, unit_001 A10).
@@ -272,7 +272,7 @@ Vocabularies:
 - `CompletedProduct` (area 06 file, CLI consumer): `checked`, `build_artifacts`, `save_published_psi` have 0 external callers; `save_shared_psi` has 1, `commands/compile.rs:284` (unit_005 said 0; corrected in section 10).
 - `ProcessExitObservation` is `pub` inside a binary crate: 32 mentions in 2 files (unit_001).
 - `bignum::float_bits`: unit_002 thought it might not be compiled; it is declared at `lib.rs:1708` and used by `numerics/src/intrinsics.rs:174-185` (gap record and section 10).
-- Grep counts the records give for widely used items: `HandleKeyMap|BuildIndexHasher|IndexHasher` 75 in 24 files; `IdSet` 44 mentions in 9 files outside; `IdTableBuildError|NonDenseIdentities|identity_at(` 70 in 12; `NormalizedIdentitySet` 4 files outside; `RetainedArena|RetainedRows|reclaim_empty_pages` 37 in 10 outside arena; `TemporaryDirectory|publish_exact_file_bytes|stage_exact_bytes|install_staged_files` 178 in 66 outside; diagnostics helpers 101 in 65; `Fnv1a` 82 in 30; `CompilerCheckSite` 20 in 6 (4 outside); `PhaseSnapshot` 2 impls; `CoreVocabularyCatalog` 37 in 5; `SealedIntrinsicCatalog` 30 in 5; `is_builtin_type_spelling` 7 production call sites; `require_declaration_selection` 1 production caller (`build/evaluation/authority/admission/admission.rs`); `PackageDeclarationScope::require_current` 2; `declaration_authority_request` 3 hits (definition plus 2 in `proof_scope.rs`); `canonical_float_operation_name|NumericTargetCapabilities` 15 in 6; `ClosedIntegerType|ClosedScalarType` 438 in 58; `float_integer_preconditions|float_integer_failure_condition` 12 in 7; `fixed_integer_type` 16 in 9; `map_sources_or_invalid|map_sources::` 10 in 6; ranking-view helpers 23 in 10; `ScalarRefinement::new|visit_value_ids_bounded` 21 in 7; `callback_nominal_report_fingerprint` 14 in 5; source-provenance digests 13 in 4 and 15 in 9; `SegmentTag|encode_canonical_structural_path_segment` 22 in 7; worker-budget items 42 in 18; `ExecutionBudget` production creation only at `application/src/main.rs:69` and `worker-budget/worker_budget.rs:88`; `CompilerRequestOutcome|runtime_consent::|component_assumptions` 65 in 16 (inflated by a name collision); `selected_provider_grants|ComponentSuppliers|ReviewedPackage|compiler::review_package` 32 in 15. `ProductTarget` call sites were not counted (the `.code()` pattern was too noisy).
+- Grep counts the records give for widely used items: `HandleKeyMap|BuildIndexHasher|IndexHasher` 75 in 24 files; `IdSet` 44 mentions in 9 files outside; `IdTableBuildError|NonDenseIdentities|identity_at(` 70 in 12; `NormalizedIdentitySet` 4 files outside; `RetainedArena|RetainedRows|reclaim_empty_pages` 37 in 10 outside arena; `TemporaryDirectory|publish_exact_file_bytes|stage_exact_bytes|install_staged_files` 178 in 66 outside; diagnostics helpers 101 in 65; `Fnv1a` 82 in 30; `CompilerCheckSite` 20 in 6 (4 outside); `PhaseSnapshot` 2 impls; `CoreVocabularyCatalog` 37 in 5; `SealedIntrinsicCatalog` 30 in 5; `is_builtin_type_spelling` 7 production call sites; `require_declaration_selection` 1 production caller (`build/evaluation/authority/admission/admission.rs`); `PackageDeclarationScope::require_current` 2; `declaration_authority_request` 3 hits (definition plus 2 in `proof_scope.rs`); `canonical_float_operation_name|NumericTargetCapabilities` 15 in 6; `ClosedIntegerType|ClosedScalarType` 438 in 58; `float_integer_preconditions|float_integer_failure_condition` 12 in 7; `fixed_integer_type` 16 in 9; `map_sources_or_invalid|map_sources::` 10 in 6; ranking-view helpers 23 in 10; `ScalarRefinement::new|visit_value_ids_bounded` 21 in 7; `callback_nominal_report_fingerprint` 14 in 5; source-provenance digests 13 in 4 and 15 in 9; `SegmentTag|encode_canonical_structural_path_segment` 22 in 7; worker-budget items 42 in 18; `ExecutionBudget` production creation only at `application/src/main.rs:69` and `worker-budget/src/lib.rs:88`; `CompilerRequestOutcome|runtime_consent::|component_assumptions` 65 in 16 (inflated by a name collision); `selected_provider_grants|ComponentSuppliers|ReviewedPackage|compiler::review_package` 32 in 15. `ProductTarget` call sites were not counted (the `.code()` pattern was too noisy).
 
 ## 8. Stated limits
 
@@ -282,7 +282,7 @@ CLI and exit status:
 - "`run` and `psi inspect` do not support `--offline`" (`arguments/compile.rs:35`); source rewrite "specified and not implemented" (`:39`, `arguments/mod.rs:77`); the survey driver refused standalone interpretation of batch cases (`arguments/run.rs:222`); `--entry-ram` bounded to 64 KiB (`:119-123`).
 - The surveyed comparison replayed stdin only on a `runtime-standard-input` refusal (`execution/mod.rs:43-56`); Psi reference runs received 10,000,000 work units (`:31`, `:89`).
 - `.psi` reads capped at 64 MiB (`saved_program/input.rs:4`, `commands/inspect.rs:12-14`).
-- Deep recursive traversals need a 256 MB stack (`main.rs:24`, `:28`; `worker-budget/worker_budget.rs:19-21`, tied to `PIPELINE-ARCHITECTURE-ENFORCEMENT`).
+- Deep recursive traversals need a 256 MB stack (`main.rs:24`, `:28`; `worker-budget/src/lib.rs:19-21`, tied to `PIPELINE-ARCHITECTURE-ENFORCEMENT`).
 - Accept-all repeats up to 4 rounds (`commands/packages.rs:21-24`, `:40`).
 - Windows observation limits 60 s, 4 MiB per stream, 8 MiB capture (`channel_windows.rs:196-224`); the Unix reader "retires even if an unproved descendant leaked descriptor `3`" (`channel_unix.rs:9-12`).
 - `--keep` writes only a compact identity line (`retained_artifacts.rs:3-5`); diagnostic grouping "only orders and counts" (`diagnostic_output.rs:67`); checks and portable publications stay independent of the build directory (`commands/compile.rs:102`).
@@ -291,7 +291,7 @@ Storage and encoding:
 - "Generation checks still cannot tell apart two arenas minted with the same generation" (`arena.rs:226-228`); index and count overflows panic (`:1619`).
 - "Retired slots are not reused" and "Issued spans always fit in one page" (`retained.rs:45`, `:47`); 128 associations per page (`rooted.rs:17`).
 - Read callbacks must not mutate an `OwnedIndex` (`owned_index.rs:18-19`).
-- Decoding gives structural candidates only; consumers must bind producer and input digests (`record-storage/record_storage.rs:17-22`).
+- Decoding gives structural candidates only; consumers must bind producer and input digests (`record-storage/src/lib.rs:17-22`).
 
 Processes and files:
 - `bounded-process` makes no filesystem, executable, credential or network sandbox claim (`lib.rs:1-34`); `private_root` never falls back to the host filesystem (`private_root.rs:19-20`); a mid-exit macOS primary is retried until the cleanup deadline (`bounded_process.rs:13-24`); Windows resource usage covers the primary process only (`resource_usage.rs:105`).
@@ -319,7 +319,7 @@ Vocabularies:
 - **`save_shared_psi` callers.** unit_005 A2 reports 0 external callers. unit_001 A10 cites `CompletedProduct::save_shared_psi` at `commands/compile.rs:284`. unit_001 is right; unit_005's grep pattern `\.save_shared_psi` misses a `Type::` path call (section 10).
 - **`Toolchain` custody.** unit_005 C4 (`custody.rs:28`) and unit_006 (`lib.rs:877-879`) each report a Toolchain arm that accepts; they do not agree on `(UnownedUser, Toolchain)`, and neither noticed the other. The code refuses that pair in `custody.rs` and returns `Ok(None)` in `lib.rs` (section 10).
 - **Default rows for stale handles.** unit_001 B2 records the arena rule: only handle zero returns the default, any other unresolved handle panics (`arena.rs:216-228`). unit_002 reports that `GenerationalPagedArena::get` returns the default for any stale handle (`paged.rs:1489-1515`). This is a difference in the code, not between readers; that type has no external user.
-- **Open questions one record answers for another.** unit_005 asked whether `ExactFloat::from_decimal_str("inf")` succeeds; unit_002 read `bignum/bignum.rs:833-835` that accepts it (confirmed in section 10). unit_002 asked which `bounded_process` name `channel_windows.rs` uses; it calls `capture_bounded_child` (`channel_windows.rs:220`), consistent with unit_001 A18.
+- **Open questions one record answers for another.** unit_005 asked whether `ExactFloat::from_decimal_str("inf")` succeeds; unit_002 read `bignum/src/lib.rs:833-835` that accepts it (confirmed in section 10). unit_002 asked which `bounded_process` name `channel_windows.rs` uses; it calls `capture_bounded_child` (`channel_windows.rs:220`), consistent with unit_001 A18.
 - **Crate map line numbers.** The crate map puts the private modules at `main.rs:34-39` and the allocator at `:41`; they are at `:36-41` and `:46-47`, as unit_001 says. The crate map's `Program::prepare (:239 onward)` points at `fn application`; `prepare` starts at `compiler.rs:248`, as unit_005 says.
 - **Crate map exit-code note.** The crate map calls the package exit code 3 "a possible overlap, not a proven contradiction"; unit_001 states only that the header does not mention it. They agree.
 - **Test counts.** The crate map's 336 `#[test]` in `omega` equals unit_001's 305 in `tests/` plus 31 in `src`.
@@ -334,7 +334,7 @@ Each claim was opened in the checkout at `4f3c255d`.
 3. unit_002: `GenerationalPagedArena` has no user outside the arena crate. `git grep -l` over `source-rust` and `tools` lists only `foundation/arena/src/lib.rs` and `paged.rs`. **Matched.**
 4. unit_002: `run_in_private_root` has no active caller. Hits are `bounded-process/src/lib.rs:43`, `private_root.rs:28`, `:38`, and `_recycling/.../test_execution.rs:24`, `:265`. **Matched.**
 5. unit_001 B6: `RevisionIndex` has 0 users. Only its definition at `owned_index.rs:29` in `source-rust`; two archive hits. **Matched.**
-6. unit_002: `float_bits` may not be wired into `bignum`. `bignum/bignum.rs:1708` is `pub mod float_bits;`, and `numerics/src/intrinsics.rs:174`, `:184-185` call `bignum::float_bits::binary32_from_bits` / `binary32_to_bits`. **Wrong.** Corrected in sections 1, 7 and 9.
+6. unit_002: `float_bits` may not be wired into `bignum`. `bignum/src/lib.rs:1708` is `pub mod float_bits;`, and `numerics/src/intrinsics.rs:174`, `:184-185` call `bignum::float_bits::binary32_from_bits` / `binary32_to_bits`. **Wrong.** Corrected in sections 1, 7 and 9.
 7. unit_002: `OwnedInterner` and `OwnedTextInterner` equality is always true. `paged.rs:1729-1733` and `:2036-2040` are `fn eq(&self, _: &Self) -> bool { true }`. **Matched.**
 8. unit_005 C3 (open fail-open): `is_builtin_type_spelling` accepts `u` and `i`. `builtin.rs:50-52` strips one `i`/`u` and tests `digits.bytes().all(is_ascii_digit)`, which is true for an empty remainder and for `0`, `08` or any length. **Matched.**
 9. unit_005 C4 (open fail-open): `require_declaration_selection` accepts any pair with a `Toolchain` side. `custody.rs:28` is `(Toolchain, _) | (_, Toolchain) => Ok(())`, but the `Missing` (`:15`), `UnownedUser` (`:18`) and `ToolchainContract`/`Package` (`:23-24`) arms come first. So `Toolchain` with `Package` is accepted both ways and `(UnownedUser, Toolchain)` is refused. **Matched** for the claim made; the record did not note the earlier `UnownedUser` arm.
@@ -343,7 +343,7 @@ Each claim was opened in the checkout at `4f3c255d`.
 12. unit_001 A15: `compile_failure_status` maps an internal compiler failure to 200. `commands/run.rs:363-374` returns 202 only for `Incomplete`, `_ => 200`. **Matched.**
 13. unit_005 C3: `PrimitiveType::is_signed_integer` is true for `Bool`, `F32`, `F64`. `primitive.rs:89-95` has `Self::Bool | Self::F32 | Self::F64 => true`. **Matched.** 6 call sites by `git grep` (callers not read).
 14. unit_001 B2 (inferred): Arena-backed `HierarchyArena::new` has no non-test caller. `HierarchyArena::new()` appears only in `arena.rs:3005-3108` (tests); production names `SymbolHierarchy` with `SymbolRows` storage (`source_symbols/storage.rs:154`; its `HierarchyArena` uses at `:275-305` are under `#[cfg(test)]` from `:156`). **Matched.**
-15. unit_005 E (open fail-open): `FloatLiteral::value_f64` returns `0.0` for a failed read, open for `inf`. `numeric-literals/numeric_literals.rs:154-166` has `.unwrap_or(0.0)`; `FloatSemantics::from_decimal` (`float_semantics.rs:233-238`) calls `ExactFloat::from_decimal_str`, which accepts `inf`, `+inf`, `infinity`, `-inf`, `-infinity` and `NaN` spellings (`bignum/bignum.rs:831-837`). The fallback exists, but `from_f64` texts for infinities and NaN do not reach it. **Partly right.** Corrected in section 5.
+15. unit_005 E (open fail-open): `FloatLiteral::value_f64` returns `0.0` for a failed read, open for `inf`. `numeric-literals/src/lib.rs:154-166` has `.unwrap_or(0.0)`; `FloatSemantics::from_decimal` (`float_semantics.rs:233-238`) calls `ExactFloat::from_decimal_str`, which accepts `inf`, `+inf`, `infinity`, `-inf`, `-infinity` and `NaN` spellings (`bignum/src/lib.rs:831-837`). The fallback exists, but `from_f64` texts for infinities and NaN do not reach it. **Partly right.** Corrected in section 5.
 16. unit_002 (unsure) and unit_001 A18: Windows observation runs through `bounded_process`. `channel_windows.rs:196-224` builds `BoundedCaptureLimits`, `BoundedProcessPrepared`, `BoundedProcessChild::spawn` and calls `capture_bounded_child` at `:220`. **Matched.**
 17. unit_001 B2: `Arena::get` returns the default only for handle zero and panics otherwise. `arena.rs:1182-1188`: `None if !handle.is_valid() => &self.dummy`, `None => refuse_unresolved(...)`. **Matched.**
 18. unit_001 B2: `HandleSpan::handle_at` has no bound check. `arena.rs:299-305` builds `start + offset` with only an overflow `expect`. **Matched.**

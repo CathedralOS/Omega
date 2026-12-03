@@ -133,7 +133,7 @@ Places that accept a fixed list of program shapes and refuse the rest.
 - **Reflection.** Primitive kinds Bool, Integer, Address, F32, F64 (`P/types/reflection/runtime_image.rs:50-57`); image version 2 (`:369-371`).
 - **Scalar predicates.** `LayoutPredicate::proposition` accepts eight proposition kinds and three term kinds (`P/scalars/scalar_conditions.rs:393-476`).
 - **Closed reach.** Provenance Established or Joined only; conditional carry claim must be Established (`CE/reach.rs:419`, `:427`); result reference-source origins two kinds (`CE/results.rs:47-55`).
-- **Optimizations.** Nine names, tags 1..9 (`A/optimization-selections/optimization_selections.rs:38-49`).
+- **Optimizations.** Nine names, tags 1..9 (`A/optimization-selections/src/lib.rs:38-49`).
 - **Retired tags and markers.** Suspension `CallTarget` 1, 2, 5; storage 2, 3, 4; `ScalarConditionSubject` 1, 2, 4 (`W/module_wire.rs:727-740`, `:2980-2991`); borrowed-cleanup tags 3 and 5 (`W/structural_wire.rs:312-313`); older format markers 164, 167, 183, 246, 253, 256, 257, 275, 276 refused in tests (gap record).
 
 ## 5. Accepts when it does not know

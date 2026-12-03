@@ -3,7 +3,7 @@
 Unit file: `units/gap_001.tsv`. Areas: `01-cli-foundation`, `06-source-driver-build`.
 Every range in this unit lies inside a `#[cfg(test)]` module or a test-only file. No range contains
 production code. The `#[cfg(test)] mod tests` openings are at `arena/src/paged.rs:2177`,
-`arena/src/rooted.rs:854`, `bignum/bignum.rs:1292`, `record-storage/record_storage.rs:629` (grepped), so each
+`arena/src/rooted.rs:854`, `bignum/src/lib.rs:1292`, `record-storage/src/lib.rs:629` (grepped), so each
 range below is the tail of that module. Items 4 to 9 are answered once at the end for the whole unit
 where they are the same for every file ("none seen" or "tests only").
 
@@ -72,12 +72,12 @@ where they are the same for every file ("none seen" or "tests only").
    1208-1212).
 5. Cases by shape: constants `ASSOCIATIONS_PER_PAGE` (1238), 65-slot capacity (1132, 1284), 300/400 rows.
 6. Same job elsewhere: allocation-charging tests here (1229-1286, 1335-1365) repeat the same budget
-   assertion style as `record-storage/record_storage.rs:759-855` and `paged.rs:2996-3035`.
+   assertion style as `record-storage/src/lib.rs:759-855` and `paged.rs:2996-3035`.
 7. Unused code: not applicable.
 8. Stated limits: comment 1240-1241 "Rooted storage moves that free list, not copies it."
 9. Fail-open: none seen.
 
-## source-rust/foundation/bignum/bignum.rs 1295-1708 (tail of `mod tests`, then line 1708)
+## source-rust/foundation/bignum/src/lib.rs 1295-1708 (tail of `mod tests`, then line 1708)
 
 1. Purpose: tests for `BigInt`, `BigRational` and `ExactFloat`. The last line, `pub mod float_bits;`
    (1708), is production: it declares a public module after the test module.
@@ -101,7 +101,7 @@ where they are the same for every file ("none seen" or "tests only").
 8. Stated limits: none.
 9. Fail-open: none seen.
 
-## source-rust/foundation/record-storage/record_storage.rs 701-1034 (tail of `mod tests`)
+## source-rust/foundation/record-storage/src/lib.rs 701-1034 (tail of `mod tests`)
 
 1. Purpose: tests of the `Record` encode/decode codec with limits.
 2. Shape (read): `Shared { first: Arc<Payload>, second: Arc<Payload>, #[record(skip)] derived }` 702; tests:
@@ -243,7 +243,7 @@ Group: Windows Job Object tests (same kind of thing, four files). All read in fu
 
 ## Items 7 and 9 across the unit
 
-Item 7: no `pub` item is defined in the ranges read, except `pub mod float_bits;` (`bignum/bignum.rs:1708`);
+Item 7: no `pub` item is defined in the ranges read, except `pub mod float_bits;` (`bignum/src/lib.rs:1708`);
 that module is outside this unit and its callers were not counted. No "single/canonical" comment appears in
 these ranges.
 Item 9: no production fail-open found. Test-only tolerance: macOS `Cleanup` accepted in
@@ -255,7 +255,7 @@ Item 9: no production fail-open found. Test-only tolerance: macOS `Cleanup` acce
   accounting/tests/accounts.rs 1-243 (243), cached_usage.rs 1-150 (150). Total 3,181 lines. Skimmed: none.
   Not read: none. (Lines 1-1294 of bignum etc. belong to the first reader.)
 - **Five things a maintainer most needs to know:**
-  1. Everything in this unit is test code; the only production line is `pub mod float_bits;` at `bignum/bignum.rs:1708`.
+  1. Everything in this unit is test code; the only production line is `pub mod float_bits;` at `bignum/src/lib.rs:1708`.
   2. Windows Job tests re-run the test binary as a worker selected by environment variables; `job_limit_worker` is a silent no-op without them (`worker.rs:37-39`, `support.rs:46-56`).
   3. On macOS, two overflow tests also pass on a `Cleanup` error (`bounded_process_tests.rs:85-89, 108-109`).
   4. Arena tests pin that `GenerationalPagedArena::reclaim_empty_pages` returns 0 (`paged.rs:2875-2885`) and that handle zero resolves to a lazily built default (`paged.rs:2736-2762`).
