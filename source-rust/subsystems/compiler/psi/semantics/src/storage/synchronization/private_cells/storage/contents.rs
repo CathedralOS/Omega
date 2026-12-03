@@ -3,7 +3,7 @@
 
 mod indices;
 
-use super::conditions::{BranchConditions, Witness};
+use super::conditions::{ActiveConditions, BranchConditions, Witness, compatible};
 use super::{Assumption, CaseEffect, Location, Storage};
 use crate::synchronization::Scalar;
 use crate::synchronization::progress::ScalarFact;
@@ -61,12 +61,6 @@ impl Resident {
 type ScalarWitness = Witness<Resident>;
 
 impl ScalarWitness {
-    fn possible(prior: &[Assumption], path: &[Assumption]) -> bool {
-        !prior
-            .iter()
-            .any(|fact| path.contains(&fact.selected(false)))
-    }
-
     fn record(
         values: &mut Vec<Self>,
         value: Resident,
@@ -74,7 +68,7 @@ impl ScalarWitness {
         path: &[Assumption],
         other_path: BranchConditions,
     ) {
-        if !Self::possible(prior, path) {
+        if !compatible(prior, path) {
             return;
         }
         let mut when = prior.to_vec();
@@ -708,8 +702,8 @@ impl Stored {
     }
 
     /// A read on a selected branch can exclude values from its opposite arm.
-    pub(in super::super) fn under(mut self, path: &[Assumption]) -> Self {
-        if path.is_empty() {
+    pub(in super::super) fn under(mut self, path: &ActiveConditions) -> Self {
+        if path.unrestricted() {
             return self;
         }
         match &mut self {
@@ -717,7 +711,7 @@ impl Stored {
                 pending_provider,
                 values,
             } => {
-                values.retain(|witness| ScalarWitness::possible(&witness.when, path));
+                values.retain(|witness| path.permits(&witness.when));
                 if values.is_empty() && !*pending_provider {
                     return Self::Unknown;
                 }
@@ -733,8 +727,8 @@ impl Stored {
         self
     }
 
-    /// Taking a boolean edge establishes only guards shared by every value
-    /// that could select it. A symbolic boolean can select either edge.
+    /// Keep every explanation that can select this edge. A symbolic boolean
+    /// can select either edge, and a pending provider can still supply either.
     pub(in super::super) fn assume_boolean(&self, answer: bool, memory: &mut Storage) {
         let Self::Alternatives {
             pending_provider: false,
@@ -743,17 +737,13 @@ impl Stored {
         else {
             return;
         };
-        let mut possible = values.iter().filter(|word| {
+        let possible = values.iter().filter(|word| {
             !matches!(word.value.scalar(ScalarType::Boolean).and_then(ScalarFact::literal),
                 Some(Scalar::Boolean(value)) if value != answer)
         });
-        if let Some(first) = possible.next() {
-            for &guard in &first.when {
-                if possible.clone().all(|word| word.when.contains(&guard)) {
-                    memory.assume(guard);
-                }
-            }
-        }
+        memory
+            .conditions
+            .select(possible.map(|word| word.when.as_slice()));
     }
 
     /// A scalar read copies every possible word and detaches it from later writes.

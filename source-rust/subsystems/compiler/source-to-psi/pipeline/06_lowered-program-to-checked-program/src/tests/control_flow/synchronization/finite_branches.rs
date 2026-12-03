@@ -435,3 +435,28 @@ fn a_selected_atomic_swap_returns_the_word_from_the_written_cell() {
     let blocked = safe.replace("match prior==1", "match prior==2");
     expect_unproved_progress_at(&blocked, "await_clear");
 }
+
+#[test]
+fn two_excluded_words_identify_the_third_cleared_flag() {
+    let safe = format!(
+        "{CELL}
+        machine await_tag(cell:@Cell, tag:u32) terminates? {{
+            transition cell.word.load(Receive)==tag {{ true -> await_tag(cell,tag), false -> done() }}
+            machine done() {{}}
+        }}
+        machine build_entry(input:u32) terminates? {{
+            let mutable a:Cell; let mutable b:Cell; let mutable c:Cell;
+            a.word.store(3,Publish); b.word.store(5,Publish); c.word.store(9,Publish);
+            let selected:@Cell=match input<2 {{true -> match input==0 {{true -> @a,false -> @b}}, false -> @c}};
+            let old:u32=selected.word.swap(7,ReceivePublish);
+            match old==3 {{ true -> await_tag(@a,3),false -> match old==5 {{
+                true -> await_tag(@b,5),false -> await_tag(@c,9)
+            }}}};
+        }}"
+    );
+    for input in [0, 1, 2] {
+        super::execute_with_input(&safe, input);
+    }
+    let crossed = safe.replace("false -> await_tag(@c,9)", "false -> await_tag(@b,5)");
+    expect_unproved_progress_at(&crossed, "await_tag");
+}

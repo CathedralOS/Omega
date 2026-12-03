@@ -114,7 +114,8 @@ fn apply_resolved(
             };
             let observation = classify_entries(memory, &location, ty, requirements, assess);
             require_progress(observation, scope)?;
-            let facts = Evidence::new(requirements, &memory.conditions);
+            let common = memory.conditions.common();
+            let facts = Evidence::new(requirements, &common);
             let updated = match trip(None, &facts) {
                 Some(Trip::Returns(Some(word))) if !stored.includes_pending_provider() => {
                     Stored::Scalar(ScalarFact::Literal(word))
@@ -221,7 +222,8 @@ fn classify_entries(
     requirements: &[Proposition],
     failure: impl Fn(Option<ScalarFact>, &Evidence<'_>) -> Option<ProgressFailure>,
 ) -> Observation {
-    let evidence = Evidence::new(requirements, &memory.conditions);
+    let common = memory.conditions.common();
+    let evidence = Evidence::new(requirements, &common);
     let assess = |stored: &Stored| observation(stored, ty, &evidence, &failure);
     let result = assess(&memory.get(location));
     if result != Observation::Known(false)

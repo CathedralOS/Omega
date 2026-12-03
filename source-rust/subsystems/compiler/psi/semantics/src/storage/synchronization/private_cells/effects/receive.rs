@@ -20,7 +20,8 @@ impl NormalEffects {
         scope: ProgressScope,
     ) -> Option<Result<Option<ScalarFact>, ProgressFailure>> {
         let scalar = |index| bindings.fact(&argument(index)?).copied();
-        let entry = Evidence::new(requirements, &memory.conditions);
+        let common = memory.conditions.common();
+        let entry = Evidence::new(requirements, &common);
         let possible = |path: &NormalReturn| {
             let mut inputs = Vec::new();
             for condition in &path.when {
