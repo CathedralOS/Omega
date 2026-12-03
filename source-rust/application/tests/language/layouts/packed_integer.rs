@@ -1343,3 +1343,36 @@ public machine main() crashes? Trap {{
     );
     assert_silent_return_under_each_selection(&source);
 }
+
+#[test]
+fn signed_word_products_keep_the_low_half() {
+    let left: [i16; 8] = [i16::MIN, i16::MAX, i16::MIN, 30000, -30000, -1, 0, 513];
+    let right: [i16; 8] = [-1, i16::MAX, 2, 3, 3, -1, i16::MIN, -257];
+    let expected: [i16; 8] = std::array::from_fn(|i| left[i].wrapping_mul(right[i]));
+    let source = format!(
+        r#"
+use {{system}}/simd/i16x8.omg as words;
+use {{system}}/simd/simd.omg as simd;
+
+public machine main() crashes? Trap {{
+    let a: [i16; 8] = {left};
+    let b: [i16; 8] = {right};
+    let l: |simd|::Lanes<i16, 8> = |words|::load(@a);
+    let r: |simd|::Lanes<i16, 8> = |words|::load(@b);
+    let product: |simd|::Lanes<i16, 8> = |words|::wrapping_mul(@l, @r);
+    let mutable lanes: [i16; 8];
+    |words|::store(@mutable lanes, @product);
+{checks}    transition ok {{
+        true -> done(),
+        false -> wrong()
+    }}
+    machine done() {{}}
+    machine wrong() crashes Trap {{ crash Trap; }}
+}}
+"#,
+        left = i16_array(&left),
+        right = i16_array(&right),
+        checks = i16_checks("ok", "lanes", &expected),
+    );
+    assert_silent_return_under_each_selection(&source);
+}

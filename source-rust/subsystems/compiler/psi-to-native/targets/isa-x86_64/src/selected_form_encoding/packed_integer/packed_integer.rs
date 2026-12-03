@@ -381,6 +381,7 @@ fn spec(
     match kind {
         Kind::PackedAddI16x8
         | Kind::PackedSubI16x8
+        | Kind::PackedMulI16x8
         | Kind::PackedAddU8x16
         | Kind::PackedMinI16x8
         | Kind::PackedCmpGtI16x8
@@ -412,6 +413,13 @@ fn spec(
                 Kind::PackedSubI16x8 => (
                     Family::PackedSubI16x8,
                     Insn::SubWords {
+                        destination_xmm: 0,
+                        source_xmm: 1,
+                    },
+                ),
+                Kind::PackedMulI16x8 => (
+                    Family::PackedMulI16x8,
+                    Insn::MulLowWords {
                         destination_xmm: 0,
                         source_xmm: 1,
                     },
@@ -1319,6 +1327,7 @@ fn spec(
         }
         Kind::PackedAddI16x8Reg
         | Kind::PackedSubI16x8Reg
+        | Kind::PackedMulI16x8Reg
         | Kind::PackedAddU8x16Reg
         | Kind::PackedMinI16x8Reg
         | Kind::PackedCmpGtI16x8Reg
@@ -1342,6 +1351,7 @@ fn spec(
             let family = match kind {
                 Kind::PackedAddI16x8Reg => Family::PackedAddI16x8Reg,
                 Kind::PackedSubI16x8Reg => Family::PackedSubI16x8Reg,
+                Kind::PackedMulI16x8Reg => Family::PackedMulI16x8Reg,
                 Kind::PackedAddU8x16Reg => Family::PackedAddU8x16Reg,
                 Kind::PackedMinI16x8Reg => Family::PackedMinI16x8Reg,
                 Kind::PackedCmpGtI16x8Reg => Family::PackedCmpGtI16x8Reg,
@@ -1380,6 +1390,11 @@ fn spec(
                     right_xmm: r,
                 },
                 Kind::PackedSubI16x8Reg => Insn::Vpsubw {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedMulI16x8Reg => Insn::Vpmullw {
                     destination_xmm: d,
                     left_xmm: l,
                     right_xmm: r,
