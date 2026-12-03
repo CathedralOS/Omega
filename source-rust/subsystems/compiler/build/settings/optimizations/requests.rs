@@ -2,6 +2,7 @@
 //! Native programs carry the settled selections; they never interpret these requests.
 #![forbid(unsafe_code)]
 mod report_request;
+#[path = "rollback/rollback.rs"]
 mod rollback;
 use optimization_selections::{Optimization, OptimizationSelections};
 pub use report_request::OptimizationReportRequest;

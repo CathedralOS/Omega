@@ -11,6 +11,14 @@ from compiled import execute, stamp
 
 from independent.construct import encode
 
+
+def application_packet(source):
+    texts = source if isinstance(source, tuple) else (source,)
+    units = [(0, part.encode("utf-8")) for part in texts]
+    paths = ["main.omg", *(f"part{index}.omg" for index in range(1, len(units)))]
+    return encode([("app", 0)], [], units, 0, b"main", paths=paths)[0]
+
+
 def run_cases(description, programs, refusals):
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("constructor", type=Path)
@@ -22,11 +30,8 @@ def run_cases(description, programs, refusals):
     producer = args.constructor.resolve(strict=True)
     cases = [(name, source, 0, code) for name, source, code in programs]
     cases.extend((name, source, code, None) for name, source, code in refusals)
-    for name, text, expected_status, expected in cases:
-        texts = text if isinstance(text, tuple) else (text,)
-        units = [(0, part.encode("ascii")) for part in texts]
-        paths = ["main.omg", *(f"part{index}.omg" for index in range(1, len(units)))]
-        packet = encode([("app", 0)], [], units, 0, b"main", paths=paths)[0]
+    for name, source, expected_status, expected in cases:
+        packet = source if isinstance(source, bytes) else application_packet(source)
         (directory / (name + ".bin")).write_bytes(packet)
         result = subprocess.run([producer], input=packet, capture_output=True, timeout=args.seconds)
         observation = result.stdout

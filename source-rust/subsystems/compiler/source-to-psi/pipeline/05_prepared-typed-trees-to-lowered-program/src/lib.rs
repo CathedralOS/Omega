@@ -83,14 +83,17 @@ use typed_trees::source_state;
 mod body;
 mod callables;
 mod canonical;
+#[path = "compilation/compilation.rs"]
 mod compilation;
 mod components;
 mod declare;
 mod elaboration;
 mod identity_tables;
+#[path = "lower/lower.rs"]
 mod lower;
 mod mathematics;
 mod policy;
+#[path = "publication/publication.rs"]
 mod publication;
 mod qualifications;
 mod read;

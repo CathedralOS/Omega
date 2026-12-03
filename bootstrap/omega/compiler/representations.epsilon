@@ -324,6 +324,8 @@ data OmegaDomainSyntax {
 // Each boundary requirement belongs to exactly one trait. Its parameter,
 // predicate, type and clause handles use the ordinary signature arenas.
 data OmegaBoundaryTraitSyntax {
+    first_parent: i32;
+    parent_count: i32;
     name: OmegaRelativeSpan;
     boundary_keyword: OmegaRelativeSpan;
     first_requirement: i32;
@@ -336,6 +338,8 @@ data OmegaBoundaryTraitSyntax {
 // An ordinary trait never enters the boundary-service directory. Its signatures
 // share the parser's requirement arena and retain their source-owned range.
 data OmegaTraitSyntax {
+    first_parent: i32;
+    parent_count: i32;
     name: OmegaRelativeSpan;
     first_static_parameter: i32;
     static_parameter_count: i32;
@@ -352,6 +356,14 @@ data OmegaTraitSyntax {
 data OmegaTraitStaticParameterSyntax {
     name: OmegaRelativeSpan;
     type_reference: i32;
+}
+
+// A parent application belongs to its declaring trait. An exact file-qualified
+// name and each named argument retain their complete source spans.
+data OmegaTraitParentSyntax {
+    name: OmegaRelativeSpan;
+    first_argument: i32;
+    argument_count: i32;
 }
 
 // Inline provider members use ordinary machine syntax under the exact
@@ -587,10 +599,11 @@ data OmegaStatementKind {
     case MatchTest;
     case MatchOtherwise;
     case MatchEnd;
+    case Discard;
 }
 
 // Call, Assignment, Transition, and LocalData select their dedicated row with
-// item_index. Expression selects the shared expression arena directly.
+// item_index. Expression and Discard select the shared expression arena directly.
 // A payload-free CrashTrap records the crash keyword coordinate there.
 data OmegaStatementSyntax {
     kind: OmegaStatementKind;
@@ -756,6 +769,9 @@ data OmegaExpressionKind {
     case Borrow;
     case Projection;
     case ArrayLiteral;
+    // The checked packed instruction names its input places and exact mnemonic span.
+    case PackedByteEquality;
+    case PackedByteMovemask;
     case Match;
 }
 
@@ -939,10 +955,13 @@ data OmegaExpressionSyntax {
 }
 
 data OmegaMachineStateSyntax {
+    first_reach_clause: i32;
+    reach_clause_count: i32;
     // An explicit nested ceiling is independent of the enclosing machine.
     block_bound: i32;
     // 0 = omitted, 1 = crashes none, 2 = crashes Trap.
     crash_bound: i32;
+    may_diverge: i32;
     name_kind: OmegaMachineStateNameKind;
     name: OmegaRelativeSpan;
     first_parameter: i32;
@@ -1038,6 +1057,8 @@ data OmegaParseDiagnosticCode {
     case ExpectedStructLiteralFieldEnd;
     case ExpectedStateName;
     case ExpectedStateBody;
+    case ExpectedAssemblyInstruction;
+    case ExpectedAssemblyOperand;
     case ExpectedTransitionSubject;
     case ExpectedTransitionArm;
     case ExpectedTransitionArrow;
@@ -1073,6 +1094,8 @@ data OmegaParseDiagnosticCode {
     case RetiredModuleHeader;
     case ExpectedTraitName;
     case ExpectedTraitBody;
+    case ExpectedTraitParent;
+    case ExpectedParentArgument;
     case ExpectedTraitMemberOrEnd;
     case ExpectedTraitRequirementEnd;
     case ExpectedDomainCarrier;
@@ -1201,6 +1224,8 @@ data OmegaParser {
     ordinary_traits: [OmegaTraitSyntax; 4096];
     ordinary_trait_count: i32;
     // Each retained static parameter owns at least one type node.
+    trait_parents: [OmegaTraitParentSyntax; 16384];
+    trait_parent_count: i32;
     trait_static_parameters: [OmegaTraitStaticParameterSyntax; 16384];
     trait_static_parameter_count: i32;
     // Both trait kinds publish one distinct root, after the whole body closes.
@@ -1364,10 +1389,17 @@ data OmegaParser {
     case_first_payload_field: i32;
     machine_first_state: i32;
     machine_first_clause: i32;
+    machine_clause_end: i32;
+    state_first_reach_clause: i32;
+    assembly_name: OmegaRelativeSpan;
+    assembly_operation: OmegaExpressionKind;
+    assembly_first_operand: i32;
+    assembly_first_member: i32;
     state_first_parameter: i32;
     state_first_requirement: i32;
     state_block_bound: i32;
     state_crash_bound: i32;
+    state_may_diverge: i32;
     machine_parameter_has_more: i32;
     machine_path_member_count: i32;
     machine_is_public: i32;

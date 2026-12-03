@@ -5,6 +5,7 @@ pub mod builtins;
 mod execution_preparation;
 pub use execution_preparation::PreparedWorker;
 mod entry_call;
+#[path = "entry_settlement/entry_settlement.rs"]
 pub mod entry_settlement;
 mod native_execution_scope;
 

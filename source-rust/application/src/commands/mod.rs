@@ -2,7 +2,9 @@
 
 pub(crate) mod compile;
 pub(crate) mod inspect;
+#[path = "packages/packages.rs"]
 pub(crate) mod packages;
+#[path = "run/run.rs"]
 pub(crate) mod run;
 
 pub(crate) fn report_unused_imports(imports: &project_build::FileImportAdvisories) {

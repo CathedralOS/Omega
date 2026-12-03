@@ -197,9 +197,15 @@ pub(super) fn visit_declarations_with_sidecars(
     }
 
     for application in &program.applied_data_cleanup_selections {
-        if retained.declaration(application.declaration) {
-            visit_cleanup_selection(program, retained, &application.selection);
+        // Prepared cleanup rows are derived instantiations for a declaration
+        // whose authored `dropped by` selection is already visited on the
+        // declaration itself.
+        if !retained.derived_declaration_references()
+            || !retained.declaration(application.declaration)
+        {
+            continue;
         }
+        visit_cleanup_selection(program, retained, &application.selection);
     }
 
     for schema in program.wire_schemas() {
@@ -249,15 +255,17 @@ pub(super) fn visit_cleanup_selection(
     retained: &mut impl TypedReferences,
     selection: &crate::source_state::domain::CleanupSelection,
 ) {
-    if !retained.derived_declaration_references() {
-        return;
-    }
     let application = program.static_machine_application(selection.application);
     if let Some(occurrence) = selection.authorization {
         retained.authored_selection(occurrence);
     }
     visit_symbol(retained, application.registration_operation);
-    visit_type_reference(program, retained, selection.subject);
+    // `data` declarations synthesize `selection.subject` from their header and
+    // `domain` declarations already visit `target_type`, so only derived walks
+    // read the synthesized subject handle here.
+    if retained.derived_declaration_references() {
+        visit_type_reference(program, retained, selection.subject);
+    }
     for argument in program.static_machine_application_arguments(selection.application) {
         visit_static_argument(program, retained, argument);
     }

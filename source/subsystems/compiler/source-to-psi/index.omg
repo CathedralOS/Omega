@@ -9266,7 +9266,7 @@ public machine begin_stream_file_batch(
     src_len: u64,
     prog: @mutable |arena|::ProgramArena
 ) -> u64 terminates? {
-    |arena|::reset_program(prog);
+    |arena|::reset_program_keep_deps(prog);
     let path_valid: bool = path_len == 0 || |arena|::is_logical_filename(src, path_start, path_len);
     transition path_valid && src_start <= src.length && src_len <= src.length - src_start {
         true -> {

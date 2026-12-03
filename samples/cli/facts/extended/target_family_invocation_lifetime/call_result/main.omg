@@ -1,30 +1,30 @@
 // Every selected implementation retains a fresh invocation lifetime and the returned item reference independently of captured context storage.
 // Expected exit: 0.
-data Holder<'held> { reference: @'held u64; }
-machine pick<'call, Context>(context: Context, item: @'call u64) -> @'call u64 { item }
+data Holder<'held> [copy] { reference: @'held u64; }
+machine pick<'call, Context [copy]>(context: Context, item: @'call u64) -> @'call u64 { item }
 
-data ContextItemApply<Context> = machine<'fresh>(environment: Context, value: @'fresh u64) -> @'fresh u64;
+data ContextItemApply<Context [copy]> = machine<'fresh>(environment: Context, value: @'fresh u64) -> @'fresh u64 reaches none;
 boundary trait SelectedApply {
- machine apply<'item, Context, const Selected: ContextItemApply<Context>>(context: Context, item: @'item u64) -> @'item u64
- reaches none crashes none;
+ machine apply<'item, Context [copy], const Selected: ContextItemApply<Context>>(context: Context, item: @'item u64) -> @'item u64
+ reaches none;
 }
 LinuxArm64Apply satisfies SelectedApply {
- machine apply<'item, Context, const Selected: ContextItemApply<Context>>(context: Context, item: @'item u64) -> @'item u64
+ machine apply<'item, Context [copy], const Selected: ContextItemApply<Context>>(context: Context, item: @'item u64) -> @'item u64
 { Selected(context, item) }
 }
 
 LinuxX8664Apply satisfies SelectedApply {
- machine apply<'borrow, Environment, const Callback: ContextItemApply<Environment>>(environment: Environment, value: @'borrow u64) -> @'borrow u64
+ machine apply<'borrow, Environment [copy], const Callback: ContextItemApply<Environment>>(environment: Environment, value: @'borrow u64) -> @'borrow u64
 { Callback(environment, value) }
 }
 
 MacosArm64Apply satisfies SelectedApply {
- machine apply<'scope, Capture, const Operation: ContextItemApply<Capture>>(capture: Capture, input: @'scope u64) -> @'scope u64
+ machine apply<'scope, Capture [copy], const Operation: ContextItemApply<Capture>>(capture: Capture, input: @'scope u64) -> @'scope u64
 { Operation(capture, input) }
 }
 
 WindowsX8664Apply satisfies SelectedApply {
- machine apply<'storage, Captured, const Action: ContextItemApply<Captured>>(captured: Captured, input: @'storage u64) -> @'storage u64
+ machine apply<'storage, Captured [copy], const Action: ContextItemApply<Captured>>(captured: Captured, input: @'storage u64) -> @'storage u64
 { Action(captured, input) }
 }
 

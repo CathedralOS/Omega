@@ -15,7 +15,7 @@ Native code encodes structural domains, access plans and quotient declarations t
   stages. A producer hands over its module; an artifact read from outside
   is decoded once and kept. Views borrow that storage without decoding,
   failure or replay caches. The manifest is rebuilt from the sections.
-- [entry_receipt.rs](src/entry_receipt.rs) joins an exact source declaration
+- [entry_receipt.rs](src/entry_receipt/entry_receipt.rs) joins an exact source declaration
   to one canonical artifact.
 
 Sealing shows valid encoding and structure, not that a checker accepted the

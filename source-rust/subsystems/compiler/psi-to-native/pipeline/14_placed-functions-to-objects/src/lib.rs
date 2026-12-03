@@ -69,6 +69,7 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "body_object/body_object.rs"]
 mod body_object;
 mod bridge_object;
 mod fragment_container;
