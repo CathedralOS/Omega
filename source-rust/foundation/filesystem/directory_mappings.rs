@@ -167,7 +167,7 @@ impl<B> DirectoryMapping<B> {
 impl DirectoryMapping {
     /// Hand the matching-host filesystem adapter a retained parent and one leaf.
     /// The adapter must enforce this mapping's access and avoid following the leaf.
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(unix, windows))]
     pub fn bound_parent<'a>(&self, relative: &'a [u8]) -> io::Result<(std::fs::File, &'a str)> {
         self.backing.bound_parent(relative)
     }
