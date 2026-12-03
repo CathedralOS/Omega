@@ -42,6 +42,17 @@ pub(super) struct PreparedRow {
     pub(super) upper_bound: Vec<ServiceId>,
 }
 
+impl PreparedRow {
+    /// Installations of one generic method publish one method row.
+    pub(super) fn same_method_row(&self, other: &Self) -> bool {
+        self.canonical == other.canonical
+            && self.requirement == other.requirement
+            && self.realization == other.realization
+            && self.installation_bound == other.installation_bound
+            && self.upper_bound == other.upper_bound
+    }
+}
+
 impl PreparedProviders<'_> {
     fn finish(
         self,
