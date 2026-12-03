@@ -135,10 +135,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,696,524 bytes with SHA-256
-`da2a2f4d75b04d308072a6a3121f8875a9ae1d6249143ef90d7ff59c9ea45425`.
+The manifest materializes 1,698,303 bytes with SHA-256
+`8584f6222b0b600f6ef290a961422d39b3455469ba90bfa55d5fefff953d25f0`.
 The manifest itself is 9,874 bytes, SHA-256
-`b9e81221b6cfafe02e0d7101704c0ecea11bf067a8ce3f69540fe6294bd6fe2d`;
+`43765e51d1555215e5ef002cd786a0a3a500e506e8e38b3ed0be5bf9a9a37356`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -391,6 +391,13 @@ carrier determines whether the value fits. The POSIX network provider uses
 negative error codes in transition arms. The math kernel dispatches on term tags in
 `term_subterm_count` and `whnf_focus_slot`.
 [Integer match regressions](../../../tests/bootstrap/independent/integer_matches.py)
+
+Named case patterns in a value match use the same syntax record as transition
+guards. Each arm owns its qualified case name, payload bindings, waivers and
+source range. A nested match preserves the enclosing pattern. The parser can
+read the complete Vec push and grow postconditions in the system library.
+Checking and emitting value matches on sums is a separate step.
+[Parser checks](../../../tests/bootstrap/interpreted/omega-parser/main.epsilon)
 
 A selected Boolean match or transition arm can use its predicate for exact
 arithmetic and fixed-array indexing. The final match fallback can use the last
