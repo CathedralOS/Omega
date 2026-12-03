@@ -47,11 +47,6 @@
   (LeafEpsilonRuntimeArrayTree Int EpsilonRuntimeValue)
   (BranchEpsilonRuntimeArrayTree Int EpsilonRuntimeArrayTree EpsilonRuntimeArrayTree))
 
-(data EpsilonRuntimeArrayFrames
-  (NoEpsilonRuntimeArrayFrames)
-  (EpsilonRuntimeArrayLeftFrame Int EpsilonRuntimeArrayTree EpsilonRuntimeArrayFrames)
-  (EpsilonRuntimeArrayRightFrame Int EpsilonRuntimeArrayTree EpsilonRuntimeArrayFrames))
-
 (data EpsilonRuntimeArrayUpdate
   (EpsilonRuntimeArrayUpdated EpsilonRuntimeArrayTree)
   (EpsilonRuntimeArrayInvalid))
