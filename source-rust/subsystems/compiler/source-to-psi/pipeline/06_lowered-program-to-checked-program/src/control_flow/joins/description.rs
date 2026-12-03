@@ -296,7 +296,7 @@ pub(super) fn describe(
         .collect();
     while let Some(proposition) = pending.pop() {
         match proposition {
-            Proposition::Conjunction(parts) => pending.extend(parts),
+            Proposition::Conjunction(parts) => pending.extend(parts.iter().rev()),
             Proposition::Equal(subject @ ScalarTerm::Value { id: value, .. }, definition)
                 if (dominating_bindings.is_none()
                     || !available_value(lowered, tables, dominating_bindings, join.id, *value))

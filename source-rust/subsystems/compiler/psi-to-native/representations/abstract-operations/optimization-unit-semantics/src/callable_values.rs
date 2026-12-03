@@ -104,7 +104,8 @@ fn project<'a, 'f>(
                                             ty.shape,
                                             terminal_psi::StructuralTypeShape::Reference {
                                                 access:
-                                                    terminal_psi::StructuralAccess::MutableBorrow,
+                                                    terminal_psi::StructuralAccess::MutableBorrow
+                                                    | terminal_psi::StructuralAccess::SharedBorrow,
                                                 ..
                                             }
                                         )

@@ -163,7 +163,7 @@ fn block_arm_crash_and_transition_run_natively_and_in_psi() {
     program::assert_silent_return(&source);
 
     // Negative twin 1: uncovered `crash Trap;` in a block-valued arm.
-    let uncovered = source.replacen("crashes Trap code == 0", "", 1);
+    let uncovered = source.replacen("crashes? Trap code == 0", "", 1);
     let (output, report) = invoke(&uncovered, &["--check"]);
     assert!(!output.status.success(), "{report}");
     assert!(
@@ -172,7 +172,7 @@ fn block_arm_crash_and_transition_run_natively_and_in_psi() {
     );
 
     // Negative twin 2: mismatched crash guard on a block-valued arm.
-    let wrong_guard = source.replacen("crashes Trap code == 0", "crashes Trap code == 1", 1);
+    let wrong_guard = source.replacen("crashes? Trap code == 0", "crashes? Trap code == 1", 1);
     let (output, report) = invoke(&wrong_guard, &["--check"]);
     assert!(!output.status.success(), "{report}");
     assert!(

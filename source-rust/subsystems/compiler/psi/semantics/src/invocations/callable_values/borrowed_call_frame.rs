@@ -111,9 +111,11 @@ impl BorrowedCallFrame<'_> {
         let mut regions = Vec::new();
         let mut borrows_package = false;
         for actual in arguments {
-            if actual.access != StructuralAccess::MutableBorrow {
-                return None;
-            }
+            let writes_self = match actual.access {
+                StructuralAccess::MutableBorrow => true,
+                StructuralAccess::SharedBorrow | StructuralAccess::Owned => false,
+                StructuralAccess::WriteOnlyBorrow => return None,
+            };
             let root = *self.flow.place_types.get(&actual.place)?;
             let record = crate::runtime_structural_path_tip(types.iter(), root, &actual.path)?;
             let local = descriptor_location(types, actual.place, root, &actual.path, None)?;
@@ -122,7 +124,7 @@ impl BorrowedCallFrame<'_> {
                 return None;
             }
             if record.shape.is_view_descriptor() {
-                if !actual.path.is_empty() || self.is_parameter(actual.place) {
+                if !writes_self || !actual.path.is_empty() || self.is_parameter(actual.place) {
                     return None;
                 }
                 regions.extend(self.local_view_backings(references, &local, record.id)?);
@@ -133,7 +135,9 @@ impl BorrowedCallFrame<'_> {
                 return None;
             }
             borrows_package = true;
-            regions.push(local);
+            if writes_self {
+                regions.push(local);
+            }
             let StructuralTypeShape::Record { fields, .. } = &record.shape else {
                 return None;
             };
@@ -162,6 +166,37 @@ impl BorrowedCallFrame<'_> {
                 }
                 let mut path = actual.path.clone();
                 path.push(Step::Field(field.identity));
+                if let Some(public) = crate::inline_descriptor_type(types.iter(), root, &path)
+                    && matches!(
+                        public.shape,
+                        StructuralTypeShape::Reference {
+                            access: StructuralAccess::SharedBorrow,
+                            ..
+                        }
+                    )
+                {
+                    let slot = descriptor_location(types, actual.place, root, &path, None)?;
+                    for (source, home_path) in
+                        references.local_reference_homes(self.flow.id, self.at, &slot)?
+                    {
+                        if home_path.iter().any(|step| step.runtime_index().is_some()) {
+                            return None;
+                        }
+                        let home_root = *self.flow.place_types.get(&source)?;
+                        let concrete = crate::runtime_structural_path_tip(
+                            types.iter(),
+                            home_root,
+                            &home_path,
+                        )?;
+                        if !numeric_storage(types, concrete.id)
+                            || shared_mutation(types.iter(), concrete.id, &[])
+                                != SharedMutation::None
+                        {
+                            return None;
+                        }
+                    }
+                    continue;
+                }
                 for (source, path) in
                     field_homes(references, actual.place, &path, record.id, field.id)?
                 {
