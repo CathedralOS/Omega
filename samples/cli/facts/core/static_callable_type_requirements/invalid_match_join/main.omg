@@ -23,7 +23,7 @@ machine main() crashes? Trap {
     let mutable spare: u64 = 99u64;
     let selected: @mutable u64 = match value == 4294967295u64 { true -> @mutable value, false -> @mutable spare };
     apply(selected);
-    transition value == 4294967296u64 { true -> done(), false -> bad() }
+    transition $selected == 4294967296u64 { true -> done(), false -> bad() }
     machine done() {}
     machine bad() crashes Trap { crash Trap; }
 }
