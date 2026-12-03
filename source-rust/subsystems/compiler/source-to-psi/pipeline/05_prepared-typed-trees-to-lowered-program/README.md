@@ -603,8 +603,12 @@ contract, and the record states only that it exists. A boundary requirement's
 default is still refused. A result whose lifetime frontier depends on the
 template, such as `forward(value: Value) -> Value`, is unresolved. Returned
 borrows can name only place parameters, so a requirement with none records no
-returned borrow for every instantiation; one with a place parameter is refused.
-Each closed use still forms its own frontier.
+returned borrow for every instantiation. A result that is exactly one of the
+requirement's own type parameters, such as `last<T>(bytes: @[T; Count]) -> T`,
+records none either when the requirement names no lifetime: every place region
+is then elided, and no type argument can name it. A closed application such as
+`last<3, @'a Ticket>` keeps its template's record. Any other template result
+with a place parameter is refused. Each closed use still forms its own frontier.
 
 The base subset is machines with one state and a complete body whose
 formals, locals and result are builtin integers (`i8` to `u64`) or `bool`.

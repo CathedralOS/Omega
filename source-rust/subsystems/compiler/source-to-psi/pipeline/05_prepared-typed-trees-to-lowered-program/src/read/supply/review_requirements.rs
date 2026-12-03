@@ -190,7 +190,15 @@ impl Program<'_> {
         // such as `forward(value: Value) -> Value`. Returned borrows name only
         // place parameters, so with none the record is the same for every
         // instantiation; each closed use still forms its own frontier.
-        let groups = if let Some(groups) = published_groups {
+        // A bare type-parameter result, as in
+        // `last<T>(bytes: @[T; Count]) -> T`, is the same: with no named
+        // lifetime of its own, every place region is elided, and a type
+        // argument chosen by the caller cannot name one. A closed application
+        // such as `last<3, @'a Ticket>` keeps that template's record; its
+        // result's `'a` belongs to the caller, not to `bytes`.
+        let groups = if self.template_result_names_no_place(source) {
+            Vec::new()
+        } else if let Some(groups) = published_groups {
             groups.clone()
         } else {
             match self.declared_result_lifetimes(
@@ -338,5 +346,35 @@ impl Program<'_> {
             admitted_same_stack_bytes: source.admitted_same_stack_bytes,
             terminates,
         })
+    }
+}
+
+impl Program<'_> {
+    // Whether the requirement, or the template of its closed application,
+    // returns exactly one of its own type parameters and names no lifetime
+    // a type argument could share with a place parameter.
+    fn template_result_names_no_place(&self, source: &StateSignature) -> bool {
+        let template = match self.typed.closed_requirement_application(source.symbol) {
+            Some(closed) => match self.typed.trait_machine_signature(closed.template) {
+                Some((_, template)) => template,
+                None => return false,
+            },
+            None => source,
+        };
+        template.lifetime_parameters.is_empty() && self.returns_own_type_parameter(template)
+    }
+
+    // Whether the declared result is exactly one of the requirement's type
+    // parameters, rather than a type built from it.
+    fn returns_own_type_parameter(&self, source: &StateSignature) -> bool {
+        let result = source.return_type;
+        self.typed.contains_type_reference(result)
+            && matches!(
+                self.typed.type_reference_table.type_reference(result),
+                crate::source_state::types::TypeReferenceNode::Named { symbol, .. }
+                    if self.typed.symbols.symbols().nodes().is_valid(*symbol)
+                        && self.typed.symbols.get(*symbol).kind
+                            == symbols::SymbolKind::TypeParameter
+            )
     }
 }
