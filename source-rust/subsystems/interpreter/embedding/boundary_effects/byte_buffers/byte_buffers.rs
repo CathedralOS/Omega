@@ -183,7 +183,11 @@ impl BoundaryArguments {
                             parameter,
                         )
                     } else {
-                        parameter.qualifications.is_empty()
+                        values
+                            .get(&parameter.place)
+                            .ok_or(malformed())?
+                            .qualifications
+                            == parameter.qualifications
                             && terminal_semantics::view_descriptor_projected_qualifications(
                                 types.values(),
                                 parameter.structural_type,
