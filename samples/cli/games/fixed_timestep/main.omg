@@ -15,17 +15,17 @@ data Simulation {
     current_position: i32 in |numeric_policy|::Wrapping;
 }
 
-public machine main() reaches |streams|::StandardOutput {
+public machine main() terminates? reaches |streams|::StandardOutput {
     let frames: [i32; 6] = [4, 16, 27, 120, 3, 10];
     let mutable simulation: Simulation;
     |console|::Console::write_line("frame_ms used_ms ticks left_ms position");
     replay(@frames, @mutable simulation);
 }
 
-machine replay(frames: @[i32; 6], simulation: @mutable Simulation) reaches |streams|::StandardOutput {
+machine replay(frames: @[i32; 6], simulation: @mutable Simulation) terminates? reaches |streams|::StandardOutput {
     transition { _ -> next_frame(frames, simulation, 0) }
 
-    machine next_frame(frames: @[i32; 6], simulation: @mutable Simulation, frame: u64) {
+    machine next_frame(frames: @[i32; 6], simulation: @mutable Simulation, frame: u64) terminates? {
         transition frame < 6 {
             true -> show_frame(frames, simulation, frame),
             _ -> done()
@@ -33,7 +33,7 @@ machine replay(frames: @[i32; 6], simulation: @mutable Simulation) reaches |stre
     }
 
     machine show_frame(frames: @[i32; 6], simulation: @mutable Simulation, frame: u64)
-    requires frame < 6 {
+    requires frame < 6 terminates?{
         let elapsed_ms: i32 = frames[frame];
         let used_ms: i32 = match elapsed_ms > MAX_FRAME_MS {
             true -> MAX_FRAME_MS,
@@ -45,20 +45,20 @@ machine replay(frames: @[i32; 6], simulation: @mutable Simulation) reaches |stre
         transition { _ -> next_frame(frames, simulation, frame + 1) }
     }
 
-    machine done() {}
+    machine done() terminates? {}
 }
 
-machine consume_ticks(simulation: @mutable Simulation) -> i32 in |numeric_policy|::Wrapping {
+machine consume_ticks(simulation: @mutable Simulation) -> i32 in |numeric_policy|::Wrapping  terminates?{
     transition { _ -> ready(simulation, 0i32 as + |numeric_policy|::Wrapping) }
 
-    machine ready(simulation: @mutable Simulation, ticks: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
+    machine ready(simulation: @mutable Simulation, ticks: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping  terminates?{
         transition (simulation.accumulator_ms as - |numeric_policy|::Wrapping) >= TICK_MS {
             true -> step(simulation, ticks),
             _ -> ticks
         }
     }
 
-    machine step(simulation: @mutable Simulation, ticks: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
+    machine step(simulation: @mutable Simulation, ticks: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping  terminates?{
         // Each tick adds the same acceleration and advances by the new velocity.
         simulation.previous_position = simulation.current_position;
         simulation.velocity = simulation.velocity + 2;
@@ -69,7 +69,7 @@ machine consume_ticks(simulation: @mutable Simulation) -> i32 in |numeric_policy
 }
 
 machine render(simulation: @Simulation, elapsed_ms: i32, used_ms: i32, ticks: i32 in |numeric_policy|::Wrapping)
-reaches |streams|::StandardOutput {
+terminates? reaches |streams|::StandardOutput {
     // The remaining time divided by TICK_MS is the weight of the current
     // position. Keep the printed result in tenths so the replay uses integers.
     let distance: i32 in |numeric_policy|::Wrapping = simulation.current_position - simulation.previous_position;
@@ -90,13 +90,13 @@ reaches |streams|::StandardOutput {
     |console|::Console::write_line("");
 }
 
-machine write_three_digits(value: i32 in |numeric_policy|::Wrapping) reaches |streams|::StandardOutput {
+machine write_three_digits(value: i32 in |numeric_policy|::Wrapping) terminates? reaches |streams|::StandardOutput {
     write_digit(value / 100);
     write_digit(value / 10 % 10);
     write_digit(value % 10);
 }
 
-machine write_digit(value: i32 in |numeric_policy|::Wrapping) reaches |streams|::StandardOutput {
+machine write_digit(value: i32 in |numeric_policy|::Wrapping) terminates? reaches |streams|::StandardOutput {
     let ascii: i32 in |numeric_policy|::Wrapping = value + 48;
     |console|::Console::write_byte(ascii as - |numeric_policy|::Wrapping);
 }

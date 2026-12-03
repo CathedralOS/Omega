@@ -1,4 +1,3 @@
-use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
 use {omega}/language/core/numeric_conversion.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
@@ -15,12 +14,9 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Expected exit: 0.
 // Expected output contains: #
 
-domain [u8; 24]::Ascii
-requires
-    |bytes|::ascii_only(@self[..]);
 data Main {
     counts: [i32 in |numeric_policy|::Wrapping; 6];
-    line: [u8; 24] in Ascii;
+    line: [u8; 24];
     st: u32 in |numeric_policy|::Wrapping;   // xorshift state
     sc: u32 in |numeric_policy|::Wrapping;
     n: i32 in |numeric_policy|::Wrapping;    // roll index
@@ -34,7 +30,7 @@ data Main {
     pause: [u8; 256];
 }
 
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
     |console|::Console::write_line("dice_histogram: 60 xorshift32 dice rolls tallied into a labeled bar chart");
     main.counts[0] = 0i32 as + |numeric_policy|::Wrapping;
     main.counts[1] = 0i32 as + |numeric_policy|::Wrapping;
@@ -42,16 +38,16 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     main.counts[3] = 0i32 as + |numeric_policy|::Wrapping;
     main.counts[4] = 0i32 as + |numeric_policy|::Wrapping;
     main.counts[5] = 0i32 as + |numeric_policy|::Wrapping;
-    main.line = "                        " as +Ascii;
+    main.line = "                        ";
     main.st = 1 as + |numeric_policy|::Wrapping;
     main.n = 0 as + |numeric_policy|::Wrapping;
     transition { _ -> blocks? roll_loop(main) }
 
     // --- roll 60 dice, tally each face ---
-    machine roll_loop(main: @mutable Main) blocks? {
+    machine roll_loop(main: @mutable Main) terminates? blocks? crashes? Trap {
         transition main.n >= 0 && main.n < 60 { true -> blocks? roll(main), _ -> blocks? draw_init(main) }
     }
-    machine roll(main: @mutable Main) blocks? {
+    machine roll(main: @mutable Main) terminates? blocks? crashes? Trap {
         main.sc = main.st << 13;
         main.st = main.st ^ main.sc;
         main.sc = main.st >> 17;
@@ -59,65 +55,73 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         main.sc = main.st << 5;
         main.st = main.st ^ main.sc;
         main.v = (main.st % 6) as - |numeric_policy|::Wrapping as i32 + |numeric_policy|::Wrapping;
-        transition main.v >= 0 && main.v < 6 { true -> blocks? tally(main), _ -> blocks? bad(main) }
+        let face: i32 = main.v as - |numeric_policy|::Wrapping;
+        transition face >= 0 && face < 6 { true -> blocks? tally(main, face), _ -> blocks? bad(main) }
     }
-    machine tally(main: @mutable Main) blocks? {
-        // Read-modify-write straight into the runtime-indexed element (`counts[v] += 1`).
-        // The face `v` is proven `>= 0 && < 6` by the guard that reaches this state.
-        main.counts[main.v as - |numeric_policy|::Wrapping] = main.counts[main.v as - |numeric_policy|::Wrapping] + 1;
+    machine tally(main: @mutable Main, face: i32)
+    requires face >= 0 && face < 6
+    terminates? blocks? crashes? Trap {
+        // Read-modify-write straight into the runtime-indexed element (`counts[face] += 1`).
+        main.counts[face] = main.counts[face] + 1;
         main.n = main.n + 1;
         transition { _ -> blocks? roll_loop(main) }
     }
 
     // --- render the bar chart, one row per face ---
-    machine draw_init(main: @mutable Main) blocks? {
+    machine draw_init(main: @mutable Main) terminates? blocks? crashes? Trap {
         main.val = 0 as + |numeric_policy|::Wrapping;
         transition { _ -> blocks? draw_loop(main) }
     }
-    machine draw_loop(main: @mutable Main) blocks? {
+    machine draw_loop(main: @mutable Main) terminates? blocks? crashes? Trap {
         transition main.val >= 0 && main.val < 6 { true -> blocks? draw_row(main), _ -> blocks? finish(main) }
     }
-    machine draw_row(main: @mutable Main) blocks? {
+    machine draw_row(main: @mutable Main) terminates? blocks? crashes? Trap {
         // clear, then label "v: " at the start
         main.lab = |numeric_conversion|::narrow_i32_to_u8_trapping((main.val + 49) as - |numeric_policy|::Wrapping); // '1'..'6'
-        transition main.lab < 0x80 && main.val >= 0 && main.val < 6 {
-            true -> blocks? draw_row_label(main),
+        let face: i32 = main.val as - |numeric_policy|::Wrapping;
+        transition main.lab < 0x80 && face >= 0 && face < 6 {
+            true -> blocks? draw_row_label(main, face),
             _ -> blocks? bad(main)
         }
     }
-    machine draw_row_label(main: @mutable Main) blocks? {
-        main.line = "                        " as +Ascii;
-        (@mutable main.line as -Ascii)[0] = main.lab;
-        (@mutable main.line as -Ascii)[1] = 58; // ':'
-        main.cnt = main.counts[main.val as - |numeric_policy|::Wrapping];
+    machine draw_row_label(main: @mutable Main, face: i32)
+    requires face >= 0 && face < 6
+    terminates? blocks? crashes? Trap {
+        main.line = "                        ";
+        main.line[0] = main.lab;
+        main.line[1] = 58; // ':'
+        main.cnt = main.counts[face];
         main.k = 0 as + |numeric_policy|::Wrapping;
         transition { _ -> blocks? bar_loop(main) }
     }
-    machine bar_loop(main: @mutable Main) blocks? {
+    machine bar_loop(main: @mutable Main) terminates? blocks? crashes? Trap {
         transition main.k >= 0 && main.k < main.cnt { true -> blocks? bar_cell(main), _ -> blocks? emit_row(main) }
     }
-    machine bar_cell(main: @mutable Main) blocks? {
+    machine bar_cell(main: @mutable Main) terminates? blocks? crashes? Trap {
         main.bo = main.k + 3;
-        transition main.bo >= 0 && main.bo < 24 { true -> blocks? bar_write(main), _ -> blocks? emit_row(main) }
+        let bo: i32 = main.bo as - |numeric_policy|::Wrapping;
+        transition bo >= 0 && bo < 24 { true -> blocks? bar_write(main, bo), _ -> blocks? emit_row(main) }
     }
-    machine bar_write(main: @mutable Main) blocks? {
-        (@mutable main.line as -Ascii)[main.bo as - |numeric_policy|::Wrapping] = 35; // '#'
+    machine bar_write(main: @mutable Main, bo: i32)
+    requires bo >= 0 && bo < 24
+    terminates? blocks? crashes? Trap {
+        main.line[bo] = 35; // '#'
         main.k = main.k + 1;
         transition { _ -> blocks? bar_loop(main) }
     }
-    machine emit_row(main: @mutable Main) blocks? {
-        |console|::Console::write_line((@main.line as -Ascii)[..]);
+    machine emit_row(main: @mutable Main) terminates? blocks? crashes? Trap {
+        |console|::Console::write_line(@main.line[..]);
         main.val = main.val + 1;
         transition { _ -> blocks? draw_loop(main) }
     }
 
-    machine finish(main: @mutable Main) blocks? {
+    machine finish(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("done: all 6 face frequencies charted (exit 0)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(0);
     }
-    machine bad(main: @mutable Main) blocks? {
+    machine bad(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("FAIL: a rolled face left the 0..5 range (exit 1)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -126,7 +130,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }
