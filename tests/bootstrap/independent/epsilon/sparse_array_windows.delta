@@ -1,0 +1,56 @@
+; The stored window abbreviates empty siblings in the original midpoint tree.
+; Exercise the checked array projections, including a query outside a bad window.
+(def window_test_array ((extent Int) (children EpsilonRuntimeChildren)) EpsilonRuntimeValue
+  (EpsilonRuntimeAggregate
+    (EpsilonArrayType 0 5 (EpsilonI32Type 1 2) (EpsilonIntegerSpan 3 4 extent)) children))
+
+(def window_test_refused ((result EpsilonRuntimeValueLookup)) Int
+  (match result (NoEpsilonRuntimeValue 1) ((SomeEpsilonRuntimeValue value) 0)))
+
+(def window_test_corrupt ((lo Int) (hi Int) (inner EpsilonRuntimeArrayTree)) Bytes
+  (let value EpsilonRuntimeValue (window_test_array 9
+    (EpsilonRuntimeIndexedChildren 9 (WindowEpsilonRuntimeArrayTree lo hi inner)))
+    (let index EpsilonRuntimeProjection (EpsilonRuntimeIndex 8)
+      (bytes_concat
+        (bytes_single (window_test_refused (epsilon_runtime_project value index)))
+        (bytes_single (window_test_refused (epsilon_runtime_with_child value index (EpsilonRuntimeInteger 10))))))))
+
+(def window_test_value ((array EpsilonRuntimeValue) (key Int) (expected Int)) Int
+  (match (epsilon_runtime_project array (EpsilonRuntimeIndex key))
+    (NoEpsilonRuntimeValue 0)
+    ((SomeEpsilonRuntimeValue value)
+      (match value
+        ((EpsilonRuntimeInteger actual) (eq actual expected))
+        ((EpsilonRuntimeAggregate ty children) 0)
+        ((EpsilonRuntimeViewValue view) 0)
+        ((EpsilonRuntimeSumValue tag payloads) 0)))))
+
+; Cluster the first 137 keys deep in a maximum-size array, then add a distant
+; key. Updating the new version must preserve its original snapshot.
+(def window_test_fill ((array EpsilonRuntimeValue) (step Int)) Int
+  (if (eq step 137)
+    (match (epsilon_runtime_with_child array (EpsilonRuntimeIndex 2147483646) (EpsilonRuntimeInteger 42))
+      (NoEpsilonRuntimeValue 0)
+      ((SomeEpsilonRuntimeValue next)
+        (if (window_test_value array 2147483646 0)
+          (if (window_test_value next 2147483646 42) (window_test_check next 0) 0) 0)))
+    (match (epsilon_runtime_with_child array (EpsilonRuntimeIndex (% (* step 43) 137))
+      (EpsilonRuntimeInteger (+ step 1)))
+      (NoEpsilonRuntimeValue 0)
+      ((SomeEpsilonRuntimeValue next) (window_test_fill next (+ step 1))))))
+
+(def window_test_check ((array EpsilonRuntimeValue) (step Int)) Int
+  (if (eq step 137) 1
+    (if (window_test_value array (% (* step 43) 137) (+ step 1))
+      (window_test_check array (+ step 1)) 0)))
+
+(def main ((input Bytes)) Bytes
+  (let branch EpsilonRuntimeArrayTree
+    (BranchEpsilonRuntimeArrayTree 2 EmptyEpsilonRuntimeArrayTree EmptyEpsilonRuntimeArrayTree)
+    (bytes_concat (window_test_corrupt 0 9 branch)
+      (bytes_concat (window_test_corrupt 1 5 branch)
+        (bytes_concat (window_test_corrupt 4 2 branch)
+          (bytes_concat (window_test_corrupt 0 4 EmptyEpsilonRuntimeArrayTree)
+            (bytes_concat (window_test_corrupt 0 4 (LeafEpsilonRuntimeArrayTree 1 (EpsilonRuntimeInteger 1)))
+              (bytes_concat (window_test_corrupt 4 9 branch)
+                (bytes_single (window_test_fill (window_test_array 2147483647 NoEpsilonRuntimeChildren) 0))))))))))

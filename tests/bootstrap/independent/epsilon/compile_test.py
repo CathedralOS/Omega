@@ -448,6 +448,8 @@ def run(work, vm, producer, realize, seconds):
         assert observe(stores) == bytes([1, 1, 1, 5]), 'scalar write changed storage or failure behavior'
         homes = compile_delta(closure + (FIXTURES / 'root_stores.delta').read_bytes(), 'root-stores')
         assert observe(homes) == b'\x01', 'a write changed a neighboring home or the prior store'
+        windows = compile_delta(closure + (FIXTURES / 'sparse_array_windows.delta').read_bytes(), 'array-windows')
+        assert observe(windows) == bytes([1]) * 13, 'sparse array windows lost a value or accepted corruption'
         compiler_source = composition.compiler_source(closure)
         compiler = compile_delta(compiler_source, 'compiler')
         report['compiler_source'] = identity(compiler_source)

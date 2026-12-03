@@ -57,9 +57,11 @@ uses its declared zero home without allocating the full array or record tree.
 Record children retain a list of exact checked field identities. Array children
 retain their declared extent and an immutable sparse interval tree over indexes.
 An empty tree supplies the typed zero; a compressed leaf stores one index/value;
-a branch splits its current interval at the canonical midpoint. Reads and updates
-validate the visited path, including its saved split and leaf index, not untouched
-siblings. Updates reconstruct only that path and share other branches. At most
+a branch splits its current interval at the canonical midpoint. A window stores
+the interval of a branch whose intervening siblings are empty. Reads and updates
+validate that the interval is a strict midpoint descendant and that the stored
+branch belongs there, even when the requested index lies outside the window.
+Within the branch, only the visited path needs validation. Updates reconstruct only that path and share other branches. At most
 31 partitions cover every admitted positive `i32` extent. Projection-parent
 reconstruction uses a separate stack, never an array or record child list.
 Assignment replaces the selected subtree, including all its descendants;
