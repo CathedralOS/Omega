@@ -2273,6 +2273,16 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine contextual_sum(row: OmegaBinaryExpressionSyntax, width: i32) {
+        transition true { true -> structural_sum(row, width,
+            omega_unsigned_sum_bits(self.wide_bits(row.left), self.wide_bits(row.right))) }
+    }
+    machine structural_sum(row: OmegaBinaryExpressionSyntax, width: i32, bits: i32) {
+        transition bits <= width {
+            true -> retain(OmegaCheckedValueKind::WidthBoundArithmetic, bits)
+            _ -> contextual_ceiling(row, width)
+        }
+    }
+    machine contextual_ceiling(row: OmegaBinaryExpressionSyntax, width: i32) {
         // Two u32 operands below 2^31 fit their carrier even when both are
         // nonconstant. A checked bound on the sum can be stronger still.
         transition self.preserved_sum_ceiling(source, state_index, before, row.left, row.right, 2147483647,
