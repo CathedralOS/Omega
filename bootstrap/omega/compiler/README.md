@@ -135,10 +135,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,701,227 bytes with SHA-256
-`0eed73ca3eaa37f3bd2267eafe23549ba03d1bb7b905f13f73b2b0b611f3027d`.
+The manifest materializes 1,706,418 bytes with SHA-256
+`e44d183a4f001feb607375d2141a1aa0d2ff6a7d52e80424b6dedb3a320d337a`.
 The manifest itself is 9,874 bytes, SHA-256
-`ff08b387ed4c5ffeefa6757a987674798b0444a9b29c38dabe2c5f0f75180b4d`;
+`ef56d406f8efdc52c7f8806943cc3e632c9774e0dd47459cf730e8fded9c6faf`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -1004,6 +1004,12 @@ separate the cast from the comparison. A leading lifetime list
 belongs to its named constructor. Both closers in `>>` keep their own positions
 in type syntax. Generic layout and substitution still require resolution.
 [Type syntax tests](../../../tests/bootstrap/interpreted/omega-parser/main.epsilon)
+
+A fixed-array type in an expression, such as `Kind == [Element; N]`, points
+into the same type-reference tree as a field annotation. Each reference prefix
+owns its access and lifetime. In `@'a mutable @'b [u8]`, the outer reference
+can replace the inner view, and the inner view gives shared access to the bytes.
+Compilation still requires a checked specialization before using a type operand.
 
 A data declaration or alias retains lifetime, type and typed constant
 parameters in the same ordered table used by machine signatures. In

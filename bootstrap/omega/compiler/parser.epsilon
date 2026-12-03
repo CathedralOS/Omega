@@ -444,6 +444,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     self.type_domain_name_end = 0;
     self.type_root = 0;
     self.type_array_first = 0;
+    self.reference_stack_size = 0;
     self.nested_type_depth = 0;
     self.applied_type = -1;
     self.type_array_frame_count = 0;
@@ -488,11 +489,11 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     self.machine_parameter_binding_access = OmegaReferenceAccess::Shared;
     self.type_base_kind = OmegaTypeBaseKind::Named;
     self.type_has_reference = 0;
-    self.type_reference_access = OmegaReferenceAccess::Shared;
-    self.type_reference_is_exclusive = 0;
-    self.type_reference_has_lifetime = 0;
-    self.type_reference_lifetime_start = 0;
-    self.type_reference_lifetime_end = 0;
+    self.type_reference_prefix.access = OmegaReferenceAccess::Shared;
+    self.type_reference_prefix.is_exclusive = 0;
+    self.type_reference_prefix.has_lifetime = 0;
+    self.type_reference_prefix.lifetime_start = 0;
+    self.type_reference_prefix.lifetime_end = 0;
     self.statement_start = 0;
     self.statement_first_path_member = 0;
     self.statement_path_member_count = 0;
@@ -4260,7 +4261,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     machine transition_subject_punctuation() {
         transition self.scan.punctuation {
             OmegaPunctuationKind::LeftBrace -> begin_subjectless_transition()
-            OmegaPunctuationKind::LeftBracket -> nested_call_capacity(OmegaCallParseContext::ArrayLiteral)
+            OmegaPunctuationKind::LeftBracket -> bracket_operand()
             OmegaPunctuationKind::LeftParen -> begin_expression_group()
             OmegaPunctuationKind::At -> begin_borrow_expression()
             OmegaPunctuationKind::Exclamation ->
@@ -8119,7 +8120,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         self.expression_frame_operator_count = 0;
         self.expression_group_count = 0;
         self.expression_prefix_count = 0;
-        transition true { true -> nested_call_capacity(OmegaCallParseContext::ArrayLiteral) }
+        transition true { true -> bracket_operand() }
     }
 
     machine empty_array_end() {
@@ -8500,6 +8501,21 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
             OmegaCallParseContext::ArrayLiteral -> begin_array_literal()
             _ -> retain_call_expression_path()
         }
+    }
+
+    // A semicolon in this bracket pair distinguishes a fixed-array type
+    // operand from an array literal. The type reader owns its full structure.
+    machine bracket_operand() {
+        let look: OmegaLexScan = self.scan;
+        transition look.has_array_type_separator(source, self.scan.next_cursor) {
+            1 -> type_operand()
+            _ -> nested_call_capacity(OmegaCallParseContext::ArrayLiteral)
+        }
+    }
+    machine type_operand() {
+        self.type_operand_start = self.scan.token_start;
+        self.type_consumer = OmegaTypeConsumer::ExpressionOperand;
+        transition true { true -> initialize_type(-1) }
     }
 
     machine begin_array_literal() {
@@ -9596,7 +9612,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     machine assignment_value_punctuation() {
         transition self.scan.punctuation {
             OmegaPunctuationKind::Percent -> syntax_failure(OmegaParseDiagnosticCode::ExpectedAssignmentValue, self.scan.token_start, self.scan.token_end)
-            OmegaPunctuationKind::LeftBracket -> nested_call_capacity(OmegaCallParseContext::ArrayLiteral)
+            OmegaPunctuationKind::LeftBracket -> bracket_operand()
             OmegaPunctuationKind::LeftParen -> begin_expression_group()
             OmegaPunctuationKind::At -> begin_borrow_expression()
             OmegaPunctuationKind::Exclamation ->
@@ -11327,7 +11343,8 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
 
     machine requirement_punctuation() {
         transition self.scan.punctuation {
-            OmegaPunctuationKind::LeftBracket -> nested_call_capacity(OmegaCallParseContext::ArrayLiteral)
+            OmegaPunctuationKind::At -> begin_borrow_expression()
+            OmegaPunctuationKind::LeftBracket -> bracket_operand()
             OmegaPunctuationKind::LeftParen -> begin_expression_group()
             OmegaPunctuationKind::Exclamation ->
                 begin_unary_expression(OmegaUnaryOperatorKind::LogicalNot)
@@ -11571,11 +11588,8 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         frame.array_depth = self.type_array_depth;
         frame.base_kind = self.type_base_kind;
         frame.has_reference = self.type_has_reference;
-        frame.reference_access = self.type_reference_access;
-        frame.reference_is_exclusive = self.type_reference_is_exclusive;
-        frame.reference_has_lifetime = self.type_reference_has_lifetime;
-        frame.reference_lifetime_start = self.type_reference_lifetime_start;
-        frame.reference_lifetime_end = self.type_reference_lifetime_end;
+        frame.reference_prefix = self.type_reference_prefix;
+        frame.outer_reference_count = self.outer_reference_count;
         self.type_array_first = self.type_array_first + self.type_array_frame_count;
         self.nested_type_frames[self.nested_type_depth] = frame;
         self.nested_type_depth = self.nested_type_depth + 1;
@@ -12074,6 +12088,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         transition true { true -> initialize_type(purpose) }
     }
     machine initialize_type(purpose: i32) {
+        self.outer_reference_count = 0;
         self.applied_type = -1;
         self.type_lifetime_count = 0;
         self.type_constraint_depth = -1;
@@ -12081,11 +12096,11 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         self.type_array_depth = 0;
         self.type_base_kind = OmegaTypeBaseKind::Named;
         self.type_has_reference = 0;
-        self.type_reference_access = OmegaReferenceAccess::Shared;
-        self.type_reference_is_exclusive = 0;
-        self.type_reference_has_lifetime = 0;
-        self.type_reference_lifetime_start = 0;
-        self.type_reference_lifetime_end = 0;
+        self.type_reference_prefix.access = OmegaReferenceAccess::Shared;
+        self.type_reference_prefix.is_exclusive = 0;
+        self.type_reference_prefix.has_lifetime = 0;
+        self.type_reference_prefix.lifetime_start = 0;
+        self.type_reference_prefix.lifetime_end = 0;
         transition purpose < 0 {
             true -> type_token()
             _ -> scan_semantic(purpose)
@@ -12230,12 +12245,30 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
 
     machine begin_type_reference() {
+        transition self.type_has_reference {
+            0 -> read_type_reference()
+            _ -> outer_reference_capacity()
+        }
+    }
+    machine outer_reference_capacity() {
+        transition self.reference_stack_size < 128 {
+            true -> save_outer_reference()
+            _ -> resource_failure(OmegaParserResource::TypeDepth, 128, self.reference_stack_size + 1)
+        }
+    }
+    machine save_outer_reference() {
+        self.reference_stack[self.reference_stack_size] = self.type_reference_prefix;
+        self.reference_stack_size = self.reference_stack_size + 1;
+        self.outer_reference_count = self.outer_reference_count + 1;
+        transition true { true -> read_type_reference() }
+    }
+    machine read_type_reference() {
         self.type_has_reference = 1;
-        self.type_reference_access = OmegaReferenceAccess::Shared;
-        self.type_reference_is_exclusive = 0;
-        self.type_reference_has_lifetime = 0;
-        self.type_reference_lifetime_start = 0;
-        self.type_reference_lifetime_end = 0;
+        self.type_reference_prefix.access = OmegaReferenceAccess::Shared;
+        self.type_reference_prefix.is_exclusive = 0;
+        self.type_reference_prefix.has_lifetime = 0;
+        self.type_reference_prefix.lifetime_start = 0;
+        self.type_reference_prefix.lifetime_end = 0;
         self.cursor = self.scan.next_cursor;
         transition true { true -> scan_semantic(37) }
     }
@@ -12292,15 +12325,15 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
 
     machine retain_type_reference_mutable() {
-        self.type_reference_access = OmegaReferenceAccess::Mutable;
-        self.type_reference_is_exclusive = 1;
+        self.type_reference_prefix.access = OmegaReferenceAccess::Mutable;
+        self.type_reference_prefix.is_exclusive = 1;
         self.cursor = self.scan.next_cursor;
         transition true { true -> scan_semantic(13) }
     }
 
     machine retain_type_reference_write_only() {
-        self.type_reference_access = OmegaReferenceAccess::WriteOnly;
-        self.type_reference_is_exclusive = 1;
+        self.type_reference_prefix.access = OmegaReferenceAccess::WriteOnly;
+        self.type_reference_prefix.is_exclusive = 1;
         self.cursor = self.scan.next_cursor;
         transition true { true -> scan_semantic(13) }
     }
@@ -12308,13 +12341,13 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     machine type_reference_prefix_punctuation() {
         transition self.scan.punctuation {
             OmegaPunctuationKind::Apostrophe -> type_reference_lifetime_allowed()
-            OmegaPunctuationKind::At -> incomplete_root()
+            OmegaPunctuationKind::At -> begin_type_reference()
             _ -> type_token()
         }
     }
 
     machine type_reference_lifetime_allowed() {
-        transition self.type_reference_has_lifetime {
+        transition self.type_reference_prefix.has_lifetime {
             0 -> begin_type_reference_lifetime()
             _ -> type_missing_failure(
                 self.scan.token_start,
@@ -12346,9 +12379,9 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
 
     machine retain_type_reference_lifetime() {
-        self.type_reference_has_lifetime = 1;
-        self.type_reference_lifetime_start = self.scan.token_start;
-        self.type_reference_lifetime_end = self.scan.token_end;
+        self.type_reference_prefix.has_lifetime = 1;
+        self.type_reference_prefix.lifetime_start = self.scan.token_start;
+        self.type_reference_prefix.lifetime_end = self.scan.token_end;
         self.cursor = self.scan.next_cursor;
         transition true { true -> reference_lifetime_owner(self.type_consumer, self.nested_type_depth) }
     }
@@ -12616,6 +12649,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
 
     machine type_end_token() {
         transition self.type_consumer {
+            OmegaTypeConsumer::ExpressionOperand -> retain_type_nodes(self.type_end, self.scan.token_start)
             OmegaTypeConsumer::DomainCarrier -> domain_separator_token()
             OmegaTypeConsumer::DomainPolicy -> domain_policy_tail()
             _ -> ordinary_type_end_token()
@@ -13047,11 +13081,8 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         self.type_array_depth = frame.array_depth;
         self.type_base_kind = frame.base_kind;
         self.type_has_reference = frame.has_reference;
-        self.type_reference_access = frame.reference_access;
-        self.type_reference_is_exclusive = frame.reference_is_exclusive;
-        self.type_reference_has_lifetime = frame.reference_has_lifetime;
-        self.type_reference_lifetime_start = frame.reference_lifetime_start;
-        self.type_reference_lifetime_end = frame.reference_lifetime_end;
+        self.type_reference_prefix = frame.reference_prefix;
+        self.outer_reference_count = frame.outer_reference_count;
         transition child {
             OmegaTypeConsumer::ArrayElement -> array_semicolon_punctuation()
             _ -> resume_type_application()
@@ -13068,6 +13099,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
 
     machine type_consumer_punctuation() {
         transition self.type_consumer {
+            OmegaTypeConsumer::ExpressionOperand -> retain_type_nodes(self.type_end, self.scan.token_start)
             OmegaTypeConsumer::ImplementationTrait -> implementation_trait_end()
             OmegaTypeConsumer::DomainPolicy -> domain_policy_end()
             OmegaTypeConsumer::DirectDataField -> direct_data_field_end()
@@ -13503,7 +13535,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         member_end: i32,
         next_cursor: i32
     ) {
-        self.type_required_nodes = self.type_required_nodes + 1;
+        self.type_required_nodes = self.type_required_nodes + 1 + self.outer_reference_count;
         transition true {
             true -> retain_type_node_capacity(member_end, next_cursor)
         }
@@ -13682,12 +13714,12 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
             OmegaTypeReferenceKind::Reference;
         self.type_references[self.type_reference_count].payload0 = self.type_root;
         self.type_references[self.type_reference_count].payload2 =
-            self.type_reference_has_lifetime;
+            self.type_reference_prefix.has_lifetime;
         self.type_references[self.type_reference_count].payload3 =
-            self.type_reference_lifetime_start;
+            self.type_reference_prefix.lifetime_start;
         self.type_references[self.type_reference_count].payload4 =
-            self.type_reference_lifetime_end;
-        transition self.type_reference_access {
+            self.type_reference_prefix.lifetime_end;
+        transition self.type_reference_prefix.access {
             OmegaReferenceAccess::Shared -> retain_shared_type_reference(
                 member_end,
                 next_cursor
@@ -13727,13 +13759,22 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     machine finish_retain_type_reference(member_end: i32, next_cursor: i32) {
         self.type_root = self.type_reference_count;
         self.type_reference_count = self.type_reference_count + 1;
-        transition true {
-            true -> retain_type_consumer_row(member_end, next_cursor)
+        transition self.outer_reference_count {
+            0 -> retain_type_consumer_row(member_end, next_cursor)
+            _ -> wrap_outer_reference(member_end, next_cursor)
         }
+    }
+
+    machine wrap_outer_reference(member_end: i32, next_cursor: i32) {
+        self.reference_stack_size = self.reference_stack_size - 1;
+        self.outer_reference_count = self.outer_reference_count - 1;
+        self.type_reference_prefix = self.reference_stack[self.reference_stack_size];
+        transition true { true -> begin_retain_type_reference(member_end, next_cursor) }
     }
 
     machine retain_type_consumer_row(member_end: i32, next_cursor: i32) {
         transition self.type_consumer {
+            OmegaTypeConsumer::ExpressionOperand -> type_operand_node()
             OmegaTypeConsumer::ImplementationTrait -> retain_implementation_trait()
             OmegaTypeConsumer::DomainPolicy -> retain_domain_policy()
             OmegaTypeConsumer::DirectDataField -> retain_direct_data_field_bounded(
@@ -13761,6 +13802,21 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         }
     }
 
+    machine type_operand_node() {
+        transition self.expression_count < 16384 {
+            true -> retain_type_operand()
+            _ -> resource_failure(OmegaParserResource::Expressions, 16384, self.expression_count + 1)
+        }
+    }
+    machine retain_type_operand() {
+        self.write_payload_node(OmegaExpressionKind::TypeExpression, self.type_root);
+        self.expressions[self.expression_count].payload1 = self.type_operand_start;
+        self.expression_result = self.expression_count;
+        self.expression_count = self.expression_count + 1;
+        self.expression_result_start = self.type_operand_start;
+        self.expression_end = self.type_end;
+        transition true { true -> finish_framed_primary() }
+    }
     machine retain_const_type(next_cursor: i32) {
         self.consts[self.const_count].type_reference = self.type_root;
         transition true { true -> begin_local_data_initial_value(next_cursor) }
@@ -13804,7 +13860,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
 
     machine retain_machine_parameter_by_reference(next_cursor: i32) {
-        transition self.type_reference_is_exclusive {
+        transition self.type_reference_prefix.is_exclusive {
             1 -> retain_exclusive_machine_parameter(next_cursor)
             _ -> retain_machine_parameter_bounded(next_cursor)
         }
@@ -14078,6 +14134,48 @@ machine OmegaParser::scan_significant_token(@mutable self, source: @[u8]) -> Ome
     self.scan = lexer;
     self.cursor = lexer.token_start;
     return result;
+}
+
+// Scan tokens rather than bytes so comments, strings and nested expressions
+// cannot supply the separator. The parser retains the original opening token.
+machine OmegaLexScan::has_array_type_separator(@mutable self, source: @[u8], after_open: i32) -> i32 {
+    transition true { true -> next(after_open, 1, 0, 0) }
+    machine next(cursor: i32, brackets: i32, parens: i32, braces: i32) {
+        transition self.scan_significant(source, cursor) {
+            OmegaParserScanResult::Token -> token(brackets, parens, braces)
+            _ -> return 0
+        }
+    }
+    machine token(brackets: i32, parens: i32, braces: i32) {
+        transition self.token_kind {
+            OmegaTokenKind::Punctuation -> delimiter(brackets, parens, braces)
+            _ -> next(self.next_cursor, brackets, parens, braces)
+        }
+    }
+    machine delimiter(brackets: i32, parens: i32, braces: i32) {
+        transition self.punctuation {
+            OmegaPunctuationKind::LeftBracket -> next(self.next_cursor, brackets + 1, parens, braces)
+            OmegaPunctuationKind::RightBracket -> close(brackets - 1, parens, braces)
+            OmegaPunctuationKind::LeftParen -> next(self.next_cursor, brackets, parens + 1, braces)
+            OmegaPunctuationKind::RightParen -> close(brackets, parens - 1, braces)
+            OmegaPunctuationKind::LeftBrace -> next(self.next_cursor, brackets, parens, braces + 1)
+            OmegaPunctuationKind::RightBrace -> close(brackets, parens, braces - 1)
+            OmegaPunctuationKind::Semicolon -> separator(brackets, parens, braces)
+            _ -> next(self.next_cursor, brackets, parens, braces)
+        }
+    }
+    machine close(brackets: i32, parens: i32, braces: i32) {
+        transition (brackets > 0) && (parens >= 0) && (braces >= 0) {
+            true -> next(self.next_cursor, brackets, parens, braces)
+            _ -> return 0
+        }
+    }
+    machine separator(brackets: i32, parens: i32, braces: i32) {
+        transition (brackets == 1) && (parens == 0) && (braces == 0) {
+            true -> return 1
+            _ -> next(self.next_cursor, brackets, parens, braces)
+        }
+    }
 }
 
 machine OmegaLexScan::scan_significant(@mutable self, source: @[u8], first: i32) -> OmegaParserScanResult {

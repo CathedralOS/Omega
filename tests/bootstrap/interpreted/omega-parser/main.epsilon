@@ -29,6 +29,9 @@ machine Main::main(@mutable self) {
     self.check_conformance_target("Layout satisfies |layout|::FixedLayout<Box<Text>, 4> { }");
     self.parser.parse_view("Bad satisfies Layout<Text,> {}");
     self.check_syntax_refused(26, 27);
+    self.parser.parse_view("machine f<T>()->bool requires T == @[u8] {true}");
+    self.check_complete();
+    self.check_reference_layers("machine send<'a,'b>(items:@'a mutable @'b [u8], nested:@ @Box<@mutable @u8>, tail:u32) {}");
     self.check_argument_vector("machine send(arguments:@[@[u8]], tail:u32) {}");
     self.check_borrowed_elements("data Packet<'a> { entries: [@'a mutable Box<u8>; 4]; }");
     self.parser.parse_view("data Bad { bytes: [@u8, u8]; }");
@@ -74,6 +77,11 @@ machine Main::main(@mutable self) {
     self.check_attached_name("machine | |flags|::or(a:u8,b:u8)->u8{a}", "|", "flags", "or");
     self.check_arm_condition("machine p(x:R) { transition { x.kind == 0 || x.ready -> pass(), _ -> fail() } }");
     self.check_invokes_rows("boundary trait Clock { machine sleep(ms:u32) reaches Clock invokes Raw invokes Other blocks crashes? Trap; machine idle(); } trait Reader { machine run() invokes First; } machine f(x:u8)->u8 requires x>0 invokes Last { 42 }");
+    self.check_type_operand("machine f<Kind,Element,const N:u64>()->bool requires Kind == [[Element;2];N] && true { true }");
+    self.parser.parse_view("machine f()->u8{first([2, /* ; */ 3])}");
+    self.check_complete();
+    self.parser.parse_view("machine f()->u8{first([u8;])}");
+    self.check_syntax_refused(26, 27);
     self.check_named_patterns("machine f(a:A,b:B)->u8 { transition a { A::Wrap { x } -> match b { |defs|::B::First { n as alias, ignored as _ } -> match b { B::Last -> 1, _ -> 2 }, B::Last -> x, }, _ -> 7 } }");
     self.check_callable_types();
     self.parser.parse_view("data Bad = machine(x: u8) { 42 }");
@@ -2576,4 +2584,52 @@ machine Main::check_named_patterns(@mutable self, source: @[u8]) {
         assert inner.payload2 != value.payload2;
         transition inner.kind { OmegaExpressionKind::CaseMatch -> return _ -> self.console.exit_process(1) }
     }
+}
+
+machine Main::check_type_operand(@mutable self, source: @[u8]) {
+    self.parser.parse_view(source);
+    self.check_complete();
+    let equal: OmegaBinaryExpressionSyntax = self.parser.binary_expressions[0];
+    let operand: OmegaExpressionSyntax = self.parser.expressions[equal.right];
+    transition operand.kind {
+        OmegaExpressionKind::TypeExpression -> check_arrays(operand)
+        _ -> self.console.exit_process(1)
+    }
+    machine check_arrays(operand: OmegaExpressionSyntax) {
+        self.check_span_bounds(source, operand.payload1, operand.payload1 + 1, "[");
+        let outer: OmegaTypeReferenceSyntax = self.parser.type_references[operand.payload0];
+        self.check_array_type(operand.payload0, outer.payload0);
+        self.check_span_bounds(source, outer.payload1, outer.payload2, "N");
+        let inner: OmegaTypeReferenceSyntax = self.parser.type_references[outer.payload0];
+        self.check_array_type(outer.payload0, inner.payload0);
+        self.check_span_bounds(source, inner.payload1, inner.payload2, "2");
+        self.check_type_name(source, inner.payload0, "Element");
+        assert self.parser.binary_expression_count == 2;
+    }
+}
+
+machine Main::check_reference_layers(@mutable self, source: @[u8]) {
+    self.parser.parse_view(source);
+    self.check_complete();
+    let first: OmegaMachineParameterSyntax = self.parser.machine_parameters[0];
+    assert first.is_mutable == 1;
+    let outer: OmegaTypeReferenceSyntax = self.parser.type_references[first.type_reference];
+    let inner: i32 = self.check_test_reference(first.type_reference, 1);
+    let view: OmegaTypeReferenceSyntax = self.parser.type_references[inner];
+    assert outer.payload2 == 1;
+    assert view.payload2 == 1;
+    self.check_span_bounds(source, outer.payload3, outer.payload4, "a");
+    self.check_span_bounds(source, view.payload3, view.payload4, "b");
+    let slice: i32 = self.check_test_reference(inner, 0);
+    self.check_type_name(source, self.check_test_slice(slice), "u8");
+
+    let second: OmegaMachineParameterSyntax = self.parser.machine_parameters[1];
+    assert second.is_mutable == 0;
+    let borrowed: i32 = self.check_test_reference(second.type_reference, 0);
+    let box_index: i32 = self.check_test_reference(borrowed, 0);
+    let box_type: OmegaTypeReferenceSyntax = self.parser.type_references[box_index];
+    self.check_type_name(source, box_type.payload0, "Box");
+    let element: i32 = self.check_test_reference(box_type.payload1, 1);
+    self.check_type_name(source, self.check_test_reference(element, 0), "u8");
+    self.check_type_name(source, self.parser.machine_parameters[2].type_reference, "u32");
 }

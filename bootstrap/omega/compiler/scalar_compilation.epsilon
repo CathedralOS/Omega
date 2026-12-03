@@ -1802,6 +1802,7 @@ machine OmegaScalarCompiler::check_value(
         OmegaExpressionKind::Borrow -> borrow(row)
         OmegaExpressionKind::AssemblyInstruction -> return self.check_packed_result(source, owner, state_index,
             before, expression, expected, self.value_kinds[expression])
+        OmegaExpressionKind::TypeExpression -> unsupported(row.payload1)
         OmegaExpressionKind::ArrayLiteral -> return self.check_array_literal(source, owner, state_index, before, expression, expected)
         OmegaExpressionKind::StructLiteral -> return self.check_record_literal(source, owner, state_index, before, expression, expected)
         OmegaExpressionKind::Call -> call(self.parser.call_expressions[row.payload0])
