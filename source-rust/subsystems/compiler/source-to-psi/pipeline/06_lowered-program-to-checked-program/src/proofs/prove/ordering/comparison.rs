@@ -58,20 +58,21 @@ impl<'a> Prover<'a> {
         }
         let left_side = self.comparison_side(left, Direction::Upper)?;
         let right_side = self.comparison_side(right, Direction::Lower)?;
-        let ordered = integer
-            .compare(left_side.literal, right_side.literal)
+        let ordered = left_side
+            .literal
+            .compare(integer, &right_side.literal)
             .ok_or("bounds are not comparable")?;
         if ordered == Ordering::Greater || (strict && ordered == Ordering::Equal) {
             return Err("the bounds do not decide the comparison");
         }
-        let literal = |value| ScalarTerm::integer(integer, value).map_err(|_| "bound literal");
+        let literal = |value: &BoundLiteral| value.scalar(integer).ok_or("bound literal");
         let middle_left = match left {
             semantic_vocabulary::scalar_integer_literal!() => left.clone(),
-            _ => literal(left_side.literal)?,
+            _ => literal(&left_side.literal)?,
         };
         let middle_right = match right {
             semantic_vocabulary::scalar_integer_literal!() => right.clone(),
-            _ => literal(right_side.literal)?,
+            _ => literal(&right_side.literal)?,
         };
         let middle = if strict {
             Proposition::LessThan(middle_left, middle_right)
@@ -1005,12 +1006,20 @@ impl<'a> Prover<'a> {
     ) -> Result<ComparisonSide, Unproven> {
         match term {
             ScalarTerm::Integer { value, .. } => Ok(ComparisonSide {
-                literal: *value,
+                literal: (*value).into(),
                 expression_proof: None,
             }),
+            ScalarTerm::WideInteger { .. } => {
+                let (integer, value) = term.integer_big().ok_or("invalid wide literal")?;
+                Ok(ComparisonSide {
+                    literal: BoundLiteral::from_big(integer, value)
+                        .ok_or("bound outside the carrier")?,
+                    expression_proof: None,
+                })
+            }
             ScalarTerm::Value { id, .. } => Ok(ComparisonSide {
                 literal: self
-                    .bound_literal(*id, direction)
+                    .bound_endpoint(*id, direction)
                     .ok_or("value has no bound")?,
                 expression_proof: None,
             }),
@@ -1040,7 +1049,7 @@ impl<'a> Prover<'a> {
                 let bound = match (image, best_extra) {
                     (Ok(image), Some(definition))
                         if direction
-                            .prefers(integer.compare(definition.literal, image.literal)) =>
+                            .prefers(definition.literal.compare(integer, &image.literal)) =>
                     {
                         definition
                     }

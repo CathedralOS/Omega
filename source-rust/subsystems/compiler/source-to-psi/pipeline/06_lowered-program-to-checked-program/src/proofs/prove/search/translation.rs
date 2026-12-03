@@ -114,7 +114,7 @@ impl<'a> Prover<'a> {
             },
         );
         OffsetTranslation::Translated(Bound {
-            literal: shifted,
+            literal: shifted.into(),
             proof: translation.apply(math_le),
         })
     }
@@ -145,7 +145,7 @@ impl<'a> Prover<'a> {
         };
         if !matches!(chained.conclusion, Proposition::LessThan(..)) {
             return Some(Bound {
-                literal: m_val,
+                literal: m_val.into(),
                 proof: chained,
             });
         }
@@ -156,7 +156,7 @@ impl<'a> Prover<'a> {
             direction,
         );
         Some(Bound {
-            literal: adjacent,
+            literal: adjacent.into(),
             proof: node(
                 conclusion,
                 ProofRule::IntegerOrderDiscreteness {
@@ -224,7 +224,7 @@ impl<'a> Prover<'a> {
         if matches!(proof.conclusion, Proposition::LessThan(..)) {
             let (_, left, right) = order(&proof.conclusion)?;
             let (left, right) = (left.clone(), right.clone());
-            let literal = step(bound.literal, direction == Direction::Lower)?;
+            let literal = step(bound.literal.compact()?, direction == Direction::Lower)?;
             let integer = left.scalar_type().as_integer()?;
             let literal_term = ScalarTerm::integer(integer, literal).ok()?;
             let conclusion = match direction {
@@ -232,7 +232,7 @@ impl<'a> Prover<'a> {
                 Direction::Lower => Proposition::LessOrEqual(literal_term, right),
             };
             return Some(Bound {
-                literal,
+                literal: literal.into(),
                 proof: node(
                     conclusion,
                     ProofRule::IntegerOrderDiscreteness {
@@ -342,7 +342,7 @@ impl<'a> Prover<'a> {
             }
         };
         Some(Bound {
-            literal,
+            literal: literal.into(),
             proof: node(conclusion, rule),
         })
     }
@@ -471,7 +471,7 @@ impl<'a> Prover<'a> {
         };
         let (_, literal) = limit.integer_value()?;
         Some(Bound {
-            literal,
+            literal: literal.into(),
             proof: image,
         })
     }
@@ -548,16 +548,19 @@ impl<'a> Prover<'a> {
             (Proposition::IntegerMathLessOrEqual(limit, _), Direction::Lower) => (limit, 1),
             _ => return None,
         };
-        let IntegerMathTerm::IntegerLiteral(limit) = limit else {
-            return None;
-        };
         let integer = subject.scalar_type().as_integer()?;
-        let literal = limit.as_integer_value(integer)?;
-        let goal = Self::oriented(
-            subject,
-            ScalarTerm::integer(integer, literal).ok()?,
-            direction,
-        );
+        let literal = match limit {
+            IntegerMathTerm::IntegerLiteral(limit) => {
+                BoundLiteral::Compact(limit.as_integer_value(integer)?)
+            }
+            _ => BoundLiteral::from_big(
+                integer,
+                proof_admission::ClosedIntegerEvaluator::default()
+                    .evaluate_closed(limit)
+                    .ok()??,
+            )?,
+        };
+        let goal = Self::oriented(subject, literal.scalar(integer)?, direction);
         Some(Bound {
             literal,
             proof: node(
@@ -594,7 +597,7 @@ impl<'a> Prover<'a> {
             };
             let (_, literal) = limit.integer_value()?;
             return Some(Bound {
-                literal,
+                literal: literal.into(),
                 proof: node(
                     Self::oriented(subject, limit.clone(), direction),
                     ProofRule::ValueEqualityTransport {

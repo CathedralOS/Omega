@@ -603,7 +603,10 @@ mod bound_fact_index {
             let bound = Prover::new(&context, &assumptions, &[], &values, &mut activity)
                 .bound(id, direction)
                 .unwrap();
-            assert_eq!(bound.literal, IntegerValue::Unsigned(expected));
+            assert_eq!(
+                bound.literal.compact(),
+                Some(IntegerValue::Unsigned(expected))
+            );
             proof_admission::accept_certificate(
                 &context,
                 &bound.proof.conclusion,
@@ -658,7 +661,7 @@ mod bound_fact_index {
         let mut activity = ProofSearchActivity::default();
         let mut prover = Prover::new(&context, &raw_tie, &[], &values, &mut activity);
         let bound = prover.bound(subject, Direction::Upper).unwrap();
-        assert_eq!(bound.literal, IntegerValue::Unsigned(9));
+        assert_eq!(bound.literal.compact(), Some(IntegerValue::Unsigned(9)));
         assert_eq!(prover.activity.literal_bound_fact_nodes, 2);
         let goal = Proposition::LessOrEqual(value(subject), literal(9));
         let expected = node(
@@ -830,7 +833,7 @@ mod bound_fact_index {
             let bound = Prover::new(&context, &assumptions, &[], &values, &mut activity)
                 .bound(subject, Direction::Upper)
                 .unwrap();
-            assert_eq!(bound.literal, IntegerValue::Unsigned(9));
+            assert_eq!(bound.literal.compact(), Some(IntegerValue::Unsigned(9)));
             proof_admission::accept_certificate(
                 &context,
                 &bound.proof.conclusion,
@@ -1115,7 +1118,7 @@ fn a_later_named_result_can_bound_the_same_expression_more_tightly() {
     let side = prover
         .comparison_side(&expression, Direction::Upper)
         .unwrap();
-    assert_eq!(side.literal, endpoint);
+    assert_eq!(side.literal.compact(), Some(endpoint));
     let proof = prover
         .comparison_proof(&expression, Direction::Upper, side)
         .unwrap();
@@ -1331,7 +1334,7 @@ fn wrapping_headroom_reuses_a_completed_bound_without_assuming_its_goal() {
         unreachable!()
     };
     let bound = prover.bound(id, Direction::Upper).unwrap();
-    assert_eq!(bound.literal, IntegerValue::Unsigned(9));
+    assert_eq!(bound.literal.compact(), Some(IntegerValue::Unsigned(9)));
     proof_admission::accept_certificate(
         &context,
         &bound.proof.conclusion,
@@ -2943,7 +2946,7 @@ fn discarded_compound_endpoints_keep_queries_without_copying_their_bound() {
     assert_eq!(prover.activity.sign_queries - before_signs, 1);
     assert!(matches!(
         &prover.bounds.get(limit_id).unwrap()[Direction::Upper.index()],
-        Slot::Done(Some(bound)) if bound.literal == IntegerValue::Unsigned(9)
+        Slot::Done(Some(bound)) if bound.literal.compact() == Some(IntegerValue::Unsigned(9))
     ));
     // The sign query consumes the offset's proof. The unused limit proof is
     // not copied; its completed endpoint remains available to later queries.
@@ -3236,7 +3239,7 @@ fn discarded_compound_orders_preserve_queries_without_materializing_facts() {
     assert_eq!(prover.activity.bound_certificate_copies - before_copies, 1);
     assert!(
         matches!(&prover.bounds.get(limit_id).unwrap()[Direction::Upper.index()],
-        Slot::Done(Some(bound)) if bound.literal == IntegerValue::Unsigned(9))
+        Slot::Done(Some(bound)) if bound.literal.compact() == Some(IntegerValue::Unsigned(9)))
     );
     assert_eq!(prover.activity.compound_order_fact_nodes - before_nodes, 0);
     let goal = Proposition::LessOrEqual(subject.clone(), literal(5));

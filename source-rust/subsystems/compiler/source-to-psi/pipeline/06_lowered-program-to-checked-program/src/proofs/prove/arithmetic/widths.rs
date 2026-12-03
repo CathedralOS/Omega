@@ -850,7 +850,7 @@ impl Prover<'_> {
             return None;
         };
         let bound = self.bound(*value, Direction::Lower)?;
-        let least = match bound.literal {
+        let least = match bound.literal.compact()? {
             IntegerValue::Unsigned(least) => i128::try_from(least).ok()?,
             IntegerValue::Signed(least) => least,
         };
