@@ -39,8 +39,13 @@ machine bump_bag(bag: Bag) -> i32 {
     }
 }
 
+data Panel {
+    current: Slot;
+}
+
 data Main {
     console: Console;
+    panel: Panel;
     items: [Slot; 3];
     grid: [[Slot; 2]; 2];
 }
@@ -79,6 +84,12 @@ machine Main::main(@mutable self) {
     }
 
     machine run_positive() {
+        self.panel.current.inner.total = 13;
+        let previous_panel: Panel = self.panel;
+        assert self.panel.current.inner.add(29) == 42;
+        assert self.panel.current.inner.total == 42;
+        assert previous_panel.current.inner.total == 13;
+
         let a: i32 = self.items[0].bump(5);
         assert a == 5;
         assert self.items[0].value == 5;
