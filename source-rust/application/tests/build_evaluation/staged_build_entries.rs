@@ -316,6 +316,7 @@ machine build(plan: @mutable BuildPlan) crashes? Trap {
 fn a_product_member_description_keeps_the_closed_data_application() {
     let source = r#"use {omega}/build/dependency.omg;
 use {omega}/language/core/reflect/reflect.omg as reflect;
+use {api}/types.omg as model;
 machine build(plan: @mutable BuildPlan) crashes? Trap {
     plan.product = BuildProduct::Package { name: "client" };
     let mutable dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "library" });
@@ -323,12 +324,14 @@ machine build(plan: @mutable BuildPlan) crashes? Trap {
     let registration: DependencyRegistration = Build::dependency(plan, dependency);
     let ready: |reflect|::CaseInfo = |reflect|::case_of(api::Outcome::<u64>::Ready);
     let payload: |reflect|::FieldInfo = |reflect|::field(api::Outcome::<u64>::Ready::value);
+    let external: |reflect|::FieldInfo = |reflect|::field(api::Outcome::<|model|::FileArgument>::Ready::value);
     let same: |reflect|::CaseInfo = ready_case::<u64>();
     let different: |reflect|::CaseInfo = ready_case::<u8>();
     let nested: |reflect|::CaseInfo = |reflect|::case_of(api::Outcome::<api::PublicArgument>::Ready);
     transition ready.stable_number == 7 && payload.stable_number == 5
         && ready.owner_identity == nested.owner_identity && ready.owner_application != nested.owner_application
         && ready.owner_application == payload.owner_application && ready.member_identity == payload.case_identity
+        && ready.member_identity == external.case_identity && ready.owner_application != external.owner_application
         && same.owner_application == ready.owner_application && different.owner_application != same.owner_application {
         true -> done(), false -> bad()
     }
@@ -352,7 +355,11 @@ machine ready_case<Payload>() -> |reflect|::CaseInfo {
                 ("library/build.omg", &dependency),
                 (
                     "library/main.omg",
-                    "public data Outcome<T> { #3 case Empty; #7 case Ready(#5 value: T); } public data PublicArgument { byte: u8; } data PrivateArgument { byte: u8; }",
+                    "use types.omg as model; public data FileHolder { item: |model|::FileArgument; } public data Outcome<T> { #3 case Empty; #7 case Ready(#5 value: T); } public data PublicArgument { byte: u8; } data PrivateArgument { byte: u8; }",
+                ),
+                (
+                    "library/types.omg",
+                    "public data FileArgument { count: u32; }",
                 ),
             ],
             &["--check"],
