@@ -21,7 +21,7 @@ The [Product driver](../driver/compile_product/compile_product.rs) coordinates t
 
 The Psi 03 trace identifies typing. The following
 notes describe these operations and their semantic contracts. Fixture names starting with `pass/` or `fail/` without a
-`tests/fixtures/` path refer to the [former corpus](../../../../../_recycling/tests/README.md#the-former-corpus).
+`tests/fixtures/` path refer to the [former corpus](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/README.md#the-former-corpus).
 
 ## Lexing and parsing
 

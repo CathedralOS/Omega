@@ -332,7 +332,7 @@ expected type or producing an authored type/arity rejection. Negative row
 coordinates still assert. This adds no diagnostic code or coordinate convention.
 The ordinary phase outcome propagates the owned failure to the existing
 publisher before lowering or output. The
-[internal-boundary controls](../../../../../_recycling/tests/delta/internal-boundary/README.md)
+[internal-boundary controls](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/delta/internal-boundary/README.md)
 exercise actual dispatch and publication using synthetic retained frames;
 those frames are not claimed to arise from admitted Delta source.
 
@@ -570,7 +570,7 @@ are dispositioned rather than open: the local-slot, label, and fixup rows have
 no producer-side request and acquire no invented refusal, internal code 3's
 label/fixup contradiction has no producer in this representation, and internal
 codes 1 and 2 have canonical producers exercised by the
-[internal-boundary gate](../../../../../_recycling/tests/delta/internal-boundary/README.md).
+[internal-boundary gate](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/delta/internal-boundary/README.md).
 Lowering constructs a complete expanded
 Gamma plan before publication, and records the height of every generated
 expression. A separate normalizer extracts over-height fragments under the

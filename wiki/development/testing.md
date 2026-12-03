@@ -19,7 +19,7 @@ still choose their inputs. `fmt` already defaulted to the current directory.
 
 Keep a Rust test’s inputs under its crate’s `tests/fixtures/<feature>/<tier>/<case>/`. Multiple owners can share the same input under the repository’s `tests/fixtures/`. Shared Rust harness code lives in `tests/support/`.
 
-Bootstrap tests live in `tests/bootstrap/`, grouped by candidate. The `interpreted/` suite contains its rung and cross-rung gates. The portable [bootstrap checks](../../tests/bootstrap/conformance/README.md) and their expected outcomes can be copied alongside the selected chain. Retired gates and fixtures are available in [the archive](../../_recycling/tests/).
+Bootstrap tests live in `tests/bootstrap/`, grouped by candidate. The `interpreted/` suite contains its rung and cross-rung gates. The portable [bootstrap checks](../../tests/bootstrap/conformance/README.md) and their expected outcomes can be copied alongside the selected chain. Git history retains retired gates and fixtures.
 
 ## Validation scope
 
@@ -30,7 +30,7 @@ recorded the corpus under `tests/omega/` (`corpus_runner`, `cargo xtask corpus`,
 `cargo xtask corpus-gate`, the corpus row measurement and the published
 ledger) was removed on the owner's ruling of 2026-11-13, and the fixtures
 themselves were deleted with it.
-[tests/README.md](../../_recycling/tests/README.md) says how to read a deleted fixture from
+[tests/README.md](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/README.md) says how to read a deleted fixture from
 history. A program a test reads is kept beside the tests, under
 `tests/fixtures/`.
 

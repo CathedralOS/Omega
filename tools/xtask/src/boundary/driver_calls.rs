@@ -63,7 +63,7 @@ fn operation_owner(relative: &str, name: &str) -> Option<&'static str> {
         ))
         .then_some("submit the published Psi program to the native driver");
     }
-    Some("the retired derivation codec belongs in _recycling")
+    Some("the retired derivation codec cannot be used by the native driver")
 }
 
 #[derive(Default)]

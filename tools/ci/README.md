@@ -7,22 +7,10 @@ the LAN VMs ([AGENTS.md](../../AGENTS.md#heavy-checks-run-on-the-lan-vms)).
 
 ## Admission
 
-[Admission](../../.github/workflows/admission.yml) checks the paths in tracked
-Cargo manifests and Rust sources before merge. Every tracked archive file
-belongs under the repository-root [`_recycling/`](../../_recycling/). Active workspaces, dependencies,
-Cargo targets and Rust modules or literal file includes must resolve outside
-`_recycling/`. The check follows literal `#[path]` attributes, including in
-`cfg_attr`, and the `include!`, `include_bytes!` and `include_str!` macros. It
-also evaluates literal `concat!` arguments and `env!("CARGO_MANIFEST_DIR")`.
-Generated source, arbitrary build-script execution and the dependency
-frontmatter of single-file Cargo scripts are outside its scope.
-
-Run `python3 -B tools/ci/check_recycling.py` from a checkout with Python 3.11 or
-newer. `python3 -B tools/ci/test_check_recycling.py` runs its regression checks.
-Admission also requires the shared specification under `wiki/spec/`. It
-also checks Omega run examples in Markdown and Omega source, and checks the
-arguments passed by application integration fixtures for retired selectors.
-It compiles and tests no Rust code.
+[Admission](../../.github/workflows/admission.yml) requires the shared
+specification under `wiki/spec/`. It checks Omega run examples in Markdown
+and Omega source, and checks the arguments passed by application integration
+fixtures for retired selectors.
 
 ## Branch cleanup
 

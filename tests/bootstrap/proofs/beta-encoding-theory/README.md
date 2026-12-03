@@ -66,7 +66,7 @@ materializes the certificate artifact itself: the same host-side
 production plus the recorded extent/digest pin, then an atomic write of
 the complete 135,485,028-byte framed request to PATH. The file is the
 untrusted derivation input the
-[check gate](../../../../_recycling/tests/gamma/beta-encoding-check) frames for the evaluator — producing
+[check gate](https://github.com/CathedralOS/Omega/tree/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/gamma/beta-encoding-check) frames for the evaluator — producing
 it grants no admission.
 
 `sh tests/bootstrap/proofs/beta-encoding-theory/run.sh --mutations` selects the
@@ -105,7 +105,7 @@ only for empty input. Its marked application result publishes bytes without a
 scalar terminator. Three nonempty inputs require status 1 and empty stdout and
 stderr. The exact producer composition is pinned in [source.tsv](source.tsv).
 The unmodified checking entry and its bound identity are reused from
-[derivation-checking](../../../../_recycling/tests/gamma/derivation-checking/README.md), checked here by
+[derivation-checking](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/gamma/derivation-checking/README.md), checked here by
 `require_derivation_checking_entry_identity` before packing.
 
 The emitted complete GTH1 section contains the full error-valued Beta encoder

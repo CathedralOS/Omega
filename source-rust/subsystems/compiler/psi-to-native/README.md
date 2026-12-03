@@ -18,7 +18,7 @@ Stepping enters the selected worker or continues its parked call. A park hands c
 | Complete the requested product | The [program driver](driver/driver.rs) returns the interpreter’s provisions at runtime admission. An image request [collects the required bodies](driver/image/image.rs) and [stage 15](pipeline/15_objects-to-image/) publishes the finished image. [Entry signature and storage contract](representations/program-entry-contracts/program_entry.rs) · [Target arrival ABI](targets/calling-conventions/src/process_entry.rs) |
 | Verify an emitted object | An [explicit stage validator](verification/stage_validators.rs) requests originals from the emission and gives them to [published-object verification](verification/published-objects/). Its checks compare the root and private callable objects against their retained stage inputs before the caller releases the image. |
 
-The public standalone program file is the portable `.psi` artifact. The historical `OMGNTI41` record captured a native realization proposal for a particular artifact and target. Its reader and writer are retained in [the native derivation archive](../../../../_recycling/source-rust/subsystems/compiler/psi-to-native/native-derivation-record/). [Portable Psi encoding](../psi/artifact/wire/encoding.md)
+The public standalone program file is the portable `.psi` artifact. The historical `OMGNTI41` record captured a native realization proposal for a particular artifact and target. Its reader and writer are retained in [the native derivation archive](https://github.com/CathedralOS/Omega/tree/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/source-rust/subsystems/compiler/psi-to-native/native-derivation-record). [Portable Psi encoding](../psi/artifact/wire/encoding.md)
 
 When Psi runs a caller-owned worker, target preparation retains its selected body, its callees and the storage of its execution owner. Provider admission checks the authority of that body and records the sealed operations the interpreter implements. Image requests must also supply a physical implementation for those operations. [Worker selection](representations/target-bound-program/execution_preparation.rs) · [Provider admission](verification/provider-admission/admit_providers.rs)
 
@@ -33,7 +33,7 @@ The image driver plans reachable private callables and emits callback thunks. Ru
 | Program records exchanged by stages | The corresponding form under [representations/](representations/). |
 | Target descriptions, calling conventions and registers | [targets/](targets/) |
 | Independent checks of provider, installation or emitted object evidence | [verification/](verification/) |
-| Implementations held for reference or migration | [Native compiler archive](../../../../_recycling/source-rust/subsystems/compiler/psi-to-native/) |
+| Implementations held for reference or migration | [Native compiler archive](https://github.com/CathedralOS/Omega/tree/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/source-rust/subsystems/compiler/psi-to-native) |
 
 ELF, Mach-O and PE writer tests use fixed encoded inputs with known instruction bytes, relocations, register effects and stack use. The Cargo boundary check records which production packages can read each stage. [Writer fixtures](pipeline/15_objects-to-image/image/src/test_support.rs) · [Stage dependency check](../../../../tools/xtask/src/boundary/native_stages.rs)
 
@@ -89,7 +89,7 @@ unchanged, because a receiving native lowerer does not rerun Psi passes
 native abstract-operations optimizer that used to sit there never ran in the
 shipped compiler, since post-Terminal selections refuse every Psi-phase
 optimization. It is archived with its validators under
-[`_recycling/.../pipeline/03_abstract-operations-to-abstract-operations/`](../../../../_recycling/source-rust/subsystems/compiler/psi-to-native/pipeline/03_abstract-operations-to-abstract-operations/).
+[`_recycling/.../pipeline/03_abstract-operations-to-abstract-operations/`](https://github.com/CathedralOS/Omega/tree/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/source-rust/subsystems/compiler/psi-to-native/pipeline/03_abstract-operations-to-abstract-operations).
 Its global value numbering, control-flow cleanup and proof-check elision passes
 are kept there to be ported as Psi-to-Psi passes.
 

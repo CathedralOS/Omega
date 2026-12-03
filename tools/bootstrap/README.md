@@ -35,14 +35,14 @@ repacked canonical closure and packed support section the same way against
 checks that the record names the chosen evaluator tape, packed closure
 and packed support section. It also pins the staged-compiler gate's
 `development_driver.gamma` diagnostic entry, packed on top of the pinned
-member bytes. The archived [_Delta identity test_](../../_recycling/tests/bootstrap/delta-identity.sh) records its refusal cases.
+member bytes. The archived [_Delta identity test_](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/bootstrap/delta-identity.sh) records its refusal cases.
 `tools/bootstrap/epsilon/evaluator_env.sh` pins the
 `epsilon_compiler.delta.sources` manifest and repacked evaluator closure
 against `bootstrap/epsilon/interpreter/README.md`. Both refuse before writing if
 the bytes differ from the pins, including a changed manifest or member. The Epsilon file also pins the interpreted Omega executable gate’s private `execution_driver.delta`
 slice adapter and the evaluator receipt identity that the pinned Delta edge
 rebuilds from the pinned evaluator, driver and support section;
-the archived [Epsilon identity test](../../_recycling/tests/bootstrap/epsilon-identity.sh) records the driver and receipt refusals
+the archived [Epsilon identity test](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/bootstrap/epsilon-identity.sh) records the driver and receipt refusals
 and every consuming gate's record.
 
 `tools/bootstrap/omega/compiler_env.sh` pins the
@@ -57,7 +57,7 @@ SHA-256 `9cc2d065cf33e3a9de241d061f407665892f7171a431936a0e5ad9e5d3eeea85`.
 It is a separate input fed to the pinned customer entry as sealed bytes,
 not a manifest member.
 
-The archived [identity gates](../../_recycling/tests/bootstrap/) checked the exact bytes written
+The archived [identity gates](https://github.com/CathedralOS/Omega/tree/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/bootstrap) checked the exact bytes written
 and that corrupted or truncated bytes are refused, against the pins. They
 checked the records of the programs that use the bytes, but never grep
 documentation for copies of the hashes or byte counts: a pin repeated in

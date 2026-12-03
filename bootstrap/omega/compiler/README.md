@@ -927,7 +927,7 @@ resource codes 15–23 onto canonical source and 24–25 onto the
 coordinate-free space. Producers still record the unassigned marker for
 the syntax, checking, and coverage refusals themselves, so the encoder
 keeps refusing those recorded tuples until the recording side is wired. The
-[outcome gate](../../../_recycling/tests/bootstrap/omega-outcome/README.md) exercises the
+[outcome gate](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/bootstrap/omega-outcome/README.md) exercises the
 embedded tables, exact and refused frame encodings, bounded arithmetic, and
 the recorded tuples through the selected evaluator.
 
@@ -959,7 +959,7 @@ language limits, and move only with the common seed/checker profile.
 The four direct address-writing paths admit offsets `0..16777211`, matching
 that payload provision; finalization additionally requires every target to lie
 on an instruction start inside the actual payload. The
-[whole-member D customer](../../../_recycling/tests/epsilon/interpreted-omega-experiment/README.md)
+[whole-member D customer](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/epsilon/interpreted-omega-experiment/README.md)
 checks exact forward fixups, sealing, undefined-label failure, and exact/adjacent
 address admission through the selected Epsilon evaluator. It also constructs
 a 79-byte echo/count tape through D's emitters and executes those exact emitted
@@ -975,7 +975,7 @@ states of one canonical invocation. Its retained slices sequence empty,
 trivia-only, ordinary `use path::member;`, basic `[public] data`, and ordinary
 machine roots whose current bodies contain neutral path calls and simple
 assignments.
-The explicit slow [complete-D parser customer](../../../_recycling/tests/bootstrap/omega-parser/README.md)
+The explicit slow [complete-D parser customer](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/bootstrap/omega-parser/README.md)
 checks this manifested implementation through the lower chain. Sum-valued
 parser guards use Epsilon case transitions; scalar equality is not a sum test.
 One root table preserves source order for imports, data, machines, domains, ordinary traits and boundary traits. Optionally

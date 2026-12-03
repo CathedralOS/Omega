@@ -39,7 +39,7 @@ The packed member closure materializes 3,408 lines / 130,363 bytes, SHA-256
 The manifest itself is 5,536 bytes, SHA-256
 `f93d98315b2197d81babcc8b3345a1df0e4eb219bf7e5c3288132ec2d3fe2e5d`;
 `tests/bootstrap/proofs/sources_env.sh` checks both identities against every
-materialization. The [archived identity tests](../../../../_recycling/tests/bootstrap/proofs-identity.sh) record the refusal cases.
+materialization. The [archived identity tests](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/bootstrap/proofs-identity.sh) record the refusal cases.
 A digest is an identity check on the member bytes, not artifact authority for
 the theory.
 
@@ -231,7 +231,7 @@ check on the package bytes, not a proof of the encoded source.
 ## Certificate request
 
 The produced certificate request — the check request the
-[certificate-check gate](../../../../_recycling/tests/gamma/beta-encoding-check/README.md)
+[certificate-check gate](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/gamma/beta-encoding-check/README.md)
 consumes — binds at 135,485,028 bytes, SHA-256
 `7c0e3bf230a2675a170ea77dc6962ef6aa7c03ce15248b27475c7c6a3e592908`
 (`require_beta_encoding_certificate_request_identity` in

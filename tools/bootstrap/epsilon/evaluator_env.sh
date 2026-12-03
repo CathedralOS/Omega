@@ -118,7 +118,7 @@ require_epsilon_evaluator_entry_identity() {
   require_bound_identity "interpreter.delta" \
     "${OMEGA_PATH_EPSILON_EVALUATOR_ENTRY:-$OMEGA_REPO_ROOT/bootstrap/epsilon/interpreter.delta}" \
     "$EPSILON_EVALUATOR_ENTRY_SIZE" "$EPSILON_EVALUATOR_ENTRY_SHA256" \
-    "_recycling/tests/epsilon/evaluator-entry/README.md"
+    "https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/epsilon/evaluator-entry/README.md"
 }
 
 # require_epsilon_evaluator_entry_receipt_identity RECEIPT : the canonical
@@ -130,7 +130,7 @@ require_epsilon_evaluator_entry_receipt_identity() {
   require_bound_identity "Epsilon evaluator canonical receipt" "$1" \
     "$EPSILON_EVALUATOR_ENTRY_RECEIPT_SIZE" \
     "$EPSILON_EVALUATOR_ENTRY_RECEIPT_SHA256" \
-    "_recycling/tests/epsilon/evaluator-entry/README.md"
+    "https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/epsilon/evaluator-entry/README.md"
 }
 
 # require_epsilon_checking_driver_identity : the checking gate's
@@ -140,7 +140,7 @@ require_epsilon_checking_driver_identity() {
   require_bound_identity "checking_driver.delta" \
     "$OMEGA_PATH_EPSILON_CHECKING_DRIVER" \
     "$EPSILON_CHECKING_DRIVER_SIZE" "$EPSILON_CHECKING_DRIVER_SHA256" \
-    "_recycling/tests/epsilon/checking/README.md"
+    "https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/epsilon/checking/README.md"
 }
 
 # require_epsilon_array_storage_driver_identity : the array-storage gate's
@@ -151,7 +151,7 @@ require_epsilon_array_storage_driver_identity() {
     "$OMEGA_PATH_EPSILON_ARRAY_STORAGE_DRIVER" \
     "$EPSILON_ARRAY_STORAGE_DRIVER_SIZE" \
     "$EPSILON_ARRAY_STORAGE_DRIVER_SHA256" \
-    "_recycling/tests/epsilon/array-storage/README.md"
+    "https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/epsilon/array-storage/README.md"
 }
 
 # require_epsilon_controls_identity LABEL SOURCES MANIFEST_SIZE
@@ -187,7 +187,7 @@ require_epsilon_checking_invariants_controls_identity() {
     "$EPSILON_CHECKING_INVARIANTS_CONTROLS_MANIFEST_SHA256" \
     "$EPSILON_CHECKING_INVARIANTS_CONTROLS_PACKED_SIZE" \
     "$EPSILON_CHECKING_INVARIANTS_CONTROLS_PACKED_SHA256" \
-    "_recycling/tests/epsilon/checking-invariants/README.md"
+    "https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/epsilon/checking-invariants/README.md"
 }
 
 # require_epsilon_runtime_invariants_controls_identity : the
@@ -199,7 +199,7 @@ require_epsilon_runtime_invariants_controls_identity() {
     "$EPSILON_RUNTIME_INVARIANTS_CONTROLS_MANIFEST_SHA256" \
     "$EPSILON_RUNTIME_INVARIANTS_CONTROLS_PACKED_SIZE" \
     "$EPSILON_RUNTIME_INVARIANTS_CONTROLS_PACKED_SHA256" \
-    "_recycling/tests/epsilon/runtime-invariants/README.md"
+    "https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/epsilon/runtime-invariants/README.md"
 }
 
 # require_epsilon_runtime_references_controls_identity : the
@@ -211,7 +211,7 @@ require_epsilon_runtime_references_controls_identity() {
     "$EPSILON_RUNTIME_REFERENCES_CONTROLS_MANIFEST_SHA256" \
     "$EPSILON_RUNTIME_REFERENCES_CONTROLS_PACKED_SIZE" \
     "$EPSILON_RUNTIME_REFERENCES_CONTROLS_PACKED_SHA256" \
-    "_recycling/tests/epsilon/runtime-references/README.md"
+    "https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/epsilon/runtime-references/README.md"
 }
 
 # require_epsilon_source_views_controls_identity : the source-views gate's
@@ -223,7 +223,7 @@ require_epsilon_source_views_controls_identity() {
     "$EPSILON_SOURCE_VIEWS_CONTROLS_MANIFEST_SHA256" \
     "$EPSILON_SOURCE_VIEWS_CONTROLS_PACKED_SIZE" \
     "$EPSILON_SOURCE_VIEWS_CONTROLS_PACKED_SHA256" \
-    "_recycling/tests/epsilon/source-views/README.md"
+    "https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/epsilon/source-views/README.md"
 }
 
 # materialize_epsilon_evaluator DEST : write the canonical packed evaluator

@@ -1,0 +1,59 @@
+use representations/source_files/source.omg;
+
+public data ValueBinding [copy] {
+    case NotAName;
+    case Unresolved;
+    // Two visible declarations spell the name; the reference rejects.
+    case Ambiguous;
+    case Local(statement: u64 in Trapping);
+    case Parameter(parameter: u64 in Trapping);
+    case PatternBinder(field: u64 in Trapping);
+    // An exact requirement or a name lookup's representative. At an
+    // expression use the resolver publishes Overloads before returning.
+    case Machine(handle: u64 in Trapping);
+    case Data(item: u64 in Trapping);
+    case DataCase(item: u64 in Trapping, data_case: u64 in Trapping);
+    case GenericParameter(parameter: u64 in Trapping);
+    case Constant(constant: u64 in Trapping);
+    // A bare name in a data declaration's `requires` fact: one of its fields.
+    case Field(field: u64 in Trapping);
+    // `result` in a machine's `ensures` fact: the value the machine returns
+    // (wiki/spec/language/state_contracts.md#returns-and-proof-use).
+    case ReturnedValue(machine: u64 in Trapping);
+    // The callee of a proposition application, which stands only as a
+    // whole fact (wiki/language_guide/chapter_10_compile_time_proofs.md).
+    case Proposition(proposition: u64 in Trapping);
+    // A domain declaration's subject binder in its predicates: the value the
+    // domain classifies (wiki/spec/language/domains.md#declaration-and-membership).
+    case DomainSubject(domain: u64 in Trapping);
+    // `self` in a data declaration's default-domain `requires`.
+    case DataSubject(item: u64 in Trapping);
+    // A compiler-known primitive byte predicate applied to a byte view.
+    case BytePredicate(predicate: BytePredicate);
+    // `size_of` or `align_of`, the primitive layout queries
+    // (wiki/spec/language/counts_and_addresses.md).
+    case LayoutQuery(query: LayoutQuery);
+    // `result` in a callable binder contract belongs to that exact signature,
+    // independently of the enclosing machine's result type.
+    case ContractReturnedValue(contract: u64 in Trapping);
+    case Overloads(representative: u64 in Trapping, candidates: VisibleOverloads);
+    // A bare pattern and its uses name the same evaluated expression.
+    case MatchedSubject(subject: u64 in Trapping);
+}
+
+public data VisibleOverloads [copy] {
+    first: u64 in Trapping;
+    public_only: bool;
+}
+
+public data BytePredicate [copy] {
+    case ValidUtf8;
+    case NoNul;
+    case AsciiOnly;
+    case NonEmpty;
+}
+
+public data LayoutQuery [copy] {
+    case Size;
+    case Align;
+}

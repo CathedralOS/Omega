@@ -1,0 +1,15 @@
+data ConstructionInput {
+    package_count: u32;
+    edge_count: u32;
+    unit_count: u32;
+    entry_unit: u32;
+    entry_name_start: u32;
+    entry_name_end: u32;
+    buffer_length: u32;
+    has_build_sources: bool;
+    build_unit_count: u32;
+    // Three Product tables (3776), up to 64 two-word Build entry selections,
+    // and up to 512 five-word Build source rows.
+    rows: [u32; 6464];
+    bytes: [u8; 8388608];
+}

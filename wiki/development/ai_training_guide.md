@@ -92,7 +92,7 @@ Use this manifest to separate clean training signal from quarantined material:
 | **Clean Primary** | `wiki/spec/`, `wiki/language_guide/`, `source/library/core/CompactBinary/`, curated `samples/cli/{algorithms,collections,systems,text,audio,interpreters}/` | Include directly. Keep multi-file packages together in one training document/context so the model learns flat module organization, not just isolated functions. |
 | **Conditional (Normalize First)** | `source/library/system/`, `source/subsystems/`, `samples/cli/scientific/` | Run the pre-ingestion filters below before including: verify current `use` syntax, strip `TASKS_*.md` / milestone references, and exclude workaround files. |
 | **Eval-Only (Hold Out)** | Positive/negative twin pairs (`invalid_*` samples), sampled `samples/cli/facts/` | Hold out for verifier and soundness-boundary evaluation; never dump into pretraining bulk. |
-| **Quarantine (Never Train)** | `wiki/drafts/`, `wiki/proposals/`, `_recycling/`, `samples/cli/facts/`, `samples/cli/probes/`, `TASKS*.md`, `OWNER_*.md`, git history of retired dialects | Hard-exclude from pretraining, mid-training, and SFT. |
+| **Quarantine (Never Train)** | `wiki/drafts/`, `wiki/proposals/`, `samples/cli/facts/`, `samples/cli/probes/`, `TASKS*.md`, `OWNER_*.md`, git history of retired dialects | Hard-exclude from pretraining, mid-training, and SFT. |
 
 ### Automated pre-ingestion filters
 

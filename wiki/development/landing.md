@@ -69,9 +69,7 @@ PR and existing artifacts; do not create releases or tags for it.
 ## Squash-merge after admission
 
 `admission` stays light and compiles and tests no Rust code. It checks that
-the shared specification exists, that archived files
-live in the repository-root [`_recycling/`](../../_recycling/) and that active
-Cargo and Rust paths stay outside it.
+the shared specification exists and checks CLI examples and integration fixtures.
 
 Inspect the checks and submitted head:
 

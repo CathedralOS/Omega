@@ -1,4 +1,0 @@
-collection | v[i..] | indexing\range_mut | @mutable [u8]
-collection | tail[i] | indexing\element_mut | @mutable u8
-collection | tail[i] | indexing\read | u8
-landing | 7 | u8

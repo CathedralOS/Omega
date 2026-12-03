@@ -1,1 +1,0 @@
-data T{v:u8;} data Cell{t:T;} machine wait() suspends {} machine f(p:@mutable Cell) suspends { suspend wait(); }
