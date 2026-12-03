@@ -384,14 +384,19 @@ machine build(plan: @mutable BuildPlan) crashes? Trap {
     |dependency|::with_alias(@mutable dependency, "api");
     let registration: DependencyRegistration = Build::dependency(plan, dependency);
     let witness: u64 = 7u64;
-    transition selected(@witness) { true -> done(), false -> bad() }
+    let other: u64 = 5u64;
+    transition selected(@witness, @other) { true -> done(), false -> bad() }
     machine done() {}
     machine bad() crashes? Trap { crash Trap; }
 }
-machine selected<'source>(witness: @'source u64) -> bool {
+machine selected<'source, 'other>(witness: @'source u64, other: @'other u64) -> bool {
     let ready: |reflect|::CaseInfo = |reflect|::case_of(|outcomes|::Outcome::<'source>::Ready);
     let payload: |reflect|::FieldInfo = |reflect|::field(|outcomes|::Outcome::<'source>::Ready::value);
-    ready.stable_number == 7 && payload.stable_number == 5 && ready.owner_application == payload.owner_application && ready.member_identity == payload.case_identity
+    let other_field: |reflect|::FieldInfo = |reflect|::field(|outcomes|::Outcome::<'other>::Ready::value);
+    ready.stable_number == 7 && payload.stable_number == 5
+        && ready.owner_application == payload.owner_application && ready.member_identity == payload.case_identity
+        && payload.member_identity == other_field.member_identity && payload.owner_application != other_field.owner_application
+        && payload.qualified_type != other_field.qualified_type
 }"#;
     let dependency = build(r#"builder.product = BuildProduct::Package { name: "library" };"#);
     let (status, report) = invoke(
@@ -399,7 +404,10 @@ machine selected<'source>(witness: @'source u64) -> bool {
             ("build.omg", source),
             ("main.omg", "public data Header { value: u32; }"),
             ("library/build.omg", &dependency),
-            ("library/main.omg", "public data Outcome<'source> { #3 case Empty; #7 case Ready(#5 value: @'source u64); }"),
+            (
+                "library/main.omg",
+                "public data Outcome<'source> { #3 case Empty; #7 case Ready(#5 value: @'source u64); }",
+            ),
         ],
         &["--check"],
     );
