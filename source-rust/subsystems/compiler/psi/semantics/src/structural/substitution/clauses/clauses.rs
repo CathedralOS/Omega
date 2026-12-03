@@ -332,6 +332,64 @@ pub fn substitute_callback_ensures(
                 }
             })
         }
+        fn structural_read(
+            &mut self,
+            root: PlaceId,
+            path: &[ScalarReadProjection],
+            ty: ScalarType,
+        ) -> Result<ScalarTerm, Self::Error> {
+            let actual = self.identity_input(&semantic_vocabulary::StructuralCaseSubject::new(
+                root,
+                Vec::new(),
+            ))?;
+            let mut combined: Vec<ScalarReadProjection> = actual
+                .path()
+                .iter()
+                .copied()
+                .map(|step| match step {
+                    CanonicalStructuralPathSegment::Referent => ScalarReadProjection::Referent,
+                    other => ScalarReadProjection::Static(other),
+                })
+                .collect();
+            combined.extend_from_slice(path);
+            Ok(ScalarTerm::StructuralRead {
+                root: actual.root(),
+                path: combined,
+                scalar_type: ty,
+            })
+        }
+        fn extent(
+            &mut self,
+            root: PlaceId,
+            path: &[CanonicalStructuralPathSegment],
+            scalar_type: semantic_vocabulary::IntegerType,
+        ) -> Result<ScalarTerm, Self::Error> {
+            let actual = self.identity_input(&semantic_vocabulary::StructuralCaseSubject::new(
+                root,
+                path.to_vec(),
+            ))?;
+            Ok(ScalarTerm::ViewExtent {
+                root: actual.root(),
+                path: actual.path().to_vec(),
+                scalar_type,
+            })
+        }
+        fn byte_predicate(
+            &mut self,
+            predicate: semantic_vocabulary::ByteSequencePredicate,
+            root: PlaceId,
+            path: &[CanonicalStructuralPathSegment],
+        ) -> Result<ScalarTerm, Self::Error> {
+            let actual = self.identity_input(&semantic_vocabulary::StructuralCaseSubject::new(
+                root,
+                path.to_vec(),
+            ))?;
+            Ok(ScalarTerm::ByteSequencePredicate {
+                predicate,
+                root: actual.root(),
+                path: actual.path().to_vec(),
+            })
+        }
         fn case(
             &mut self,
             _root: PlaceId,
@@ -339,6 +397,21 @@ pub fn substitute_callback_ensures(
             _case: StructuralCaseId,
         ) -> Result<CaseAnswer, Self::Error> {
             Err("callback result relation sum case projection is not supported yet")
+        }
+        fn case_predicate(
+            &mut self,
+            root: PlaceId,
+            path: &[CanonicalStructuralPathSegment],
+            case: StructuralCaseId,
+        ) -> Result<Proposition, Self::Error> {
+            let actual = self.identity_input(&semantic_vocabulary::StructuralCaseSubject::new(
+                root,
+                path.to_vec(),
+            ))?;
+            Ok(Proposition::StructuralCaseMembership {
+                subject: actual,
+                case,
+            })
         }
     }
     let mut bindings = CallbackRelationBindings { scalars, places };
