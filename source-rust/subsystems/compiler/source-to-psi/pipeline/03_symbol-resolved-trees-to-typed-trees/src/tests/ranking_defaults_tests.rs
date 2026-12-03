@@ -39,6 +39,8 @@ fn ranking_defaults_follow_typed_carriers_and_selected_length() {
         machine remaining(n: u64) terminates by 4u64 - n {}
         machine signed_difference(n: i32) terminates by 4i32 - n {}
         machine comparison(n: u64) terminates by n < 4u64 {}
+        machine called(n: u64) terminates by later(n) {}
+        machine later(n: u64) -> u64 { n }
         machine signed(n: i32) terminates by n {}
         machine slice(items: @[u8]) terminates by items {}
         machine length(items: @[u8]) terminates by items.length {}
@@ -58,6 +60,7 @@ fn ranking_defaults_follow_typed_carriers_and_selected_length() {
         ("remaining", RankingViewId::NAT_DESCENDING),
         ("signed_difference", RankingViewId::NULL),
         ("comparison", RankingViewId::NULL),
+        ("called", RankingViewId::NAT_DESCENDING),
         ("slice", RankingViewId::SLICE_LENGTH),
         ("length", RankingViewId::NAT_DESCENDING),
         ("nested_field", RankingViewId::NAT_DESCENDING),
