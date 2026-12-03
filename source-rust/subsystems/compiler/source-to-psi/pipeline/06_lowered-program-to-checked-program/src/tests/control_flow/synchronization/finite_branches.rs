@@ -383,5 +383,5 @@ fn a_store_through_the_selected_reference_clears_the_matching_cell() {
         super::execute_with_input(&safe, input);
     }
     let blocked = safe.replace("true -> @a, false -> @b", "true -> @b, false -> @a");
-    reject_deadlock(&blocked);
+    expect_unproved_progress_at(&blocked, "await_clear");
 }
