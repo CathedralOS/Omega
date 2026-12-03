@@ -375,7 +375,7 @@ fn arithmetic_contract(
             if x86 {
                 alternatives.push(AlternativeContract {
                     applicability: ExpectedApplicability::OptimizationClobberingFlags(
-                        "X86SelectXorZeroI64MaterializationV1",
+                        "X86SelectXorZeroI64Materialization",
                     ),
                     size: MachineSizeKnowledge::ExactBytes(3),
                     reads: &[],

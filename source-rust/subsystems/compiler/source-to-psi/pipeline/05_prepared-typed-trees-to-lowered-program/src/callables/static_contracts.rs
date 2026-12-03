@@ -89,10 +89,11 @@ pub(crate) struct SourceRecordBinding {
     /// Applied signatures stay with the prepared schema; calls only select a member.
     pub signatures: Vec<crate::source_state::signature::StateSignature>,
 }
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SourceImplementation {
     Machine(MachineId),
     Parameter(terminal_psi::static_reach::StaticReachParameter),
+    Requirement(MachineId),
     Native(SymbolHandle),
 }
 #[derive(Debug, Clone)]
@@ -360,6 +361,18 @@ impl StaticContracts {
                 }
                 SourceImplementation::Parameter(parameter) => {
                     StaticImplementation::Parameter(parameter)
+                }
+                SourceImplementation::Requirement(requirement) => {
+                    if module.machine(requirement).is_none() {
+                        return Err(refuse(
+                            context,
+                            terminal_check_tables::Construct::Machine,
+                            Unserved::Declaration(
+                                "conformance lost its exact supplying requirement",
+                            ),
+                        ));
+                    }
+                    StaticImplementation::Requirement(requirement)
                 }
                 SourceImplementation::Native(source) => {
                     let candidate = native

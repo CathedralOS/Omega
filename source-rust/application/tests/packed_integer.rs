@@ -11,8 +11,8 @@ use std::fs;
 const SELECTIONS: &[&[&str]] = &[
     &[],
     &[
-        "SelectedAcyclicCallInliningV1",
-        "SelectedPackedVectorPromotionV1",
+        "SelectedAcyclicCallInlining",
+        "SelectedPackedVectorPromotion",
     ],
 ];
 
@@ -929,6 +929,65 @@ public machine main() crashes? Trap {{
             );
         }
     }
+}
+
+#[test]
+fn signed_dword_products_wrap_independently() {
+    let left = [i32::MIN, i32::MAX, -65537, 12345];
+    let right = [-1, 2, 65537, -7];
+    let literals = |lanes: [i32; 4]| lanes.map(|x| format!("{x}i32")).join(", ");
+    let checks = left
+        .iter()
+        .zip(right)
+        .enumerate()
+        .map(|(i, (a, b))| format!("product.values[{i}] == {}i32", a.wrapping_mul(b)))
+        .collect::<Vec<_>>()
+        .join(" && ");
+    let source = format!(
+        r#"
+use {{system}}/simd/u32x4.omg as words;
+use {{system}}/simd/simd.omg as simd;
+public machine main() crashes? Trap {{
+    let a: |simd|::Lanes<i32, 4> = |simd|::Lanes {{ values: [{}] }};
+    let b: |simd|::Lanes<i32, 4> = |simd|::Lanes {{ values: [{}] }};
+    let product: |simd|::Lanes<i32, 4> = |words|::wrapping_mul_i32x4(@a, @b);
+    transition {checks} {{ true -> done(), false -> wrong() }}
+    machine done() {{}}
+    machine wrong() crashes Trap {{ crash Trap; }}
+}}
+"#,
+        literals(left),
+        literals(right)
+    );
+    assert_silent_return_under_each_selection(&source);
+}
+
+#[test]
+fn unsigned_dot_product_groups_four_full_range_byte_products() {
+    assert_silent_return_under_each_selection(
+        r#"
+use {system}/simd/u8x16.omg as bytes;
+use {system}/simd/u32x4.omg as words;
+use {system}/simd/simd.omg as simd;
+
+
+public machine main() crashes? Trap {
+    let a: [u8; 16] = [255u8, 255u8, 255u8, 255u8, 255u8, 0u8, 128u8, 1u8, 1u8, 2u8, 3u8, 4u8, 7u8, 11u8, 13u8, 17u8];
+    let b: [u8; 16] = [255u8, 255u8, 255u8, 255u8, 128u8, 255u8, 127u8, 254u8, 64u8, 63u8, 62u8, 61u8, 1u8, 1u8, 1u8, 1u8];
+    let left: |simd|::Lanes<u8, 16> = |bytes|::load(@a);
+    let right: |simd|::Lanes<u8, 16> = |bytes|::load(@b);
+    let dots: |simd|::Lanes<u32, 4> = |words|::udot_u8x16(@left, @right);
+    let mutable lanes: [u32; 4];
+    |words|::store(@mutable lanes, @dots);
+    transition lanes[0u64] == 260100u32 && lanes[1u64] == 49150u32 && lanes[2u64] == 620u32 && lanes[3u64] == 48u32 {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#,
+    );
 }
 
 #[test]

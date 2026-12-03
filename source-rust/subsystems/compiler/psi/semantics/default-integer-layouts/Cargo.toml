@@ -5,7 +5,7 @@ license.workspace = true
 version.workspace = true
 
 [lib]
-path = "integer_defaults.rs"
+path = "default_integer_layouts.rs"
 
 [dependencies]
 layout-plans = { path = "../../layouts/geometry" }

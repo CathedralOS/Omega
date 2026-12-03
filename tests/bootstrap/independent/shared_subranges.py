@@ -10,7 +10,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'tests/bootstrap'))
 from compiled import execute, stamp
-encode = runpy.run_path(str(ROOT / 'source/application/construction/construct.py'))['encode']
+encode = runpy.run_path(str(ROOT / 'tests/bootstrap/independent/construct.py'))['encode']
 
 FIRST = '''data Buffer { bytes: [u8; 3]; }
 machine first(part: @[u8]) -> u8 {
@@ -54,6 +54,10 @@ CASES = (
     ('metadata-empty', program('source.length..source.length', ''), 0),
     ('explicit-length', program('lo..source.length', 'lo <= source.length'), 42),
     ('literal', program('1..2', 'source.length >= 2'), 42),
+    ('fresh-local-tail', FIRST + '''machine cut(source: @[u8]) -> u8 {
+        let mutable local: Buffer; local.bytes[0] = 42; transition { _ -> local_read(@local.bytes[..]) }
+        machine local_read(part: @[u8]) -> u8 { first(part) }
+        } machine main() -> u8 { let buffer: Buffer; cut(@buffer.bytes[..]) }''', 42),
 )
 REFUSALS = (
     ('retired-length-endpoint', program('lo..source.len', 'lo <= source.length'), 2),
@@ -71,10 +75,6 @@ REFUSALS = (
         machine main() -> u8 { let buffer: Buffer; cut(@buffer.bytes[..], @buffer.bytes[..], 1, 2) }''', 2),
     ('bool-endpoint', FIRST + '''machine cut(source: @[u8], hi: bool) -> u8 { first(@source[0..hi]) }
         machine main() -> u8 { let buffer: Buffer; cut(@buffer.bytes[..], true) }''', 1),
-    ('fresh-local-tail', FIRST + '''machine cut(source: @[u8]) -> u8 {
-        let local: Buffer; transition { _ -> local_read(@local.bytes[..]) }
-        machine local_read(part: @[u8]) -> u8 { first(part) }
-        } machine main() -> u8 { let buffer: Buffer; cut(@buffer.bytes[..]) }''', 2),
 )
 
 
@@ -85,7 +85,7 @@ def product_helpers():
                               ('traversal', 'alpha/../build.omg', False),
                               ('empty-component', 'alpha//build.omg', False)):
         arms = 'true -> 42, _ -> 7' if valid else 'true -> 7, _ -> 42'
-        entry = 'machine main() -> u8 crashes Trap { transition build_path_valid("' + path + '") { ' + arms + ' } }\n'
+        entry = 'machine main() -> u8 crashes? Trap { transition build_path_valid("' + path + '") { ' + arms + ' } }\n'
         yield 'product-' + name, declarations + entry, 42
 
 

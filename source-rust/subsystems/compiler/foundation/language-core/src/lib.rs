@@ -12,6 +12,7 @@ pub mod bundled_files;
 pub mod byte_predicates;
 pub mod core_vocabulary;
 pub mod float_operations;
+#[path = "inline_assembly/inline_assembly.rs"]
 pub mod inline_assembly;
 pub mod sealed_intrinsics;
 mod source_semantics;

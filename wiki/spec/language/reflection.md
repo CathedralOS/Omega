@@ -78,7 +78,14 @@ or writing a field on a value still requires the corresponding access.
 Named decision: `domain-access-unification`, settled 2026-11-01.
 
 `|reflect|::field(Type::field)` selects a semantic field declaration and returns
-`FieldInfo`. `|reflect|::callable(Path::machine)` selects either an exact concrete
+`FieldInfo`. Under [fixed layout placement and overlays](../layouts/plans.md#tagged-and-untagged-overlays),
+`|reflect|::case_of(Type::Case)` selects the declared case and returns its
+`CaseInfo`. `|reflect|::field(Type::Case::field)` selects a field of that exact
+case payload. Both retain the owner and type application and follow the same
+visibility and schema correspondence as enumeration. Selecting a declaration
+does not establish that an instance currently has that case.
+
+`|reflect|::callable(Path::machine)` selects either an exact concrete
 machine or an exact trait machine requirement and returns `CallableInfo`.
 These compiler-known core queries add no keyword and follow ordinary lexical
 resolution, dependency and visibility rules. They do not evaluate an instance,

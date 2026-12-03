@@ -138,7 +138,8 @@ pub(super) fn apply_requirement(
     program: &mut TypedTrees,
     site: Site,
     applied: &Applied,
-    arguments: &[StaticMachineArgument],
+    arguments: &mut [StaticMachineArgument],
+    generated: &mut super::GeneratedMachines,
 ) -> Served<()> {
     if let Some((owner, requirement)) = program.trait_machine_signature(applied.target)
         && !owner.is_boundary
@@ -360,6 +361,48 @@ pub(super) fn apply_requirement(
     } else {
         None
     };
+    let parameters = program
+        .trait_machine_signature(applied.target)
+        .map(|(_, requirement)| {
+            program
+                .state_signature_type_parameters(requirement)
+                .to_vec()
+        })
+        .unwrap_or_default();
+    let mut changed = super::applied_conformances::close_static_arguments(
+        program,
+        arguments,
+        lexical_owner,
+        generated,
+    )?;
+    if parameters.len() == arguments.len() {
+        for (parameter, argument) in parameters.iter().zip(arguments.iter_mut()) {
+            let closes = match parameter.kind {
+                TypeParameterKind::Machine { .. } => true,
+                TypeParameterKind::Proof { .. } => {
+                    argument.const_literal.is_none() && argument.evidence_projection.is_none()
+                }
+                _ => false,
+            };
+            if closes && argument.application.is_some() {
+                super::application::close_machine_argument(
+                    program,
+                    applied.application,
+                    argument,
+                    generated,
+                )?;
+                changed = true;
+            }
+        }
+    }
+    if changed {
+        program
+            .expression_table
+            .set_static_machine_application_arguments(applied.application, arguments);
+        if let Some(call) = site.static_fields_mut(program) {
+            *call.arguments = arguments.to_vec().into_boxed_slice();
+        }
+    }
     let selected = if let Some(environment) = environment {
         static_operand_binding::prepare_requirement_in_scope(
             program,

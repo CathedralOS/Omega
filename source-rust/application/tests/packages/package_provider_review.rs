@@ -93,7 +93,8 @@ public LocalReader satisfies Reader {
     );
     assert_eq!(status, Some(1), "{report}");
     assert!(
-        report.contains("result.multiplicity") && report.contains("Reader::status"),
+        report.contains("names the private data declaration `Status`")
+            && report.contains("LocalReader::status"),
         "{report}"
     );
 }

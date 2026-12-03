@@ -21,13 +21,24 @@ pub(super) fn walk(
 ) -> Result<Walked, Error> {
     use semantic_vocabulary::StructuralPlaceKind;
     let module = walks.map(|walks| walks.module);
+    let transports_result = |kind: &terminal_psi::OperationKind| {
+        module
+            .and_then(|module| placed::stable_accessor(module, kind))
+            .is_some_and(|accessor| {
+                matches!(
+                    accessor.kind,
+                    terminal_psi::TerminalAccessorKind::Take
+                        | terminal_psi::TerminalAccessorKind::Swap
+                )
+            })
+    };
     use terminal_psi::TerminalMachineResult;
     // A requirement has no activation to walk, but its signature still owns
     // exact claim rows. Prepare or verify those without inventing a body.
     if machine.blocks.is_empty() {
         let claims = claim_mode
             .map(|mode| {
-                let (flow, _) = claims::Flow::new(machine, types, mode)?;
+                let (flow, _) = claims::Flow::new(machine, types, mode, transports_result)?;
                 flow.finish(machine)
             })
             .transpose()?;
@@ -170,9 +181,17 @@ pub(super) fn walk(
         }
     }
     let mut has_borrowed_windows = false;
+    let mut has_partial_construction = false;
     for operation in machine.operations() {
         if let terminal_psi::OperationKind::ReleaseReference { source, .. } = operation.kind {
             descriptor_releases.insert(source);
+        }
+        if let terminal_psi::OperationKind::EstablishRecord { fields }
+        | terminal_psi::OperationKind::EstablishStructuralCase { fields, .. } = &operation.kind
+        {
+            has_partial_construction |= fields
+                .iter()
+                .any(|f| f.value == terminal_psi::RecordFieldValue::Uninitialized);
         }
         has_borrowed_windows |= matches!(
             operation.kind,
@@ -294,7 +313,8 @@ pub(super) fn walk(
             .operations()
             .any(|operation| placed::needs_custody(module, operation))
     });
-    let observe_copyable = placed_transfers
+    let observe_copyable = has_partial_construction
+        || placed_transfers
         || machine.blocks.iter().any(|block| {
             matches!(
                 block.terminator,
@@ -526,7 +546,7 @@ pub(super) fn walk(
         .collect::<Result<Vec<_>, _>>()?;
     let (claim_flow, initial_claims) = match claim_mode {
         Some(mode) => {
-            let (flow, state) = claims::Flow::new(machine, types, mode)?;
+            let (flow, state) = claims::Flow::new(machine, types, mode, transports_result)?;
             (Some(flow), state)
         }
         None => (None, claims::ClaimsState::default()),
@@ -535,6 +555,7 @@ pub(super) fn walk(
         regions,
         active,
         claims: initial_claims,
+        residents: Default::default(),
     };
     let first = index(machine.entry.get())?;
     if first >= machine.blocks.len() {

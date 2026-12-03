@@ -34,8 +34,8 @@ machine exercise(main: @mutable Main) crashes? Trap {
         Leading::Byte { value } -> seen(value),
         _ -> miss()
     }
-    machine seen(value: u64) { transition value == 79 { true -> {}, _ -> miss() } }
-    machine miss() { crash Trap; }
+    machine seen(value: u64) crashes? Trap { transition value == 79 { true -> {}, _ -> miss() } }
+    machine miss() crashes Trap { crash Trap; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

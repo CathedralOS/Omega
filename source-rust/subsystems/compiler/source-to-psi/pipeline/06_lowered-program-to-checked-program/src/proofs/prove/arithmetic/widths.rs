@@ -428,7 +428,7 @@ impl Prover<'_> {
                             target_type,
                             operand,
                         } if matches!(operand.as_ref(), ScalarTerm::Integer { .. }) => {
-                            // `known.rs` unfolds `v_cast < n` into
+                            // `known/known.rs` unfolds `v_cast < n` into
                             // `IntegerExactCast(literal) < n`. Rebind the
                             // relation onto the cast value `v_cast` via
                             // `ValueEqualityTransport` so its `IntegerCastBound`

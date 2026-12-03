@@ -192,6 +192,7 @@ pub(in crate::tests) fn store(slot: usize, path: Vec<usize>, value: Expression) 
 pub(in crate::tests) fn pair_of(a: u128, b: u128) -> Expression {
     of(
         ExpressionKind::Record {
+            mutable_omission: None,
             package_witnesses: Vec::new(),
             erased: Vec::new(),
             fields: vec![(0, unsigned(a)), (1, unsigned(b))],

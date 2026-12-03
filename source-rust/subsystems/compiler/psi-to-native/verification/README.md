@@ -11,7 +11,7 @@ install a handler. Their callers need the checked records during compilation.
   its inbound ABI and the registrar operation to the same published Psi program.
 - [Provider admission](provider-admission/src/lib.rs) checks the program's
   bindings and permissions and issues the corresponding admitted executions,
-  installations and callbacks. Its [same-stack evidence](provider-admission/same-stack/src/lib.rs)
+  installations and callbacks. Its [same-stack evidence](provider-admission/same-stack/src/admit_same_stack_contribution.rs)
   binds an opaque call's stack use to the exact provider plan, requirement and receipt.
   Its [authority review receipt](provider-admission/authority/receipt.rs) checks the
   reviewed leaves against the physical classification and receiving permission,
@@ -20,7 +20,7 @@ install a handler. Their callers need the checked records during compilation.
   callback and installed-interrupt cohorts read by installation admission and
   post-selection stages without linking provider admission or earlier program forms.
   Later stages retain these records through publication.
-  [Task activation checks](provider-admission/src/task_activations/mod.rs) match the selected
+  [Task activation checks](provider-admission/src/entries/task_activations/task_activations.rs) match the selected
   runtime, stack geometry and suspension obligations to the published demand.
 - [Native Build bindings](native-bindings/bindings.rs) rejoin the evaluated
   receipt and service declaration to the canonical Psi boundary, target layout

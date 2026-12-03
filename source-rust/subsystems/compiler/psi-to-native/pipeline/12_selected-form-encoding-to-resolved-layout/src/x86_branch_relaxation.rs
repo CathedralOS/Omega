@@ -69,7 +69,7 @@ pub(crate) fn stage_optimized_x86_branch_relaxation(
     let mut history = audit_requested.then(SweepHistory::default);
     let mut functions = source.functions().to_vec();
     let usage = relax_branches(roots, &mut functions, controls, budget, history.as_mut())?;
-    let policy = X86BranchRelaxationPolicy::X86RelaxConditionalBranchesToRel8V1;
+    let policy = X86BranchRelaxationPolicy::X86RelaxConditionalBranchesToRel8;
     let audit = history.map(|history| {
         let output_revision = revision_identity(roots, &functions);
         let identity = artifact_identity(

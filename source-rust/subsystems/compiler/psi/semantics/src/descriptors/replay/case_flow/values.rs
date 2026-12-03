@@ -456,7 +456,9 @@ fn ordinary_type(
     structural_type: StructuralTypeId,
     active: &mut BTreeSet<StructuralTypeId>,
 ) -> bool {
-    if !plain_owned_shape(replay.types.iter(), structural_type) || !active.insert(structural_type) {
+    if !plain_owned_shape_indexed(&replay.type_index, structural_type)
+        || !active.insert(structural_type)
+    {
         return false;
     }
     let Some(declaration) = replay.type_index.find(structural_type) else {

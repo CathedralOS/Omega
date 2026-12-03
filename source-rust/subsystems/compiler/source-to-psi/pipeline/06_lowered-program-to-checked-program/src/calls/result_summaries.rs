@@ -570,6 +570,39 @@ impl Bindings for Returned<'_> {
     ) -> Result<ScalarTerm, Unbound> {
         Err(Unbound::Unproved("storage has no name in a result summary"))
     }
+    fn structural_read(
+        &mut self,
+        root: PlaceId,
+        path: &[semantic_vocabulary::ScalarReadProjection],
+        scalar_type: ScalarType,
+    ) -> Result<ScalarTerm, Unbound> {
+        let is_borrowed_readable_formal = path.last()
+            == Some(&semantic_vocabulary::ScalarReadProjection::Alignment)
+            && self.lowered.structural_parameters.iter().any(|formal| {
+                formal.place == root
+                    && formal.access != terminal_psi::StructuralAccess::Owned
+                    && formal.access != terminal_psi::StructuralAccess::WriteOnlyBorrow
+            });
+        if !is_borrowed_readable_formal {
+            return Err(Unbound::Unproved("storage has no name in a result summary"));
+        }
+        let mut bound_path = Vec::with_capacity(path.len());
+        for step in path {
+            match step {
+                semantic_vocabulary::ScalarReadProjection::Index(term) => {
+                    bound_path.push(semantic_vocabulary::ScalarReadProjection::Index(Box::new(
+                        crate::bound(term, self)?,
+                    )));
+                }
+                other => bound_path.push(other.clone()),
+            }
+        }
+        Ok(ScalarTerm::StructuralRead {
+            root,
+            path: bound_path,
+            scalar_type,
+        })
+    }
     fn case(
         &mut self,
         _: PlaceId,

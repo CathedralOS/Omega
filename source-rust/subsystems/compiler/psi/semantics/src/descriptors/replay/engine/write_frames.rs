@@ -337,12 +337,12 @@ impl<'a> Replay<'a> {
             match access {
                 StructuralAccess::SharedBorrow => continue,
                 StructuralAccess::Owned => {
-                    if !plain_owned_shape(self.types.iter(), structural_type) {
+                    if !plain_owned_shape_indexed(&self.type_index, structural_type) {
                         return false;
                     }
                 }
                 StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow => {
-                    if !plain_owned_shape(self.types.iter(), structural_type) {
+                    if !plain_owned_shape_indexed(&self.type_index, structural_type) {
                         return false;
                     }
                     if self.argument_is_access_view_provider(machine, before, call, position) {

@@ -331,9 +331,13 @@ fn a_promise_holds_over_a_ranked_loop_and_not_over_an_unranked_one() {
         )
     };
     accepted(&program("\nterminates by remaining"));
-    assert_eq!(
-        refused(&program("")),
-        "contract termination promise over a call cycle"
+    assert!(
+        matches!(
+            judged(&program("")),
+            RouteVerdict::Rejected { violations, .. }
+                if violations.iter().any(|v| v.statement == "recursive machine-call cycle has no ordinary termination proof")
+        ),
+        "an unranked cycle under a termination promise must be rejected"
     );
     let ranked = program("\nterminates by remaining");
     assert_unchanged_measure_refuses(

@@ -15,6 +15,7 @@ pub(crate) mod clauses;
 pub(crate) mod declarations;
 pub(crate) mod namespaces;
 mod spelled_integers;
+#[path = "names/symbol_table/symbol_table.rs"]
 mod symbol_table;
 pub(crate) mod types;
 

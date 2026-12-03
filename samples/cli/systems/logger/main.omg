@@ -43,7 +43,7 @@ data Main {
 }
 
 // Record one log entry; dispatch on the level case.
-machine log(main: @mutable Main, level: LogLevel) {
+machine log(main: @mutable Main, level: LogLevel) terminates? {
     transition level {
         LogLevel::Debug -> on_debug(main),
         LogLevel::Info -> on_info(main),
@@ -52,27 +52,27 @@ machine log(main: @mutable Main, level: LogLevel) {
         _ -> done()
     }
 
-    machine on_debug(main: @mutable Main) {
+    machine on_debug(main: @mutable Main) terminates? {
         main.logger.debug_count = main.logger.debug_count + 1;
     }
 
-    machine on_info(main: @mutable Main) {
+    machine on_info(main: @mutable Main) terminates? {
         main.logger.info_count = main.logger.info_count + 1;
     }
 
-    machine on_warn(main: @mutable Main) {
+    machine on_warn(main: @mutable Main) terminates? {
         main.logger.warn_count = main.logger.warn_count + 1;
     }
 
-    machine on_error(main: @mutable Main, code: i32 in |numeric_policy|::Saturating) {
+    machine on_error(main: @mutable Main, code: i32 in |numeric_policy|::Saturating) terminates? {
         main.logger.error_count = main.logger.error_count + 1;
         main.logger.error_code_sum = main.logger.error_code_sum + code;
     }
 
-    machine done() {}
+    machine done() terminates? {}
 }
 
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("logger: counting log entries by severity into a weighted score");
     // Log five Info entries.
     log(main, LogLevel::Info);
@@ -104,56 +104,56 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
 
     // Also verify the per-level counts as a sanity check.
-    machine check_counts(main: @mutable Main) blocks? {
+    machine check_counts(main: @mutable Main) terminates? blocks? {
         transition main.logger.info_count == 5 {
             true -> blocks? check_warn(main),
             _ -> blocks? bad_info(main)
         }
     }
 
-    machine check_warn(main: @mutable Main) blocks? {
+    machine check_warn(main: @mutable Main) terminates? blocks? {
         transition main.logger.warn_count == 4 {
             true -> blocks? check_error(main),
             _ -> blocks? bad_warn(main)
         }
     }
 
-    machine check_error(main: @mutable Main) blocks? {
+    machine check_error(main: @mutable Main) terminates? blocks? {
         transition main.logger.error_count == 1 {
             true -> blocks? good(main),
             _ -> blocks? bad_error(main)
         }
     }
 
-    machine good(main: @mutable Main) blocks? {
+    machine good(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("PASS: 5 info + 4 warn + 1 error scored 70 (exit 70)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(70);
     }
 
-    machine bad_score(main: @mutable Main) blocks? {
+    machine bad_score(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("FAIL: wrong weighted score (exit 71)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(71);
     }
 
-    machine bad_info(main: @mutable Main) blocks? {
+    machine bad_info(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("FAIL: wrong info count (exit 72)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(72);
     }
 
-    machine bad_warn(main: @mutable Main) blocks? {
+    machine bad_warn(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("FAIL: wrong warn count (exit 73)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(73);
     }
 
-    machine bad_error(main: @mutable Main) blocks? {
+    machine bad_error(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("FAIL: wrong error count (exit 74)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -162,7 +162,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

@@ -23,7 +23,7 @@ impl<'a> super::super::Storage<'a> {
                 continue;
             };
             let concerns = Construct::Obligation(loan.obligation);
-            let sources = terminal_semantics::borrowed_loan_sources(
+            let sources = terminal_semantics::borrowed_contents_loan_sources(
                 module,
                 self.lowered,
                 references,

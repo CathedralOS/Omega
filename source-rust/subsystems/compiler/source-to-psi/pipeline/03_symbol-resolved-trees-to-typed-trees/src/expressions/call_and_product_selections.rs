@@ -39,6 +39,9 @@ pub(crate) fn names_replaced_prelude_operation(
         Some(language_core::core_vocabulary::CoreVocabulary::Reflection(
             language_core::core_vocabulary::ReflectionDeclaration::Field,
         )) => Some("describe_field"),
+        Some(language_core::core_vocabulary::CoreVocabulary::Reflection(
+            language_core::core_vocabulary::ReflectionDeclaration::CaseOf,
+        )) => Some("describe_case"),
         _ => None,
     };
     selected != target

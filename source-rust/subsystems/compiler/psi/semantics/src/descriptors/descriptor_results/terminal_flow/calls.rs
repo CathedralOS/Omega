@@ -236,8 +236,8 @@ impl FlowAdapter<'_> {
                     && self.slot_kind.tracks_references()
                     && let Some(result) = result
                 {
-                    let inventory = self.slot_kind.owned_inventory(
-                        &self.module.types.structural_types,
+                    let inventory = self.slot_kind.owned_inventory_indexed(
+                        self.zeroed_cases.types(),
                         result.place,
                         result.structural_type,
                     )?;
@@ -537,7 +537,7 @@ impl FlowAdapter<'_> {
                     DescriptorSlotKind::BorrowedStorage | DescriptorSlotKind::AccessOrigins
                 )
                 && result.is_none_or(|r| {
-                    plain_owned_shape(self.module.types.structural_types.iter(), r.structural_type)
+                    plain_owned_shape_indexed(self.zeroed_cases.types(), r.structural_type)
                 })
             {
                 // The sealed park reads the stored reference, not the

@@ -596,8 +596,8 @@ fn empty_results_keep_call_requirements_crash_coverage_and_progress() {
          machine main() {}",
     );
     assert!(
-        matches!(&termination[0], Ok(RouteVerdict::FallBack(refusal))
-            if refusal.detail.contains("termination promise over a call cycle")),
+        matches!(&termination[0], Ok(RouteVerdict::Rejected { violations, .. })
+            if violations.iter().any(|v| v.statement.contains("recursive machine-call cycle has no ordinary termination proof"))),
         "an empty result does not prove an unranked call cycle terminates: {termination:?}",
     );
 }

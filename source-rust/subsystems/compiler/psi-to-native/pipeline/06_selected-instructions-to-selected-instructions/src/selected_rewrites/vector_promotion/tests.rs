@@ -2181,7 +2181,7 @@ fn validate_selected_program(
         register_environment: env.identity(),
     };
     let selected = optimization_core::OptimizationSelections::new([
-        optimization_core::Optimization::SelectedPackedVectorPromotionV1,
+        optimization_core::Optimization::SelectedPackedVectorPromotion,
     ])
     .unwrap();
     let run = crate::selected_rewrites::structural_rewrites::run_structural_rewrites(

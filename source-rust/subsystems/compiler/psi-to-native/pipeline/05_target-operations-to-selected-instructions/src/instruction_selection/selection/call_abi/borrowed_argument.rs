@@ -310,7 +310,15 @@ pub(crate) fn validate_borrowed_argument(
         }
     } else if let Some(shape) = storage_loan {
         shape
-    } else if block_forward && aggregate_block_home.is_none() {
+    } else if block_forward
+        && aggregate_block_home.is_none_or(|(_, declaration)| {
+            terminal_semantics::descriptor_parameter_access(
+                declaration,
+                signature.structural_types.iter(),
+            )
+            .is_some()
+        })
+    {
         destination_shape
     } else if let Some((offset, _)) = byte_view {
         if offset != target.source_byte_offset {

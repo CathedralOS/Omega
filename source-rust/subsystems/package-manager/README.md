@@ -1,7 +1,7 @@
 # Omega Package Manager
 
 The [package manager](package_manager.rs) admits sources, gathers review decisions
-and publishes the accepted project files. The [transaction](transaction/mod.rs)
+and publishes the accepted project files. The [transaction](transaction/transaction.rs)
 holds the project lock while its caller executes each requested Build and returns
 its evidence. The application’s Build host still needs to connect that loop to
 the relocated compiler.
@@ -35,7 +35,7 @@ while application Build runs the admitted target requests. Before it writes
 decision documents or publishes accepted files, completion needs every target
 from that admission. The original proposal handle stays borrowed throughout,
 so completion checks the file admission read, not a replacement. The package manager discovers bindings, reuses matching reviews within
-this invocation and compares the resulting policies. The [project module](project/mod.rs) resolves the dependencies that Build
+this invocation and compares the resulting policies. The [project module](project/project.rs) resolves the dependencies that Build
 requests. It reuses each workspace member's first Build result, looks up
 providers by their Build-scoped aliases, and prepares dependencies for the
 host or deployment target. Compilation calls `project::open_products`. Package
@@ -210,13 +210,13 @@ Each occurrence opens a Product from the Build that resolved its sources.
 The compiler checks the declarations a package publishes, including unused
 exports, and selects providers for the requested target. A consumer whose
 semantic bindings change during discovery is checked with the settled bindings.
-[Review passes](review/candidate/passes.rs)
+[Review passes](review/candidate/candidate.rs)
 
 When the same review makes a second pass, it can carry a package's first
 result if the selected entry, inputs, Build observations, permissions and
 target handoff still match. A later invocation starts a fresh review of the
 acquired source. The closure retains up to 64 MiB of canonical policy data.
-[Occurrence review](review/candidate/passes/occurrences.rs)
+[Occurrence review](review/candidate/occurrences.rs)
 
 Acquisition binds each returned package declaration and dependency ledger to
 the same immutable capture that admitted its Build. A staged Build can name
@@ -369,16 +369,16 @@ Related contracts and usage:
 
 ## Install and update
 
-Enter through the [package transaction](transaction/mod.rs), which also
+Enter through the [package transaction](transaction/transaction.rs), which also
 declares the commands and outcomes. The CLI at
 `../../application/src/arguments/packages.rs` parses arguments; this operation owns resolution,
 checking, review, and publication.
 
 ```text
-transaction/mod.rs            command admission, decision join and publication
+transaction/transaction.rs            command admission, decision join and publication
 transaction/planning.rs      dependency edits and exact update selections
 transaction/change_decisions.rs    review findings and project decisions
-transaction/source_review.rs       bounded source diagnostics
+transaction/source_review/source_review.rs       bounded source diagnostics
 transaction/state.rs       retained proposal and review files
 transaction/proposal.rs    restart record and bounded framing
 ```

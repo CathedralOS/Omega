@@ -12,6 +12,7 @@ use terminal_psi::{
 pub(crate) struct StagedOwnedValue {
     pub(crate) value: TerminalStructuralValue,
     pub(crate) storage: ConstructorStorage,
+    pub(crate) vacant_fields: Vec<Vec<StructuralPathSegment>>,
     pub(crate) claim_paths: Vec<Vec<StructuralPathSegment>>,
     pub(crate) affine_regions: Vec<OwnedAffineRegion>,
 }
@@ -149,6 +150,7 @@ impl TerminalExecution<'_> {
         Ok(StagedOwnedValue {
             value: retained,
             storage,
+            vacant_fields: Vec::new(),
             claim_paths,
             affine_regions,
         })

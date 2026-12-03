@@ -44,6 +44,17 @@ pub(in crate::storage::places) enum StorageEffect {
 }
 
 impl Lineage {
+    /// The same subvalue after its containing storage has been transferred.
+    pub(in crate::storage::places) fn beneath(&self, suffix: &[Segment]) -> Self {
+        let mut segments = Vec::with_capacity(self.segments.len() + suffix.len());
+        segments.extend_from_slice(&self.segments);
+        segments.extend_from_slice(suffix);
+        Self {
+            root: self.root,
+            segments,
+        }
+    }
+
     pub(crate) fn descriptor_location(
         &self,
     ) -> Option<terminal_semantics::descriptor_lifetimes::DescriptorLocation> {

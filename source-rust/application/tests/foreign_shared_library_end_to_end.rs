@@ -1347,6 +1347,10 @@ machine build(builder: @mutable BuildPlan) {
         linux_out.path(),
     )
     .expect("compile pure-data linux_x86_64 shared library");
+    assert!(
+        so_path.is_file(),
+        "expected a Linux shared library at {so_path:?}"
+    );
 
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     {

@@ -19,6 +19,19 @@ pub struct Expression {
 }
 
 impl Expression {
+    pub(crate) fn mutable_omission(&self) -> bool {
+        match &self.kind {
+            ExpressionKind::Record {
+                mutable_omission, ..
+            }
+            | ExpressionKind::Case {
+                mutable_omission, ..
+            } => mutable_omission.is_some(),
+            ExpressionKind::RequireValueIndices { operand, .. } => operand.mutable_omission(),
+            _ => false,
+        }
+    }
+
     pub(crate) fn with_membership_tests(
         mut self,
         tests: impl DoubleEndedIterator<Item = (Expression, DomainInstance)>,
@@ -407,9 +420,12 @@ pub enum ExpressionKind {
     /// `wiki/spec/terminal-psi/structural_access.md`: "Each operand is
     /// evaluated in authored order before this operation. Establishment is
     /// atomic after all operands are available". Each entry is the field's
-    /// position in the record's declaration and its operand; every field
-    /// appears exactly once.
+    /// position in the record's declaration and its operand. A mutable
+    /// omission literal has no operand for an uninitialized field.
     Record {
+        /// The number of authored operands before the generated defaults.
+        /// Only direct initialization of mutable storage can defer establishment.
+        mutable_omission: Option<usize>,
         package_witnesses: Vec<StructuralTypeId>,
         fields: Vec<(usize, Expression)>,
         erased: Vec<(StructuralFieldId, Expression)>,
@@ -424,10 +440,12 @@ pub enum ExpressionKind {
     /// `S::C { p: x }`, `S::C {}` and `S::C`: each payload operand in
     /// authored order, then one atomic establishment of the sum `result`
     /// names as the case at this position. Each entry is the payload field's
-    /// position in the case and its operand; every payload field appears
-    /// exactly once. `wiki/spec/language/data_and_literals.md`: "Case values
+    /// position in the case and its operand. A missing operand follows
+    /// the same mutable initialization rule as a record field. `wiki/spec/language/data_and_literals.md`: "Case values
     /// always use their carrier-qualified member path."
     Case {
+        /// As for a record, the first generated default follows the authored operands.
+        mutable_omission: Option<usize>,
         case: usize,
         fields: Vec<(usize, Expression)>,
         erased: Vec<(StructuralFieldId, Expression)>,

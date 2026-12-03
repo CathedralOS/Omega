@@ -344,63 +344,6 @@ impl Program<'_> {
         read
     }
 
-    /// Read one authored callable predicate at the observation its contract
-    /// chooses. Both ordinary and projected refinement signatures use this
-    /// owner; naming a logical membership never introduces its own evidence.
-    pub(in crate::read) fn contract_clause(
-        &mut self,
-        id: MachineId,
-        scope: &ClauseScope<'_>,
-        fact: &ProofFact,
-        requirement: bool,
-    ) -> Checked<Option<(Proposition, ClauseText)>> {
-        if let ProofFact::Membership(membership) = fact {
-            return match scope.logical {
-                Some(logical) => {
-                    let ((clause, text), arguments) = self
-                        .with_clause_arguments(id, |program| {
-                            logical.membership_clause(program, scope, membership)
-                        })?;
-                    Ok(Some((
-                        self.form_call_arguments(id, clause, arguments)?,
-                        text,
-                    )))
-                }
-                None => self.runtime_membership_clause(id, scope, membership),
-            };
-        }
-        if let ProofFact::Proposition(application) = fact {
-            return self.named_proposition(id, scope, application).map(Some);
-        }
-        let expression = self.fact(id, fact)?;
-        if self.states_nothing(id, expression, requirement)? {
-            let owner = self.contract_operator_owner(id, scope)?;
-            let _ =
-                self.read_static_truth(id, owner, expression, crate::read::types::Reading::Clause)?;
-            return Ok(None);
-        }
-        Ok(Some((
-            self.clause(id, scope, expression)?,
-            self.clause_text(scope.slots, expression),
-        )))
-    }
-
-    pub(in crate::read) fn clause(
-        &mut self,
-        id: MachineId,
-        scope: &ClauseScope<'_>,
-        expression: ExpressionHandle,
-    ) -> Checked<Proposition> {
-        let (clause, arguments) = self.with_clause_arguments(id, |program| {
-            program.check_executable_domain_tests(id, scope, expression)?;
-            let mut operands = [None, None];
-            let clause = program.read_clause(id, scope, expression, &mut operands)?;
-            program.complete_contract_operator(id, scope, expression, operands)?;
-            Ok(clause)
-        })?;
-        self.form_call_arguments(id, clause, arguments)
-    }
-
     /// Reading a helper can discard an argument's value, but must still form
     /// that argument. Keep this work in the enclosing clause's own scope.
     pub(in crate::read) fn with_clause_arguments<T>(

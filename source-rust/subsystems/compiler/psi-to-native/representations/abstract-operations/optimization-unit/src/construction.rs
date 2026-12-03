@@ -712,8 +712,10 @@ fn direct_uses(operation: &AbstractOperation) -> Vec<ValueId> {
         abstract_operations::establish_case_or_record_fields_pattern!(fields) => fields
             .iter()
             .filter_map(|initializer| match &initializer.value {
-                terminal_psi::RecordFieldValue::Scalar { value, .. } => Some(*value),
-                terminal_psi::RecordFieldValue::Structural(_) => None,
+                terminal_psi::RecordFieldValue::Scalar { value, .. }
+                | terminal_psi::RecordFieldValue::PendingScalar { value } => Some(*value),
+                terminal_psi::RecordFieldValue::Uninitialized
+                | terminal_psi::RecordFieldValue::Structural(_) => None,
             })
             .collect(),
         O::EstablishStructuralArray { .. } => Vec::new(),
@@ -895,7 +897,9 @@ pub(super) fn collect_places(operation: &AbstractOperation, places: &mut BTreeSe
                         terminal_psi::RecordFieldValue::Structural(argument) => {
                             Some(argument.place)
                         }
-                        terminal_psi::RecordFieldValue::Scalar { .. } => None,
+                        terminal_psi::RecordFieldValue::Uninitialized
+                        | terminal_psi::RecordFieldValue::Scalar { .. }
+                        | terminal_psi::RecordFieldValue::PendingScalar { .. } => None,
                     }),
             );
         }

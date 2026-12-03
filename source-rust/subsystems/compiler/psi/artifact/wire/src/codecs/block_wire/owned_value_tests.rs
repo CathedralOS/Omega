@@ -7,6 +7,59 @@ use terminal_psi::{
 };
 
 #[test]
+fn mutable_omission_wire_round_trips_record_and_case_field_occupancy() {
+    use semantic_vocabulary::{StructuralCaseId, StructuralFieldId, ValueId};
+    use terminal_psi::{RecordFieldInitializer, RecordFieldValue};
+    let fields = vec![
+        RecordFieldInitializer {
+            field: StructuralFieldId::new(1).unwrap(),
+            value: RecordFieldValue::Scalar {
+                value: ValueId::new(1).unwrap(),
+                range_obligation: None,
+            },
+        },
+        RecordFieldInitializer {
+            field: StructuralFieldId::new(2).unwrap(),
+            value: RecordFieldValue::Structural(StructuralArgument::whole(
+                PlaceId::new(2).unwrap(),
+                StructuralAccess::Owned,
+            )),
+        },
+        RecordFieldInitializer {
+            field: StructuralFieldId::new(3).unwrap(),
+            value: RecordFieldValue::Uninitialized,
+        },
+    ];
+    for (tag, operation) in [
+        (
+            68,
+            OperationKind::EstablishRecord {
+                fields: fields.clone(),
+            },
+        ),
+        (
+            83,
+            OperationKind::EstablishStructuralCase {
+                result_case: StructuralCaseId::new(1).unwrap(),
+                fields,
+            },
+        ),
+    ] {
+        let mut writer = Writer::default();
+        super::encode_operation_kind(&mut writer, operation.clone()).unwrap();
+        let bytes = writer.finish();
+        assert_eq!(bytes[0], tag);
+        assert_eq!(bytes.last(), Some(&3));
+        let mut reader = Reader::new(&bytes);
+        assert_eq!(
+            super::decode_operation_kind(&mut reader).unwrap(),
+            operation
+        );
+        assert_eq!(reader.remaining(), 0);
+    }
+}
+
+#[test]
 fn native_borrow_wire_preserves_address_or_projected_shared_descriptor() {
     let address = semantic_vocabulary::ValueId::new(8).unwrap();
     let descriptor = StructuralArgument {

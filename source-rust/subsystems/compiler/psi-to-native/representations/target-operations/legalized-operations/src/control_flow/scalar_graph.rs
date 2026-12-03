@@ -213,7 +213,9 @@ impl LegalizedScalarInstruction {
             LegalizedScalarInstructionKind::EstablishRecord { fields, .. }
             | LegalizedScalarInstructionKind::EstablishCase { fields, .. } => {
                 for field in fields {
-                    if let terminal_psi::RecordFieldValue::Scalar { value, .. } = &field.value {
+                    if let terminal_psi::RecordFieldValue::Scalar { value, .. }
+                    | terminal_psi::RecordFieldValue::PendingScalar { value } = &field.value
+                    {
                         visit(*value);
                     }
                 }

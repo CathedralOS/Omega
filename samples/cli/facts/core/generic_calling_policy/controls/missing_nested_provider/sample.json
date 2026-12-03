@@ -1,0 +1,7 @@
+{
+  "role": "intended-invalid",
+  "entry": "main.omg",
+  "rejection_contains": [
+    "boundary requirement `LocalEntry::value` has no provider"
+  ]
+}

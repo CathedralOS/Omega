@@ -20,11 +20,11 @@ pub(super) fn arithmetic_operand_hint(
     right_operand: bool,
 ) -> Checked<Option<ScalarType>> {
     let Some(ScalarType::Integer(address)) = peer else {
-        return Ok(expected.or(peer));
+        return Ok(peer.or(expected));
     };
     if !matches!(operator, BinaryOperator::Add | BinaryOperator::Subtract) || !address.is_address()
     {
-        return Ok(expected.or(peer));
+        return Ok(peer.or(expected));
     }
     let selected = crate::source_state::operator::integer_peer_operand_carrier(
         operator,

@@ -72,7 +72,7 @@ machine find_exit(
     command_parser: @mutable CommandParser,
     room: |rooms|::Room,
     command: @[u8] in |calling|::Utf8
-    ) -> |map|::Navigation {
+    ) -> |map|::Navigation terminates? {
     let exits: @[|rooms|::Exit] = @room.exits[..];
 
     transition room.exit_count > 0 {
@@ -87,7 +87,7 @@ machine find_exit_at(
     exit_count: u64 in |numeric_policy|::Wrapping,
     command: @[u8] in |calling|::Utf8,
     index: u64 in |numeric_policy|::Wrapping
-    ) -> |map|::Navigation {
+    ) -> |map|::Navigation terminates? {
     transition index < exits.length {
         true -> inspect_exit(command_parser, exits, exit_count, command, index),
         false -> invalid_navigation(command_parser)
@@ -100,7 +100,7 @@ machine find_exit_at(
         exit_count: u64 in |numeric_policy|::Wrapping,
         command: @[u8] in |calling|::Utf8,
         index: u64 in |numeric_policy|::Wrapping
-    ) -> |map|::Navigation {
+    ) -> |map|::Navigation terminates? {
         let found: bool = direction_matches(exits[index as - |numeric_policy|::Wrapping].direction, command);
         let next_index: u64 in |numeric_policy|::Wrapping = index + 1;
         let has_next: bool = next_index < exit_count && next_index < exits.length;

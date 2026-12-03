@@ -3,7 +3,7 @@
 The public contracts cover the [Terminal product](../../../../../../wiki/spec/terminal-psi/product.md)
 and [boundary realization](../../../../../../wiki/spec/terminal-psi/boundary_calls.md).
 
-The [stage entry](src/lib.rs) lowers checked Psi for native execution. The build's checked
+The [stage entry](src/lower_program.rs) lowers checked Psi for native execution. The build's checked
 selection names the functions that need target support. Test fixtures can exercise whole-module lowering through the opt-in test support API. Unused library helpers thus demand no
 unavailable target operations.
 
@@ -22,13 +22,13 @@ retires it.
 The build's starting function, implementations and callbacks are joined before
 lowering. The [shared input owner](../../representations/abstract-operations/verified-optimization-input/src/lib.rs)
 keeps that checked record with the lowered program, so later stages read it
-without depending on this stage. The [stage entry](src/lib.rs) exposes a single sealed `lower` entry point for
+without depending on this stage. The [stage entry](src/lower_program.rs) exposes a single sealed `lower` entry point for
 root lowering (`NativeRootLowering`), callable lowering (`NativeCallableLowering`),
 realization admission (`NativeRealizationAdmission`), and executable entry
 admission (`ExecutableEntryAdmission`). Callers obtain retained programs,
 proposals and entry settlements directly from the shared input owner.
 
-- The [shared proposal owner](../../representations/target-bound-program/proposal/src/native_proposal.rs)
+- The [shared proposal owner](../../representations/target-bound-program/proposal/src/native_proposal/native_proposal.rs)
   checks the chosen target, program entry, provider rows and callback
   occurrences against the canonical artifact, then publishes an immutable native
   proposal. It compiles no source and grants no native authority. The target
@@ -52,7 +52,7 @@ proposals and entry settlements directly from the shared input owner.
   and emission. The native driver passes the target inputs directly to this stage in memory. A receiver opening a saved Psi program supplies its authorized publication and reviewed provider installation.
 - [Provider admission](src/admit_providers.rs) checks the canonical inputs, installations,
   mechanisms and exclusions that stage 02 needs to lower this body. The
-  [native driver](../../driver/mod.rs) coordinates all stages for the program.
+  [native driver](../../driver/driver.rs) coordinates all stages for the program.
   [Provider admission](../../verification/provider-admission/src/lib.rs)
   derives each demanded leaf's mechanism and admits builtins through the
   receiving policy and target catalog; it reads the bindings the proposal
@@ -108,10 +108,10 @@ proposals and entry settlements directly from the shared input owner.
   exact selected Psi member, receiver and parameter declarations before object
   construction. It retains the checked receiver settlement for publication.
 
-[Module lowering](src/operations.rs) checks the entry and structural block
-bindings, then calls [machine lowering](src/operations.rs) directly. It
+[Module lowering](src/operations/operations.rs) checks the entry and structural block
+bindings, then calls [machine lowering](src/operations/operations.rs) directly. It
 prepares block and value rosters, visits blocks in order, dispatches
-[operations](src/operations.rs) and [terminators](src/operations.rs), and assembles
+[operations](src/operations/operations.rs) and [terminators](src/operations/operations.rs), and assembles
 the abstract function. Each abstract block owns its operations and its final
 control transfer; there is no flat body with a separate table of block offsets.
 Scalar, Unit and structural results share this walk; there is no separate

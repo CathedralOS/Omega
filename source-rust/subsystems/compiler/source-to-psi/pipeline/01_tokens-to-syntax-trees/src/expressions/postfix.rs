@@ -153,7 +153,13 @@ pub(crate) fn parse_cast_suffix<'tokens, 'source>(
     let cast_source = input.current_source_span();
     input = input.take_keyword(KeywordKind::As, "as")?;
     if at_cast_entry(input) {
-        return parse_cast_entries(syntax_trees, expression, input, false);
+        return parse_cast_entries(syntax_trees, expression, input, false, false);
+    }
+    if at_bracketed_cast_entry(input) {
+        input = input.take_punctuation(PunctuationKind::LeftBracket, "[")?;
+        (expression, input) = parse_cast_entries(syntax_trees, expression, input, false, true)?;
+        input = input.take_punctuation(PunctuationKind::RightBracket, "]")?;
+        return Ok((expression, input));
     }
     let mut form = language_core::cast_form::CastForm::Value;
     if input.at_punctuation(PunctuationKind::At) {
@@ -212,7 +218,7 @@ pub(crate) fn parse_cast_suffix<'tokens, 'source>(
                 input.error_here("a recast re-views a place's bytes and takes no domain entries")
             );
         }
-        (expression, input) = parse_cast_entries(syntax_trees, expression, input, true)?;
+        (expression, input) = parse_cast_entries(syntax_trees, expression, input, true, false)?;
     }
     Ok((expression, input))
 }
@@ -221,6 +227,12 @@ fn at_cast_entry(input: Input<'_, '_>) -> bool {
     input.at_punctuation(PunctuationKind::Plus)
         || input.at_punctuation(PunctuationKind::Minus)
         || input.at_punctuation(PunctuationKind::Equal)
+}
+
+fn at_bracketed_cast_entry(input: Input<'_, '_>) -> bool {
+    input
+        .take_punctuation(PunctuationKind::LeftBracket, "[")
+        .is_ok_and(at_cast_entry)
 }
 
 /*
@@ -235,6 +247,7 @@ fn parse_cast_entries<'tokens, 'source>(
     mut expression: ExpressionHandle,
     mut input: Input<'tokens, 'source>,
     after_carrier: bool,
+    slice_element: bool,
 ) -> ParseResult<'tokens, 'source, ExpressionHandle> {
     use language_core::cast_form::{CastEntry, CastEntryKind, CastForm};
     let mut first = true;
@@ -302,6 +315,7 @@ fn parse_cast_entries<'tokens, 'source>(
                     kind,
                     first,
                     after_carrier,
+                    slice_element,
                 }),
             }));
         // Each entry reports at its own sign, not at the shared `as`.

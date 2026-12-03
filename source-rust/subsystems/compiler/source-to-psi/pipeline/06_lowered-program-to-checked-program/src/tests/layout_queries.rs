@@ -857,3 +857,58 @@ fn layout_arithmetic_summaries_carry_through_private_calls_and_states() {
         "expected [-8, -8] underflow bound under size 8, got {negative_bounds:?}"
     );
 }
+
+#[test]
+fn private_borrowed_alignment_summaries_carry_through_calls_and_parameters() {
+    let valid_call_result = r#"
+        machine observe(value: @u64) -> u64 {
+            align_of(value)
+        }
+        machine caller() -> u64 {
+            let cell: u64 = 41u64;
+            let alignment: u64 = observe(@cell);
+            alignment - 8u64
+        }
+    "#;
+    let valid_parameter = r#"
+        machine slack_of(value: @u64) -> u64 {
+            let alignment: u64 = align_of(value);
+            alignment - 8u64
+        }
+        machine caller() -> u64 {
+            let cell: u64 = 41u64;
+            slack_of(@cell)
+        }
+    "#;
+    for (name, source) in [
+        ("private call result alignment", valid_call_result),
+        ("private parameter alignment", valid_parameter),
+    ] {
+        let typed = super::boundary_calls::typed(source);
+        let prepared = crate::preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
+        let verdict = super::entryless::judged_typed_result(prepared.trees(), false).unwrap();
+        assert!(
+            matches!(verdict, RouteVerdict::Accepted(_)),
+            "{name} should accept: {verdict:?}"
+        );
+    }
+
+    let invalid_call_result = valid_call_result
+        .replace("@u64", "@u32")
+        .replace("cell: u64 = 41u64", "cell: u32 = 41u32");
+    let invalid_parameter = valid_parameter
+        .replace("@u64", "@u32")
+        .replace("cell: u64 = 41u64", "cell: u32 = 41u32");
+    for (name, source) in [
+        ("invalid call result alignment", invalid_call_result),
+        ("invalid parameter alignment", invalid_parameter),
+    ] {
+        let typed = super::boundary_calls::typed(&source);
+        let prepared = crate::preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
+        let verdict = super::entryless::judged_typed_result(prepared.trees(), false).unwrap();
+        assert!(
+            matches!(&verdict, RouteVerdict::Rejected { unproved, .. } if !unproved.is_empty()),
+            "{name} must reject: {verdict:?}"
+        );
+    }
+}

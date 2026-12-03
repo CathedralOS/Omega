@@ -1,0 +1,13 @@
+data Reading<'r> { at: @'r u8; }
+machine read<'r>(input: @'r u8) -> u8 {
+    let mutable reading: Reading<'r> = Reading { .. };
+    reading.at = input;
+    let installed: @'r u8 = reading.at;
+    $installed
+}
+machine main() crashes? Trap {
+    let byte: u8 = 17;
+    transition read(@byte) == 17u8 { true -> done(), false -> wrong() }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}

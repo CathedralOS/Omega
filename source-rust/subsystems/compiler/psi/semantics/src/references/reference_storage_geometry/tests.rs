@@ -357,7 +357,7 @@ fn schema_geometry_source_keeps_arrays_and_selected_realizations_exact() {
             module.types.structural_types.iter(),
             &StructuralFieldType::BoundedInteger(bounded)
         ),
-        Some(3),
+        Some(32),
     );
     assert_eq!(source(2), Ok(Source::Scalar));
     assert_eq!(source(3), Ok(Source::Default));
@@ -882,8 +882,52 @@ fn canonical_parent_keeps_authored_child_width_and_codec() {
 }
 
 #[test]
+fn explicit_fragments_tile_the_declared_integer_even_when_its_values_are_bounded() {
+    let unsigned = |width| IntegerType::new(IntegerSign::Unsigned, width).expect("integer width");
+    let bounded = StructuralFieldType::BoundedInteger(
+        semantic_vocabulary::BoundedIntegerType::new(
+            unsigned(8),
+            semantic_vocabulary::IntegerValue::Unsigned(0),
+            semantic_vocabulary::IntegerValue::Unsigned(7),
+        )
+        .expect("0 through 7"),
+    );
+    let extent = |field_type, width| {
+        let storage =
+            AuthoredFieldStorage::Fragmented(semantic_vocabulary::AuthoredBitFragments::new([
+                semantic_vocabulary::AuthoredBitFragment {
+                    container_byte_offset: 0,
+                    container_width_bits: 8,
+                    destination_lsb: 0,
+                    source_lsb: 0,
+                    width,
+                },
+            ]));
+        authored_field_storage_extent(
+            std::iter::empty(),
+            &field(1, field_type, Some(storage.clone())),
+            &storage,
+            1,
+            |_| None,
+        )
+    };
+    assert_eq!(
+        extent(
+            StructuralFieldType::Scalar(ScalarType::Integer(unsigned(3))),
+            3
+        ),
+        Ok(None)
+    );
+    assert_eq!(
+        extent(bounded.clone(), 3),
+        Err("fragment source ranges do not tile the declaration representation")
+    );
+    assert_eq!(extent(bounded, 8), Ok(None));
+}
+
+#[test]
 fn fragmented_fields_do_not_hide_the_record_extent_or_invent_a_scalar_address() {
-    let types = [StructuralTypeDeclaration {
+    let mut types = [StructuralTypeDeclaration {
         declaration_identity: Default::default(),
         requires: Vec::new(),
         quotient_carrier: None,
@@ -934,6 +978,71 @@ fn fragmented_fields_do_not_hide_the_record_extent_or_invent_a_scalar_address() 
         ),
         None
     );
+    let coverage = |types: &[StructuralTypeDeclaration]| {
+        ReferenceStorageGeometry::new(types.iter(), |application| {
+            Err(StorageGeometryError::UnresolvedExtent(application))
+        })
+        .fragmented_record_bytes_are_initialized(identity(1))
+    };
+    assert_eq!(coverage(&types), Some(true));
+    let StructuralTypeShape::Record {
+        storage: StructuralRecordStorage::Authored(extent),
+        ..
+    } = &mut types[0].shape
+    else {
+        unreachable!()
+    };
+    extent.byte_size = 2;
+    let mutable_byte_view = |types: &[StructuralTypeDeclaration]| {
+        let byte = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
+        let mut declarations = types.to_vec();
+        for (id, shape) in [
+            (2, StructuralTypeShape::PrimitiveScalar(byte)),
+            (
+                3,
+                StructuralTypeShape::FixedArray {
+                    element: identity(2),
+                    length: terminal_psi::ArrayExtent::Literal(2),
+                },
+            ),
+            (
+                4,
+                StructuralTypeShape::Reference {
+                    referent: identity(3),
+                    access: terminal_psi::StructuralAccess::MutableBorrow,
+                },
+            ),
+        ] {
+            declarations.push(StructuralTypeDeclaration {
+                id: identity(id),
+                identity: TerminalIdentityIndex(id.try_into().unwrap()),
+                shape,
+                ..types[0].clone()
+            });
+        }
+        ReferenceStorageGeometry::new(declarations.iter(), |app| {
+            Err(StorageGeometryError::UnresolvedExtent(app))
+        })
+        .source_compatible(identity(1), identity(4), None)
+    };
+    assert_eq!(coverage(&types), Some(false));
+    assert!(!mutable_byte_view(&types));
+    let StructuralTypeShape::Record { fields, .. } = &mut types[0].shape else {
+        unreachable!()
+    };
+    fields.push(field(
+        2,
+        StructuralFieldType::Atomic(scalar(8)),
+        Some(AuthoredFieldStorage::Direct { byte_offset: 1 }),
+    ));
+    assert_eq!(coverage(&types), Some(false));
+    assert!(!mutable_byte_view(&types));
+    let StructuralTypeShape::Record { fields, .. } = &mut types[0].shape else {
+        unreachable!()
+    };
+    fields[1].field_type = StructuralFieldType::Scalar(scalar(8));
+    assert_eq!(coverage(&types), Some(true));
+    assert!(mutable_byte_view(&types));
 }
 
 #[test]
