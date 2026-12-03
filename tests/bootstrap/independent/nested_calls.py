@@ -49,6 +49,11 @@ CASES = (
             let result:bool = false && (match yes() {true -> true, _ -> false});
             match result {true -> 40, _ -> 42}
         }""", 42),
+    ("match-as-call-argument", """machine pick(a:u8, b:u8)->u8{b}
+        machine main()->u8{pick(7, match true {true -> 42, _ -> 40})}""", 42),
+    ("match-as-transition-subject", """machine main()->u8 {
+        transition match false {true -> true, _ -> false} {true -> 40, _ -> 42}
+    }""", 42),
     ("constant", """machine main() -> u8 { helper() machine helper() -> u8 { 42 } }""", 42),
     ("explicit-argument", """machine main() -> u8 {
         let value: u8 = 41;
@@ -68,8 +73,8 @@ CASES = (
         machine outer() -> u8 { inner() machine inner() -> u8 { 42 } }
     }""", 42),
     ("helper-in-later-unit", (
-        "machine main() -> u8 { later() }",
-        "machine later() -> u8 { helper(42) machine helper(value: u8) -> u8 { value } }",
+        "use part1.omg; machine main() -> u8 { |part1|::later() }",
+        "public machine later() -> u8 { helper(42) machine helper(value: u8) -> u8 { value } }",
     ), 42),
     ("nested-predicate-effect", """data Counter { changed: bool; }
         machine main() -> u8 {

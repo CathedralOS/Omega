@@ -3802,7 +3802,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
             OmegaKeywordKind::SelfValue -> begin_self_transition_subject()
             OmegaKeywordKind::True -> begin_boolean_transition_subject(1)
             OmegaKeywordKind::False -> begin_boolean_transition_subject(0)
-            OmegaKeywordKind::Match -> incomplete_root()
+            OmegaKeywordKind::Match -> begin_match_expression()
             OmegaKeywordKind::SelfType -> incomplete_root()
             _ -> begin_named_transition_subject()
         }
@@ -7173,12 +7173,22 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
 
     machine call_argument_or_end_keyword() {
         transition self.scan.keyword {
+            OmegaKeywordKind::Match -> begin_call_match_argument()
             OmegaKeywordKind::SelfType -> incomplete_root()
             OmegaKeywordKind::SelfValue -> begin_self_call_argument()
             OmegaKeywordKind::True -> begin_call_true_argument()
             OmegaKeywordKind::False -> begin_call_false_argument()
             _ -> begin_named_call_argument()
         }
+    }
+
+    machine begin_call_match_argument() {
+        self.expression_consumer = OmegaExpressionConsumer::CallArgument;
+        self.expression_frame_value_count = 0;
+        self.expression_frame_operator_count = 0;
+        self.expression_group_count = 0;
+        self.expression_prefix_count = 0;
+        transition true { true -> begin_match_expression() }
     }
 
     machine begin_call_true_argument() {
