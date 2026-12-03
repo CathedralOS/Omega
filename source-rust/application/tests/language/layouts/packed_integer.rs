@@ -994,6 +994,37 @@ public machine main() crashes? Trap {{
 }
 
 #[test]
+fn signed_dword_subtractions_wrap_independently() {
+    let left = [7i32, -11, i32::MAX, i32::MIN + 1];
+    let right = [9, -20, -1, 2];
+    let literals = |lanes: [i32; 4]| lanes.map(|x| format!("{x}i32")).join(", ");
+    let checks = left
+        .iter()
+        .zip(right)
+        .enumerate()
+        .map(|(i, (a, b))| format!("difference.values[{i}] == {}i32", a.wrapping_sub(b)))
+        .collect::<Vec<_>>()
+        .join(" && ");
+    let source = format!(
+        r#"
+use {{system}}/simd/u32x4.omg as words;
+use {{system}}/simd/simd.omg as simd;
+public machine main() crashes? Trap {{
+    let a: |simd|::Lanes<i32, 4> = |simd|::Lanes {{ values: [{}] }};
+    let b: |simd|::Lanes<i32, 4> = |simd|::Lanes {{ values: [{}] }};
+    let difference: |simd|::Lanes<i32, 4> = |words|::wrapping_sub_i32x4(@a, @b);
+    transition {checks} {{ true -> done(), false -> wrong() }}
+    machine done() {{}}
+    machine wrong() crashes Trap {{ crash Trap; }}
+}}
+"#,
+        literals(left),
+        literals(right)
+    );
+    assert_silent_return_under_each_selection(&source);
+}
+
+#[test]
 fn unsigned_dot_product_groups_four_full_range_byte_products() {
     assert_silent_return_under_each_selection(
         r#"

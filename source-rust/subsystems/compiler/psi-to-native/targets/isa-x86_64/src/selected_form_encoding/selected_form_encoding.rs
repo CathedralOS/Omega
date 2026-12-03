@@ -188,6 +188,7 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedAddF32x4
             | SelectedInstructionKind::PackedSubF32x4
             | SelectedInstructionKind::PackedMulI32x4
+            | SelectedInstructionKind::PackedSubI32x4
             | SelectedInstructionKind::PackedMulF32x4
             | SelectedInstructionKind::PackedFmaF32x4
             | SelectedInstructionKind::PackedWidenI16x4ToI32x4
@@ -223,6 +224,7 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedAddF32x4Reg
             | SelectedInstructionKind::PackedSubF32x4Reg
             | SelectedInstructionKind::PackedMulI32x4Reg
+            | SelectedInstructionKind::PackedSubI32x4Reg
             | SelectedInstructionKind::PackedMulF32x4Reg
             | SelectedInstructionKind::PackedFmaF32x4Reg
             | SelectedInstructionKind::PackedWidenI16x4ToI32x4Reg
