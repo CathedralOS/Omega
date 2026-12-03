@@ -18,7 +18,7 @@ import time
 ROOT = Path(__file__).resolve().parents[3]
 # Explicit inputs for the product in source/application/build.omg. The adapter
 # records the Build files separately; it does not execute them or grant reach.
-PACKAGES = (
+CLI_PACKAGES = (
     ('omega', 'source/application', 0),
     ('omega_source', 'source/subsystems/source', 0),
     ('compiler_foundation', 'source/subsystems/compiler/foundation', 0),
@@ -31,8 +31,7 @@ PACKAGES = (
     ('system', 'source/library/system', 2),
     ('omega_language_core', 'source/library/core', 1),
 )
-PACKAGE_IDS = {name: ordinal for ordinal, (name, _, _) in enumerate(PACKAGES)}
-DEPENDENCIES = {
+CLI_DEPENDENCIES = {
     'omega': ('omega_source', 'compiler_foundation', 'compiler_source_to_psi',
               'compiler_psi_to_native', 'omega_interpreter', 'omega_package_manager',
               'compiler_math_kernel', 'omega_bignum', 'system'),
@@ -40,9 +39,24 @@ DEPENDENCIES = {
     'compiler_psi_to_native': ('omega_source', 'compiler_foundation', 'compiler_source_to_psi'),
     'omega_interpreter': ('compiler_foundation', 'compiler_source_to_psi'),
 }
-EDGES = tuple((PACKAGE_IDS[owner], PACKAGE_IDS[alias], alias)
-              for owner, dependencies in DEPENDENCIES.items() for alias in dependencies)
-ENTRY = 'source/application/main.omg'
+CONSTRUCTION_PACKAGES = (
+    ('omega_construction', 'source/application/construction', 0),
+    ('wire', 'source/foundation/wire', 0),
+    ('system', 'source/library/system', 2),
+    ('omega_language_core', 'source/library/core', 1),
+)
+CONSTRUCTION_DEPENDENCIES = {'omega_construction': ('wire', 'system')}
+
+
+def package_graph(product_cli):
+    packages = CLI_PACKAGES if product_cli else CONSTRUCTION_PACKAGES
+    dependencies = CLI_DEPENDENCIES if product_cli else CONSTRUCTION_DEPENDENCIES
+    ordinals = {name: i for i, (name, _, _) in enumerate(packages)}
+    edges = [(ordinals[owner], ordinals[alias], alias)
+             for owner, aliases in dependencies.items() for alias in aliases]
+    return packages, edges
+
+
 ENTRY_NAME = b'entry_start'
 
 
@@ -128,18 +142,20 @@ def compiler_source_paths(base):
         # example selfhost/) owns its sources. core/defaults/build.omg is the
         # bundled Build fallback and belongs to the core package.
         children[:] = [name for name in children
-                       if name not in ('.git', 'build')
+                       if name != '.git' and parent / name != base / 'build'
                        and (not (parent / name / 'build.omg').is_file()
                             or parent / name == ROOT / 'source/library/core/defaults')]
         paths.extend(parent / name for name in files if name.endswith('.omg'))
     return sorted(paths)
 
 
-def compiler_input(with_build_sources=False):
+def compiler_input(with_build_sources=False, *, product_cli=False):
+    package_specs, dependency_edges = package_graph(product_cli)
+    entry = package_specs[0][1] + '/main.omg'
     sources = []
     declarations = []
     build_sources = []
-    for package, (_, directory, role) in enumerate(PACKAGES):
+    for package, (_, directory, role) in enumerate(package_specs):
         base = ROOT / directory
         if not base.is_dir():
             raise FileNotFoundError(base)
@@ -157,21 +173,21 @@ def compiler_input(with_build_sources=False):
                 continue
             sources.append((package, path.relative_to(ROOT).as_posix(), data))
     paths = [path for _, path, _ in sources]
-    entry_unit = paths.index(ENTRY)
+    entry_unit = paths.index(entry)
     build_entries = []
     if with_build_sources:
         roots = {(supplier, path): index for index, (supplier, path, _) in enumerate(build_sources)}
-        default = next((roots.get((i, 'defaults/build.omg')) for i, (_, _, role) in enumerate(PACKAGES)
+        default = next((roots.get((i, 'defaults/build.omg')) for i, (_, _, role) in enumerate(package_specs)
                         if role == 1), None)
-        for requester in range(len(PACKAGES)):
+        for requester in range(len(package_specs)):
             source = roots.get((requester, 'build.omg'), default)
             if source is None:
                 raise ValueError('package has neither its own Build nor a captured core default')
             build_entries.append((requester, source))
     wire, packages, edges, units, build_rows = _encode(
-        [(name, role) for name, _, role in PACKAGES], EDGES,
+        [(name, role) for name, _, role in package_specs], dependency_edges,
         [(package, data) for package, _, data in sources], entry_unit, ENTRY_NAME,
-        [Path(path).relative_to(PACKAGES[package][1]).as_posix()
+        [Path(path).relative_to(package_specs[package][1]).as_posix()
          for package, path, _ in sources],
         build_sources if with_build_sources else None, build_entries if with_build_sources else None)
     manifest = {
@@ -180,7 +196,7 @@ def compiler_input(with_build_sources=False):
         'input_sha256': digest(wire), 'input_bytes': len(wire),
         'source_bytes': sum(len(data) for _, _, data in sources),
         'packages': [{'name': name, 'root': root, 'role': role, 'row': list(row)}
-                     for (name, root, role), row in zip(PACKAGES, packages)],
+                     for (name, root, role), row in zip(package_specs, packages)],
         'edges': [list(row) for row in edges],
         'build_declarations_not_executed': declarations,
         'units': [{'id': index, 'package': package, 'path': path,
@@ -226,6 +242,8 @@ def main():
     parser.add_argument('--input', type=Path, default=ROOT / 'build/omega-construction/input.bin')
     parser.add_argument('--with-build-sources', action='store_true',
                         help='include package-owned Build sources and entry selections in a closed-set v2 input')
+    parser.add_argument('--product-cli', action='store_true',
+                        help='capture the hosted CLI instead of the Alpha construction entry')
     producers = parser.add_mutually_exclusive_group()
     producers.add_argument('--compiler', type=Path, help='executable Omega constructor that writes raw tape')
     producers.add_argument('--epsilon-compiler', type=Path,
@@ -239,12 +257,12 @@ def main():
                  producer, args.output]
         if len({path.resolve() for path in paths}) != len(paths):
             parser.error('the constructor, input, manifests and output need distinct paths')
-    wire, manifest = compiler_input(with_build_sources=args.with_build_sources)
+    wire, manifest = compiler_input(with_build_sources=args.with_build_sources, product_cli=args.product_cli)
     args.input.parent.mkdir(parents=True, exist_ok=True)
     args.input.write_bytes(wire)
     manifest_path = args.input.with_suffix('.json')
     manifest_path.write_text(json.dumps(manifest, indent=2) + '\n')
-    print(f'compiler closure: {len(manifest["units"])} units, {manifest["source_bytes"]} source bytes; entry {ENTRY}::{ENTRY_NAME.decode()}')
+    print(f'compiler closure: {len(manifest["units"])} units, {manifest["source_bytes"]} source bytes; entry {manifest["units"][manifest["entry_unit"]]["path"]}::{ENTRY_NAME.decode()}')
     print(f'input: {args.input} sha256={manifest["input_sha256"]}')
     if producer is None:
         return 0
@@ -265,7 +283,7 @@ def main():
     else:
         producer_kind = 'alpha-tape' if args.compiler_tape else 'executable'
         tape, outcome = result.stdout, {}
-    current, _ = compiler_input(with_build_sources=args.with_build_sources)
+    current, _ = compiler_input(with_build_sources=args.with_build_sources, product_cli=args.product_cli)
     unchanged = current == wire and digest(compiler.read_bytes()) == compiler_sha
     accepted = result.returncode == 0 and bool(tape) and unchanged
     receipt = {'compiler': str(compiler), 'compiler_kind': producer_kind, 'compiler_sha256': compiler_sha,
