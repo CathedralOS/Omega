@@ -5,6 +5,7 @@ mod certificate;
 mod counterexample;
 mod offset;
 
+pub(in crate::proofs::prove) use counterexample::floor_allows_closed_comparison;
 pub(crate) use counterexample::{CounterexampleSubject, OrderCounterexample};
 
 use super::super::{BoundFactCursor, IntegerMathTerm, ProofNode, Proposition, Prover, ex_falso};

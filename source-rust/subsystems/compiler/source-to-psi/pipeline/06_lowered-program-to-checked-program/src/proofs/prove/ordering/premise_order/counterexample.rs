@@ -308,6 +308,38 @@ fn parse_atom(proposition: &Proposition, allow_not_equal: bool) -> Option<OrderA
     }
 }
 
+/// The floor may evaluate constants and compare subjects with literal offsets.
+/// General symbolic normalization can prove more, even after substituting
+/// the exact definitions of a goal's operands.
+pub(in crate::proofs::prove) fn floor_allows_closed_comparison(goal: &Proposition) -> bool {
+    match goal {
+        Proposition::IntegerMathEqual(left, right)
+        | Proposition::IntegerMathLessOrEqual(left, right)
+        | Proposition::IntegerMathLessThan(left, right) => {
+            left == right
+                || [left, right].into_iter().all(|term| {
+                    super::super::super::closed_mathematical(term, &|_| false)
+                        || parse_math_term(term).is_some()
+                })
+        }
+        Proposition::Equal(left, right)
+        | Proposition::LessOrEqual(left, right)
+        | Proposition::LessThan(left, right)
+            if left.scalar_type().as_integer().is_some() =>
+        {
+            left == right
+                || [left, right]
+                    .into_iter()
+                    .all(|term| term.integer_value().is_some() || parse_scalar_term(term).is_some())
+        }
+        Proposition::Implication {
+            premise,
+            conclusion,
+        } if **conclusion == Proposition::Falsehood => floor_allows_closed_comparison(premise),
+        _ => true,
+    }
+}
+
 struct Graph {
     /// Node `0` is the constant zero. Nodes `1..` index into `subjects[node - 1]`.
     subjects: Vec<(CounterexampleSubject, IntegerType)>,
