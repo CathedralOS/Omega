@@ -181,6 +181,37 @@ def provider_cases():
             outcome = b'\0' + struct.pack('<II', code, coordinate)
         return name, packet, outcome
 
+    # A selection binds the already-checked declaration. The app still needs
+    # the terminal authority to call it through either the map or its trait.
+    header = provider[:provider.index(b'\n    machine exit_process(')]
+    slot = b'|process_exit|::ProcessExit::exit_process'
+    target = b'|exit_primitive|::ProcessExitPrimitive'
+    binding = slot + b' = ' + target + b';'
+    selected_map = header + b'\n' + binding + b'\n}'
+    yield trial('named-provider', wrapper=selected_map)
+    yield trial('named-provider-caller', app=b'use {stdlib}/process_exit.omg; machine main()->u8 {'
+                b'|process_exit|::NativeProcessExit::exit_process(253);}',
+                wrapper=selected_map, outcome=(2, 4, b'NativeProcessExit satisfies'))
+    yield trial('named-wrong-slot', wrapper=selected_map.replace(b'::exit_process =', b'::other ='),
+                outcome=(1, 4, b'other ='))
+    yield trial('named-wrong-owner', wrapper=selected_map.replace(binding, binding.replace(
+                b'|process_exit|::ProcessExit::', b'|exit_primitive|::ProcessExit::')),
+                outcome=(1, 4, b'|exit_primitive|::ProcessExit::'))
+    yield trial('named-unknown-target', wrapper=selected_map.replace(target, b'absent'),
+                outcome=(1, 4, b'absent'))
+    yield trial('named-lookalike-target', wrapper=b'machine lookalike(x:u8)->u8{x}\n' +
+                selected_map.replace(target, b'lookalike'), outcome=(1, 4, b'lookalike;'))
+    forwarding = provider[provider.index(b'    machine exit_process'):provider.rindex(b'}')]
+    free_forwarder = forwarding.replace(b'machine exit_process', b'machine terminate')
+    yield trial('named-forwarding-target', wrapper=selected_map.replace(target, b'terminate') + free_forwarder,
+                outcome=(2, 3, b'public boundary machine'))
+    yield trial('named-invalid-forwarding', wrapper=selected_map.replace(target, b'terminate') +
+                free_forwarder.replace(b'Primitive(return_code)', b'Primitive(17)'),
+                outcome=(2, 4, b'terminate;'))
+    yield trial('named-duplicate-binding', wrapper=selected_map.replace(binding, binding + binding),
+                outcome=(1, 4, b'NativeProcessExit satisfies'))
+    yield trial('mixed-duplicate-binding', wrapper=provider.replace(b'    machine exit_process',
+                binding + b'\n    machine exit_process'), outcome=(1, 4, b'NativeProcessExit satisfies'))
     yield trial('unselected-provider')
     yield trial('forwarded-name', wrapper=provider.replace(b'return_code', b'status'))
     body = b'{|process_exit|::ProcessExit::exit_process(253);}'
