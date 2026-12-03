@@ -512,9 +512,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     self.call_acknowledgements = 0;
     self.call_has_receiver = 0;
     self.call_receiver_expression = 0;
-    self.static_argument_first_path_member = 0;
-    self.static_argument_path_member_count = 0;
-    self.static_argument_start = 0;
+
     self.argument_first_path_member = 0;
     self.argument_path_member_count = 0;
     self.argument_starts_at_self = 0;
@@ -7655,7 +7653,15 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
 
     machine call_static_argument_token() {
+        transition self.static_machine_argument_count < 16384 {
+            true -> static_operand()
+            _ -> resource_failure(OmegaParserResource::StaticArguments, 16384, self.static_machine_argument_count + 1)
+        }
+    }
+    machine static_operand() {
         transition self.reference_token(source) {
+            OmegaTokenKind::Integer -> check_numeric_literal(OmegaLiteralDestination::CallArgument)
+            OmegaTokenKind::Float -> check_numeric_literal(OmegaLiteralDestination::CallArgument)
             OmegaTokenKind::Identifier -> begin_call_static_argument()
             OmegaTokenKind::Keyword -> call_static_argument_keyword()
             _ -> incomplete_root()
@@ -7664,6 +7670,8 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
 
     machine call_static_argument_keyword() {
         transition self.scan.keyword {
+            OmegaKeywordKind::True -> boolean_literal(1, OmegaLiteralDestination::CallArgument)
+            OmegaKeywordKind::False -> boolean_literal(0, OmegaLiteralDestination::CallArgument)
             OmegaKeywordKind::SelfType -> incomplete_root()
             OmegaKeywordKind::SelfValue -> incomplete_root()
             _ -> begin_call_static_argument()
@@ -7671,15 +7679,14 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
 
     machine begin_call_static_argument() {
-        self.static_argument_first_path_member = self.member_count;
-        self.static_argument_path_member_count = 0;
-        self.static_argument_start = self.scan.token_start;
+        self.static_argument.kind = OmegaStaticMachineArgumentKind::Path(self.member_count, 0);
+        self.static_argument.start = self.scan.token_start;
         transition true { true -> retain_call_static_argument_member() }
     }
 
     machine retain_call_static_argument_member() {
         transition self.member_count < 16384 {
-            true -> retain_call_static_argument_member_bounded()
+            true -> path_argument(self.static_argument.kind)
             _ -> resource_failure(
                 OmegaParserResource::PathMembers,
                 16384,
@@ -7688,12 +7695,18 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         }
     }
 
-    machine retain_call_static_argument_member_bounded() {
+    machine path_argument(kind: OmegaStaticMachineArgumentKind) {
+        transition kind {
+            OmegaStaticMachineArgumentKind::Path{first, count} -> retain_call_static_argument_member_bounded(first, count)
+            _ -> internal_failure()
+        }
+    }
+    machine retain_call_static_argument_member_bounded(first: i32, count: i32) {
         self.members[self.member_count].start = self.scan.token_start;
         self.members[self.member_count].end = self.scan.token_end;
         self.member_count = self.member_count + 1;
-        self.static_argument_path_member_count =
-            self.static_argument_path_member_count + 1;
+        self.static_argument.kind = OmegaStaticMachineArgumentKind::Path(first, count + 1);
+        self.static_argument.end = self.scan.token_end;
         self.cursor = self.scan.next_cursor;
         transition true { true -> scan_semantic(51) }
     }
@@ -7707,13 +7720,19 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
 
     machine call_static_argument_tail_punctuation() {
         transition self.scan.punctuation {
-            OmegaPunctuationKind::ColonColon -> next_call_static_argument_member()
+            OmegaPunctuationKind::ColonColon -> continue_static_path()
             OmegaPunctuationKind::Comma -> retain_call_static_argument()
             OmegaPunctuationKind::Greater -> retain_call_static_argument()
             _ -> incomplete_root()
         }
     }
 
+    machine continue_static_path() {
+        transition self.static_argument.kind {
+            OmegaStaticMachineArgumentKind::Path{first, count} -> next_call_static_argument_member()
+            _ -> syntax_failure(OmegaParseDiagnosticCode::ExpectedStaticArgumentEnd, self.scan.token_start, self.scan.token_end)
+        }
+    }
     machine next_call_static_argument_member() {
         self.cursor = self.scan.next_cursor;
         transition true { true -> scan_semantic(52) }
@@ -7748,26 +7767,8 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
 
     machine retain_call_static_argument() {
-        transition true { true -> retain_call_static_argument_bounded() }
-    }
-
-    machine retain_call_static_argument_bounded() {
-        self.static_machine_arguments[self.static_machine_argument_count].kind =
-            OmegaStaticMachineArgumentKind::Path;
-        self.static_machine_arguments[
-            self.static_machine_argument_count
-        ].first_path_member = self.static_argument_first_path_member;
-        self.static_machine_arguments[
-            self.static_machine_argument_count
-        ].path_member_count = self.static_argument_path_member_count;
-        self.static_machine_arguments[self.static_machine_argument_count].start =
-            self.static_argument_start;
-        self.static_machine_arguments[self.static_machine_argument_count].end =
-            self.members[self.member_count - 1].end;
-        self.static_machine_arguments[self.static_machine_argument_count].payload0 = 0;
-        self.static_machine_arguments[self.static_machine_argument_count].payload1 = 0;
-        self.static_machine_argument_count =
-            self.static_machine_argument_count + 1;
+        self.static_machine_arguments[self.static_machine_argument_count] = self.static_argument;
+        self.static_machine_argument_count = self.static_machine_argument_count + 1;
         transition self.scan.punctuation {
             OmegaPunctuationKind::Comma -> next_call_static_argument()
             OmegaPunctuationKind::Greater -> finish_call_static_arguments()
@@ -9577,9 +9578,16 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     machine finish_literal(destination: OmegaLiteralDestination, node: i32) {
         self.cursor = self.scan.next_cursor;
         transition destination {
+            OmegaLiteralDestination::CallArgument -> static_literal(node)
             OmegaLiteralDestination::Expression -> expression_literal(node)
             OmegaLiteralDestination::TypeArgument -> argument_literal(node)
         }
+    }
+    machine static_literal(node: i32) {
+        self.static_argument.kind = OmegaStaticMachineArgumentKind::Literal(node);
+        self.static_argument.start = self.scan.token_start;
+        self.static_argument.end = self.scan.token_end;
+        transition true { true -> scan_semantic(51) }
     }
     machine expression_literal(node: i32) {
         self.select_literal(node);

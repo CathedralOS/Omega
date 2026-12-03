@@ -400,6 +400,8 @@ def rooted_application_cases():
             position = wire[-length:].index(fallback if entry_unit else build)
         return name, wire, b'\0' + struct.pack('<II', 2, position)
 
+    yield trial('literal-in-service-position', config.replace(b'|process_exit|::ProcessExit,', b'4096,'))
+    yield trial('literal-in-provider-position', config.replace(b'|main_file|::NativeProcessExit>', b'true>'))
     yield trial('build-bound-entry', outcome=42)
     yield trial('build-entry-without-selection', config.replace(selection, b''), outcome=42)
     yield trial('build-selection-grants-no-domain', entry=effect, outcome='service')

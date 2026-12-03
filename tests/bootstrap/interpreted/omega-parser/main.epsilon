@@ -345,7 +345,10 @@ machine Main::main(@mutable self) {
     assert self.parser.call_expressions[0].machine_argument_count == 2;
     assert self.parser.call_expressions[1].first_machine_argument == 0;
     assert self.parser.call_expressions[1].machine_argument_count == 1;
-    assert self.parser.static_machine_arguments[2].path_member_count == 1;
+    self.check_static_path(self.parser.static_machine_arguments[2], 1);
+    self.check_static_call_literals("machine p() { let x:u8 = |path_io|::Disk::encode::<4096, 0x2fu32, T, true, 0.5f32>(1); }");
+    self.parser.parse_view("machine p() { let x:u8 = f::<3::bad>(1); }");
+    self.check_static_path_error();
     self.parser.parse_view("machine p(builder: @mutable BuildPlan) { Build::select_provider::<Exit, |std|::NativeExit>(builder, alpha_bootstrap); }");
     self.check_complete();
     assert self.parser.call_statements[0].name_member_count == 2;
@@ -2408,4 +2411,48 @@ machine Main::check_bound_member(@mutable self, source: @[u8], slot: i32, name: 
         self.check_span(source, self.parser.static_parameters[state.first_static_parameter].name, binder);
     }
     machine fail() { assert false; }
+}
+
+machine Main::check_static_path(@mutable self, row: OmegaStaticMachineArgumentSyntax, count: i32) {
+    transition row.kind {
+        OmegaStaticMachineArgumentKind::Path{first, size} -> verify(size)
+        _ -> self.console.exit_process(1)
+    }
+    machine verify(size: i32) { assert size == count; }
+}
+
+machine Main::static_literal_index(@mutable self, index: i32) -> i32 {
+    transition self.parser.static_machine_arguments[index].kind {
+        OmegaStaticMachineArgumentKind::Literal{value} -> return value
+        _ -> fail()
+    }
+    machine fail() { assert false; return -1; }
+}
+
+machine Main::check_static_path_error(@mutable self) {
+    transition self.parser.status {
+        OmegaParserStatus::SyntaxFailure -> refused()
+        _ -> self.console.exit_process(1)
+    }
+    machine refused() { assert self.parser.diagnostic_end == self.parser.diagnostic_start + 2; }
+}
+
+machine Main::check_static_call_literals(@mutable self, source: @[u8]) {
+    self.parser.parse_view(source);
+    self.check_complete();
+    assert self.parser.call_expression_count == 1;
+    assert self.parser.call_expressions[0].machine_argument_count == 5;
+    assert self.parser.call_expressions[0].argument_count == 1;
+    self.check_integer_pattern_span(source, self.static_literal_index(0), "4096");
+    self.check_integer_pattern_span(source, self.static_literal_index(1), "0x2fu32");
+    self.check_static_path(self.parser.static_machine_arguments[2], 1);
+    self.check_static_bool(self.parser.expressions[self.static_literal_index(3)]);
+    self.check_float_node(source, self.parser.expressions[self.static_literal_index(4)], "0.5f32", "f32");
+}
+machine Main::check_static_bool(@mutable self, row: OmegaExpressionSyntax) {
+    transition row.kind {
+        OmegaExpressionKind::Boolean -> yes(row.payload0)
+        _ -> self.console.exit_process(1)
+    }
+    machine yes(value: i32) { assert value == 1; }
 }
