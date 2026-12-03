@@ -138,7 +138,9 @@ impl Program<'_> {
         // still names the declaration the caller used to construct it.
         let is_public = if selected == expected {
             conformance.is_public
-        } else if self.typed.symbols.get(expected).generated_from == selected {
+        } else if argument.symbol == expected
+            && self.typed.symbols.get(expected).generated_from == selected
+        {
             self.typed
                 .conformance_by_symbol(selected)
                 .ok_or_else(changed)?
