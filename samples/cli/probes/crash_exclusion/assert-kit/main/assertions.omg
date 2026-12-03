@@ -6,7 +6,7 @@ crashes? Trap
 {
     transition ok { true -> pass(), false -> fail() }
     machine pass() -> bool { true }
-    machine fail() -> bool { crash Trap; }
+    machine fail() -> bool crashes Trap { crash Trap; }
 }
 public data CheckingAssert { }
 machine checking_assert_check(ok: bool)

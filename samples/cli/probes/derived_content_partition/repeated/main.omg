@@ -44,5 +44,5 @@ machine main() crashes? Trap {
     |drop|::drop(second.right);
     transition correct { true -> done(), false -> wrong() }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }

@@ -17,5 +17,5 @@ machine main() blocks? crashes? Trap {
     let eight: i32 = blocks? choose::<Selected<(2 * 4)>>(5, 6);
     transition seven == 7 && eight == 8 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

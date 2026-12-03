@@ -35,5 +35,5 @@ machine entry_start() crashes? Trap {
         transition code == 4 { true -> done(), _ -> bad() }
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

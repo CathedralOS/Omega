@@ -31,5 +31,5 @@ public machine main() reaches ProcessProbe crashes? Trap {
         _ -> rejected()
     }
     machine accepted() {}
-    machine rejected() { crash Trap; }
+    machine rejected() crashes Trap { crash Trap; }
 }
