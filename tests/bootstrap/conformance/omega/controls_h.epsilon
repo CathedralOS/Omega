@@ -12,6 +12,7 @@ data Main {
 
 machine Main::main(@mutable self) {
     self.check_literal_partition();
+    self.check_instruction_boundaries();
     self.compiler.compile("machine helper() -> u8 { 1 } machine answer() -> u8 { self.helper(); 2 }", "answer");
     self.incomplete();
 
@@ -121,4 +122,42 @@ machine Main::literal_partition(@mutable self) {
     self.compiler.tape.write_reserved_byte(255);
     self.compiler.tape.write_reserved_byte(20);
     assert self.compiler.tape.emit_r(0, 0) == 1;
+}
+
+machine Main::check_instruction_boundaries(@mutable self) {
+    self.thirty_bytes();
+    assert self.compiler.tape.emit_r(0, 0) == 1;
+    assert self.compiler.tape.emit_ret() == 1;
+    assert self.compiler.tape.emit_jump(12, 32) == 1;
+    assert self.compiler.tape.finalize() == 1;
+
+    // The previous program had an instruction at 32. This one starts at 31,
+    // so 32 is now the register byte of an immediate.
+    self.thirty_bytes();
+    assert self.compiler.tape.emit_ret() == 1;
+    assert self.compiler.tape.emit_imm(0, 42, 0) == 1;
+    assert self.compiler.tape.emit_jump(12, 31) == 1;
+    assert self.compiler.tape.finalize() == 1;
+
+    self.thirty_bytes();
+    assert self.compiler.tape.emit_ret() == 1;
+    assert self.compiler.tape.emit_imm(0, 42, 0) == 1;
+    assert self.compiler.tape.emit_jump(12, 32) == 1;
+    assert self.compiler.tape.finalize() == 0;
+    assert self.compiler.tape.failure_offset == 41;
+
+    self.compiler.tape.initialize();
+    self.compiler.tape.length = 16777209;
+    self.compiler.tape.bytes[16777209] = 7;
+    self.compiler.tape.write_reserved_word(-1);
+    assert self.compiler.tape.status == 1;
+    assert self.compiler.tape.length == 16777209;
+    assert self.compiler.tape.bytes[16777209] == 7;
+}
+
+machine Main::thirty_bytes(@mutable self) {
+    self.compiler.tape.initialize();
+    assert self.compiler.tape.emit_imm(0, -1, 0) == 1;
+    assert self.compiler.tape.emit_imm(0, 1, 0) == 1;
+    assert self.compiler.tape.emit_imm(0, 2, 0) == 1;
 }
