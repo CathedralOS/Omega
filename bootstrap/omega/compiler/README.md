@@ -131,10 +131,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,619,733 bytes with SHA-256
-`25d325b3f99d3888befd53a6d70ca1b0e15ca6c198a59e6e26d9c5f50007a181`.
+The manifest materializes 1,622,290 bytes with SHA-256
+`a08760412672f822ff8b48d52cfcb839a7ae27b4c9cf935feb119a0511a367a8`.
 The manifest itself is 3,249 bytes, SHA-256
-`4c81e3a42057193af08c375737a19d836c3c724f8fdc31715b9e003c3c200b77`;
+`620c370cf6b930872445731cc5369b6765670a2db5ac6633240834221b44d797`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -930,7 +930,11 @@ incomplete for those declarations and for operator-bearing trait rows.
 
 A named type can take type arguments. The parser records each application as
 a constructor and one argument, so `Pair<u8, List<@[u16]>>` retains the
-argument order and the reference to the inner slice. A leading lifetime list
+argument order and the reference to the inner slice. A numeric or Boolean
+literal argument points to its expression node. In `Lanes<f32, 4>` the first
+argument is a type, and the second retains the integer spelling and suffix.
+Cast targets use the same named-type grammar. Parentheses in `(x as u32) < y`
+separate the cast from the comparison. A leading lifetime list
 belongs to its named constructor. Both closers in `>>` keep their own positions
 in type syntax. Generic layout and substitution still require resolution.
 [Type syntax tests](../../../tests/bootstrap/interpreted/omega-parser/main.epsilon)
