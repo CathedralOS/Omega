@@ -42,15 +42,23 @@ fn split_bits_share_a_byte_and_preserve_their_neighbors_in_native_and_saved_psi(
         .layouts
         .target_layout_applications
         .iter()
-        .flat_map(|application| &application.realizations)
-        .filter(|realization| {
+        .enumerate()
+        .flat_map(|(application_index, application)| {
+            application
+                .realizations
+                .iter()
+                .enumerate()
+                .map(move |(target_index, layout)| (application_index, target_index, layout))
+        })
+        .filter(|(_, _, realization)| {
             realization.target == target
                 && realization
                     .fields
                     .iter()
                     .any(|field| matches!(field.storage, AuthoredFieldStorage::Fragmented(_)))
         });
-    let realization = matching.next().expect("saved Header layout");
+    let (application_index, target_index, realization) =
+        matching.next().expect("saved Header layout");
     assert!(matching.next().is_none());
     assert_eq!(
         (
@@ -107,26 +115,22 @@ fn split_bits_share_a_byte_and_preserve_their_neighbors_in_native_and_saved_psi(
     for (little, packed_byte) in [(true, 0), (false, 1)] {
         for marker in [packed_byte, 1 - packed_byte] {
             let mut received = module.clone();
-            for application in &mut received.layouts.target_layout_applications {
-                for input in &mut application.target_inputs {
-                    input.little_endian = little;
-                }
-                for realization in &mut application.realizations {
-                    realization.little_endian = little;
-                    for field in &mut realization.fields {
-                        match &mut field.storage {
-                            AuthoredFieldStorage::Direct { byte_offset } => *byte_offset = marker,
-                            AuthoredFieldStorage::Fragmented(recipe) => {
-                                *recipe = AuthoredBitFragments::new(
-                                    recipe.fragments().iter().copied().map(|mut part| {
-                                        part.container_width_bits = 16;
-                                        part
-                                    }),
-                                );
-                            }
-                            _ => panic!("unexpected Header field storage"),
-                        }
+            let application = &mut received.layouts.target_layout_applications[application_index];
+            application.target_inputs[target_index].little_endian = little;
+            let realization = &mut application.realizations[target_index];
+            realization.little_endian = little;
+            for field in &mut realization.fields {
+                match &mut field.storage {
+                    AuthoredFieldStorage::Direct { byte_offset } => *byte_offset = marker,
+                    AuthoredFieldStorage::Fragmented(recipe) => {
+                        *recipe = AuthoredBitFragments::new(
+                            recipe.fragments().iter().copied().map(|mut part| {
+                                part.container_width_bits = 16;
+                                part
+                            }),
+                        );
                     }
+                    _ => panic!("unexpected Header field storage"),
                 }
             }
             let encoded = ClosedTerminalModule::new(received).unwrap();
@@ -145,12 +149,10 @@ fn split_bits_share_a_byte_and_preserve_their_neighbors_in_native_and_saved_psi(
     }
 
     let mut corrupt = module.clone();
-    let recipe = corrupt
-        .layouts
-        .target_layout_applications
+    let recipe = corrupt.layouts.target_layout_applications[application_index].realizations
+        [target_index]
+        .fields
         .iter_mut()
-        .flat_map(|application| &mut application.realizations)
-        .flat_map(|layout| &mut layout.fields)
         .find_map(|field| match &mut field.storage {
             AuthoredFieldStorage::Fragmented(recipe) if recipe.fragments().len() == 2 => {
                 Some(recipe)
@@ -215,7 +217,7 @@ fn fixed_placements_cover_declared_bits_and_refuse_destination_overlap() {
                 .replace("channel: u5", "channel: u4")
                 .replace("27u5", "11u4")
                 .replace("source_lsb: 0, width: 5", "source_lsb: 0, width: 4"),
-            "shared byte view lacks complete readable bit coverage",
+            "byte view lacks complete readable bit coverage",
         ),
     ];
     for (source, expected) in fixtures {
@@ -252,4 +254,50 @@ fn fixed_placements_cover_declared_bits_and_refuse_destination_overlap() {
         ],
     );
     declared_exit::assert_declared_exit(source.path(), "build.omg");
+}
+
+#[test]
+fn a_mutable_byte_view_cannot_read_the_padding_between_two_halves_of_a_u8() {
+    let policy = SOURCE
+        .split_once("public machine main")
+        .unwrap()
+        .0
+        .replace("mode: u3", "mode: u8")
+        .replace("channel: u5", "channel: u8")
+        .replace(
+            "destination_lsb: 5, source_lsb: 1, width: 2",
+            "destination_lsb: 0, source_lsb: 4, width: 4",
+        )
+        .replace(
+            "container: 0, container_width: 8, destination_lsb: 0, source_lsb: 0, width: 5",
+            "container: 2, container_width: 8, destination_lsb: 0, source_lsb: 0, width: 8",
+        )
+        .replace(
+            "container: 0, container_width: 8, destination_lsb: 7, source_lsb: 0, width: 1",
+            "container: 3, container_width: 8, destination_lsb: 4, source_lsb: 0, width: 4",
+        )
+        .replace("size_fixed: 2", "size_fixed: 4");
+    let source = format!(
+        "{policy}
+        public machine main() crashes? Trap {{
+            let mutable header: |layout|::LayoutStorage<Header, WireHeader>;
+            header.mode = 17u8;
+            header.marker = 0u8;
+            header.channel = 0u8;
+            let bytes: @mutable [u8; 4] = @mutable header as @mutable [u8; 4];
+            transition bytes[0] == 1u8 {{ true -> ok(), false -> bad() }}
+            machine ok() {{}}
+            machine bad() crashes Trap {{ crash Trap; }}
+        }}"
+    );
+    let program = project::stage(
+        "mutable-fragment-padding",
+        &[("main.omg", &source), ("build.omg", BUILD)],
+    );
+    let output = project::omega(program.path(), &["--check", "build.omg"]);
+    let (ok, stderr) = project::status(&output);
+    assert!(
+        !ok && stderr.contains("byte view lacks complete readable bit coverage"),
+        "{output:?}"
+    );
 }

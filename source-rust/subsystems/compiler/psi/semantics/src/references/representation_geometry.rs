@@ -183,7 +183,7 @@ pub fn reference_view_compatible(
             .with_target_carriers(Some(carriers))
             .with_record_storage(records);
         if !geometry.view_source_compatible(source, path, reference, stored) {
-            if *access == terminal_psi::StructuralAccess::SharedBorrow
+            if matches!(access, terminal_psi::reading_borrow_pair_pattern!())
                 && let Some(tip) = crate::runtime_structural_path_tip(
                     module.types.structural_types.iter(),
                     source,
@@ -192,7 +192,7 @@ pub fn reference_view_compatible(
                 && geometry.fragmented_record_bytes_are_initialized(tip.id) == Some(false)
             {
                 return Err(
-                    "shared byte view lacks complete readable bit coverage in the fragmented record",
+                    "byte view lacks complete readable bit coverage in the fragmented record",
                 );
             }
             return Ok(false);

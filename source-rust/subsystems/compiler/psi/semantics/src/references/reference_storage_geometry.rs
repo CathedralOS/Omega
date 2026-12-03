@@ -575,20 +575,25 @@ where
                 if byte_endpoint {
                     return true;
                 }
-                let shared_bytes = *access == terminal_psi::StructuralAccess::SharedBorrow
+                let readable_bytes = source != *referent
+                    && matches!(access, terminal_psi::reading_borrow_pair_pattern!())
                     && storage_scalars_satisfy(
                         self.types.clone(),
                         *referent,
                         &mut Vec::new(),
                         &is_byte_scalar,
                     );
-                let readable = if shared_bytes {
+                let coverage = if readable_bytes {
                     self.fragmented_record_bytes_are_initialized(source)
                 } else {
                     None
                 };
-                if !readable
-                    .unwrap_or_else(|| plain_storage(self.types.clone(), source, &mut Vec::new()))
+                if coverage == Some(false) {
+                    return false;
+                }
+                let shared_fragments = *access == terminal_psi::StructuralAccess::SharedBorrow
+                    && coverage == Some(true);
+                if !shared_fragments && !plain_storage(self.types.clone(), source, &mut Vec::new())
                 {
                     return false;
                 }
