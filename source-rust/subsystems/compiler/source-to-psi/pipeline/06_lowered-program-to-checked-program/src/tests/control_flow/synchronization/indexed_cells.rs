@@ -174,4 +174,17 @@ fn a_private_wait_can_be_released_by_a_known_literal_byte() {
     );
     super::execute_unit(&source);
     reject_deadlock(&source.replace(r#""ab""#, r#""ac""#));
+    let branches = source
+        .replace("build_entry()", "build_entry(choice: u32)")
+        .replace(
+            r#"release("ab", @signal);"#,
+            r#"
+            let text: @[u8] = match choice == 0 {
+                true -> "ab", false -> "cb"
+            };
+            release(text, @signal);"#,
+        );
+    execute_with_input(&branches, 0);
+    execute_with_input(&branches, 1);
+    reject_deadlock(&branches.replace("98u8", "99u8"));
 }
