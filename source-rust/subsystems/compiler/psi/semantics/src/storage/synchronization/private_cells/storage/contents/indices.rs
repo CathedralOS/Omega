@@ -1,5 +1,5 @@
 //! Resolve a bounded runtime array selection against sparsely stored elements.
-use super::{Aggregate, Paths, Scalar, ScalarFact, Segment, Stored};
+use super::{Aggregate, BranchConditions, Scalar, ScalarFact, Segment, Stored};
 use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue};
 
 // In the sparse field table a range starting at an index holds the default for
@@ -126,7 +126,7 @@ impl Stored {
         &mut self,
         path: &[Segment],
         new: &Self,
-        alternatives: Option<(Paths, Paths)>,
+        alternatives: Option<(BranchConditions, BranchConditions)>,
     ) {
         let Some(position) = path
             .iter()
@@ -156,10 +156,12 @@ impl Stored {
         }
         for key in array.index_keys(start, end) {
             // Even on the selected arm, a range can write a different element.
-            let write_path = alternatives.map_or(Paths::ANY, |(_, written)| written);
-            array
-                .field_mut(&key)
-                .write(&path[position + 1..], new, Some((Paths::ANY, write_path)));
+            let write_path = alternatives.map_or(BranchConditions::ANY, |(_, written)| written);
+            array.field_mut(&key).write(
+                &path[position + 1..],
+                new,
+                Some((BranchConditions::ANY, write_path)),
+            );
         }
     }
 }

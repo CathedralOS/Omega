@@ -2,7 +2,7 @@
 //! borrow preserves the selection. Another choice over the same homes can
 //! independently select a different one.
 
-use super::paths::{Paths, Witness};
+use super::conditions::{BranchConditions, Witness};
 use semantic_vocabulary::PlaceId;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
@@ -127,7 +127,7 @@ impl Location {
 
     pub(super) fn each_candidate(
         &self,
-        mut visit: impl FnMut(Allocation, &[Segment], Option<(Paths, Paths)>),
+        mut visit: impl FnMut(Allocation, &[Segment], Option<(BranchConditions, BranchConditions)>),
     ) {
         match &self.root {
             Root::Allocation(n) => visit(*n, &self.path, None),
@@ -136,8 +136,8 @@ impl Location {
                 for group in homes.chunk_by(|a, b| a.value == b.value) {
                     let end = start + group.len();
                     let paths = Some((
-                        Paths::Targets(&homes[..start], &homes[end..]),
-                        Paths::Targets(group, &[]),
+                        BranchConditions::Targets(&homes[..start], &homes[end..]),
+                        BranchConditions::Targets(group, &[]),
                     ));
                     let home = &group[0].value;
                     if self.path.is_empty() {
@@ -154,17 +154,22 @@ impl Location {
     }
 
     pub(in super::super) fn join(&mut self, other: &Self) {
-        self.join_on(other, Paths::ANY, Paths::ANY);
+        self.join_on(other, BranchConditions::ANY, BranchConditions::ANY);
     }
 
-    pub(super) fn join_on(&mut self, other: &Self, left: Paths, right: Paths) {
+    pub(super) fn join_on(
+        &mut self,
+        other: &Self,
+        left: BranchConditions,
+        right: BranchConditions,
+    ) {
         if self == other {
             return;
         }
         let mut candidates = Vec::new();
         for (selection, arm, other_arm) in [(&*self, left, right), (other, right, left)] {
             selection.each_candidate(|allocation, path, paths| {
-                let selected = paths.map_or(Paths::ANY, |(_, selected)| selected);
+                let selected = paths.map_or(BranchConditions::ANY, |(_, selected)| selected);
                 selected.visit(|prior| {
                     arm.visit(|edge| {
                         let mut when = prior.to_vec();

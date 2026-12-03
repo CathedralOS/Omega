@@ -3,7 +3,7 @@
 
 mod indices;
 
-use super::paths::{Paths, Witness};
+use super::conditions::{BranchConditions, Witness};
 use super::{Assumption, CaseEffect, Location, Storage};
 use crate::synchronization::Scalar;
 use crate::synchronization::progress::ScalarFact;
@@ -72,7 +72,7 @@ impl ScalarWitness {
         value: Resident,
         prior: &[Assumption],
         path: &[Assumption],
-        other_path: Paths,
+        other_path: BranchConditions,
     ) {
         if !Self::possible(prior, path) {
             return;
@@ -287,14 +287,19 @@ impl Stored {
     // Identical cells keep all values established at incoming edges. Zero
     // remains untyped until a checked operation supplies its scalar type.
     pub(in super::super) fn join(&mut self, other: &Self) {
-        self.join_with(other, &mut Location::join, (Paths::ANY, Paths::ANY), None);
+        self.join_with(
+            other,
+            &mut Location::join,
+            (BranchConditions::ANY, BranchConditions::ANY),
+            None,
+        );
     }
 
     pub(super) fn join_with(
         &mut self,
         other: &Self,
         borrow: &mut impl FnMut(&mut Location, &Location),
-        paths: (Paths, Paths),
+        paths: (BranchConditions, BranchConditions),
         arrival: Option<&Storage>,
     ) {
         // Arrivals retain the correlation only if both refer to the same
@@ -629,7 +634,13 @@ impl Stored {
         let visited = self.visit_witnesses(ty, |prior, when| {
             // Updating a word changes its bits on the path that supplied it.
             if let Some(word) = apply(prior) {
-                ScalarWitness::record(&mut values, Resident::Value(word), when, &[], Paths::ANY);
+                ScalarWitness::record(
+                    &mut values,
+                    Resident::Value(word),
+                    when,
+                    &[],
+                    BranchConditions::ANY,
+                );
             } else {
                 known = false;
             }

@@ -1,10 +1,10 @@
 //! Known contents of activation-local storage. A by-value copy gets a new
 //! home. References inside the copy still select the original allocation.
 
+mod conditions;
 mod contents;
 mod join;
 mod location;
-mod paths;
 mod views;
 pub(super) use join::Arrivals;
 use location::Allocation;

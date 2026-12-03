@@ -48,12 +48,12 @@ impl<T: PartialEq> Witness<T> {
 /// A control edge carries one conjunction. A write through a selected borrow
 /// can reach one target on several paths and bypass it on all the others.
 #[derive(Clone, Copy)]
-pub(super) enum Paths<'a> {
+pub(super) enum BranchConditions<'a> {
     Edge(&'a [Assumption]),
     Targets(&'a [Witness<Home>], &'a [Witness<Home>]),
 }
 
-impl<'a> Paths<'a> {
+impl<'a> BranchConditions<'a> {
     pub(super) const ANY: Self = Self::Edge(&[]);
 
     pub(super) fn visit(self, mut visit: impl FnMut(&'a [Assumption])) {

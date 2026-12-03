@@ -2,7 +2,7 @@
 //! arms. If each arm clears the cell it returns, that cell is clear after
 //! the join even though either physical cell could still be held.
 
-use super::paths::Paths;
+use super::conditions::BranchConditions;
 use super::{Location, Storage, Stored};
 
 pub(in super::super) struct Arrivals<'a> {
@@ -41,8 +41,8 @@ impl<'a> Arrivals<'a> {
         }
         let mut result = left.clone();
         let paths = (
-            Paths::Edge(&self.left.conditions),
-            Paths::Edge(&self.right.conditions),
+            BranchConditions::Edge(&self.left.conditions),
+            BranchConditions::Edge(&self.right.conditions),
         );
         result.join_on(right, paths.0, paths.1);
         let mut contents = self.left.get(left);
@@ -64,8 +64,8 @@ impl<'a> Arrivals<'a> {
     pub(in super::super) fn value(&mut self, left: &mut Stored, right: &Stored) {
         let left_memory = self.left;
         let paths = (
-            Paths::Edge(&self.left.conditions),
-            Paths::Edge(&self.right.conditions),
+            BranchConditions::Edge(&self.left.conditions),
+            BranchConditions::Edge(&self.right.conditions),
         );
         left.join_with(
             right,
