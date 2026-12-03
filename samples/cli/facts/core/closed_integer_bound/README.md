@@ -83,8 +83,17 @@ unexecuted here.
 
 ## Upper endpoint control
 
-To check the inclusive upper bound independently, copy the local program and
-its Build file to scratch. Change the assignment to `value = 5u64 as +Small`
-and the final guard to `remaining == 0`. The guard checks the result of the
-existing subtraction. For the rejection control, change only that assignment
-input from 5 to 6 and check for the same cast diagnostic as `invalid_local`.
+On Linux x86-64, the compiler accepted 5 at the upper bound of `Small`.
+A scratch copy of [local](local/main.omg) assigned `value = 5u64 as +Small`
+and changed the final guard to `remaining == 0`. The existing subtraction
+`5u64 - (value as -Small)` reached the success branch. The native executable
+exited 0 and Psi returned unit. Both produced empty stdout and stderr.
+
+Changing only the assignment input to 6 made source checking exit 1 at the
+cast on line 6 with both [authored diagnostic fragments](invalid_local/expected.txt).
+The checker also reported the unprovable subtraction on line 7.
+
+The scratch pair and all nine maintained pairs used the release compiler from
+`f98ac2c2c64a8023e728ec1f636960fcba3b2f41` on host `31e28c28376a`.
+All nine maintained positives exited 0 natively and returned unit in Psi.
+Each negative reported the authored cast diagnostic at its assignment.
