@@ -5872,18 +5872,53 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         }
     }
     machine match_value_operand() {
-        transition self.match_frames[self.match_depth - 1].block_test < 0 {
+        let frame: OmegaMatchExpressionFrame = self.match_frames[self.match_depth - 1];
+        transition frame.block_test < 0 {
             true -> assignment_value_token()
-            _ -> incomplete_root()
+            _ -> start_otherwise_operand(frame.block_test)
         }
+    }
+    machine start_otherwise_operand(test: i32) {
+        transition self.statement_count < 16384 {
+            true -> otherwise_operand(test)
+            _ -> resource_failure(OmegaParserResource::Statements, 16384, self.statement_count + 1)
+        }
+    }
+    machine otherwise_operand(test: i32) {
+        self.statements[self.statement_count].kind = OmegaStatementKind::MatchOtherwise;
+        self.statements[self.statement_count].item_index = test;
+        self.statement_count = self.statement_count + 1;
+        transition true { true -> assignment_value_token() }
     }
     machine match_arm_block() {
         let frame: OmegaMatchExpressionFrame = self.match_frames[self.match_depth - 1];
-        transition (frame.guarded == 0) && (frame.at_statement_start == 1) &&
-            ((frame.reading_false_arm == 0) || (frame.block_test >= 0)) {
-            true -> statement_arm_capacity(frame)
+        transition (frame.guarded == 0) && (frame.at_statement_start == 1) {
+            true -> select_statement_arm(frame)
             _ -> incomplete_root()
         }
+    }
+    // A block fixes the match result to Unit. If the preceding arm was an
+    // expression, keep its checked evaluation on the true branch.
+    machine select_statement_arm(frame: OmegaMatchExpressionFrame) {
+        transition (frame.reading_false_arm == 1) && (frame.block_test < 0) {
+            true -> previous_operand_capacity(frame)
+            _ -> statement_arm_capacity(frame)
+        }
+    }
+    machine previous_operand_capacity(frame: OmegaMatchExpressionFrame) {
+        transition self.statement_count <= 16381 {
+            true -> previous_operand(frame, self.statement_count, self.match_arms[frame.first_arm])
+            _ -> resource_failure(OmegaParserResource::Statements, 16384, self.statement_count + 3)
+        }
+    }
+    machine previous_operand(frame: OmegaMatchExpressionFrame, test: i32, value: OmegaValueMatchArm) {
+        self.statements[test].kind = OmegaStatementKind::MatchTest;
+        self.statements[test].item_index = value.condition;
+        self.statements[test + 1].kind = OmegaStatementKind::UnitExpression;
+        self.statements[test + 1].item_index = value.value;
+        self.statement_count = test + 2;
+        self.match_frames[self.match_depth - 1].block_test = test;
+        transition true { true -> open_statement_arm(self.match_frames[self.match_depth - 1]) }
     }
     machine statement_arm_capacity(frame: OmegaMatchExpressionFrame) {
         transition self.statement_count < 16384 {
@@ -6110,6 +6145,27 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
 
     machine match_after_false_arm() {
+        transition self.match_frames[self.match_depth - 1].block_test < 0 {
+            true -> match_value_tail()
+            _ -> otherwise_operand_end()
+        }
+    }
+    machine otherwise_operand_end() {
+        transition self.statement_count < 16384 {
+            true -> retain_otherwise_operand()
+            _ -> resource_failure(OmegaParserResource::Statements, 16384, self.statement_count + 1)
+        }
+    }
+    machine retain_otherwise_operand() {
+        self.statements[self.statement_count].kind = OmegaStatementKind::UnitExpression;
+        self.statements[self.statement_count].item_index = self.expression_result;
+        self.statement_count = self.statement_count + 1;
+        transition self.scan.token_kind {
+            OmegaTokenKind::Punctuation -> match_statement_tail()
+            _ -> incomplete_root()
+        }
+    }
+    machine match_value_tail() {
         transition self.scan.token_kind {
             OmegaTokenKind::Punctuation -> match_false_arm_punct()
             _ -> incomplete_root()
