@@ -5749,6 +5749,13 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     machine transition_target_token() {
         transition self.reference_token(source) {
             OmegaTokenKind::Identifier -> call_path_prefix(2)
+            OmegaTokenKind::Keyword -> transition_target_keyword()
+            _ -> transition_target_non_name()
+        }
+    }
+    machine transition_target_keyword() {
+        transition self.scan.keyword {
+            OmegaKeywordKind::Match -> result_operand(self.scan.token_start)
             _ -> ordinary_transition_target()
         }
     }
