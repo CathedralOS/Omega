@@ -102,6 +102,7 @@ public const INST_ACK_SUSPEND: u8 = 2;      // Call site written with `suspends`
 public const INST_ACK_BLOCK: u8 = 4;        // Call site written with `blocks` / `blocks?`.
 public const INST_ACK_SUSPEND_MUST: u8 = 8; // Call site written with bare `suspends` (Must).
 public const INST_ACK_BLOCK_MUST: u8 = 16;  // Call site written with bare `blocks` (Must).
+public const INST_ARR_FIELD_INIT: u8 = 32;  // Intermediate element write of an array field inside a record literal.
 
 public machine is_data_type(ty: u16) -> bool terminates? {
     ty > TY_DATA_BASE && ty < TY_UINT_BASE

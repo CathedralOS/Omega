@@ -542,6 +542,7 @@ public data CheckState {
     cur_base_ret_lo: u64;
     cur_base_ret_hi: u64;
     cur_ret_from_child: u8;
+    cur_ret_from_other_child: u8;
     ret_grp_owner: u16;
     ret_grp_ty: u16;
     ret_grp_active: u8;
@@ -570,6 +571,7 @@ public machine reset_check_state(cs: @mutable CheckState) terminates? {
     cs.cur_ret_ge_mask = 255;
     cs.cur_base_ret_seen = 0;
     cs.cur_ret_from_child = 0;
+    cs.cur_ret_from_other_child = 0;
     cs.err_pos = 0;
     cs.loan_count = 0;
     cs.rel_count = 0;
@@ -2595,16 +2597,17 @@ machine check_field_write_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR,
     requires pid < 128, slot < 128, vid < 1024 terminates? {
         let mask: u64 = field_span_mask(prog, ins.type_id, f_idx);
         let ps: u8 = cs.place_state[pid];
-        let is_init_write: bool = ps == PSTATE_UNINIT && ir.places[pid].kind != |fir|::PLACE_PARAM;
+        let is_init_write: bool = (ps == PSTATE_UNINIT || (ps == PSTATE_PARTIAL && (cs.place_init_mask[pid] & mask) == 0))
+            && ir.places[pid].kind != |fir|::PLACE_PARAM;
         let allowed: bool = is_init_write || ir.places[pid].mutable_flag == 1;
         transition {
             cs.loan_count > 0 && has_loan_conflict(cs, pid, mask, true) -> reject(cs, CHK_BORROW_CONFLICT, idx, ins.src_tok),
             (cs.place_linear_mask[pid] & mask) != 0 -> reject(cs, CHK_LINEAR_UNCONSUMED, idx, ins.src_tok),
-            cs.val_known[vid] == 1 && allowed -> apply_fw(prog, ir, ins, pid, mask, slot, vid, cs),
+            cs.val_known[vid] == 1 && allowed -> apply_fw(prog, ir, ins, idx, pid, mask, slot, vid, cs),
             _ -> reject(cs, CHK_IMMUTABLE_WRITE, idx, ins.src_tok)
         }
     }
-    machine apply_fw(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, pid: u64, mask: u64, slot: u64, vid: u64, cs: @mutable CheckState) -> bool
+    machine apply_fw(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, pid: u64, mask: u64, slot: u64, vid: u64, cs: @mutable CheckState) -> bool
     requires pid < 128, slot < 128, vid < 1024 terminates? {
         cs.place_live[slot] = 1;
         cs.place_val[slot] = vid;
@@ -2614,7 +2617,11 @@ machine check_field_write_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR,
         cs.place_hi_neg[slot] = cs.val_hi_neg[vid];
         let span: u64 = data_leaf_count_chk(prog, ins.type_id);
         mark_span_live(slot, span, 1, cs);
-        cs.place_init_mask[pid] = cs.place_init_mask[pid] | mask;
+        let is_arr_mid: bool = idx < 1024 && (ir.inst_flags[idx] & |fir|::INST_ARR_FIELD_INIT) != 0;
+        match is_arr_mid {
+            true -> {},
+            _ -> { cs.place_init_mask[pid] = cs.place_init_mask[pid] | mask; }
+        };
         let f_lin: bool = type_is_linear(prog, ins.type_id) || ir.places[pid].copy_kind == |arena|::COPY_LINEAR;
         match f_lin {
             true -> { cs.place_linear_mask[pid] = cs.place_linear_mask[pid] | mask; },
@@ -2778,6 +2785,21 @@ machine check_add_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |f
             }
         }
         machine chk_ssb_ins(ir: @|fir|::FlatIR, cs: @CheckState, a0: u64, a1: u64, k: u64, lhs: u64, di: u64, rel_is_lt: bool) -> SubSumBound
+        requires k < 32, di < 1024 terminates? {
+            let rins0: |fir|::Inst = ir.insts[di];
+            let di_eff: u64 = match rins0.op == |fir|::OP_READ && rins0.arg0 > 0 && rins0.arg0 < 128 && cs.place_live[rins0.arg0] == 1 {
+                true -> {
+                    let pv: u64 = cs.place_val[rins0.arg0];
+                    match pv > 0 && pv < 1024 { true -> ir.vals[pv].def_inst, _ -> di }
+                },
+                _ -> di
+            };
+            transition di_eff > 0 && di_eff < 1024 {
+                true -> chk_ssb_eff(ir, cs, a0, a1, k, lhs, di_eff, rel_is_lt),
+                _ -> next_ssb(ir, cs, a0, a1, k, rel_is_lt)
+            }
+        }
+        machine chk_ssb_eff(ir: @|fir|::FlatIR, cs: @CheckState, a0: u64, a1: u64, k: u64, lhs: u64, di: u64, rel_is_lt: bool) -> SubSumBound
         requires k < 32, di < 1024 terminates? {
             let rins: |fir|::Inst = ir.insts[di];
             let is_sub: bool = rins.op == |fir|::OP_SUB_TRAP && rins.imm != |fir|::ARITH_WRAP && rins.imm != |fir|::ARITH_SAT && rins.arg0 > 0 && rins.arg0 < 1024 && rins.arg1 > 0 && rins.arg1 < 1024;
@@ -3372,7 +3394,14 @@ machine check_return_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins:
         let rge: u8 = ret_ge_param_bits(ir, cs, vid, 0);
         cs.cur_ret_ge_mask = cs.cur_ret_ge_mask & rge;
         match is_group_child_call(prog, ir, vid) {
-            true -> { cs.cur_ret_from_child = 1; },
+            true -> {
+                cs.cur_ret_from_child = 1;
+                let di_c: u64 = ir.vals[vid].def_inst;
+                match di_c > 0 && di_c < 1024 && ir.insts[di_c].arg0 != ir.decl_id {
+                    true -> { cs.cur_ret_from_other_child = 1; },
+                    _ -> {}
+                };
+            },
             _ -> match cs.cur_base_ret_seen == 0 {
                 true -> {
                     cs.cur_base_ret_seen = 1;
@@ -14177,25 +14206,37 @@ machine sync_ret_sum_cache(prog: @|arena|::ProgramArena, cs: @mutable CheckState
             cs.ret_sum_gen = g;
             cs.ret_grp_owner = 0;
             cs.ret_grp_active = 0;
-            clr(cs, 0);
+            clr(prog, cs, 0);
         },
         prog.decl_count > old_dc -> {
             cs.ret_sum_dcount = prog.decl_count;
-            clr(cs, match old_dc < 512 { true -> old_dc + 1, _ -> 512 });
+            clr(prog, cs, match old_dc < 512 { true -> old_dc + 1, _ -> 512 });
         },
         _ -> {}
     }
-    machine clr(cs: @mutable CheckState, i: u64) terminates? {
+    machine clr(prog: @|arena|::ProgramArena, cs: @mutable CheckState, i: u64) terminates? {
         transition i < 512 {
-            true -> step(cs, i),
+            true -> step(prog, cs, i),
             _ -> {}
         }
     }
-    machine step(cs: @mutable CheckState, i: u64)
+    machine step(prog: @|arena|::ProgramArena, cs: @mutable CheckState, i: u64)
     requires i < 512 terminates? {
-        cs.ret_sum_valid[i] = 0;
+        let is_seeded: bool = i > 0 && i <= prog.decl_count
+            && prog.decls[i].kind == |arena|::DECL_MACHINE
+            && (prog.decls[i].flags & |arena|::FLAG_HAS_BODY) == 0
+            && prog.decls[i].copy_kind == 1
+            && prog.decls[i].byte_size != 100;
+        match is_seeded {
+            true -> {
+                cs.ret_sum_lo[i] = 0;
+                cs.ret_sum_hi[i] = prog.decls[i].const_val;
+                cs.ret_sum_valid[i] = 1;
+            },
+            _ -> { cs.ret_sum_valid[i] = 0; }
+        };
         cs.ret_ge_param_mask[i] = 0;
-        transition { _ -> clr(cs, i + 1) }
+        transition { _ -> clr(prog, cs, i + 1) }
     }
 }
 
@@ -14209,9 +14250,33 @@ machine publish_ret_sum(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, did: u
         let par: u64 = prog.decls[did].parent_decl;
         transition {
             par == 0 -> pub_top(ir, did, cs),
-            cs.ret_grp_active == 1 && par == (cs.ret_grp_owner as u64) && ir.ret_type == cs.ret_grp_ty -> pub_child(par, cs),
-            _ -> {}
+            _ -> {
+                pub_self_child(did, cs);
+                match cs.ret_grp_active == 1 && par == (cs.ret_grp_owner as u64) && ir.ret_type == cs.ret_grp_ty {
+                    true -> pub_child(par, cs),
+                    _ -> {}
+                };
+            }
         }
+    }
+    machine pub_self_child(did: u64, cs: @mutable CheckState)
+    requires did < 512 terminates? {
+        match cs.cur_ret_seen == 1 && cs.cur_ret_from_child == 0 {
+            true -> {
+                cs.ret_sum_lo[did] = cs.cur_ret_lo;
+                cs.ret_sum_hi[did] = cs.cur_ret_hi;
+                cs.ret_sum_valid[did] = 1 | ((cs.cur_ret_lo_neg & 1) << 1) | ((cs.cur_ret_hi_neg & 1) << 2);
+                cs.ret_ge_param_mask[did] = cs.cur_ret_ge_mask;
+            },
+            _ -> match cs.cur_base_ret_seen == 1 && cs.cur_ret_from_child == 1 && cs.cur_ret_from_other_child == 0 {
+                true -> {
+                    cs.ret_sum_lo[did] = cs.cur_base_ret_lo;
+                    cs.ret_sum_hi[did] = cs.cur_base_ret_hi;
+                    cs.ret_sum_valid[did] = 1 | ((cs.cur_base_ret_lo_neg & 1) << 1) | ((cs.cur_base_ret_hi_neg & 1) << 2);
+                },
+                _ -> {}
+            }
+        };
     }
     machine pub_top(ir: @|fir|::FlatIR, did: u64, cs: @mutable CheckState)
     requires did < 512 terminates? {

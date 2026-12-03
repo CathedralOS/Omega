@@ -4222,7 +4222,8 @@ public machine materialize_stream_stubs_for_file(
             };
             let is_arr_c: bool = e.kind == |arena|::DECL_CONST && e.ret_ty == 6;
             let is_data_ret: bool = e.kind == |arena|::DECL_MACHINE && e.ret_ty == 100 && e.const_val != 0;
-            let cval: u64 = match (e.kind == |arena|::DECL_CONST && !is_arr_c) || is_data_ret {
+            let is_ret_hi: bool = e.kind == |arena|::DECL_MACHINE && e.ret_ty != 100 && e.copy_kind == 1;
+            let cval: u64 = match (e.kind == |arena|::DECL_CONST && !is_arr_c) || is_data_ret || is_ret_hi {
                 true -> e.const_val,
                 _ -> 0
             };
@@ -6127,11 +6128,58 @@ reaches |fsauth|::FilesystemContentRead
         let mutable retry: BatchRetryState;
         clear_retry_state(@mutable retry, 0);
         let walked: bool = run_retry_rounds(pool, src, sidx, fidx, pkg_id, fhash, orig_decls, 0, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, @mutable retry, code_bytes, fix_kind, fix_pos, fix_target);
+        publish_batch_ret_sums_to_sidx(src, prog, sidx, pkg_id, fhash, orig_decls, 1, cs);
         let fl_ok: bool = match walked && link.enabled {
             true -> flush_batch_to_link(pool, src, prog, sidx, fidx, pkg_id, fhash, out, stats, link, code_bytes, fix_kind, fix_pos, fix_target),
             _ -> true
         };
         walked && fl_ok
+    }
+
+    machine publish_batch_ret_sums_to_sidx(
+        src: @[u8], prog: @|arena|::ProgramArena, sidx: @mutable |arena|::StreamDeclIndex,
+        pkg_id: u16, fhash: u32, lim: u64, did: u64, cs: @|chk|::CheckState
+    ) terminates? {
+        transition did <= lim && did < 512 {
+            true -> step_pub(src, prog, sidx, pkg_id, fhash, lim, did, cs),
+            _ -> {}
+        }
+        machine step_pub(
+            src: @[u8], prog: @|arena|::ProgramArena, sidx: @mutable |arena|::StreamDeclIndex,
+            pkg_id: u16, fhash: u32, lim: u64, did: u64, cs: @|chk|::CheckState
+        ) requires did < 512 terminates? {
+            let d: |arena|::Decl = prog.decls[did];
+            match d.kind == |arena|::DECL_MACHINE && d.parent_decl == 0 && d.name_len > 0 && cs.ret_sum_valid[did] == 1 {
+                true -> update_sidx_ret(sidx, |arena|::fnv1a_span(src, d.name_start, d.name_len), pkg_id, fhash, cs.ret_sum_hi[did]),
+                _ -> {}
+            };
+            transition { _ -> publish_batch_ret_sums_to_sidx(src, prog, sidx, pkg_id, fhash, lim, did + 1, cs) }
+        }
+        machine update_sidx_ret(sidx: @mutable |arena|::StreamDeclIndex, nh: u64, pkg_id: u16, fhash: u32, hi: u64) terminates? {
+            let head: u64 = sidx.buckets[nh & 8191] as u64;
+            walk_b(sidx, nh, pkg_id, fhash, hi, head, 0)
+            machine walk_b(sidx: @mutable |arena|::StreamDeclIndex, nh: u64, pkg_id: u16, fhash: u32, hi: u64, cur: u64, hops: u64) terminates? {
+                transition cur > 0 && cur < 8192 && hops < 64 {
+                    true -> chk_b(sidx, nh, pkg_id, fhash, hi, cur, hops),
+                    _ -> {}
+                }
+            }
+            machine chk_b(sidx: @mutable |arena|::StreamDeclIndex, nh: u64, pkg_id: u16, fhash: u32, hi: u64, cur: u64, hops: u64)
+            requires cur < 8192, hops < 64 terminates? {
+                let e: |arena|::StreamDeclSummary = sidx.entries[cur];
+                let nxt: u64 = sidx.next_chain[cur] as u64;
+                transition e.name_hash == nh && e.kind == |arena|::DECL_MACHINE && e.pkg_id == pkg_id && e.file_path_hash == fhash {
+                    true -> match e.ret_ty != 100 && e.ret_ty != 0 && e.ret_ty != 1 {
+                        true -> {
+                            sidx.entries[cur].const_val = hi;
+                            sidx.entries[cur].copy_kind = 1;
+                        },
+                        _ -> {}
+                    },
+                    _ -> walk_b(sidx, nh, pkg_id, fhash, hi, nxt, hops + 1)
+                }
+            }
+        }
     }
 
     machine clear_retry_state(retry: @mutable BatchRetryState, i: u64) terminates? {
