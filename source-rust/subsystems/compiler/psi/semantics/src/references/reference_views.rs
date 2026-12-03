@@ -65,6 +65,15 @@ pub fn successor_argument_carrier_matches(
         actual == parameter.structural_type
             || tail
                 .is_some_and(|(calls, at)| calls.argument_matches(at, actual, argument, parameter))
+            || (argument.path.is_empty()
+                && argument.access == StructuralAccess::Owned
+                && parameter.access == StructuralAccess::Owned
+                && descriptor_value_transfer_matches(
+                    types.iter(),
+                    actual,
+                    parameter.structural_type,
+                    parameter.multiplicity,
+                ))
             || crate::structural_declaration(types.iter(), parameter.structural_type)
                 .is_some_and(|row| row.shape.is_canonical_view_descriptor())
                 && structural_actual_matches(

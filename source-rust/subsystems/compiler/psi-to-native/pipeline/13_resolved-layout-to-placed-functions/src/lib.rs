@@ -39,13 +39,17 @@
 use std::sync::Arc;
 
 mod code_layout;
+#[path = "exit_contract/exit_contract.rs"]
 mod exit_contract;
+#[path = "fragment_emission/fragment_emission.rs"]
 mod fragment_emission;
+#[path = "frame_application/frame_application.rs"]
 mod frame_application;
 mod function_realization;
 mod relative_branches;
 #[cfg(test)]
 mod test_plans;
+#[path = "text_placement/text_placement.rs"]
 mod text_placement;
 
 use machine_code::fragment_origins::ResolvedFragmentEmissionError;

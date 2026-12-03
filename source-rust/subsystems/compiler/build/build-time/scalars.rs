@@ -1,4 +1,5 @@
 //! Execute the scalar observations requested for a published Psi program against its sealed target inputs.
+#[path = "scalars/execution/execution.rs"]
 mod execution;
 mod receipts;
 mod scopes;

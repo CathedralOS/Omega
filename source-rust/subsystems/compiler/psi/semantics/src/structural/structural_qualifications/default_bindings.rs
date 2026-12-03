@@ -478,17 +478,35 @@ pub(super) fn validate_declared(module: &TerminalModule, places: &Declared<'_>) 
 /// to a reference by accounting for the domains displayed on its
 /// referent"). Beside them, every other projected membership, which a
 /// change passes unchanged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum DisplayedSubject {
+    Whole,
+    Referent,
+    AllElements,
+}
+
+/// The domains a cast can account for on one place: its whole-value domains,
+/// a reference's domains on its referent (`[Referent]`), and a borrowed
+/// slice's domains on its immediate elements (`[AllElements]`,
+/// `wiki/spec/language/domains.md`, "Slice element domain casts"). Beside
+/// them, every other projected membership, which a change passes unchanged.
 pub(super) fn displayed(
     memberships: &Memberships,
 ) -> (
-    Vec<(StructuralDomainId, bool)>,
+    Vec<(StructuralDomainId, DisplayedSubject)>,
     Vec<&StructuralPathQualification>,
 ) {
-    let mut shown: Vec<_> = memberships.whole.iter().map(|id| (*id, false)).collect();
+    let mut shown: Vec<_> = memberships
+        .whole
+        .iter()
+        .map(|id| (*id, DisplayedSubject::Whole))
+        .collect();
     let mut beneath = Vec::new();
     for row in &memberships.projected {
         if row.path == [StructuralPathSegment::Referent] {
-            shown.push((row.domain, true));
+            shown.push((row.domain, DisplayedSubject::Referent));
+        } else if row.path == [StructuralPathSegment::AllElements] {
+            shown.push((row.domain, DisplayedSubject::AllElements));
         } else {
             beneath.push(row);
         }

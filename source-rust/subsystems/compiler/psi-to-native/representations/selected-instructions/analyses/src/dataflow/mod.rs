@@ -1,7 +1,10 @@
 //! Liveness, live ranges, machine effects, register writes, and tied-register constraints.
 
+#[path = "live_ranges/live_ranges.rs"]
 pub mod live_ranges;
+#[path = "liveness/liveness.rs"]
 pub mod liveness;
+#[path = "machine_effects/machine_effects.rs"]
 pub mod machine_effects;
 pub mod register_writes;
 pub(crate) mod tied_registers;

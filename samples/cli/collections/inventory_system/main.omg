@@ -49,58 +49,58 @@ data Main {
 }
 
 // Set item at each const index (dispatch-based runtime write).
-machine set_item(inventory: @mutable Inventory, index: i32 in |numeric_policy|::Saturating, id: i32 in |numeric_policy|::Saturating, quantity: i32 in |numeric_policy|::Saturating, price: i32 in |numeric_policy|::Saturating) {
+machine set_item(inventory: @mutable Inventory, index: i32 in |numeric_policy|::Saturating, id: i32 in |numeric_policy|::Saturating, quantity: i32 in |numeric_policy|::Saturating, price: i32 in |numeric_policy|::Saturating) terminates? {
     transition index == 0 {
         true -> set0(inventory, id, quantity, price),
         _ -> try1(inventory, index, id, quantity, price)
     }
 
-    machine set0(inventory: @mutable Inventory, id: i32 in |numeric_policy|::Saturating, quantity: i32 in |numeric_policy|::Saturating, price: i32 in |numeric_policy|::Saturating) {
+    machine set0(inventory: @mutable Inventory, id: i32 in |numeric_policy|::Saturating, quantity: i32 in |numeric_policy|::Saturating, price: i32 in |numeric_policy|::Saturating) terminates? {
         inventory.items[0].id = id;
         inventory.items[0].quantity = quantity;
         inventory.items[0].price = price;
     }
 
-    machine try1(inventory: @mutable Inventory, index: i32 in |numeric_policy|::Saturating, id: i32 in |numeric_policy|::Saturating, quantity: i32 in |numeric_policy|::Saturating, price: i32 in |numeric_policy|::Saturating) {
+    machine try1(inventory: @mutable Inventory, index: i32 in |numeric_policy|::Saturating, id: i32 in |numeric_policy|::Saturating, quantity: i32 in |numeric_policy|::Saturating, price: i32 in |numeric_policy|::Saturating) terminates? {
         transition index == 1 {
             true -> set1(inventory, id, quantity, price),
             _ -> try2(inventory, index, id, quantity, price)
         }
     }
 
-    machine set1(inventory: @mutable Inventory, id: i32 in |numeric_policy|::Saturating, quantity: i32 in |numeric_policy|::Saturating, price: i32 in |numeric_policy|::Saturating) {
+    machine set1(inventory: @mutable Inventory, id: i32 in |numeric_policy|::Saturating, quantity: i32 in |numeric_policy|::Saturating, price: i32 in |numeric_policy|::Saturating) terminates? {
         inventory.items[1].id = id;
         inventory.items[1].quantity = quantity;
         inventory.items[1].price = price;
     }
 
-    machine try2(inventory: @mutable Inventory, index: i32 in |numeric_policy|::Saturating, id: i32 in |numeric_policy|::Saturating, quantity: i32 in |numeric_policy|::Saturating, price: i32 in |numeric_policy|::Saturating) {
+    machine try2(inventory: @mutable Inventory, index: i32 in |numeric_policy|::Saturating, id: i32 in |numeric_policy|::Saturating, quantity: i32 in |numeric_policy|::Saturating, price: i32 in |numeric_policy|::Saturating) terminates? {
         transition index == 2 {
             true -> set2(inventory, id, quantity, price),
             _ -> try3(inventory, index, id, quantity, price)
         }
     }
 
-    machine set2(inventory: @mutable Inventory, id: i32 in |numeric_policy|::Saturating, quantity: i32 in |numeric_policy|::Saturating, price: i32 in |numeric_policy|::Saturating) {
+    machine set2(inventory: @mutable Inventory, id: i32 in |numeric_policy|::Saturating, quantity: i32 in |numeric_policy|::Saturating, price: i32 in |numeric_policy|::Saturating) terminates? {
         inventory.items[2].id = id;
         inventory.items[2].quantity = quantity;
         inventory.items[2].price = price;
     }
 
-    machine try3(inventory: @mutable Inventory, index: i32 in |numeric_policy|::Saturating, id: i32 in |numeric_policy|::Saturating, quantity: i32 in |numeric_policy|::Saturating, price: i32 in |numeric_policy|::Saturating) {
+    machine try3(inventory: @mutable Inventory, index: i32 in |numeric_policy|::Saturating, id: i32 in |numeric_policy|::Saturating, quantity: i32 in |numeric_policy|::Saturating, price: i32 in |numeric_policy|::Saturating) terminates? {
         transition index == 3 {
             true -> set3(inventory, id, quantity, price),
             _ -> set4(inventory, id, quantity, price)
         }
     }
 
-    machine set3(inventory: @mutable Inventory, id: i32 in |numeric_policy|::Saturating, quantity: i32 in |numeric_policy|::Saturating, price: i32 in |numeric_policy|::Saturating) {
+    machine set3(inventory: @mutable Inventory, id: i32 in |numeric_policy|::Saturating, quantity: i32 in |numeric_policy|::Saturating, price: i32 in |numeric_policy|::Saturating) terminates? {
         inventory.items[3].id = id;
         inventory.items[3].quantity = quantity;
         inventory.items[3].price = price;
     }
 
-    machine set4(inventory: @mutable Inventory, id: i32 in |numeric_policy|::Saturating, quantity: i32 in |numeric_policy|::Saturating, price: i32 in |numeric_policy|::Saturating) {
+    machine set4(inventory: @mutable Inventory, id: i32 in |numeric_policy|::Saturating, quantity: i32 in |numeric_policy|::Saturating, price: i32 in |numeric_policy|::Saturating) terminates? {
         inventory.items[4].id = id;
         inventory.items[4].quantity = quantity;
         inventory.items[4].price = price;
@@ -109,12 +109,12 @@ machine set_item(inventory: @mutable Inventory, index: i32 in |numeric_policy|::
 
 // Find item by id; returns price (0 if not found).
 // Uses index-based looping dispatch through 5 items.
-machine find_price(inventory: @Inventory, target_id: i32 in |numeric_policy|::Saturating) -> i32 in |numeric_policy|::Saturating {
+machine find_price(inventory: @Inventory, target_id: i32 in |numeric_policy|::Saturating) -> i32 in |numeric_policy|::Saturating  terminates?{
     transition {
         _ -> check0(inventory, target_id)
     }
 
-    machine check0(inventory: @Inventory, target_id: i32 in |numeric_policy|::Saturating) -> i32 in |numeric_policy|::Saturating {
+    machine check0(inventory: @Inventory, target_id: i32 in |numeric_policy|::Saturating) -> i32 in |numeric_policy|::Saturating  terminates?{
         let price0: i32 in |numeric_policy|::Saturating = inventory.items[0].price;
         transition inventory.items[0].id == target_id {
             true -> (price0),
@@ -122,7 +122,7 @@ machine find_price(inventory: @Inventory, target_id: i32 in |numeric_policy|::Sa
         }
     }
 
-    machine check1(inventory: @Inventory, target_id: i32 in |numeric_policy|::Saturating) -> i32 in |numeric_policy|::Saturating {
+    machine check1(inventory: @Inventory, target_id: i32 in |numeric_policy|::Saturating) -> i32 in |numeric_policy|::Saturating  terminates?{
         let price1: i32 in |numeric_policy|::Saturating = inventory.items[1].price;
         transition inventory.items[1].id == target_id {
             true -> (price1),
@@ -130,7 +130,7 @@ machine find_price(inventory: @Inventory, target_id: i32 in |numeric_policy|::Sa
         }
     }
 
-    machine check2(inventory: @Inventory, target_id: i32 in |numeric_policy|::Saturating) -> i32 in |numeric_policy|::Saturating {
+    machine check2(inventory: @Inventory, target_id: i32 in |numeric_policy|::Saturating) -> i32 in |numeric_policy|::Saturating  terminates?{
         let price2: i32 in |numeric_policy|::Saturating = inventory.items[2].price;
         transition inventory.items[2].id == target_id {
             true -> (price2),
@@ -138,7 +138,7 @@ machine find_price(inventory: @Inventory, target_id: i32 in |numeric_policy|::Sa
         }
     }
 
-    machine check3(inventory: @Inventory, target_id: i32 in |numeric_policy|::Saturating) -> i32 in |numeric_policy|::Saturating {
+    machine check3(inventory: @Inventory, target_id: i32 in |numeric_policy|::Saturating) -> i32 in |numeric_policy|::Saturating  terminates?{
         let price3: i32 in |numeric_policy|::Saturating = inventory.items[3].price;
         transition inventory.items[3].id == target_id {
             true -> (price3),
@@ -146,7 +146,7 @@ machine find_price(inventory: @Inventory, target_id: i32 in |numeric_policy|::Sa
         }
     }
 
-    machine check4(inventory: @Inventory, target_id: i32 in |numeric_policy|::Saturating) -> i32 in |numeric_policy|::Saturating {
+    machine check4(inventory: @Inventory, target_id: i32 in |numeric_policy|::Saturating) -> i32 in |numeric_policy|::Saturating  terminates?{
         let price4: i32 in |numeric_policy|::Saturating = inventory.items[4].price;
         transition inventory.items[4].id == target_id {
             true -> (price4),
@@ -155,7 +155,7 @@ machine find_price(inventory: @Inventory, target_id: i32 in |numeric_policy|::Sa
     }
 }
 
-machine compute_total(inventory: @Inventory) -> i32 in |numeric_policy|::Saturating {
+machine compute_total(inventory: @Inventory) -> i32 in |numeric_policy|::Saturating  terminates?{
     // Sum all item values: quantity*price for each item.
     let value0: i32 in |numeric_policy|::Saturating = inventory.items[0].quantity * inventory.items[0].price;
     let value1: i32 in |numeric_policy|::Saturating = inventory.items[1].quantity * inventory.items[1].price;
@@ -165,7 +165,7 @@ machine compute_total(inventory: @Inventory) -> i32 in |numeric_policy|::Saturat
     value0 + value1 + value2 + value3 + value4
 }
 
-machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(context: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("inventory_system: populating a 5-item table, then searching and totaling it");
     let mutable inventory: Inventory;
     set_item(@mutable inventory, 0i32 as + |numeric_policy|::Saturating, 1i32 as + |numeric_policy|::Saturating, 3i32 as + |numeric_policy|::Saturating, 10i32 as + |numeric_policy|::Saturating);
@@ -182,7 +182,7 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
         _ -> blocks? bad_price(context)
     }
 
-    machine bad_price(context: @mutable Main) blocks? {
+    machine bad_price(context: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("FAIL: search returned the wrong price for id 5 (exit 71)");
         |console|::Console::write_line("[press Enter to close]");
         let mutable pause: [u8; 256];
@@ -190,7 +190,7 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
         |process_exit|::ProcessExit::exit_process(71);
     }
 
-    machine check_total(context: @mutable Main, total: i32 in |numeric_policy|::Saturating) blocks? {
+    machine check_total(context: @mutable Main, total: i32 in |numeric_policy|::Saturating) terminates? blocks? {
         let adjusted: i32 in |numeric_policy|::Saturating = total - 77;
         transition adjusted == 70 {
             true -> blocks? good(context),
@@ -198,7 +198,7 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
         }
     }
 
-    machine bad_total(context: @mutable Main) blocks? {
+    machine bad_total(context: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("FAIL: wrong inventory total value (exit 72)");
         |console|::Console::write_line("[press Enter to close]");
         let mutable pause: [u8; 256];
@@ -206,7 +206,7 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
         |process_exit|::ProcessExit::exit_process(72);
     }
 
-    machine good(context: @mutable Main) blocks? {
+    machine good(context: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("PASS: golden item price 70, total value 147 (exit 70)");
         |console|::Console::write_line("[press Enter to close]");
         let mutable pause: [u8; 256];
@@ -216,7 +216,7 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

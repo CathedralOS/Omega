@@ -49,6 +49,7 @@
 
 mod admit_providers;
 mod entry_receiver;
+#[path = "operations/operations.rs"]
 mod operations;
 mod selected_execution;
 mod selected_input;

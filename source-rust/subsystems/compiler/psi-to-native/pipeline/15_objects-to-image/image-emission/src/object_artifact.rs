@@ -7,6 +7,7 @@ boundary/structural replay checks.
 */
 
 mod carriers;
+#[path = "object_artifact/installed_stack/installed_stack.rs"]
 pub(crate) mod installed_stack;
 pub(crate) mod replay;
 pub(crate) mod stack_demand;

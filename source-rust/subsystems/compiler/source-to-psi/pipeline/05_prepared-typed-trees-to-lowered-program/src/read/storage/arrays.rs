@@ -28,6 +28,7 @@ use crate::{
 pub(in crate::read) struct SourceSequenceView {
     pub access: Option<terminal_psi::StructuralAccess>,
     pub identity: String,
+    pub domains: Vec<crate::body::DomainInstance>,
 }
 
 pub(in crate::read) fn source_sequence_view(
@@ -38,11 +39,7 @@ pub(in crate::read) fn source_sequence_view(
     machine: MachineId,
 ) -> Checked<Option<SourceSequenceView>> {
     let fail = |reason| refuse_at(machine, Unserved::Type(reason));
-    // Non-byte qualification needs its own predicate owner. Keep the existing
-    // refusal instead of dropping a domain while selecting an element view.
-    if view.referent.reference != view.slice.reference {
-        return Ok(None);
-    }
+    let domains = crate::read::bytes::byte_view_domains(typed, &view.referent, machine)?;
     let access = match view.access {
         None => None,
         Some(language_core::ReferenceAccess::Shared) => {
@@ -55,6 +52,9 @@ pub(in crate::read) fn source_sequence_view(
             return Err(fail("write-only typed sequence"));
         }
     };
+    if !domains.is_empty() && access != Some(terminal_psi::StructuralAccess::SharedBorrow) {
+        return Ok(None);
+    }
     let identity = if access.is_some() {
         let reference = view.reference.reference;
         let retained = typed.type_reference_table.operand_lifetime_owner(reference);
@@ -64,16 +64,20 @@ pub(in crate::read) fn source_sequence_view(
             lexical_owner
         };
         crate::read::places::reference_lifetime_declared(typed, machine, reference, owner)?;
-        application
+        view.reference
             .scope
-            .type_identity_in_region_scope(typed, application.reference, owner)
+            .carrier_identity_in_region_scope(typed, reference, owner)
             .and_then(|identity| typed.type_identity_text(identity))
     } else {
         typed.type_identity_text(application.type_identity(typed))
     }
     .filter(|identity| !identity.is_empty())
     .ok_or_else(|| fail("sequence has no complete owned type/region identity"))?;
-    Ok(Some(SourceSequenceView { access, identity }))
+    Ok(Some(SourceSequenceView {
+        access,
+        identity,
+        domains,
+    }))
 }
 
 impl Program<'_> {
@@ -1227,6 +1231,7 @@ impl Program<'_> {
         let crate::read::source_views::SourceViewKind::Elements(SourceSequenceView {
             access,
             identity,
+            domains,
         }) = view.kind
         else {
             return Err(refuse_at(
@@ -1234,6 +1239,16 @@ impl Program<'_> {
                 Unserved::Type("element view changed its selected carrier"),
             ));
         };
+        let mut slice_qualification = Qualification::NONE;
+        for domain in domains {
+            slice_qualification.domains =
+                slice_qualification.domains.with(domain).ok_or_else(|| {
+                    refuse_at(
+                        machine,
+                        Unserved::Type("element view in more than four domains"),
+                    )
+                })?;
+        }
         let application = view.source;
         let reference = application.reference;
         let mut tuple = Vec::new();
@@ -1249,17 +1264,7 @@ impl Program<'_> {
         // Borrow that type, rather than rereading a caller's binder as a new
         // binder of the receiving machine.
         let (element, qualification, element_regions) = if access.is_some() {
-            let crate::source_state::types::TypeReferenceNode::Reference { referee, .. } = self
-                .typed
-                .type_reference_table
-                .type_reference(view.slice.reference.reference)
-            else {
-                return Err(refuse_at(
-                    machine,
-                    Unserved::Type("sequence loan lost its source reference"),
-                ));
-            };
-            let value = self.value_type(machine, *referee)?;
+            let value = self.value_type(machine, view.slice.slice.reference)?;
             let ValueType::Record(record, _, _) = value else {
                 return Err(refuse_at(
                     machine,
@@ -1319,6 +1324,7 @@ impl Program<'_> {
                         crate::read::source_views::SourceViewKind::Elements(SourceSequenceView {
                             access: None,
                             identity: next_identity,
+                            ..
                         }),
                 }) = next_view
                 {
@@ -1427,7 +1433,8 @@ impl Program<'_> {
                     known_el == element && known_q == qualification && known_acc == access
                 })
         {
-            return Ok(ValueType::Record(id, Qualification::NONE, regions));
+            self.retain_byte_domains(machine, id, slice_qualification)?;
+            return Ok(ValueType::Record(id, slice_qualification, regions));
         }
         let constant_input_owner = self.storage_constant_input_owner(machine, &shape)?;
         let identity =
@@ -1448,7 +1455,8 @@ impl Program<'_> {
         source.constant_input_owner = constant_input_owner;
         source.region_owner = self.lifetime_owner;
         let id = self.push_record_row(record_type, source);
-        Ok(ValueType::Record(id, Qualification::NONE, regions))
+        self.retain_byte_domains(machine, id, slice_qualification)?;
+        Ok(ValueType::Record(id, slice_qualification, regions))
     }
 
     /// An unborrowed sequence `[E]` sharing the exact `ElementView` storage

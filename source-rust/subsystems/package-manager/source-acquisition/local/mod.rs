@@ -34,8 +34,10 @@ a candidate snapshot without mutating the live project checkout.
 mod frozen_package;
 pub(crate) mod observation;
 pub mod operations;
+#[path = "recovery/recovery.rs"]
 mod recovery;
 pub mod resolution_observations;
+#[path = "snapshot/snapshot.rs"]
 pub(crate) mod snapshot;
 pub mod staging;
 

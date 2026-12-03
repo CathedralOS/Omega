@@ -6,7 +6,7 @@ generated-source continuations (`lower_seeded_extension` and
 */
 
 /*
-Our typing route runs through two shared cohort operations in `lowerer.rs`
+Our typing route runs through two shared cohort operations in `lowerer/lowerer.rs`
 (`type_resolved_cohort` and `close_typed_cohort`). Before erasing resolved
 membership nodes, `patterns/equality_and_exhaustiveness.rs` validates bare case
 equality and match exhaustiveness. After typed data applications acquire their
@@ -73,6 +73,7 @@ fn unavailable_judgment(construct: &str) -> diagnostics::Diagnostic {
 mod declarations {
     pub(crate) mod applied_callable_signatures;
     pub(crate) mod constant_initializers;
+    #[path = "constructor_applications/constructor_applications.rs"]
     pub(crate) mod constructor_applications;
     pub(crate) mod contracts_and_signatures;
     pub(crate) mod items;
@@ -96,6 +97,7 @@ mod types {
     pub(crate) mod undeclared_type_names;
 }
 
+#[path = "lowerer/lowerer.rs"]
 mod lowerer;
 
 #[cfg(test)]
@@ -114,6 +116,7 @@ pub(crate) mod expressions {
     pub(crate) mod operand_owners;
     pub(crate) mod operator_calls;
     pub(crate) mod package_escapes;
+    #[path = "package_openings/package_openings.rs"]
     pub(crate) mod package_openings;
     pub(crate) mod result_types;
     pub(crate) mod runtime_callables;

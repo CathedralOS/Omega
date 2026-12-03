@@ -8,8 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use terminal_check_tables::{Checked, Construct, MachineTables};
 use terminal_psi::{ByteSequenceCarrier, StructuralAccess, StructuralTypeShape};
 use terminal_semantics::descriptor_lifetimes::{
-    DescriptorLocation, DescriptorPathSegment, DescriptorPosition, descriptor_location_type,
-    descriptor_path,
+    DescriptorLocation, DescriptorPathSegment, DescriptorPosition, descriptor_path,
 };
 use terminal_semantics::descriptor_results::{
     DescriptorCallOrigin, DescriptorSlotKind, DescriptorSourceOrigin, UnknownDescriptorContents,
@@ -382,7 +381,11 @@ impl<'a> Storage<'a> {
                 incoming.push(self.stored_at(parameter.place, &[], concerns)?);
             }
             let inventory = DescriptorSlotKind::References
-                .owned_inventory(self.types, parameter.place, parameter.structural_type)
+                .owned_inventory_indexed(
+                    self.type_index,
+                    parameter.place,
+                    parameter.structural_type,
+                )
                 .ok_or_else(|| {
                     self.unsupported(
                         concerns,
@@ -390,8 +393,9 @@ impl<'a> Storage<'a> {
                     )
                 })?;
             for mut slot in inventory.slots {
-                let Some(ty) =
-                    descriptor_location_type(self.types, parameter.structural_type, &slot.path)
+                let Some(ty) = self
+                    .type_index
+                    .descriptor_location_type(parameter.structural_type, &slot.path)
                 else {
                     continue;
                 };
@@ -402,7 +406,9 @@ impl<'a> Storage<'a> {
                     continue;
                 }
                 slot.path.push(DescriptorPathSegment::Referent);
-                let path = descriptor_path(self.types, parameter.structural_type, &slot.path)
+                let path = self
+                    .type_index
+                    .descriptor_path(parameter.structural_type, &slot.path)
                     .ok_or_else(|| {
                         self.unsupported(
                             concerns,
@@ -483,9 +489,12 @@ impl<'a> Storage<'a> {
                     continue;
                 }
                 let root = self.root_type(input.root, concerns)?;
-                let path = descriptor_path(self.types, root, &input.path).ok_or_else(|| {
-                    self.unsupported(concerns, "escaping input has no exact storage path")
-                })?;
+                let path = self
+                    .type_index
+                    .descriptor_path(root, &input.path)
+                    .ok_or_else(|| {
+                        self.unsupported(concerns, "escaping input has no exact storage path")
+                    })?;
                 let raw = self.stored_at(input.root, &path, concerns)?;
                 let is_pointer = match self.shape(&raw, concerns)? {
                     Shape::View => true,
@@ -498,9 +507,9 @@ impl<'a> Storage<'a> {
                 if is_pointer || !step.invocation_addresses.contains(input) {
                     carriers.push((input.clone(), is_pointer));
                 }
-                if let Some(ty) = descriptor_location_type(self.types, root, &input.path) {
+                if let Some(ty) = self.type_index.descriptor_location_type(root, &input.path) {
                     let inventory = DescriptorSlotKind::BorrowedStorage
-                        .owned_inventory(self.types, input.root, ty)
+                        .owned_inventory_indexed(self.type_index, input.root, ty)
                         .ok_or_else(|| {
                             self.unsupported(
                                 concerns,

@@ -79,9 +79,13 @@ machine main() crashes? Trap {
         .err()
         .expect("mismatched Selected<Base + 3> for Reading<Base + 4> must be rejected");
     assert!(
-        refusal
-            .iter()
-            .any(|(msg, _)| msg.contains("another declared schema")),
+        refusal.iter().any(|(msg, _)| {
+            msg.contains("cannot bind `Implementation` to conformance `Selected`")
+                && msg.contains(
+                    "expected a complete `Reading` implementation with the instantiated trait arguments",
+                )
+                && msg.contains("another declared schema")
+        }),
         "expected schema mismatch refusal, got: {refusal:?}"
     );
 }
@@ -173,9 +177,13 @@ machine main() crashes? Trap {
         .err()
         .expect("mismatched record const implementation must be rejected");
     assert!(
-        refusal
-            .iter()
-            .any(|(msg, _)| msg.contains("another declared schema")),
+        refusal.iter().any(|(msg, _)| {
+            msg.contains("cannot bind `Implementation` to conformance `Selected`")
+                && msg.contains(
+                    "expected a complete `Reading` implementation with the instantiated trait arguments",
+                )
+                && msg.contains("another declared schema")
+        }),
         "expected schema mismatch refusal, got: {refusal:?}"
     );
 }

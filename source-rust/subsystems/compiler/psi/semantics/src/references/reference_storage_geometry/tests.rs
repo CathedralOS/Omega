@@ -357,7 +357,7 @@ fn schema_geometry_source_keeps_arrays_and_selected_realizations_exact() {
             module.types.structural_types.iter(),
             &StructuralFieldType::BoundedInteger(bounded)
         ),
-        Some(3),
+        Some(32),
     );
     assert_eq!(source(2), Ok(Source::Scalar));
     assert_eq!(source(3), Ok(Source::Default));
@@ -880,6 +880,50 @@ fn canonical_parent_keeps_authored_child_width_and_codec() {
             stored_scalar: scalar(8)
         })
     );
+}
+
+#[test]
+fn explicit_fragments_tile_the_declared_integer_even_when_its_values_are_bounded() {
+    let unsigned = |width| IntegerType::new(IntegerSign::Unsigned, width).expect("integer width");
+    let bounded = StructuralFieldType::BoundedInteger(
+        semantic_vocabulary::BoundedIntegerType::new(
+            unsigned(8),
+            semantic_vocabulary::IntegerValue::Unsigned(0),
+            semantic_vocabulary::IntegerValue::Unsigned(7),
+        )
+        .expect("0 through 7"),
+    );
+    let extent = |field_type, width| {
+        let storage =
+            AuthoredFieldStorage::Fragmented(semantic_vocabulary::AuthoredBitFragments::new([
+                semantic_vocabulary::AuthoredBitFragment {
+                    container_byte_offset: 0,
+                    container_width_bits: 8,
+                    destination_lsb: 0,
+                    source_lsb: 0,
+                    width,
+                },
+            ]));
+        authored_field_storage_extent(
+            std::iter::empty(),
+            &field(1, field_type, Some(storage.clone())),
+            &storage,
+            1,
+            |_| None,
+        )
+    };
+    assert_eq!(
+        extent(
+            StructuralFieldType::Scalar(ScalarType::Integer(unsigned(3))),
+            3
+        ),
+        Ok(None)
+    );
+    assert_eq!(
+        extent(bounded.clone(), 3),
+        Err("fragment source ranges do not tile the declaration representation")
+    );
+    assert_eq!(extent(bounded, 8), Ok(None));
 }
 
 #[test]

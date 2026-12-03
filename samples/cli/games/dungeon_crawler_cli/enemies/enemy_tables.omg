@@ -13,7 +13,7 @@ machine roll_enemy(
     depth: u32 in |numeric_policy|::Wrapping,
     random: @mutable |random_state|::RandomState,
     enemy: @mutable |enemies|::Enemy
-) {
+) terminates? {
     roll_enemy_kind(enemy_tables, depth, random, enemy);
 
 }
@@ -40,7 +40,7 @@ machine roll_enemy_kind(
     depth: u32 in |numeric_policy|::Wrapping,
     random: @mutable |random_state|::RandomState,
     enemy: @mutable |enemies|::Enemy
-) {
+) terminates? {
     transition tier_for_depth(depth) {
         |enemies|::EnemyTier::Bat -> bat(enemy_tables, random, enemy),
         |enemies|::EnemyTier::Spider -> spider(enemy_tables, random, enemy),
@@ -55,7 +55,7 @@ machine roll_enemy_kind(
         enemy_tables: @mutable EnemyTables,
         random: @mutable |random_state|::RandomState,
         enemy: @mutable |enemies|::Enemy
-    ) {
+    ) terminates? {
         enemy.kind = |enemies|::EnemyKind::Bat;
         |buffer|::enemy_name_set(@mutable enemy.name, "Cave Bat" as + |buffer|::Ascii);
         enemy.depth = 0u32 as + |numeric_policy|::Wrapping;
@@ -70,7 +70,7 @@ machine roll_enemy_kind(
         enemy_tables: @mutable EnemyTables,
         random: @mutable |random_state|::RandomState,
         enemy: @mutable |enemies|::Enemy
-    ) {
+    ) terminates? {
         enemy.kind = |enemies|::EnemyKind::Spider;
         |buffer|::enemy_name_set(@mutable enemy.name, "Gloom Spider" as + |buffer|::Ascii);
         enemy.depth = 2u32 as + |numeric_policy|::Wrapping;
@@ -85,7 +85,7 @@ machine roll_enemy_kind(
         enemy_tables: @mutable EnemyTables,
         random: @mutable |random_state|::RandomState,
         enemy: @mutable |enemies|::Enemy
-    ) {
+    ) terminates? {
         enemy.kind = |enemies|::EnemyKind::Skeleton;
         |buffer|::enemy_name_set(@mutable enemy.name, "Restless Skeleton" as + |buffer|::Ascii);
         enemy.depth = 4u32 as + |numeric_policy|::Wrapping;
@@ -100,7 +100,7 @@ machine roll_enemy_kind(
         enemy_tables: @mutable EnemyTables,
         random: @mutable |random_state|::RandomState,
         enemy: @mutable |enemies|::Enemy
-    ) {
+    ) terminates? {
         enemy.kind = |enemies|::EnemyKind::Cultist;
         |buffer|::enemy_name_set(@mutable enemy.name, "Ashen Cultist" as + |buffer|::Ascii);
         enemy.depth = 6u32 as + |numeric_policy|::Wrapping;
@@ -115,7 +115,7 @@ machine roll_enemy_kind(
         enemy_tables: @mutable EnemyTables,
         random: @mutable |random_state|::RandomState,
         enemy: @mutable |enemies|::Enemy
-    ) {
+    ) terminates? {
         enemy.kind = |enemies|::EnemyKind::Hellhound;
         |buffer|::enemy_name_set(@mutable enemy.name, "Hellhound" as + |buffer|::Ascii);
         enemy.depth = 8u32 as + |numeric_policy|::Wrapping;
@@ -130,7 +130,7 @@ machine roll_enemy_kind(
         enemy_tables: @mutable EnemyTables,
         random: @mutable |random_state|::RandomState,
         enemy: @mutable |enemies|::Enemy
-    ) {
+    ) terminates? {
         enemy.kind = |enemies|::EnemyKind::PitFiend;
         |buffer|::enemy_name_set(@mutable enemy.name, "Pit Fiend" as + |buffer|::Ascii);
         enemy.depth = 10u32 as + |numeric_policy|::Wrapping;

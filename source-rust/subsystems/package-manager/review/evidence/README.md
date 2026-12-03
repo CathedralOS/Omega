@@ -16,7 +16,7 @@ The [package review contract](../../../../../wiki/spec/packages/review.md) requi
 | Service and hosted-exit candidates | An accepted semantic binding must carry the exact supplier's declaration, compiled source and checked service schema. A nomination is independent of the consumer's later decision. |
 | Whole-package policy and its canonical byte count | The source publication must cover the complete declared inventory, including unused public declarations. Native selection must match the same source and target for provider and permission rows. The encoder measures the completed baseline against the caller's budget. |
 
-An explicit package review opens the Product from the Build that resolved that package occurrence. The compiler checks the full declaration inventory and selects providers for the requested target. The candidate pass joins the resulting policy to the source commitment, purpose, execution profile and Build handoff before retaining it. Entryless libraries follow the same path. [Product policy projection](../../../compiler/build/planning/package_review/mod.rs)
+An explicit package review opens the Product from the Build that resolved that package occurrence. The compiler checks the full declaration inventory and selects providers for the requested target. The candidate pass joins the resulting policy to the source commitment, purpose, execution profile and Build handoff before retaining it. Entryless libraries follow the same path. [Product policy projection](../../../compiler/build/planning/package_review/package_review.rs)
 
 ### Target-entry proposals
 

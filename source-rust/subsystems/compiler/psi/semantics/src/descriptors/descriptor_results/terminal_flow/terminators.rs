@@ -142,8 +142,8 @@ impl FlowAdapter<'_> {
             let subject = match &location {
                 Some(location) => DescriptorFlowSource::Location(location.clone()),
                 None => DescriptorFlowSource::Contents(
-                    super::super::contents::descriptor_contents_query_with(
-                        &self.module.types.structural_types,
+                    super::super::contents::descriptor_contents_query_with_indexed(
+                        self.zeroed_cases.types(),
                         *source,
                         *self.graph.place_types.get(source)?,
                         path,
@@ -301,8 +301,8 @@ impl FlowAdapter<'_> {
                     } else {
                         DescriptorFlowSource::from_query(
                             argument.place,
-                            descriptor_contents_query(
-                                &self.module.types.structural_types,
+                            super::super::contents::descriptor_contents_query_indexed(
+                                self.zeroed_cases.types(),
                                 argument.place,
                                 *self.graph.place_types.get(&argument.place).ok_or(
                                     "descriptor arrival structural source has no declared type",
@@ -538,7 +538,7 @@ impl FlowAdapter<'_> {
                     *self.failure_detail =
                         Some("descriptor terminal cleanup subject has no exact projected type");
                     if crate::runtime_structural_path_tip(
-                        self.module.types.structural_types.iter(),
+                        self.zeroed_cases.types(),
                         root,
                         &cleanup.subject.path,
                     )?

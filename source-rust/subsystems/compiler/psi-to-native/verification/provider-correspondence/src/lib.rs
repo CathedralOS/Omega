@@ -1,6 +1,7 @@
 //! Match selected plans, applications and candidate bodies to their exact declarations.
 //! Admission and native planning both use these checks over accepted Terminal records.
 
+#[path = "bodies/bodies.rs"]
 mod bodies;
 mod boundary;
 pub mod callbacks;

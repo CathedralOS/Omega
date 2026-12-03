@@ -2,7 +2,7 @@
 We drive hosted reference execution of an already-produced Terminal Psi
 artifact (`execute`, `execute_sliced`).
 
-Start at `execution.rs`: we admit the exact retained provisions from the native
+Start at `execution/execution.rs`: we admit the exact retained provisions from the native
 producer without rebuilding source or re-running Build, establish a private
 isolated host root, install host bindings and component providers, and invoke
 the Psi interpreter (`terminal_interpreter`). We supply target-aware host
@@ -26,6 +26,7 @@ target-neutral interpreter.
 
 #![forbid(unsafe_code)]
 
+#[path = "execution/execution.rs"]
 mod execution;
 mod linux_arguments;
 mod owned_provider;

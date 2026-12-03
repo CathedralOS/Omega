@@ -623,8 +623,9 @@ impl<'a> Prover<'a> {
                 .iter()
                 .map(|&index| self.facts[self.equations[index]].proposition())
         };
-        let actual = check_value_equality_denotation(self.context, retained, definitions()).ok()?;
-        let needed = check_value_equality_denotation(self.context, aligned, definitions()).ok()?;
+        let checked = CheckedValueEquations::check(self.context, definitions()).ok()?;
+        let actual = checked.denotation(retained).ok()?;
+        let needed = checked.denotation(aligned).ok()?;
         (actual == needed).then(|| {
             transport
                 .selected

@@ -144,7 +144,7 @@ pub fn static_field_projection<'types>(
 }
 
 pub fn projected_field_declaration<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
     path: &[StructuralPathSegment],
     field: semantic_vocabulary::StructuralFieldId,

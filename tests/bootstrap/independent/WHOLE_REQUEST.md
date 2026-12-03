@@ -19,6 +19,15 @@ python3 tests/bootstrap/independent/whole_request.py "$work" --entry-control
 tests/bootstrap/linux_x86_64/bootstrap --delta . "$work/compiled" "$work/compiler.dcreq"
 ```
 
+The default packet targets `source/application/construction/main.omg`, whose
+entry reads this packet format. To exercise the hosted product compiler itself,
+add `--product-cli` to the preparation command in a separate output directory.
+That packet selects `source/application/main.omg` and the hosted CLI's explicit
+package edges. A nested application with its own Build file is a separate
+package. The host-side adapter captures source bytes and records Build file
+identities; it does not execute the Builds. The hosted CLI has its own process
+interface. Use the construction packet for the stdin-based rebuild check below.
+
 The compiled route first turns the Epsilon-written bootstrap compiler and its
 construction entry into a Delta module. Frame a successful result with the
 runtime selected by the Epsilon compiler, then pass that program to Delta.
@@ -64,6 +73,19 @@ rows with just the original entry unit in `entry-unit.bin` and seals the same
 bytes for the evaluator in `entry-unit.eereq`. Both construction
 requests select Delta profile 2, which admits the combined source and product
 input and can publish a generated module larger than 4 MiB.
+
+## Observed on the current application sources
+
+On Linux x86-64 at `f1a146b07b5`, the seed-built Epsilon compiler produced
+Alpha tapes that exited 42 and 43 for two small programs. A wrong return type
+returned Invalid and an extra byte after a valid packet returned a framing error.
+
+| Complete v1 input | Source units | First compiler result |
+| --- | ---: | --- |
+| Construction application | 256 | Incomplete at buffer byte 5,345, the opening brace of the statement arm in `alpha_compiler.omg:188` |
+| Hosted compiler CLI | 325 | Invalid at buffer byte 20,121, the semicolon after nested match expressions in `cli.omg:491` |
+
+Both runs produced a refusal coordinate and zero tape bytes.
 
 ## Verify the Omega self-rebuild
 
@@ -369,7 +391,7 @@ import sys
 from compiled import execute, gamma_request, stamp
 
 work = Path(sys.argv[1])
-encode = runpy.run_path("source/application/construction/construct.py")["encode"]
+encode = runpy.run_path("tests/bootstrap/independent/construct.py")["encode"]
 source = b"machine main() -> u8 { 42 }\n"
 packet, _, _, _ = encode([("app", 0)], [], [(0, source)], 0, b"main", paths=["main.omg"])
 (work / "small.product").write_bytes(packet)

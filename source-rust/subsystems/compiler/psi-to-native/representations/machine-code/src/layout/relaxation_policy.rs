@@ -74,7 +74,7 @@ pub type FunctionRelativeLayoutRuleCatalogEntry = OptimizationCatalogDescriptor<
 
 pub const FUNCTION_RELATIVE_LAYOUT_RULE_CATALOG: [FunctionRelativeLayoutRuleCatalogEntry; 1] =
     [FunctionRelativeLayoutRuleCatalogEntry::new(
-        Optimization::X86RelaxConditionalBranchesToRel8V1,
+        Optimization::X86RelaxConditionalBranchesToRel8,
         Architecture::X86_64,
     )];
 
@@ -117,7 +117,7 @@ pub fn x86_rel8_selected(
         .map_err(FunctionRelativeLayoutCatalogError::WrongPhase)?;
     match phase.as_slice() {
         [] => Ok(false),
-        [Optimization::X86RelaxConditionalBranchesToRel8V1] => {
+        [Optimization::X86RelaxConditionalBranchesToRel8] => {
             let descriptor = FUNCTION_RELATIVE_LAYOUT_RULE_CATALOG[0];
             let required = *descriptor.payload();
             if architecture != required {

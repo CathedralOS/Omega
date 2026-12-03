@@ -547,6 +547,7 @@ impl<'a> Storage<'a> {
                 .filter(|row| {
                     row.path.is_empty()
                         || row.path.as_slice() == [terminal_psi::StructuralPathSegment::Referent]
+                        || row.path.as_slice() == [terminal_psi::StructuralPathSegment::AllElements]
                 })
                 .any(|row| implies_broken(row.domain))
     }
@@ -587,6 +588,9 @@ impl<'a> Storage<'a> {
                 .shape,
             StructuralTypeShape::Reference {
                 access: StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow,
+                ..
+            } | StructuralTypeShape::ElementView {
+                access: Some(StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow),
                 ..
             }
         );

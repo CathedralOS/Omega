@@ -133,9 +133,14 @@ impl TypedTrees {
     ) -> Vec<LifetimeParameterIdentity> {
         let declaration = self.lifetime_declaration_owner(owner);
         let declared = declaration_lifetime_parameters(self, declaration).map_or(0, <[_]>::len);
-        let count = self.machine_by_symbol(owner).map_or(declared, |machine| {
-            machine.lifetime_parameters.len().max(declared)
-        });
+        let count = self
+            .machine_by_symbol(owner)
+            .map(|machine| machine.lifetime_parameters.len())
+            .or_else(|| {
+                self.closed_requirement_application(owner)
+                    .map(|closed| closed.signature.lifetime_parameters.len())
+            })
+            .map_or(declared, |len| len.max(declared));
         (0..count)
             .map(|ordinal| LifetimeParameterIdentity {
                 declaration: if ordinal < declared {
@@ -149,15 +154,21 @@ impl TypedTrees {
     }
 
     /// The same region positions that were generalized when creating the
-    /// executable are now bound using this call's own retained type operands.
+    /// executable or closed requirement are now bound using this call's own
+    /// retained type operands.
     pub fn specialization_type_argument_regions(
         &self,
         instance: SymbolHandle,
         application: StaticMachineApplicationHandle,
     ) -> Result<Vec<(LifetimeParameterIdentity, LifetimeParameterIdentity)>, &'static str> {
-        let Some(specialization) = self.machine_specialization(instance) else {
-            return Ok(Vec::new());
-        };
+        let binding_application =
+            if let Some(specialization) = self.machine_specialization(instance) {
+                specialization.binding_application
+            } else if let Some(closed) = self.closed_requirement_application(instance) {
+                closed.application
+            } else {
+                return Ok(Vec::new());
+            };
         let formals = self.executable_lifetime_parameters(instance);
         let extra = formals
             .iter()
@@ -174,7 +185,7 @@ impl TypedTrees {
             );
         }
         let source = table.static_machine_application(application);
-        let original = table.static_machine_application(specialization.binding_application);
+        let original = table.static_machine_application(binding_application);
         if source.binding_declaration != original.binding_declaration {
             return Err("specialization region arguments name a different declaration");
         }

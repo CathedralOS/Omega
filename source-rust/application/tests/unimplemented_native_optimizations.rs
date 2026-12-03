@@ -55,20 +55,12 @@ fn an_unimplemented_native_optimization_names_itself_and_the_target() {
         (
             "linux_x86_64",
             "x86_64",
-            "Aarch64ElideSameViewCopyI64BeforeReturnV1",
+            "Aarch64ElideSameViewCopyI64BeforeReturn",
         ),
         // A post-allocation rule for another architecture.
-        (
-            "linux_arm64",
-            "arm64",
-            "X86SelectXorZeroI64MaterializationV1",
-        ),
+        ("linux_arm64", "arm64", "X86SelectXorZeroI64Materialization"),
         // A layout rule for another architecture.
-        (
-            "linux_arm64",
-            "arm64",
-            "X86RelaxConditionalBranchesToRel8V1",
-        ),
+        ("linux_arm64", "arm64", "X86RelaxConditionalBranchesToRel8"),
         // A target-lowering rule for another architecture.
         ("linux_arm64", "arm64", "X86ScaledIndexedLoad"),
     ] {

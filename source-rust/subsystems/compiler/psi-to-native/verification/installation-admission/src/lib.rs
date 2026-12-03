@@ -13,4 +13,5 @@ pub use resources::{
 };
 pub mod cpu;
 pub mod ram;
+#[path = "selected/selected.rs"]
 pub mod selected;

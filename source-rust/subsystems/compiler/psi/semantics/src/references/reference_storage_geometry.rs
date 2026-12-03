@@ -150,24 +150,12 @@ impl RecordStorageResolver for UnselectedRecordStorage {
     }
 }
 
-/// The checked representation width used by both source plan validation
-/// and foreign storage recipes. Bounded nonnegative integers retain every
-/// representable bit, independently of their byte-sized home carrier.
+/// Source bits an explicit fragment recipe must cover. A refinement limits
+/// the admissible values of its declared scalar carrier and preserves its width.
 pub(crate) fn reference_field_representation_width<'types>(
     types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
     field: &StructuralFieldType,
 ) -> Option<u64> {
-    if let StructuralFieldType::BoundedInteger(integer) = field {
-        use semantic_vocabulary::IntegerValue;
-        let maximum = match (integer.minimum(), integer.maximum()) {
-            (IntegerValue::Signed(minimum), IntegerValue::Signed(maximum)) if minimum >= 0 => {
-                u128::try_from(maximum).ok()?
-            }
-            (IntegerValue::Unsigned(_), IntegerValue::Unsigned(maximum)) => maximum,
-            _ => return Some(u64::from(integer.integer_type().bits()?)),
-        };
-        return Some(u64::from((u128::BITS - maximum.leading_zeros()).max(1)));
-    }
     let scalar = field.scalar_type().or_else(|| {
         let identity = field.as_structural()?;
         let StructuralTypeShape::PrimitiveScalar(scalar) =
