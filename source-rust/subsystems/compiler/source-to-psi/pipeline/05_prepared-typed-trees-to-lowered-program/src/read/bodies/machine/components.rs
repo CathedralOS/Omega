@@ -59,6 +59,15 @@ impl<'t> Program<'t> {
             })
     }
 
+    /// A conformance with type or const parameters has no closed runtime body
+    /// until Stage 04 specializes a capture for its arguments. A conformance
+    /// parameterized only by lifetimes already owns its executable body.
+    pub(in crate::read) fn unapplied_type_map_body(&self, symbol: SymbolHandle) -> bool {
+        self.typed
+            .owned_conformance_realization(symbol)
+            .is_some_and(|(owner, _)| !owner.type_parameters.is_empty())
+    }
+
     /// A universal body already knows which map supplies a lexical sibling.
     /// The sibling receives exactly the map binders present at this call.
     pub(in crate::read) fn shares_enclosing_map(

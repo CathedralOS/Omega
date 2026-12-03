@@ -704,15 +704,28 @@ pub(super) fn select_requirements(
 /// apply the enclosing arguments to the call's complete target metadata.
 pub(super) fn copied_record_receivers<'a>(
     program: &TypedTrees,
-    bodies: impl Iterator<Item = &'a CopiedCallableBody>,
+    bodies: impl Iterator<Item = (SymbolHandle, &'a CopiedCallableBody)>,
     operands: &[Operand],
-) -> Vec<(Site, SymbolHandle, SymbolHandle, TypeReferenceHandle)> {
+    substitutions: &[(SymbolHandle, TypeReferenceHandle)],
+) -> Vec<(
+    Site,
+    SymbolHandle,
+    SymbolHandle,
+    SymbolHandle,
+    TypeReferenceHandle,
+)> {
     let mut records = operands
         .iter()
         .filter_map(|operand| {
-            let StaticMachineBindingValue::Const(reference) = operand.value else {
+            let StaticMachineBindingValue::Const(raw_reference) = operand.value else {
                 return None;
             };
+            let reference = substitutions
+                .iter()
+                .find_map(|&(parameter, substituted)| {
+                    (parameter == operand.parameter).then_some(substituted)
+                })
+                .unwrap_or(raw_reference);
             let symbol = operand.argument.symbol;
             let resolved = if program.conformance_by_symbol(symbol).is_some()
                 || program
@@ -751,7 +764,7 @@ pub(super) fn copied_record_receivers<'a>(
             .ok()
             .map(|position| records[position])
     };
-    for body in bodies {
+    for (copied_machine, body) in bodies {
         receivers.extend(
             program
                 .expression_table
@@ -763,7 +776,13 @@ pub(super) fn copied_record_receivers<'a>(
                         .name_path_node(call.receiver)
                         .and_then(|path| selected_record(path.symbol))
                         .map(|(binder, selected, reference)| {
-                            (Site::Expression(handle), binder, selected, reference)
+                            (
+                                Site::Expression(handle),
+                                copied_machine,
+                                binder,
+                                selected,
+                                reference,
+                            )
                         }),
                     _ => None,
                 }),
@@ -776,7 +795,13 @@ pub(super) fn copied_record_receivers<'a>(
                 .filter(|call| call.receiver_root_symbol == call.receiver_symbol)
                 .and_then(|call| {
                     selected_record(call.receiver_symbol).map(|(binder, selected, reference)| {
-                        (Site::Statement(handle), binder, selected, reference)
+                        (
+                            Site::Statement(handle),
+                            copied_machine,
+                            binder,
+                            selected,
+                            reference,
+                        )
                     })
                 });
             if let Some(record) = record {
@@ -789,9 +814,15 @@ pub(super) fn copied_record_receivers<'a>(
 
 pub(super) fn substitute_record_receivers(
     program: &mut TypedTrees,
-    receivers: &[(Site, SymbolHandle, SymbolHandle, TypeReferenceHandle)],
+    receivers: &[(
+        Site,
+        SymbolHandle,
+        SymbolHandle,
+        SymbolHandle,
+        TypeReferenceHandle,
+    )],
 ) -> Served<()> {
-    for &(site, binder, selected, reference) in receivers {
+    for &(site, copied_machine, binder, selected, reference) in receivers {
         let call = site.call(program).ok_or(Stop::Defect(
             "a copied static record call changed its statement or expression kind",
         ))?;
@@ -839,21 +870,25 @@ pub(super) fn substitute_record_receivers(
                 ))?;
             TypeReferenceHandle::invalid()
         } else {
-            let binder_owner = program.symbols.get(binder).parent;
+            let scope_owner = if program.machine_specialization(copied_machine).is_some() {
+                copied_machine
+            } else {
+                program.symbols.get(binder).parent
+            };
             if matches!(
                 program.type_reference_table.type_reference(reference),
                 crate::source_state::types::TypeReferenceNode::Generic { base_symbol, .. }
                     if *base_symbol == selected
             ) {
                 program
-                    .prepare_applied_callable_signatures_for_application(binder_owner, reference)
+                    .prepare_applied_callable_signatures_for_application(scope_owner, reference)
                     .map_err(unserved)?;
             }
             let applied_scope =
                 crate::source_state::trait_definition::AppliedTraitScope::from_conformance_type_reference(
                     program,
                     reference,
-                    binder_owner,
+                    scope_owner,
                 );
             program
                 .named_conformance_member_at(selected, target, applied_scope)

@@ -67,7 +67,10 @@ fn operand_regions(
             let supplied = table.operand_lifetimes(reference).get(slot).copied();
             let region = match supplied {
                 Some(region) if region.declaration.is_valid() => region,
-                Some(_) => continue, // Unmaterialized elision uses the ordinary signature rule.
+                Some(_) => match lifetime_parameter_identity(program, owner, name.as_str()) {
+                    Some(region) => region,
+                    None => continue, // Unmaterialized elision uses the ordinary signature rule.
+                },
                 None => lifetime_parameter_identity(program, owner, name.as_str()).ok_or(
                     "specialized type argument has no declaration for its supplied lifetime",
                 )?,
@@ -89,7 +92,109 @@ fn operand_regions(
     Ok(uses)
 }
 
+struct SpecializationRegionOperand {
+    parameter: SymbolHandle,
+    reference: TypeReferenceHandle,
+    is_conformance: bool,
+}
+
+fn is_applied_conformance_reference(program: &TypedTrees, reference: TypeReferenceHandle) -> bool {
+    program
+        .type_reference_table
+        .contains_type_reference(reference)
+        && matches!(
+            program.type_reference_table.type_reference(reference),
+            TypeReferenceNode::Generic { base_symbol, .. }
+                if program.conformance_by_symbol(*base_symbol).is_some()
+        )
+}
+
+fn static_binding_regions(
+    program: &TypedTrees,
+    bindings: &[crate::source_state::static_applications::StaticMachineBinding],
+    lexical_owner: SymbolHandle,
+) -> Result<Vec<LifetimeParameterIdentity>, &'static str> {
+    let mut regions = Vec::new();
+    for binding in bindings {
+        match binding.value {
+            StaticMachineBindingValue::Type(reference) => {
+                regions.extend(
+                    operand_regions(program, reference, lexical_owner)?
+                        .into_iter()
+                        .map(|site| site.region),
+                );
+            }
+            StaticMachineBindingValue::Const(reference)
+                if is_applied_conformance_reference(program, reference) =>
+            {
+                regions.extend(
+                    operand_regions(program, reference, lexical_owner)?
+                        .into_iter()
+                        .map(|site| site.region),
+                );
+            }
+            _ => {}
+        }
+    }
+    Ok(regions)
+}
+
+struct RegionUnionFind {
+    parent: Vec<usize>,
+    pinned: Vec<Option<LifetimeParameterIdentity>>,
+}
+
+impl RegionUnionFind {
+    fn new(size: usize) -> Self {
+        Self {
+            parent: (0..size).collect(),
+            pinned: vec![None; size],
+        }
+    }
+
+    fn find(&mut self, mut x: usize) -> usize {
+        while self.parent[x] != x {
+            let next = self.parent[x];
+            self.parent[x] = self.parent[next];
+            x = next;
+        }
+        x
+    }
+
+    fn union(&mut self, a: usize, b: usize) -> Result<(), &'static str> {
+        let ra = self.find(a);
+        let rb = self.find(b);
+        if ra == rb {
+            return Ok(());
+        }
+        if let (Some(pa), Some(pb)) = (self.pinned[ra], self.pinned[rb])
+            && pa != pb
+        {
+            return Err("specialization operand regions equate distinct declared lifetimes");
+        }
+        self.pinned[ra] = self.pinned[ra].or(self.pinned[rb]);
+        self.parent[rb] = ra;
+        Ok(())
+    }
+
+    fn pin(&mut self, a: usize, formal: LifetimeParameterIdentity) -> Result<(), &'static str> {
+        let ra = self.find(a);
+        if let Some(existing) = self.pinned[ra]
+            && existing != formal
+        {
+            return Err("specialization operand region is bound to distinct declared lifetimes");
+        }
+        self.pinned[ra] = Some(formal);
+        Ok(())
+    }
+}
+
 impl TypedTrees {
+    /// Whether `reference` applies a generic named conformance (`Impl<...>`).
+    pub fn is_applied_conformance_reference(&self, reference: TypeReferenceHandle) -> bool {
+        is_applied_conformance_reference(self, reference)
+    }
+
     /// Replace each supplied lifetime occurrence by a fresh formal of this
     /// shared executable. Applying the ordinary type copier preserves the
     /// remaining type structure, constraints, origins, and obligations.
@@ -125,6 +230,586 @@ impl TypedTrees {
         Ok(generalized)
     }
 
+    /// Generalize all supplied regions across a specialization's `Type` and
+    /// applied-conformance `Const` operands together. Regions equated by an
+    /// applied conformance's declared trait schema share one formal, and
+    /// regions matched to `template_symbol`'s own declared lifetime formals
+    /// keep those declared formals directly.
+    pub fn generalize_specialization_operands(
+        &mut self,
+        template_symbol: SymbolHandle,
+        supplier: SymbolHandle,
+        instance: SymbolHandle,
+        formals: &mut Vec<Identifier>,
+        operands: &[(SymbolHandle, TypeReferenceHandle, bool)],
+    ) -> Result<(Vec<TypeReferenceHandle>, Vec<LifetimeParameterIdentity>), &'static str> {
+        use crate::source_state::data::TypeParameterKind;
+        use crate::source_state::trait_definition::AppliedTraitScope;
+        use crate::source_state::type_identity::{
+            AppliedTypeIdentityScope, applied_lifetime_parameter_identity_with_supplier,
+            apply_resolved_lifetime_parameter_identity,
+        };
+
+        let operands = operands
+            .iter()
+            .map(
+                |&(parameter, reference, is_conformance)| SpecializationRegionOperand {
+                    parameter,
+                    reference,
+                    is_conformance,
+                },
+            )
+            .collect::<Vec<_>>();
+        let mut operand_sites = Vec::with_capacity(operands.len());
+        let mut slot_offsets = Vec::with_capacity(operands.len());
+        let mut total_slots = 0usize;
+        for operand in &operands {
+            slot_offsets.push(total_slots);
+            let sites = operand_regions(self, operand.reference, supplier)?;
+            total_slots += sites.len();
+            operand_sites.push(sites);
+        }
+        if total_slots == 0 {
+            return Ok((
+                operands.iter().map(|operand| operand.reference).collect(),
+                Vec::new(),
+            ));
+        }
+
+        let mut uf = RegionUnionFind::new(total_slots);
+        let template_decl = self.lifetime_declaration_owner(template_symbol);
+
+        let find_slot =
+            |op_idx: usize, reference: TypeReferenceHandle, slot: usize| -> Option<usize> {
+                operand_sites[op_idx]
+                    .iter()
+                    .position(|site| site.reference == reference && site.slot == slot)
+                    .map(|pos| slot_offsets[op_idx] + pos)
+            };
+
+        fn resolve_scoped_lifetime(
+            program: &TypedTrees,
+            reference: TypeReferenceHandle,
+            slot: usize,
+            name: &str,
+            fallback_owner: SymbolHandle,
+            scopes: &[AppliedTypeIdentityScope<'_>],
+        ) -> Option<LifetimeParameterIdentity> {
+            let table = &program.type_reference_table;
+            if let Some(region) = table
+                .operand_lifetimes(reference)
+                .get(slot)
+                .copied()
+                .filter(|region| region.declaration.is_valid())
+            {
+                return apply_resolved_lifetime_parameter_identity(program, region, scopes)
+                    .map(|(resolved, _)| resolved);
+            }
+            let operand_owner = table.operand_lifetime_owner(reference);
+            let owner = if operand_owner.is_valid() {
+                operand_owner
+            } else {
+                fallback_owner
+            };
+            applied_lifetime_parameter_identity_with_supplier(program, owner, name, scopes)
+                .map(|(resolved, _)| resolved)
+        }
+
+        #[derive(Clone, Copy)]
+        enum ReqSide<'a> {
+            Template {
+                owner: SymbolHandle,
+                scopes: &'a [AppliedTypeIdentityScope<'a>],
+            },
+            TypeOperand {
+                op_idx: usize,
+            },
+        }
+
+        #[derive(Clone, Copy)]
+        enum ActSide<'a> {
+            ConformanceDecl {
+                owner: SymbolHandle,
+                scopes: &'a [AppliedTypeIdentityScope<'a>],
+            },
+            ConformanceArg {
+                op_idx: usize,
+            },
+        }
+
+        #[allow(clippy::too_many_arguments)]
+        fn equate_type_pair(
+            program: &TypedTrees,
+            template_decl: SymbolHandle,
+            conformance_symbol: SymbolHandle,
+            conformance_lt_count: usize,
+            conformance_op_idx: usize,
+            conformance_type_params: &[SymbolHandle],
+            conformance_type_args: &[TypeReferenceHandle],
+            operands: &[SpecializationRegionOperand],
+            find_slot: &impl Fn(usize, TypeReferenceHandle, usize) -> Option<usize>,
+            uf: &mut RegionUnionFind,
+            req_ref: TypeReferenceHandle,
+            req_side: ReqSide<'_>,
+            act_ref: TypeReferenceHandle,
+            act_side: ActSide<'_>,
+            depth: usize,
+        ) -> Result<(), &'static str> {
+            if depth >= 64
+                || !program
+                    .type_reference_table
+                    .contains_type_reference(req_ref)
+                || !program
+                    .type_reference_table
+                    .contains_type_reference(act_ref)
+            {
+                return Ok(());
+            }
+            let req_node = program.type_reference_table.type_reference(req_ref);
+            let act_node = program.type_reference_table.type_reference(act_ref);
+            if let TypeReferenceNode::Constrained { base_type, .. } = req_node {
+                return equate_type_pair(
+                    program,
+                    template_decl,
+                    conformance_symbol,
+                    conformance_lt_count,
+                    conformance_op_idx,
+                    conformance_type_params,
+                    conformance_type_args,
+                    operands,
+                    find_slot,
+                    uf,
+                    *base_type,
+                    req_side,
+                    act_ref,
+                    act_side,
+                    depth + 1,
+                );
+            }
+            if let TypeReferenceNode::Constrained { base_type, .. } = act_node {
+                return equate_type_pair(
+                    program,
+                    template_decl,
+                    conformance_symbol,
+                    conformance_lt_count,
+                    conformance_op_idx,
+                    conformance_type_params,
+                    conformance_type_args,
+                    operands,
+                    find_slot,
+                    uf,
+                    req_ref,
+                    req_side,
+                    *base_type,
+                    act_side,
+                    depth + 1,
+                );
+            }
+            if let ReqSide::Template { .. } = req_side
+                && let TypeReferenceNode::Named { symbol, .. } = req_node
+                && let Some(type_op_idx) = operands
+                    .iter()
+                    .position(|op| !op.is_conformance && op.parameter == *symbol)
+            {
+                return equate_type_pair(
+                    program,
+                    template_decl,
+                    conformance_symbol,
+                    conformance_lt_count,
+                    conformance_op_idx,
+                    conformance_type_params,
+                    conformance_type_args,
+                    operands,
+                    find_slot,
+                    uf,
+                    operands[type_op_idx].reference,
+                    ReqSide::TypeOperand {
+                        op_idx: type_op_idx,
+                    },
+                    act_ref,
+                    act_side,
+                    depth + 1,
+                );
+            }
+            if let ActSide::ConformanceDecl { .. } = act_side
+                && let TypeReferenceNode::Named { symbol, .. } = act_node
+                && let Some(param_idx) = conformance_type_params
+                    .iter()
+                    .position(|param| *param == *symbol)
+                && let Some(&arg_ref) = conformance_type_args.get(param_idx)
+            {
+                return equate_type_pair(
+                    program,
+                    template_decl,
+                    conformance_symbol,
+                    conformance_lt_count,
+                    conformance_op_idx,
+                    conformance_type_params,
+                    conformance_type_args,
+                    operands,
+                    find_slot,
+                    uf,
+                    req_ref,
+                    req_side,
+                    arg_ref,
+                    ActSide::ConformanceArg {
+                        op_idx: conformance_op_idx,
+                    },
+                    depth + 1,
+                );
+            }
+
+            let mut match_lifetime = |req_slot: usize,
+                                      req_name: &str,
+                                      act_slot: usize,
+                                      act_name: &str|
+             -> Result<(), &'static str> {
+                let act_slot_id = match act_side {
+                    ActSide::ConformanceDecl { owner, scopes } => {
+                        let Some(region) = resolve_scoped_lifetime(
+                            program, act_ref, act_slot, act_name, owner, scopes,
+                        ) else {
+                            return Ok(());
+                        };
+                        if region.declaration == conformance_symbol
+                            && region.ordinal < conformance_lt_count
+                        {
+                            find_slot(
+                                conformance_op_idx,
+                                operands[conformance_op_idx].reference,
+                                region.ordinal,
+                            )
+                        } else {
+                            None
+                        }
+                    }
+                    ActSide::ConformanceArg { op_idx } => find_slot(op_idx, act_ref, act_slot),
+                };
+                let Some(act_slot_id) = act_slot_id else {
+                    return Ok(());
+                };
+                match req_side {
+                    ReqSide::Template { owner, scopes } => {
+                        if let Some(region) = resolve_scoped_lifetime(
+                            program, req_ref, req_slot, req_name, owner, scopes,
+                        ) && region.declaration == template_decl
+                        {
+                            uf.pin(act_slot_id, region)?;
+                        }
+                    }
+                    ReqSide::TypeOperand { op_idx } => {
+                        if let Some(type_slot_id) = find_slot(op_idx, req_ref, req_slot) {
+                            uf.union(type_slot_id, act_slot_id)?;
+                        }
+                    }
+                }
+                Ok(())
+            };
+
+            match (req_node, act_node) {
+                (
+                    TypeReferenceNode::Reference {
+                        lifetime: req_lt,
+                        referee: req_inner,
+                        ..
+                    },
+                    TypeReferenceNode::Reference {
+                        lifetime: act_lt,
+                        referee: act_inner,
+                        ..
+                    },
+                ) => {
+                    if let (Some(req_name), Some(act_name)) = (req_lt, act_lt) {
+                        match_lifetime(0, req_name.as_str(), 0, act_name.as_str())?;
+                    }
+                    equate_type_pair(
+                        program,
+                        template_decl,
+                        conformance_symbol,
+                        conformance_lt_count,
+                        conformance_op_idx,
+                        conformance_type_params,
+                        conformance_type_args,
+                        operands,
+                        find_slot,
+                        uf,
+                        *req_inner,
+                        req_side,
+                        *act_inner,
+                        act_side,
+                        depth + 1,
+                    )
+                }
+                (
+                    TypeReferenceNode::Generic {
+                        base_symbol: req_base,
+                        lifetime_arguments: req_lts,
+                        arguments: req_args,
+                        ..
+                    },
+                    TypeReferenceNode::Generic {
+                        base_symbol: act_base,
+                        lifetime_arguments: act_lts,
+                        arguments: act_args,
+                        ..
+                    },
+                ) if req_base == act_base && req_lts.len() == act_lts.len() => {
+                    for (slot, (req_name, act_name)) in
+                        req_lts.iter().zip(act_lts.iter()).enumerate()
+                    {
+                        match_lifetime(slot, req_name.as_str(), slot, act_name.as_str())?;
+                    }
+                    let req_children = program
+                        .type_reference_table
+                        .type_reference_handles(*req_args);
+                    let act_children = program
+                        .type_reference_table
+                        .type_reference_handles(*act_args);
+                    if req_children.len() == act_children.len() {
+                        for (&req_child, &act_child) in req_children.iter().zip(act_children.iter())
+                        {
+                            equate_type_pair(
+                                program,
+                                template_decl,
+                                conformance_symbol,
+                                conformance_lt_count,
+                                conformance_op_idx,
+                                conformance_type_params,
+                                conformance_type_args,
+                                operands,
+                                find_slot,
+                                uf,
+                                req_child,
+                                req_side,
+                                act_child,
+                                act_side,
+                                depth + 1,
+                            )?;
+                        }
+                    }
+                    Ok(())
+                }
+                (
+                    TypeReferenceNode::Slice {
+                        element_type: req_el,
+                    },
+                    TypeReferenceNode::Slice {
+                        element_type: act_el,
+                    },
+                )
+                | (
+                    TypeReferenceNode::FixedArray {
+                        element_type: req_el,
+                        ..
+                    },
+                    TypeReferenceNode::FixedArray {
+                        element_type: act_el,
+                        ..
+                    },
+                ) => equate_type_pair(
+                    program,
+                    template_decl,
+                    conformance_symbol,
+                    conformance_lt_count,
+                    conformance_op_idx,
+                    conformance_type_params,
+                    conformance_type_args,
+                    operands,
+                    find_slot,
+                    uf,
+                    *req_el,
+                    req_side,
+                    *act_el,
+                    act_side,
+                    depth + 1,
+                ),
+                _ => Ok(()),
+            }
+        }
+
+        for (op_idx, operand) in operands.iter().enumerate() {
+            if !operand.is_conformance {
+                continue;
+            }
+            let TypeReferenceNode::Generic {
+                base_symbol,
+                arguments,
+                ..
+            } = *self.type_reference_table.type_reference(operand.reference)
+            else {
+                continue;
+            };
+            let Some(conformance) = self.conformance_by_symbol(base_symbol) else {
+                continue;
+            };
+            let Some(declaration) = self.data_type_parameter_by_symbol(operand.parameter) else {
+                continue;
+            };
+            let TypeParameterKind::Const {
+                type_reference: param_type,
+            } = declaration.kind
+            else {
+                continue;
+            };
+            let Some(raw_required) = self.static_record_schema(param_type, template_symbol) else {
+                continue;
+            };
+            let Some(decl_actual) = AppliedTraitScope::from_conformance(self, conformance) else {
+                continue;
+            };
+            let proj_actual = if decl_actual.declaration.symbol == raw_required.declaration.symbol {
+                decl_actual
+            } else if let Some(inherited) =
+                decl_actual.declaring_scope(self, raw_required.declaration.symbol)
+            {
+                inherited
+            } else {
+                continue;
+            };
+            let conformance_symbol = conformance.symbol;
+            let conformance_lt_count = conformance.lifetime_parameters.len();
+            let conformance_type_params = self
+                .conformance_type_parameters(conformance)
+                .iter()
+                .map(|parameter| parameter.symbol)
+                .collect::<Vec<_>>();
+            let conformance_type_args = self
+                .type_reference_table
+                .type_reference_handles(arguments)
+                .to_vec();
+
+            let outcome: Result<(), &'static str> =
+                raw_required.with_identity_scopes(self, |req_scopes| {
+                    proj_actual.with_identity_scopes(self, |act_scopes| {
+                        for parameter in &raw_required.declaration.lifetime_parameters {
+                            let Some((req_region, _)) =
+                                applied_lifetime_parameter_identity_with_supplier(
+                                    self,
+                                    raw_required.declaration.symbol,
+                                    parameter.as_str(),
+                                    req_scopes,
+                                )
+                            else {
+                                continue;
+                            };
+                            let Some((act_region, _)) =
+                                applied_lifetime_parameter_identity_with_supplier(
+                                    self,
+                                    proj_actual.declaration.symbol,
+                                    parameter.as_str(),
+                                    act_scopes,
+                                )
+                            else {
+                                continue;
+                            };
+                            if req_region.declaration == template_decl
+                                && act_region.declaration == conformance_symbol
+                                && act_region.ordinal < conformance_lt_count
+                                && let Some(act_slot_id) =
+                                    find_slot(op_idx, operand.reference, act_region.ordinal)
+                            {
+                                uf.pin(act_slot_id, req_region)?;
+                            }
+                        }
+                        for parameter in self.trait_type_parameters(raw_required.declaration) {
+                            let Some((req_ref, req_outer)) =
+                                raw_required.supplied_parameter_application(self, parameter.symbol)
+                            else {
+                                continue;
+                            };
+                            if self.trait_argument_uses_index_value(&parameter.kind, req_ref) {
+                                continue;
+                            }
+                            let Some((act_ref, act_outer)) =
+                                proj_actual.supplied_parameter_application(self, parameter.symbol)
+                            else {
+                                continue;
+                            };
+                            equate_type_pair(
+                                self,
+                                template_decl,
+                                conformance_symbol,
+                                conformance_lt_count,
+                                op_idx,
+                                &conformance_type_params,
+                                &conformance_type_args,
+                                &operands,
+                                &find_slot,
+                                &mut uf,
+                                req_ref,
+                                ReqSide::Template {
+                                    owner: raw_required.argument_owner,
+                                    scopes: &req_scopes[..req_outer],
+                                },
+                                act_ref,
+                                ActSide::ConformanceDecl {
+                                    owner: proj_actual.argument_owner,
+                                    scopes: &act_scopes[..act_outer],
+                                },
+                                0,
+                            )?;
+                        }
+                        Ok(())
+                    })
+                });
+            outcome?;
+        }
+
+        let mut class_formal: Vec<Option<(Identifier, LifetimeParameterIdentity)>> =
+            vec![None; total_slots];
+        let mut operand_region_formals = Vec::with_capacity(total_slots);
+        let mut flat_slot = 0usize;
+        for sites in &mut operand_sites {
+            for site in sites.iter_mut() {
+                let root = uf.find(flat_slot);
+                if class_formal[root].is_none() {
+                    let assigned = if let Some(declared) = uf.pinned[root] {
+                        let name = lifetime_parameter_name(self, declared)
+                            .ok_or("declared lifetime formal lost its name")?
+                            .clone();
+                        (name, declared)
+                    } else {
+                        let ordinal = formals.len();
+                        let region = LifetimeParameterIdentity {
+                            declaration: instance,
+                            ordinal,
+                        };
+                        let name =
+                            Identifier::generated(format!("@type-argument-region-{ordinal}"));
+                        formals.push(name.clone());
+                        (name, region)
+                    };
+                    class_formal[root] = Some(assigned);
+                }
+                let (name, region) = class_formal[root].clone().unwrap();
+                site.name = name;
+                site.region = region;
+                operand_region_formals.push(region);
+                flat_slot += 1;
+            }
+        }
+
+        let mut references = Vec::with_capacity(operands.len());
+        for (operand, sites) in operands.iter().zip(operand_sites) {
+            if sites.is_empty() {
+                references.push(operand.reference);
+                continue;
+            }
+            let mut application = CallableApplication {
+                specialized_regions: sites.into(),
+                region_scope: supplier,
+                ..Default::default()
+            };
+            let generalized = application.type_reference(self, operand.reference)?;
+            if !application.specialized_regions.is_empty() {
+                return Err("specialization did not bind every supplied type region");
+            }
+            references.push(generalized);
+        }
+
+        Ok((references, operand_region_formals))
+    }
+
     /// Regions of the original declaration keep its identity. Extra formals
     /// for static type operands belong to the generated executable.
     pub fn executable_lifetime_parameters(
@@ -155,17 +840,20 @@ impl TypedTrees {
 
     /// The same region positions that were generalized when creating the
     /// executable or closed requirement are now bound using this call's own
-    /// retained type operands.
+    /// retained type and applied-conformance operands.
     pub fn specialization_type_argument_regions(
         &self,
         instance: SymbolHandle,
         application: StaticMachineApplicationHandle,
     ) -> Result<Vec<(LifetimeParameterIdentity, LifetimeParameterIdentity)>, &'static str> {
-        let binding_application =
+        let (binding_application, operand_region_formals) =
             if let Some(specialization) = self.machine_specialization(instance) {
-                specialization.binding_application
+                (
+                    specialization.binding_application,
+                    specialization.operand_region_formals.as_slice(),
+                )
             } else if let Some(closed) = self.closed_requirement_application(instance) {
-                closed.application
+                (closed.application, &[][..])
             } else {
                 return Ok(Vec::new());
             };
@@ -175,7 +863,7 @@ impl TypedTrees {
             .filter(|formal| formal.declaration == instance)
             .copied()
             .collect::<Vec<_>>();
-        if extra.is_empty() {
+        if operand_region_formals.is_empty() && extra.is_empty() {
             return Ok(Vec::new());
         }
         let table = &self.expression_table;
@@ -189,8 +877,29 @@ impl TypedTrees {
         if source.binding_declaration != original.binding_declaration {
             return Err("specialization region arguments name a different declaration");
         }
+        let bindings = table.static_machine_application_bindings(application);
+        if !operand_region_formals.is_empty() {
+            let actual = static_binding_regions(self, bindings, source.lexical_owner)?;
+            if actual.len() != operand_region_formals.len() {
+                return Err("specialization has another set of type-argument region positions");
+            }
+            let mut bound: Vec<(LifetimeParameterIdentity, LifetimeParameterIdentity)> = Vec::new();
+            for (&formal, actual_region) in operand_region_formals.iter().zip(actual) {
+                if let Some((_, existing)) = bound.iter().find(|(existing, _)| *existing == formal)
+                {
+                    if *existing != actual_region {
+                        return Err(
+                            "specialization region arguments disagree on a shared lifetime formal",
+                        );
+                    }
+                } else {
+                    bound.push((formal, actual_region));
+                }
+            }
+            return Ok(bound);
+        }
         let mut actual = Vec::new();
-        for binding in table.static_machine_application_bindings(application) {
+        for binding in bindings {
             if let StaticMachineBindingValue::Type(reference) = binding.value {
                 actual.extend(
                     operand_regions(self, reference, source.lexical_owner)?

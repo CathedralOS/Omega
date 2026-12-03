@@ -433,11 +433,22 @@ pub(super) fn application(
     {
         return Err("a checked specialization lost its complete template binder roster");
     }
+    let supplying_owner = typed
+        .expression_table
+        .static_machine_application(binding_application)
+        .lexical_owner;
+    let explicit_lifetimes = typed
+        .static_application_lifetimes_for_declaration(binding_application, template)
+        .ok()
+        .map(std::borrow::Cow::into_owned)
+        .unwrap_or_default();
     let commitment = application_bindings_commitment(
         typed,
         sources,
         &callable,
         bindings,
+        supplying_owner,
+        &explicit_lifetimes,
         binder_reach,
         identities,
         &mut prepared,
@@ -467,11 +478,14 @@ pub(super) fn application(
 }
 
 // Checked bodies and descriptions use the same complete argument calculation.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn application_bindings_commitment(
     typed: &TypedTrees,
     sources: &[(source_text::SourceId, [u8; 32])],
     callable: &str,
     bindings: &[crate::source_state::static_applications::StaticMachineBinding],
+    supplying_owner: SymbolHandle,
+    explicit_lifetimes: &[crate::source_state::static_applications::StaticMachineLifetimeBinding],
     binder_reach: &[(SymbolHandle, Option<Vec<semantic_vocabulary::ServiceId>>)],
     identities: &mut TerminalIdentityTableBuilder,
     prepared: &mut Option<PreparedApplication>,
@@ -503,6 +517,8 @@ pub(super) fn application_bindings_commitment(
                     identities.is_invocation_scoped(),
                     binding,
                     bindings,
+                    supplying_owner,
+                    explicit_lifetimes,
                 )?;
                 commitment.const_argument(&argument)?;
                 if let Some(prepared) = prepared.as_mut() {
@@ -708,11 +724,16 @@ pub(crate) fn access_caller_route(
         let identity = if bindings.is_empty() {
             callable
         } else {
+            let supplying_owner = typed
+                .type_reference_table
+                .operand_lifetime_owner(selected.type_reference);
             let commitment = application_bindings_commitment(
                 typed,
                 sources,
                 &callable,
                 &bindings,
+                supplying_owner,
+                &[],
                 &[],
                 identities,
                 &mut None,
@@ -740,12 +761,15 @@ pub(super) fn type_argument(
         .ok_or("an application's type argument has no identity")
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn const_argument(
     typed: &TypedTrees,
     sources: &[(source_text::SourceId, [u8; 32])],
     invocation_scoped: bool,
     binding: &crate::source_state::static_applications::StaticMachineBinding,
     bindings: &[crate::source_state::static_applications::StaticMachineBinding],
+    supplying_owner: SymbolHandle,
+    explicit_lifetimes: &[crate::source_state::static_applications::StaticMachineLifetimeBinding],
 ) -> Result<application_identity::const_value::CanonicalConstValue, &'static str> {
     use crate::source_state::data::TypeParameterKind;
     use crate::source_state::static_applications::StaticMachineBindingValue;
@@ -775,7 +799,15 @@ pub(super) fn const_argument(
         return Err("an application's value binding belongs to another binder kind");
     };
     let owner = typed.symbols.get(binder).parent;
-    if let Some(required) = typed.static_record_schema(type_reference, owner) {
+    let operand_owner = typed.type_reference_table.operand_lifetime_owner(reference);
+    let supplying_owner = if operand_owner.is_valid() {
+        operand_owner
+    } else if supplying_owner.is_valid() {
+        supplying_owner
+    } else {
+        owner
+    };
+    if let Some(raw_required) = typed.static_record_schema(type_reference, owner) {
         let type_bindings = bindings
             .iter()
             .filter_map(|binding| match binding.value {
@@ -790,9 +822,6 @@ pub(super) fn const_argument(
                 _ => None,
             })
             .collect::<Vec<_>>();
-        let required = required
-            .under_invocation(typed, owner, owner, &type_bindings, &[])
-            .ok_or("an application's record argument lost its instantiated schema")?;
         let operand = typed.static_operand_from_type_reference(reference)?;
         let applied_conformance = operand.application.as_ref().is_some_and(|application| {
             !application.member.is_valid()
@@ -812,13 +841,34 @@ pub(super) fn const_argument(
         }
         if applied_conformance && !typed.implementation_is_closed_value(operand.symbol) {
             let actual = crate::source_state::trait_definition::AppliedTraitScope::from_conformance_type_reference(
-                typed, reference, owner,
+                typed, reference, supplying_owner,
             )
             .ok_or("an application's record argument has no exact named value")?;
-            if !required.same_application(typed, &actual) {
+            let lifetime_bindings = if explicit_lifetimes.is_empty() {
+                typed_trees::static_operand_binding::infer_owner_lifetime_bindings(
+                    typed,
+                    owner,
+                    supplying_owner,
+                    &raw_required,
+                    &actual,
+                )
+                .ok_or("an application's record argument has another declared schema")?
+            } else {
+                explicit_lifetimes.to_vec()
+            };
+            let required = raw_required
+                .under_invocation(
+                    typed,
+                    owner,
+                    supplying_owner,
+                    &type_bindings,
+                    &lifetime_bindings,
+                )
+                .ok_or("an application's record argument lost its instantiated schema")?;
+            let Some(matched) = actual.matched_schema_scope(typed, &required, true) else {
                 return Err("an application's record argument has another declared schema");
-            }
-            let schema = actual
+            };
+            let schema = matched
                 .portable_application_identity(typed)
                 .and_then(|identity| typed.type_identity_text(identity))
                 .filter(|text| !text.is_empty())
@@ -840,10 +890,22 @@ pub(super) fn const_argument(
             )
             .ok_or("an application's record argument exceeds the admitted static value profile");
         }
+        let required = raw_required
+            .under_invocation(
+                typed,
+                owner,
+                supplying_owner,
+                &type_bindings,
+                explicit_lifetimes,
+            )
+            .ok_or("an application's record argument lost its instantiated schema")?;
         let (target, actual, _) = typed
             .resolve_static_record_target(operand.symbol, &required, true)
             .map_err(|_| "an application's record argument has no exact named value")?;
-        if !required.same_application(typed, &actual) {
+        if actual
+            .matched_schema_scope(typed, &required, true)
+            .is_none()
+        {
             return Err("an application's record argument has another declared schema");
         }
         return match target {

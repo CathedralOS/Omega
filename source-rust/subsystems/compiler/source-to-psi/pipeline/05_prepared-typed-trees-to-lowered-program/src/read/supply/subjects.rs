@@ -1732,8 +1732,9 @@ impl Program<'_> {
 /// - Each parent edge (`boundary trait Data: Calling<ByteViews>`) is served
 ///   by `served_parent`.
 ///
-/// Lifetime parameters, other binder kinds and transparent refinements stay
-/// unserved, so a trait with them is refused, never accepted unread.
+/// Boundary trait lifetime parameters, other binder kinds and transparent
+/// refinements stay unserved, so a trait with them is refused, never accepted
+/// unread.
 pub(in crate::read) fn served_trait_header(
     typed: &crate::source_state::TypedTrees,
     declared: &crate::source_state::trait_definition::TraitDefinition,
@@ -1768,7 +1769,18 @@ fn served_trait_parameters(
     use crate::source_state::data::TypeParameterKind;
     let parameters = typed.trait_type_parameters(declared);
     if !declared.lifetime_parameters.is_empty() {
-        return Err("trait with lifetime parameters");
+        if declared.is_boundary {
+            return Err("trait with lifetime parameters");
+        }
+        for (index, lifetime) in declared.lifetime_parameters.iter().enumerate() {
+            if lifetime.as_str().is_empty()
+                || declared.lifetime_parameters[..index]
+                    .iter()
+                    .any(|earlier| earlier.as_str() == lifetime.as_str())
+            {
+                return Err("trait has an invalid or duplicate lifetime parameter");
+            }
+        }
     }
     if parameters.len() != declared.type_parameters.len() {
         return Err("trait lost its parameter telescope");
