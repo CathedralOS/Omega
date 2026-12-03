@@ -139,6 +139,7 @@ fn read_byte_result(
 ) -> Result<Option<ReadByteResult>, &'static str> {
     if Some(result.defining_operation) != occurrence.operation()
         || result.layout.discriminant != calling_conventions::SumDiscriminantEncoding::Tagged
+        || !result.layout.has_ordinal_case_tags()
         || result.layout.tag_byte_offset != 0
         || result.layout.tag_shape != calling_conventions::ValueShape::integer(4, 4)
         || result.layout.shape != calling_conventions::ValueShape::integer(8, 4)

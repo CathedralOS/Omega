@@ -438,9 +438,7 @@ pub fn resolve_path<'types>(
             if payload_fields.is_some() {
                 return None;
             }
-            let (terminal_psi::StructuralTypeShape::Sum { cases }
-            | terminal_psi::StructuralTypeShape::Mixed { cases, .. }) = &declaration.shape
-            else {
+            let Some(cases) = declaration.shape.sum_cases() else {
                 return None;
             };
             payload_fields = Some(

@@ -1076,12 +1076,7 @@ where
                 .iter()
                 .find(|row| row.id == result.structural_type)?
                 .shape;
-            let cases = match shape {
-                StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. } => {
-                    cases
-                }
-                _ => return None,
-            };
+            let cases = shape.sum_cases()?;
             if !cases.iter().any(|case| case.id == *result_case) {
                 return None;
             }

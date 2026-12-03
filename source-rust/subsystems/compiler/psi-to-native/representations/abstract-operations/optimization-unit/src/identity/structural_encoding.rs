@@ -314,8 +314,16 @@ pub(super) fn encode_structural_type(
                 bytes.slice(&case.fields, encode_structural_field);
             }
         }
-        StructuralTypeShape::Mixed { fields, cases } => {
-            bytes.u8(5);
+        StructuralTypeShape::Mixed { fields, cases }
+        | StructuralTypeShape::TargetSum { fields, cases, .. } => {
+            if let StructuralTypeShape::TargetSum { storage, .. } = &declaration.shape {
+                bytes.u8(22);
+                let mut identity = Vec::new();
+                storage.encode_identity(&mut identity);
+                bytes.bytes(&identity);
+            } else {
+                bytes.u8(5);
+            }
             bytes.slice(fields, encode_structural_field);
             bytes.len(cases.len());
             for case in cases {

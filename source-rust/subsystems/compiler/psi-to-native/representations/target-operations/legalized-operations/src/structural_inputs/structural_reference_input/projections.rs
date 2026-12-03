@@ -253,10 +253,8 @@ pub(super) fn project_storage<'types>(
         let carrier = storage.as_structural()?;
         let declaration = find_structural_type(declarations, carrier)?;
         match (segment, &declaration.shape) {
-            (
-                Projection::Case(case),
-                StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. },
-            ) => {
+            (Projection::Case(case), sum) => {
+                let cases = sum.sum_cases()?;
                 let case_position = structural_case_position(cases, case)?;
                 let Projection::FieldName(identity) = path.next()? else {
                     return None;
@@ -319,7 +317,11 @@ pub(super) fn project_storage<'types>(
                 }
                 storage = Cow::Owned(StructuralFieldType::Structural(element));
             }
-            (Projection::FieldName(name), StructuralTypeShape::Mixed { fields, .. }) => {
+            (
+                Projection::FieldName(name),
+                StructuralTypeShape::Mixed { fields, .. }
+                | StructuralTypeShape::TargetSum { fields, .. },
+            ) => {
                 let (position, field) = terminal_psi::live_field_entry(fields, name)?;
                 let field_offset = case_layout(carrier, declarations)?
                     .common_fields

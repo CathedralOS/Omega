@@ -531,7 +531,8 @@ fn require_runtime_value(
                 require_fields(module, &case.fields, active)?;
             }
         }
-        StructuralTypeShape::Mixed { fields, cases } => {
+        StructuralTypeShape::Mixed { fields, cases }
+        | StructuralTypeShape::TargetSum { fields, cases, .. } => {
             require_fields(module, fields, active)?;
             for case in cases {
                 require_fields(module, &case.fields, active)?;

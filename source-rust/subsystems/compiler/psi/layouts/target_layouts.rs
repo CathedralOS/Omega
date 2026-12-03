@@ -24,6 +24,50 @@ pub enum StructuralSumStorage {
     Resolved(Box<layout_plans::ConventionalSumGeometry>),
 }
 
+impl StructuralSumStorage {
+    /// Native optimization and target receipts bind the same selected geometry.
+    pub fn encode_identity(&self, bytes: &mut Vec<u8>) {
+        fn offsets(bytes: &mut Vec<u8>, values: &[u64]) {
+            bytes.extend_from_slice(&(values.len() as u64).to_le_bytes());
+            for value in values {
+                bytes.extend_from_slice(&value.to_le_bytes());
+            }
+        }
+        match self {
+            Self::Target(application) => {
+                bytes.push(0);
+                bytes.extend_from_slice(&application.0.to_le_bytes());
+            }
+            Self::Resolved(geometry) => {
+                bytes.push(1);
+                bytes.push(match geometry.discriminant {
+                    layout_plans::SumDiscriminantEncoding::Tagged => 0,
+                    layout_plans::SumDiscriminantEncoding::ZeroSentinel => 1,
+                });
+                for word in [
+                    geometry.tag_byte_offset,
+                    geometry.tag.byte_size,
+                    geometry.tag.byte_alignment,
+                    geometry.storage.byte_size,
+                    geometry.storage.byte_alignment,
+                    geometry.payload_byte_offset,
+                ] {
+                    bytes.extend_from_slice(&word.to_le_bytes());
+                }
+                offsets(bytes, &geometry.common_field_offsets);
+                bytes.extend_from_slice(&(geometry.case_field_offsets.len() as u64).to_le_bytes());
+                for fields in &geometry.case_field_offsets {
+                    offsets(bytes, fields);
+                }
+                bytes.push(u8::from(geometry.case_tag_values.is_some()));
+                if let Some(tags) = &geometry.case_tag_values {
+                    offsets(bytes, tags);
+                }
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TargetLayoutApplication {
     pub id: LayoutApplicationId,

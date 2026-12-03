@@ -65,7 +65,7 @@ pub struct NativeBorrowedStorageOpaqueRegion {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NativeStorageCaseTag {
     pub case: StructuralCaseId,
-    pub native_tag: i32,
+    pub native_tag: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,6 +75,7 @@ pub struct NativeBorrowedStorageDiscriminator {
     cases: HandleSpan<NativeStorageCaseTagSlot>,
     pub structural_type: StructuralTypeId,
     pub byte_offset: u32,
+    pub tag_byte_size: u8,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -119,6 +120,7 @@ impl NativeBorrowedStorageLayout {
                 Vec<NativeStorageRepetition>,
                 StructuralTypeId,
                 u32,
+                u8,
                 Vec<NativeStorageCaseTag>,
             ),
         >,
@@ -148,7 +150,7 @@ impl NativeBorrowedStorageLayout {
         let fields = storage.insert_many(fields);
         let mut cases = Arena::new();
         let discriminators = discriminators.into_iter().map(
-            |(path, dimensions, structural_type, byte_offset, mappings)| {
+            |(path, dimensions, structural_type, byte_offset, tag_byte_size, mappings)| {
                 NativeStorageDiscriminatorSlot(Some(NativeBorrowedStorageDiscriminator {
                     path: paths.insert_many(path.into_iter().map(NativeStoragePathStep)),
                     repetitions: repetitions.insert_many(dimensions),
@@ -159,6 +161,7 @@ impl NativeBorrowedStorageLayout {
                     ),
                     structural_type,
                     byte_offset,
+                    tag_byte_size,
                 }))
             },
         );

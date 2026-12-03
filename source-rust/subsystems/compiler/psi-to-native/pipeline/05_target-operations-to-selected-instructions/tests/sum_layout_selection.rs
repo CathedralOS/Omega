@@ -419,7 +419,7 @@ fn dispatch(
             .map(|(ordinal, arm)| TargetControlCaseSuccessor {
                 psi_edge: arm.psi_edge,
                 case: arm.case,
-                case_tag: i32::try_from(ordinal).unwrap(),
+                case_tag: u64::try_from(ordinal).unwrap(),
                 target: arm.target,
                 payloads: Vec::new(),
                 structural_bindings: Vec::new(),

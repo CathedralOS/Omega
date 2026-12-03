@@ -77,6 +77,11 @@ pub(crate) fn establish(
             StructuralTypeShape::Mixed {
                 fields: common,
                 cases,
+            }
+            | StructuralTypeShape::TargetSum {
+                fields: common,
+                cases,
+                ..
             },
             Some(result_case),
         ) => common

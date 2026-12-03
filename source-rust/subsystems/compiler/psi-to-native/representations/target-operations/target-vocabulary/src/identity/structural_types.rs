@@ -412,8 +412,14 @@ pub fn encode_structural_type(bytes: &mut Vec<u8>, declaration: &StructuralTypeD
                 encode_structural_fields(bytes, &case.fields);
             }
         }
-        StructuralTypeShape::Mixed { fields, cases } => {
-            bytes.push(5);
+        StructuralTypeShape::Mixed { fields, cases }
+        | StructuralTypeShape::TargetSum { fields, cases, .. } => {
+            if let StructuralTypeShape::TargetSum { storage, .. } = &declaration.shape {
+                bytes.push(22);
+                storage.encode_identity(bytes);
+            } else {
+                bytes.push(5);
+            }
             encode_structural_fields(bytes, fields);
             encode_len(bytes, cases.len());
             for case in cases {

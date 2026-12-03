@@ -29,13 +29,23 @@ pub(crate) fn establish(
         super::super::record::initialize_storage(row, builder, result.place, layout.shape)?;
     match layout.discriminant {
         calling_conventions::SumDiscriminantEncoding::Tagged => {
-            let tag = transport_register(builder, result.place, 0)?;
+            let selector = layout.case_selector(ordinal).ok_or_else(invalid)?;
+            let width = u8::try_from(layout.tag_shape.byte_size).map_err(|_| invalid())?;
+            let tag = transport_register(builder, result.place, layout.tag_byte_offset)?;
             builder.emit_materialize_i64(
-                IntegerValue::Unsigned(ordinal as u128),
+                IntegerValue::Unsigned(u128::from(selector)),
                 tag,
                 provenance(row),
             )?;
-            store(builder, row, pointer, 0, 4, tag, Vec::new())?;
+            store(
+                builder,
+                row,
+                pointer,
+                layout.tag_byte_offset,
+                width,
+                tag,
+                Vec::new(),
+            )?;
         }
         calling_conventions::SumDiscriminantEncoding::ZeroSentinel => {
             // `initialize_storage` zero-fills the home. Case 0 is encoded as zero;
