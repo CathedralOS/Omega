@@ -167,6 +167,13 @@ pub fn carried_writable_referents(
     }
 }
 
+/// The checked formal identifies how the callee can change this region. A
+/// shared formal with only inline atomic mutation cannot replace the storage.
+pub struct CallWriteRegion {
+    pub region: Region,
+    pub shared_atomic: bool,
+}
+
 /// Substitute a published frame through the call's already evaluated
 /// operands. These are invalidation regions, not new borrows or move
 /// permissions. An unserved reference origin retains the call ceiling.
@@ -174,7 +181,7 @@ pub fn call_write_regions(
     module: &terminal_psi::TerminalModule,
     caller: &terminal_psi::TerminalMachine,
     operation: &terminal_psi::Operation,
-) -> Result<Option<Vec<Region>>, String> {
+) -> Result<Option<Vec<CallWriteRegion>>, String> {
     use semantic_vocabulary::CanonicalStructuralPathSegment;
 
     let Some(call) = terminal_psi::direct_call_parts(&operation.kind) else {
@@ -221,9 +228,12 @@ pub fn call_write_regions(
                 // even if its temporary descriptor has since been released.
                 let mut projection = Projection::new(&source.path);
                 projection.captured_at = Some(at);
-                regions.push(Region {
-                    root: Some(source.place),
-                    projection,
+                regions.push(CallWriteRegion {
+                    region: Region {
+                        root: Some(source.place),
+                        projection,
+                    },
+                    shared_atomic: false,
                 });
             }
             continue;
@@ -294,11 +304,12 @@ pub fn call_write_regions(
             .copied()
             .map(CanonicalStructuralPathSegment::Field)
             .collect();
-        if crate::shared_mutation(
+        let mutation = crate::shared_mutation(
             module.types.structural_types.iter(),
             formal.structural_type,
             &field_path,
-        ) == crate::SharedMutation::Unbounded
+        );
+        if mutation == crate::SharedMutation::Unbounded
             || crate::canonical_structural_path_tip(
                 module.types.structural_types.iter(),
                 formal.structural_type,
@@ -332,9 +343,14 @@ pub fn call_write_regions(
         if region.indirect {
             return Ok(None);
         }
-        regions.push(Region {
-            root: Some(actual.place),
-            projection: Projection::new(&region.path),
+        regions.push(CallWriteRegion {
+            region: Region {
+                root: Some(actual.place),
+                projection: Projection::new(&region.path),
+            },
+            shared_atomic: formal.access == terminal_psi::StructuralAccess::SharedBorrow
+                && actual.access == formal.access
+                && mutation == crate::SharedMutation::Inline,
         });
     }
     Ok(Some(regions))

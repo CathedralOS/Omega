@@ -116,14 +116,17 @@ use views::Backing;
 
 pub(crate) use bindings::{AtCall, CallObservations, InputPlaces, clause_input};
 use bindings::{Held, Observed, extended, position_of};
+use lineage::{
+    CallWriteAccess, StorageEffect, asked_root, is_shared_view, is_stored_view,
+    provider_value_scalar,
+};
 pub(crate) use lineage::{Lineage, StorageAddresses, StorageBoundaries, lineage, overlap};
-use lineage::{StorageEffect, asked_root, is_shared_view, is_stored_view, provider_value_scalar};
 pub(crate) use loans::IndexRelation;
 #[cfg(test)]
 pub(crate) use loans::reference_graph;
 pub(crate) use loans::reference_graph_with_generic_calls;
 pub use loans::{ConflictingLoan, LoanConflict};
-use log::{Logged, Stored};
+use log::{Logged, MutationSource, Stored};
 pub(crate) use reaching::Reaching;
 use reaching::{
     Asked, BlockObservations, BoundaryDepth, BytePredicateState, EntryFallback, Initialization,
@@ -660,11 +663,14 @@ impl<'a> Storage<'a> {
                     .checked_sub(1)
                     .ok_or_else(|| storage.foreign(concerns, "a write has no formation point"))?;
                 let operation_kind = &storage.operation(row.operation, concerns)?.kind;
-                let call_write = matches!(row.stored, Stored::Established)
+                let shared_atomic =
+                    matches!(row.stored, Stored::MayChange(MutationSource::SharedAtomic));
+                let call_write = (shared_atomic || matches!(row.stored, Stored::Established))
                     && (operation_kind.declared_invocation().is_some()
                         || operation_kind.callable_invocation().is_some());
-                let atomic_write = matches!(row.stored, Stored::Established)
-                    && matches!(operation_kind, OperationKind::AtomicAccess { .. });
+                let atomic_write = shared_atomic
+                    || (matches!(row.stored, Stored::Established)
+                        && matches!(operation_kind, OperationKind::AtomicAccess { .. }));
                 if (call_write || atomic_write || matches!(row.stored, Stored::Value(_)))
                     && let Some(at) = storage.descriptor_position((row.block, before))
                     && matches!(
@@ -677,31 +683,37 @@ impl<'a> Storage<'a> {
                 {
                     return Ok(None);
                 }
-                let backing = if let Stored::MayChange {
-                    exposed_at: Some((block, cut)),
-                } = row.stored
-                {
-                    // A scalar write frame identifies the allocation, without
-                    // promising a byte offset or a particular access width.
-                    storage
-                        .backing(references, &row.destination, block, cut as usize, concerns)?
-                        .enclosing_allocation()
-                } else if call_write {
-                    let Some(backing) = storage.optional_backing(
-                        references,
-                        &row.destination,
-                        row.block,
-                        before,
-                        concerns,
-                        true,
-                    )?
-                    else {
-                        return Ok(None);
+                let backing =
+                    if let Stored::MayChange(MutationSource::NativeAddress((block, cut))) =
+                        row.stored
+                    {
+                        // A scalar write frame identifies the allocation, without
+                        // promising a byte offset or a particular access width.
+                        storage
+                            .backing(references, &row.destination, block, cut as usize, concerns)?
+                            .enclosing_allocation()
+                    } else if call_write {
+                        let Some(backing) = storage.optional_backing(
+                            references,
+                            &row.destination,
+                            row.block,
+                            before,
+                            concerns,
+                            true,
+                        )?
+                        else {
+                            return Ok(None);
+                        };
+                        backing
+                    } else {
+                        storage.backing(
+                            references,
+                            &row.destination,
+                            row.block,
+                            before,
+                            concerns,
+                        )?
                     };
-                    backing
-                } else {
-                    storage.backing(references, &row.destination, row.block, before, concerns)?
-                };
                 if let Stored::Moved(source) = &row.stored {
                     storage.backing(references, source, row.block, before, concerns)?;
                 }

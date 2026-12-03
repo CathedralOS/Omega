@@ -204,11 +204,16 @@ impl<'a> Storage<'a> {
             .iter()
             .filter(|row| row.operation == operation.id)
             .map(|row| {
+                if matches!(row.stored, Stored::MayChange(MutationSource::SharedAtomic)) {
+                    return StorageEffect::CallWrite {
+                        place: row.destination.clone(),
+                        backing: row.backing.clone(),
+                        access: CallWriteAccess::SharedAtomic,
+                    };
+                }
                 if matches!(
                     row.stored,
-                    Stored::MayChange {
-                        exposed_at: Some(_)
-                    }
+                    Stored::MayChange(MutationSource::NativeAddress(_))
                 ) {
                     return StorageEffect::NativeWrite(
                         row.destination.clone(),
@@ -225,11 +230,15 @@ impl<'a> Storage<'a> {
                     StorageEffect::CallWrite {
                         place: row.destination.clone(),
                         backing: row.backing.clone(),
-                        may_upgrade: may_upgrade
+                        access: if may_upgrade
                             && payloads.iter().any(|(access, place)| {
                                 *access == StructuralAccess::SharedBorrow
                                     && place == &row.destination
-                            }),
+                            }) {
+                            CallWriteAccess::BorrowUpgrade
+                        } else {
+                            CallWriteAccess::Ordinary
+                        },
                     }
                 } else {
                     StorageEffect::Storage(row.destination.clone())

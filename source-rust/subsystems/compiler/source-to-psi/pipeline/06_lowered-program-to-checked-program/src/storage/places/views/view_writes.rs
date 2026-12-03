@@ -102,7 +102,8 @@ impl<'a> Storage<'a> {
                         }
                         let affected = regions
                             .into_iter()
-                            .map(|region| {
+                            .map(|write| {
+                                let region = write.region;
                                 let root = region.root.ok_or_else(|| {
                                     self.foreign(
                                         concerns,
