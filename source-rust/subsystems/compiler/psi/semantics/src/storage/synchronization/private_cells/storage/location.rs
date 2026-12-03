@@ -86,13 +86,17 @@ impl Location {
         shared
     }
 
-    pub(super) fn select(&mut self, extent: u64, input: Option<semantic_vocabulary::ValueId>) {
+    pub(super) fn select(
+        &mut self,
+        window: std::ops::Range<u64>,
+        input: Option<semantic_vocabulary::ValueId>,
+    ) {
         if let Some(id) = input {
             self.indices.push((self.path.len(), id));
         }
         self.path.push(Segment::FixedRange {
-            start: 0,
-            end: extent,
+            start: window.start,
+            end: window.end,
         });
     }
 

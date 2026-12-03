@@ -61,6 +61,8 @@ public const SCMD_PKG_UPDATE: u8       = 9;
 public const SCMD_PKG_AUDIT: u8        = 10;
 public const SCMD_FMT: u8              = 11;
 public const SCMD_DOC: u8              = 12;
+public const SCMD_HELP: u8             = 13;
+public const SCMD_VERSION: u8          = 14;
 
 public const PKG_KIND_NONE: u8  = 0;
 public const PKG_KIND_LOCAL: u8 = 1;
@@ -386,7 +388,13 @@ requires i < 32 terminates? {
     let f_rep: [u8; 13]  = "--report-file";
     let f_out: [u8; 8]   = "--output";
     let f_o: [u8; 2]     = "-o";
+    let f_hlp: [u8; 6]   = "--help";
+    let f_h: [u8; 2]     = "-h";
+    let f_ver2: [u8; 9]  = "--version";
+    let f_v: [u8; 2]     = "-V";
     transition {
+        arg_eq(av, i, @f_hlp[..]) || arg_eq(av, i, @f_h[..]) -> { p.cmd = SCMD_HELP; 1 },
+        arg_eq(av, i, @f_ver2[..]) || arg_eq(av, i, @f_v[..]) -> { p.cmd = SCMD_VERSION; 1 },
         arg_eq(av, i, @f_cmp[..])  -> { p.compare_tests = true; 1 },
         arg_eq(av, i, @f_flr[..])  -> { p.floor_only = true; 1 },
         arg_eq(av, i, @f_ver[..])  -> { p.verify = true; 1 },
@@ -685,8 +693,14 @@ machine route_command(av: @CliArgv, p: @mutable SpecCliPlan) -> u64 terminates? 
     let s_src: [u8; 6]   = "source";
     let s_pkg: [u8; 8]   = "packages";
     let s_pkg2: [u8; 3]  = "pkg";
+    let s_hlp: [u8; 6]   = "--help";
+    let s_h: [u8; 2]     = "-h";
+    let s_ver: [u8; 9]   = "--version";
+    let s_v: [u8; 2]     = "-V";
     transition {
         av.argc == 0 -> { p.exit_code = EXIT_USAGE_ERROR; 0 },
+        arg_eq(av, 0, @s_hlp[..]) || arg_eq(av, 0, @s_h[..]) -> { p.cmd = SCMD_HELP; 1 },
+        arg_eq(av, 0, @s_ver[..]) || arg_eq(av, 0, @s_v[..]) -> { p.cmd = SCMD_VERSION; 1 },
         is_retired_flat_command(av) -> { p.exit_code = EXIT_USAGE_ERROR; 0 },
         arg_eq(av, 0, @s_chk[..]) || arg_eq(av, 0, @s_chk2[..]) -> { p.cmd = SCMD_CHECK; 1 },
         arg_eq(av, 0, @s_bld[..]) -> { p.cmd = SCMD_BUILD; 1 },

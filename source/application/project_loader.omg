@@ -4541,24 +4541,24 @@ public const STREAM_FAIL_LOWER: u8 = 3;
 public const STREAM_FAIL_CHECK: u8 = 4;
 public const STREAM_FAIL_EMIT: u8  = 5;
 
-public const STREAM_CODE_CAP: u64    = 2097152; // 2 MiB contiguous .text slab
-public const STREAM_IMG_CAP: u64     = 2113536; // 2 MiB + 16 KiB PE64 image slab
-public const STREAM_MAX_SYMS: u64    = 8192;    // Global symbol-offset table (1..8191)
-public const STREAM_SYM_BUCKETS: u64 = 16384;   // Power-of-2 hash buckets
-public const STREAM_MAX_FIXUPS: u64  = 32768;   // Global cross-batch fixups
+public const STREAM_CODE_CAP: u64    = 2097152;  // 2 MiB contiguous .text slab (matches cli_live.omg buffer)
+public const STREAM_IMG_CAP: u64     = 2113536;  // 2 MiB + 16 KiB PE64 image slab (matches cli_live.omg buffer)
+public const STREAM_MAX_SYMS: u64    = 16384;    // Global symbol-offset table (1..16383)
+public const STREAM_SYM_BUCKETS: u64 = 32768;    // Power-of-2 hash buckets
+public const STREAM_MAX_FIXUPS: u64  = 32768;    // Global cross-batch fixups
 
 public data StreamLinkView {
     out_view: |slab|::OutputView;
     enabled: bool;
     sym_count: u64;
-    sym_pkg: [u16; 8192];
-    sym_fhash: [u32; 8192];
-    sym_phash: [u64; 8192];
-    sym_nhash: [u64; 8192];
-    sym_buckets: [u16; 16384];
-    sym_next: [u16; 8192];
-    decl_offsets: [u64; 8192];
-    decl_emitted: [u8; 8192];
+    sym_pkg: [u16; 16384];
+    sym_fhash: [u32; 16384];
+    sym_phash: [u64; 16384];
+    sym_nhash: [u64; 16384];
+    sym_buckets: [u16; 32768];
+    sym_next: [u16; 16384];
+    decl_offsets: [u64; 16384];
+    decl_emitted: [u8; 16384];
     main_sym_id: u32;
     main_code_off: u64;
     has_main: bool;
@@ -4632,12 +4632,12 @@ machine stream_sym_intern(
 ) -> u32 terminates? {
     let fh64: u64 = fhash as u64;
     let pk64: u64 = pkg_id as u64;
-    let h: u64 = (nhash ^ (phash >> 7) ^ (phash >> 17) ^ (fh64 << 1) ^ (fh64 >> 13) ^ (pk64 << 5)) & 16383;
+    let h: u64 = (nhash ^ (phash >> 7) ^ (phash >> 17) ^ (fh64 << 1) ^ (fh64 >> 13) ^ (pk64 << 5)) & 32767;
     let head: u64 = link.sym_buckets[h] as u64;
     let found: u32 = probe(link, pkg_id, fhash, phash, nhash, head, 0);
     transition {
         found > 0 -> found,
-        link.sym_count < 8191 -> insert_sym(link, h, head, pkg_id, fhash, phash, nhash),
+        link.sym_count < 16383 -> insert_sym(link, h, head, pkg_id, fhash, phash, nhash),
         _ -> {
             link.overflowed = true;
             link.ok = false;
@@ -4662,7 +4662,7 @@ machine stream_sym_intern(
         }
     }
     machine insert_sym(link: @mutable StreamLinkView, h: u64, head: u64, pkg_id: u16, fhash: u32, phash: u64, nhash: u64) -> u32
-    requires h < STREAM_SYM_BUCKETS, link.sym_count < 8191 terminates? {
+    requires h < STREAM_SYM_BUCKETS, link.sym_count < 16383 terminates? {
         let nid: u64 = link.sym_count + 1;
         link.sym_count = nid;
         link.sym_pkg[nid] = pkg_id;
@@ -5030,6 +5030,9 @@ machine flush_batch_to_link(
     }
 }
 
+public const MAX_SCAN_FAIL_LOG: u64     = 512;
+public const SCAN_FAIL_NAME_STRIDE: u64 = 32;
+
 public data StreamPassStats {
     pass2_files: u64;
     pass2_machines: u64;
@@ -5050,6 +5053,13 @@ public data StreamPassStats {
     file_fail_pos: [u64; 256];
     file_fail_cnt: [u16; 256];
     file_pass_cnt: [u16; 256];
+    fail_log_count: u64;
+    fail_log_fidx: [u16; 512];
+    fail_log_stage: [u8; 512];
+    fail_log_err: [u8; 512];
+    fail_log_pos: [u64; 512];
+    fail_log_name_len: [u8; 512];
+    fail_log_name_buf: [u8; 16384];
 }
 
 data BatchRetryState {
@@ -5074,6 +5084,7 @@ public machine reset_stream_pass_stats(stats: @mutable StreamPassStats) terminat
     stats.fail_stage = STREAM_FAIL_NONE;
     stats.fail_err_kind = 0;
     stats.fail_pos = 0;
+    stats.fail_log_count = 0;
     stats.ok = true;
     clear_f(stats, 0);
     machine clear_f(stats: @mutable StreamPassStats, i: u64) terminates? {
@@ -5313,6 +5324,50 @@ reaches |fsauth|::FilesystemContentRead
                 _ -> {}
             };
         }
+    }
+
+    machine record_fail_log(stats: @mutable StreamPassStats, src: @[u8], ns: u64, nl: u64, fidx: u64, st: u8, ek: u8, pos: u64) terminates? {
+        let idx: u64 = stats.fail_log_count;
+        match idx < 512 {
+            true -> store_log(stats, src, ns, nl, idx, fidx, st, ek, pos),
+            _ -> {}
+        };
+        machine store_log(stats: @mutable StreamPassStats, src: @[u8], ns: u64, nl: u64, idx: u64, fidx: u64, st: u8, ek: u8, pos: u64)
+        requires idx < 512 terminates? {
+            stats.fail_log_fidx[idx] = (fidx & 65535) as u16;
+            stats.fail_log_stage[idx] = st;
+            stats.fail_log_err[idx] = ek;
+            stats.fail_log_pos[idx] = pos;
+            let clen: u64 = match nl > 32 { true -> 32, _ -> nl };
+            let valid: bool = clen > 0 && ns <= src.length && clen <= src.length - ns;
+            match valid {
+                true -> {
+                    stats.fail_log_name_len[idx] = clen as u8;
+                    copy_name(stats, src, ns, idx * 32, clen, 0);
+                },
+                _ -> {
+                    stats.fail_log_name_len[idx] = 0;
+                }
+            };
+            stats.fail_log_count = idx + 1;
+        }
+        machine copy_name(stats: @mutable StreamPassStats, src: @[u8], ns: u64, dst: u64, clen: u64, i: u64)
+        requires ns <= src.length, clen <= src.length - ns, clen <= 32, dst <= 16352 terminates? {
+            transition i < clen {
+                true -> step_cn(stats, src, ns, dst, clen, i),
+                _ -> {}
+            }
+        }
+        machine step_cn(stats: @mutable StreamPassStats, src: @[u8], ns: u64, dst: u64, clen: u64, i: u64)
+        requires ns <= src.length, clen <= src.length - ns, clen <= 32, dst <= 16352, i < clen terminates? {
+            stats.fail_log_name_buf[dst + i] = src[ns + i];
+            transition { _ -> copy_name(stats, src, ns, dst, clen, i + 1) }
+        }
+    }
+
+    machine fail_p2_named(stats: @mutable StreamPassStats, src: @[u8], ns: u64, nl: u64, fidx: u64, st: u8, ek: u8, pos: u64) -> bool terminates? {
+        record_fail_log(stats, src, ns, nl, fidx, st, ek, pos);
+        fail_p2(stats, fidx, st, ek, pos)
     }
 
     machine fail_p2(stats: @mutable StreamPassStats, fidx: u64, st: u8, ek: u8, pos: u64) -> bool terminates? {
@@ -5889,7 +5944,7 @@ reaches |fsauth|::FilesystemContentRead
             !ok_r && mode != STREAM_MODE_SCAN -> false,
             retry.pending_count > 0 && retry.round_passed > 0 && round < 4 -> run_retry_rounds(pool, src, sidx, fidx, pkg_id, fhash, lim, round + 1, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, retry, code_bytes, fix_kind, fix_pos, fix_target),
             retry.pending_count > 0 -> {
-                let fl: bool = flush_pending_check_fails(stats, fidx, lim, 1, retry, mode);
+                let fl: bool = flush_pending_check_fails(src, prog, stats, fidx, lim, 1, retry, mode);
                 fl && ok_r
             },
             _ -> ok_r
@@ -5897,6 +5952,8 @@ reaches |fsauth|::FilesystemContentRead
     }
 
     machine flush_pending_check_fails(
+        src: @[u8],
+        prog: @|arena|::ProgramArena,
         stats: @mutable StreamPassStats,
         fidx: u64,
         lim: u64,
@@ -5906,10 +5963,12 @@ reaches |fsauth|::FilesystemContentRead
     ) -> bool
     requires fidx < MAX_LOADED_FILES terminates? {
         transition did <= lim && did < 512 {
-            true -> step_fp(stats, fidx, lim, did, retry, mode),
+            true -> step_fp(src, prog, stats, fidx, lim, did, retry, mode),
             _ -> (mode == STREAM_MODE_SCAN)
         }
         machine step_fp(
+            src: @[u8],
+            prog: @|arena|::ProgramArena,
             stats: @mutable StreamPassStats,
             fidx: u64,
             lim: u64,
@@ -5918,11 +5977,12 @@ reaches |fsauth|::FilesystemContentRead
             mode: u8
         ) -> bool
         requires fidx < MAX_LOADED_FILES, did < 512 terminates? {
+            let d: |arena|::Decl = prog.decls[did];
             let _f: bool = match retry.pending[did] != 0 {
-                true -> fail_p2(stats, fidx, STREAM_FAIL_CHECK, retry.err_kind[did], retry.err_pos[did]),
+                true -> fail_p2_named(stats, src, d.name_start, d.name_len, fidx, STREAM_FAIL_CHECK, retry.err_kind[did], retry.err_pos[did]),
                 _ -> true
             };
-            transition { _ -> flush_pending_check_fails(stats, fidx, lim, did + 1, retry, mode) }
+            transition { _ -> flush_pending_check_fails(src, prog, stats, fidx, lim, did + 1, retry, mode) }
         }
     }
 
@@ -6054,7 +6114,8 @@ reaches |fsauth|::FilesystemContentRead
                     },
                     _ -> {}
                 };
-                fail_p2(stats, fidx, STREAM_FAIL_LOWER, ir.err_kind, ir.err_pos)
+                let ld: |arena|::Decl = prog.decls[did];
+                fail_p2_named(stats, src, ld.name_start, ld.name_len, fidx, STREAM_FAIL_LOWER, ir.err_kind, ir.err_pos)
             },
             _ -> {
                 match round == 0 && stats.pass2_machines < 1000000000 {
@@ -6189,7 +6250,10 @@ reaches |fsauth|::FilesystemContentRead
                 };
                 true
             },
-            _ -> fail_p2(stats, fidx, STREAM_FAIL_EMIT, 6, prog.decls[did].name_start)
+            _ -> {
+                let ed: |arena|::Decl = prog.decls[did];
+                fail_p2_named(stats, src, ed.name_start, ed.name_len, fidx, STREAM_FAIL_EMIT, 6, ed.name_start)
+            }
         }
     }
 }

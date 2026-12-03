@@ -7,6 +7,19 @@ impl<'t> Program<'t> {
         runtime_entry: Option<MachineId>,
     ) -> Checked<crate::components::Components> {
         self.settle_callback_termination_signatures(bodies)?;
+        let typed = self.typed;
+        let symbols = &self.symbols;
+        let describe = |machine: MachineId| {
+            let symbol = symbols
+                .get(machine)
+                .copied()
+                .filter(|symbol| symbol.is_valid())?;
+            let at = typed.symbols.symbol_source_span(symbol).map_or(
+                crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                crate::SourceOrigin::of,
+            );
+            Some((typed.symbols.display_path(symbol, "::"), at))
+        };
         crate::prepare_call_components(
             bodies,
             &mut self.signatures,
@@ -16,6 +29,7 @@ impl<'t> Program<'t> {
                 .map(|(machine, row)| (machine, row.context.const_scope.as_slice())),
             self.publication,
             runtime_entry,
+            &describe,
         )
     }
 

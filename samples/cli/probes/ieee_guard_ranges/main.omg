@@ -99,7 +99,7 @@ machine narrow(value: f32) -> f32 {
 machine verify(valid: bool) crashes? Trap {
     transition valid { true -> done(), _ -> failed() }
     machine done() {}
-    machine failed() { crash Trap; }
+    machine failed() crashes Trap { crash Trap; }
 }
 machine main() crashes? Trap {
     let zero: f64 = 0.0;

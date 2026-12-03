@@ -163,6 +163,7 @@ impl TerminalExecution<'_> {
         }
         self.require_guest_storage_mutation(&cell.parent)?;
         self.invalidate_stored_provenance(&cell.parent);
+        self.materialize_zeroed_overlay(&cell)?;
         self.structural_scalar_fields.insert(cell, source)?;
         Ok(OperationFlow::Advance)
     }

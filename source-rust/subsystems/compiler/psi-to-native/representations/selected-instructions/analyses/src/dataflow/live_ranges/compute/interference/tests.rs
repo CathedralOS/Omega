@@ -102,3 +102,62 @@ fn sweep_matches_every_row_pair() {
     );
     assert!(interference(&[]).is_empty());
 }
+
+#[test]
+fn bitset_domains_match_every_row_pair() {
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    let mut next = |bound: u32| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % u64::from(bound)) as u32
+    };
+    let domains = (0..5u32)
+        .map(|b| BlockPointDomain {
+            block: SelectedBlockId(b),
+            source_block: semantic_vocabulary::BlockId::new(u64::from(b) + 1).unwrap(),
+            start: LiveRangePoint(b * 40),
+            end: LiveRangePoint((b + 1) * 40),
+        })
+        .collect::<Vec<_>>();
+    for _ in 0..40 {
+        let num_rows = 70 + next(30);
+        let rows = (0..num_rows)
+            .map(|row| {
+                let mut fragments = Vec::new();
+                for d in &domains {
+                    let kind = next(4);
+                    if kind == 0 {
+                        fragments.push(LiveRangeFragment {
+                            block: d.block,
+                            start: d.start,
+                            end: d.end,
+                        });
+                    } else if kind == 1 {
+                        let off = next(30);
+                        let len = next(15);
+                        fragments.push(LiveRangeFragment {
+                            block: d.block,
+                            start: LiveRangePoint(d.start.0 + off),
+                            end: LiveRangePoint((d.start.0 + off + len).min(d.end.0)),
+                        });
+                    }
+                }
+                range(row * 3 + 1, fragments)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            interference_with_domains(&rows, &domains)
+                .iter()
+                .collect::<Vec<_>>(),
+            expected(&rows)
+        );
+        let reversed = rows.into_iter().rev().collect::<Vec<_>>();
+        assert_eq!(
+            interference_with_domains(&reversed, &domains)
+                .iter()
+                .collect::<Vec<_>>(),
+            expected(&reversed)
+        );
+    }
+}

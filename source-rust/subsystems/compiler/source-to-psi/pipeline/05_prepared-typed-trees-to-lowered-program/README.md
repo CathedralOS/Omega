@@ -597,6 +597,15 @@ provider's scope. The existing terminal permission rows describe grants to
 service requirements. Direct instruction effects need their own review
 evidence. See [package review](../../../../../../wiki/spec/packages/review.md#distinct-evidence-roles).
 
+A public trait requirement keeps its review metadata (`review_requirements`)
+whether or not it has a default body: the default is checked against the same
+contract, and the record states only that it exists. A boundary requirement's
+default is still refused. A result whose lifetime frontier depends on the
+template, such as `forward(value: Value) -> Value`, is unresolved. Returned
+borrows can name only place parameters, so a requirement with none records no
+returned borrow for every instantiation; one with a place parameter is refused.
+Each closed use still forms its own frontier.
+
 The base subset is machines with one state and a complete body whose
 formals, locals and result are builtin integers (`i8` to `u64`) or `bool`.
 Such a body may use:
@@ -829,7 +838,13 @@ are all of these kinds is read in two forms.
   type share it, so the form is checked for every length, and each closed
   use evaluates the expression at its actual arguments. The signature reader
   forms the expression over its const binders first, which answers its
-  operators. A generic form is never sealed, encoded or run.
+  operators. A generic form is never sealed, encoded or run. The
+  implementation's conformance witness reads the requirement at the same
+  supplied type with the same extra inputs (`read_callable_signature`), so
+  it forwards them positionally. A default member copied into the
+  implementation (`Selected::forward`) has its own copy of the requirement's
+  binder; the requirement already reads that binder by name, so it is not a
+  second input.
 
 **A requirement with value parameters** (`trait Bounded { machine
 value<const Units: u64>(input: u64) -> u64 requires input <= Units ...; }`)

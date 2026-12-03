@@ -531,3 +531,54 @@ machine main() {{
         "private borrow-carrying record in public boundary requirement must not pass review"
     );
 }
+
+#[test]
+fn public_trait_review_keeps_default_and_template_result_requirements() {
+    let temp = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "review-default-requirement",
+        false,
+    )
+    .unwrap();
+    let root = temp.path();
+    std::fs::write(
+        root.join("build.omg"),
+        r#"machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: "defaults" }; }"#,
+    )
+    .unwrap();
+    // `Forward::forward` has a default body; `Read::read` returns its trait's
+    // type parameter, so its lifetime frontier is template-dependent. Neither
+    // has a place parameter for a returned borrow to name.
+    std::fs::write(
+        root.join("main.omg"),
+        r#"
+public trait Forward<Value> {
+    machine forward(value: Value) -> Value { value }
+}
+public trait Read<Value> {
+    machine read(value: Value) -> Value;
+}
+public Selected satisfies Forward<u64> {}
+public Reader satisfies Read<u32> { machine read(value: u32) -> u32 { value } }
+"#,
+    )
+    .unwrap();
+    let target = TargetProfile::LinuxX64;
+    let review = reviewed_policy(&root.join("build.omg"), target);
+    let bytes = review.policy.canonical_bytes().unwrap();
+    let saved = PackagePolicyBaseline::recover_canonical(&bytes, Default::default()).unwrap();
+    let requirement = |path: &str| {
+        saved
+            .public_api
+            .traits
+            .iter()
+            .flat_map(|row| &row.requirements)
+            .find(|row| row.identity.path == format!("main.omg::{path}"))
+            .unwrap()
+    };
+    let forward = requirement("Forward::forward");
+    assert!(forward.has_default_realization);
+    assert!(forward.returned_borrow_origins.is_empty());
+    let read = requirement("Read::read");
+    assert!(!read.has_default_realization);
+    assert!(read.returned_borrow_origins.is_empty());
+}

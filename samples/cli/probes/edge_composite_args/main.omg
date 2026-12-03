@@ -38,12 +38,12 @@ data Main {
 }
 
 machine exercise(main: @mutable Main) {
-    main.pair = Pair { a: 10, b: 20 };
+    main.pair = Pair { a: 10 as + |numeric_policy|::Wrapping, b: 20 as + |numeric_policy|::Wrapping };
     main.made = (0i32) as + |numeric_policy|::Wrapping;
     main.hits = (0i32) as + |numeric_policy|::Wrapping;
     transition main.pair.a == 10 {
         true -> take_field(main.pair, main),
-        _ -> take_call(make(@mutable main.made, 5), 6, main)
+        _ -> take_call(make(@mutable main.made, 5 as + |numeric_policy|::Wrapping), 6 as + |numeric_policy|::Wrapping, main)
     }
 
     machine take_field(pair: Pair, main: @mutable Main) {
@@ -53,7 +53,7 @@ machine exercise(main: @mutable Main) {
         }
     }
     machine owned(main: @mutable Main) {
-        transition { _ -> take_owned(settle(3), main) }
+        transition { _ -> take_owned(settle(3 as + |numeric_policy|::Wrapping), main) }
     }
     machine take_owned(o: Owned, main: @mutable Main) {
         transition o.value == 3 {

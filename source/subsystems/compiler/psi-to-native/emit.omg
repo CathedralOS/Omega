@@ -56,20 +56,40 @@ public const FIXUP_CALL: u8 = 2;  // Inter-machine call to DeclId.
 public const FIXUP_IAT_EXIT_PROCESS: u8 = 3; // Win64 PE64 IAT ExitProcess call rel32.
 public const FIXUP_DLL_IMPORT: u8 = 4; // Win64 multi-DLL PeLinkSpec import call rel32 (`E8 <rel32>` -> thunk).
 
-// Canonical Win32 DllImport IDs (covering `source/library/system/` kernel32.dll + ucrtbase.dll bindings).
-public const WIN32_IMP_EXIT_PROCESS: u32    = 0;  // KERNEL32.dll!ExitProcess
-public const WIN32_IMP_GET_STD_HANDLE: u32  = 1;  // KERNEL32.dll!GetStdHandle
-public const WIN32_IMP_CREATE_FILE_W: u32   = 2;  // KERNEL32.dll!CreateFileW
-public const WIN32_IMP_READ_FILE: u32       = 3;  // KERNEL32.dll!ReadFile
-public const WIN32_IMP_WRITE_FILE: u32      = 4;  // KERNEL32.dll!WriteFile
-public const WIN32_IMP_CLOSE_HANDLE: u32    = 5;  // KERNEL32.dll!CloseHandle
-public const WIN32_IMP_GET_CMDLINE_A: u32   = 6;  // KERNEL32.dll!GetCommandLineA
-public const WIN32_IMP_LSTRCPYN_A: u32      = 7;  // KERNEL32.dll!lstrcpynA
-public const WIN32_IMP_VIRTUAL_ALLOC: u32   = 8;  // KERNEL32.dll!VirtualAlloc
-public const WIN32_IMP_UCRT_WRITE: u32      = 9;  // ucrtbase.dll!_write
-public const WIN32_IMP_UCRT_SETMODE: u32    = 10; // ucrtbase.dll!_setmode
-public const WIN32_IMP_CREATE_FILE_A: u32   = 11; // KERNEL32.dll!CreateFileA
-public const WIN32_IMP_COUNT: u64           = 12;
+// Canonical Win32 DllImport IDs (covering `source/library/system/` kernel32.dll, ucrtbase.dll,
+// api-ms-win-core-synch-l1-2-0.dll, msvcrt.dll, and ntdll.dll bindings; matches `pe64.omg` slots 0..30).
+public const WIN32_IMP_EXIT_PROCESS: u32               = 0;  // KERNEL32.dll!ExitProcess
+public const WIN32_IMP_GET_STD_HANDLE: u32             = 1;  // KERNEL32.dll!GetStdHandle
+public const WIN32_IMP_CREATE_FILE_W: u32              = 2;  // KERNEL32.dll!CreateFileW
+public const WIN32_IMP_READ_FILE: u32                  = 3;  // KERNEL32.dll!ReadFile
+public const WIN32_IMP_WRITE_FILE: u32                 = 4;  // KERNEL32.dll!WriteFile
+public const WIN32_IMP_CLOSE_HANDLE: u32               = 5;  // KERNEL32.dll!CloseHandle
+public const WIN32_IMP_GET_CMDLINE_A: u32              = 6;  // KERNEL32.dll!GetCommandLineA
+public const WIN32_IMP_LSTRCPYN_A: u32                 = 7;  // KERNEL32.dll!lstrcpynA
+public const WIN32_IMP_VIRTUAL_ALLOC: u32              = 8;  // KERNEL32.dll!VirtualAlloc
+public const WIN32_IMP_UCRT_WRITE: u32                 = 9;  // ucrtbase.dll!_write
+public const WIN32_IMP_UCRT_SETMODE: u32               = 10; // ucrtbase.dll!_setmode
+public const WIN32_IMP_CREATE_FILE_A: u32              = 11; // KERNEL32.dll!CreateFileA
+public const WIN32_IMP_CREATE_THREAD: u32              = 12; // KERNEL32.dll!CreateThread
+public const WIN32_IMP_WAIT_FOR_SINGLE_OBJ: u32        = 13; // KERNEL32.dll!WaitForSingleObject
+public const WIN32_IMP_GET_SYSTEM_INFO: u32            = 14; // KERNEL32.dll!GetSystemInfo
+public const WIN32_IMP_WAIT_ON_ADDRESS: u32            = 15; // api-ms-win-core-synch-l1-2-0.dll!WaitOnAddress
+public const WIN32_IMP_WAKE_BY_ADDR_SINGLE: u32        = 16; // api-ms-win-core-synch-l1-2-0.dll!WakeByAddressSingle
+public const WIN32_IMP_WAKE_BY_ADDR_ALL: u32           = 17; // api-ms-win-core-synch-l1-2-0.dll!WakeByAddressAll
+public const WIN32_IMP_GET_CURRENT_PROCESS: u32        = 18; // KERNEL32.dll!GetCurrentProcess
+public const WIN32_IMP_DUPLICATE_HANDLE: u32           = 19; // KERNEL32.dll!DuplicateHandle
+public const WIN32_IMP_GET_LAST_ERROR: u32             = 20; // KERNEL32.dll!GetLastError
+public const WIN32_IMP_SET_LAST_ERROR: u32             = 21; // KERNEL32.dll!SetLastError
+public const WIN32_IMP_GET_FILE_SIZE_EX: u32           = 22; // KERNEL32.dll!GetFileSizeEx
+public const WIN32_IMP_GET_CMDLINE_W: u32              = 23; // KERNEL32.dll!GetCommandLineW
+public const WIN32_IMP_VIRTUAL_FREE: u32               = 24; // KERNEL32.dll!VirtualFree
+public const WIN32_IMP_GET_LOGICAL_PROC_INFO_EX: u32   = 25; // KERNEL32.dll!GetLogicalProcessorInformationEx
+public const WIN32_IMP_MSVCRT_WRITE: u32               = 26; // msvcrt.dll!_write
+public const WIN32_IMP_MSVCRT_READ: u32                = 27; // msvcrt.dll!_read
+public const WIN32_IMP_MSVCRT_SETMODE: u32             = 28; // msvcrt.dll!_setmode
+public const WIN32_IMP_NT_QUERY_INFO_FILE: u32         = 29; // ntdll.dll!NtQueryInformationFile
+public const WIN32_IMP_RTL_NTSTATUS_TO_DOS_ERR: u32    = 30; // ntdll.dll!RtlNtStatusToDosError
+public const WIN32_IMP_COUNT: u64                      = 31;
 
 public data Fixup [copy] {
     kind: u8;       // FIXUP_BLOCK, FIXUP_CALL, FIXUP_IAT_EXIT_PROCESS, or FIXUP_DLL_IMPORT.

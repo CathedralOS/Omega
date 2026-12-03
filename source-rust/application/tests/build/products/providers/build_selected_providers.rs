@@ -152,6 +152,55 @@ fn assert_normal_return(invocation: Invocation, (status, report): (ExitStatus, S
 }
 
 #[test]
+fn a_selected_generic_member_inherits_its_requirement_at_each_type() {
+    let Some(host) = target::TargetProfile::host_if_supported() else {
+        return;
+    };
+    let program = r#"
+public boundary trait Family {
+    machine choose<Value>(first: Value, wanted: u32) -> u32 ensures result == wanted reaches none;
+}
+machine provide<Item>(first: Item, wanted: u32) -> u32 satisfies Family::choose { wanted }
+public Both satisfies Family { Family::choose = provide; }
+machine entry() crashes? Trap {
+    transition Family::choose(1u8, 17u32) == 17u32 && Family::choose(true, 43u32) == 43u32 {
+        true -> done(), false -> bad()
+    }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"#;
+    let target = host.target_name();
+    let build = format!(
+        r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {{
+    builder.product = BuildProduct::Application {{ name: "generic_member" }};
+    Build::select_provider::<|app|::Family, |app|::Both>(builder, {target});
+    Build::bind(builder, {target}::ProgramEntry, |app|::entry);
+}}"#
+    );
+    for invocation in [Invocation::Interpret, Invocation::BuildAndRun] {
+        assert_normal_return(
+            invocation,
+            run_fixture(invocation, "generic_member", program, &build),
+        );
+    }
+    let wrong = program.replace("{ wanted }", "{ 99u32 }");
+    let (status, report) = run_fixture(
+        Invocation::Interpret,
+        "wrong_generic_member",
+        &wrong,
+        &build,
+    );
+    assert!(
+        !status.success()
+            && report.contains("cannot prove ensures contract")
+            && report.contains("wanted"),
+        "{report}"
+    );
+}
+
+#[test]
 fn a_selected_boundary_index_family_runs_both_overloads() {
     let Some(host) = target::TargetProfile::host_if_supported() else {
         return;

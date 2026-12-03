@@ -264,12 +264,11 @@ machine OmegaScalarCompiler::run_build_operation(@mutable self, source: @[u8], h
     }
     machine provider_id(target: i32, is_console: i32, implementation: i32) {
         transition implementation >= 0 {
-            true -> supplies(target, is_console, implementation, self.parser.implementations[implementation].trait_name)
+            true -> supplies(target, is_console, implementation, self.implementation_service(source, self.parser.implementations[implementation]))
             _ -> return 0
         }
     }
-    machine supplies(target: i32, is_console: i32, implementation: i32, name: OmegaRelativeSpan) {
-        let resolved: i32 = self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Service);
+    machine supplies(target: i32, is_console: i32, implementation: i32, resolved: i32) {
         transition ((is_console == 0) && (resolved == self.exit_service)) ||
             ((is_console == 1) && (resolved == self.console_service)) {
             true -> checked(target, is_console, implementation)

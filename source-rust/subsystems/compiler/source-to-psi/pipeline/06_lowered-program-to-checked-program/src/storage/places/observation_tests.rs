@@ -362,13 +362,15 @@ fn check_partial_array_storage(source: &str) {
                 .filter_map(|(id, write)| {
                     (write.block == row.block
                         && write.position <= at
-                        && overlap(&watched, &write.backing))
+                        && overlap(&Default::default(), &watched, &write.backing))
                     .then_some(id)
                 })
                 .collect();
             let mut actual: Vec<_> = storage
                 .reaching_writes_rev(row.block, at, &watched)
-                .filter_map(|(id, write)| overlap(&watched, &write.backing).then_some(id))
+                .filter_map(|(id, write)| {
+                    overlap(&Default::default(), &watched, &write.backing).then_some(id)
+                })
                 .collect();
             actual.reverse();
             assert_eq!(actual, expected);
@@ -613,7 +615,7 @@ fn a_recaptured_index_cannot_identify_a_previous_iterations_cell() {
                         "a new iteration selected another cell"
                     );
                     assert!(
-                        overlap(&old, fresh),
+                        overlap(&Default::default(), &old, fresh),
                         "both captures can still reach the array"
                     );
                     let crossed = vec![false; graph.block_count()];

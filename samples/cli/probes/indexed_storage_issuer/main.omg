@@ -38,5 +38,5 @@ machine main() crashes? Trap {
         transition observed == 73 && other == 19 && third == 31 { true -> done(), _ -> wrong() }
     }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }

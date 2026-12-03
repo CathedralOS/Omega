@@ -14,6 +14,16 @@ caller = ("use part1.omg;data Result=|part1|::Byte;"
           "machine main()->Result{match Answer==42 {true->42,_->7}}")
 provider = "use main.omg;data Byte=u8;const Base:u32=|main|::Seed+2;const Extra:u32=5;"
 
+def mixed_units():
+    first = ("use part8.omg; data Result=|part8|::Byte; "
+             "machine main()->Result { |part8|::answer() } public const Seed:u32=41;")
+    last = ("use main.omg; public data Byte=u8; "
+            "public machine answer()->Byte {match |main|::Seed==41 {true->42,_->1}}")
+    middle = tuple(f"machine helper{i}()->u8{{{i}}}" for i in range(1, 8))
+    return (first + constants(0), *middle, last + constants(250))
+
+
 if __name__ == "__main__":
-    run_cases(__doc__, [("cross-file", (caller + constants(0), provider + constants(250)), 42)],
+    run_cases(__doc__, [("cross-file", (caller + constants(0), provider + constants(250)), 42),
+                        ("later-file", mixed_units(), 42)],
               [("cross-file-cycle", (caller, provider.replace("|main|::Seed", "|main|::Answer")), 1)])

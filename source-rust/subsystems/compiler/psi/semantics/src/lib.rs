@@ -133,7 +133,6 @@ pub use references::reference_storage_geometry::{
     authored_field_storage_extent, layout_is_symbolic, reference_scalar_storage,
     reference_storage_layout, reference_storage_projection, reference_storage_region,
     reference_storage_size, scalar_field_storage_geometry, schema_field_layout_source,
-    validate_storage_destination_intervals,
 };
 pub use references::{DeclaredReferenceResult, selected_reference_result};
 pub use references::{

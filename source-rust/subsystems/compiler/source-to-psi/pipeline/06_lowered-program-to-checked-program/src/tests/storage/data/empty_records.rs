@@ -17,7 +17,7 @@ fn token() -> ValueType {
 fn tokens(copyable: bool) -> IdTable<StructuralTypeId, RecordType> {
     let mut records = IdTable::default();
     records.push(RecordType {
-        authored_layout: false,
+        authored_layout: None,
         has_erased_lifetimes: false,
         erased: Vec::new(),
         multiplicity: if copyable {
@@ -31,7 +31,7 @@ fn tokens(copyable: bool) -> IdTable<StructuralTypeId, RecordType> {
         requires: Vec::new(),
     });
     records.push(RecordType {
-        authored_layout: false,
+        authored_layout: None,
         has_erased_lifetimes: false,
         erased: Vec::new(),
         multiplicity: if copyable {

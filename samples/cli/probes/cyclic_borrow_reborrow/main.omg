@@ -6,15 +6,15 @@ machine bump(sink: @mutable Sink) {
     sink.value = sink.value + 1 as u64 + |numeric_policy|::Wrapping;
 }
 data Driver { ticks: u64 in |numeric_policy|::Wrapping; }
-machine drive(driver: @mutable Driver, sink: @mutable Sink, more: bool) {
+machine drive(driver: @mutable Driver, sink: @mutable Sink, more: bool) terminates? {
     transition { _ -> go(driver, sink, more) }
-    machine go(driver: @mutable Driver, sink: @mutable Sink, more: bool) {
+    machine go(driver: @mutable Driver, sink: @mutable Sink, more: bool) terminates? {
         transition more {
             true -> step(driver, sink),
             false -> done(driver)
         }
     }
-    machine step(driver: @mutable Driver, sink: @mutable Sink) {
+    machine step(driver: @mutable Driver, sink: @mutable Sink) terminates? {
         bump(sink);
         driver.ticks = driver.ticks + 1 as u64 + |numeric_policy|::Wrapping;
         transition driver.ticks > 4 {
@@ -25,14 +25,14 @@ machine drive(driver: @mutable Driver, sink: @mutable Sink, more: bool) {
     machine done(driver: @mutable Driver) { }
 }
 data Main { driver: Driver; sink: Sink; }
-machine exercise(main: @mutable Main) {
-    main.driver = Driver { ticks: 0 };
-    main.sink = Sink { value: 0 };
+machine exercise(main: @mutable Main) terminates? {
+    main.driver = Driver { ticks: 0 as + |numeric_policy|::Wrapping };
+    main.sink = Sink { value: 0 as + |numeric_policy|::Wrapping };
     drive(@mutable main.driver, @mutable main.sink, true);
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() {
+machine entry_start() terminates? {
     let mutable entry_storage: Main;
     exercise(@mutable entry_storage);
 }

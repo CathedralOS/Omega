@@ -38,6 +38,7 @@ pub(crate) fn validate_type_shape(
         declaration,
         attachment_storage,
         true,
+        None,
     )
 }
 
@@ -66,6 +67,7 @@ pub(crate) fn validate_catalog_type_shape(
     declaration: &StructuralTypeDeclaration,
     attachment_storage: &[StructuralTypeId],
     little_endian: bool,
+    selected: Option<&terminal_psi::TargetLayoutRealization>,
 ) -> Result<(), CodecError> {
     if matches!(
         declaration.shape,
@@ -189,21 +191,35 @@ pub(crate) fn validate_catalog_type_shape(
                             );
                         }
                         let extent = extent!(module => field => field_storage => record.byte_size)?;
-                        if let AuthoredFieldStorage::Fragmented(recipe) = field_storage {
-                            for fragment in recipe.fragments() {
-                                destinations.extend(
-                                    fragment.destination_intervals(little_endian).ok_or(
-                                        CodecError::MalformedStructuralFoundation(
-                                            "fragment destination exceeds its transfer container",
-                                        ),
-                                    )?,
-                                );
-                            }
-                        } else if let Some((offset, extent)) = extent
-                            && extent != 0
+                        let input = selected.and_then(|row| {
+                            row.schema_argument
+                                .fields
+                                .iter()
+                                .find(|input| input.record_field == field.id)
+                        });
+                        let group = selected.and_then(|row| row.overlay_group(field.id));
+                        let size = extent
+                            .map(|(_, size)| size)
+                            .or_else(|| input.map(|input| input.byte_size));
+                        if size.is_some()
+                            || matches!(field_storage, AuthoredFieldStorage::Fragmented(_))
                         {
-                            let start = u128::from(offset) * 8;
-                            destinations.push((start, start + u128::from(extent) * 8));
+                            let bits = field_storage
+                                .occupied_bits(size.unwrap_or(0), little_endian)
+                                .map_err(CodecError::MalformedStructuralFoundation)?;
+                            for (start, end) in bits {
+                                if end > u128::from(record.byte_size) * 8 {
+                                    return malformed(
+                                        "authored field extent exceeds its record storage",
+                                    );
+                                }
+                                destinations.push(layout_plans::overlay::FieldBits {
+                                    start,
+                                    end,
+                                    field: field.id,
+                                    group,
+                                });
+                            }
                         }
                     }
                     _ => {}
@@ -216,7 +232,9 @@ pub(crate) fn validate_catalog_type_shape(
                     "erased structural field must use its opaque semantic type identity",
                 )?;
             }
-            validate_authored_destination_intervals(destinations)?;
+            if layout_plans::overlay::conflicting_fields(&mut destinations).is_some() {
+                return malformed("authored field destination bits overlap");
+            }
         }
         StructuralTypeShape::FixedArray { element, .. } => {
             if !has_structural_type(module, *element) {
@@ -335,13 +353,6 @@ fn validate_authored_field_extent(
         |child| terminal_semantics::reference_storage_layout(module.structural_types.iter(), child),
     )
     .map_err(CodecError::MalformedStructuralFoundation)
-}
-
-fn validate_authored_destination_intervals(
-    destinations: Vec<(u128, u128)>,
-) -> Result<(), CodecError> {
-    terminal_semantics::validate_storage_destination_intervals(destinations)
-        .map_err(CodecError::MalformedStructuralFoundation)
 }
 
 fn validate_field_storage_envelope(shape: &StructuralTypeShape) -> Result<(), CodecError> {
@@ -499,6 +510,7 @@ mod authored_storage_envelope_tests {
                     &received,
                     &[],
                     little,
+                    None,
                 );
                 if whole == low_byte {
                     assert!(

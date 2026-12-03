@@ -250,6 +250,7 @@ impl<'a> Storage<'a> {
                     })
                     .find(|(_, previous)| {
                         asked.observed_storage(budget.initialization).ended_by(
+                            self,
                             watched,
                             previous,
                             &budget.crossed_entries,
@@ -652,11 +653,14 @@ impl<'a> Storage<'a> {
                 let retired = self.log.iter().any(|row| {
                     row.block == from
                         && row.position > after
-                        && (Asked::Case(sum, excluded).ended_by(&tested.storage, row, crossed)
-                            || tested
-                                .pointers
-                                .iter()
-                                .any(|pointer| overlap(&row.backing, pointer)))
+                        && (Asked::Case(sum, excluded).ended_by(
+                            self,
+                            &tested.storage,
+                            row,
+                            crossed,
+                        ) || tested.pointers.iter().any(|pointer| {
+                            crate::places::overlap(&self.field_overlaps, &row.backing, pointer)
+                        }))
                 });
                 Ok((!retired).then_some(fact))
             }
@@ -716,7 +720,7 @@ impl<'a> Storage<'a> {
             }
             let actual = self.argument(argument, concerns)?;
             let actual = self.backing(references, &actual, block, position, concerns)?;
-            if !overlap(&watched, &actual) {
+            if !crate::places::overlap(&self.field_overlaps, &watched, &actual) {
                 continue;
             }
             // Replacing one element leaves its enclosing sequence's length

@@ -293,7 +293,7 @@ impl<'a> super::super::Storage<'a> {
             let mut relevant = false;
             for &identity in child.immediate_parents() {
                 let choice = self.loan_parent(identity, formed, by_obligation, concerns)?;
-                if !any && !choice.can_govern_same_use(target) {
+                if !any && !choice.can_govern_same_use(self, target) {
                     continue;
                 }
                 relevant = true;

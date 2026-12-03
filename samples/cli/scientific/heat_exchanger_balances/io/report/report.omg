@@ -7,7 +7,7 @@ use {system}/console.omg;
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 // Nonnegative values in millidegrees/milliwatts; maximum 2,000,000,000.
-machine number(value: f64) reaches |process_authority|::StandardOutput {
+machine number(value: f64) terminates? crashes? Trap reaches |process_authority|::StandardOutput {
     // Within the declared 1e-7 physical-unit computation tolerance of a
     // half-milli threshold, treat the computed value as a tie. This avoids
     // rounding exact ties downward because affine propagation lost a few ulps.
@@ -15,19 +15,19 @@ machine number(value: f64) reaches |process_authority|::StandardOutput {
     let rounded: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(value * 1000.0 + 0.5001);
     let integer: u32 = |numeric_conversion|::narrow_i32_to_u32_trapping(rounded as - |numeric_policy|::Saturating);
     transition { _ -> digit(integer, 1000000000, false) }
-    machine digit(value: u32, place: u32, started: bool) requires place >= 1 {
+    machine digit(value: u32, place: u32, started: bool) requires place >= 1 terminates? crashes? Trap {
         let character: u32 = value / place;
         transition character != 0 || started || place == 1 {
             true -> write(value, place, character),
             false -> advance(value, place, false)
         }
     }
-    machine write(value: u32, place: u32, character: u32) requires place >= 1 {
+    machine write(value: u32, place: u32, character: u32) requires place >= 1 terminates? crashes? Trap {
         let character_code: u32 in |numeric_policy|::Saturating = (character as + |numeric_policy|::Saturating) + 48;
         |console|::Console::write_byte(|numeric_conversion|::narrow_u32_to_i32_trapping(character_code as - |numeric_policy|::Saturating));
         transition { _ -> advance(value, place, true) }
     }
-    machine advance(value: u32, place: u32, started: bool) requires place >= 1 {
+    machine advance(value: u32, place: u32, started: bool) requires place >= 1 terminates? crashes? Trap {
         transition place >= 10 {
             true -> digit(value % place, place / 10, started),
             false -> done()
@@ -35,16 +35,16 @@ machine number(value: f64) reaches |process_authority|::StandardOutput {
     }
     machine done() { }
 }
-public machine emit(input: @|input|::Input, solution: @|stages|::Solution) reaches |process_authority|::StandardOutput invokes |console|::Console crashes? Trap {
+public machine emit(input: @|input|::Input, solution: @|stages|::Solution) reaches |process_authority|::StandardOutput invokes |console|::Console terminates? crashes? Trap {
     |console|::Console::write_line("heat_exchanger_balances midpoint counterflow; temperature=mdegC heat=mW");
     transition { _ -> node(input, solution, 0) }
-    machine node(input: @|input|::Input, solution: @|stages|::Solution, position: u32) {
+    machine node(input: @|input|::Input, solution: @|stages|::Solution, position: u32) terminates? crashes? Trap {
         transition position <= input.stages && position < 9 {
             true -> row(input, solution, position),
             false -> total(solution)
         }
     }
-    machine row(input: @|input|::Input, solution: @|stages|::Solution, position: u32) requires position < 9 {
+    machine row(input: @|input|::Input, solution: @|stages|::Solution, position: u32) requires position < 9 terminates? crashes? Trap {
         |console|::Console::write("node hot cold: ");
         number(solution.hot[position]);
         |console|::Console::write(" ");
@@ -55,13 +55,13 @@ public machine emit(input: @|input|::Input, solution: @|stages|::Solution) reach
             false -> total(solution)
         }
     }
-    machine heat(input: @|input|::Input, solution: @|stages|::Solution, position: u32) requires position < 8 {
+    machine heat(input: @|input|::Input, solution: @|stages|::Solution, position: u32) requires position < 8 terminates? crashes? Trap {
         |console|::Console::write("stage heat: ");
         number(solution.heat[position]);
         |console|::Console::write_line("");
         transition { _ -> node(input, solution, position + 1) }
     }
-    machine total(solution: @|stages|::Solution) {
+    machine total(solution: @|stages|::Solution) terminates? crashes? Trap {
         |console|::Console::write("total heat: ");
         number(solution.total);
         |console|::Console::write_line("");

@@ -161,7 +161,18 @@ impl<'t> Program<'t> {
                 typed, machine, edge,
             )
             .ok_or_else(|| unserved("declared edge lost its trait application"))?;
-        let header = if scope.keeps_declared_signatures(typed) {
+        // The trait application fixes enclosing binders. The selected call
+        // additionally fixes the generic parameters on the requirement itself.
+        let header = if let Some(method) =
+            self.provider_method_requirement(id, machine.symbol, requirement.symbol)?
+        {
+            if !typed.requirement_application_matches_contract_scope(method.symbol, &scope) {
+                return Err(unserved(
+                    "the selected method belongs to another trait application",
+                ));
+            }
+            method
+        } else if scope.keeps_declared_signatures(typed) {
             requirement
         } else {
             typed

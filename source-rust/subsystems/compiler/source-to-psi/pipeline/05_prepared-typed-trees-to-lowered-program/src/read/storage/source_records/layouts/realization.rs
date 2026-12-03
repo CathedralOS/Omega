@@ -75,7 +75,8 @@ pub(super) fn realization(
         .ok_or_else(|| unavailable(machine, "layout has no fixed complete extent"))?;
     let mut placements = Vec::new();
     let (arguments, tagged) = match &member.geometry.validated_layout {
-        crate::source_state::FixedStoragePlan::Record(record) => {
+        crate::source_state::FixedStoragePlan::Record(record)
+        | crate::source_state::FixedStoragePlan::Overlay { record, .. } => {
             if !coordinates.represented.cases().is_empty() || !schema.cases.is_empty() {
                 return Err(malformed(machine, "record policy lost its sum cases"));
             }
@@ -187,7 +188,24 @@ pub(super) fn realization(
         }
     };
     placements.sort_unstable_by_key(|placement| placement.field);
+    let mut overlay_members = Vec::new();
+    if let crate::source_state::FixedStoragePlan::Overlay { members, .. } =
+        &member.geometry.validated_layout
+    {
+        for &(key, group) in members {
+            let field = arguments
+                .iter()
+                .find(|field| field.key == key)
+                .ok_or_else(|| malformed(machine, "overlay field has no represented field"))?;
+            overlay_members.push(terminal_psi::TargetOverlayMember {
+                field: field.record_field,
+                group,
+            });
+        }
+        overlay_members.sort_unstable_by_key(|member| member.field);
+    }
     Ok(TargetLayoutRealization {
+        overlay_members,
         tagged,
         schema_argument: TargetLayoutSchemaArgument {
             abi_version: schema.abi_version,

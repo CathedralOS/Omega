@@ -1,3 +1,4 @@
+use main.omg as app;
 // This Build sets its subsystem, identifier, ELF interpreter, x86 deployment
 // features and optimization options.
 machine build(builder: @mutable BuildPlan) {
@@ -12,4 +13,10 @@ machine build(builder: @mutable BuildPlan) {
     Optimizations::enable(@mutable builder.optimizations, Optimization::CopyPropagation);
     Optimizations::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup);
     Optimizations::emit_report(@mutable builder.optimizations);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
 }

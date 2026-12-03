@@ -108,7 +108,7 @@ impl UnsealedRecoveryFacts {
                     Arc::clone(&self.range_functions[index]),
                 )
             } else {
-                let flow = liveness::compute::compute_function_flow(index, function)
+                let flow = liveness::compute::compute_function_flow_compact(index, function)
                     .map_err(RecoveryReanalysisError::Liveness)?;
                 let ranges =
                     live_ranges::compute::compute_function_from_flow(index, function, &flow, abi)

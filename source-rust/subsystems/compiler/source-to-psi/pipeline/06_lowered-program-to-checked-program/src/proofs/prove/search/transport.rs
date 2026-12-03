@@ -71,7 +71,7 @@ impl<'a> Prover<'a> {
         } else {
             Arc::new(
                 self.reflexive(target.clone())
-                    .or_else(|| self.closed_goal(target.clone()))
+                    .or_else(|| self.closed(target.clone()))
                     .or_else(|| {
                         (!closed_only)
                             .then(|| self.prove_direct_subgoal(&target).ok())
@@ -251,7 +251,7 @@ impl<'a> Prover<'a> {
             // decided. The kernel evaluates it.
             Arc::new(
                 self.reflexive(target.clone())
-                    .or_else(|| self.closed_goal(target.clone()))
+                    .or_else(|| self.closed(target.clone()))
                     .or_else(|| self.equivalent_integer_equality(&target))
                     .or_else(|| {
                         (!self.floor_only())
@@ -372,16 +372,6 @@ impl<'a> Prover<'a> {
         })
     }
 
-    pub(in crate::proofs::prove) fn closed_goal(
-        &self,
-        proposition: Proposition,
-    ) -> Option<ProofNode> {
-        if self.floor_only() && !is_floor_closed_integer_proposition(&proposition) {
-            return None;
-        }
-        self.closed(proposition)
-    }
-
     pub(in crate::proofs::prove) fn closed(&self, proposition: Proposition) -> Option<ProofNode> {
         if matches!(proposition, Proposition::IntegerIeeeFloatExact { .. }) {
             return proof_admission::check_integer_float_exact(self.context, &proposition)
@@ -444,83 +434,5 @@ impl<'a> Prover<'a> {
         )
         .ok()
         .map(|()| primitive(proposition, PrimitiveJudgment::ReflexiveEquality))
-    }
-}
-
-/// Under `--floor-only`, `ClosedIntegerRelation` may decide closed literal
-/// relations and order atoms (`literal`, `subject`, or `subject +/- literal`),
-/// but not open general linear combinations such as `(a + b) - b == a`
-/// (`wiki/spec/proofs/contracts.md#required-automatic-discharge`).
-fn is_floor_closed_integer_proposition(proposition: &Proposition) -> bool {
-    match proposition {
-        Proposition::Equal(left, right)
-        | Proposition::LessThan(left, right)
-        | Proposition::LessOrEqual(left, right) => {
-            is_floor_scalar_term(left) && is_floor_scalar_term(right)
-        }
-        Proposition::IntegerMathEqual(left, right)
-        | Proposition::IntegerMathLessThan(left, right)
-        | Proposition::IntegerMathLessOrEqual(left, right) => {
-            is_floor_math_term(left) && is_floor_math_term(right)
-        }
-        _ => true,
-    }
-}
-
-fn is_scalar_subject(term: &ScalarTerm) -> bool {
-    matches!(
-        term,
-        ScalarTerm::Value { .. }
-            | ScalarTerm::Application { .. }
-            | ScalarTerm::DeclarationApplication { .. }
-            | ScalarTerm::StructuralRead { .. }
-            | ScalarTerm::BooleanField { .. }
-            | ScalarTerm::IntegerField { .. }
-            | ScalarTerm::IeeeFloatField { .. }
-            | ScalarTerm::ViewExtent { .. }
-            | ScalarTerm::ByteSequencePredicate { .. }
-    )
-}
-
-fn is_math_subject(term: &IntegerMathTerm) -> bool {
-    match term {
-        IntegerMathTerm::MathValue { .. } => true,
-        IntegerMathTerm::Embed(scalar) => is_scalar_subject(scalar),
-        _ => false,
-    }
-}
-
-fn is_floor_scalar_term(term: &ScalarTerm) -> bool {
-    let mut values = Vec::new();
-    collect_term_values(term, &mut values);
-    if values.is_empty() || is_scalar_subject(term) {
-        return true;
-    }
-    match term {
-        ScalarTerm::ExactIntegerAdd { left, right, .. }
-        | ScalarTerm::ExactIntegerSubtract { left, right, .. } => {
-            let mut left_values = Vec::new();
-            let mut right_values = Vec::new();
-            collect_term_values(left, &mut left_values);
-            collect_term_values(right, &mut right_values);
-            (is_scalar_subject(left) && right_values.is_empty())
-                || (left_values.is_empty() && is_scalar_subject(right))
-        }
-        _ => false,
-    }
-}
-
-fn is_floor_math_term(term: &IntegerMathTerm) -> bool {
-    if closed_mathematical(term, &|_| false) {
-        return true;
-    }
-    match term {
-        IntegerMathTerm::MathValue { .. } => true,
-        IntegerMathTerm::Embed(scalar) => is_floor_scalar_term(scalar),
-        IntegerMathTerm::Add(left, right) | IntegerMathTerm::Subtract(left, right) => {
-            (is_math_subject(left) && closed_mathematical(right, &|_| false))
-                || (closed_mathematical(left, &|_| false) && is_math_subject(right))
-        }
-        _ => false,
     }
 }

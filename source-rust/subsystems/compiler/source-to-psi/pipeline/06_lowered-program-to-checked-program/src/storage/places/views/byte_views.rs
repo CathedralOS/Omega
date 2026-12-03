@@ -2,7 +2,7 @@
 //! Authenticate that storage when lending an array or reading a descriptor;
 //! check slice bounds against the descriptor measured immediately before use.
 
-use super::super::{Shape, Storage, overlap};
+use super::super::{Shape, Storage};
 use arena::IdTable;
 use semantic_vocabulary::{
     OperationId, PlaceId, Proposition, ScalarTerm, ScalarType, StructuralPlaceKind, ValueId,
@@ -894,10 +894,13 @@ impl<'a> Storage<'a> {
             if row.block != block || row.position <= from || row.position > until {
                 continue;
             }
-            if prefixes.iter().any(|prefix| overlap(&row.backing, prefix)) {
+            if prefixes
+                .iter()
+                .any(|prefix| crate::places::overlap(&self.field_overlaps, &row.backing, prefix))
+            {
                 return Ok(false);
             }
-            if overlap(&row.backing, &observed) {
+            if crate::places::overlap(&self.field_overlaps, &row.backing, &observed) {
                 let preserved = match &leaf {
                     Some(leaf) => self.call_preserves_extent(
                         references,

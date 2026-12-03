@@ -116,11 +116,12 @@ use views::Backing;
 
 pub(crate) use bindings::{AtCall, CallObservations, InputPlaces, clause_input};
 use bindings::{Held, Observed, extended, position_of};
+pub(crate) use lineage::overlap;
 use lineage::{
     CallWriteAccess, StorageEffect, asked_root, is_shared_view, is_stored_view,
     provider_value_scalar,
 };
-pub(crate) use lineage::{Lineage, StorageAddresses, StorageBoundaries, lineage, overlap};
+pub(crate) use lineage::{Lineage, StorageAddresses, StorageBoundaries, lineage};
 pub(crate) use loans::IndexRelation;
 #[cfg(test)]
 pub(crate) use loans::reference_graph;
@@ -426,6 +427,7 @@ pub(crate) struct Storage<'a> {
 /// All indices depend on instructions, places, write frames and layout.
 /// Scalar entry requirements and result guarantees can change between phases.
 pub(crate) struct StoragePlan {
+    field_overlaps: terminal_psi::OverlappingFields,
     boundaries: std::sync::Arc<StorageBoundaries>,
     log: Vec<Logged>,
     /// Captured write selectors whose SSA definitions identify one fixed cell.
@@ -623,7 +625,19 @@ impl<'a> Storage<'a> {
                 })? = required;
             }
         }
+        let field_overlaps = terminal_psi::OverlappingFields::from_applications(
+            &module.layouts.target_layout_applications,
+        )
+        .map_err(|reason| {
+            refusal(
+                RefusalReason::ForeignIdentity,
+                machine,
+                Construct::Machine,
+                reason,
+            )
+        })?;
         let plan = StoragePlan {
+            field_overlaps,
             boundaries,
             log: Vec::new(),
             fixed_write_indices: IdTable::default(),

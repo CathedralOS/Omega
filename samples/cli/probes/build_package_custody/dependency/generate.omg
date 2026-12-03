@@ -3,17 +3,20 @@ use {generator}/main.omg as seed;
 
 machine build(plan: @mutable BuildPlan) blocks? crashes? Trap {
     transition |seed|::generation_value() == 7 {
-        true -> publish(plan),
+        true -> blocks? publish(plan),
         false -> failed()
     }
 }
 
-machine failed() { crash Trap; }
+machine failed() crashes Trap { crash Trap; }
 
 // The receiver needs its Build entry, the generated declaration, and its authored seed.
-machine publish(plan: @mutable BuildPlan) crashes? Trap {
-    let expected: RequiredOutput = Build::require_artifact(plan, "generated.omg");
-    let generated: BuildPath = blocks? copy_file(plan, "template.txt", "generated.omg");
+machine publish(plan: @mutable BuildPlan) blocks? crashes? Trap {
+    // Output files go under `out/`: the read-only package already has `main.omg`
+    // and `finish.omg`, and staging refuses a path the package snapshot holds.
+    _ = blocks? |fs|::create_dir("out");
+    let expected: RequiredOutput = Build::require_artifact(plan, "out/generated.omg");
+    let generated: BuildPath = blocks? copy_file(plan, "template.txt", "out/generated.omg");
     let result: OutputCompletion = Build::complete_artifact(plan, expected, generated);
     transition result {
         OutputCompletion::Sealed { receipt } -> blocks? finish(plan),
@@ -22,21 +25,27 @@ machine publish(plan: @mutable BuildPlan) crashes? Trap {
 }
 
 machine finish(plan: @mutable BuildPlan) blocks? crashes? Trap {
-    _ = blocks? copy_file(plan, "main.omg", "main.omg");
-    _ = blocks? copy_file(plan, "finish.omg", "finish.omg");
-    let directory: BuildPath = Build::output_path(plan, "");
+    _ = blocks? copy_file(plan, "main.omg", "out/main.omg");
+    _ = blocks? copy_file(plan, "finish.omg", "out/finish.omg");
+    let directory: BuildPath = Build::output_path(plan, "out");
     plan.package_root = BuildPackageRoot::Directory { path: directory };
     plan.product = BuildProduct::InterpretedBuild { entry: "finish.omg" };
 }
 
 machine copy_file(plan: @mutable BuildPlan, from: @[u8], to: @[u8]) -> BuildPath blocks? crashes? Trap {
+    blocks? copy_bytes(from, to);
+    Build::output_path(plan, to)
+}
+
+// A call-shaped transition arm completes its machine, so the copy runs in its
+// own machine and `copy_file` names the output after it returns.
+machine copy_bytes(from: @[u8], to: @[u8]) blocks? crashes? Trap {
     let mutable buf: [u8; 4096];
     let read: |fs|::IoResult = blocks? |fs|::read_all(from, @mutable buf[..], 4096u64);
     transition read {
         |fs|::IoResult::Ok { count } -> blocks? write_copy(to, @buf, count),
         |fs|::IoResult::Error { kind } -> failed()
     }
-    Build::output_path(plan, to)
 
     machine failed() crashes Trap { crash Trap; }
     machine write_copy(destination_name: @[u8], buf: @[u8; 4096], count: u64) blocks? crashes? Trap {

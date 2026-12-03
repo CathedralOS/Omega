@@ -362,6 +362,7 @@ data OmegaStaticParameterOwner {
     case Trait;
     case Machine;
     case Domain;
+    case Data;
 }
 
 data OmegaStaticParameterKind {
@@ -397,22 +398,12 @@ data OmegaMemberRealization {
 
 data OmegaImplementationSyntax {
     name: OmegaRelativeSpan;
-    trait_name: OmegaRelativeSpan;
+    trait_type: i32;
     first_member: i32;
     member_count: i32;
     is_public: i32;
     start: i32;
     end: i32;
-}
-
-data OmegaLifetimeBinderSource {
-    case DataNames;
-    case StaticParameters;
-}
-
-data OmegaLifetimeListOwner {
-    case DataDeclaration;
-    case TypeApplication;
 }
 
 data OmegaBoundaryRequirementSyntax {
@@ -443,8 +434,10 @@ data OmegaDataMemberKind {
 }
 
 data OmegaTypeConsumer {
+    case ImplementationTrait;
     case AliasTarget;
     case Argument;
+    case ArrayElement;
     case DirectDataField;
     case CasePayloadField;
     case MachineParameter;
@@ -458,6 +451,7 @@ data OmegaTypeConsumer {
 
 data OmegaTypeReferenceKind {
     case Applied;
+    case AppliedValue;
     case Named;
     case SelfType;
     case Unit;
@@ -490,6 +484,7 @@ data OmegaTypeArrayKind {
 // NamedWithLifetimes adds the first member span and count in payload2/payload3;
 // these ordered arguments remain separate from runtime type arguments.
 // Applied uses payload0 for the constructor or preceding application and payload1 for one type argument.
+// AppliedValue uses the same constructor link, with an expression node in payload1.
 // Constrained uses payload0 for its base and payload1/payload2 for its domain.
 // FixedArray uses payload0 for its element and payload1/payload2 for its length.
 // Slice uses payload0 for its element.
@@ -539,8 +534,8 @@ data OmegaDataMemberSyntax {
 data OmegaTypeAliasSyntax {
     name: OmegaRelativeSpan;
     target: i32;
-    first_lifetime: i32;
-    lifetime_count: i32;
+    first_static_parameter: i32;
+    static_parameter_count: i32;
     is_public: i32;
     asserts_multiplicity: i32;
     multiplicity: OmegaDataMultiplicity;
@@ -550,7 +545,8 @@ data OmegaTypeAliasSyntax {
 
 data OmegaDataSyntax {
     name: OmegaRelativeSpan;
-    first_lifetime: i32;
+    first_static_parameter: i32;
+    static_parameter_count: i32;
     lifetime_count: i32;
     first_requirement: i32;
     requirement_count: i32;
@@ -658,10 +654,12 @@ data OmegaStatementKind {
     case MatchEnd;
     case JoinedResult;
     case Discard;
+    case Assembly;
 }
 
 // Call, Assignment, Transition, and LocalData select their dedicated row with
 // item_index. Expression and Discard select the shared expression arena directly.
+// Assembly selects an AssemblyInstruction in the expression arena.
 // A payload-free CrashTrap records the crash keyword coordinate there.
 data OmegaStatementSyntax {
     kind: OmegaStatementKind;
@@ -845,9 +843,9 @@ data OmegaExpressionKind {
     case Borrow;
     case Projection;
     case ArrayLiteral;
-    // The checked packed instruction names its input places and exact mnemonic span.
-    case PackedByteEquality;
-    case PackedByteMovemask;
+    // An Assembly statement selects this row. Its mnemonic span and ordered
+    // operands survive parsing. The selected contract determines access.
+    case AssemblyInstruction;
     case Match;
 }
 
@@ -925,6 +923,11 @@ data OmegaPathExpressionKind {
     case Name;
     case SelfValue;
     case Member;
+}
+
+data OmegaLiteralDestination {
+    case Expression;
+    case TypeArgument;
 }
 
 data OmegaExpressionConsumer {
@@ -1021,6 +1024,8 @@ data OmegaStructLiteralSyntax {
 // payload3 contain the complete bracket span.
 // Projection payload0 names the completed base; payload1/payload2 are the
 // member name span and payload3 bounds the postfix chain depth at 128.
+// AssemblyInstruction payload0/payload1 bound its mnemonic. payload2/payload3
+// select its contiguous operand expressions in source order, including outputs.
 // Remaining words are reserved for richer nodes.
 data OmegaExpressionSyntax {
     kind: OmegaExpressionKind;
@@ -1291,7 +1296,7 @@ data OmegaSuspendedExpressionSlot {
 
 // Parsing an argument temporarily gives the ordinary type parser a new consumer.
 // On return, the enclosing array, domain and reference wrap the entire application.
-data OmegaTypeApplicationFrame {
+data OmegaNestedTypeFrame {
     applied: i32;
     consumer: OmegaTypeConsumer;
     name_start: i32;
@@ -1315,8 +1320,8 @@ data OmegaTypeApplicationFrame {
 }
 
 data OmegaParser {
-    application_depth: i32;
-    application_frames: [OmegaTypeApplicationFrame; 128];
+    nested_type_depth: i32;
+    nested_type_frames: [OmegaNestedTypeFrame; 128];
     applied_type: i32;
     selector_alias: OmegaRelativeSpan;
     selector_member: OmegaRelativeSpan;
@@ -1468,12 +1473,11 @@ data OmegaParser {
     cursor: i32;
     item_start: i32;
     first_member: i32;
-    first_data_lifetime: i32;
-    binder_first: i32;
-    binder_count: i32;
+    first_scoped_data_type: i32;
+    data_first_parameter: i32;
+    data_lifetime_count: i32;
     type_first_lifetime: i32;
     type_lifetime_count: i32;
-    lifetime_list_owner: OmegaLifetimeListOwner;
     data_name_start: i32;
     data_name_end: i32;
     data_first_member: i32;
@@ -1515,7 +1519,6 @@ data OmegaParser {
     machine_clause_end: i32;
     state_first_header_clause: i32;
     assembly_name: OmegaRelativeSpan;
-    assembly_operation: OmegaExpressionKind;
     assembly_first_operand: i32;
     assembly_first_member: i32;
     state_first_static_parameter: i32;
@@ -1711,7 +1714,7 @@ data OmegaParser {
     stream_peak_parameters: i32;
     stream_peak_types: i32;
     stream_peak_expressions: i32;
-    stream_first_data_lifetime: i32;
+    stream_first_scoped_data_type: i32;
     status: OmegaParserStatus;
     diagnostic_code: OmegaParseDiagnosticCode;
     diagnostic_start: i32;

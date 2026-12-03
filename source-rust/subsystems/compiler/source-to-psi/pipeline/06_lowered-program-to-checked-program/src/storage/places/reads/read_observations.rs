@@ -2,7 +2,7 @@
 //! overlapping write or a change in its captured selector.
 use super::super::{
     Backing, BlockId, Construct, DescriptorAnalysis, Lineage, MachineTables, ObservedRead,
-    ProgramPoint, Storage, index, overlap,
+    ProgramPoint, Storage, index,
 };
 use terminal_check_tables::{Checked, RefusalReason};
 
@@ -148,7 +148,9 @@ impl<'a> Storage<'a> {
                 if self
                     .reaching_writes_rev(block, end, payload)
                     .take_while(|(_, row)| row.position > start)
-                    .any(|(_, row)| overlap(&row.backing, payload))
+                    .any(|(_, row)| {
+                        crate::places::overlap(&self.field_overlaps, &row.backing, payload)
+                    })
                 {
                     return Ok(false);
                 }

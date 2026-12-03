@@ -81,11 +81,6 @@ pub fn private_wait_failure<'a>(
             });
         }
     };
-    let has_steps = module
-        .interfaces
-        .boundary_machines
-        .iter()
-        .any(owned_steps::is_step);
     let mut paths = Frontier::default();
     if let Some((callers, parked, boundary)) = paused {
         match readiness::continuation(module, entry, callers, parked, boundary) {
@@ -227,7 +222,7 @@ pub fn private_wait_failure<'a>(
                     bailed_out = true;
                     record_unmodeled_spin(&path.stack, &mut bailed_spin_site);
                 }
-                if !opaque_return && !imported_obligations && !has_steps && paused.is_none() {
+                if path.stack.is_empty() {
                     continue;
                 }
                 if let Some(failure) = continuation::unproved(
@@ -236,7 +231,6 @@ pub fn private_wait_failure<'a>(
                     &boundary,
                     &computed,
                     &mut summaries,
-                    opaque_return || has_steps || paused.is_some(),
                     imported_obligations,
                     paused.is_some(),
                 ) {
@@ -502,14 +496,39 @@ fn advance<'m>(
                             return Some(Advance::OpaqueReturn);
                         }
                         None => return None,
-                        Some(false) => path.coverage = control::Coverage::Partial,
-                        Some(true) => {}
+                        Some(opaque_calls::NormalReturn::UnknownServiceEffects) => {
+                            if scope != ProgressScope::Executable {
+                                return None;
+                            }
+                            if from_readiness {
+                                return Some(Advance::OpaqueReturn);
+                            }
+                            // The provider may have reached storage through another service.
+                            // Only newly established storage can prove a wait after it returns.
+                            for active in stack.iter_mut() {
+                                Rc::make_mut(active).forget_storage();
+                            }
+                            memory.forget_storage();
+                            path.coverage = control::Coverage::Partial;
+                        }
+                        Some(opaque_calls::NormalReturn::MayBlock) => {
+                            path.coverage = control::Coverage::Partial
+                        }
+                        Some(opaque_calls::NormalReturn::Guaranteed) => {}
                     }
+                    let frame = Rc::make_mut(stack.last_mut()?);
                     if let Some(result) = op.result.as_scalar() {
                         frame
                             .bindings
                             .values
                             .insert(result.id, memory.observation(result.scalar_type, pending));
+                    } else if let Some(result) = op.result.structural() {
+                        // The caller receives a fresh value. Its tag and fields
+                        // are unknown, and its checked type carries no borrowed storage.
+                        frame
+                            .bindings
+                            .places
+                            .insert(result.place, memory.allocate(storage::Stored::Unknown));
                     }
                     return Some(Advance::Continue);
                 }
@@ -520,6 +539,16 @@ fn advance<'m>(
                 Some(SelectedCall::UnresolvedImport) => Err(ProgressFailure::UnprovedImport),
             };
             if let Err(cause) = progress {
+                if cause == ProgressFailure::Unproved
+                    && memory.after_opaque_return
+                    && structural_arguments.iter().any(|arg| {
+                        memory
+                            .locate(&frame.bindings, arg.place, &arg.path)
+                            .is_none()
+                    })
+                {
+                    return Some(Advance::OpaqueReturn);
+                }
                 return Some(blocked(frame.machine.id, op.id, cause));
             }
             frame.position += 1;

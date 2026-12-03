@@ -623,11 +623,10 @@ impl<'a> Storage<'a> {
         for read in names.found {
             let access = self.backing_access(references, &read, block, before, concerns)?;
             if stored.iter().any(|row| {
-                overlap(&row.backing, &access.storage)
-                    || access
-                        .pointers
-                        .iter()
-                        .any(|pointer| overlap(&row.backing, pointer))
+                crate::places::overlap(&self.field_overlaps, &row.backing, &access.storage)
+                    || access.pointers.iter().any(|pointer| {
+                        crate::places::overlap(&self.field_overlaps, &row.backing, pointer)
+                    })
             }) {
                 return Ok(false);
             }
@@ -644,7 +643,8 @@ impl<'a> Storage<'a> {
         };
         !self.log.iter().any(|row| {
             row.operation != invocation
-                && (row.destination.root == root || overlap(&row.backing, &target))
+                && (row.destination.root == root
+                    || crate::places::overlap(&self.field_overlaps, &row.backing, &target))
         })
     }
 }

@@ -52,12 +52,12 @@ machine OmegaScalarCompiler::guard_variable_sum(@mutable self, state: i32, a: i3
     limit: i32, reverse: i32, subject: i32, other: i32) -> i32 {
     transition reverse { 1 -> check(other, subject) _ -> check(subject, other) }
     machine check(low: i32, high: i32) {
-        let sum: i32 = self.literal_source(low);
+        let sum: i32 = self.immutable_value_source(low);
         transition self.value_kinds[sum] {
             OmegaCheckedValueKind::ExactAddition -> addition(sum, high)
             OmegaCheckedValueKind::ExactWordArithmetic -> addition(sum, high)
             OmegaCheckedValueKind::WidthBoundArithmetic -> addition(sum, high)
-            _ -> capacity(low, self.literal_source(high))
+            _ -> capacity(low, self.immutable_value_source(high))
         }
     }
     machine addition(sum: i32, high: i32) {
@@ -131,7 +131,7 @@ machine OmegaScalarCompiler::prove_variable_sum(@mutable self, state: i32, a: i3
 }
 
 machine OmegaScalarCompiler::sum_cancelled(@mutable self, state: i32, part: i32, subtracted: i32, limit: i32) -> i32 {
-    let value: i32 = self.literal_source(part);
+    let value: i32 = self.immutable_value_source(part);
     transition self.value_kinds[value] {
         OmegaCheckedValueKind::ExactSubtraction -> difference(self.parser.binary_expressions[self.value_payloads[value]])
         _ -> return 0
@@ -186,7 +186,7 @@ machine OmegaScalarCompiler::variable_sum_fact(@mutable self, state: i32, query:
 
 machine OmegaScalarCompiler::sum_implies_scalar_order(@mutable self, state: i32, left: i32,
     right: i32, strict: i32, guard: i32, truth: i32) -> i32 {
-    let value: i32 = self.literal_source(right);
+    let value: i32 = self.immutable_value_source(right);
     transition self.value_kinds[value] {
         OmegaCheckedValueKind::ExactSubtraction -> difference(self.parser.binary_expressions[self.value_payloads[value]])
         _ -> return self.variable_sum_fact(state, OmegaSumQuery::Addend(self.sum_operand(state, left),

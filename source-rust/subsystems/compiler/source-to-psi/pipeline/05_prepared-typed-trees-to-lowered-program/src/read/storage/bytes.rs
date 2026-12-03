@@ -1038,7 +1038,7 @@ impl Program<'_> {
             identity,
             shape: StorageShape::ByteSequence(carrier),
             requires: Vec::new(),
-            authored_layout: false,
+            authored_layout: None,
             has_erased_lifetimes: false,
             erased: Vec::new(),
         };

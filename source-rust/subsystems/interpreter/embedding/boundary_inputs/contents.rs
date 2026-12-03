@@ -267,6 +267,7 @@ impl TerminalExecution<'_> {
                 _ => {}
             }
         }
+        staged.bind_overlay_subtree(self, root)?;
         Ok(())
     }
 

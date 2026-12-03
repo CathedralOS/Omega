@@ -208,6 +208,33 @@ pub enum AuthoredFieldStorage {
 }
 
 impl AuthoredFieldStorage {
+    /// Public fields and private slots may occupy disjoint bits of the same byte.
+    pub fn occupied_bits(
+        &self,
+        byte_size: u64,
+        little_endian: bool,
+    ) -> Result<Vec<(u128, u128)>, &'static str> {
+        if let AuthoredFieldStorage::Fragmented(recipe) = self {
+            let mut occupied = Vec::new();
+            for fragment in recipe.fragments() {
+                occupied.extend(
+                    fragment
+                        .destination_intervals(little_endian)
+                        .ok_or("fragment extends past its transfer container")?,
+                );
+            }
+            return Ok(occupied);
+        }
+        let start = u128::from(
+            self.byte_offset()
+                .ok_or("contiguous field has no byte offset")?,
+        ) * 8;
+        Ok((byte_size != 0)
+            .then_some((start, start + u128::from(byte_size) * 8))
+            .into_iter()
+            .collect())
+    }
+
     pub fn for_target_byte_order(&self, little_endian: bool) -> Option<Self> {
         if let Self::Fragmented(recipe) = self
             && !little_endian

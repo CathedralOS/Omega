@@ -621,13 +621,7 @@ fn evaluate_application(
     )?;
     let returned = validation::returned_plan(&result.value)?;
     let validated_layout = if schema.cases.is_empty() {
-        FixedStoragePlan::Record(validation::record_plan(
-            typed,
-            data,
-            &schema.fields,
-            returned,
-            facts.little_endian,
-        )?)
+        validation::record_plan(typed, data, &schema.fields, returned, facts.little_endian)?
     } else {
         FixedStoragePlan::Tagged(tagged::placement(&schema, &returned)?)
     };
@@ -671,7 +665,11 @@ fn evaluate_application(
         .map(|field| field.schema_field)
         .collect::<Vec<_>>();
     let schema_argument = PlanLaidSchemaArgument {
-        abi_version: if case_rows.is_empty() { 4 } else { 5 },
+        abi_version: match &geometry.validated_layout {
+            FixedStoragePlan::Record(_) => 4,
+            FixedStoragePlan::Tagged(_) => 5,
+            FixedStoragePlan::Overlay { .. } => 6,
+        },
         fields: typed.plan_laid_schema_fields.insert_many(fields),
         cases: typed.plan_laid_schema_cases.insert_many(case_rows),
         retired_identities: typed.plan_laid_retired_identities.insert_many(

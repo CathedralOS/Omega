@@ -23,6 +23,7 @@ pub(super) struct Storage {
     next_identity: Rc<Cell<usize>>,
     pub(super) conditions: Rc<Vec<Assumption>>,
     contents: BranchFacts<usize, Stored>,
+    pub(super) after_opaque_return: bool,
     /// A write through a selected reference establishes its value even
     /// when the individual candidate allocations only receive weak updates.
     selected: Rc<Vec<(Location, Stored)>>,
@@ -39,6 +40,15 @@ struct CaseEffect {
 }
 
 impl Storage {
+    /// Existing borrows no longer identify storage whose contents can be proved.
+    /// Keep the allocation counter shared across forks so new homes stay distinct.
+    pub(super) fn forget_storage(&mut self) {
+        self.contents = BranchFacts::default();
+        self.selected = Rc::default();
+        self.conditions = Rc::default();
+        self.after_opaque_return = true;
+    }
+
     pub(super) fn assume(&mut self, condition: Assumption) {
         if !self.conditions.contains(&condition) {
             Rc::make_mut(&mut self.conditions).push(condition);
@@ -46,6 +56,7 @@ impl Storage {
     }
 
     pub(super) fn join(&mut self, other: &Self, mut arrivals: Arrivals<'_>) {
+        self.after_opaque_return |= other.after_opaque_return;
         if !Rc::ptr_eq(&self.selected, &other.selected) {
             Rc::make_mut(&mut self.selected).retain_mut(|(place, value)| {
                 if let Some((_, incoming)) = other.selected.iter().find(|(home, _)| home == place) {
@@ -160,10 +171,20 @@ impl Storage {
         let mut location = bindings.places.get(&root)?.clone();
         for (i, segment) in path.iter().enumerate() {
             if let Segment::RuntimeIndex { index, .. } = segment {
-                let root_type = bindings.machine.structural_place_type(root)?;
-                let extent =
-                    super::super::spin::fixed_extent(bindings.module, root_type, &path[..i])?;
-                location = Self::index(location, bindings.values.get(index).copied(), extent)?;
+                let operand = bindings.values.get(index).copied();
+                location = if let Stored::View {
+                    backing,
+                    start,
+                    end,
+                } = self.get(&location)
+                {
+                    Self::index_in(backing, operand, start..end)?
+                } else {
+                    let root_type = bindings.machine.structural_place_type(root)?;
+                    let extent =
+                        super::super::spin::fixed_extent(bindings.module, root_type, &path[..i])?;
+                    Self::index(location, operand, extent)?
+                };
             } else {
                 location = self.project(location, std::slice::from_ref(segment))?;
             }
@@ -171,42 +192,85 @@ impl Storage {
         Some(location)
     }
 
-    /// The runtime bounds judgment admits exactly one element. An unresolved
-    /// selector can choose any in-bounds element, even in a very large array.
+    pub(super) fn view_element(
+        &self,
+        view: &Location,
+        index: Option<super::super::progress::ScalarFact>,
+        path: &[Segment],
+    ) -> Option<Location> {
+        let Stored::View {
+            backing,
+            start,
+            end,
+        } = self.get(view)
+        else {
+            return None;
+        };
+        self.project(Self::index_in(backing, index, start..end)?, path)
+    }
+
     pub(super) fn index(
-        mut location: Location,
+        location: Location,
         operand: Option<super::super::progress::ScalarFact>,
         extent: u64,
     ) -> Option<Location> {
-        if extent == 0 {
+        Self::index_in(location, operand, 0..extent)
+    }
+
+    /// The index is relative to the checked window. Translate it back to the
+    /// backing allocation so overlapping views read and write the same element.
+    fn index_in(
+        mut location: Location,
+        operand: Option<super::super::progress::ScalarFact>,
+        window: std::ops::Range<u64>,
+    ) -> Option<Location> {
+        if window.is_empty() {
             return None;
         }
-        let segment = match operand.and_then(|value| value.literal()) {
+        let index = match operand.and_then(|value| value.literal()) {
             Some(value) => {
-                let index = super::super::progress::ScalarFact::Literal(value).index()?;
-                if index >= extent {
+                let offset = super::super::progress::ScalarFact::Literal(value).index()?;
+                let index = window.start.checked_add(offset)?;
+                if index >= window.end {
                     return None;
                 }
-                Segment::FixedIndex(index)
+                index
             }
-            None if extent == 1 => Segment::FixedIndex(0),
+            None if window.end - window.start == 1 => window.start,
             None => {
                 let id = operand.and_then(|value| match value {
                     super::super::progress::ScalarFact::EntryInput(input) => Some(input.id),
                     _ => None,
                 });
-                location.select(extent, id);
+                location.select(window, id);
                 return Some(location);
             }
         };
-        location.path.push(segment);
+        location.path.push(Segment::FixedIndex(index));
         Some(location)
     }
 
     pub(super) fn project(&self, mut location: Location, path: &[Segment]) -> Option<Location> {
         for segment in path {
             match segment {
-                Segment::Field(_) | Segment::FixedIndex(_) => location.path.push(segment.clone()),
+                Segment::Field(_) => location.path.push(segment.clone()),
+                Segment::FixedIndex(index) => {
+                    if let Stored::View {
+                        backing,
+                        start,
+                        end,
+                    } = self.get(&location)
+                    {
+                        let physical = start.checked_add(*index)?;
+                        if physical >= end {
+                            return None;
+                        }
+                        location = backing;
+                        location.path.push(Segment::FixedIndex(physical));
+                    } else {
+                        location.path.push(segment.clone());
+                    }
+                }
                 Segment::Case(tag) if self.get(&location).tag() == Some(*tag) => {
                     location.path.push(segment.clone());
                 }
@@ -230,7 +294,7 @@ impl Storage {
         if location.tracks_selection() {
             for (home, stored) in self.selected.iter() {
                 if let Some(path) = home.suffix(location) {
-                    return stored.project(path).clone();
+                    return stored.read(path);
                 }
             }
         }

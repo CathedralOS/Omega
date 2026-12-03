@@ -131,10 +131,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,610,530 bytes with SHA-256
-`b4326aac173c1c1f9d2d143686aebe8d83e919f9a0a12ffe90ff70bc923f9a40`.
+The manifest materializes 1,624,887 bytes with SHA-256
+`5564ac146243f886ac5ab8073a58d240a178b96fae2adad36afc7f1e68c46e6a`.
 The manifest itself is 3,249 bytes, SHA-256
-`1f58d6cf998ffcea1edcc18ebf90deb3d2acea77cf6e213d299b3dfb048c97d9`;
+`3c4c4cb92e8274f097c98364046ee78afd97f7af798784d4d34b9d0dfa308b56`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -161,7 +161,11 @@ select a different imported declaration.
 
 The compiler parses a source set once and retains its syntax for resolution,
 checking, and Alpha emission. If a multi-file set fills a syntax arena, it
-retries with file-local arenas and a shared declaration directory. A single
+retries with file-local arenas and a shared declaration directory. During
+that invocation the first eight files can reuse their parsed bodies across
+checking and emission. Each load sees the current whole-program declaration
+headers. Later files and files using compacted parameter slots are parsed on
+demand. The compiler releases retained syntax on success and refusal. A single
 file retains its original resource diagnostic. Free machines may take or return by-value scalars, records or sums,
 and may contain nested states. A [returned shared slice](../../../tests/bootstrap/independent/returned_views.py)
 can borrow quoted image bytes or the signature’s single shared reference input.
@@ -751,7 +755,11 @@ result by 102. The caller must first establish that the addition fits its carrie
 [Record-field order contracts](../../../tests/bootstrap/independent/record_order.py)
 can compare an unsigned parameter with a field of a shared record parameter.
 A caller must prove the inequality for the actual record and field it supplies.
-A strict bound also proves the index’s next value fits its integer type.
+A comparison can use an immutable copy of a shared parameter’s field. The
+checker follows the copy to the original field and record. With a checked
+`index + 1` and `index < context.size`, it can prove the subtraction
+`context.size - (index + 1)` fits. If the successor was saved in a local,
+the index must still have its original value.
 
 Each retained entry bound records an inclusive minimum and an optional inclusive maximum. Every call and transfer must discharge the exact target
 requirements; unsupported predicates cannot disappear. A selected Boolean guard can establish bounds at a nested call or transfer.
@@ -922,13 +930,21 @@ incomplete for those declarations and for operator-bearing trait rows.
 
 A named type can take type arguments. The parser records each application as
 a constructor and one argument, so `Pair<u8, List<@[u16]>>` retains the
-argument order and the reference to the inner slice. A leading lifetime list
+argument order and the reference to the inner slice. A numeric or Boolean
+literal argument points to its expression node. In `Lanes<f32, 4>` the first
+argument is a type, and the second retains the integer spelling and suffix.
+Cast targets use the same named-type grammar. Parentheses in `(x as u32) < y`
+separate the cast from the comparison. A leading lifetime list
 belongs to its named constructor. Both closers in `>>` keep their own positions
 in type syntax. Generic layout and substitution still require resolution.
 [Type syntax tests](../../../tests/bootstrap/interpreted/omega-parser/main.epsilon)
 
-A data declaration can bind lifetimes and forward them through a named field
-type. In `source/library/system/calling.omg`, the `Rejected` case of
+A data declaration or alias retains lifetime, type and typed constant
+parameters in the same ordered table used by machine signatures. In
+`Lanes<T, const N: u64>`, the array field `[T; N]` retains the element type
+and extent name in its declaring scope. Specialization is still required
+before layout or execution. A data declaration can forward lifetimes through
+a named field type. In `source/library/system/calling.omg`, the `Rejected` case of
 `BoundaryPlanResult<'reason>` stores a `CallingPolicyRejection<'reason>`.
 The parser retains each binder and argument in source order. The checker
 rejects duplicate binders, unbound field lifetimes and applications with the
@@ -1021,6 +1037,12 @@ returning Unit entry yields process status zero. An explicit `_ -> {}` (or
 a guarded `true -> {}`) completes a Unit state and returns to its caller.
 A state that owes a value rejects an empty-brace target. Entry selection grants no
 stream or exit service. [Product entry result](../../../source/subsystems/compiler/source_to_psi/pipeline/checked_trees_to_scalar_operations/scalar.omg)
+
+A conformance target uses the ordinary type-reference arena. For example,
+the Linux ARM64 filesystem provider's `|layout|::FixedLayout<LinuxArm64StatRecord>`
+retains its file-qualified trait and argument. The bootstrap service selector
+accepts plain service names and reports incomplete coverage for applied targets.
+[Provider resolution](resolution/providers.epsilon)
 
 A construction package can also include the authored core
 `ProcessExitPrimitive` and std `NativeProcessExit`. The checker resolves the
@@ -1267,7 +1289,10 @@ brace to the data-header parser. These are retained syntax, not an assertion
 that D already proves the data's default-domain obligations. Scalar range type
 suffixes are syntax failures at their opening bracket. Bracket syntax
 uses a bounded invocation-local frame stack and emits named, array, and slice
-nodes in postorder, so every child index points backward.
+nodes in postorder, so every child index points backward. A borrowed element
+uses the same nested type context as an application argument. Each reference
+keeps its own access and lifetime, including both levels of an argument vector
+written as `@[@[u8]]`.
 Compact kind/index ledgers reach the use/data/machine rows and field/case child
 spans instead of duplicating coordinates. Qualified, indexed, intersected,
 combined, exclusive, expression-bound, or multiple constraints; constrained
@@ -1607,13 +1632,17 @@ multi-unit compilation of `boundary trait` / `reaches` / `blocks?` /
 `terminates?` / `blocks? |h|::w()` with positive and negative twins on a
 seed-built Alpha Epsilon evaluator.
 
-The hosted CLI's `slice_eq` uses two checked packed instructions. The Epsilon
-compiler reads `vpcmpeqb` inputs as sixteen byte lanes and writes 255 or 0 per
-lane. `vpmovmskb` packs bit 7 of each lane into the corresponding bit of a
-single `u32`. The Alpha realization uses byte loads and a temporary result so
-a destination can also be an input. The normal assignment checker handles
-writability and field projection. The independent `packed_bytes.py` cases
-execute the emitted tapes and cover wrong element types, counts and arities.
+An inline assembly statement retains its mnemonic and operands in source order.
+The checker selects the instruction contract before assigning a destination.
+An unknown mnemonic reports incomplete coverage. A modeled instruction with
+the wrong arity, lane shape or destination reports a source error.
+
+The hosted CLI uses `vpcmpeqb` for sixteen byte comparisons and `vpmovmskb`
+to pack their high bits into a `u32`. The compiler also lowers `vpaddb` as
+sixteen wrapping byte additions. Alpha computes the result into temporary
+storage so either input can alias the output. All three use the same
+destination checks as source assignment. The independent `packed_bytes.py`
+suite executes the emitted tapes and checks operand refusals.
 
 ### Top-level scalar constants and `Console` / `ProcessExit` entry lowering
 

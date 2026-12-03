@@ -29,7 +29,7 @@ impl Program<'_> {
             && !self
                 .records
                 .iter()
-                .any(|(_, record)| record.authored_layout)
+                .any(|(_, record)| record.authored_layout.is_some())
         {
             return Ok(());
         }
@@ -65,7 +65,7 @@ impl Program<'_> {
         let sum_records = self
             .records
             .iter()
-            .filter(|(_, record)| record.authored_layout && !record.cases().is_empty());
+            .filter(|(_, record)| record.authored_layout.is_some() && !record.cases().is_empty());
         let candidates = previous
             .records()
             .map(|old| (old.record, Some(old)))

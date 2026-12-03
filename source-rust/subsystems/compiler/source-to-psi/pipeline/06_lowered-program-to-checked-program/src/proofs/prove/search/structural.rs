@@ -402,7 +402,7 @@ impl<'a> Prover<'a> {
                 self.case_exhaustion(goal).ok_or(last)
             }
             Proposition::LessOrEqual(left, right) | Proposition::LessThan(left, right) => {
-                if let Some(proof) = self.closed_goal(goal.clone()) {
+                if let Some(proof) = self.closed(goal.clone()) {
                     return Ok(proof);
                 }
                 // Carrier endpoints need no search through unrelated facts.
@@ -417,12 +417,12 @@ impl<'a> Prover<'a> {
                 }
                 let strict = matches!(goal, Proposition::LessThan(..));
                 self.compare(left, right, strict).or_else(|detail| {
-                    (!self.floor_only())
-                        .then(|| {
-                            self.lowered_math_scalar_relation(goal)
-                                .or_else(|| self.linear_order(goal))
+                    self.lowered_math_scalar_relation(goal)
+                        .or_else(|| {
+                            (!self.floor_only())
+                                .then(|| self.linear_order(goal))
+                                .flatten()
                         })
-                        .flatten()
                         .ok_or(detail)
                 })
             }
@@ -442,7 +442,7 @@ impl<'a> Prover<'a> {
                 {
                     return Ok(flipped);
                 }
-                if let Some(proof) = self.closed_goal(goal.clone()) {
+                if let Some(proof) = self.closed(goal.clone()) {
                     return Ok(proof);
                 }
                 if left.scalar_type() != right.scalar_type()
@@ -469,7 +469,7 @@ impl<'a> Prover<'a> {
                 )
             }
             Proposition::IntegerMathLessOrEqual(left, right) => {
-                if let Some(proof) = self.closed_goal(goal.clone()) {
+                if let Some(proof) = self.closed(goal.clone()) {
                     return Ok(proof);
                 }
                 let binders = self.width_binders();
@@ -523,7 +523,7 @@ impl<'a> Prover<'a> {
                 // build the two-sided order certificate.
                 if let Some(proof) = self
                     .reflexive(goal.clone())
-                    .or_else(|| self.closed_goal(goal.clone()))
+                    .or_else(|| self.closed(goal.clone()))
                     .or_else(|| self.by_transport(goal))
                     .or_else(|| self.lifted_scalar_math_relation(goal))
                     .or_else(|| {
@@ -546,7 +546,7 @@ impl<'a> Prover<'a> {
                 )
             }
             Proposition::IntegerMathLessThan(left, right) => self
-                .closed_goal(goal.clone())
+                .closed(goal.clone())
                 .or_else(|| self.by_transport(goal))
                 .or_else(|| self.lifted_scalar_math_relation(goal))
                 .or_else(|| self.mathematical_bound_order(left, right, true))
