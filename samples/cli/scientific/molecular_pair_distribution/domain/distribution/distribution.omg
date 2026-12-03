@@ -29,15 +29,15 @@ machine separation(first: i32, second: i32, box: i32) -> f64 crashes? Trap {
     }
 }
 public machine histogram(distribution: @mutable |model|::Distribution) crashes? Trap terminates? {
-    transition { _ -> snapshot(distribution, 0) }
-    machine snapshot(distribution: @mutable |model|::Distribution, snapshot: i32 in |numeric_policy|::Wrapping) terminates? {
+    transition { _ -> visit_snapshot(distribution, 0) }
+    machine visit_snapshot(distribution: @mutable |model|::Distribution, snapshot: i32 in |numeric_policy|::Wrapping) terminates? {
         transition snapshot >= 0 && snapshot < 8 && snapshot < distribution.snapshots {
             true -> first(distribution, snapshot, 0), _ -> done()
         }
     }
     machine first(distribution: @mutable |model|::Distribution, snapshot: i32 in |numeric_policy|::Wrapping, first: i32 in |numeric_policy|::Wrapping) terminates? {
         transition first >= 0 && first < distribution.particles - 1 {
-            true -> second(distribution, snapshot, first, first + 1), _ -> snapshot(distribution, snapshot + 1)
+            true -> second(distribution, snapshot, first, first + 1), _ -> visit_snapshot(distribution, snapshot + 1)
         }
     }
     machine second(distribution: @mutable |model|::Distribution, snapshot: i32 in |numeric_policy|::Wrapping, first: i32 in |numeric_policy|::Wrapping, second: i32 in |numeric_policy|::Wrapping) terminates? {

@@ -78,9 +78,9 @@ invokes |console|::Console terminates?
         |console|::Console::write("area_whole "); integer(whole as - |numeric_policy|::Saturating); |console|::Console::write_byte(10);
         |console|::Console::write("area_fraction_micro ");
         micro(envelope.area - |float_operations|::F64::from_i32(whole as - |numeric_policy|::Saturating)); |console|::Console::write_byte(10);
-        transition { _ -> vertex(envelope, 0) }
+        transition { _ -> emit_vertex(envelope, 0) }
     }
-    machine vertex(envelope: @|mod|::Envelope, index: i32 in |numeric_policy|::Wrapping) terminates? {
+    machine emit_vertex(envelope: @|mod|::Envelope, index: i32 in |numeric_policy|::Wrapping) terminates? {
         transition index >= 0 && index < envelope.count && index < 32 {
             true -> emit_vertex(envelope, index),
             _ -> done()
@@ -125,7 +125,7 @@ invokes |console|::Console terminates?
         transition { _ -> certificate(envelope, vertex, constraint + 1) }
     }
     machine next_vertex(envelope: @|mod|::Envelope, vertex: i32 in |numeric_policy|::Wrapping) terminates? {
-        transition { _ -> vertex(envelope, vertex + 1) }
+        transition { _ -> emit_vertex(envelope, vertex + 1) }
     }
     machine done() { }
 }

@@ -56,11 +56,11 @@ public machine analyze(records: @mutable |records|::Beamforming) -> u64 terminat
     requires channel < 3 requires base <= 24 requires position < 8 requires index < 36 terminates? {
         let amplitude: u64 = records.raw[index];
         transition amplitude <= 8 {
-            true -> amplitude(records, channel, base, position, amplitude),
+            true -> accumulate_amplitude(records, channel, base, position, amplitude),
             false -> invalid(1)
         }
     }
-    machine amplitude(records: @mutable |records|::Beamforming, channel: u64, base: u64,
+    machine accumulate_amplitude(records: @mutable |records|::Beamforming, channel: u64, base: u64,
                     position: u64, amplitude: u64) -> u64
     requires channel < 3 requires base <= 24 requires position < 8
     requires amplitude <= 8 terminates? {

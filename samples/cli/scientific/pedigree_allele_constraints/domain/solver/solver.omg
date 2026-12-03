@@ -16,7 +16,7 @@ public data Inference {
 
 public machine initialize(pedigree: @|model|::Pedigree, result: @mutable Inference) terminates? {
     result.active = [1, 1, 1, 1, 1, 1];
-    result.limit = 1;
+    result.limit = 1 as + |numeric_policy|::Wrapping;
     result.denominator = 1;
     transition { _ -> size(pedigree, result, 0) }
     machine size(pedigree: @|model|::Pedigree, result: @mutable Inference, person: i32 in |numeric_policy|::Wrapping) terminates? {
@@ -34,13 +34,13 @@ public machine initialize(pedigree: @|model|::Pedigree, result: @mutable Inferen
 }
 
 public machine enumerate(pedigree: @|model|::Pedigree, result: @mutable Inference) terminates? {
-    result.solutions = 0;
+    result.solutions = 0 as + |numeric_policy|::Wrapping;
     result.mass = 0;
     result.marginals = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
     transition { _ -> candidate(pedigree, result, 0) }
     machine candidate(pedigree: @|model|::Pedigree, result: @mutable Inference, code: i32 in |numeric_policy|::Wrapping) terminates? {
         transition code < result.limit {
-            true -> decode(pedigree, result, code, code, 0),
+            true -> decode(pedigree, result, code, code, 0 as + |numeric_policy|::Wrapping),
             _ -> done()
         }
     }
@@ -48,12 +48,12 @@ public machine enumerate(pedigree: @|model|::Pedigree, result: @mutable Inferenc
                  remaining: i32 in |numeric_policy|::Wrapping, person: i32 in |numeric_policy|::Wrapping) terminates? {
         transition person >= 0 && person < pedigree.count && person < 6 {
             true -> digit(pedigree, result, code, remaining, person),
-            _ -> weigh(pedigree, result, code, 0, 1)
+            _ -> weigh(pedigree, result, code, 0 as + |numeric_policy|::Wrapping, 1)
         }
     }
     machine digit(pedigree: @|model|::Pedigree, result: @mutable Inference, code: i32 in |numeric_policy|::Wrapping,
                 remaining: i32 in |numeric_policy|::Wrapping, person: i32 in |numeric_policy|::Wrapping) terminates? {
-        result.genotypes[person] = (remaining % 3) as - |numeric_policy|::Wrapping;
+        result.genotypes[person as - |numeric_policy|::Wrapping] = (remaining % 3) as - |numeric_policy|::Wrapping;
         transition { _ -> decode(pedigree, result, code, remaining / 3, person + 1) }
     }
     machine weigh(pedigree: @|model|::Pedigree, result: @mutable Inference, code: i32 in |numeric_policy|::Wrapping,
@@ -65,7 +65,7 @@ public machine enumerate(pedigree: @|model|::Pedigree, result: @mutable Inferenc
     }
     machine observation(pedigree: @|model|::Pedigree, result: @mutable Inference, code: i32 in |numeric_policy|::Wrapping,
                       person: i32 in |numeric_policy|::Wrapping, weight: i32 in |numeric_policy|::Wrapping) terminates? {
-        let genotype: i32 in |numeric_policy|::Wrapping = result.genotypes[person] as i32 + |numeric_policy|::Wrapping;
+        let genotype: i32 in |numeric_policy|::Wrapping = result.genotypes[person as - |numeric_policy|::Wrapping] as i32 + |numeric_policy|::Wrapping;
         let observed: i32 in |numeric_policy|::Wrapping = pedigree.observed[person] as i32 + |numeric_policy|::Wrapping;
         let enabled: i32 = result.active[person];
         let bit: i32 in |numeric_policy|::Wrapping = genotype_bit(genotype);
@@ -76,7 +76,7 @@ public machine enumerate(pedigree: @|model|::Pedigree, result: @mutable Inferenc
     }
     machine parent(pedigree: @|model|::Pedigree, result: @mutable Inference, code: i32 in |numeric_policy|::Wrapping,
                  person: i32 in |numeric_policy|::Wrapping, weight: i32 in |numeric_policy|::Wrapping, genotype: i32 in |numeric_policy|::Wrapping) terminates? {
-        let father: i32 in |numeric_policy|::Wrapping = pedigree.father[person] as i32 + |numeric_policy|::Wrapping;
+        let father: i32 in |numeric_policy|::Wrapping = pedigree.father[person as - |numeric_policy|::Wrapping] as i32 + |numeric_policy|::Wrapping;
         let mother: i32 in |numeric_policy|::Wrapping = pedigree.mother[person] as i32 + |numeric_policy|::Wrapping;
         transition father == 0 {
             true -> founder(pedigree, result, code, person, weight, genotype),
@@ -99,7 +99,7 @@ public machine enumerate(pedigree: @|model|::Pedigree, result: @mutable Inferenc
     machine child(pedigree: @|model|::Pedigree, result: @mutable Inference, code: i32 in |numeric_policy|::Wrapping,
                 person: i32 in |numeric_policy|::Wrapping, weight: i32 in |numeric_policy|::Wrapping, genotype: i32 in |numeric_policy|::Wrapping,
                 father: i32 in |numeric_policy|::Wrapping, mother: i32 in |numeric_policy|::Wrapping) terminates? {
-        let paternal: i32 in |numeric_policy|::Wrapping = result.genotypes[father] as i32 + |numeric_policy|::Wrapping;
+        let paternal: i32 in |numeric_policy|::Wrapping = result.genotypes[father as - |numeric_policy|::Wrapping] as i32 + |numeric_policy|::Wrapping;
         let maternal: i32 in |numeric_policy|::Wrapping = result.genotypes[mother] as i32 + |numeric_policy|::Wrapping;
         let factor: i32 in |numeric_policy|::Wrapping = |model|::transmission(paternal, maternal, genotype);
         transition factor > 0 {
@@ -110,7 +110,7 @@ public machine enumerate(pedigree: @|model|::Pedigree, result: @mutable Inferenc
     machine accept(pedigree: @|model|::Pedigree, result: @mutable Inference, code: i32 in |numeric_policy|::Wrapping, weight: i32 in |numeric_policy|::Wrapping) terminates? {
         result.solutions = result.solutions + 1;
         result.mass = result.mass + weight;
-        transition { _ -> marginal(pedigree, result, code, weight, 0) }
+        transition { _ -> marginal(pedigree, result, code, weight, 0 as + |numeric_policy|::Wrapping) }
     }
     machine marginal(pedigree: @|model|::Pedigree, result: @mutable Inference, code: i32 in |numeric_policy|::Wrapping,
                    weight: i32 in |numeric_policy|::Wrapping, person: i32 in |numeric_policy|::Wrapping) terminates? {
@@ -121,7 +121,7 @@ public machine enumerate(pedigree: @|model|::Pedigree, result: @mutable Inferenc
     }
     machine slot(pedigree: @|model|::Pedigree, result: @mutable Inference, code: i32 in |numeric_policy|::Wrapping,
                weight: i32 in |numeric_policy|::Wrapping, person: i32 in |numeric_policy|::Wrapping) terminates? {
-        let genotype: i32 in |numeric_policy|::Wrapping = result.genotypes[person] as i32 + |numeric_policy|::Wrapping;
+        let genotype: i32 in |numeric_policy|::Wrapping = result.genotypes[person as - |numeric_policy|::Wrapping] as i32 + |numeric_policy|::Wrapping;
         let position: i32 in |numeric_policy|::Wrapping = person * 3 + genotype;
         transition position >= 0 && position < 18 {
             true -> accumulate(pedigree, result, code, weight, person, position),
@@ -130,7 +130,7 @@ public machine enumerate(pedigree: @|model|::Pedigree, result: @mutable Inferenc
     }
     machine accumulate(pedigree: @|model|::Pedigree, result: @mutable Inference, code: i32 in |numeric_policy|::Wrapping,
                      weight: i32 in |numeric_policy|::Wrapping, person: i32 in |numeric_policy|::Wrapping, position: i32 in |numeric_policy|::Wrapping) terminates? {
-        let previous: i32 in |numeric_policy|::Wrapping = result.marginals[position] as i32 + |numeric_policy|::Wrapping;
+        let previous: i32 in |numeric_policy|::Wrapping = result.marginals[position as - |numeric_policy|::Wrapping] as i32 + |numeric_policy|::Wrapping;
         result.marginals[position] = (previous + weight) as - |numeric_policy|::Wrapping;
         transition { _ -> marginal(pedigree, result, code, weight, person + 1) }
     }
@@ -147,7 +147,7 @@ machine founder_weight(genotype: i32 in |numeric_policy|::Wrapping) -> i32 in |n
 // Greedy deletion in ID order yields an irreducible (not minimum-cardinality)
 // witness. Removing constraints cannot destroy an assignment, so one pass suffices.
 public machine contradiction(pedigree: @|model|::Pedigree, result: @mutable Inference) terminates? {
-    transition { _ -> attempt(pedigree, result, 0) }
+    transition { _ -> attempt(pedigree, result, 0 as + |numeric_policy|::Wrapping) }
     machine attempt(pedigree: @|model|::Pedigree, result: @mutable Inference, person: i32 in |numeric_policy|::Wrapping) terminates? {
         transition person >= 0 && person < pedigree.count && person < 6 {
             true -> remove(pedigree, result, person),
@@ -155,7 +155,7 @@ public machine contradiction(pedigree: @|model|::Pedigree, result: @mutable Infe
         }
     }
     machine remove(pedigree: @|model|::Pedigree, result: @mutable Inference, person: i32 in |numeric_policy|::Wrapping) terminates? {
-        result.active[person] = 0;
+        result.active[person as - |numeric_policy|::Wrapping] = 0;
         enumerate(pedigree, result);
         transition result.mass == 0 {
             true -> attempt(pedigree, result, person + 1),
@@ -163,7 +163,7 @@ public machine contradiction(pedigree: @|model|::Pedigree, result: @mutable Infe
         }
     }
     machine restore(pedigree: @|model|::Pedigree, result: @mutable Inference, person: i32 in |numeric_policy|::Wrapping) terminates? {
-        result.active[person] = 1;
+        result.active[person as - |numeric_policy|::Wrapping] = 1;
         transition { _ -> attempt(pedigree, result, person + 1) }
     }
     machine finish(pedigree: @|model|::Pedigree, result: @mutable Inference) terminates? { enumerate(pedigree, result); }

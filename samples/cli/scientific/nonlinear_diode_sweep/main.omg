@@ -56,7 +56,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         let span: f64 = (stop - start) / 1000.0;
         main.source_step = span / divisor;
         main.source_index = 0.0;
-        main.position = 0;
+        main.position = 0 as + |numeric_policy|::Wrapping;
         main.points = count;
         main.budget = main.protocol.fields[8] as i32 + |numeric_policy|::Wrapping;
         main.converged = 0;

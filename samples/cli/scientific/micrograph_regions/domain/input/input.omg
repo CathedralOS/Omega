@@ -23,7 +23,7 @@ data Token { value: i32 in |numeric_policy|::Wrapping; valid: bool; }
 machine token(token: @mutable Token)
 reaches |process_authority|::StandardInput blocks? terminates? {
     token.valid = false;
-    token.value = 0;
+    token.value = 0 as + |numeric_policy|::Wrapping;
     transition { _ -> leading(token) }
     machine leading(token: @mutable Token) blocks? terminates? {
         let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
@@ -36,7 +36,7 @@ reaches |process_authority|::StandardInput blocks? terminates? {
     machine first(token: @mutable Token, character: i32) blocks? terminates? {
         transition character == 32 || character == 9 || character == 10 || character == 13 {
             true -> leading(token),
-            false -> digit(token, character, 0)
+            false -> digit(token, character, 0 as + |numeric_policy|::Wrapping)
         }
     }
     machine digit(token: @mutable Token, character: i32, count: i32 in |numeric_policy|::Wrapping) blocks? terminates? {
@@ -105,7 +105,7 @@ terminates?
         image.connectivity = number.value;
         image.length = image.width * image.height;
         transition number.valid && (number.value == 4 || number.value == 8) {
-            true -> pixels(image, 0),
+            true -> pixels(image, 0 as + |numeric_policy|::Wrapping),
             false -> false
         }
     }
@@ -124,7 +124,7 @@ terminates?
         }
     }
     machine accepted(image: @mutable Image, position: i32 in |numeric_policy|::Wrapping, value: i32 in |numeric_policy|::Wrapping) -> bool blocks? terminates? {
-        image.pixels[position] = value as - |numeric_policy|::Wrapping;
+        image.pixels[position as - |numeric_policy|::Wrapping] = value as - |numeric_policy|::Wrapping;
         image.labels[position] = 0;
         transition { _ -> pixels(image, position + 1) }
     }

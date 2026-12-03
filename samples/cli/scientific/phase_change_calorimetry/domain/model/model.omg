@@ -36,9 +36,9 @@ machine decay(value: f64) -> f64 terminates? {
         transition value > 0.5 && count >= 0 && count < 32 { true -> reduce(value * 0.5, count + 1), _ -> series(value, count, 1, 1.0, 1.0) }
     }
     machine series(value: f64, count: i32, index: i32, term: f64, sum: f64) -> f64 terminates? {
-        transition index >= 1 && index < 25 { true -> term(value, count, index, term, sum), _ -> square(sum, count) }
+        transition index >= 1 && index < 25 { true -> series_term(value, count, index, term, sum), _ -> square(sum, count) }
     }
-    machine term(value: f64, count: i32, index: i32, term: f64, sum: f64) -> f64 requires index >= 1 && index < 25 terminates? {
+    machine series_term(value: f64, count: i32, index: i32, term: f64, sum: f64) -> f64 requires index >= 1 && index < 25 terminates? {
         let next: f64 = term * (-value) / |float_operations|::F64::from_i32(index);
         transition { _ -> series(value, count, index + 1, next, sum + next) }
     }
@@ -52,9 +52,9 @@ machine change(speed: f64, rate: f64, duration: f64) -> f64 terminates? {
     let value: f64 = rate * duration;
     transition value < 0.01 { true -> series(speed, duration, value, 1, 1.0, 1.0), _ -> (speed / rate * (1.0 - decay(value))) }
     machine series(speed: f64, duration: f64, value: f64, index: i32, term: f64, sum: f64) -> f64 terminates? {
-        transition index >= 1 && index < 12 { true -> term(speed, duration, value, index, term, sum), _ -> (speed * duration * sum) }
+        transition index >= 1 && index < 12 { true -> series_term(speed, duration, value, index, term, sum), _ -> (speed * duration * sum) }
     }
-    machine term(speed: f64, duration: f64, value: f64, index: i32, term: f64, sum: f64) -> f64 requires index >= 1 && index < 12 terminates? {
+    machine series_term(speed: f64, duration: f64, value: f64, index: i32, term: f64, sum: f64) -> f64 requires index >= 1 && index < 12 terminates? {
         let next: f64 = term * (-value) / |float_operations|::F64::from_i32(index + 1);
         transition { _ -> series(speed, duration, value, index + 1, next, sum + next) }
     }

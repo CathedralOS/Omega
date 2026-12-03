@@ -7,7 +7,7 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 public machine number(value: i32 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput
 invokes |console|::Console terminates?
 {
-    transition { _ -> leading(value, 10000) }
+    transition { _ -> leading(value, 10000 as + |numeric_policy|::Wrapping) }
     machine leading(value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping) terminates? {
         transition divisor > 1 && value < divisor {
             true -> leading(value, divisor / 10),
@@ -37,7 +37,7 @@ invokes |console|::Console terminates?
     |console|::Console::write("EVIDENCE "); number(result.mass); |console|::Console::write("/");
     number(result.denominator); |console|::Console::write_line("");
     transition result.mass > 0 {
-        true -> marginal(pedigree, result, 0),
+        true -> marginal(pedigree, result, 0 as + |numeric_policy|::Wrapping),
         _ -> witness(pedigree, result, 0)
     }
     machine marginal(pedigree: @|model|::Pedigree, result: @|solver|::Inference,
@@ -49,7 +49,7 @@ invokes |console|::Console terminates?
     }
     machine probability(pedigree: @|model|::Pedigree, result: @|solver|::Inference,
                       position: i32 in |numeric_policy|::Wrapping) terminates? {
-        let weight: i32 in |numeric_policy|::Wrapping = result.marginals[position] as i32 + |numeric_policy|::Wrapping;
+        let weight: i32 in |numeric_policy|::Wrapping = result.marginals[position as - |numeric_policy|::Wrapping] as i32 + |numeric_policy|::Wrapping;
         transition weight > 0 {
             true -> possible(pedigree, result, position, weight),
             _ -> marginal(pedigree, result, position + 1)
@@ -73,7 +73,7 @@ invokes |console|::Console terminates?
     }
     machine constraint(pedigree: @|model|::Pedigree, result: @|solver|::Inference,
                      person: i32 in |numeric_policy|::Wrapping) terminates? {
-        let active: i32 = result.active[person];
+        let active: i32 = result.active[person as - |numeric_policy|::Wrapping];
         transition active == 1 {
             true -> retained(pedigree, result, person),
             _ -> witness(pedigree, result, person + 1)

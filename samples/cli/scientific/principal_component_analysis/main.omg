@@ -25,8 +25,8 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
  machine mode(main: @mutable Main) terminates? {
   transition main.input.values[0] == 1.0 { true -> correlation(main), false -> covariance(main) }
  }
- machine correlation(main: @mutable Main) terminates? { main.analysis.mode = 1; transition { _ -> copy(main, 0) } }
- machine covariance(main: @mutable Main) terminates? { main.analysis.mode = 0; transition { _ -> copy(main, 0) } }
+ machine correlation(main: @mutable Main) terminates? { main.analysis.mode = 1 as + |numeric_policy|::Wrapping; transition { _ -> copy(main, 0) } }
+ machine covariance(main: @mutable Main) terminates? { main.analysis.mode = 0 as + |numeric_policy|::Wrapping; transition { _ -> copy(main, 0) } }
  machine copy(main: @mutable Main, index: u64 in |numeric_policy|::Wrapping) terminates? {
   transition index < 64 { true -> slot(main, index), false -> solve(main) }
  }
@@ -38,10 +38,10 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
   transition offset < 67 { true -> store(main, index, offset), false -> invalid(main) }
  }
  machine store(main: @mutable Main, index: u64 in |numeric_policy|::Wrapping, offset: u64 in |numeric_policy|::Wrapping) terminates? {
-  main.analysis.values[index % 64] = main.input.values[offset];
+  main.analysis.values[(index % 64) as - |numeric_policy|::Wrapping] = main.input.values[offset];
   transition { _ -> copy(main, index + 1) }
  }
- machine padding(main: @mutable Main, index: u64 in |numeric_policy|::Wrapping) terminates? { main.analysis.values[index % 64] = 0.0; transition { _ -> copy(main, index + 1) } }
+ machine padding(main: @mutable Main, index: u64 in |numeric_policy|::Wrapping) terminates? { main.analysis.values[(index % 64) as - |numeric_policy|::Wrapping] = 0.0; transition { _ -> copy(main, index + 1) } }
  machine solve(main: @mutable Main) terminates? {
   |model|::analyze(@mutable main.analysis);
   transition main.analysis.status { 0 -> quality(main), 65 -> constant(main), _ -> numerical(main) }

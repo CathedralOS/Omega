@@ -95,13 +95,13 @@ machine candidate(solver: @mutable Solver, code: i32 in |numeric_policy|::Wrappi
         transition solver.free_count <= solver.metabolites { true -> clear(solver, 0), _ -> false }
     }
     machine clear(solver: @mutable Solver, index: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
-        transition index < 28 { true -> cleared(solver, index), _ -> row(solver, 0) }
+        transition index < 28 { true -> cleared(solver, index), _ -> solve_row(solver, 0) }
     }
     machine cleared(solver: @mutable Solver, index: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
         write_work(@mutable solver.work, index, 0);
         transition { _ -> clear(solver, index + 1) }
     }
-    machine row(solver: @mutable Solver, row: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+    machine solve_row(solver: @mutable Solver, row: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
         transition row < solver.metabolites { true -> fixed_sum(solver, row, 0, 0), _ -> pivot(solver, 0, 1) }
     }
     machine fixed_sum(solver: @mutable Solver, row: i32 in |numeric_policy|::Wrapping, column: i32 in |numeric_policy|::Wrapping, sum: i64 in |numeric_policy|::Wrapping) -> bool terminates? {
@@ -117,7 +117,7 @@ machine candidate(solver: @mutable Solver, code: i32 in |numeric_policy|::Wrappi
         transition { _ -> free_columns(solver, row, 0) }
     }
     machine free_columns(solver: @mutable Solver, row: i32 in |numeric_policy|::Wrapping, column: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
-        transition column < solver.free_count { true -> free_column(solver, row, column), _ -> row(solver, row + 1) }
+        transition column < solver.free_count { true -> free_column(solver, row, column), _ -> solve_row(solver, row + 1) }
     }
     machine free_column(solver: @mutable Solver, row: i32 in |numeric_policy|::Wrapping, column: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
         let reaction: i64 in |numeric_policy|::Wrapping = read_six(@solver.free, column);

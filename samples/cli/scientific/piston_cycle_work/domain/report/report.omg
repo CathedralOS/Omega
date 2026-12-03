@@ -11,11 +11,11 @@ invokes |console|::Console
 crashes? Trap terminates?
 {
     transition value < 0.0 { true -> negative(value), _ -> positive(value) }
-    machine negative(value: f64) terminates? {
+    machine negative(value: f64) terminates? crashes? Trap {
         |console|::Console::write("-");
         transition { _ -> positive(0.0 - value) }
     }
-    machine positive(value: f64) terminates? {
+    machine positive(value: f64) terminates? crashes? Trap {
         let scaled: i32 in |numeric_policy|::Trapping = |float_operations|::I32::from_f64(value * 1000000.0 + 0.5);
         digits(scaled as - |numeric_policy|::Trapping);
     }

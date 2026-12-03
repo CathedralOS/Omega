@@ -24,7 +24,7 @@ public data Solver {
 public machine solve(circuit: @|shockley|::Circuit, solver: @mutable Solver, source: f64,
     budget: i32 in |numeric_policy|::Wrapping) terminates? {
     solver.source = source;
-    solver.iterations = 0;
+    solver.iterations = 0 as + |numeric_policy|::Wrapping;
     solver.evaluations = 1;
     solver.status = 3;
     solver.previous_voltage = circuit.lower;

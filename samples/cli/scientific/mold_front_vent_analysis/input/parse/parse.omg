@@ -26,7 +26,7 @@ machine parse_hex(text: @[u8], start: i32 in |numeric_policy|::Wrapping) -> i32 
     }
     machine bounds(text: @[u8], position: i32 in |numeric_policy|::Wrapping,
                  count: i32 in |numeric_policy|::Wrapping, value: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping terminates? {
-        transition position >= 0 && position < text.length {
+        transition position >= 0 && (position as - |numeric_policy|::Wrapping) < text.length {
             true -> read(text, position, count, value),
             _ -> (0 - 1)
         }
