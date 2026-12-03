@@ -1509,3 +1509,89 @@ machine main() reaches none {
         assert!(!report.contains("not supported yet"), "{report}");
     }
 }
+
+#[test]
+fn borrowed_callback_result_relation_preserves_borrowed_record_and_nested_field() {
+    let record_source = r#"public data Words { first: u64; second: u64; }
+public data Outer { left: Words; right: Words; }
+public data ReadWords = machine(words: @Words) -> u64 reaches none;
+
+public machine forward_pair<const F: ReadWords>(a: @Words, b: @Words) -> u64
+ensures F::ensures(a, result)
+reaches none { F(a) }
+
+public machine forward_nested<const F: ReadWords>(outer: @Outer) -> u64
+ensures F::ensures(@outer.left, result)
+reaches none { F(@outer.left) }
+
+machine first_word(words: @Words) -> u64 ensures result == words.first reaches none { words.first }
+machine require_three(value: u64) requires value == 3u64 reaches none {}
+machine require_five(value: u64) requires value == 5u64 reaches none {}
+machine main() reaches none {
+    let a: Words = Words { first: 3u64, second: 4u64 };
+    let b: Words = Words { first: 8u64, second: 9u64 };
+    require_three(forward_pair::<first_word>(@a, @b));
+    let outer: Outer = Outer {
+        left: Words { first: 5u64, second: 6u64 },
+        right: Words { first: 11u64, second: 12u64 },
+    };
+    require_five(forward_nested::<first_word>(@outer));
+}
+"#;
+    program::assert_silent_return(record_source);
+
+    let wrong_pair = record_source.replace("F::ensures(a, result)", "F::ensures(b, result)");
+    let (output, report) = program::invoke(&wrong_pair, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("cannot prove ensures contract for exit from forward_pair"),
+        "{report}"
+    );
+    assert!(!report.contains("not supported yet"), "{report}");
+
+    let wrong_nested = record_source.replace(
+        "F::ensures(@outer.left, result)",
+        "F::ensures(@outer.right, result)",
+    );
+    let (output, report) = program::invoke(&wrong_nested, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("cannot prove ensures contract for exit from forward_nested"),
+        "{report}"
+    );
+    assert!(!report.contains("not supported yet"), "{report}");
+}
+
+#[test]
+fn borrowed_callback_result_relation_preserves_borrowed_slice_and_chained_forwarding() {
+    let slice_source = r#"public data ReadSlice = machine(items: @[u64]) -> u64 reaches none;
+
+public machine inner_forward<const F: ReadSlice>(items: @[u64]) -> u64
+ensures F::ensures(items, result)
+reaches none { F(items) }
+
+public machine outer_forward<const F: ReadSlice>(xs: @[u64], ys: @[u64]) -> u64
+ensures F::ensures(xs, result)
+reaches none { inner_forward::<F>(xs) }
+
+machine slice_len(items: @[u64]) -> u64 ensures result == items.length reaches none { items.length }
+machine require_three(value: u64) requires value == 3u64 reaches none {}
+machine main() reaches none {
+    let a: [u64; 3] = [1u64, 2u64, 3u64];
+    let b: [u64; 2] = [4u64, 5u64];
+    let xs: @[u64] = @a[..];
+    let ys: @[u64] = @b[..];
+    require_three(outer_forward::<slice_len>(xs, ys));
+}
+"#;
+    program::assert_silent_return(slice_source);
+
+    let wrong_slice = slice_source.replace("F::ensures(xs, result)", "F::ensures(ys, result)");
+    let (output, report) = program::invoke(&wrong_slice, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("cannot prove ensures contract for exit from outer_forward"),
+        "{report}"
+    );
+    assert!(!report.contains("not supported yet"), "{report}");
+}
