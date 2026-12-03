@@ -183,7 +183,7 @@ fn judge_laws(
                         LawProof::Family { cases, .. } => {
                             cases.get(case).and_then(|case| case.source)
                         }
-                        _ => script(law, case).and_then(|script| script.source),
+                        _ => judgment::script(law, case).and_then(|script| script.source),
                     })
                     .or(law.source),
                 cause,
