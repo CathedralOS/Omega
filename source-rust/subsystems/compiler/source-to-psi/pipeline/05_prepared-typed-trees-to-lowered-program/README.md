@@ -1505,6 +1505,10 @@ A use of a named constant arrives with the symbol selected in its source scope.
 Lowering reads the materialized initializer on that declaration and keeps the
 use's source location. A target-dependent constant whose evaluation is pending
 retains its target observation.
+A data constant's evaluated value names its declaration. For an applied
+generic declaration the name carries the arguments, as in `Choice<u64>`, and
+`constant_aggregate_agrees` accepts it because the materialized initializer
+already has the declared carrier.
 
 A scalar reference identifies the complete type of its referent's storage.
 For example, retaining `Small` on a mutable borrow of `u32 in Small` publishes
